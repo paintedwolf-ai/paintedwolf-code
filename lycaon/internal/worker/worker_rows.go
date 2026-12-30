@@ -347,6 +347,11 @@ func (w *WorkerRows) update(ctx context.Context, tx *sql.Tx, c recordcommits.Com
 		name, _ := r.Before["name"].(string)
 		return out, ToolRejectFromError("worker_cancel", name, "", err)
 	}
+	if r.Copied && reason != "" {
+		if err := w.starts.deps.WorkerRecords.Within(tx).MarkTextCopied(ctx, id); err != nil {
+			return out, err
+		}
+	}
 	out.Changed, out.JobID, out.Outcome = true, stop.JobID, workerStopping
 	if stop.Withdrawn {
 		out.Outcome = workerWithdrawn
@@ -398,7 +403,7 @@ func (w *WorkerRows) announceStarted(ctx context.Context, c recordcommits.Commit
 		return err
 	}
 	if subject, reviews := round.Subject(); reviews {
-		w.starts.deps.Reviews.ReviewStarted(rowActor(c), subject)
+		w.starts.deps.Reviews.NoteReviewAccounted(c.SessionID, subject.JobID)
 	}
 	return nil
 }
@@ -417,14 +422,14 @@ func decodeStart(r recordrelations.WriteRequest) (PreparedStart, error) {
 // storedStart is a prepared start as a record keeps it. The API's worker task
 // leaves out what clients may not see, so those fields stand beside it.
 type storedStart struct {
-	Task     api.WorkerTask               `json:"task"`
-	Host     storedTaskHost               `json:"host"`
-	Planned  *PlannedWorker               `json:"planned,omitempty"`
-	New      workerrecords.WorkerSpec     `json:"new"`
-	Replaces string                       `json:"replaces,omitempty"`
-	Subject  *workerrecords.ReviewSubject `json:"subject,omitempty"`
-	Review   *storedReview                `json:"review,omitempty"`
-	OpID     string                       `json:"op_id"`
+	Task    api.WorkerTask           `json:"task"`
+	Host    storedTaskHost           `json:"host"`
+	Planned *PlannedWorker           `json:"planned,omitempty"`
+	New     workerrecords.WorkerSpec `json:"new"`
+
+	Subject *workerrecords.ReviewSubject `json:"subject,omitempty"`
+	Review  *storedReview                `json:"review,omitempty"`
+	OpID    string                       `json:"op_id"`
 }
 
 type storedTaskHost struct {
@@ -445,9 +450,9 @@ type storedReview struct {
 func (p PreparedStart) MarshalJSON() ([]byte, error) {
 	t := p.Task
 	out := storedStart{
-		Task: t, Planned: p.Planned, New: p.New, Replaces: p.Replaces, Subject: p.Subject, OpID: p.opID,
+		Task: t, Planned: p.Planned, New: p.New, Subject: p.Subject, OpID: p.opID,
 		Host: storedTaskHost{
-			Prompt: t.Prompt, ToolCallID: t.SourceToolCallID, ArgsDigest: t.SourceArgsDigest,
+			Prompt: t.Prompt, ToolCallID: t.SourceCall.ID, ArgsDigest: t.SourceCall.ArgsDigest,
 			Root: t.WorkspaceRoot, BaselinePath: t.WorkspaceBaselinePath, OverlayPath: t.WorkspaceOverlayPath,
 		},
 	}
@@ -470,10 +475,10 @@ func (p *PreparedStart) UnmarshalJSON(raw []byte) error {
 		return errors.New("prepared worker start is incomplete")
 	}
 	t := in.Task
-	t.Prompt, t.SourceToolCallID, t.SourceArgsDigest = in.Host.Prompt, in.Host.ToolCallID, in.Host.ArgsDigest
+	t.Prompt, t.SourceCall.ID, t.SourceCall.ArgsDigest = in.Host.Prompt, in.Host.ToolCallID, in.Host.ArgsDigest
 	t.WorkspaceRoot, t.WorkspaceBaselinePath, t.WorkspaceOverlayPath = in.Host.Root, in.Host.BaselinePath, in.Host.OverlayPath
 	*p = PreparedStart{
-		Task: t, Planned: in.Planned, New: in.New, Replaces: in.Replaces, Subject: in.Subject, opID: in.OpID,
+		Task: t, Planned: in.Planned, New: in.New, Subject: in.Subject, opID: in.OpID,
 	}
 	if in.Review != nil {
 		p.Review = &reviewcoverage.Reservation{Binding: in.Review.Binding, RunRevision: in.Review.RunRevision}

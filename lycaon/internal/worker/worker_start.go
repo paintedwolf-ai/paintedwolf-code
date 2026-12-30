@@ -57,8 +57,6 @@ type PreparedStart struct {
 	// describes the worker to create.
 	Planned *PlannedWorker
 	New     workerrecords.WorkerSpec
-	// Replaces is the settled worker that held the same workflow work.
-	Replaces string
 	// Subject is the sealed result a reviewer reads.
 	Subject *workerrecords.ReviewSubject
 	// Review is what a workflow review task reviews.
@@ -105,7 +103,7 @@ func (s *WorkerStarts) Replay(ctx context.Context, req StartRequest) (StartedWor
 	if err != nil || prior == nil {
 		return StartedWorker{}, false, err
 	}
-	if err := compareTaskReceipt(prior, api.WorkerTask{SourceToolCallID: call, SourceArgsDigest: req.digest}); err != nil {
+	if err := compareTaskReceipt(prior, api.WorkerTask{SourceCall: api.WorkerSourceCall{ID: call, ArgsDigest: req.digest}}); err != nil {
 		return StartedWorker{}, false, err
 	}
 	started, err := s.alreadyStarted(ctx, coordinatorActor(req.tctx), *prior)
@@ -155,21 +153,20 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	}
 	p := PreparedStart{
 		Task: api.WorkerTask{
-			ID:               uuid.NewString(),
-			AfterWorkers:     after,
-			ParentSessionID:  tctx.Identity.SessionID,
-			AgentType:        identity.AgentType,
-			Brief:            brief.Goal,
-			Scope:            &scope,
-			Files:            files,
-			ProjectID:        home.ProjectID,
-			WorkspaceRootID:  home.WorkspaceRootID,
-			WorkspacePath:    home.WorkspacePath,
-			SpawnReason:      api.SpawnReasonHumanRequest,
-			Status:           api.WorkerStatusPending,
-			ExecutionTarget:  DefaultExecutionTarget(s.deps.Workers),
-			SourceToolCallID: call,
-			SourceArgsDigest: req.digest,
+			ID:              uuid.NewString(),
+			AfterWorkers:    after,
+			ParentSessionID: tctx.Identity.SessionID,
+			AgentType:       identity.AgentType,
+			Brief:           brief.Goal,
+			Scope:           &scope,
+			Files:           files,
+			ProjectID:       home.ProjectID,
+			WorkspaceRootID: home.WorkspaceRootID,
+			WorkspacePath:   home.WorkspacePath,
+			SpawnReason:     api.SpawnReasonHumanRequest,
+			Status:          api.WorkerStatusPending,
+			ExecutionTarget: DefaultExecutionTarget(s.deps.Workers),
+			SourceCall:      api.WorkerSourceCall{ID: call, ArgsDigest: req.digest},
 		},
 		Subject: subject,
 		opID:    "task:" + strings.TrimSpace(tctx.Identity.SessionID) + ":" + call,
@@ -274,12 +271,7 @@ func (s *WorkerStarts) completeWorker(ctx context.Context, req StartRequest, nam
 		}
 		p.New.BaseSHA = strings.TrimSpace(sha)
 	}
-	if task.WorkflowRunID == "" || task.WorkflowWorkID == "" {
-		return nil
-	}
-	var err error
-	p.Replaces, err = s.deps.Plan.SettledWorkflowWorker(ctx, p.actor(), task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID)
-	return err
+	return nil
 }
 
 // Start records a prepared start and lets an executor claim it.
@@ -298,7 +290,7 @@ func (s *WorkerStarts) Start(ctx context.Context, p PreparedStart) (StartedWorke
 		return StartedWorker{}, err
 	}
 	if p.Subject != nil {
-		s.deps.Reviews.ReviewStarted(p.actor(), *p.Subject)
+		s.deps.Reviews.NoteReviewAccounted(p.actor().SessionID, p.Subject.JobID)
 		started.Reviewed = resultWorkerState(ctx, s.deps.Reviews, p.actor(), p.Subject.ResultID)
 	}
 	return started, nil
@@ -314,16 +306,43 @@ type StartedRound struct {
 // StartTx writes a prepared start in the caller's transaction.
 func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart) (StartedRound, error) {
 	records := s.deps.WorkerRecords.Within(tx)
-	w, err := startingWorker(ctx, records, p)
-	if err != nil {
-		return StartedRound{}, err
+	req := workerrecords.StartWorkerRequest{
+		Actor: p.actor(), WorkerOp: p.op("worker"), RoundOp: p.op("round"), ReviewOp: p.op("review"), BriefOp: p.op("brief"),
+		WorkerSpec: p.New, RoundSpec: workerrecords.RoundSpec{JobID: p.Task.ID, ExecutionTarget: string(p.Task.ExecutionTarget), Copied: p.Copied, StartedBy: api.WorkerRoundStartedByDispatch},
+		InsertJob: func(ctx context.Context, tx *sql.Tx) error {
+			if p.Review != nil {
+				if err := s.deps.Workflow.RecordReviewTx(ctx, tx, *p.Review); err != nil {
+					return err
+				}
+			}
+			return s.deps.Queue.InsertTaskTx(ctx, tx, p.Task)
+		},
 	}
-	if p.Review != nil {
-		if err := s.deps.Workflow.RecordReviewTx(ctx, tx, *p.Review); err != nil {
-			return StartedRound{}, err
+	if planned := p.Planned; planned != nil {
+		req.ExistingWorkerID = planned.ID
+		req.Charter = planned.Charter
+		if planned.ResultsAhead != nil {
+			if _, err := records.SetResultsAhead(ctx, p.actor(), p.op("results_ahead"), planned.ID, *planned.ResultsAhead); err != nil {
+				return StartedRound{}, err
+			}
+		}
+	} else if p.Task.WorkflowRunID != "" && p.Task.WorkflowWorkID != "" {
+		req.BeforeCreate = func(ctx context.Context, tx *workerrecords.StartWorkerTx) error {
+			return s.deps.Plan.SupersedeSettledWorkflowWorkerTx(ctx, tx, p.actor(), p.op("supersede"), p.Task.WorkflowRunID, p.Task.WorkflowPhase, p.Task.WorkflowWorkID)
 		}
 	}
-	if err := s.deps.Queue.InsertTaskTx(ctx, tx, p.Task); err != nil {
+	if p.Subject != nil {
+		raw, err := json.Marshal(p.Subject)
+		if err != nil {
+			return StartedRound{}, err
+		}
+		req.RoundSpec.ReviewSubject = raw
+	}
+	start, err := records.StartWorkerRound(ctx, req)
+	if errors.Is(err, workerrecords.ErrNameTaken) {
+		return StartedRound{}, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": p.New.Name}}
+	}
+	if err != nil {
 		var active *ReviewAssignmentActiveError
 		if errors.As(err, &active) {
 			return StartedRound{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
@@ -333,47 +352,5 @@ func (s *WorkerStarts) StartTx(ctx context.Context, tx *sql.Tx, p PreparedStart)
 		}
 		return StartedRound{}, err
 	}
-	spec := workerrecords.RoundSpec{JobID: p.Task.ID, ExecutionTarget: string(p.Task.ExecutionTarget), Copied: p.Copied}
-	if p.Subject != nil {
-		if spec.ReviewSubject, err = json.Marshal(p.Subject); err != nil {
-			return StartedRound{}, err
-		}
-	}
-	round, err := records.AdmitRound(ctx, p.actor(), p.op("round"), w.WorkerID, spec)
-	if err != nil {
-		return StartedRound{}, err
-	}
-	if p.Subject != nil {
-		if err := s.deps.Reviews.AccountReviewedTx(ctx, tx, p.actor(), p.op("review"), *p.Subject); err != nil {
-			return StartedRound{}, err
-		}
-	}
-	return StartedRound{WorkerID: w.WorkerID, Worker: w.Name, Round: round.Ordinal}, nil
-}
-
-// startingWorker creates the worker, or takes the planned one.
-func startingWorker(ctx context.Context, records *workerrecords.Store, p PreparedStart) (workerrecords.WorkerReceipt, error) {
-	if planned := p.Planned; planned != nil {
-		if planned.Charter != nil {
-			if _, err := records.SetCharter(ctx, p.actor(), p.op("brief"), planned.ID, *planned.Charter); err != nil {
-				return workerrecords.WorkerReceipt{}, err
-			}
-		}
-		if planned.ResultsAhead != nil {
-			if _, err := records.SetResultsAhead(ctx, p.actor(), p.op("results_ahead"), planned.ID, *planned.ResultsAhead); err != nil {
-				return workerrecords.WorkerReceipt{}, err
-			}
-		}
-		return workerrecords.WorkerReceipt{WorkerID: planned.ID, Name: planned.Name}, nil
-	}
-	if p.Replaces != "" {
-		if _, err := records.Close(ctx, p.actor(), p.op("supersede"), p.Replaces, workerrecords.CloseSuperseded); err != nil {
-			return workerrecords.WorkerReceipt{}, err
-		}
-	}
-	w, err := records.CreateWorker(ctx, p.actor(), p.op("worker"), p.New)
-	if errors.Is(err, workerrecords.ErrNameTaken) {
-		return w, &toolrejection.ToolReject{Code: policycode.TaskWorkerNameTaken, Data: map[string]any{"tool": "task", "worker": p.New.Name}}
-	}
-	return w, err
+	return StartedRound{WorkerID: start.Worker.WorkerID, Worker: start.Worker.Name, Round: start.Round.Ordinal}, nil
 }

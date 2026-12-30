@@ -78,6 +78,7 @@ func workerFromRow(w db.Workers) Worker {
 // WorkerSpec describes a new worker. An empty Name derives one from the agent
 // and a per-session counter.
 type WorkerSpec struct {
+	WorkerID          string                `json:"worker_id,omitempty"`
 	Name              string                `json:"name,omitempty"`
 	AgentType         string                `json:"agent_type"`
 	ScopeMode         string                `json:"scope_mode"`
@@ -136,7 +137,10 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 	} else if !db.IsNoRows(err) {
 		return WorkerReceipt{}, err
 	}
-	id := uuid.Must(uuid.NewV7()).String()
+	id := spec.WorkerID
+	if id == "" {
+		id = uuid.Must(uuid.NewV7()).String()
+	}
 	var runID sql.NullString
 	if spec.WorkflowRunID != "" {
 		runID = nullString(spec.WorkflowRunID)

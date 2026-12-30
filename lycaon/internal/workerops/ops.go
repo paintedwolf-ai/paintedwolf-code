@@ -273,7 +273,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			ExistingWorkerID: w.ID,
 			RoundSpec: workerrecords.RoundSpec{
 				StartedBy: api.WorkerRoundStartedByInstruction,
-				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+				JobID:     jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 				ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
 			},
 			InsertJob:   hooks.Insert,
@@ -727,16 +727,6 @@ func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name st
 	}
 	latest, _ := snap.Latest()
 	return latest.JobID, unlock, nil
-}
-
-// ReviewStarted accounts for the reviewed result: starting its review is how
-// the coordinator dealt with it. A replay finds it accounted already.
-func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
-	if _, err := s.Reader.Records.AccountResult(ctx, actor, op, subject.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-		return err
-	}
-	s.accounted(actor.SessionID, subject.JobID)
-	return nil
 }
 
 // Publish the whole accepted set to the progress latch after all receipts are durable.

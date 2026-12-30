@@ -146,3 +146,9 @@ func (s *Store) RequestedStop(ctx context.Context, childSessionID string) (reaso
 func (s *Store) JobStop(ctx context.Context, jobID string) (*JobStop, error) {
 	return ReadJobStop(ctx, s.q, jobID)
 }
+
+// MarkTextCopied marks workers holding text copied from a saved record.
+func (s *Store) MarkTextCopied(ctx context.Context, workerID string) error {
+	_, err := s.q.SetWorkerTextCopied(ctx, db.SetWorkerTextCopiedParams{UpdatedAt: s.stamp(), ID: workerID})
+	return err
+}

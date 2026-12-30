@@ -356,7 +356,7 @@ func TestOneCommitStartsAllItsWorkersOrNone(t *testing.T) {
 	}
 	for _, started := range record.CommitOutcome.Rows {
 		job, ok := f.queue.reads.Get(started.JobID)
-		if !ok || job.SourceToolCallID != "two" {
+		if !ok || job.SourceCall.ID != "two" {
 			t.Fatalf("job %+v", job)
 		}
 		w, err := f.records.Worker(t.Context(), f.coord, started.RowID)
@@ -471,7 +471,7 @@ func TestAWithdrawnWorkerClosesAfterARestart(t *testing.T) {
 	testutil.FailErr(t, "resolve", err)
 	tx, err := f.db.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin", err)
-	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, workerrecords.StopReason{Text: "not needed"})
+	stop, err := f.ops.StopTx(t.Context(), tx, f.coord, workerrecords.Op{ID: "stop"}, w.ID, "not needed")
 	testutil.FailErr(t, "record the stop", err)
 	testutil.FailErr(t, "commit", tx.Commit())
 	if !stop.Withdrawn || stop.JobID == "" {
@@ -783,7 +783,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 	}
 	normalize := func(p PreparedStart) PreparedStart {
 		p.Task.ID = ""
-		p.Task.SourceArgsDigest = ""
+		p.Task.SourceCall.ArgsDigest = ""
 		p.New.WorkerID = ""
 		p.opID = ""
 		return p

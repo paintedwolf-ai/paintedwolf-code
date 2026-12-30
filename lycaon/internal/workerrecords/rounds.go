@@ -508,11 +508,14 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 	if err != nil {
 		return StartWorkerResult{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
 	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return StartWorkerResult{}, err
+	tx := s.tx
+	if tx == nil {
+		tx, err = s.handle.BeginTx(ctx, nil)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
+		defer func() { _ = tx.Rollback() }()
 	}
-	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
 	now := s.stamp()
 
@@ -566,8 +569,10 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 			return StartWorkerResult{}, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return StartWorkerResult{}, err
+	if s.tx == nil {
+		if err := tx.Commit(); err != nil {
+			return StartWorkerResult{}, err
+		}
 	}
 	return StartWorkerResult{Worker: workerReceipt, Round: roundReceipt}, nil
 }

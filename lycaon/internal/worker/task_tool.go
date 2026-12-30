@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -59,8 +58,7 @@ type WorkflowTasks interface {
 // that starts the review.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
-	AccountReviewedTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
-	ReviewStarted(actor workerrecords.Actor, subject workerrecords.ReviewSubject)
+	NoteReviewAccounted(sessionID, jobID string)
 	stoppedWorkerReader
 }
 
