@@ -219,14 +219,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	return out, nil
 }
 
-func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
-	if s == nil || s.Queue == nil {
-		return nil, nil, nil
-	}
-	children, err := s.childOverlaysOf(ctx, sessionID, parentOverlayID)
-	if err != nil {
-		return nil, nil, err
-	}
+func (s *MergeService) assessChildRebases(ctx context.Context, sessionID string, children []api.WorkerTask) ([]api.OverlayRebaseOutcome, []MergeStatusUpdate, error) {
 	var outs []api.OverlayRebaseOutcome
 	var updates []MergeStatusUpdate
 	for _, child := range children {

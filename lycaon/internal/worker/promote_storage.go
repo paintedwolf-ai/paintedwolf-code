@@ -128,7 +128,7 @@ func inspectPromotionJournal(dir, jobID string) (bool, error) {
 		return false, err
 	}
 	if found && id != promoteTransactionID(jobID) {
-		return false, fmt.Errorf("promotion transaction identity mismatch for %s", jobID)
+		return false, fmt.Errorf("%w: promotion transaction identity mismatch for %s", checkpoint.ErrInvalidManifest, jobID)
 	}
 	if found && legacy {
 		return false, fmt.Errorf("multiple promotion journals for %s", jobID)

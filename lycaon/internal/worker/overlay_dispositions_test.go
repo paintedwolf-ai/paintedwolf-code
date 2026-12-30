@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -819,6 +821,18 @@ func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 		afterFirstHash := overlayHashTree(t, f.primary)
 
 		// Step 2: Second overlay conflicts — never silently overwrites first overlay's bytes.
+		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
+		if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+			t.Fatalf("second save with stale preview: %v", err)
+		}
+		if got := overlayHashTree(t, f.primary); got != afterFirstHash {
+			t.Fatalf("stale preview altered primary tree: %s != %s", got, afterFirstHash)
+		}
+		fresh, err := f.merge.PreviewForSession(ctx, f.parent, secondJob, "summary", nil)
+		testutil.FailErr(t, "refresh second preview", err)
+		if len(fresh.Conflicts) != 1 || fresh.Conflicts[0].Path != "shared.go" {
+			t.Fatalf("refreshed conflicts = %+v", fresh.Conflicts)
+		}
 		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if got := overlayHashTree(t, f.primary); got != afterFirstHash {

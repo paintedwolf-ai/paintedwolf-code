@@ -288,15 +288,17 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 					t.Fatalf("report project %q, messages %d, workspace probe %T", input.ProjectDir, len(input.ChildMessages), input.WorkspaceCheck)
 				}
 				result, err := workercompletion.EvaluateWorkerSummary(ctx, input)
-				testutil.FailErr(t, "judge report", err)
-				want := api.CitationGroundingCheckStatusAdvisory
-				calls := 0
-				if state == "no folder" {
-					calls = 1
-					want = api.CitationGroundingCheckStatusFailed
-					if dirty {
-						want = api.CitationGroundingCheckStatusPassed
+				if state != "no folder" {
+					if input.WorkspaceChanges == nil || input.WorkspaceChanges.Err == nil || !errors.Is(err, input.WorkspaceChanges.Err) || probe.calls != 0 {
+						t.Fatalf("inspection %+v, evaluation %v, project checks %d", input.WorkspaceChanges, err, probe.calls)
 					}
+					return
+				}
+				testutil.FailErr(t, "judge report", err)
+				want := api.CitationGroundingCheckStatusFailed
+				calls := 1
+				if dirty {
+					want = api.CitationGroundingCheckStatusPassed
 				}
 				for _, check := range result.Grounding.Checks {
 					if check.ID == "implementer_artifact" {

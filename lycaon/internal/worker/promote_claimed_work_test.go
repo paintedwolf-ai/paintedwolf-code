@@ -353,6 +353,7 @@ func TestPromoteProjectEntries(t *testing.T) {
 			}
 			if scenario == "changed equal" {
 				testutil.FailErr(t, "match project", os.WriteFile(path, []byte("chosen"), 0644))
+				testutil.FailErr(t, "match permissions", os.Chmod(path, 0644))
 			}
 			task := promoteTask(t, primary, branch, baseline, []string{"edit.txt"})
 			jobs := promotionJobs{chosen: task, other: &api.WorkerTask{ID: "other"}}

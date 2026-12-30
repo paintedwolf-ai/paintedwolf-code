@@ -162,7 +162,7 @@ type promoteFinishInput struct {
 	detail        string
 	claim         *mergeApplyClaim
 	facts         promotionSourceFacts
-	childStatuses []MergeStatusUpdate
+	children      []api.WorkerTask
 	siblings      PromoteAssessment
 	plans         []promoteMutation
 	expectedPaths []string
@@ -227,12 +227,18 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	if err := in.verifyLanding(ctx, s.taskRootRefs(ctx, in.task)); err != nil {
 		return err
 	}
+	// Children must see the final project permissions, including closed directories.
+	rebased, statuses, err := s.assessChildRebases(ctx, in.sessionID, in.children)
+	if err != nil {
+		return err
+	}
+	in.out.Rebased = rebased
 	in.facts.stageDocuments(ctx)
 	in.claim.stop()
 	commitCtx, cancel := promoteCleanupContext(ctx)
-	err := s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
+	err = s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
 		Plan: plan, Recorder: s.SourceLedger, Documents: in.facts.documentWriter(),
-		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: in.childStatuses,
+		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: statuses,
 	})
 	cancel()
 	if err != nil {

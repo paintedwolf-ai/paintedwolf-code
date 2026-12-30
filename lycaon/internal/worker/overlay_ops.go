@@ -460,7 +460,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if len(promoteMutationPaths(plans.all)) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
 	}
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
+	children, err := s.childOverlaysOf(claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -469,12 +469,11 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		Mode:           "merge",
 		AgentType:      work.task.AgentType,
 		Paths:          work.paths,
-		Rebased:        rebased,
 		SpillHostDir:   work.hostDir,
 		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	attachOverlayChangedEntries(&out, work.entries, work.paths)
-	finishIn := promoteFinishInput{roots: work.roots, tx: tx, bound: plans.bound, siblings: plans.siblings, sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), plans: plans.all, expectedPaths: work.paths, detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{roots: work.roots, tx: tx, bound: plans.bound, siblings: plans.siblings, sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), plans: plans.all, expectedPaths: work.paths, detail: in.Detail, claim: claim, facts: facts, children: children}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -583,11 +582,10 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, err
 	}
 	defer claim.stop()
-	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
+	children, err := s.childOverlaysOf(claimCtx, work.sessionID, work.overlayID)
 	if err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
 	}
-	out.Rebased = rebased
 	if work.checkpointID != "" {
 		if bound == nil || bound.preview == nil {
 			return out, errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, s.releaseMergeClaim(ctx, claim))
@@ -611,7 +609,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	if err := s.finishPromoteState(claimCtx, promoteFinishInput{
 		sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out,
-		roots: work.roots, tx: zeroTx, bound: bound, expectedPaths: work.paths, detail: detail, claim: claim, childStatuses: childStatuses,
+		roots: work.roots, tx: zeroTx, bound: bound, expectedPaths: work.paths, detail: detail, claim: claim, children: children,
 	}); err != nil {
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}

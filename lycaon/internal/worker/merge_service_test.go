@@ -639,11 +639,12 @@ func (n mergeNamesStub) NamesByJob(_ context.Context, jobID string) (workerrecor
 
 // Refusing a result that is no longer pending names the worker and its result handle, never the job.
 func TestRejectOverlayNotPendingNamesTheResult(t *testing.T) {
-	task := &api.WorkerTask{ID: "job-9", ParentSessionID: "parent-1", MergeStatus: api.WorkerMergeStatusMerged}
+	task := &api.WorkerTask{ID: "job-9", ParentSessionID: "parent-1", ProjectID: "project-1", MergeStatus: api.WorkerMergeStatusMerged}
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
-		Reject: mergeRejectFmt(t),
-		Names:  mergeNamesStub{"job-9": {Worker: "parser-fix", Handle: "result-9"}},
+		Reject:  mergeRejectFmt(t),
+		DataDir: t.TempDir(),
+		Names:   mergeNamesStub{"job-9": {Worker: "parser-fix", Handle: "result-9"}},
 	}
 	_, err := svc.RejectOverlay(t.Context(), "parent-1", "job-9", "no longer needed")
 	var reject *toolrejection.ToolReject
