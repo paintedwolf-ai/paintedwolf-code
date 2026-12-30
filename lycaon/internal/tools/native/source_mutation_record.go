@@ -76,7 +76,7 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	outcome := writeUnchanged
 	if err == nil {
-		outcome, err = applyWorkerEffect(ctx, tc, mutation, apply)
+		outcome, err = applyWorkerEffectOutcome(ctx, tc, mutation, apply)
 	}
 	if outcome == writeUnchanged {
 		notCommitted := fseffect.PublicationNotCommitted
