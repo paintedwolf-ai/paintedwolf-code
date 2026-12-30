@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -198,6 +199,40 @@ class MacosDmgBundleTest(unittest.TestCase):
         shim = REPO_ROOT / "scripts" / "macos-build-tools" / "hdiutil"
         self.assertTrue(shim.is_file(), f"missing shim at {shim}")
         self.assertTrue(os.access(shim, os.X_OK), f"shim not executable: {shim}")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            log = root / "python-args.json"
+            fake_python = bin_dir / "python3"
+            fake_python.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                "with open(os.environ['SHIM_LOG'], 'w') as fh:\n"
+                "    json.dump(sys.argv[1:], fh)\n"
+                "raise SystemExit(int(os.environ['SHIM_EXIT']))\n"
+            )
+            fake_python.chmod(0o755)
+            for code in (0, 7):
+                with self.subTest(exit_code=code):
+                    if log.exists():
+                        log.unlink()
+                    res = subprocess.run(
+                        [str(shim), "create", "-volname", "Test", "out.dmg"],
+                        env={
+                            **os.environ,
+                            "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                            "SHIM_LOG": str(log),
+                            "SHIM_EXIT": str(code),
+                        },
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(res.returncode, code, res.stderr)
+                    recorded = json.loads(log.read_text())
+                    self.assertEqual(Path(recorded[0]).resolve(), (shim.parent / "hdiutil_retry.py").resolve())
+                    self.assertEqual(recorded[1:], ["create", "-volname", "Test", "out.dmg"])
 
 
 if __name__ == "__main__":
