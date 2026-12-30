@@ -132,21 +132,29 @@ func TestInventoryServesRecentIndexToStatusReads(t *testing.T) {
 	root := t.TempDir()
 	i := NewInventory()
 	t.Cleanup(i.Close)
+	clock := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	i.now = func() time.Time { return clock }
 	count := func(m Manifest, err error) int {
 		t.Helper()
 		testutil.FailErr(t, "read inventory", err)
 		return len(guidancePaths(m))
 	}
 	writeGuidance(t, root, "AGENTS.md", "root")
-	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Hour)); got != 1 {
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Minute)); got != 1 {
 		t.Fatalf("cold status read found %d files, want 1", got)
 	}
 	writeGuidance(t, root, "new/AGENTS.md", "nested")
-	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Hour)); got != 1 {
+	clock = clock.Add(30 * time.Second)
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Minute)); got != 1 {
 		t.Fatalf("status read within the window found %d files, want the recent 1", got)
 	}
-	if got := count(i.Scan(t.Context(), []string{root})); got != 2 {
-		t.Fatalf("scan found %d files, want 2", got)
+	clock = clock.Add(31 * time.Second)
+	if got := count(i.ScanRecent(t.Context(), []string{root}, time.Minute)); got != 2 {
+		t.Fatalf("status read after window expiry found %d files, want revalidated 2", got)
+	}
+	writeGuidance(t, root, "newer/AGENTS.md", "fresh")
+	if got := count(i.Scan(t.Context(), []string{root})); got != 3 {
+		t.Fatalf("scan found %d files, want 3", got)
 	}
 }
 
