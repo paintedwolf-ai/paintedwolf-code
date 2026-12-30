@@ -620,6 +620,19 @@ func TestResultUnchangedProofAndContradictions(t *testing.T) {
 			want: false,
 		},
 		{
+			name:   "complete_aborted_null_report_is_not_proof",
+			status: "complete", merge: "aborted", resultJSON: `null`,
+		},
+		{
+			name:   "complete_aborted_incomplete_report_is_not_proof",
+			status: "complete", merge: "aborted", resultJSON: `{"status":"failed"}`,
+		},
+		{
+			name:   "complete_aborted_with_condensed_changes_is_contradictory",
+			status: "complete", merge: "aborted", resultJSON: `{"status":"complete","change_report":{"changed":{"files":1}}}`,
+			wantErr: true,
+		},
+		{
 			name:   "complete_aborted_with_sealed_overlay_is_contradiction_error",
 			status: "complete", merge: "aborted", overlayID: "ov-1", resultJSON: `{"status":"complete"}`,
 			wantErr: true,

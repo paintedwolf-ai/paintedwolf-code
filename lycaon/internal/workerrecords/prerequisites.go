@@ -3,13 +3,13 @@ package workerrecords
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // maxPrerequisiteWalk bounds the workers a cycle check visits.
@@ -106,40 +106,31 @@ func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, erro
 	return "", nil
 }
 
-// ResultUnchanged reports whether jobID's stored job row proves the worker
-// completed with zero file changes (status = 'complete', merge_status = 'aborted',
-// and a present report). Failed or canceled jobs never count as unchanged. If an
-// aborted complete row contradicts itself by carrying a sealed overlay or
-// recorded changed paths, ResultUnchanged returns an error rather than true.
+// ResultUnchanged checks a migrated result without a recorded checkpoint.
+// A completed job must have a completed report and no evidence of edits.
 func (s *Store) ResultUnchanged(ctx context.Context, jobID string) (bool, error) {
-	var status, mergeStatus, overlayID, resultJSON string
-	err := s.handle.QueryRowContext(ctx,
-		`SELECT COALESCE(status, ''), COALESCE(merge_status, ''), COALESCE(workspace_overlay_id, ''), COALESCE(result_json, '') FROM worker_jobs WHERE id = ?`,
-		strings.TrimSpace(jobID),
-	).Scan(&status, &mergeStatus, &overlayID, &resultJSON)
+	job, err := s.q.GetWorkerJob(ctx, jobID)
 	if err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(status) != "complete" || strings.TrimSpace(mergeStatus) != "aborted" {
+	if job.Status != string(api.WorkerStatusComplete) || job.MergeStatus.String != string(api.WorkerMergeStatusAborted) {
 		return false, nil
 	}
-	raw := strings.TrimSpace(resultJSON)
-	if raw == "" {
-		return false, nil
-	}
-	if strings.TrimSpace(overlayID) != "" {
-		return false, fmt.Errorf("worker %s has aborted complete status with sealed overlay %q", jobID, overlayID)
-	}
-	var parsed struct {
-		ChangeReport *struct {
-			ChangedPaths []string `json:"changed_paths"`
-		} `json:"change_report"`
-	}
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+	var result *api.WorkerResult
+	if err := db.UnmarshalJSON(job.ResultJson, &result); err != nil {
 		return false, err
 	}
-	if parsed.ChangeReport != nil && len(parsed.ChangeReport.ChangedPaths) > 0 {
-		return false, fmt.Errorf("worker %s has aborted complete status with %d changed paths in report", jobID, len(parsed.ChangeReport.ChangedPaths))
+	if result == nil || result.Status != string(api.WorkerSummaryStatusComplete) {
+		return false, nil
+	}
+	if job.WorkspaceOverlayID.String != "" {
+		return false, fmt.Errorf("worker %s has aborted complete status with sealed overlay %q", jobID, job.WorkspaceOverlayID.String)
+	}
+	if report := result.ChangeReport; report != nil {
+		if len(report.ChangedPaths) > 0 || report.Changed != nil && !report.Changed.Empty() ||
+			report.WorkspaceDirty || report.ChangesInRecoveryFolder || report.ChangesInWorkspace != "" || len(report.DiffStat) > 0 {
+			return false, fmt.Errorf("worker %s has aborted complete status but reports changes", jobID)
+		}
 	}
 	return true, nil
 }

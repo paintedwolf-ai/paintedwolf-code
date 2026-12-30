@@ -224,7 +224,7 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 			return err
 		}
 		for _, r := range baseRounds {
-			if r.JobID != ref.JobID {
+			if r.JobID != ref.JobID || r.SettledAt == "" || r.ResultID != baseResultID {
 				continue
 			}
 			h, hErr := r.ResultBase()
@@ -236,25 +236,21 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 				}
 				return nil
 			}
-			if !errors.Is(hErr, workerrecords.ErrSourceUnavailable) {
-				f.BaseState = BaseStateUnknown
-				f.BaseUnknownReason = hErr.Error()
-				return nil
+			if errors.Is(hErr, workerrecords.ErrSourceUnavailable) && r.Changed() == nil {
+				unchanged, err := s.records.ResultUnchanged(ctx, ref.JobID)
+				if err != nil {
+					hErr = err
+				} else if unchanged {
+					f.BaseState = BaseStateUnchanged
+					return nil
+				}
 			}
-			break
-		}
-		unchanged, uErr := s.records.ResultUnchanged(ctx, ref.JobID)
-		if uErr != nil {
 			f.BaseState = BaseStateUnknown
-			f.BaseUnknownReason = uErr.Error()
-			return nil
-		}
-		if unchanged {
-			f.BaseState = BaseStateUnchanged
+			f.BaseUnknownReason = hErr.Error()
 			return nil
 		}
 		f.BaseState = BaseStateUnknown
-		f.BaseUnknownReason = fmt.Sprintf("base result %s has changes without a checkpoint", baseResultID)
+		f.BaseUnknownReason = fmt.Sprintf("base result %s has no settled round", baseResultID)
 	default:
 		f.BaseState = BaseStateUnknown
 		f.BaseUnknownReason = fmt.Sprintf("unknown base disposition %q", f.BaseChange)
