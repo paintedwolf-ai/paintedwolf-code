@@ -615,3 +615,37 @@ func TestDeclarationsGoWithTheirFile(t *testing.T) {
 		})
 	}
 }
+
+func TestSubtreeAndDraftsNeverProveTheRestOfTheRoot(t *testing.T) {
+	mgr, root := newTestManager(t), t.TempDir()
+	for _, name := range []string{"a.go", "b.go"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(root, name), []byte("DECL function Saved"), 0o600))
+	}
+	q := Query{
+		ProjectID: "p", RootID: "r", RootPath: root, Extractor: &testVersionedExtractor{version: "v1"},
+		WatchState: func(context.Context) WatchProof { return WatchProof{Valid: true, BootID: "b", Epoch: 1, Opened: 1} },
+	}
+	drafts := DeclarationDraftOverlay{"a.go": []byte("DECL function Edited"), "c.go": []byte("DECL function New")}
+	for _, step := range []struct {
+		subtree string
+		drafts  DeclarationDraftOverlay
+		want    map[string]string
+	}{
+		{"a.go", nil, map[string]string{"a.go": "Saved"}},
+		{"", nil, map[string]string{"a.go": "Saved", "b.go": "Saved"}},
+		{"a.go", drafts, map[string]string{"a.go": "Edited"}},
+		{"", drafts, map[string]string{"a.go": "Edited", "b.go": "Saved", "c.go": "New"}},
+		{"", nil, map[string]string{"a.go": "Saved", "b.go": "Saved"}},
+	} {
+		q.SubtreePrefix, q.Drafts = step.subtree, step.drafts
+		res, err := mgr.Enumerate(t.Context(), "k", q)
+		testutil.FailErr(t, "enumerate", err)
+		got := map[string]string{}
+		for _, r := range res.Rows {
+			got[r.Path] = r.Name
+		}
+		if res.Incomplete || len(res.Rows) != len(step.want) || !maps.Equal(got, step.want) {
+			t.Errorf("subtree %q with %d drafts gave %+v, want %v", step.subtree, len(step.drafts), res, step.want)
+		}
+	}
+}

@@ -26,7 +26,7 @@ func (e factExtractor) ExtractDeclarations(_ context.Context, path string, conte
 	if text == "unreadable" {
 		return DeclarationExtraction{Supported: true, Err: os.ErrDeadlineExceeded}
 	}
-	facts := &filefacts.File{Path: path, Lang: "go", Size: int64(len(content)), Decls: []filefacts.Decl{{Name: text}}}
+	facts := &filefacts.File{Path: path, Lang: "go", Size: int64(len(content)), Decls: []filefacts.Decl{{Node: filefacts.Node{Index: 1}, Name: text}}}
 	if text == "broken" {
 		return DeclarationExtraction{Supported: true, Final: true, Err: os.ErrInvalid, Facts: facts}
 	}
@@ -177,5 +177,44 @@ func TestAQuestionIsGivenTheFilesThatItAsksFor(t *testing.T) {
 		if again.FilesScanned != 0 {
 			t.Errorf("%d files are read twice", again.FilesScanned)
 		}
+	}
+}
+
+func TestDraftDeclarationsWhileTheDiskInventoryIsFilling(t *testing.T) {
+	mgr, dir := newTestManager(t), t.TempDir()
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte("original"), 0o600))
+	}
+	q := Query{RootPath: dir, ProjectID: "p", RootID: "r", Extractor: factExtractor{"1"}}
+	for _, step := range []struct {
+		query FactQuery
+		want  string
+		left  int
+	}{
+		{FactQuery{MaxUnread: 1, Drafts: map[string][]byte{"a.go": []byte("edited")}}, "edited", 2},
+		{FactQuery{}, "original", 0},
+		{FactQuery{Drafts: map[string][]byte{"a.go": []byte("other")}}, "other", 0},
+		{FactQuery{}, "original", 0},
+	} {
+		_, err := mgr.ReadFacts(t.Context(), "p|r", q, step.query, func(s FactSnapshot) error {
+			if s.Reader.Unread.Has("a.go") || s.Reader.Unread.Left() != step.left {
+				t.Errorf("reading %s left %v unread", step.want, s.Reader.Unread.Paths())
+			}
+			heads, err := s.Reader.Heads()
+			testutil.FailErr(t, "read paths", err)
+			i := slices.IndexFunc(heads, func(h filefacts.Head) bool { return h.Path == "a.go" })
+			if i < 0 {
+				t.Fatalf("missing a.go for %s", step.want)
+			}
+			byPath, err := s.Reader.Decls(heads[i].ID)
+			testutil.FailErr(t, "lookup by path", err)
+			byName, err := s.Reader.Named(step.want)
+			testutil.FailErr(t, "lookup by name", err)
+			if len(byPath) != 1 || byPath[0].Name != step.want || !slices.ContainsFunc(byName, func(d filefacts.Placed) bool { return d.File == heads[i].ID }) {
+				t.Errorf("looking up %s by name %v, by path %v", step.want, byName, byPath)
+			}
+			return nil
+		})
+		testutil.FailErr(t, "query "+step.want, err)
 	}
 }
