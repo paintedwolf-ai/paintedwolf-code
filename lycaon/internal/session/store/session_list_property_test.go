@@ -224,3 +224,102 @@ func summaryIDs(rows []api.SessionSummary) []string {
 	}
 	return ids
 }
+
+func TestSessionSummaryTitlePagingAndSearchWithAccentedTitles(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, sqlDB, testdbseed.DefaultProjectID)
+	sqlStore := NewSQL(sqlDB)
+	base := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+
+	seeded := []struct {
+		id    string
+		title string
+	}{
+		{id: "s-e-upper", title: "Éclair"},
+		{id: "s-o-upper", title: "Öl"},
+		{id: "s-e-lower", title: "éclair"},
+		{id: "s-alpha", title: "Alpha"},
+		{id: "s-beta", title: "beta"},
+		{id: "s-zeta", title: "Zeta"},
+	}
+	for i, item := range seeded {
+		seedSummarySession(t, sqlDB, api.Session{
+			ID:         item.id,
+			ProjectID:  testdbseed.DefaultProjectID,
+			Title:      item.title,
+			Posture:    api.SessionPostureBuild,
+			Status:     api.SessionStatusIdle,
+			CreatedAt:  base.Add(time.Duration(i) * time.Minute),
+			ActivityAt: base.Add(time.Duration(i) * time.Minute),
+			UpdatedAt:  base.Add(time.Duration(i) * time.Minute),
+		})
+	}
+
+	collectAll := func(order api.SessionListOrder) []string {
+		q := SummaryQuery{
+			ProjectID: testdbseed.DefaultProjectID,
+			Sort:      api.SessionListSortTitle,
+			Order:     order,
+			Limit:     1,
+		}
+		var ids []string
+		for step := 0; step < 20; step++ {
+			page, err := sqlStore.Sessions.ListProjectSummaries(t.Context(), q)
+			testutil.FailErr(t, "list single-title page", err)
+			if page.Total != len(seeded) {
+				t.Fatalf("order=%s step=%d total = %d, want %d", order, step, page.Total, len(seeded))
+			}
+			ids = append(ids, summaryIDs(page.Sessions)...)
+			if page.Next == nil {
+				return ids
+			}
+			q.After = page.Next
+		}
+		t.Fatalf("order=%s pagination did not terminate; collected=%v", order, ids)
+		return nil
+	}
+
+	ascIDs := collectAll(api.SessionListOrderAsc)
+	descIDs := collectAll(api.SessionListOrderDesc)
+
+	if len(ascIDs) != len(seeded) {
+		t.Fatalf("asc collected %d ids (%v), want %d", len(ascIDs), ascIDs, len(seeded))
+	}
+	if len(descIDs) != len(seeded) {
+		t.Fatalf("desc collected %d ids (%v), want %d", len(descIDs), descIDs, len(seeded))
+	}
+	seen := map[string]bool{}
+	for i, id := range ascIDs {
+		if seen[id] {
+			t.Fatalf("duplicate session id %q in asc paging: %v", id, ascIDs)
+		}
+		seen[id] = true
+		wantDesc := ascIDs[len(ascIDs)-1-i]
+		if descIDs[i] != wantDesc {
+			t.Fatalf("desc[%d] = %q, want reverse of asc %q (asc=%v desc=%v)", i, descIDs[i], wantDesc, ascIDs, descIDs)
+		}
+	}
+
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{query: "É", want: []string{"s-e-upper"}},
+		{query: "Ö", want: []string{"s-o-upper"}},
+		{query: "alpha", want: []string{"s-alpha"}},
+		{query: "BETA", want: []string{"s-beta"}},
+	} {
+		page, err := sqlStore.Sessions.ListProjectSummaries(t.Context(), SummaryQuery{
+			ProjectID:  testdbseed.DefaultProjectID,
+			TitleQuery: tc.query,
+			Sort:       api.SessionListSortTitle,
+			Order:      api.SessionListOrderAsc,
+			Limit:      10,
+		})
+		testutil.FailErr(t, "search "+tc.query, err)
+		got := summaryIDs(page.Sessions)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("TitleQuery=%q got %v, want %v", tc.query, got, tc.want)
+		}
+	}
+}
