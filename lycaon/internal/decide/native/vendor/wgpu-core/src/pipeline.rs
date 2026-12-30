@@ -1091,3 +1091,35 @@ impl RenderPipeline {
         (bgl, error)
     }
 }
+
+#[cfg(test)]
+mod subgroup_size_tests {
+    use super::*;
+
+    #[test]
+    fn passthrough_entry_point_preserves_fixed_and_varying_subgroup_size() {
+        let iface = validation::PassthroughInterface {
+            entry_points: alloc::vec![
+                validation::PassthroughEntryPoint {
+                    name: alloc::string::String::from("fixed_ep"),
+                    workgroup_size: Some([64, 1, 1]),
+                    subgroup_size: wgt::SubgroupSize::Fixed(32),
+                },
+                validation::PassthroughEntryPoint {
+                    name: alloc::string::String::from("varying_ep"),
+                    workgroup_size: Some([64, 1, 1]),
+                    subgroup_size: wgt::SubgroupSize::Varying,
+                },
+            ],
+        };
+        assert_eq!(
+            iface.entry_point("fixed_ep").map(|e| e.subgroup_size),
+            Some(wgt::SubgroupSize::Fixed(32))
+        );
+        assert_eq!(
+            iface.entry_point("varying_ep").map(|e| e.subgroup_size),
+            Some(wgt::SubgroupSize::Varying)
+        );
+        assert_eq!(iface.entry_point("missing_ep"), None);
+    }
+}

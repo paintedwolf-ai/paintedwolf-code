@@ -373,6 +373,8 @@ mod tests {
             "not json\n",
             r#"{"id": 7, "method": "rank", "head": "bogus", "task": "hello", "candidates": ["world"]}"#,
             "\n",
+            r#"{"id": 8, "method": "hello"}"#,
+            "\n",
         );
         let mut out = Vec::new();
         serve(&engine, input.as_bytes(), &mut out).unwrap();
@@ -381,7 +383,11 @@ mod tests {
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
-        assert_eq!(replies.len(), 7);
+        assert_eq!(replies.len(), 8);
+        assert_eq!(
+            replies.iter().map(|r| r["id"].as_u64().unwrap()).collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5, 0, 7, 8]
+        );
         assert_eq!(replies[0]["id"], 1);
         assert_eq!(replies[0]["engine"]["name"], "Bialy");
         assert_eq!(replies[0]["engine"]["model"], "tiny/model");
@@ -390,15 +396,23 @@ mod tests {
         assert_eq!(replies[1]["id"], 2);
         assert_eq!(replies[1]["answers"]["q"]["type"], "noul");
         assert!(replies[1]["answers"]["q"]["noul"].is_number());
+        assert_eq!(replies[2]["id"], 3);
         assert_eq!(replies[2]["scores"].as_array().unwrap().len(), 2);
+        assert_eq!(replies[3]["id"], 4);
+        assert_eq!(replies[3]["error_code"], "protocol_error");
         assert!(replies[3]["error"].as_str().unwrap().contains("bogus"));
         // A choice with no options is a per-request fault, not a dead engine.
         assert_eq!(replies[4]["id"], 5);
+        assert_eq!(replies[4]["error_code"], "invalid_question");
         assert!(replies[4]["error"].as_str().unwrap().contains("criteria"));
         assert_eq!(replies[5]["id"], 0);
         assert_eq!(replies[5]["error_code"], "unreadable_request");
         assert_eq!(replies[6]["id"], 7);
+        assert_eq!(replies[6]["error_code"], "protocol_error");
         assert!(replies[6]["error"].as_str().unwrap().contains("bogus"));
+        // Engine remains healthy after recoverable per-request faults.
+        assert_eq!(replies[7]["id"], 8);
+        assert_eq!(replies[7]["engine"]["name"], "Bialy");
     }
 
     #[test]
