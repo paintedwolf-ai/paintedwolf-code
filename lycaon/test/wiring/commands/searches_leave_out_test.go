@@ -53,7 +53,7 @@ var mustShow = []string{
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
 	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
-	"git show HEAD:data", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
+	"git show HEAD:data", "git show folder-tag", "git ls-tree -r folder-tag", "git grep canary folder-tag", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
 	"git grep canary", "git grep canary HEAD", "git grep canary HEAD:data", "git grep canary -- 'data'",
 	"git diff HEAD~2:data HEAD:data", "git diff $(git rev-parse HEAD~2:data) $(git rev-parse HEAD:data)",
 	"git ls-tree -r $(git rev-parse HEAD:data)", "git show $(git rev-parse HEAD:data)", "git grep canary $(git rev-parse HEAD:data)",
@@ -99,6 +99,7 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			gittest.CommitAll(t, project.project, "covered only")
 			change("second")
 			gittest.CommitAll(t, project.project, "both")
+			gittest.Run(t, project.project, "tag", "-a", "folder-tag", "-m", "data folder", "HEAD:data")
 			change("stashed")
 			gittest.Run(t, project.project, "stash", "push", "-q")
 			change("third")
@@ -129,6 +130,14 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			write(filepath.Join(project.project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 				fmt.Sprintf("rules:\n  - {category: path, pattern: 'data/pw-out*/**', effect: %s}\n", effect))
 			if shown["git log -p"] {
+				gittest.Run(t, project.project, "tag", "-a", "file-tag", "-m", "file annotation", "HEAD:data/"+canaryToken+"/"+canaryToken+".go")
+				raw, cards := call(folderCommand("git cat-file -p file-tag"))
+				var metadata wire.ToolResult
+				testutil.FailErr(t, "read tag metadata", json.Unmarshal([]byte(raw), &metadata))
+				out := decodeProgramOutcomeFromToolResult(t, metadata.Content)
+				if cards != 0 || !strings.Contains(out.Stdout, "file annotation") || strings.Contains(out.Stdout, "canary second") {
+					t.Errorf("tag metadata raised %d cards, output %q", cards, out.Stdout)
+				}
 				visible := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD:data/"+besideToken+".go"))
 				for _, form := range []string{"git show ", "git cat-file -p "} {
 					if result, cards := call(folderCommand(form + visible)); cards != 0 || !strings.Contains(result, "canary second") {

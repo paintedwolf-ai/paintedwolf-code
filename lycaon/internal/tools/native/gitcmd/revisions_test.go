@@ -20,7 +20,7 @@ func TestPinnedReadsOutliveMovingRevisions(t *testing.T) {
 	forms := []string{
 		"log", "log -p", "log --all --name-only", "log side", "log main..side", "log ..side -p", "log main...side", "log ^main side", "log side^!",
 		"log -n 1 --format=%s", "log --since=2000-01-01", "log --until 2100-01-01 --stat", "log -p notes.txt", "log side -- notes.txt", "log --author main",
-		"show", "show side", "show --stat side", "show side:notes.txt", "show side:data", "show v1", "show kept", "show -- notes.txt",
+		"show", "show side", "show --stat side", "show side:notes.txt", "show side:data", "show v1", "show annotated", "show marked", "show kept", "show -- notes.txt",
 		"diff main side", "diff main..side", "diff main...side -- notes.txt", "diff main:notes.txt side:notes.txt", "diff notes.txt",
 		"blame notes.txt", "blame side -- notes.txt", "blame side notes.txt", "shortlog HEAD", "shortlog main..side",
 		"ls-tree side", "ls-tree side main", "ls-tree -r side:data", "cat-file -p side", "cat-file -p side:notes.txt", "cat-file -t kept",
@@ -42,6 +42,8 @@ func TestPinnedReadsOutliveMovingRevisions(t *testing.T) {
 			commit("data/a.txt", "a\n")
 			gittest.Run(t, dir, "branch", "-M", "main")
 			gittest.Run(t, dir, "tag", "-a", "v1", "-m", "first")
+			gittest.Run(t, dir, "tag", "-a", "annotated", "-m", "first paragraph\n\nsecond", "HEAD:data")
+			gittest.Run(t, dir, "tag", "-a", "marked", "-m", "a file", "HEAD:notes.txt")
 			gittest.Run(t, dir, "checkout", "-q", "-b", "side")
 			commit("notes.txt", "one\ntwo\n")
 			gittest.Run(t, dir, "update-ref", "refs/tags/kept", strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "side:notes.txt")))
@@ -73,6 +75,8 @@ func TestPinnedReadsOutliveMovingRevisions(t *testing.T) {
 			for _, branch := range []string{"main", "side"} {
 				gittest.Run(t, dir, "update-ref", "refs/heads/"+branch, strings.TrimSpace(gittest.Run(t, dir, "commit-tree", "-p", branch, "-m", "moved", "v1^{tree}")))
 			}
+			gittest.Run(t, dir, "tag", "-f", "annotated", "side:data")
+			gittest.Run(t, dir, "tag", "-f", "marked", "side:notes.txt")
 			gittest.Run(t, dir, "tag", "-f", "kept", "v1:notes.txt")
 			gittest.Run(t, dir, "tag", "-f", "v1", "side")
 			if after := run(); after != before {
