@@ -597,6 +597,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if prev.Status != api.WorkerMergeStatusPending {
 		t.Fatalf("preview r2 status = %s, want pending", prev.Status)
 	}
+	f.checkRoundReadFailure(t, svc, r1, r2)
 	_, err = svc.RejectOverlay(t.Context(), "coord", r1.ID, "start afresh")
 	testutil.FailErr(t, "reject both rounds", err)
 	r3 := f.claim(t, "job-r3", func() {
@@ -1006,5 +1007,48 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 		if !os.IsNotExist(err) {
 			t.Errorf("clean review %d remained: %v", i, err)
 		}
+	}
+}
+
+func (f laneRounds) checkRoundReadFailure(t *testing.T, svc *MergeService, first, second *api.WorkerTask) {
+	t.Helper()
+	ctx := t.Context()
+	const child = "author-session"
+	testdbseed.InsertChildSession(t, f.database, child, "coord")
+	author, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "author"}, workerrecords.WorkerSpec{
+		Name: "author", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
+	})
+	testutil.FailErr(t, "create peer", err)
+	peer := f.claimAs(t, "author-job", child, "implementer", api.TaskScope{Mode: api.TaskScopeModeWrite}, func() {
+		_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "author-admit"}, author.WorkerID, workerrecords.RoundSpec{JobID: "author-job", ExecutionTarget: "local"})
+		testutil.FailErr(t, "admit peer", err)
+	})
+	testutil.FailErr(t, "edit peer", os.WriteFile(filepath.Join(peer.WorkspaceRoot, "r1.txt"), []byte("peer"), 0o644))
+	f.complete(t, peer)
+	svc.Sessions = f.services.Tasks
+	defer func() { svc.Sessions = nil }()
+	latest, found, err := f.records.RoundByJob(ctx, second.ID)
+	if err != nil || !found || latest.ResultID == "" {
+		t.Fatalf("second round: %+v %v", latest, err)
+	}
+	clean, err := svc.PreviewForSession(ctx, "coord", peer.ID, "", nil)
+	if err != nil || clean.UnknownOverlap != nil || !slices.Equal(clean.OverlapOverlayIDs, []string{latest.ResultID}) {
+		t.Fatalf("readable rounds: overlap %v unknown %+v err %v", clean.OverlapOverlayIDs, clean.UnknownOverlap, err)
+	}
+	failure := errors.New("first round unavailable")
+	session.SetRoundCheckpoints(func(ctx context.Context, id string) (workerrecords.Round, bool, error) {
+		if id == first.ID {
+			return workerrecords.Round{}, false, failure
+		}
+		return f.records.RoundByJob(ctx, id)
+	})
+	defer session.SetRoundCheckpoints(f.records.RoundByJob)
+	older, err := svc.PreviewForSession(ctx, "coord", first.ID, "", nil)
+	if !errors.Is(err, failure) || len(older.Paths) != 0 {
+		t.Fatalf("older preview used another publication: %v %v", older.Paths, err)
+	}
+	out, err := svc.PreviewForSession(ctx, "coord", peer.ID, "", nil)
+	if err != nil || out.UnknownOverlap == nil || !slices.Equal(out.UnknownOverlap.Workers, []string{"fixer"}) || len(out.OverlapOverlayIDs) != 0 {
+		t.Fatalf("unreadable older peer: overlap %v unknown %+v err %v", out.OverlapOverlayIDs, out.UnknownOverlap, err)
 	}
 }
