@@ -112,7 +112,7 @@ describe("WorkerTranscript reveal via shared drawer viewport", () => {
         activeChat: () => ({ projectId: "proj-1", sessionId: parentSessionId }),
         revealConversation: vi.fn(async () => true),
         resumeSession: vi.fn(async () => undefined),
-        navigateFromSearch: vi.fn(async () => undefined),
+        navigateFromSearch: vi.fn(async () => true),
         revealFromSearch: vi.fn(),
       });
       installShellNavigationSinks({
@@ -190,7 +190,7 @@ describe("WorkerTranscript reveal via shared drawer viewport", () => {
         activeChat: () => ({ projectId: "proj-1", sessionId: parentSessionId }),
         revealConversation: vi.fn(async () => true),
         resumeSession: vi.fn(async () => undefined),
-        navigateFromSearch: vi.fn(async () => undefined),
+        navigateFromSearch: vi.fn(async () => true),
         revealFromSearch: vi.fn(),
       });
       return (
@@ -245,7 +245,7 @@ describe("WorkerTranscript reveal via shared drawer viewport", () => {
         activeChat: () => ({ projectId: "proj-1", sessionId: parentSessionId }),
         revealConversation: vi.fn(async () => true),
         resumeSession: vi.fn(async () => undefined),
-        navigateFromSearch: vi.fn(async () => undefined),
+        navigateFromSearch: vi.fn(async () => true),
         revealFromSearch: vi.fn(),
       });
       return (

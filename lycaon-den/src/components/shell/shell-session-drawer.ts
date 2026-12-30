@@ -291,7 +291,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
           selectedWorkerId() === opts.workerId &&
           activeChat()?.sessionId === opts.parentSessionId,
       },
-    );
+    ).then((result) => result === "revealed");
   };
 
   const revealInTranscript = (projectId: string | null, target: TranscriptRevealTarget) => {

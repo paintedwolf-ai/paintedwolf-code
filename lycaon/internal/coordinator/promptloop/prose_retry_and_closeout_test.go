@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -16,165 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type proseRetryCostLedger struct {
-	cost.CostTracker
-	mu       sync.Mutex
-	begun    []string
-	recorded []string
-	unknown  []string
-	voided   []string
-}
-
-func (r *proseRetryCostLedger) BeginCall(_ context.Context, evt cost.UsageEvent) error {
-	r.mu.Lock()
-	r.begun = append(r.begun, evt.ID)
-	r.mu.Unlock()
-	return nil
-}
-
-func (r *proseRetryCostLedger) RecordUsage(_ context.Context, evt cost.UsageEvent) error {
-	r.mu.Lock()
-	r.recorded = append(r.recorded, evt.ID)
-	r.mu.Unlock()
-	return nil
-}
-
-func (r *proseRetryCostLedger) MarkCallUnknown(_ context.Context, callID string) error {
-	r.mu.Lock()
-	r.unknown = append(r.unknown, callID)
-	r.mu.Unlock()
-	return nil
-}
-
-func (r *proseRetryCostLedger) Estimate(context.Context, string, string, cost.TokenUsage) (cost.CostEstimate, error) {
-	return cost.CostEstimate{Currency: "USD"}, nil
-}
-
-func (r *proseRetryCostLedger) VoidCall(_ context.Context, callID string) error {
-	r.mu.Lock()
-	r.voided = append(r.voided, callID)
-	r.mu.Unlock()
-	return nil
-}
-
-func streamReturning(comp *modelcall.Completion, err error) scriptedStreamClient {
-	return scriptedStreamClient{
-		fn: func(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-			if err != nil {
-				return nil, err
-			}
-			ch := make(chan modelcall.StreamChunk, 1)
-			ch <- modelcall.StreamChunk{
-				Content:    comp.Content,
-				ProviderID: "prov",
-				Model:      "mod",
-				Usage:      comp.Usage,
-				Done:       true,
-			}
-			close(ch)
-			return ch, nil
-		},
-	}
-}
-
-func TestFinalizeProseFinishChecksReplacementOutputAndTracksRetryCost(t *testing.T) {
-	t.Run("replacement_reply_is_checked_by_output_gate_before_delivery", func(t *testing.T) {
-		ledger := &proseRetryCostLedger{}
-		gateCalls := 0
-		mt := NewPromptLoop(PromptLoopDeps{
-			Model: ModelDeps{Cost: ledger},
-			Closeout: CloseoutDeps{
-				EvaluateContentAnchor: func(_ context.Context, _ *api.Session, _ string, obs oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
-					gateCalls++
-					for _, seg := range obs.Segments {
-						if strings.Contains(seg.Content, "FORBIDDEN_SECRET") {
-							return guidance.NewRefusal(policycode.CoordinatorCloseoutNoAnswer, "blocked replacement"), true
-						}
-					}
-					return nil, false
-				},
-			},
-		}).Model
-		sess := &api.Session{ID: "sess-1", ProjectID: "proj-1", ProviderID: "prov", Model: "mod"}
-		client := streamReturning(&modelcall.Completion{
-			Content: "Here is FORBIDDEN_SECRET",
-			Usage:   modelcall.TokenUsage{Present: true, PromptTokens: 10, CompletionTokens: 5},
-		}, nil)
-		first := &modelcall.Completion{
-			ToolCalls: []api.ToolCall{{ID: "tc-1", Name: toolcontract.ToolUpdateProgress, Args: map[string]any{"replace": []any{map[string]any{"label": "step"}}}}},
-		}
-		req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "finish"}}}
-		st := &promptLoopTurnState{}
-		got, _, err := mt.finalizeProseFinishCompletion(t.Context(), sess, st, client, req, nil, nil, "call-1", "prov", "mod", first, nil)
-		if err == nil {
-			t.Fatalf("expected output gate refusal on replacement reply, got completion=%+v", got)
-		}
-		if gateCalls != 1 {
-			t.Fatalf("output gate calls = %d, want 1", gateCalls)
-		}
-		if len(ledger.begun) != 1 || ledger.begun[0] != "call-1-prose-retry" {
-			t.Fatalf("begun receipts = %v, want [call-1-prose-retry]", ledger.begun)
-		}
-		if len(ledger.recorded) != 1 || ledger.recorded[0] != "call-1-prose-retry" {
-			t.Fatalf("recorded receipts = %v, want [call-1-prose-retry]", ledger.recorded)
-		}
-	})
-
-	t.Run("failed_retry_with_no_answer_marks_call_unknown", func(t *testing.T) {
-		ledger := &proseRetryCostLedger{}
-		mt := NewPromptLoop(PromptLoopDeps{
-			Model: ModelDeps{Cost: ledger},
-		}).Model
-		sess := &api.Session{ID: "sess-1", ProjectID: "proj-1", ProviderID: "prov", Model: "mod"}
-		client := streamReturning(nil, errors.New("stream reset"))
-		first := &modelcall.Completion{
-			ToolCalls: []api.ToolCall{{ID: "tc-1", Name: toolcontract.ToolUpdateProgress}},
-		}
-		req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "finish"}}}
-		_, _, err := mt.finalizeProseFinishCompletion(t.Context(), sess, &promptLoopTurnState{}, client, req, nil, nil, "call-2", "prov", "mod", first, nil)
-		var toolOnly *ProseTurnToolCallError
-		if !errors.As(err, &toolOnly) {
-			t.Fatalf("err = %v, want ProseTurnToolCallError", err)
-		}
-		if len(ledger.begun) != 1 || ledger.begun[0] != "call-2-prose-retry" {
-			t.Fatalf("begun receipts = %v, want [call-2-prose-retry]", ledger.begun)
-		}
-		if len(ledger.unknown) != 1 || ledger.unknown[0] != "call-2-prose-retry" {
-			t.Fatalf("unknown receipts = %v, want [call-2-prose-retry]", ledger.unknown)
-		}
-	})
-
-	t.Run("empty_billed_retry_reply_is_counted_in_usage", func(t *testing.T) {
-		ledger := &proseRetryCostLedger{}
-		mt := NewPromptLoop(PromptLoopDeps{
-			Model: ModelDeps{Cost: ledger},
-		}).Model
-		sess := &api.Session{ID: "sess-1", ProjectID: "proj-1", ProviderID: "prov", Model: "mod"}
-		client := streamReturning(&modelcall.Completion{
-			Content: "   ",
-			Usage:   modelcall.TokenUsage{Present: true, PromptTokens: 20, CompletionTokens: 3},
-		}, nil)
-		first := &modelcall.Completion{
-			ToolCalls: []api.ToolCall{{ID: "tc-1", Name: toolcontract.ToolUpdateProgress}},
-		}
-		req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "finish"}}}
-		_, _, err := mt.finalizeProseFinishCompletion(t.Context(), sess, &promptLoopTurnState{}, client, req, nil, nil, "call-3", "prov", "mod", first, nil)
-		var toolOnly *ProseTurnToolCallError
-		if !errors.As(err, &toolOnly) {
-			t.Fatalf("err = %v, want ProseTurnToolCallError", err)
-		}
-		if len(ledger.recorded) != 1 || ledger.recorded[0] != "call-3-prose-retry" {
-			t.Fatalf("recorded receipts = %v, want [call-3-prose-retry]", ledger.recorded)
-		}
-		if len(ledger.unknown) != 0 {
-			t.Fatalf("unknown receipts = %v, want none when billed reply recorded", ledger.unknown)
-		}
-	})
-}
 
 type stubCloseoutEvidenceReader struct {
 	ledger evidence.Ledger

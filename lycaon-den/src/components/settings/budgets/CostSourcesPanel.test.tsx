@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { SettingsPricing, SettingsPricingResponse } from "../../../api/types.ts";
+import { APP_SCOPE, noticeScopeKey } from "../../../notices/notice-scope.ts";
+import { createNoticeStore, registerNoticePublisher } from "../../../notices/notice-store.ts";
 import { COST_SETTINGS_COPY } from "../../../settings/budgets/cost-settings-copy.ts";
 import { createSettingsStore } from "../../../store/settings-store.ts";
 import { CostSourcesPanel } from "./CostSourcesPanel.tsx";
@@ -266,28 +268,37 @@ describe("CostSourcesPanel", () => {
     expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
   });
 
-  it("reverts to the confirmed setting and records the error when a save fails after leaving the panel", async () => {
-    let rejectPut!: (reason?: unknown) => void;
-    const client = mockClient({
-      updatePricingSettings: vi.fn().mockImplementation(
-        () =>
-          new Promise<SettingsPricingResponse>((_resolve, reject) => {
-            rejectPut = reject;
-          }),
-      ),
-    });
-    const { getByTestId, store, unmount } = renderPanel(trackingOn, client);
+  it("reverts to the confirmed setting and publishes a notice when a save fails after leaving the panel", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+    try {
+      let rejectPut!: (reason?: unknown) => void;
+      const client = mockClient({
+        updatePricingSettings: vi.fn().mockImplementation(
+          () =>
+            new Promise<SettingsPricingResponse>((_resolve, reject) => {
+              rejectPut = reject;
+            }),
+        ),
+      });
+      const { getByTestId, store, unmount } = renderPanel(trackingOn, client);
 
-    fireEvent.click(getByTestId("cost-source-select-litellm"));
-    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm");
+      fireEvent.click(getByTestId("cost-source-select-litellm"));
+      expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm");
 
-    await waitFor(() => expect(rejectPut).toBeDefined());
-    unmount();
+      await waitFor(() => expect(rejectPut).toBeDefined());
+      unmount();
 
-    rejectPut(new Error("save failed after leaving"));
+      rejectPut(new Error("save failed after leaving"));
 
-    await waitFor(() => expect(store.state.error).toContain("save failed after leaving"));
-    expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+      await waitFor(() => {
+        const list = notices.index().get(noticeScopeKey(APP_SCOPE)) ?? [];
+        expect(list.some((n) => (n.detail ?? n.title).includes("save failed after leaving"))).toBe(true);
+      });
+      expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("models-dev");
+    } finally {
+      registerNoticePublisher(null);
+    }
   });
 
   it("does not clear an unrelated refresh error when a price save succeeds", async () => {
