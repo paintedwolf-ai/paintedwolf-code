@@ -103,6 +103,23 @@ if is_den_vite_pid 12345; then exit 0; else exit 1; fi
             0,
             "foreign vite binary referencing a Den path as a flag must not match",
         )
+        self.assertEqual(
+            self._run_is_den_vite_pid("node", "node node_modules/.bin/vite --port 1420", den).returncode,
+            0,
+            "relative vite path inside Den cwd must match",
+        )
+        self.assertNotEqual(
+            self._run_is_den_vite_pid("node", "node node_modules/.bin/vite --port 1420", sibling).returncode,
+            0,
+            "relative vite path inside another folder must not match",
+        )
+        self.assertNotEqual(
+            self._run_is_den_vite_pid(
+                "node", "node ../lycaon-den-other/node_modules/.bin/vite --port 1420", den
+            ).returncode,
+            0,
+            "relative vite path escaping Den via .. must not match",
+        )
 
     def test_reclaim_listen_port_signals_only_verified_den_vite_listener(self):
         den = str(ROOT / "lycaon-den")

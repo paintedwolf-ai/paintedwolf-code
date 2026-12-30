@@ -51,9 +51,33 @@ _path_in_dir() {
   [[ -n "${candidate}" && ( "${candidate}" == "${dir}" || "${candidate}" == "${dir}/"* ) ]]
 }
 
+_normalize_path() {
+  local raw="$1" part
+  local -a parts=() stack=()
+  local IFS='/'
+  read -r -a parts <<<"${raw}"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    case "${part}" in
+      ""|".") ;;
+      "..")
+        if (( ${#stack[@]} > 0 )); then
+          unset 'stack[${#stack[@]}-1]'
+          stack=("${stack[@]+"${stack[@]}"}")
+        fi
+        ;;
+      *) stack+=("${part}") ;;
+    esac
+  done
+  local joined=""
+  for part in ${stack[@]+"${stack[@]}"}; do
+    joined="${joined}/${part}"
+  done
+  printf '%s\n' "${joined:-/}"
+}
+
 # Development-server arguments can omit the checkout path.
 is_den_vite_pid() {
-  local pid="$1" base args cwd launch_target=""
+  local pid="$1" base args cwd launch_target="" resolved=""
   base="$(_listen_pid_base "${pid}")"
   case "${base}" in
     bun|node|vite) ;;
@@ -104,12 +128,19 @@ is_den_vite_pid() {
       *) return 1 ;;
     esac
   fi
-  if [[ "${launch_target}" == */* ]]; then
-    _path_in_dir "${launch_target}" "${_LISTEN_DEN}"
+  if [[ "${launch_target}" == /* ]]; then
+    resolved="$(_normalize_path "${launch_target}")"
+    _path_in_dir "${resolved}" "${_LISTEN_DEN}"
     return $?
   fi
   cwd="$(_listen_pid_cwd "${pid}")"
-  _path_in_dir "${cwd}" "${_LISTEN_DEN}"
+  [[ -n "${cwd}" ]] || return 1
+  if [[ "${launch_target}" == */* ]]; then
+    resolved="$(_normalize_path "${cwd}/${launch_target}")"
+    _path_in_dir "${resolved}" "${_LISTEN_DEN}"
+    return $?
+  fi
+  _path_in_dir "$(_normalize_path "${cwd}")" "${_LISTEN_DEN}"
 }
 
 _listen_pids() {
