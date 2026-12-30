@@ -189,21 +189,17 @@ export function createProjectRemoval(options: {
     }
     try {
       let request = pending.get(projectId);
-      let reviewedBackground: readonly ProjectBackgroundProcess[] | undefined;
       if (!request) {
         await options.prepare(projectId);
         const reviewed = await review(client, projectId, opts);
         request = reviewed.request;
-        reviewedBackground = reviewed.backgroundProcesses;
       }
       let result = await settle(client, projectId, request);
       while (result.failure_code === "root_busy") {
         pending.delete(projectId);
-        const fallbackBg: readonly RunningCommandSummary[] | undefined =
-          result.background_processes ?? reviewedBackground;
         const force = await options.confirm({
           title: "Delete project",
-          message: forceRemovalMessage(result, fallbackBg),
+          message: forceRemovalMessage(result, []),
           okLabel: "Delete anyway",
         });
         if (!force) return;

@@ -96,8 +96,7 @@ func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, root
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Tasks.List(fenceCtx, projectID,
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld)
+	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
 	if err != nil {
 		return err
 	}
