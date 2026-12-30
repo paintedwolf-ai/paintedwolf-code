@@ -2,6 +2,7 @@ package catalogload
 
 import (
 	"go/token"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,6 +27,11 @@ var preflightProbeCodes = []string{
 	preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
 	preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable,
 	preflight.CodeExtensionRecoveryConflict,
+}
+
+// PreflightProbeCodes returns the codes the readiness probes raise.
+func PreflightProbeCodes() []string {
+	return slices.Clone(preflightProbeCodes)
 }
 
 func notices(r *invariants.Run) *usernotice.Config {

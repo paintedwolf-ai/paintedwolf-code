@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/egressclass"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/session/stopping"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -56,10 +54,7 @@ func TestNoticeInputs(t *testing.T) {
 	transcript[noticeDir+stopping.PromptNotRestoredCode+".yaml"] = noticeCopy + "surfaces: [transcript]"
 	probes := noticeFiles()
 	probes["lycaon/internal/preflight/probe.go"] = "package preflight\n"
-	for _, code := range []string{preflight.CodeOSBelowFloor, preflight.CodeConfigDirUnwritable, preflight.CodeHostFileLimitReached,
-		preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, policycode.GitEngineUnavailable.String(),
-		preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
-		preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable} {
+	for _, code := range catalogload.PreflightProbeCodes() {
 		probes[noticeDir+code+".yaml"] = noticeCopy + "surfaces: [preflight]"
 	}
 	checkInputs(t, catalogload.Family, []inputPair{
