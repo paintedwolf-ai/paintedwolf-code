@@ -28,6 +28,10 @@ const (
 )
 
 func (f *frame) statements(ctx context.Context, list []commandsurface.Statement) (signal, error) {
+	return evalStatements(f, ctx, list)
+}
+
+func evalStatements(f *frame, ctx context.Context, list []commandsurface.Statement) (signal, error) {
 	for i, s := range list {
 		sig, err := f.statement(ctx, s)
 		if f.state.latch.halted(err) {
@@ -52,7 +56,7 @@ type statementFrameState struct {
 	publish        *eligibility
 }
 
-func (f *frame) saveStatementState() statementFrameState {
+func saveStatementState(f *frame) statementFrameState {
 	return statementFrameState{
 		start:          f.start,
 		rest:           f.rest,
@@ -64,7 +68,7 @@ func (f *frame) saveStatementState() statementFrameState {
 	}
 }
 
-func (f *frame) restoreStatementState(saved statementFrameState) {
+func restoreStatementState(f *frame, saved statementFrameState) {
 	f.start = saved.start
 	f.rest = saved.rest
 	f.errexitIgnored = saved.errexitIgnored
@@ -100,11 +104,11 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err != nil {
 		return signal{}, err
 	}
-	saved := f.saveStatementState()
+	saved := saveStatementState(f)
 	restored := false
 	restore := func() {
 		if !restored {
-			f.restoreStatementState(saved)
+			restoreStatementState(f, saved)
 			restored = true
 		}
 	}

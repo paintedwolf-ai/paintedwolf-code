@@ -15,58 +15,24 @@ import { ChangeSet, EditorState, Transaction, type ChangeSpec, type EditorSelect
 import { DocumentByteBudget } from "./document-size.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { isApiErrorCodeDocumentTooLarge, isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
+import { isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError, isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
-import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange, RetainedReplica } from "../../api/types.ts";
+import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import {
   decodeUpdate, documentOutbox, encodeUpdate, recoveryBytes,
   outboxDocument, type OutboxRecord, type DocumentOutbox, type PendingDocumentUpdate, type ReplicaCheckpoint,
 } from "./document-outbox.ts";
+import {
+  CHECKPOINT_BYTES, CHECKPOINT_IDLE_MS, EPOCH_REFUSAL, HUMAN_COMMAND, LOCAL,
+  MAX_PENDING_ENCODED_BYTES, RECOVERED_LOCAL, REMOTE, SEND_DELAY_MS,
+  buildRefusalCommitPlan, decodeDocumentState, estimateReplicaBytes, normalizeAcceptedDocument,
+  refusalMessage, retainedCheckpointIdentity, selectForeignOutboxRemovals,
+  type DocumentAuthorContext, type ReplicaStatus,
+} from "./document-replica-helpers.ts";
 
-const REMOTE = Symbol("accepted document update");
-const HUMAN_COMMAND = Symbol("accepted human document command");
-/** This window's own preserved edits, replayed into undo history after an interruption. */
-const RECOVERED_LOCAL = Symbol("recovered local document update");
-const LOCAL = Symbol("local document command");
-const SEND_DELAY_MS = 40;
-/** Undo history is captured once typing pauses; text durability never waits for it. */
-export const CHECKPOINT_IDLE_MS = 2000;
-/** Un-checkpointed update bytes that force a checkpoint at the next preservation. */
-const CHECKPOINT_BYTES = 4 * 1024 * 1024;
-const MAX_PENDING_ENCODED_BYTES = 16 * 1024 * 1024;
-const EPOCH_REFUSAL = "The document started a new history on the host, so your unsynchronized edits were set aside. Undo restores them.";
-
-function refusalMessage(error: LycaonApiError, count: number): string {
-  const edits = count === 1 ? "edit" : `${count} edits`;
-  if (isApiErrorCodeDocumentTooLarge(error.code)) {
-    return `The host refused your last ${edits}: the file would exceed the 4 MiB editor limit. Undo restores the refused text.`;
-  }
-  if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
-    return `The host no longer has this document, so your last ${edits} could not be delivered. Undo restores the text.`;
-  }
-  return `The host refused your last ${edits} (${error.message}). Undo restores the refused text.`;
-}
-
-export type ReplicaStatus = "preserving" | "pending" | "accepted" | "error";
-/** The chat focused while typing; the host records that chat's turn when it accepts the text. */
-export type DocumentAuthorContext = { sessionId: string };
-
-/** Completes a projected frame from its checkpoint and shares the decoded state with the replica. */
-export function decodeDocumentState(document: EditorDocument, base?: ReplicaCheckpoint): { confirmed: Y.Doc; text: string } {
-  const confirmed = new Y.Doc();
-  if (base && base.documentId === document.id && base.epoch === document.epoch) Y.applyUpdate(confirmed, decodeUpdate(base.synchronized ? base.state : base.confirmed.crdt_update), REMOTE);
-  Y.applyUpdate(confirmed, decodeUpdate(document.crdt_update), REMOTE);
-  return { confirmed, text: confirmed.getText("text").toString() };
-}
-
-/** A synchronized checkpoint lets the host return only the missing state. */
-export function retainedCheckpointIdentity(checkpoint: ReplicaCheckpoint): RetainedReplica | undefined {
-  if (!checkpoint.synchronized) return undefined;
-  return { document_id: checkpoint.documentId, epoch: checkpoint.epoch,
-    state_vector: encodeUpdate(Y.encodeStateVectorFromUpdate(decodeUpdate(checkpoint.state))), base_sha256: "" };
-}
+export { CHECKPOINT_IDLE_MS, decodeDocumentState, retainedCheckpointIdentity, type DocumentAuthorContext, type ReplicaStatus };
 
 export class DocumentReplica {
   doc = new Y.Doc();
@@ -796,9 +762,7 @@ export class DocumentReplica {
     if (frame.crdt_update) Y.applyUpdate(this.confirmed, decodeUpdate(frame.crdt_update), REMOTE);
     if (!frame.dirty) this.savedBase = undefined;
     else if (frame.base_content !== undefined) this.savedBase = frame.base_content;
-    const acceptedFrame: EditorDocument = { ...this.confirmedSnapshot, ...frame };
-    const { base_content: _base, command_history: _command, ...metadata } = acceptedFrame;
-    const document: EditorDocument = { ...this.confirmedSnapshot, ...metadata, crdt_update: "", state_vector: "" };
+    const document = normalizeAcceptedDocument(this.confirmedSnapshot, frame);
     this.confirmedSnapshot = document;
     if (document.epoch !== this.accepted.epoch) {
       // Nothing pending can join a new history; it is set aside one undo away.
@@ -823,33 +787,13 @@ export class DocumentReplica {
     this.refusalCleanupPending = true;
     void this.persist(async () => {
       const stored = await this.outbox.read(this.accepted.id);
-      const foreignRemovals: OutboxRecord[] = [];
-      for (const record of stored) {
-        if (record.kind === "checkpoint" && record.clientId !== this.clientId) {
-          foreignRemovals.push(record);
-        } else if (
-          record.kind === "update" &&
-          !record.acknowledged &&
-          record.clientId !== this.clientId &&
-          !this.retiredRecords.has(record.operationId) &&
-          !this.records.has(record.operationId)
-        ) {
-          foreignRemovals.push(record);
-        }
-      }
+      const foreignRemovals = selectForeignOutboxRemovals(stored, this.clientId, this.retiredRecords, this.records);
       const retired = [...this.retiredRecords.values()];
-      const replacement = this.replicaId && (this.checkpoint || retired.length || foreignRemovals.length)
-        ? { checkpoint: this.captureCheckpoint(), revision: this.history.revision, bytes: this.checkpointBytes, sequence: this.sequence }
-        : undefined;
-      const writes = replacement ? [replacement.checkpoint] : [];
-      const removals: OutboxRecord[] = [
-        ...retired,
-        ...foreignRemovals,
-        ...(!replacement && this.checkpoint ? [this.checkpoint] : []),
-      ];
-      const retention = !replacement && this.checkpoint
-        ? { document: this.outboxAddress(), clientId: this.clientId, retained: false }
-        : undefined;
+      const { replacement, writes, removals, retention } = buildRefusalCommitPlan({
+        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, foreignRemovals,
+        captureCheckpoint: () => this.captureCheckpoint(), historyRevision: this.history.revision,
+        checkpointBytes: this.checkpointBytes, sequence: this.sequence, outboxAddress: this.outboxAddress(), clientId: this.clientId,
+      });
       if (writes.length || removals.length || retention) {
         await this.outbox.commit(writes, removals, retention);
       }
@@ -966,9 +910,14 @@ export class DocumentReplica {
     if (this.checkpoint && this.checkpointFootprint?.value !== this.checkpoint) {
       this.checkpointFootprint = { value: this.checkpoint, bytes: recoveryBytes(this.checkpoint) };
     }
-    return 65536 + (this.savedBase?.length ?? 0) * 2 + this.text.length * 12 + this.history.estimatedBytes + this.history.state.doc.lines * 16
-      + (this.checkpoint ? this.checkpointFootprint?.bytes ?? 0 : 0)
-      + [...this.records.values()].reduce((sum, record) => sum + record.update.length * 2, 0);
+    return estimateReplicaBytes({
+      savedBaseLength: this.savedBase?.length ?? 0,
+      textLength: this.text.length,
+      historyBytes: this.history.estimatedBytes,
+      historyLines: this.history.state.doc.lines,
+      checkpointBytes: this.checkpoint ? this.checkpointFootprint?.bytes ?? 0 : 0,
+      records: this.records.values(),
+    });
   }
 
   private materialized?: { revision: number; text: string };

@@ -1,8 +1,6 @@
-import { SCAN_CATEGORY } from "../../../api/vocab.generated.ts";
 import {
   settingAnchor,
   settingLabel,
-  type SettingId,
 } from "../../../settings/settings-registry.ts";
 import { ChromeDragSurface } from "../../shell/ChromeDragSurface.tsx";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
@@ -45,6 +43,14 @@ import { renderDeviceScannerPreferences } from "./DeviceScannerPreferences.tsx";
 import { ProjectSettingsOverrideControl } from "../ProjectSettingsOverrideControl.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../../settings/security/project-settings-overlay-copy.ts";
 
+import {
+  DEFAULT_SCAN_RUNTIME_FORM,
+  SCANNER_SLOT_SETTINGS,
+  emptyCustomDraft,
+  scannerScopeKind,
+  type CustomScannerForm,
+} from "./scanners-panel-model.ts";
+
 type Props = {
   client: LycaonClient;
   projectId?: string;
@@ -53,59 +59,6 @@ type Props = {
   onOpenCounterpart?: () => void;
   onEnabledChange?: (enabled: boolean) => void;
 };
-
-type CustomScannerForm = {
-  id: string;
-  engine: string;
-  scope_kind: CreateCustomScannerRequest["scope_kind"];
-  command: string[];
-  output_parser: CreateCustomScannerRequest["output_parser"];
-  categories: CreateCustomScannerRequest["categories"];
-  label: string;
-  runtime: {
-    soft_limit_sec: number;
-    hard_limit_sec: number;
-    cpu_units: number;
-    parallelism: number;
-  };
-};
-
-const DEFAULT_SCAN_RUNTIME_FORM = {
-  soft_limit_sec: 900,
-  hard_limit_sec: 0,
-  cpu_units: 1,
-  parallelism: 1,
-};
-
-const SCANNER_SLOT_SETTINGS: Record<ScannerSlot, SettingId> = {
-  [SCAN_CATEGORY.SAST]: "scanner-sast",
-  [SCAN_CATEGORY.SCA]: "scanner-sca",
-  [SCAN_CATEGORY.SECRET]: "scanner-secret",
-};
-
-function emptyCustomDraft(): CustomScannerForm {
-  return {
-    id: "",
-    engine: "",
-    scope_kind: "source_driver",
-    command: [],
-    output_parser: "sarif",
-    categories: ["sast"],
-    label: "",
-    runtime: { ...DEFAULT_SCAN_RUNTIME_FORM },
-  };
-}
-
-function scannerScopeKind(slot: ScannerSlot): CreateCustomScannerRequest["scope_kind"] {
-  switch (slot) {
-    case "sast":
-      return "source_driver";
-    case "sca":
-      return "dependencies";
-    case "secret":
-      return "secrets";
-  }
-}
 
 export function ScannersSettingsPanel(props: Props) {
   let mutationSeq = 0;
