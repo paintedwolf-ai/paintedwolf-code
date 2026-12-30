@@ -543,7 +543,6 @@ GB04_GENERATED_SPECS: tuple[GB04GeneratedFamilySpec, ...] = (
             "citation_http_link",
             "citation_http_autolink",
             "citation_workspace_link",
-            "citation_verify",
             "citation_artifact",
             "literal_indented_code",
             "known_vs_unknown_bare_path",
