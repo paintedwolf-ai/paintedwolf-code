@@ -49,6 +49,10 @@ func (r *Terminal) runPTYCapture(
 		return PTYCaptureResult{}, err
 	}
 	defer r.jobs.remove(strings.TrimSpace(sessionID), strings.TrimSpace(handle))
+	return r.finishPTYCapture(ctx, sessionID, handle, limit)
+}
+
+func (r *Terminal) finishPTYCapture(ctx context.Context, sessionID, handle string, limit time.Duration) (PTYCaptureResult, error) {
 	stopAndWait := func(reason TerminationReason) error {
 		proc, lookupErr := r.jobs.lookup(sessionID, handle)
 		if lookupErr != nil {
@@ -106,6 +110,6 @@ func (r *Terminal) runPTYCapture(
 	}
 	return PTYCaptureResult{
 		Screen: snapshot.Screen, ExitCode: exitCode, TimedOut: !finished,
-		Boundary: confine.BoundaryOf(req.Launch.Confinement),
+		Boundary: snapshot.Boundary,
 	}, nil
 }

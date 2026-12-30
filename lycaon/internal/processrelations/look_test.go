@@ -231,3 +231,49 @@ func TestCommandRowsShareAnEarlierReadersTransaction(t *testing.T) {
 		t.Fatalf("first reader now sees %d runs", count)
 	}
 }
+
+func TestOutputCursorCannotPassAJobOutsideThePinnedSnapshot(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	first, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	a, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "watch", Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, "first\n")
+			close(first)
+			<-release
+			_, lastErr := io.WriteString(stdout, "last\n")
+			return bgprocess.ProgramJobResult{}, errors.Join(err, lastErr)
+		},
+	})
+	testutil.FailErr(t, "start producer", err)
+	testutil.AwaitClosed(t, "first write", first)
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	_, _, err = db.PinReadSnapshot(ctx, f.database)
+	testutil.FailErr(t, "pin earlier relation", err)
+	b := f.run(t, "middle\n")
+	resume()
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", a)
+	testutil.FailErr(t, "finish producer", err)
+	read := f.readers("session").Output
+	req := recordrelations.Request{Above: map[string]int64{"seq": 1}}
+	rows, _, err := read(ctx, req)
+	testutil.FailErr(t, "read pinned output", err)
+	for _, row := range rows {
+		if row.Seq > 1 {
+			t.Fatalf("cursor passed an unseen job: %+v", rows)
+		}
+	}
+	rows, _, err = read(t.Context(), req)
+	testutil.FailErr(t, "continue in a new statement", err)
+	var continued []string
+	for _, row := range rows {
+		if row.Seq > 1 {
+			continued = append(continued, row.TaskId)
+		}
+	}
+	if !slices.Equal(continued, []string{b, a}) {
+		t.Fatalf("continued output = %+v, want intervening job then original producer", rows)
+	}
+}
