@@ -71,30 +71,22 @@ func (f *mentionFolder) query(word string) MentionQuery {
 		}}
 }
 
-func (f *mentionFolder) expect(indexed bool, want ...Mention) {
+func (f *mentionFolder) expect(want ...Mention) {
 	f.t.Helper()
 	ask := f.catalog.Literals.Mentions
-	if indexed {
-		ask = f.catalog.Literals.IndexedMentions
-	}
 	f.reads.Store(0)
 	got, err := ask(f.t.Context(), f.query("Total"), f.paths)
 	testutil.FailErr(f.t, "ask for the word", err)
 	if !slices.Equal(got, want) {
 		f.t.Fatalf("%q mention the word as %v, want %v", f.paths, got, want)
 	}
-	if indexed && f.reads.Load() != 0 {
-		f.t.Fatalf("the index alone read %d texts", f.reads.Load())
-	}
 }
 
 func TestMentionsAreTheSameWithAndWithoutTheIndex(t *testing.T) {
 	f := newMentionFolder(t, map[string]string{"a.py": "def TOTAL(): pass\n", "b.py": "", "c.py": "unrelated text\n"})
-	f.expect(true, MentionUnknown, MentionAbsent, MentionUnknown)
-	f.expect(false, MentionPresent, MentionAbsent, MentionAbsent)
+	f.expect(MentionPresent, MentionAbsent, MentionAbsent)
 	f.index()
-	f.expect(true, MentionPossible, MentionAbsent, MentionAbsent)
-	f.expect(false, MentionPresent, MentionAbsent, MentionAbsent)
+	f.expect(MentionPresent, MentionAbsent, MentionAbsent)
 	if f.reads.Load() != 1 {
 		t.Fatalf("%d texts were read for the one file that the index leaves open", f.reads.Load())
 	}
@@ -105,12 +97,11 @@ func TestAChangedOrUnsavedTextIsNotAnsweredFromTheIndex(t *testing.T) {
 	f.index()
 	writeLiteralFixture(t, f.root, "a.py", "now it says total\n")
 	f.unsaved["b.py"] = "total\n"
-	f.expect(true, MentionUnknown, MentionUnknown, MentionAbsent)
-	f.expect(false, MentionPresent, MentionPresent, MentionAbsent)
+	f.expect(MentionPresent, MentionPresent, MentionAbsent)
 }
 
 func TestATextThatCannotBeReadIsUnknown(t *testing.T) {
 	f := newMentionFolder(t, map[string]string{"a.py": "total\n", "b.py": "other\n"})
 	f.refused = "a.py"
-	f.expect(false, MentionUnknown, MentionAbsent)
+	f.expect(MentionUnknown, MentionAbsent)
 }

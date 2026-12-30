@@ -31,11 +31,6 @@ type reach struct {
 	modules   map[string]map[string][]File
 	read      map[string]bool
 	err       error
-	// most bounds what is read, and tooMany is set when it did not suffice.
-	most      *UseLimit
-	tooMany   bool
-	readFiles int
-	readBytes int64
 }
 
 var _ origins = (*reach)(nil)
@@ -129,10 +124,11 @@ func (r *reach) need(files []File) {
 	var unread []File
 	for _, f := range files {
 		if !r.read[f.Path] {
+			r.read[f.Path] = true
 			unread = append(unread, f)
 		}
 	}
-	if r.err != nil || r.tooMany || len(unread) == 0 {
+	if r.err != nil || len(unread) == 0 {
 		return
 	}
 	pinned, err := unread, error(nil)
@@ -142,17 +138,6 @@ func (r *reach) need(files []File) {
 			paths[i] = f.Path
 		}
 		pinned, err = r.pin(paths...)
-	}
-	if err == nil && !r.fits(pinned) {
-		r.tooMany = true
-		return
-	}
-	for _, f := range unread {
-		r.read[f.Path] = true
-	}
-	for _, f := range pinned {
-		r.readFiles++
-		r.readBytes += f.Size
 	}
 	if err != nil {
 		r.err = err
@@ -228,21 +213,6 @@ func (r *reach) indexFile(f File) error {
 	}
 	d.finalizeExports()
 	return nil
-}
-
-// fits reports whether the limit still covers files.
-func (r *reach) fits(files []File) bool {
-	if r.most == nil {
-		return true
-	}
-	count, size := r.readFiles, r.readBytes
-	for _, f := range files {
-		if !r.read[f.Path] {
-			count++
-			size += f.Size
-		}
-	}
-	return count <= r.most.Files && size <= r.most.Bytes
 }
 
 func (r *reach) needModule(lang, module string) {

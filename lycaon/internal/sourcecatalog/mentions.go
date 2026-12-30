@@ -32,14 +32,6 @@ type MentionQuery struct {
 
 const mentionWorkers = 8
 
-// IndexedMentions answers from the literal index and reads no text. A file
-// that changed after the index read it is unknown.
-func (c *LiteralSearch) IndexedMentions(ctx context.Context, query MentionQuery, paths []string) ([]Mention, error) {
-	return query.each(ctx, paths, func(path string, need litprefilter.Requirement) Mention {
-		return c.indexedMention(query, path, need)
-	})
-}
-
 // Mentions reads every text that the literal index cannot rule out. A file
 // that cannot be read is unknown.
 func (c *LiteralSearch) Mentions(ctx context.Context, query MentionQuery, paths []string) ([]Mention, error) {
