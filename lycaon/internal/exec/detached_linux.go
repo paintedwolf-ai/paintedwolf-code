@@ -88,7 +88,8 @@ func (d *Detached) wait() {
 func (d *Detached) Exited() <-chan error { return d.exited }
 
 // Stop retains the unreaped leader until its final group signal has completed.
-func (d *Detached) Stop() {
+func (d *Detached) Stop() bool {
+	stopped := false
 	d.stop.Do(func() {
 		d.mu.Lock()
 		if d.reaped {
@@ -96,6 +97,7 @@ func (d *Detached) Stop() {
 			<-d.done
 			return
 		}
+		stopped = true
 		d.stopping = true
 		_ = d.signalGroup(d.leader, syscall.SIGTERM)
 		d.mu.Unlock()
@@ -111,4 +113,5 @@ func (d *Detached) Stop() {
 		d.mu.Unlock()
 		<-d.done
 	})
+	return stopped
 }
