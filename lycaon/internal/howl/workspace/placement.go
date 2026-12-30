@@ -260,27 +260,6 @@ func (d *Directory) placeUnderWriter(ctx context.Context, image shell.PreparedIm
 	return d.place(ctx, live, image)
 }
 
-type heldPlacer struct {
-	d   *Directory
-	key string
-}
-
-func (p heldPlacer) PlaceDecided(ctx context.Context, image shell.PreparedImage) error {
-	if image.RootID != p.key {
-		return ErrUnavailable
-	}
-	return p.d.placeUnderWriter(ctx, image)
-}
-
-func (p heldPlacer) DropImage(image shell.PreparedImage) error { return p.d.DropImage(image) }
-
-func (d *Directory) finishDecidedUnderWriter(ctx context.Context, key string) error {
-	if d.decisions == nil {
-		return nil
-	}
-	return d.decisions.Finish(ctx, key, heldPlacer{d: d, key: key})
-}
-
 // DropImage removes an image that no decided change needs any more.
 func (d *Directory) DropImage(image shell.PreparedImage) error { return d.dropImage(image.Image) }
 

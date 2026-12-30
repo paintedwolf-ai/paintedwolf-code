@@ -46,10 +46,6 @@ func (b *batch) sql() {
 	}
 }
 
-func (s *session) scanScript(ctx context.Context, r io.Reader, onDot func(line string) error, onStmt func(text string, toks []string) error) error {
-	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, onDot: onDot, onStmt: onStmt}
-	return b.run(ctx, s)
-}
 func (b *batch) push(ch byte) error {
 	b.read++
 	if b.read > sqlconn.MaxSQL*MaxStatements {

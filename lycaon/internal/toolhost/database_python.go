@@ -20,18 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-// databaseHelp describes how to query the project of one folder's database, for
-// as long as this chat may open it. The records alone have no such help.
-func databaseHelp(f *workspace.Frame) func(context.Context, string, string, bool) (string, error) {
-	return func(ctx context.Context, namespace, basename string, writable bool) (string, error) {
-		entry, err := f.Lookup(basename)
-		if err != nil || entry.Records() || f.Authorize(ctx, entry.Key) != nil {
-			return "", ctx.Err()
-		}
-		return renderWorkspaceHelp(ctx, namespace, basename, writable)
-	}
-}
-
 // Only the intersection of the Python workspace and the managed database
 // snapshot is visible. A raw broker is never copied to the guest. Python
 // stages writes only where both its own write access and the command's

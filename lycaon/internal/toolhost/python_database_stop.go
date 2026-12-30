@@ -62,47 +62,83 @@ func incompleteChangesStop(ds *portablepython.DatabaseSettlement, files *pythonr
 	return undeliveredReviewStop(ds)
 }
 
+type missingChangeBuckets struct {
+	conflicted []string
+	failed     []string
+	replaced   []string
+	unmerged   []string
+	unresolved []string
+	unsaved    []string
+	waiting    []string
+}
+
+func (b *missingChangeBuckets) empty() bool {
+	return len(b.conflicted) == 0 && len(b.failed) == 0 && len(b.replaced) == 0 &&
+		len(b.unmerged) == 0 && len(b.unresolved) == 0 && len(b.unsaved) == 0 && len(b.waiting) == 0
+}
+
+func sortedCompact(names []string) []string {
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 // missingChangesStop names every change that is not saved, by what the agent can
 // still do about it, or returns nil when all are.
 func missingChangesStop(tool string, programs ...programChanges) *toolrejection.ToolReject {
-	named := map[string][]string{}
+	var buckets missingChangeBuckets
 	var saved, held int64
 	restore := false
 	for _, program := range programs {
-		program.nameMissing(named)
+		program.nameMissing(&buckets)
 		saved += program.saved()
 		held += program.held()
 		restore = restore || program.databases != nil && program.databases.RestoreAvailable
 	}
-	if len(named) == 0 {
+	if buckets.empty() {
 		return nil
 	}
 	data := map[string]any{
 		"tool":                      tool,
 		"changes_saved":             saved,
-		"program_effects_final":     len(named["changes_waiting"]) == 0,
+		"program_effects_final":     len(buckets.waiting) == 0,
 		"program_completed_effects": saved + held,
-		"program_uncertain_effects": int64(len(named["changes_unresolved"])),
+		"program_uncertain_effects": int64(len(buckets.unresolved)),
 	}
 	if restore {
 		data["database_restore_available"] = true
 	}
-	for fact, names := range named {
-		slices.Sort(names)
-		data[fact] = slices.Compact(names)
+	if len(buckets.conflicted) > 0 {
+		data["changes_conflicted"] = sortedCompact(buckets.conflicted)
+	}
+	if len(buckets.failed) > 0 {
+		data["changes_failed"] = sortedCompact(buckets.failed)
+	}
+	if len(buckets.replaced) > 0 {
+		data["changes_replaced"] = sortedCompact(buckets.replaced)
+	}
+	if len(buckets.unmerged) > 0 {
+		data["changes_unmerged"] = sortedCompact(buckets.unmerged)
+	}
+	if len(buckets.unresolved) > 0 {
+		data["changes_unresolved"] = sortedCompact(buckets.unresolved)
+	}
+	if len(buckets.unsaved) > 0 {
+		data["changes_unsaved"] = sortedCompact(buckets.unsaved)
+	}
+	if len(buckets.waiting) > 0 {
+		data["changes_waiting"] = sortedCompact(buckets.waiting)
 	}
 	return &toolrejection.ToolReject{Code: policycode.CommandChangesIncomplete, Data: data, NoFallback: true}
 }
 
-func (p programChanges) nameMissing(named map[string][]string) {
-	name := func(fact, name string) { named[fact] = append(named[fact], name) }
+func (p programChanges) nameMissing(b *missingChangeBuckets) {
 	if p.databases != nil {
 		for _, root := range p.databases.RootOutcomes {
 			switch root.Outcome {
 			case portablepython.DatabaseDecided:
-				name("changes_waiting", root.Root)
+				b.waiting = append(b.waiting, root.Root)
 			case portablepython.DatabaseIncomplete:
-				name("changes_replaced", root.Root)
+				b.replaced = append(b.replaced, root.Root)
 			case portablepython.DatabasePublished, portablepython.DatabaseRefused, portablepython.DatabaseDiscarded:
 			}
 		}
@@ -111,26 +147,26 @@ func (p programChanges) nameMissing(named map[string][]string) {
 		return
 	}
 	for _, target := range p.files.Waiting {
-		name("changes_waiting", target.RelPath)
+		b.waiting = append(b.waiting, target.RelPath)
 	}
 	for _, failed := range p.files.Failed {
 		switch failed.Reason {
 		case pythonruntime.FileChangeConflict:
-			name("changes_conflicted", failed.Target.RelPath)
+			b.conflicted = append(b.conflicted, failed.Target.RelPath)
 		case pythonruntime.FileChangeUnmerged:
-			name("changes_unmerged", failed.Target.RelPath)
+			b.unmerged = append(b.unmerged, failed.Target.RelPath)
 		case pythonruntime.FileChangeUnsaved:
-			name("changes_unsaved", failed.Target.RelPath)
+			b.unsaved = append(b.unsaved, failed.Target.RelPath)
 		case pythonruntime.FileChangeUnresolved:
-			name("changes_unresolved", failed.Target.RelPath)
+			b.unresolved = append(b.unresolved, failed.Target.RelPath)
 		case pythonruntime.FileChangeRefused, pythonruntime.FileChangeDependent, pythonruntime.FileChangeStopped, pythonruntime.FileChangeFailed:
-			name("changes_failed", failed.Target.RelPath)
+			b.failed = append(b.failed, failed.Target.RelPath)
 		}
 	}
 	if p.files.PartialFailure != nil {
 		// The settlement ended before it changed anything.
 		for _, target := range p.files.Discarded {
-			name("changes_failed", target.RelPath)
+			b.failed = append(b.failed, target.RelPath)
 		}
 	}
 }

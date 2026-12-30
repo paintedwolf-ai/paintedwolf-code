@@ -637,9 +637,6 @@ host_facts:
  - name: paintedwolf.changes_waiting
    type: list<string>
    diagnostic: true
- - name: paintedwolf.database_admission
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
@@ -740,9 +737,6 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.database_shape_without_rowid
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_stale
    type: bool
    diagnostic: true
  - name: paintedwolf.database_resume

@@ -99,7 +99,7 @@ func (s *settlement) settle(ctx context.Context, clean bool) (*DatabaseSettlemen
 	}
 	if err != nil {
 		plan.release(ctx)
-		return s.refuse(ctx, plan, err)
+		return s.refuse(plan, err)
 	}
 	return s.carryOut(ctx, plan, record)
 }
@@ -240,7 +240,7 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 
 // refuse answers for a settlement that changed nothing. What was approved for
 // it stays approved for the next attempt.
-func (s *settlement) refuse(ctx context.Context, plan *settlementPlan, err error) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
+func (s *settlement) refuse(plan *settlementPlan, err error) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
 	var conflict *pythondocuments.RevisionConflictError
 	var refused *toolrejection.ChangeRefused
 	reason := string(shell.Kind(err))
