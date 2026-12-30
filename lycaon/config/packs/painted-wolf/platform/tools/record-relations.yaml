@@ -504,7 +504,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
-    untrusted: [summary]
+    untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
     fields:
@@ -547,7 +547,7 @@ relations:
       - { field: api.AdvisoryRef.cve_ids, drop: derived }
       - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
       - { field: api.AdvisoryRef.aliases, drop: derived }
-      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.package, column: package_name }
       - { field: api.AdvisoryRef.severity_source, drop: derived }
       - { field: api.AdvisoryRef.cvss, drop: derived }
       - { field: api.AdvisoryRef.fixed_versions, drop: derived }
@@ -555,6 +555,15 @@ relations:
       - { field: api.SecurityFindingHistory.introduced_at, column: introduced_at }
       - { field: api.SecurityFindingHistory.introduced_snapshot_id, column: scan_revision }
       - { field: api.SecurityFindingHistory.introduced_scan_id, column: introduced_scan_id }
+  finding_requirements:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [requirement, version]
+    persistable: true
+    completeness: retained_body
+    reader: none
   scan_groups:
     database: root
     kind: root
