@@ -13,13 +13,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/flushhelper"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func setExecutablePathFnForTest(a *Adapter, fn func() (string, error)) {
@@ -172,36 +172,33 @@ func TestFuseBarrierFlushHelperSubprocessRegistrationAndCancellation(t *testing.
 	var runningPID int
 	select {
 	case runningPID = <-startedCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for paused child helper to start")
+	case earlyErr := <-errCh:
+		t.Fatalf("helper ended before starting: %v", earlyErr)
+	case <-t.Context().Done():
+		t.Fatal("test ended before paused child helper started")
 	}
 	if runningPID <= 0 || runningPID == os.Getpid() {
 		t.Fatalf("expected valid child helper PID, got %d", runningPID)
 	}
-	pauseDeadline := time.Now().Add(5 * time.Second)
-	for {
+	testutil.WaitFor(t, "helper pause file written", func() bool {
+		select {
+		case earlyErr := <-errCh:
+			t.Fatalf("helper ended before writing pause file: %v", earlyErr)
+		default:
+		}
 		raw, rErr := os.ReadFile(pauseFile)
-		if rErr == nil {
-			if pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw))); pErr == nil && pid > 0 {
-				break
-			}
+		if rErr != nil {
+			return false
 		}
-		if time.Now().After(pauseDeadline) {
-			t.Fatalf("timed out waiting for pause file %s to record helper PID (last=%q err=%v)", pauseFile, string(raw), rErr)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return pErr == nil && pid > 0
+	})
 	if active := activeHelperPIDsForView(adp, "view-helper-unit"); len(active) != 1 || active[0] != runningPID {
 		t.Fatalf("expected active helper PID [%d] while paused, got %v", runningPID, active)
 	}
 
 	cancel()
-	var cErr error
-	select {
-	case cErr = <-errCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for canceled helper to terminate")
-	}
+	cErr := testutil.Receive(t, "canceled helper exit", errCh)
 	if !errors.Is(cErr, context.Canceled) || classifyBarrierError(cErr) != adapter.ReasonContextCanceled {
 		t.Fatalf("expected context.Canceled / ReasonContextCanceled after helper cancellation, got %v", cErr)
 	}
@@ -263,37 +260,34 @@ func TestFuseMountedBarrierFlushCancelAndAbortOrdering(t *testing.T) {
 	var runningPID int
 	select {
 	case runningPID = <-startedCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for mounted barrier helper to start")
+	case earlyErr := <-errCh:
+		t.Fatalf("mounted barrier helper ended before starting: %v", earlyErr)
+	case <-t.Context().Done():
+		t.Fatal("test ended before mounted barrier helper started")
 	}
 	if runningPID <= 0 || runningPID == os.Getpid() {
 		t.Fatalf("expected mounted CheckpointBarrier to spawn child helper PID, got %d", runningPID)
 	}
-	pauseDeadline := time.Now().Add(5 * time.Second)
-	for {
+	testutil.WaitFor(t, "mounted helper pause file written", func() bool {
+		select {
+		case earlyErr := <-errCh:
+			t.Fatalf("mounted barrier helper ended before writing pause file: %v", earlyErr)
+		default:
+		}
 		raw, rErr := os.ReadFile(pauseFile)
-		if rErr == nil {
-			if pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw))); pErr == nil && pid > 0 {
-				break
-			}
+		if rErr != nil {
+			return false
 		}
-		if time.Now().After(pauseDeadline) {
-			t.Fatalf("timed out waiting for mounted pause file %s to record helper PID (last=%q err=%v)", pauseFile, string(raw), rErr)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		return pErr == nil && pid > 0
+	})
 	if active := activeHelperPIDsForView(adp, viewID); len(active) != 1 || active[0] != runningPID {
 		t.Fatalf("expected active helper PID [%d] on mounted view, got %v", runningPID, active)
 	}
 
 	// Cancel the in-flight barrier helper before aborting/stopping the FUSE server and releasing the mount.
 	cancel()
-	var cErr error
-	select {
-	case cErr = <-errCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for canceled mounted barrier helper")
-	}
+	cErr := testutil.Receive(t, "canceled mounted barrier helper", errCh)
 	var aErr *adapter.AdapterError
 	if !errors.As(cErr, &aErr) || aErr.ReasonCode != adapter.ReasonContextCanceled || !errors.Is(cErr, context.Canceled) {
 		t.Fatalf("expected ReasonContextCanceled AdapterError on barrier cancel, got %v", cErr)

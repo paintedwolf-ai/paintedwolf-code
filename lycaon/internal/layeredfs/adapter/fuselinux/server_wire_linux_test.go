@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -350,13 +351,8 @@ func TestCloseSettlesWaitersQueuedAndGatedRequests(t *testing.T) {
 
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- w.srv.Close() }()
-	select {
-	case err := <-closeDone:
-		if err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Close blocked on gated mutation or queued request without prior unblock")
+	if err := testutil.Receive(t, "Close settles gated and queued requests", closeDone); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 	if got := w.srv.LockWaiterCountForTest(); got != 0 {
 		t.Fatalf("waiters after Close = %d", got)

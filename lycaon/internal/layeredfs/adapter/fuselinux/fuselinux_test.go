@@ -12,7 +12,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/fuselinux"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func confinementVerified(context.Context, adapter.ProbeConfig) error { return nil }
@@ -298,14 +298,8 @@ func TestImmediateCoherenceAndBackgroundProcessStability(t *testing.T) {
 	}
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- bgCmd.Wait() }()
-	select {
-	case err := <-waitDone:
-		if err != nil {
-			t.Fatalf("background watcher exited with error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		stopBG()
-		t.Fatal("timed out waiting for background watcher shutdown")
+	if err := testutil.Receive(t, "background watcher shutdown", waitDone); err != nil {
+		t.Fatalf("background watcher exited with error: %v", err)
 	}
 }
 
