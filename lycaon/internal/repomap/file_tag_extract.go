@@ -43,28 +43,12 @@ func cleanTagName(langName, name string) string {
 	return strings.Join(strings.Fields(name), " ")
 }
 
-// Bounds on the text carried with a tag.
-const (
-	signatureRunes = 160
-	docRunes       = 240
-)
-
-func boundRunes(text string, limit int) string {
-	runes := []rune(strings.TrimSpace(text))
-	if len(runes) > limit {
-		runes = runes[:limit]
-	}
-	return string(runes)
-}
-
 func signatureLine(lines []string, line int) string {
 	if line < 1 || line > len(lines) {
 		return ""
 	}
 	return boundRunes(lines[line-1], signatureRunes)
 }
-
-var commentMarkers = []string{"///", "//!", "//", "/**", "/*", "*/", "*", "#", "--", "\"\"\""}
 
 // leadingComment joins the comment lines directly above a definition; a
 // blank line ends it, and attributes between comment and definition are skipped.

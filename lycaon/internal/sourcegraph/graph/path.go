@@ -96,6 +96,20 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	return s.loadSubset(ctx, key, tables, files, partial || !known, naming, nil)
 }
 
+// overlay pins a subset of files over an existing View.
+type overlay struct {
+	View
+	files   []File
+	partial bool
+}
+
+func (o overlay) Files(_ context.Context, _ Reads) ([]File, error) {
+	if o.partial {
+		return o.files, ErrInventoryPartial
+	}
+	return o.files, nil
+}
+
 // loadSubset answers from a source over files alone and keeps it under key.
 // The naming files decide what its modules and imports are called.
 func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, naming []File, bind *Stored) (relation.Snapshot, error) {

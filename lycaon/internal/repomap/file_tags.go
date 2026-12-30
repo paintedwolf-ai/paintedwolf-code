@@ -67,7 +67,7 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 	}
 	doc = &Document{Tree: parsed.tree, Definitions: parsed.facts.Definitions}
 	out = parsed.facts.FileTags(relHint, entry.Name, src)
-	regions := EmbeddedRegions(ctx, entry.Name, parsed.tree)
+	regions := EmbeddedRegions(ctx, entry.Name, parsed.tree, src)
 	if len(regions) == 0 {
 		return out, doc
 	}

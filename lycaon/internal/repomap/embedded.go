@@ -32,11 +32,11 @@ type EmbeddedRegion struct {
 // order. The support catalog says which languages hold scripts. Blank regions
 // and scripts that hold data are left out. It stops after one region more than
 // a reader may parse.
-func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree) []EmbeddedRegion {
+func EmbeddedRegions(ctx context.Context, host string, tree *gotreesitter.Tree, src []byte) []EmbeddedRegion {
 	if !filekind.EmbedsScripts(host) || tree == nil || tree.RootNode() == nil {
 		return nil
 	}
-	w := regionWalk{walk: newTreeWalk(ctx, host, tree), undeclared: "javascript"}
+	w := regionWalk{walk: newTreeWalk(ctx, host, tree, src), undeclared: "javascript"}
 	if host == "astro" { // Astro compiles every script as TypeScript.
 		w.undeclared = "typescript"
 	}

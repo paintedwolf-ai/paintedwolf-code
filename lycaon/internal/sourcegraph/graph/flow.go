@@ -39,7 +39,7 @@ func (d *document) slots(i int) {
 		d.goLocals(i)
 	}
 	n := d.unit.nodes[i]
-	enclosing := d.enclosing[i]
+	enclosing := d.owner[i]
 	if b, ok := d.definitions[i]; ok && b.kind == "function" {
 		if params := d.unit.params(i); len(params) != 0 {
 			for position, p := range params {
@@ -155,9 +155,9 @@ func (pass *flowPass) flow(i int) {
 	if n.Parent < 0 {
 		return
 	}
-	if n.Kind == "defer_statement" && d.enclosing[i] != 0 {
+	if n.Kind == "defer_statement" && d.owner[i] != 0 {
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
-			d.edge(j, d.enclosing[i], relation.EdgeEffect, "possible")
+			d.edge(j, d.owner[i], relation.EdgeEffect, "possible")
 		}
 		d.gap(i, "edges", "deferred_effect")
 	}

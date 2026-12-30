@@ -71,7 +71,7 @@ func (p *Parser) parse(ctx context.Context, f graph.File, src []byte, held *repo
 		return p.project(ctx, *entry, src, 0, held, nil)
 	}
 	var listed []repomap.EmbeddedRegion
-	r, err := p.project(ctx, *entry, src, 0, held, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, f.Lang, tree) })
+	r, err := p.project(ctx, *entry, src, 0, held, func(tree *ts.Tree) { listed = repomap.EmbeddedRegions(ctx, f.Lang, tree, src) })
 	if err != nil {
 		return graph.Syntax{}, err
 	}

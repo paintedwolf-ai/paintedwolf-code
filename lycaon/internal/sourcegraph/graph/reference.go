@@ -78,7 +78,7 @@ func (s *Source) refers(ctx context.Context, r *reach, f File, at Place) ([]Decl
 	defer s.cache.unpin(e)
 	u := e.data
 	i, offset := u.locate(at)
-	if i <= 0 || u.unread(i) {
+	if i <= 0 || u.fault(i) {
 		return nil, nil
 	}
 	if provider.scope == structural {
@@ -150,7 +150,7 @@ func (d *document) refersTo(o origins, i, offset int) []decl {
 		if site := d.calledAt(i); site > 0 {
 			c := d.callReference(site)
 			if c.basis == relation.ReasonConstructorCall && !u.obscures(c.target) {
-				c.options, c.basis = d.lookup(site, c.target, &c.deferred)
+				c.options, c.basis = d.lookup(site, c.target, &c)
 			}
 			return d.declared(o, c)
 		}
@@ -241,7 +241,7 @@ func (d *document) importMeaning(o origins, imp imported, i int) []decl {
 	module := imp.module
 	if imp.name != "" || d.usesModulePaths() {
 		var c callReference
-		c.options, c.basis = d.lookupImport(imp, i, "", false, &c.deferred)
+		c.options, c.basis = d.lookupImport(imp, i, "", false, &c)
 		if found := d.declared(o, c); len(found) > 0 {
 			return found
 		}
@@ -349,7 +349,7 @@ func (d *document) plainReference(o origins, i, end int) []decl {
 		}
 	}
 	c := callReference{target: target}
-	c.options, c.basis = d.lookup(i, target, &c.deferred)
+	c.options, c.basis = d.lookup(i, target, &c)
 	found := d.declared(o, c)
 	if len(found) == 0 && !qualified {
 		if imp, ok := d.importInScope(i, target); ok {
@@ -393,16 +393,36 @@ func (u *unit) freeName(i int) bool {
 	return true
 }
 
+func bindAlone(ctx context.Context, u *unit, layout sourceLayout) (*document, error) {
+	a := newAnalysis(rows{}, demand{})
+	a.layout = layout
+	if err := a.index(ctx, "", u); err != nil {
+		return nil, err
+	}
+	d := a.docs[0]
+	for i := range u.nodes {
+		if u.fault(i) {
+			continue
+		}
+		d.formImport(i)
+		d.loadImport(i)
+		d.slots(i)
+	}
+	d.finalizeExports()
+	return d, nil
+}
+
 func (d *document) importInScope(i int, name string) (imported, bool) {
-	for owner := d.owner[i]; ; owner = d.owner[owner] {
-		k := symbol{owner, name}
-		if d.pyWrites[k] || d.shadowed(k, i) || len(d.symbols[k]) > 0 {
+	for f := range d.frames(i) {
+		k := symbol{f.owner, name}
+		if d.pyWrites[k] || f.shadowed(name, i) || len(f.declared(name)) > 0 {
 			return imported{}, false
 		}
-		if imp, ok := d.imports[k]; ok || owner == 0 {
-			return imp, ok
+		if imp, ok := f.imported(name); ok {
+			return imp, true
 		}
 	}
+	return imported{}, false
 }
 
 // linked answers for a document language, whose references join it to files

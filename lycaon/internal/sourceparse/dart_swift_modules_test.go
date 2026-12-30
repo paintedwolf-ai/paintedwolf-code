@@ -34,6 +34,9 @@ func dartLayouts() map[string]identityFixture {
 			caller, []string{"drawer/lib/drawer.dart"}},
 		"dart package nothing asks for": {project("package:other/prices.dart", nil), caller, none},
 		"dart malformed":                {project("package:till/till.dart", workspace{"app/pubspec.yaml": "name: [\n"}), caller, none},
+		"dart relative file":            {project("prices.dart", nil), caller, []string{"app/lib/prices.dart"}},
+		"dart absolute path":            {project("/prices.dart", nil), caller, none},
+		"dart path without extension":   {project("prices", nil), caller, none},
 	}
 }
 
