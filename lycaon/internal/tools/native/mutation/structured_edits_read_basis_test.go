@@ -452,3 +452,55 @@ func TestCodeRewriteRecorderFailureAbortsBeforeEffect(t *testing.T) {
 		t.Fatalf("editor document mutated despite recorder refusal: rev=%d (want %d) draft=%q", afterDoc.Revision, doc.Revision, afterDoc.Draft)
 	}
 }
+
+func TestStructuredEditAndReplaceLinesRecordSourceRevisionPin(t *testing.T) {
+	initial := "alpha\nbeta\n"
+	wantSHA := textfile.StringSHA256(initial)
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want string
+	}{
+		{
+			name: "edit",
+			argv: []string{"edit", "--path", "input.txt", "--old-string", "beta", "--new-string", "gamma"},
+			want: "alpha\ngamma\n",
+		},
+		{
+			name: "replace-lines",
+			argv: []string{"replace-lines", "--path", "input.txt", "--start", "2", "--end", "2", "--content", "gamma"},
+			want: "alpha\ngamma\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"input.txt": initial})
+			r := h.run("", tc.argv...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("%s failed: err=%v result=%+v", tc.name, r.err, r.result)
+			}
+			if got := h.read("input.txt"); got != tc.want {
+				t.Fatalf("disk content = %q, want %q", got, tc.want)
+			}
+			var recorded []toolcontract.ExecutionRevision
+			for _, pins := range h.pins.pins {
+				recorded = append(recorded, pins...)
+			}
+			if len(recorded) != 1 {
+				t.Fatalf("%s recorded %d revision pins, want 1", tc.name, len(recorded))
+			}
+			pin := recorded[0]
+			if pin.Role != toolcontract.SourceRevision {
+				t.Fatalf("%s pin role = %q, want %q", tc.name, pin.Role, toolcontract.SourceRevision)
+			}
+			if pin.Path != "input.txt" || pin.RootID != h.project.Roots[0].ID {
+				t.Fatalf("%s pin identity = (root=%q path=%q), want (root=%q path=%q)",
+					tc.name, pin.RootID, pin.Path, h.project.Roots[0].ID, "input.txt")
+			}
+			if pin.ContentSHA256 != wantSHA || pin.ContentBytes != int64(len(initial)) {
+				t.Fatalf("%s pin digest = (sha=%s bytes=%d), want (sha=%s bytes=%d)",
+					tc.name, pin.ContentSHA256, pin.ContentBytes, wantSHA, len(initial))
+			}
+		})
+	}
+}
