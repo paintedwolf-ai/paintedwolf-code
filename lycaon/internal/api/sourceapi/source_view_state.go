@@ -123,10 +123,11 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 		WorkspaceID: view.workspaceID, Intent: intent, Roots: view.navigation.roots, OutsideLocations: view.navigation.outsideLocations(), WorkerWorkspaces: workerWorkspaces, WorkersUnavailable: view.navigation.workersUnavailable, LoadingDirectories: view.navigation.tree.LoadingDirectories()}}, nil
 }
 
-// sourceViewPublication identifies what a client can observe; renewing the lease is not a change.
+// Lease renewals and pending reads can change while the same tree still serves frames.
 func sourceViewPublication(snapshot wire.SourceView) ([sha256.Size]byte, error) {
 	if tree := snapshot.Tree; tree != nil {
 		observed := *tree
+		observed.LoadingDirectories = 0
 		observed.ExpiresAt = time.Time{}
 		snapshot = wire.SourceView{Tree: &observed}
 	} else if comparison := snapshot.Comparison; comparison != nil {
@@ -158,7 +159,6 @@ func (s *Views) publishSourceView(view *sourceView) {
 	unchanged := publication == view.published
 	if !unchanged {
 		view.published = publication
-		view.announced = [2]wire.SourceView{view.announced[1], snapshot}
 	}
 	view.mu.Unlock()
 	if unchanged {
