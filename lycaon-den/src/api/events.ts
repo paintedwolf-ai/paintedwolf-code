@@ -453,7 +453,7 @@ export function subscribeEvents(
     }
     if (stale()) return;
     const cursor = await runReconcile(reason);
-    if (!closed && typeof cursor === "string" && cursor.trim()) {
+    if (!stale() && typeof cursor === "string" && cursor.trim()) {
       afterCursor = cursor.trim();
     }
   };
