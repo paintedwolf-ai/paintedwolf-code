@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -75,6 +76,52 @@ func TestFixtureWholeNumbersPreserveInt64Max(t *testing.T) {
 	runner, err := NewConformanceRunner("")
 	testutil.FailErr(t, "runner", err)
 	testutil.FailErr(t, "run int64-max fixture", runner.RunFixture(t.Context(), fx))
+
+	for name, literal := range map[string]string{
+		"above_int64_max": "9223372036854775808",
+		"below_int64_min": "-9223372036854775809",
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := strings.ReplaceAll(raw, "9223372036854775807", literal)
+			if _, decErr := decodeFixture([]byte(bad)); decErr == nil {
+				t.Fatalf("%s: out-of-range integer %s was accepted", name, literal)
+			}
+		})
+	}
+
+	// Whole numbers decoded by fixtureNumbers (int64) must reach GuardContext fields.
+	ctxRaw := `{
+		"id": "whole-to-ctx",
+		"rule": {
+			"spec_version": "1.0",
+			"id": "CTX_INT",
+			"kind": "policy",
+			"on": "tool.pre_invoke",
+			"selector": {},
+			"when": "tool == \"read\"",
+			"effect": "block"
+		},
+		"input": {
+			"anchor": "tool.pre_invoke",
+			"facts": {
+				"tool": "read",
+				"content_segment_count": 7,
+				"repeat_count": 3,
+				"deferred_unactivated": 2,
+				"prompt_injection_score": 1,
+				"jailbreak_score": 0
+			}
+		},
+		"expected": {"decision": "block"}
+	}`
+	ctxFx, err := decodeFixture([]byte(ctxRaw))
+	testutil.FailErr(t, "decode whole-to-ctx fixture", err)
+	gc := factsToContext(ctxFx.Input.Facts)
+	if gc.Content.ContentSegmentCount != 7 || gc.Counters.RepeatCount != 3 || gc.Counters.DeferredUnactivated != 2 || gc.Content.PromptInjectionScore != 1 || gc.Content.JailbreakScore != 0 {
+		t.Fatalf("factsToContext dropped whole numbers: seg=%d repeat=%d deferred=%d pi=%v jb=%v",
+			gc.Content.ContentSegmentCount, gc.Counters.RepeatCount, gc.Counters.DeferredUnactivated,
+			gc.Content.PromptInjectionScore, gc.Content.JailbreakScore)
+	}
 }
 
 func TestFixtureMalformedExpectedValuesAreRefused(t *testing.T) {

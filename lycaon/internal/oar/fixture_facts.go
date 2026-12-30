@@ -92,8 +92,8 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setStringList("content_trust_tiers", &gc.Content.ContentTrustTiers)
 	setStringList("content_sources", &gc.Content.ContentSources)
 	setStringList("principal_roles", &gc.Session.PrincipalRoles)
-	if v, ok := facts["content_segment_count"].(float64); ok {
-		gc.Content.ContentSegmentCount = int64(v)
+	if v, ok := asFixtureInt64(facts["content_segment_count"]); ok {
+		gc.Content.ContentSegmentCount = v
 	}
 	setBool := func(key string, dst *bool) {
 		if v, ok := facts[key].(bool); ok {
@@ -134,17 +134,17 @@ func factsToContext(facts map[string]any) *GuardContext {
 			}
 		}
 	}
-	if v, ok := facts["prompt_injection_score"].(float64); ok {
+	if v, ok := asFixtureFloat64(facts["prompt_injection_score"]); ok {
 		gc.Content.PromptInjectionScore = v
 	}
-	if v, ok := facts["jailbreak_score"].(float64); ok {
+	if v, ok := asFixtureFloat64(facts["jailbreak_score"]); ok {
 		gc.Content.JailbreakScore = v
 	}
-	if v, ok := facts["repeat_count"].(float64); ok {
-		gc.Counters.RepeatCount = int64(v)
+	if v, ok := asFixtureInt64(facts["repeat_count"]); ok {
+		gc.Counters.RepeatCount = v
 	}
-	if v, ok := facts["deferred_unactivated"].(float64); ok {
-		gc.Counters.DeferredUnactivated = int64(v)
+	if v, ok := asFixtureInt64(facts["deferred_unactivated"]); ok {
+		gc.Counters.DeferredUnactivated = v
 	}
 	if m, ok := facts["path_outside_scope_by_tool"].(map[string]any); ok {
 		gc.Access.PathOutsideScopeByTool = map[string]bool{}

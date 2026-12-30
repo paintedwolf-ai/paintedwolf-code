@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -272,5 +273,39 @@ func TestOccurrenceActivationCacheReflectsLazyProvidersAndCounters(t *testing.T)
 		if hit == nil || len(hit.Vectors) != 1 || !hit.Vectors[0].Recomposes || hit.Vectors[0].Decision != expected {
 			t.Fatalf("rule %s observed facts disagree with the decision: %+v", rule.ID, hit)
 		}
+	}
+}
+
+func TestBlockRunKeyGroupsRegisteredCodeAndCountsSameDocumentRule(t *testing.T) {
+	counters := NewCounterStore()
+	gc := NewGuardContext()
+	gc.Session.SessionID = "sess-run-key"
+	gc.Invocation.Tool = "read"
+
+	// Same document rule twice counts twice.
+	docRuleA := &Decision{Rule: "DOC_RULE_A", Effect: oarcore.EffectBlock}
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, docRuleA)
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, docRuleA)
+	counters.applyRunCounts(gc, AnchorToolPreInvoke)
+	if got := gc.Counters.SameCodeRejectRun; got != 2 {
+		t.Fatalf("same document rule twice: SameCodeRejectRun = %d, want 2", got)
+	}
+
+	// Different document rule resets the streak to 1.
+	docRuleB := &Decision{Rule: "DOC_RULE_B", Effect: oarcore.EffectBlock}
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, docRuleB)
+	counters.applyRunCounts(gc, AnchorToolPreInvoke)
+	if got := gc.Counters.SameCodeRejectRun; got != 1 {
+		t.Fatalf("different document rule: SameCodeRejectRun = %d, want 1", got)
+	}
+
+	// Two different rules with the same registered code (other than ApprovalRuleDenied) count together.
+	regA := &Decision{Rule: "REG_A", Code: policycode.CommandEffectNotAllowed, Effect: oarcore.EffectBlock}
+	regB := &Decision{Rule: "REG_B", Code: policycode.CommandEffectNotAllowed, Effect: oarcore.EffectBlock}
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, regA)
+	counters.recordOccurrence(gc, AnchorToolPreInvoke, regB)
+	counters.applyRunCounts(gc, AnchorToolPreInvoke)
+	if got := gc.Counters.SameCodeRejectRun; got != 2 {
+		t.Fatalf("two rules sharing registered code: SameCodeRejectRun = %d, want 2", got)
 	}
 }

@@ -230,7 +230,7 @@ func (l *Loader) compileEntries(entries []hintregistry.Entry, tier Tier, source 
 		if len(ent.NextSteps) > 0 {
 			steps, err := DecodeNextSteps(ent.NextSteps)
 			if err != nil {
-				errs = append(errs, fmt.Sprintf("%s next-steps: %v", ent.Code, err))
+				errs = append(errs, fmt.Sprintf("%s %s next-steps: %v", ent.Path, ent.Code, err))
 				continue
 			}
 			rule.NextSteps = steps
