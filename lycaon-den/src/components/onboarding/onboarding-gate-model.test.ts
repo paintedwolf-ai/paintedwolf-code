@@ -15,6 +15,9 @@ describe("needsOnboardingConfig", () => {
     expect(
       needsOnboardingConfig({ readyProviderCount: 0, hasDefaultModel: false }),
     ).toBe(true);
+    expect(
+      needsOnboardingConfig({ readyProviderCount: 0, hasDefaultModel: true }),
+    ).toBe(true);
   });
 
   it("is true when providers exist but default model is unset", () => {
