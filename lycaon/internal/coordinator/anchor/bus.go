@@ -158,7 +158,7 @@ func (b *Bus) Render(ctx context.Context, sessionID string, id ID, vars map[stri
 	if binding == nil || strings.TrimSpace(binding.Render) == "" {
 		return kick.RenderedKick{}, fmt.Errorf("inform %s has no text", id)
 	}
-	opts := append([]kick.Option{kick.WithVars(vars)}, bindingKickOptions(binding, reg)...)
+	opts := append([]kick.KickOption{kick.WithVars(vars)}, bindingKickOptions(binding, reg)...)
 	return b.kicks.RenderSaved(ctx, sessionID, binding.Render, reader, opts...)
 }
 
