@@ -205,12 +205,22 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	holder := startWriteLockHolder(t, source)
 
 	var busyHits atomic.Int32
+	var finalResult WALCheckpoint
+	var hasFinal atomic.Bool
 	policy := &rebuildBusyPolicy{
 		onBusy: func(op string) {
 			if op == "checkpoint" {
 				busyHits.Add(1)
 				holder.release()
 			}
+		},
+		checkpoint: func(ctx context.Context, db DBTX, mode WALCheckpointMode) (WALCheckpoint, error) {
+			res, err := checkpointDatabase(ctx, db, mode)
+			if err == nil {
+				finalResult = res
+				hasFinal.Store(true)
+			}
+			return res, err
 		},
 	}
 
@@ -220,7 +230,29 @@ func TestCheckpointRebuildSourceWaitsForTransientWriterLock(t *testing.T) {
 	if got := busyHits.Load(); got < 1 {
 		t.Fatalf("checkpointRebuildSource busy observations = %d, want >= 1 under transient writer lock", got)
 	}
+	if !hasFinal.Load() || !finalResult.Complete() {
+		t.Fatalf("checkpointRebuildSource succeeded without a complete checkpoint: result=%+v", finalResult)
+	}
 	holder.releaseAndJoin(t, "release transient writer")
+
+	// A non-busy but incomplete checkpoint after contention must still be rejected.
+	attempts := 0
+	incompletePolicy := &rebuildBusyPolicy{
+		wait: func(context.Context, time.Duration) error { return nil },
+		checkpoint: func(context.Context, DBTX, WALCheckpointMode) (WALCheckpoint, error) {
+			attempts++
+			if attempts == 1 {
+				return WALCheckpoint{Busy: true, LogFrames: 4, CheckpointedFrames: 0}, nil
+			}
+			return WALCheckpoint{Busy: false, LogFrames: 4, CheckpointedFrames: 2}, nil
+		},
+	}
+	if err := checkpointRebuildSource(t.Context(), source, incompletePolicy); err == nil {
+		t.Fatal("checkpointRebuildSource accepted an incomplete non-busy checkpoint after busy contention")
+	}
+	if attempts != 2 {
+		t.Fatalf("incomplete checkpoint attempts = %d, want 2", attempts)
+	}
 }
 
 func TestUpgradeRetainedWaitsForTransientSourceLock(t *testing.T) {

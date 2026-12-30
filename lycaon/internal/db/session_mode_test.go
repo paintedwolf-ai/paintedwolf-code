@@ -68,6 +68,14 @@ func TestRevision5BackfillsSessionModeFromRetainedAdmission(t *testing.T) {
 			t.Fatalf("SQLite accepted an invalid mode transition: %s", update)
 		}
 	}
+	if _, err := upgraded.ExecContext(ctx, "UPDATE sessions SET mode = 'ask' WHERE id = 'empty-chat'"); err != nil {
+		t.Fatalf("SQLite rejected an allowed mode change on an unstarted chat: %v", err)
+	}
+	var updatedMode string
+	testutil.FailErr(t, "read updated mode", upgraded.QueryRowContext(ctx, "SELECT mode FROM sessions WHERE id = 'empty-chat'").Scan(&updatedMode))
+	if updatedMode != "ask" {
+		t.Fatalf("empty-chat mode after allowed change = %q, want ask", updatedMode)
+	}
 }
 
 func TestChatWorkAreasUseIndexedMembership(t *testing.T) {
@@ -97,11 +105,24 @@ func TestChatWorkAreasUseIndexedMembership(t *testing.T) {
 		if !slices.Equal(chat, want) {
 			t.Fatalf("chat members = %+v, want %+v", chat, want)
 		}
-		members := slices.DeleteFunc(all, func(row ListSessionWorkAreasRow) bool { return row.RootSessionID != "chat" })
-		if len(all) != 5 || !slices.EqualFunc(members, chat, func(a ListSessionWorkAreasRow, b ListChatWorkAreasRow) bool {
-			return ListChatWorkAreasRow(a) == b
-		}) {
+		var members, otherMembers []ListChatWorkAreasRow
+		for _, row := range all {
+			item := ListChatWorkAreasRow(row)
+			if row.RootSessionID == "chat" {
+				members = append(members, item)
+			} else {
+				otherMembers = append(otherMembers, item)
+			}
+		}
+		wantOther := []ListChatWorkAreasRow{
+			{ID: "other", RootSessionID: "other", EffectiveMode: "agent"},
+			{ID: "peer", RootSessionID: "other", EffectiveMode: "agent"},
+		}
+		if !slices.Equal(members, chat) {
 			t.Fatalf("initial membership %+v disagrees with recheck %+v", members, chat)
+		}
+		if !slices.Equal(otherMembers, wantOther) {
+			t.Fatalf("other chat members = %+v, want %+v", otherMembers, wantOther)
 		}
 	}
 	check("agent")

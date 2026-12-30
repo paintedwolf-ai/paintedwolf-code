@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,11 +25,11 @@ const releasedCorpusRoot = "../../testdata/upgrade-corpus"
 // store still has it and through per-root manifests otherwise.
 func snapshotManifestEntries(t *testing.T, database *sql.DB, tables map[string][]string) []string {
 	t.Helper()
-	query := `SELECT r.snapshot_id, r.root_path, e.path, e.sha256 FROM source_snapshot_roots r
+	query := `SELECT r.snapshot_id, r.root_path, e.path, e.sha256, e.git_oid, e.identity, e.size, e.mode, e.modified_ns FROM source_snapshot_roots r
 JOIN source_manifest_layout l ON l.manifest_id = r.manifest_id
 JOIN source_manifest_entries e ON e.chunk_id = l.chunk_id`
 	if _, bucketed := tables["source_snapshot_chunks"]; bucketed {
-		query = `SELECT c.snapshot_id, e.root_path, e.path, e.sha256 FROM source_snapshot_chunks c
+		query = `SELECT c.snapshot_id, e.root_path, e.path, e.sha256, e.git_oid, e.identity, e.size, e.mode, e.modified_ns FROM source_snapshot_chunks c
 JOIN source_manifest_entries e ON e.chunk_id = c.chunk_id`
 	}
 	rows, err := database.QueryContext(t.Context(), query)
@@ -36,9 +37,10 @@ JOIN source_manifest_entries e ON e.chunk_id = c.chunk_id`
 	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
-		var snapshot, root, path, sha string
-		testutil.FailErr(t, "scan snapshot manifest entry", rows.Scan(&snapshot, &root, &path, &sha))
-		out = append(out, strings.Join([]string{snapshot, root, path, sha}, "\x00"))
+		var snapshot, root, path, sha, gitOID, identity string
+		var size, mode, modifiedNS int64
+		testutil.FailErr(t, "scan snapshot manifest entry", rows.Scan(&snapshot, &root, &path, &sha, &gitOID, &identity, &size, &mode, &modifiedNS))
+		out = append(out, fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%d\x00%d", snapshot, root, path, sha, gitOID, identity, size, mode, modifiedNS))
 	}
 	testutil.FailErr(t, "finish snapshot manifest entries", rows.Err())
 	slices.Sort(out)
@@ -321,6 +323,11 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 						if successor == "" {
 							continue
 						}
+						if table == "source_snapshot_chunks" {
+							// Verified below by exact per-snapshot file entries
+							// rather than chunk-layout row count.
+							continue
+						}
 						if got := len(projectedRows(t, reader, successor, upgraded[successor])); got < len(before[table]) {
 							t.Fatalf("%s carries %d rows of %d retired %s rows", successor, got, len(before[table]), table)
 						}
@@ -342,6 +349,11 @@ func TestReleasedCorpusUpgradesToCurrentAndRetainsUserData(t *testing.T) {
 						continue
 					}
 					if _, reshaped := reshapedByRegisteredSteps[table]; reshaped {
+						if table == "source_manifest_chunks" || table == "source_manifest_entries" {
+							// Verified below by exact per-snapshot file entries
+							// rather than raw chunk/entry row count.
+							continue
+						}
 						if got := len(projectedRows(t, reader, table, after)); got != len(before[table]) {
 							t.Fatalf("%s: reshaped table has %d rows, released %d", table, got, len(before[table]))
 						}

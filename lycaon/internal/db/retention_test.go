@@ -41,10 +41,20 @@ VALUES ('message', 'entry', 'child', 'user', 'retained history', 'user', 'user',
 `, testdbseed.DefaultProjectID, old, old, old, old, old)
 	testutil.FailErr(t, "seed retained workflow transcript", err)
 
+	_, err = database.ExecContext(ctx, `
+INSERT INTO source_file_requests(id,project_id,person_id,operation,method,uri,body,input_digest,root_scope,state,phase,created_at,updated_at,completed_at)
+VALUES('expired-control',?,(SELECT id FROM people WHERE role='owner'),'deleteProjectSource','DELETE','/source',X'','digest','root','completed','preserving',?,?,?)
+`, testdbseed.DefaultProjectID, old, old, old)
+	testutil.FailErr(t, "seed expired control receipt", err)
+
 	cfg := DefaultRetention()
+	cfg.Enabled = true
 	cfg.IncrementalVacuumMinFreelistPages = 9999
 	_, err = RunMaintenancePass(ctx, database, cfg, true)
 	testutil.FailErr(t, "maintenance pass", err)
+	if rowExists(t, database, "SELECT 1 FROM source_file_requests WHERE id = ?", "expired-control") {
+		t.Fatal("active retention did not expire control receipt")
+	}
 	for table, id := range map[string]string{"sessions": "child", "worker_jobs": "job", "code_scans": "scan", "security_full_passes": "pass", "workflow_runs": "run", "session_entries": "entry", "messages": "message"} {
 		if !rowExists(t, database, "SELECT 1 FROM "+table+" WHERE id = ?", id) {
 			t.Fatalf("%s history row %s was aged out", table, id)
