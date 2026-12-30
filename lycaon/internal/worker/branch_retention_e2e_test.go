@@ -606,7 +606,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 
 func TestPromotionRequiresBranchProviderBeforeRecovery(t *testing.T) {
 	service := &MergeService{}
-	lease, err := service.holdBranch(t.Context(), "job")
+	lease, err := service.holdBranch(t.Context(), ChatResults{}, &api.WorkerTask{ID: "job"})
 	if err == nil || lease != nil {
 		t.Fatalf("branch provider absence: lease=%v error=%v", lease, err)
 	}

@@ -46,7 +46,7 @@ type MergeStore interface {
 	// WorkerBusy reports whether the job's worker has a later round that has not settled.
 	WorkerBusy(ctx context.Context, jobID string) (bool, error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
-	ClearWorkerWorkspace(ctx context.Context, jobID string) error
+	ReleaseDisposedBranch(ctx context.Context, jobID string, manager WorkerWorkspaceManager) error
 }
 
 type MergeStatusUpdate struct {
@@ -182,7 +182,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	lease, err := s.holdBranch(ctx, jobID)
+	lease, err := s.holdBranch(ctx, chat, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
