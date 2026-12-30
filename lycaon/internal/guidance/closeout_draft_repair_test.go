@@ -248,6 +248,27 @@ func TestRepairedDraftRevalidatesDocumentCitations(t *testing.T) {
 	}
 }
 
+func TestRetainedRetryPreservesMalformedArtifactDiagnostics(t *testing.T) {
+	const id1 = "11111111-1111-4111-8111-111111111111"
+	const id2 = "22222222-2222-4222-8222-222222222222"
+
+	t.Run("valid artifact plus malformed second artifact refuses with RepairMalformed", func(t *testing.T) {
+		retained := retainedFor("Summary.\n\n[artifact:"+id1+"]\n[artifact:"+id2+"]", false)
+		read := repair(retained, "[artifact:"+id1+"]\n[artifact:not-a-uuid]", false)
+		if len(read.RepairDefects) == 0 || read.RepairDefects[0].Reason != RepairMalformed {
+			t.Fatalf("defects = %+v, want RepairMalformed when second artifact is malformed", read.RepairDefects)
+		}
+	})
+
+	t.Run("valid citation repair plus malformed artifact refuses with RepairMalformed", func(t *testing.T) {
+		retained := retainedFor("One [read#9:1].", false)
+		read := repair(retained, "[cite: c1 => read#5:1]\n[artifact:not-a-uuid]", false)
+		if len(read.RepairDefects) == 0 || read.RepairDefects[0].Reason != RepairMalformed {
+			t.Fatalf("defects = %+v, want RepairMalformed when artifact alongside repair is malformed", read.RepairDefects)
+		}
+	})
+}
+
 func TestCitationRepairDirectiveShapeInvariants(t *testing.T) {
 	const draft = "One [read#9:1], two [read#9:2]."
 	retained := retainedFor(draft, false, policycode.InvestHandleNotObserved.String())

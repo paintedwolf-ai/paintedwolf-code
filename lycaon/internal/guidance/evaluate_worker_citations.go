@@ -233,15 +233,36 @@ func resolveWorkerFindingCitations(
 }
 
 var (
-	pageMeasureUnitRE     = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?(?:\s*%|in\b|\s*(?:px|rem|em|vh|vw|vmin|vmax|pt|cm|mm)\b)`)
-	pageMeasurePropertyRE = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:width|height|top|left|right|bottom|rect|bounding|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|gap|font-?size|line-?height|font-?weight|font-?family|color|background(?:-?color)?|border(?:-[a-z]+)?|opacity|z-?index|display|position|overflow|visibility|flex|grid|transform|box-?shadow|border-?radius|scroll(?:width|height|top|left)|client(?:width|height)|offset(?:width|height|top|left))["']?\s*[:=]`)
-	pageMeasureColorRE    = regexp.MustCompile(`(?i)\b(?:rgba?|hsla?)\s*\(|#[0-9a-f]{3,8}\b`)
+	pageMeasureUnitRE      = regexp.MustCompile(`(?i)\b\d+(?:\.\d+)?(?:\s*%|in\b|\s*(?:px|rem|em|vh|vw|vmin|vmax|pt|cm|mm)\b)`)
+	pageMeasurePropertyRE  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])(?:width|height|top|left|right|bottom|rect|bounding|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|gap|font-?size|line-?height|font-?weight|font-?family|color|background(?:-?color)?|border(?:-[a-z]+)?|opacity|z-?index|display|position|overflow|visibility|flex|grid|transform|box-?shadow|border-?radius|scroll(?:width|height|top|left)|client(?:width|height)|offset(?:width|height|top|left))["']?\s*[:=]`)
+	pageMeasureFuncColorRE = regexp.MustCompile(`(?i)\b(?:rgba?|hsla?)\s*\(`)
+	pageMeasureHexColorRE  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_-])#([0-9a-f]{3,8})\b`)
 )
+
+func hasPageMeasureColor(excerpt string) bool {
+	if pageMeasureFuncColorRE.MatchString(excerpt) {
+		return true
+	}
+	for _, match := range pageMeasureHexColorRE.FindAllStringSubmatch(excerpt, -1) {
+		hex := match[1]
+		switch len(hex) {
+		case 6, 8:
+			return true
+		case 3, 4:
+			for i := 0; i < len(hex); i++ {
+				if (hex[i] >= 'a' && hex[i] <= 'f') || (hex[i] >= 'A' && hex[i] <= 'F') {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 func looksLikePageMeasureClaim(excerpt string) bool {
 	return pageMeasureUnitRE.MatchString(excerpt) ||
 		pageMeasurePropertyRE.MatchString(excerpt) ||
-		pageMeasureColorRE.MatchString(excerpt)
+		hasPageMeasureColor(excerpt)
 }
 
 // isPageMeasureUngrounded reports a size or style claim cited against a page
