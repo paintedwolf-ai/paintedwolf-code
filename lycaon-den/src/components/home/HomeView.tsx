@@ -325,18 +325,34 @@ export function HomeView(props: Props) {
     for (const id of selected()) props.onToggleStar(id, starred);
   };
 
+  let bulkDeleting = false;
+
   const bulkDelete = async () => {
+    if (bulkDeleting) return;
     const ids = [...selected()];
     const firstId = ids[0];
     if (ids.length === 1 && firstId !== undefined) {
       props.onDelete(firstId);
-      clearSelection();
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.delete(firstId);
+        return next;
+      });
       return;
     }
     if (ids.length === 0) return;
-    if (!(await confirmBulkDelete(ids.length))) return;
-    for (const id of ids) props.onDelete(id, { confirmed: true });
-    clearSelection();
+    bulkDeleting = true;
+    try {
+      if (!(await confirmBulkDelete(ids.length))) return;
+      for (const id of ids) props.onDelete(id, { confirmed: true });
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+    } finally {
+      bulkDeleting = false;
+    }
   };
 
   return (
