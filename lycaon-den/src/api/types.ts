@@ -1122,7 +1122,8 @@ export interface paths {
         get: operations["getProjectRemoval"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Cancel an in-flight project removal before deletion commits */
+        delete: operations["cancelProjectRemoval"];
         options?: never;
         head?: never;
         patch?: never;
@@ -22877,6 +22878,32 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Host-owned removal evidence or outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRemovalResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelProjectRemoval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current or settled project removal outcome after cancellation */
             200: {
                 headers: {
                     [name: string]: unknown;

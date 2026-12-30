@@ -525,4 +525,51 @@ func TestProjectDeleteCoversPreparingChatFolderlessProjectAndMutationGateBusy(t 
 	if resBusy.FailureCode != string(wire.ApiErrorCodeRootBusy) || resBusy.DependentsDigest == "" || resBusy.ProjectState != "retained" {
 		t.Fatalf("guarded delete with active mutation gate = %+v, want root_busy + digest + retained", resBusy)
 	}
+
+	// 3. Forced delete on an empty-list busy project waits for drain and can be canceled.
+	waitOpID := uuid.NewString()
+	waitBody, err := json.Marshal(removalDigestReq{
+		OperationID:      waitOpID,
+		RemoveExtensions: []string{},
+		Force:            true,
+		DependentsDigest: resBusy.DependentsDigest,
+	})
+	testutil.FailErr(t, "marshal waiting removal", err)
+	postW := httptest.NewRecorder()
+	postReq := AuthedRequest(t, http.MethodPost, "/v1/projects/"+busyProj.ID+"/removals", bytes.NewReader(waitBody))
+	postReq.Header.Set("Content-Type", "application/json")
+	h.Server.ServeHTTP(postW, postReq)
+	if postW.Code != http.StatusAccepted {
+		t.Fatalf("POST waiting removal status = %d, want 202; body=%s", postW.Code, postW.Body.String())
+	}
+
+	delW := httptest.NewRecorder()
+	delReq := AuthedRequest(t, http.MethodDelete, "/v1/projects/"+busyProj.ID+"/removals/"+waitOpID, nil)
+	h.Server.ServeHTTP(delW, delReq)
+	if delW.Code != http.StatusOK {
+		t.Fatalf("DELETE cancel waiting removal status = %d, want 200; body=%s", delW.Code, delW.Body.String())
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var settled removalDigestResp
+	for {
+		getW := httptest.NewRecorder()
+		h.Server.ServeHTTP(getW, AuthedRequest(t, http.MethodGet, "/v1/projects/"+busyProj.ID+"/removals/"+waitOpID, nil))
+		if getW.Code != http.StatusOK {
+			t.Fatalf("GET canceled removal status = %d, want 200; body=%s", getW.Code, getW.Body.String())
+		}
+		var next removalDigestResp
+		testutil.FailErr(t, "decode canceled removal", json.Unmarshal(getW.Body.Bytes(), &next))
+		settled = next
+		if settled.Progress == nil && settled.ProjectState != "unknown" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for canceled removal %s to settle: %+v", waitOpID, settled)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if settled.ProjectState != "retained" || settled.FailureCode != "project_removal_failed" {
+		t.Fatalf("canceled waiting removal = %+v, want retained + project_removal_failed", settled)
+	}
 }

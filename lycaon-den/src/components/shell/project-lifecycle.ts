@@ -120,7 +120,7 @@ export function formatForcedLifecycleMessage(
     lines.push("Open or unsaved files:", ...documents.map((item) => `• ${item}`));
   }
   if (sessions.length > 0) {
-    lines.push("Active turns:", ...sessions.map((item) => `• ${item}`));
+    lines.push("Active chats of this project that may use this folder:", ...sessions.map((item) => `• ${item}`));
   }
   if (workers.length > 0) {
     lines.push("Workers:", ...workers.map((item) => `• ${item}`));

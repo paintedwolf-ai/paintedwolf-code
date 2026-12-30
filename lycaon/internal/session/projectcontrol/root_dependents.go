@@ -550,9 +550,6 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				continue
 			}
 			projectSessionIDs[sess.ID] = struct{}{}
-			if len(projectRoots) <= 1 && strings.TrimSpace(sess.WorkspaceRootID) != detached.ID {
-				continue
-			}
 			if sess.Status != api.SessionStatusBusy && sess.Status != api.SessionStatusPreparing {
 				continue
 			}

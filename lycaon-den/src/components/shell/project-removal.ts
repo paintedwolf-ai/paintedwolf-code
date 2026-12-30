@@ -28,7 +28,8 @@ const statusPause = (unanswered: number) =>
 type RemovalClient = Pick<
   LycaonClient,
   "assessProjectRemoval" | "createProjectRemoval" | "getProjectRemoval"
->;
+> &
+  Partial<Pick<LycaonClient, "cancelProjectRemoval">>;
 
 const MAX_NAMED_DEPENDENTS = 5;
 
@@ -70,7 +71,10 @@ export function forceRemovalMessage(
   ]
     .filter(([count]) => Number(count) > 0)
     .map(([count, label]) => `${count} ${label}${count === 1 ? "" : "s"}`);
-  const summary = `${parts.join(", ") || "In-flight project work"} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
+  if (parts.length === 0) {
+    return "This project is finishing background work that cannot be stopped from here. Continuing will wait for it to finish before deleting the project. You can cancel if you do not want to wait.";
+  }
+  const summary = `${parts.join(", ")} will be discarded or stopped. Any edits made before removal completes may also be lost. This cannot be undone.`;
   const lines = [
     summary,
     ...formatNamedDependents("Open or unsaved files:", result.document_paths, result.documents),
@@ -224,10 +228,16 @@ export function createProjectRemoval(options: {
       let result = await settle(client, projectId, request);
       while (result.failure_code === "root_busy") {
         pending.delete(projectId);
+        const hasListedDependents =
+          result.documents > 0 ||
+          result.sessions > 0 ||
+          result.workers > 0 ||
+          result.overlays > 0 ||
+          (result.background_processes?.length ?? 0) > 0;
         const force = await options.confirm({
           title: "Delete project",
           message: forceRemovalMessage(result, []),
-          okLabel: "Delete anyway",
+          okLabel: hasListedDependents ? "Delete anyway" : "Wait and delete",
         });
         if (!force) return;
         const dependentsDigest = result.dependents_digest?.trim();
