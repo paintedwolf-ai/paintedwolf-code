@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -97,6 +98,11 @@ func dependsOnSurface(refs map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// Each refusal kind produces one consistent set of recovery facts.
+var systemFacts = []string{
+	"paintedwolf.system_refusal_kind", "paintedwolf.refused_by_file_permissions", "paintedwolf.refused_by_system_protection",
 }
 
 // producerFacts are facts the producer itself establishes from the session,
@@ -225,6 +231,7 @@ type CaseProducer struct {
 	// sshCauses is every declared SSH failure cause other than none.
 	sshCauses     []confine.SSHFailureCause
 	outsideRoutes []any
+	systemKinds   []any
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -279,6 +286,13 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		return nil, err
 	}
 	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
+	kinds, err := enumvalues.Of[osrefusal.Kind]()
+	if err != nil {
+		return nil, err
+	}
+	for _, kind := range kinds {
+		p.systemKinds = append(p.systemKinds, kind)
+	}
 	routes, err := enumvalues.Of[oar.PythonOutsideReadRoute]()
 	if err != nil {
 		return nil, err
@@ -422,6 +436,9 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		knobs = append(knobs, p.surfaceKnob(sources))
 	}
 	knobs = append(knobs, modeKnob(p.cells[recipient][0].Mode))
+	if reads(sources, systemFacts...) {
+		knobs = append(knobs, casegen.Knob{Name: "system_kind", Facts: systemFacts, Values: p.systemKinds})
+	}
 	switch entry.kind {
 	case entryRejected:
 		if recipient == RecipientUnscoped {
@@ -611,7 +628,7 @@ func modeKnob(base api.SessionMode) casegen.Knob {
 // factKnob is a typed input for fact: occurrence data or the GuardContext
 // field its producer sets. Producer-established facts have none.
 func (p *CaseProducer) factKnob(prefix, fact string, sources []string, base any) (casegen.Knob, bool) {
-	if producerFacts[fact] || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
+	if producerFacts[fact] || slices.Contains(systemFacts, fact) || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
 		return casegen.Knob{}, false
 	}
 	lits := literals(fact, sources...)
@@ -790,6 +807,7 @@ type occurrence struct {
 	data                  map[string]any
 	fields                []fieldValue
 	confine               confine.Observation
+	system                *osrefusal.Refusal
 	refusals              []int
 	doomCount             int
 	doomCode              string
@@ -841,6 +859,13 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.cell.SurfaceID = v.(string)
 		case name == "mode":
 			o.cell.Mode = v.(api.SessionMode)
+		case name == "system_kind":
+			ref := osrefusal.Refusal{Kind: v.(osrefusal.Kind), Path: "/work/file"}
+			if rule.Anchor == oar.AnchorToolRejected {
+				maps.Copy(o.data, ref.Facts())
+			} else if ref.Kind != osrefusal.KindNone {
+				o.system = &ref
+			}
 		case name == "confine.applied":
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
@@ -1041,7 +1066,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			})
 			return nil
 		}
-		facts := guidance.ToolResultFacts{Confine: o.confine}
+		facts := guidance.ToolResultFacts{Confine: o.confine, SystemRefusal: o.system}
 		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{
