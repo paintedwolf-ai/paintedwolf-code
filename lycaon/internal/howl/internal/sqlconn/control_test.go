@@ -256,16 +256,23 @@ func meterKeepsAStatementsOwnResult(t *testing.T) {
 			<-ctx.Done()
 			return want
 		})
-		if !errors.Is(err, want) || errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("late deadline = %v, want %v", err, want)
+		var reached *hardening.Limit
+		if !errors.Is(err, want) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &reached) {
+			t.Errorf("late deadline = %v, want %v without limit", err, want)
+		}
+		err = meter(t.Context(), c, 1, func(context.Context) error {
+			return want
+		})
+		if !errors.Is(err, want) || errors.As(err, &reached) {
+			t.Errorf("late work limit = %v, want %v without limit", err, want)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		err = Meter(ctx, c, func(context.Context) error {
 			cancel()
 			return want
 		})
-		if !errors.Is(err, want) || errors.Is(err, context.Canceled) {
-			t.Errorf("late cancellation = %v, want %v", err, want)
+		if !errors.Is(err, want) || errors.Is(err, context.Canceled) || errors.As(err, &reached) {
+			t.Errorf("late cancellation = %v, want %v without limit", err, want)
 		}
 	}
 	checkUnmetered(t, c)
