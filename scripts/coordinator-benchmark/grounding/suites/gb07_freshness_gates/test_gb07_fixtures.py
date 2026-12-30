@@ -522,6 +522,53 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         )
         self.assertIn("G04", args.parsed_families)
 
+    def test_main_exits_nonzero_on_zero_slots_or_missing_passed(self) -> None:
+        from unittest import mock
+        from grounding.suites.gb07_freshness_gates import full_runner as gb07_runner
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = [
+                "--engine-bin", "/bin/true",
+                "--product-root", td,
+                "--out-dir", td,
+                "--sidecar-only",
+                "--families", "G01",
+            ]
+            with mock.patch.object(
+                gb07_runner,
+                "run_gb07_full_sidecar",
+                return_value={
+                    "run_count": 0,
+                    "passed_count": 0,
+                    "divergence_count": 0,
+                    "wording_invariance_failures": 0,
+                    "passed": True,
+                },
+            ):
+                self.assertEqual(gb07_runner.main(argv), 1)
+            with mock.patch.object(
+                gb07_runner,
+                "run_gb07_full_sidecar",
+                return_value={
+                    "run_count": 3,
+                    "passed_count": 3,
+                    "divergence_count": 0,
+                    "wording_invariance_failures": 0,
+                },
+            ):
+                self.assertEqual(gb07_runner.main(argv), 0)
+            with mock.patch.object(
+                gb07_runner,
+                "run_gb07_full_sidecar",
+                return_value={
+                    "run_count": 3,
+                    "passed_count": 2,
+                    "divergence_count": 1,
+                    "wording_invariance_failures": 0,
+                },
+            ):
+                self.assertEqual(gb07_runner.main(argv), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

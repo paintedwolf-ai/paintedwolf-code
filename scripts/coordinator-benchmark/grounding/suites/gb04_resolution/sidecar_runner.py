@@ -36,6 +36,7 @@ from grounding.generators import (
     generate_r06,
     generate_r07,
 )
+from grounding.sidecar_results import evaluate_run_result, select_validated_values
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
     ScriptedTurn,
@@ -381,13 +382,9 @@ def build_sidecar_slot_plan(
         raise ValueError(f"Unsupported base_seed {base_seed!r}; expected one of {BASE_SEEDS}")
     if limit_generated < 0:
         raise ValueError("limit_generated must be >= 0")
-    if not families:
-        raise ValueError("Empty GB04 family list")
-    if len(set(families)) != len(families):
-        raise ValueError(f"Duplicate GB04 families: {families!r}")
-    unknown_families = [f for f in families if f not in SIDECAR_FAMILIES]
-    if unknown_families:
-        raise ValueError(f"Unknown GB04 families: {unknown_families!r}; expected subset of {SIDECAR_FAMILIES}")
+    families = select_validated_values(
+        families, allowed=SIDECAR_FAMILIES, label="GB04 families", default_all=False
+    )
 
     plan: list[SidecarSlotPlan] = []
     if "R01" in families:
@@ -688,6 +685,11 @@ def run_gb04_sidecar(
         for d in divergences:
             fh.write(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n")
 
+    passed, _ = evaluate_run_result(
+        slot_count=len(shard_plan),
+        divergence_count=len(divergences),
+        dry_run=False,
+    )
     summary: dict[str, Any] = {
         "card": "GB04",
         "lane": "sidecar",
@@ -701,6 +703,7 @@ def run_gb04_sidecar(
         "total_slots_all_shards": len(full_plan),
         "shard_slot_count": len(shard_plan),
         "total_divergences": len(divergences),
+        "passed": passed,
         "family_stats": family_stats,
         "run_manifest": manifest.to_dict(),
         "elapsed_seconds": round(time.monotonic() - t0, 3),
@@ -736,6 +739,20 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--engine-bin and --product-root are required unless --dry-run is set")
 
     families = tuple(f.strip() for f in args.families.split(",") if f.strip())
+    try:
+        families = select_validated_values(
+            families, allowed=SIDECAR_FAMILIES, label="GB04 families", default_all=False
+        )
+        full_plan = build_sidecar_slot_plan(
+            families=families,
+            base_seed=args.base_seed,
+            platform=args.platform,
+            limit_generated=args.limit_generated,
+        )
+        shard_slots(full_plan, shard=args.shard, shards=args.shards)
+    except ValueError as exc:
+        ap.error(str(exc))
+
     summary = run_gb04_sidecar(
         engine_bin=args.engine_bin,
         product_root=args.product_root,
@@ -753,7 +770,12 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0
+    _, exit_code = evaluate_run_result(
+        slot_count=int(summary.get("shard_slot_count", 0)),
+        divergence_count=int(summary.get("total_divergences", 0)),
+        dry_run=bool(summary.get("dry_run", False)),
+    )
+    return exit_code
 
 
 if __name__ == "__main__":

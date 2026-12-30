@@ -447,6 +447,51 @@ class TestGB04RunnersSerializationAndSharding(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_sidecar_slot_plan(families=("R01", "R01"))
 
+    def test_main_rejects_bad_selections_before_out_dir_and_exits_by_result(self) -> None:
+        import pathlib
+        import tempfile
+        from unittest import mock
+        from grounding.suites.gb04_resolution import sidecar_runner as gb04_runner
+
+        with tempfile.TemporaryDirectory() as td:
+            bad_out = pathlib.Path(td) / "gb04-bad-out"
+            for bad_families in ("R01,UNKNOWN", "R01,R01", ""):
+                with self.assertRaises(SystemExit) as ctx:
+                    gb04_runner.main(
+                        [
+                            "--out-dir", str(bad_out),
+                            "--dry-run",
+                            "--families", bad_families,
+                        ]
+                    )
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertFalse(bad_out.exists(), f"out_dir created on bad --families={bad_families!r}")
+
+            argv = [
+                "--engine-bin", "/bin/true",
+                "--product-root", td,
+                "--out-dir", str(pathlib.Path(td) / "gb04-ok-out"),
+                "--families", "R01",
+            ]
+            with mock.patch.object(
+                gb04_runner,
+                "run_gb04_sidecar",
+                return_value={"shard_slot_count": 2, "total_divergences": 0, "dry_run": False},
+            ):
+                self.assertEqual(gb04_runner.main(argv), 0)
+            with mock.patch.object(
+                gb04_runner,
+                "run_gb04_sidecar",
+                return_value={"shard_slot_count": 2, "total_divergences": 1, "dry_run": False},
+            ):
+                self.assertEqual(gb04_runner.main(argv), 1)
+            with mock.patch.object(
+                gb04_runner,
+                "run_gb04_sidecar",
+                return_value={"shard_slot_count": 0, "total_divergences": 0, "dry_run": False},
+            ):
+                self.assertEqual(gb04_runner.main(argv), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

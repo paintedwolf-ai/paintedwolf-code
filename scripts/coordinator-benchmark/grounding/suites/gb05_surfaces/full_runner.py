@@ -31,6 +31,7 @@ from grounding.inprocess_driver import (
 )
 from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import IsolatedSidecarProcess
+from grounding.sidecar_results import evaluate_run_result, select_validated_values
 from grounding.suites.gb05_surfaces.catalog import (
     ALL_GB05_SLOTS,
     GB05_FAMILY_IDS,
@@ -196,19 +197,12 @@ def select_sidecar_runs(
     if shard < 0 or shard >= shards:
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
-    fam_filter = tuple(families) if families else GB05_FAMILY_IDS
-    if len(set(fam_filter)) != len(fam_filter):
-        raise ValueError(f"Duplicate GB05 families in {fam_filter!r}")
-    for f in fam_filter:
-        if f not in GB05_FAMILY_IDS:
-            raise ValueError(f"Unknown GB05 family {f!r}; expected subset of {GB05_FAMILY_IDS}")
-
-    wording_filter = tuple(wordings) if wordings else WORDING_VARIANTS
-    if len(set(wording_filter)) != len(wording_filter):
-        raise ValueError(f"Duplicate D5 wordings in {wording_filter!r}")
-    for w in wording_filter:
-        if w not in WORDING_VARIANTS:
-            raise ValueError(f"Unknown D5 wording {w!r}; expected subset of {WORDING_VARIANTS}")
+    fam_filter = select_validated_values(
+        families, allowed=GB05_FAMILY_IDS, label="GB05 families"
+    )
+    wording_filter = select_validated_values(
+        wordings, allowed=WORDING_VARIANTS, label="D5 wordings"
+    )
 
     sidecar_slots = [
         s for s in ALL_GB05_SLOTS if s.lane == "sidecar" and s.family_id in fam_filter
@@ -423,6 +417,15 @@ def run_gb05_full(
             expected_commit=expected_commit, expected_tree=expected_tree,
         )
 
+    passed_count = sum(1 for r in slot_results if r.passed)
+    passed, _ = evaluate_run_result(
+        slot_count=len(slot_results),
+        passed_count=passed_count,
+        divergence_count=len(divergences),
+        unavailable_count=len(unavailable_slots),
+        wording_invariance_failures=len(wording_invariance_failures),
+        inprocess=inprocess_report,
+    )
     summary = {
         "card": "GB05",
         "run_id": run_id,
@@ -434,11 +437,12 @@ def run_gb05_full(
         "shards": shards,
         "run_manifest": manifest.to_dict(),
         "slot_count": len(slot_results),
-        "passed_count": sum(1 for r in slot_results if r.passed),
+        "passed_count": passed_count,
         "unavailable_count": len(unavailable_slots),
         "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "wording_invariance_failures": wording_invariance_failures,
+        "passed": passed,
         "divergences_file": str(div_path),
         "slots": [r.to_dict() for r in slot_results],
         "inprocess": inprocess_report,
@@ -487,14 +491,26 @@ def main(argv: list[str] | None = None) -> int:
     if not args.engine_bin:
         ap.error("--engine-bin is required unless --inprocess-only is set")
 
+    parsed_families = _parse_csv(args.families)
+    parsed_wordings = _parse_csv(args.wordings)
+    try:
+        select_sidecar_runs(
+            families=parsed_families,
+            wordings=parsed_wordings,
+            shard=args.shard,
+            shards=args.shards,
+        )
+    except ValueError as exc:
+        ap.error(str(exc))
+
     summary = run_gb05_full(
         engine_bin=args.engine_bin,
         product_root=args.product_root,
         expected_engine_sha256=args.expected_engine_sha256,
         out_dir=out_dir,
         run_id=args.run_id,
-        families=_parse_csv(args.families),
-        wordings=_parse_csv(args.wordings),
+        families=parsed_families,
+        wordings=parsed_wordings,
         shard=args.shard,
         shards=args.shards,
         trace_friction=not args.no_trace_friction,
@@ -524,8 +540,15 @@ def main(argv: list[str] | None = None) -> int:
             sort_keys=True,
         )
     )
-    inprocess_ok = summary["inprocess"] is None or bool(summary["inprocess"].get("passed"))
-    return 0 if summary["divergence_count"] == 0 and inprocess_ok else 1
+    _, exit_code = evaluate_run_result(
+        slot_count=int(summary.get("slot_count", 0)),
+        passed_count=int(summary.get("passed_count", 0)),
+        divergence_count=int(summary.get("divergence_count", 0)),
+        unavailable_count=int(summary.get("unavailable_count", 0)),
+        wording_invariance_failures=len(summary.get("wording_invariance_failures") or ()),
+        inprocess=summary.get("inprocess"),
+    )
+    return exit_code
 
 
 if __name__ == "__main__":
