@@ -197,9 +197,6 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 			return nil, relation.ReasonWildcardImport
 		}
 		web := has(webLanguages, d.unit.file.Lang)
-		if web && d.definitions[f.owner].kind == "class" {
-			continue
-		}
 		if f.unsettled(head) {
 			return nil, relation.ReasonAmbiguousTarget
 		}

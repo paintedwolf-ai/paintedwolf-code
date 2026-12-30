@@ -227,7 +227,9 @@ func (l sourceLayout) locateCrate(lang, from, written string) importTarget {
 		return importTarget{place: placeUnread, name: path.Join(at.dir, crateManifests[lang])}
 	}
 	if !ok {
-		return importTarget{place: placeHere, name: l.crateModule(f, root, segs)}
+		// Without a manifest, a bare crate name says nothing about a
+		// file of that name. Explicit module paths are handled above.
+		return importTarget{}
 	}
 	p := l.crates.packages[at]
 	if dep, ok := p.deps[segs[0]]; ok {
@@ -323,6 +325,9 @@ func useCrateTree(d *document, i, j int, prefix string) {
 	alias := ""
 	switch u.nodes[j].Kind {
 	case "use_wildcard":
+		if of := u.first[j]; of > 0 && join(u.raw(of)) == "super" && u.nodes[d.owner[i]].Kind == "mod_item" {
+			d.globs[d.owner[i]] = true
+		}
 		if d.owner[i] != 0 || !crateReexports(u, i) {
 			// The names that it brings into this file alone are not looked for.
 			return
@@ -399,12 +404,17 @@ func crateReexports(u *unit, i int) bool {
 func crateRelative(d *document, i int, written string) string {
 	segs := strings.Split(strings.TrimPrefix(written, "::"), "::")
 	if !has("self super", segs[0]) {
+		if isCrateEntry(d.unit.file) && slices.ContainsFunc(d.symbols[symbol{0, segs[0]}], func(b binding) bool {
+			return declaresFile(d.unit, b.index)
+		}) {
+			return "crate." + strings.Join(segs, ".")
+		}
 		return strings.Join(segs, ".")
 	}
 	root := d.analysis.layout.crateRoot(d.unit.file)
 	var cur []string
-	if !d.analysis.layout.startsCrate(d.unit.file) && d.module != "" {
-		cur = strings.Split(d.module, ".")[len(root):]
+	if !d.analysis.layout.startsCrate(d.unit.file) {
+		cur = strings.Split(moduleName(d.unit.file), ".")[len(root):]
 	}
 	var mods []string
 	for owner := d.owner[i]; owner != 0; owner = d.owner[owner] {
