@@ -9,6 +9,77 @@ if [[ "${1:-}" == "--ci-inputs" ]]; then
   exec bash "$ROOT/scripts/ci_policy/provision.sh" "$@"
 fi
 
+verify_patched_dependencies() {
+  local den_dir="$1"
+  python3 - "${den_dir}" <<'PY'
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+den_dir = Path(sys.argv[1]).resolve()
+pkg_json = den_dir / "package.json"
+if not pkg_json.is_file():
+    sys.exit(0)
+
+data = json.loads(pkg_json.read_text(encoding="utf-8"))
+patched = data.get("patchedDependencies") or {}
+if not isinstance(patched, dict) or not patched:
+    sys.exit(0)
+
+mismatched = []
+for spec, patch_rel in patched.items():
+    pkg_name = spec.rsplit("@", 1)[0] if "@" in spec[1:] else spec
+    pkg_dir = den_dir / "node_modules" / pkg_name
+    patch_path = (den_dir / patch_rel).resolve()
+    if not pkg_dir.is_dir() or not patch_path.is_file():
+        mismatched.append(spec)
+        continue
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
+    }
+    env["GIT_CEILING_DIRECTORIES"] = str(den_dir / "node_modules")
+    result = subprocess.run(
+        ["git", "apply", "--reverse", "--check", str(patch_path)],
+        cwd=pkg_dir,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if result.returncode != 0:
+        mismatched.append(spec)
+
+if mismatched:
+    print(", ".join(mismatched))
+    sys.exit(1)
+PY
+}
+
+install_frontend_dependencies() {
+  local den_dir="${ROOT}/lycaon-den"
+  (cd "${den_dir}" && bun install --frozen-lockfile)
+  local mismatched=""
+  if mismatched="$(verify_patched_dependencies "${den_dir}")"; then
+    return 0
+  fi
+  local isolated_cache
+  isolated_cache="$(mktemp -d "${TMPDIR:-/tmp}/pw-bun-cache.XXXXXX")"
+  rm -rf "${den_dir}/node_modules"
+  local rc=0
+  (cd "${den_dir}" && BUN_INSTALL_CACHE_DIR="${isolated_cache}" bun install --frozen-lockfile) || rc=$?
+  rm -rf "${isolated_cache}"
+  if (( rc != 0 )); then
+    return "${rc}"
+  fi
+  if ! mismatched="$(verify_patched_dependencies "${den_dir}")"; then
+    echo "error: installed patched dependencies still do not match their patch files after an isolated reinstall (${mismatched})." >&2
+    return 1
+  fi
+}
+
 if [[ $# -gt 0 ]]; then
   do_frontend=0
   do_notices_tools=0
@@ -29,7 +100,7 @@ if [[ $# -gt 0 ]]; then
     esac
   done
   if (( do_frontend )); then
-    (cd "${ROOT}/lycaon-den" && bun install --frozen-lockfile)
+    install_frontend_dependencies
   fi
   if (( do_notices_tools )); then
     bash "${ROOT}/scripts/licenses-notices.sh" --tools
@@ -126,10 +197,7 @@ python3 scripts/stage-decide-heads.py --provision \
 bootstrap_golangci_lint
 
 echo "==> Installing Den dependencies"
-(
-	cd "${ROOT}/lycaon-den"
-	bun install --frozen-lockfile
-)
+install_frontend_dependencies
 
 if [[ "$(uname -s)" == "Linux" ]]; then
   echo "==> Preparing native generation dependencies"
