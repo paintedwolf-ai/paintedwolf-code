@@ -988,4 +988,38 @@ describe("literal HTML comment handling", () => {
     expect(visible).not.toContain("👨[U+200D]");
     expect(visible).not.toContain("❤[U+FE0F]");
   });
+
+  it("keeps normal links, project path buttons, and code language highlighting working in literalHtml all mode", () => {
+    const source = [
+      '[Docs](https://example.com/docs "Read docs")',
+      "",
+      "[parse.go](lycaon/internal/plantasks/parse.go)",
+      "",
+      "```go",
+      "package main",
+      "```",
+    ].join("\n");
+
+    const html = renderMarkdownHtml(source, {
+      literalHtml: "all",
+      projectId: "proj-1",
+    });
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+
+    const extLink = holder.querySelector("a.den-external-link");
+    expect(extLink?.getAttribute("href")).toBe("https://example.com/docs");
+    expect(extLink?.textContent).toBe("Docs");
+    expect(holder.textContent).toContain('(https://example.com/docs "Read docs")');
+
+    const pathBtn = holder.querySelector("button");
+    expect(pathBtn?.textContent).toContain("parse.go");
+    expect(holder.textContent).toContain("(lycaon/internal/plantasks/parse.go)");
+
+    const code = holder.querySelector("pre code");
+    expect(code?.className).toContain("language-go");
+    expect(code?.textContent).toContain("package main");
+    // A bare language name does not emit an extra info-string paragraph above the block.
+    expect(holder.querySelectorAll("p code").length).toBe(0);
+  });
 });

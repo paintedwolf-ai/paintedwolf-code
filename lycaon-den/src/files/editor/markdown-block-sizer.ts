@@ -1,5 +1,8 @@
 import type { Token } from "marked";
-import { renderMarkdownHtml } from "../../chat/markdown/markdown-render.ts";
+import {
+  renderMarkdownHtml,
+  type LiteralHtmlMode,
+} from "../../chat/markdown/markdown-render.ts";
 
 /** Clear of the clipped window, so the probe never paints. */
 const PROBE_OFFSET_PX = -1_000_000;
@@ -17,6 +20,7 @@ export type MarkdownBlockSizer = {
 export function createMarkdownBlockSizer(
   window: () => HTMLElement | undefined,
   projectId: () => string,
+  literalHtml?: () => LiteralHtmlMode | undefined,
 ): MarkdownBlockSizer {
   let probe: HTMLDivElement | undefined;
   let body: HTMLDivElement | undefined;
@@ -44,7 +48,10 @@ export function createMarkdownBlockSizer(
     measure(tokens) {
       const target = attach();
       if (!target || !probe) return null;
-      target.innerHTML = renderMarkdownHtml(tokens, { projectId: projectId() });
+      target.innerHTML = renderMarkdownHtml(tokens, {
+        projectId: projectId(),
+        literalHtml: literalHtml?.(),
+      });
       const height = probe.getBoundingClientRect().height;
       return Number.isFinite(height) && height > 0 ? height : null;
     },
