@@ -82,7 +82,7 @@ func WaitShows(winner awaitstore.Condition) map[owedresults.Kind][]string {
 // carries.
 func showCommandEnds(tctx tools.ToolContext, winner awaitstore.Condition) {
 	for _, handle := range WaitShows(winner)[owedresults.KindProcess] {
-		tctx.Effects.Out.AddShownEnd(handle)
+		tctx.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
 	}
 }
 

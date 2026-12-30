@@ -28,6 +28,12 @@ type WaitDeliveriesDeps struct {
 	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
 	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure) error
 }
+
+type queuedEndedWait struct {
+	token uint64
+	cond  awaitstore.Condition
+}
+
 type WaitDeliveries struct {
 	depsMu      sync.RWMutex
 	deps        WaitDeliveriesDeps

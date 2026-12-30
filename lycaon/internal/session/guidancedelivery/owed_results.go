@@ -189,7 +189,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 
 // appendOwed records the messages of the entries. A result that could not be
 // read stays owed and is reported once the others are recorded.
-func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []owedEntry, live kick.CoordinatorKickRenderContext) error {
+func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []OwedEntry, live kick.CoordinatorKickRenderContext) error {
 	limit := 0
 	if m.messageLimit != nil {
 		var err error
@@ -198,12 +198,12 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 		}
 	}
 	msgs := make([]api.Message, 0, len(entries))
-	described := make([]owedEntry, 0, len(entries))
+	described := make([]OwedEntry, 0, len(entries))
 	var shown []func()
 	var unread error
 	asked := map[string]bool{}
 	for _, entry := range entries {
-		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry.OwedEntry)
+		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry)
 		if errors.Is(err, owedresults.ErrSourceGone) {
 			if err := m.CloseGone(ctx, sessionID, entry.Row); err != nil {
 				return err
@@ -224,7 +224,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
 		if shows != nil {
-			entry.covers = shows
+			entry.Covers = shows
 		}
 		msgs, described = append(msgs, msg), append(described, entry)
 		if notice.Shown != nil {
@@ -236,11 +236,11 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []ow
 	}
 	err := m.transcript.AppendWith(ctx, sessionID, func(tx *sql.Tx) error {
 		for i, entry := range described {
-			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.covers)
+			closed, err := owedresults.CloseTx(ctx, tx, sessionID, owedresults.ClosedByOpening, msgs[i].ID, entry.Covers)
 			if err != nil {
 				return err
 			}
-			if len(closed) != len(entry.covers) {
+			if len(closed) != len(entry.Covers) {
 				return errRowsChanged
 			}
 		}
