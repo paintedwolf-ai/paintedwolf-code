@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -648,6 +649,9 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
 			t.Fatalf("c-fail verdict = %q, want failed", r.SourceVerdict)
 		}
+		if r := findInvocationReceipt(t, history, "c-edit"); r.SettledAt == nil {
+			t.Fatal("c-edit receipt missing settled_at")
+		}
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
 		}
@@ -672,6 +676,9 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 		)
 		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed {
 			t.Fatalf("c-fail verdict = %q, want failed", r.SourceVerdict)
+		}
+		if r := findInvocationReceipt(t, history, "c-read"); r.SettledAt == nil {
+			t.Fatal("c-read receipt missing settled_at")
 		}
 		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed {
 			t.Fatalf("c-pass verdict = %q, want passed", r.SourceVerdict)
@@ -743,8 +750,18 @@ func TestRealLoopCheckResolutionByTimestamp(t *testing.T) {
 			nil,
 			nil,
 		)
-		if msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, ""); msg.Content == "" {
+		if r := findInvocationReceipt(t, history, "c-fail"); r.SourceVerdict != api.SourceVerdictFailed || r.SourceRootDigest != rootDigestA {
+			t.Fatalf("c-fail receipt = (%q, %q), want (failed, %q)", r.SourceVerdict, r.SourceRootDigest, rootDigestA)
+		}
+		if r := findInvocationReceipt(t, history, "c-pass"); r.SourceVerdict != api.SourceVerdictPassed || r.SourceRootDigest != rootDigestB {
+			t.Fatalf("c-pass receipt = (%q, %q), want (passed, %q)", r.SourceVerdict, r.SourceRootDigest, rootDigestB)
+		}
+		msg := inject.RenderExecutionStateMessage(t.Context(), renderer, "sess-check", history, "")
+		if msg.Content == "" {
 			t.Fatal("expected pass on another root to keep failure reminder live")
+		}
+		if !strings.Contains(msg.Content, "go test ./...") {
+			t.Fatalf("expected failure reminder to name failed check, got:\n%s", msg.Content)
 		}
 	})
 }
