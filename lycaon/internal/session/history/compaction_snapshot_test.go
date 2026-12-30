@@ -200,6 +200,65 @@ func TestCompactionMultiPageSuffixDetectsEditAndAppendBetweenPages(t *testing.T)
 	}
 }
 
+func TestCompactionLoadPageRejectsEarlierRowEditBeforeCompleteFirstToolGroup(t *testing.T) {
+	ctx := t.Context()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Build a single-page suffix whose first tool group is unanswered within the
+	// initial bounded page (UncompactedLimit rows) and completed on the next page
+	// read by completeFirstToolGroup.
+	msgs := make([]api.Message, 0, UncompactedLimit+2)
+	msgs = append(msgs, api.Message{
+		ID:        "tool-group-call",
+		Role:      api.MessageRoleAssistant,
+		Content:   "calling tool",
+		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "read"}},
+	})
+	for i := 1; i < UncompactedLimit; i++ {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("in-page-note-%03d", i),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("note %d", i),
+		})
+	}
+	msgs = append(msgs, api.Message{
+		ID:         "tool-group-result",
+		Role:       api.MessageRoleTool,
+		ToolResult: &api.ToolResult{ToolCallID: "call-1", Tool: "read", Content: "done"},
+	})
+	testutil.FailErr(t, "seed spanning tool group", sessionStore.Transcript.AppendMessages(ctx, sess.ID, msgs...))
+	seeded, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read seeded transcript", err)
+	firstRow := seeded[0]
+
+	readCalls := 0
+	wrapped := &compactionInterleavedStore{
+		Transcript: sessionStore.Transcript,
+		beforeSuffix: func() {
+			readCalls++
+			if readCalls != 2 {
+				return
+			}
+			edited := firstRow
+			edited.Content = "edited before completeFirstToolGroup"
+			_, updateErr := sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+			testutil.FailErr(t, "edit first-page row before completeFirstToolGroup", updateErr)
+		},
+	}
+
+	reader := compactionReader{transcript: wrapped, compaction: sessionStore.Compaction}
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 1024 // clamps canonicalTailBounds.maxRows to UncompactedLimit
+	if _, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false); err == nil {
+		t.Fatalf("loadPage succeeded after earlier row was edited before completeFirstToolGroup (readCalls=%d), want error", readCalls)
+	}
+	if readCalls < 2 {
+		t.Fatalf("expected at least 2 window reads (bounded suffix + completeFirstToolGroup), got %d", readCalls)
+	}
+}
+
 func TestCompactionMultiPageSuffixLoadsWhenEarlierRowEditedBeforeRead(t *testing.T) {
 	ctx := t.Context()
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
