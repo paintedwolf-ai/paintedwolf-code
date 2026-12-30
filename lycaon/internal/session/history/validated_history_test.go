@@ -3,17 +3,21 @@ package history
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -26,8 +30,12 @@ import (
 )
 
 type failingCompactionStore struct {
-	store.CompactionRepository
+	Compaction
 	err error
+}
+
+func (f failingCompactionStore) ReadHistorySnapshot(context.Context, string, int) (store.HistorySnapshot, error) {
+	return store.HistorySnapshot{}, f.err
 }
 
 func (f failingCompactionStore) CompactionViewCurrent(context.Context, string, int64, string, int64) (bool, error) {
@@ -183,11 +191,39 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 			t.Fatalf("expected LostBoundary, got %+v", decLost)
 		}
 
-		// Storage read error MUST propagate directly
+		// Storage read error on the real Service.Project -> ReadHistorySnapshot
+		// path MUST propagate directly without advancing stored continuity, and
+		// subsequent healthy reads must recover and advance continuity cleanly.
+		svc := New(st.Sessions, st.Transcript, st.Compaction, nil, nil, nil, nil, nil)
+		curSess, err := st.Sessions.Get(ctx, sess.ID)
+		testutil.FailErr(t, "get session for projection fault check", err)
+		_, err = svc.Project(ctx, curSess)
+		testutil.FailErr(t, "initial project before read fault", err)
+		priorBeforeFault, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok {
+			t.Fatal("expected continuity prior snapshot after initial Project")
+		}
+
 		wantErr := errors.New("sqlite busy")
-		_, err = ValidateHistoryContinuity(ctx, failingCompactionStore{err: wantErr}, sess.ID, &prior, view, snapNow.Canonical, "recall=true|vision=true", t0.Add(time.Minute), 5*time.Minute)
-		if !errors.Is(err, wantErr) {
-			t.Fatalf("expected storage error %v propagated, got %v", wantErr, err)
+		svc.compactionStore = failingCompactionStore{Compaction: st.Compaction, err: wantErr}
+		if _, err := svc.Project(ctx, curSess); !errors.Is(err, wantErr) {
+			t.Fatalf("expected ReadHistorySnapshot error %v propagated from Service.Project, got %v", wantErr, err)
+		}
+		priorAfterFault, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok || priorAfterFault.TranscriptSeq != priorBeforeFault.TranscriptSeq || priorAfterFault.LastRetainedOrd != priorBeforeFault.LastRetainedOrd {
+			t.Fatalf("failed ReadHistorySnapshot mutated continuity prior: before=%+v after=%+v", priorBeforeFault, priorAfterFault)
+		}
+
+		svc.compactionStore = st.Compaction
+		appendAndReload(t, st, sess.ID, api.Message{ID: "m5-recover", Role: api.MessageRoleAssistant, Content: "recovered after fault"})
+		recovered, err := svc.Project(ctx, curSess)
+		testutil.FailErr(t, "project recovery after read fault", err)
+		if len(recovered) == 0 || recovered[len(recovered)-1].ID != "m5-recover" {
+			t.Fatalf("recovered projection did not include post-fault row: %+v", recovered)
+		}
+		priorAfterRecover, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok || priorAfterRecover.LastRetainedOrd <= priorBeforeFault.LastRetainedOrd {
+			t.Fatalf("expected continuity prior to advance after recovery: before=%+v after=%+v", priorBeforeFault, priorAfterRecover)
 		}
 	})
 
@@ -536,31 +572,63 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		t.Fatalf("expected prior to advance to ord 6 after pure append, got ok=%v prior1=%+v prior2=%+v", ok, prior1, prior2)
 	}
 
-	// Now race concurrent Service.Project calls against concurrent edits, appends, and compaction publications.
+	// Phase 1: Synchronize one accepted compaction publication and observe its
+	// projected summary BEFORE any covered-row invalidation so the race test is
+	// guaranteed to exercise both published and invalidated projections.
+	sourceSeq, err := st.Compaction.TranscriptSeq(ctx, sess.ID)
+	testutil.FailErr(t, "read transcript seq before initial publication", err)
+	testutil.FailErr(t, "publish initial accepted compaction view", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: seeded[2].Ord,
+		CoveredThroughID:  seeded[2].ID,
+		SourceSeq:         sourceSeq,
+		Messages: []api.Message{{
+			ID:           "sum-gen-1",
+			Role:         api.MessageRoleAssistant,
+			Content:      "Summary gen 1 of 1..3",
+			ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary gen 1 of 1..3"}},
+		}},
+	}))
+	pubSess, err := st.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "get session after initial publication", err)
+	pubRows, err := svc.Project(ctx, pubSess)
+	testutil.FailErr(t, "project accepted compaction view", err)
+	if err := assertCoherentProjection(pubRows); err != nil {
+		t.Fatalf("published projection incoherent: %v", err)
+	}
+	if !slices.ContainsFunc(pubRows, func(m api.Message) bool { return messageview.IsCompactionSummary(m.ContentParts) }) {
+		t.Fatalf("expected accepted compaction summary before invalidation, got %+v", pubRows)
+	}
+
+	// Phase 2: Race concurrent Service.Project calls against concurrent edits,
+	// appends, and compaction publications.
 	errCh := make(chan error, 64)
+	var acceptedPubs atomic.Int32
+	var conflictPubs atomic.Int32
+	var observedCanonical atomic.Int32
 	var wg sync.WaitGroup
 
-	// Writer 1: publish compaction views covering ord 1..3, then edit covered ord 1 to invalidate, then append.
+	// Writer 1: publish compaction views covering ord 1..3 using the live
+	// TranscriptSeq, classify expected race conflicts, then edit covered ord 1 to invalidate.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for iter := 1; iter <= 10; iter++ {
-			cur, err := st.Transcript.GetMessages(ctx, sess.ID)
-			if err != nil {
-				errCh <- fmt.Errorf("writer1 list: %w", err)
-				return
-			}
 			curSess, err := st.Sessions.Get(ctx, sess.ID)
 			if err != nil {
 				errCh <- fmt.Errorf("writer1 get sess: %w", err)
 				return
 			}
-			lastSeq := cur[len(cur)-1].Seq
-			_ = st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+			seq, err := st.Compaction.TranscriptSeq(ctx, sess.ID)
+			if err != nil {
+				errCh <- fmt.Errorf("writer1 transcript seq: %w", err)
+				return
+			}
+			pubErr := st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
 				Generation:        curSess.CompactionGeneration + 1,
 				CoveredThroughOrd: seeded[2].Ord,
 				CoveredThroughID:  seeded[2].ID,
-				SourceSeq:         lastSeq,
+				SourceSeq:         seq,
 				Messages: []api.Message{{
 					ID:           fmt.Sprintf("sum-gen-%d", curSess.CompactionGeneration+1),
 					Role:         api.MessageRoleAssistant,
@@ -568,6 +636,15 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: fmt.Sprintf("Summary gen %d of 1..3", curSess.CompactionGeneration+1)}},
 				}},
 			})
+			switch {
+			case pubErr == nil:
+				acceptedPubs.Add(1)
+			case strings.Contains(pubErr.Error(), "compaction generation changed") || strings.Contains(pubErr.Error(), "compaction source changed"):
+				conflictPubs.Add(1)
+			default:
+				errCh <- fmt.Errorf("writer1 unexpected PutCompactionView error: %w", pubErr)
+				return
+			}
 			// Mutate covered row u1 so any active view covering 1..3 is invalidated atomically.
 			u1 := seeded[0]
 			u1.Content = fmt.Sprintf("initial intent rev %d", iter)
@@ -621,6 +698,9 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 					errCh <- err
 					return
 				}
+				if !slices.ContainsFunc(rows, func(m api.Message) bool { return messageview.IsCompactionSummary(m.ContentParts) }) {
+					observedCanonical.Add(1)
+				}
 			}
 		}()
 	}
@@ -630,6 +710,22 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	for err := range errCh {
 		testutil.FailErr(t, "concurrent race check", err)
 	}
+	// After writer 1's final covered edit, Project must observe the invalidated
+	// canonical projection with the latest edited u1 content.
+	finalSess, err := st.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "get final session", err)
+	finalRows, err := svc.Project(ctx, finalSess)
+	testutil.FailErr(t, "final project after race", err)
+	if err := assertCoherentProjection(finalRows); err != nil {
+		t.Fatalf("final projection incoherent: %v", err)
+	}
+	if slices.ContainsFunc(finalRows, func(m api.Message) bool { return messageview.IsCompactionSummary(m.ContentParts) }) {
+		t.Fatal("final projection still used invalidated summary after covered edit")
+	}
+	if !slices.ContainsFunc(finalRows, func(m api.Message) bool { return m.ID == "u1" && m.Content == "initial intent rev 10" }) {
+		t.Fatalf("final canonical projection missing latest covered edit u1 rev 10: %+v", finalRows)
+	}
+	t.Logf("race stats: acceptedPubs=%d conflictPubs=%d observedCanonical=%d", acceptedPubs.Load(), conflictPubs.Load(), observedCanonical.Load())
 }
 
 func assertCoherentProjection(rows []api.Message) error {
@@ -1166,25 +1262,107 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 		t.Fatalf("expected all %d tool results in completed exchange, got %d", numCalls, toolResults)
 	}
 
-	// Verify at the outbound fitted/serialized boundary (Service.Load + Service.FitRequest).
+	// Verify at the outbound fitted/serialized wire boundary (Service.Load +
+	// Service.FitRequest + real openaicompat.Provider.RenderRequest) under ample
+	// budget: every single one of the 30 calls and 30 results must reach the wire
+	// with exact 1-to-1 multiplicity and ordering.
+	provider := openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())
+	parseWireToolPairs := func(t *testing.T, fitted modelcall.CompletionRequest) (map[string]int, map[string]int) {
+		t.Helper()
+		body, err := provider.RenderRequest(ctx, fitted)
+		testutil.FailErr(t, "render wire request", err)
+		var wire struct {
+			Messages []struct {
+				Role       string `json:"role"`
+				ToolCallID string `json:"tool_call_id"`
+				ToolCalls  []struct {
+					ID string `json:"id"`
+				} `json:"tool_calls"`
+			} `json:"messages"`
+		}
+		testutil.FailErr(t, "decode rendered wire request", json.Unmarshal(body, &wire))
+		callCounts := make(map[string]int)
+		resultCounts := make(map[string]int)
+		for _, m := range wire.Messages {
+			for _, tc := range m.ToolCalls {
+				callCounts[tc.ID]++
+			}
+			if m.Role == "tool" && m.ToolCallID != "" {
+				if callCounts[m.ToolCallID] == 0 {
+					t.Fatalf("rendered wire request stranded tool result %q before its owning assistant call", m.ToolCallID)
+				}
+				resultCounts[m.ToolCallID]++
+			}
+		}
+		return callCounts, resultCounts
+	}
+
 	hist, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "load wide exchange", err)
 	reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, hist...)
 	reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
 	fitted, err := svc.FitRequest(ctx, sess, hist, modelcall.CompletionRequest{
-		Model:      "claude-sonnet",
+		Model:      "fixture-model",
 		Messages:   reqMsgs,
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "wide-1"},
-	}, nil, nil)
-	testutil.FailErr(t, "fit wide exchange", err)
-	wireCalls := make(map[string]bool, numCalls)
-	for _, m := range fitted.Messages {
-		for _, tc := range m.ToolCalls {
-			wireCalls[tc.ID] = true
+	}, fixedBudgets{window: cfg.ModelContextWindow}, nil)
+	testutil.FailErr(t, "fit wide exchange under ample budget", err)
+	callCounts, resultCounts := parseWireToolPairs(t, fitted)
+	if len(callCounts) != numCalls || len(resultCounts) != numCalls {
+		t.Fatalf("ample-budget wire exchange counts: calls=%d results=%d, want %d each", len(callCounts), len(resultCounts), numCalls)
+	}
+	for _, tc := range calls {
+		if callCounts[tc.ID] != 1 || resultCounts[tc.ID] != 1 {
+			t.Fatalf("ample-budget wire exchange multiplicity for %q: calls=%d results=%d, want 1 each", tc.ID, callCounts[tc.ID], resultCounts[tc.ID])
 		}
-		if m.Role == api.MessageRoleTool && m.ToolResult != nil && !wireCalls[m.ToolResult.ToolCallID] {
-			t.Fatalf("serialized wire request stranded tool result %q without its owning assistant call", m.ToolResult.ToolCallID)
-		}
+	}
+
+	// Under tight budget pressure, FitRequest must force a real tail cut that
+	// omits the entire 30-call exchange as a whole (0 calls, 0 results on wire)
+	// and explains the omission with a history coverage notice.
+	sessTight, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create tight-budget session", err)
+	heavyMsgs := make([]api.Message, 0, numCalls+4)
+	heavyMsgs = append(heavyMsgs,
+		api.Message{ID: "wide-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "inspect 30 large files"},
+		api.Message{ID: "wide-call-opener", Role: api.MessageRoleAssistant, Content: "reading 30 large files", ToolCalls: calls},
+	)
+	largeBody := strings.Repeat("file observation line ", 40)
+	for i := range numCalls {
+		heavyMsgs = append(heavyMsgs, api.Message{
+			ID:      fmt.Sprintf("wide-res-%02d", i+1),
+			Role:    api.MessageRoleTool,
+			Content: fmt.Sprintf("result %02d %s", i+1, largeBody),
+			ToolResult: &api.ToolResult{
+				Tool:               "read",
+				ToolCallID:         calls[i].ID,
+				AssistantMessageID: "wide-call-opener",
+				Content:            fmt.Sprintf("result %02d %s", i+1, largeBody),
+			},
+		})
+	}
+	heavyMsgs = append(heavyMsgs,
+		api.Message{ID: "wide-u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "summarize findings"},
+		api.Message{ID: "wide-a2", Role: api.MessageRoleAssistant, Content: "summarizing 30 files"},
+	)
+	appendAndReload(t, st, sessTight.ID, heavyMsgs...)
+
+	tightHist, err := svc.Load(ctx, sessTight)
+	testutil.FailErr(t, "load tight-budget wide exchange", err)
+	tightReqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, tightHist...)
+	tightReqMsgs[len(tightReqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+	fittedTight, err := svc.FitRequest(ctx, sessTight, tightHist, modelcall.CompletionRequest{
+		Model:      "fixture-model",
+		Messages:   tightReqMsgs,
+		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "wide-tight"},
+	}, fixedBudgets{window: 2048}, nil)
+	testutil.FailErr(t, "fit wide exchange under tight budget", err)
+	tightCalls, tightResults := parseWireToolPairs(t, fittedTight)
+	if len(tightCalls) != 0 || len(tightResults) != 0 {
+		t.Fatalf("tight-budget wire request partially retained wide exchange: calls=%d results=%d, want 0 (whole-exchange omission)", len(tightCalls), len(tightResults))
+	}
+	if !slices.ContainsFunc(fittedTight.Messages, func(m api.Message) bool { return messageview.IsHistoryCoverageNotice(m) }) {
+		t.Fatalf("tight-budget whole-exchange omission missing history coverage notice: %+v", fittedTight.Messages)
 	}
 
 	// Lawful whole-exchange omission under pressure when no opener can be reached:
