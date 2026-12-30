@@ -74,6 +74,11 @@ func TestReleaseRootsGivesUpSnapshotsAndTheirManifests(t *testing.T) {
 			t.Fatalf("%s has unexpected digest %s", path, digest)
 		}
 	}
+	metadata, err := store.Get(ctx, snapshot.ID)
+	testutil.FailErr(t, "read metadata after both lookups", err)
+	if metadata.FileCount != 2 {
+		t.Fatalf("pinned file count = %d", metadata.FileCount)
+	}
 	scope.Close()
 	if _, err := store.Get(t.Context(), snapshot.ID); !errors.Is(err, ErrSnapshotNotFound) {
 		t.Fatalf("new read after sweep returned %v", err)
