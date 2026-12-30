@@ -52,19 +52,17 @@ func TestInstructChecklistFollowsCommitAndNotRollback(t *testing.T) {
 	if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
 		t.Fatal("rollback released the checklist")
 	}
-	for attempt := range 2 {
-		if err := start(op("commit"), "job-2"); err != nil {
-			t.Fatalf("commit %d = %v", attempt, err)
-		}
-		if _, armed := checklist.Baseline(f.coord.SessionID); armed {
-			t.Errorf("committed instruction %d left the prior result outstanding", attempt)
-		}
-		if attempt == 0 {
-			checklist.Arm(ctx, f.coord.SessionID, "job-1")
-			if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
-				t.Fatal("could not reproduce an interrupted checklist delivery")
-			}
-		}
+	// Simulate a commit whose post-commit checklist notification was interrupted.
+	f.svc.Accounted = nil
+	testutil.FailErr(t, "first commit", start(op("commit"), "job-2"))
+	if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
+		t.Fatal("commit without notification released the checklist")
+	}
+	// Replaying the committed operation finishes the checklist release.
+	f.svc.Accounted = checklist.Release
+	testutil.FailErr(t, "replay commit", start(op("commit"), "job-2"))
+	if _, armed := checklist.Baseline(f.coord.SessionID); armed {
+		t.Error("replayed committed instruction left the prior result outstanding")
 	}
 }
 

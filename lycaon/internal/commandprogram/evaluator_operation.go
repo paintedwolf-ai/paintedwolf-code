@@ -50,25 +50,30 @@ func (o *evaluatorOperation) invokeHost(ctx context.Context) (signal, error) {
 	if err != nil {
 		return signal{}, err
 	}
-	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: f.streamsFor(s)}
+	var prep StreamPreparation = f.io
+	if f.start != nil || f.io.scope != nil {
+		prep = f.streamsFor(s)
+	}
+	request := OperationRequest{Invocation: child.inv, Statement: s, OperationID: name, Argv: fields, StreamPreparation: prep}
 	var sig signal
 	result, err := f.state.dispatch.InvokeEvaluator(ctx, request, f.io.streams, func(ctx context.Context, streams Streams) (toolcontract.ProducerResult, error) {
-		g := *f
-		g.io.streams = streams
-		g.activeHost = child
+		savedStreams, savedActiveHost := f.io.streams, f.activeHost
+		f.io.streams = streams
+		f.activeHost = child
 		var runErr error
 		if o.body != nil {
-			sig, runErr = o.body(ctx, &g)
+			sig, runErr = o.body(ctx, f)
 		} else {
-			sig, runErr = o.execute(ctx, &g)
+			sig, runErr = o.execute(ctx, f)
 		}
+		f.io.streams, f.activeHost = savedStreams, savedActiveHost
 		if child.settled {
 			return child.record.Result, runErr
 		}
-		if stop, ok := g.state.latch.Stop(); ok {
+		if stop, ok := f.state.latch.Stop(); ok {
 			return stop.Result, runErr
 		}
-		return ordinaryResult(g.state.control.Status()), runErr
+		return ordinaryResult(f.state.control.Status()), runErr
 	})
 	if child.settled {
 		return sig, err

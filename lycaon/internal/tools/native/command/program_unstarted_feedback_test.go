@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestRefusalStatesWhatItKeptFromStarting runs whole commands: the refusal
@@ -367,5 +368,152 @@ func TestStatementStopDeliversOneDiagnostic(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func refusingHeadOperation(code policycode.Code) command.NativeOperation {
+	op := firstLineOperation()
+	prepare := op.Prepare
+	op.Prepare = func(ctx context.Context, paths *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+		p, err := prepare(ctx, paths, d, req)
+		if err != nil {
+			return p, err
+		}
+		p.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			reject := toolrejection.RejectInvalidArguments(code, map[string]any{"operand_reason": "arguments"})
+			return toolcontract.ProducerResult{
+				Status:          2,
+				Terminal:        toolcontract.ProducerRefused,
+				StopCode:        code,
+				EffectCertainty: toolcontract.EffectNone,
+			}, reject
+		}
+		return p, nil
+	}
+	return op
+}
+
+func customTailOperation(onInvoke func(ctx context.Context, streams commandprogram.Streams) error) command.NativeOperation {
+	return command.NativeOperation{Tool: "read", Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+		bound, err := commandprogram.CatalogBinder{}.Bind(catalogSpec("tail"), request.Argv)
+		if err != nil {
+			return command.NativePrepared{}, err
+		}
+		return command.NativePrepared{Review: bound.Review("read"), Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			if err := onInvoke(ctx, streams); err != nil {
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			}
+			return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+		}}, nil
+	}}
+}
+
+// TestBackgroundJobRefusalStaysOutOfForegroundAnswer holds the foreground
+// statement until the background job has finished refusing, then verifies
+// the foreground succeeds without a refusal and a later wait receives the
+// job's refusal.
+func TestBackgroundJobRefusalStaysOutOfForegroundAnswer(t *testing.T) {
+	code := policycode.CommandOperandInvalid
+	var f *programtest.Fixture
+	f = programtest.New(t, programtest.Options{
+		Natives: func(string) map[string]command.NativeOperation {
+			return map[string]command.NativeOperation{
+				"head": refusingHeadOperation(code),
+				"tail": customTailOperation(func(ctx context.Context, _ commandprogram.Streams) error {
+					jobs := f.Background.LedgerJobs(f.Session)
+					if len(jobs) != 1 {
+						return nil
+					}
+					_, _, err := f.Background.Lifecycle.Wait(ctx, f.Session, jobs[0].Handle)
+					return err
+				}),
+			}
+		},
+	})
+
+	raw, err := f.Call(t, t.Context(), "{ head; } & tail")
+	testutil.FailErr(t, "foreground call with refused background job", err)
+	out := decodeOutcome(t, raw)
+	if out.State != api.CommandProgramStateCompleted || out.Status != 0 {
+		t.Fatalf("foreground state=%q status=%d, want completed status 0: %s", out.State, out.Status, raw)
+	}
+	if out.Refusal != nil {
+		t.Fatalf("foreground carried background refusal: %+v", out.Refusal)
+	}
+
+	jobs := f.Background.LedgerJobs(f.Session)
+	if len(jobs) != 1 {
+		t.Fatalf("background jobs = %+v, want 1", jobs)
+	}
+	waitedRaw, waitErr := f.Call(t, t.Context(), "wait "+jobs[0].Handle)
+	testutil.FailErr(t, "wait for refused background job", waitErr)
+	waited := decodeOutcome(t, waitedRaw)
+	if waited.Refusal == nil || waited.Refusal.Code != code.String() || waited.Refusal.Details["command"] != "head" {
+		t.Fatalf("wait refusal = %+v, want %s for head: %s", waited.Refusal, code, waitedRaw)
+	}
+}
+
+// TestRefusedPipelineStageReachesForegroundAnswer verifies that a forked
+// pipeline stage still delivers its refusal to the foreground answer after
+// settling in the ledger.
+func TestRefusedPipelineStageReachesForegroundAnswer(t *testing.T) {
+	code := policycode.CommandOperandInvalid
+	f := programtest.New(t, programtest.Options{
+		Natives: func(string) map[string]command.NativeOperation {
+			return map[string]command.NativeOperation{
+				"head": refusingHeadOperation(code),
+				"tail": customTailOperation(func(_ context.Context, streams commandprogram.Streams) error {
+					_, err := io.Copy(io.Discard, streams.Input)
+					return err
+				}),
+			}
+		},
+	})
+
+	raw, err := f.Call(t, t.Context(), "head | tail")
+	testutil.FailErr(t, "pipeline call", err)
+	out := decodeOutcome(t, raw)
+	if out.Refusal == nil || out.Refusal.Code != code.String() || out.Refusal.Details["command"] != "head" {
+		t.Fatalf("pipeline refusal = %+v, want %s for head: %s", out.Refusal, code, raw)
+	}
+	execID, _ := out.Refusal.Details["execution_id"].(string)
+	if execID == "" {
+		t.Fatalf("pipeline refusal missing execution_id: %+v", out.Refusal.Details)
+	}
+	var state string
+	err = f.Database.QueryRowContext(t.Context(), `SELECT state FROM invocation_program_executions WHERE id = ?`, execID).Scan(&state)
+	testutil.FailErr(t, "read settled pipeline stage state", err)
+	if state != "refused" {
+		t.Fatalf("settled pipeline stage state = %q, want refused", state)
+	}
+}
+
+// TestSettleAndNotePreservesBothErrorsWhenSettlementFails verifies that a
+// child settlement failure keeps both the refusal and the settlement error
+// visible.
+func TestSettleAndNotePreservesBothErrorsWhenSettlementFails(t *testing.T) {
+	code := policycode.CommandOperandInvalid
+	f := programtest.New(t, programtest.Options{
+		Natives: func(string) map[string]command.NativeOperation {
+			return map[string]command.NativeOperation{
+				"head": refusingHeadOperation(code),
+			}
+		},
+	})
+	_, err := f.Database.ExecContext(t.Context(), `CREATE TRIGGER fail_refused_settlement BEFORE UPDATE OF state ON invocation_program_executions
+		WHEN NEW.state = 'refused'
+		BEGIN SELECT RAISE(ABORT, 'cannot settle refused child'); END`)
+	testutil.FailErr(t, "install settlement failure trigger", err)
+
+	_, err = f.Call(t, t.Context(), "head")
+	if err == nil {
+		t.Fatal("expected error when settlement fails, got nil")
+	}
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != code {
+		t.Fatalf("expected refusal %s in error, got: %v", code, err)
+	}
+	if reject.Data["command_refusal_unrecorded"] != true {
+		t.Fatalf("expected unrecorded settlement marker alongside refusal, got details=%+v err=%v", reject.Data, err)
 	}
 }

@@ -30,11 +30,13 @@ type frameState struct {
 	hasJob    bool
 	// last is the most recent settled execution in this state; a pipeline
 	// stage reports it as the stage producer.
-	last       *ChildRecord
-	pipeStatus []int
-	options    shellOptions
-	directory  string
-	exitTrap   exitTrap
+	last             *ChildRecord
+	pipeStatus       []int
+	singlePipeStatus int
+	hasSinglePipe    bool
+	options          shellOptions
+	directory        string
+	exitTrap         exitTrap
 	// limits are what ulimit reported or set for later external children.
 	limits *childLimits
 }
@@ -74,6 +76,7 @@ type frame struct {
 	prefix            map[string]scalarAssignment
 	substs            *substitutionStatus
 	procSubst         *procSubstScope
+	inStatement       bool
 	producerPipe      *BytePipe
 	pipelineRedirects *[]*descriptorScope
 	// times is the account of the innermost time clause this frame runs in.
@@ -215,8 +218,8 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 	expander := *f.state.expander
 	expander.files = dispatch.Files().Globs
 	g := *f
-	g.state = &frameState{vars: vars, functions: functions, latch: latch, control: control, dispatch: dispatch, expander: &expander, lastJob: f.state.lastJob, hasJob: f.state.hasJob, pipeStatus: append([]int(nil), f.state.pipeStatus...), options: f.state.options, directory: f.state.directory, limits: f.state.limits.clone()}
-	g.publish, g.prefix, g.substs, g.procSubst, g.producerPipe, g.pipelineRedirects = newEligibility(), nil, nil, nil, nil, nil
+	g.state = &frameState{vars: vars, functions: functions, latch: latch, control: control, dispatch: dispatch, expander: &expander, lastJob: f.state.lastJob, hasJob: f.state.hasJob, pipeStatus: append([]int(nil), f.state.pipeStatus...), singlePipeStatus: f.state.singlePipeStatus, hasSinglePipe: f.state.hasSinglePipe, options: f.state.options, directory: f.state.directory, limits: f.state.limits.clone()}
+	g.publish, g.prefix, g.substs, g.procSubst, g.inStatement, g.producerPipe, g.pipelineRedirects = newEligibility(), nil, nil, nil, false, nil, nil
 	return &g, func() { releaseDispatch(); vars.Close() }, nil
 }
 

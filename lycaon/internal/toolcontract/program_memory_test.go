@@ -118,3 +118,31 @@ func TestCatalogProgramMemoryLimitsUseFrozenCatalog(t *testing.T) {
 		t.Fatalf("limits %+v want %+v", limits, want)
 	}
 }
+
+func TestProgramMemoryCheckWorking(t *testing.T) {
+	var nilMem *ProgramMemory
+	if err := nilMem.CheckWorking(t.Context(), 1); err == nil {
+		t.Fatal("expected error for nil ProgramMemory")
+	}
+	mem, err := NewProgramMemory(ProgramMemoryLimits{Working: 32, State: 64})
+	if err != nil {
+		t.Fatalf("NewProgramMemory: %v", err)
+	}
+	if err := mem.CheckWorking(t.Context(), -1); err == nil {
+		t.Fatal("expected error for negative charge")
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := mem.CheckWorking(canceled, 8); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if err := mem.CheckWorking(t.Context(), 24); err != nil {
+		t.Fatalf("CheckWorking(24) failed: %v", err)
+	}
+	if mem.Peak().Working != 24 || mem.InUse().Working != 0 {
+		t.Fatalf("peak=%+v inUse=%+v, want peak.Working=24 inUse.Working=0", mem.Peak(), mem.InUse())
+	}
+	if err := mem.CheckWorking(t.Context(), 33); err == nil {
+		t.Fatal("expected working memory limit error")
+	}
+}

@@ -103,6 +103,12 @@ type Parser interface {
 	Parse(context.Context, File, []byte) (Syntax, error)
 }
 
+// ParserLoader is an optional capability on Parser that loads one-time
+// per-process grammar state for files about to be parsed.
+type ParserLoader interface {
+	PrepareParsers(ctx context.Context, files []File) error
+}
+
 // CommentSpan records grammar-recognized trivia separately from semantic nodes.
 type CommentSpan struct{ Start, End, Line, Column int }
 
