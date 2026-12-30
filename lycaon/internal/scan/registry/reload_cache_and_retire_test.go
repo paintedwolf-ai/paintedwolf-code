@@ -43,7 +43,7 @@ func TestRetireScannersClosesContextOnlyCloser(t *testing.T) {
 	}
 }
 
-func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T) {
+func TestDeviceSelectionFollowsContentsDespiteUnchangedSizeAndTime(t *testing.T) {
 	home := t.TempDir()
 	userFile := scancatalog.UserScannersPath(home)
 	testutil.FailErr(t, "mkdir user config", os.MkdirAll(filepath.Dir(userFile), 0o700))
@@ -70,17 +70,19 @@ func TestReloadInvalidatesMergedCatalogCacheEvenWithIdenticalStamp(t *testing.T)
 		t.Fatal("expected lycaon-sast enabled in initial merged config")
 	}
 
-	// Overwrite with same size and exact same mtime, then Reload.
+	before := scancatalog.SelectionStamp(home, nil)
 	testutil.FailErr(t, "write updated user scanners", os.WriteFile(userFile, []byte(contentB), 0o600))
 	testutil.FailErr(t, "pin mtime B", os.Chtimes(userFile, stamp, stamp))
-	testutil.FailErr(t, "reload registry", reg.Reload())
+	if before == scancatalog.SelectionStamp(home, nil) {
+		t.Fatal("extension selection still describes the old settings")
+	}
 
 	second, unread := reg.selection.Read(t.Context(), "")
 	if unread != nil {
 		t.Fatalf("second selection read failed: %v", unread)
 	}
 	if scannerEnabledInConfig(second, "lycaon-sast") {
-		t.Fatal("selection reader returned stale cached copy after Reload despite updated file contents")
+		t.Fatal("selection reader returned stale cached copy after a same-size edit")
 	}
 }
 

@@ -51,6 +51,9 @@ type Impl struct {
 
 // New loads scanner catalogs and registers available drivers.
 func New(ctx context.Context, opts Options) (*Impl, error) {
+	if strings.TrimSpace(opts.ModuleRoot) == "" {
+		return nil, fmt.Errorf("module root required")
+	}
 	home := opts.HomeDir
 	var err error
 	if home == "" {
@@ -61,8 +64,11 @@ func New(ctx context.Context, opts Options) (*Impl, error) {
 	}
 	selection := &scancatalog.SelectionReader{ModuleRoot: opts.ModuleRoot, HomeDir: home, ProjectApplies: opts.ProjectApplies}
 	cfg, unread := selection.Read(ctx, "")
-	if unread != nil {
+	if cfg == nil {
 		return nil, unread
+	}
+	if err := scancatalog.ValidateScannerConfig(cfg); err != nil {
+		return nil, err
 	}
 	manifest, err := bundled.LoadManifest()
 	if err != nil {
@@ -82,6 +88,7 @@ func New(ctx context.Context, opts Options) (*Impl, error) {
 		selection: selection,
 	}
 	reg.scanners.Replace(values)
+	selection.ApplyDevice = reg.applyDevice
 	return reg, nil
 }
 
@@ -92,13 +99,16 @@ func buildScannerGeneration(ctx context.Context, cfg *scancatalog.ScannerConfig,
 	}
 	for _, entry := range cfg.Scanners {
 		if entry.Driver == scancatalog.DriverExternal && !scancatalog.BinaryOnPath(entry.Command) {
-			if entry.SkipIfBinaryMissingOrDefault() {
+			if entry.CatalogSource == scancatalog.CatalogSourceUser || entry.SkipIfBinaryMissingOrDefault() {
 				continue
 			}
 			return nil, fmt.Errorf("scanner %q: binary %q not found", entry.ID, entry.Command[0])
 		}
 		sc, err := newScannerFromEntry(ctx, entry, opts.ModuleRoot, home, manifest, opts)
 		if err != nil {
+			if entry.CatalogSource == scancatalog.CatalogSourceUser && entry.Driver == scancatalog.DriverExternal {
+				continue
+			}
 			return nil, fmt.Errorf("scanner %q: %w", entry.ID, err)
 		}
 		if _, exists := values[sc.ID()]; exists {

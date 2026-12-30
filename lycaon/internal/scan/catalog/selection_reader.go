@@ -2,11 +2,14 @@ package catalog
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/configdir"
 )
 
 // SelectionReader reads the device's scanner file and a project's. A project's
@@ -17,111 +20,123 @@ type SelectionReader struct {
 	// ProjectApplies reports whether a project's file is trusted. Nil trusts none.
 	ProjectApplies func(ctx context.Context, projectDir string) (bool, error)
 
+	// ApplyDevice installs adapters before publishing a changed device catalog.
+	ApplyDevice func(*ScannerConfig) error
+
 	mu   sync.Mutex
 	read map[string]selectionRead
 }
 
-// Invalidate drops cached merged scanner catalogs so the next Read reloads from disk.
-func (r *SelectionReader) Invalidate() {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.read = nil
-	r.mu.Unlock()
-}
-
-// selectionRead is one merged catalog and the file stamps it was read from.
 type selectionRead struct {
-	stamps [2]fileStamp
+	stamps [2]string
 	cfg    *ScannerConfig
 }
 
-type fileStamp struct {
-	modifiedNS int64
-	size       int64
-	exists     bool
-}
-
-func stampFile(path string) (fileStamp, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fileStamp{}, nil
-		}
-		return fileStamp{}, err
+func (f scannerFile) stamp() string {
+	switch {
+	case errors.Is(f.err, os.ErrNotExist):
+		return "absent"
+	case f.err != nil:
+		return fmt.Sprintf("unread:%x", sha256.Sum256([]byte(f.err.Error())))
+	default:
+		return fmt.Sprintf("read:%x", sha256.Sum256(f.data))
 	}
-	return fileStamp{modifiedNS: info.ModTime().UnixNano(), size: info.Size(), exists: true}, nil
 }
 
-// SelectionStamp changes whenever a file that selects scanners does.
+// SelectionStamp uses the same file contents as the selection cache.
 func SelectionStamp(homeDir string, projectDirs []string) string {
-	format := func(path string) string {
-		stamp, err := stampFile(path)
-		if err != nil {
-			return "err:" + err.Error()
-		}
-		return fmt.Sprint(stamp)
-	}
-	stamps := []string{format(UserScannersPath(homeDir))}
+	stamps := []string{readScannerFile(UserScannersPath(homeDir)).stamp()}
 	for _, dir := range projectDirs {
-		stamps = append(stamps, format(ProjectScannersPath(dir)))
+		stamps = append(stamps, readScannerFile(ProjectScannersPath(dir)).stamp())
 	}
-	return fmt.Sprint(stamps)
+	return strings.Join(stamps, "/")
 }
 
-// Read returns the scanner definitions with their selection. When the selection
-// can't be read, it returns the cause and the last definitions that could be;
-// their Enabled then says nothing.
+// Reload rebuilds adapters after an explicit settings change.
+func (r *SelectionReader) Reload() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.device(true)
+	return err
+}
+
+func (r *SelectionReader) device(force bool) (scannerFile, error) {
+	home := r.HomeDir
+	if home == "" {
+		var err error
+		home, err = configdir.UserConfigDir()
+		if err != nil {
+			return scannerFile{}, err
+		}
+	}
+	device := readScannerFile(UserScannersPath(home))
+	stamps := [2]string{device.stamp()}
+	if !force && r.read[""].stamps == stamps {
+		return device, nil
+	}
+	cfg, _, err := loadScannerCatalog(r.ModuleRoot, "", r.HomeDir, func(string) (*ScannerConfig, error) {
+		return device.decode()
+	})
+	if err != nil {
+		return device, err
+	}
+	if r.ApplyDevice != nil {
+		if err := r.ApplyDevice(cfg); err != nil {
+			return device, err
+		}
+	}
+	r.read = map[string]selectionRead{"": {stamps: stamps, cfg: cfg}}
+	return device, nil
+}
+
+// Read keeps the last usable definitions when the selection is unknown.
+// The bytes used for the cache key also supply the decoded overlay.
 func (r *SelectionReader) Read(ctx context.Context, projectDir string) (*ScannerConfig, *UnreadSelectionError) {
-	overlayDir := ""
+	projectDir = strings.TrimSpace(projectDir)
+	var applies bool
 	var gateErr error
-	if projectDir = strings.TrimSpace(projectDir); projectDir != "" && r.ProjectApplies != nil {
-		var applies bool
-		if applies, gateErr = r.ProjectApplies(ctx, projectDir); applies {
-			overlayDir = projectDir
-		}
-	}
-	var stamps [2]fileStamp
-	var statErr error
-	if stamps[0], statErr = stampFile(UserScannersPath(r.HomeDir)); statErr != nil {
-		r.mu.Lock()
-		fallback := r.read[""].cfg
-		r.mu.Unlock()
-		return fallback, &UnreadSelectionError{Cause: statErr}
-	}
-	if overlayDir != "" {
-		if stamps[1], statErr = stampFile(ProjectScannersPath(overlayDir)); statErr != nil {
-			r.mu.Lock()
-			fallback := r.read[overlayDir].cfg
-			if fallback == nil {
-				fallback = r.read[""].cfg
-			}
-			r.mu.Unlock()
-			return fallback, &UnreadSelectionError{Cause: statErr}
-		}
+	if projectDir != "" && r.ProjectApplies != nil {
+		applies, gateErr = r.ProjectApplies(ctx, projectDir)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	last, ok := r.read[overlayDir]
-	if !ok || last.stamps != stamps {
-		cfg, rejected, err := LoadMergedScannerCatalog(r.ModuleRoot, overlayDir, r.HomeDir)
-		if err != nil {
-			return r.read[""].cfg, &UnreadSelectionError{Cause: err}
-		}
-		for _, row := range rejected {
-			if row.Code == RejectProjectUnreadable {
-				return cfg, &UnreadSelectionError{Cause: errors.New(row.Detail)}
+	device, err := r.device(false)
+	base := r.read[""].cfg
+	if err != nil {
+		if base == nil {
+			var bundledErr error
+			base, bundledErr = LoadScannerConfig()
+			if bundledErr != nil {
+				return nil, &UnreadSelectionError{Cause: bundledErr}
 			}
 		}
-		last = selectionRead{stamps: stamps, cfg: cfg}
-		if r.read == nil {
-			r.read = make(map[string]selectionRead)
-		}
-		r.read[overlayDir] = last
+		return base, &UnreadSelectionError{Cause: err}
 	}
 	if gateErr != nil {
-		return last.cfg, &UnreadSelectionError{Cause: fmt.Errorf("could not read the projects: %w", gateErr)}
+		return base, &UnreadSelectionError{Cause: fmt.Errorf("could not read the projects: %w", gateErr)}
 	}
-	return last.cfg, nil
+	if !applies {
+		return base, nil
+	}
+	project := readScannerFile(ProjectScannersPath(projectDir))
+	stamps := [2]string{r.read[""].stamps[0], project.stamp()}
+	if last, ok := r.read[projectDir]; ok && last.stamps == stamps {
+		return last.cfg, nil
+	}
+	cfg, rejected, err := loadScannerCatalog(r.ModuleRoot, projectDir, r.HomeDir, func(path string) (*ScannerConfig, error) {
+		if path == device.path {
+			return device.decode()
+		}
+		return project.decode()
+	})
+	if err != nil {
+		return base, &UnreadSelectionError{Cause: err}
+	}
+	for _, row := range rejected {
+		if row.Code == RejectProjectUnreadable {
+			return cfg, &UnreadSelectionError{Cause: errors.New(row.Detail)}
+		}
+	}
+	r.read[projectDir] = selectionRead{stamps: stamps, cfg: cfg}
+	return cfg, nil
 }

@@ -181,3 +181,35 @@ func scannerIDs(scanners []scan.ScannerMeta) []string {
 	}
 	return ids
 }
+
+func TestUnreadDeviceSelectionPreservesScheduleUntilRepair(t *testing.T) {
+	home, project := t.TempDir(), t.TempDir()
+	file := scancatalog.UserScannersPath(home)
+	testutil.FailErr(t, "write unfinished selection", os.WriteFile(file, []byte("scanners: ["), 0o600))
+	root := configlayout.FindModuleRoot()
+	reg, err := registry.New(t.Context(), registry.Options{
+		ModuleRoot: root, HomeDir: home,
+		ScheduledScanners: func(context.Context, string) ([]string, error) {
+			return []string{"lycaon-sca"}, nil
+		},
+	})
+	testutil.FailErr(t, "start with unread selection", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close registry", reg.Close(context.WithoutCancel(t.Context()))) })
+	selection := reg.SelectForProject(t.Context(), project)
+	if selection.State("lycaon-sca") != scan.ScannerSelected || selection.State("lycaon-sast") != scan.SelectionNotKnown {
+		t.Fatalf("unread selection changed scheduled scanners: %+v", selection)
+	}
+	testutil.FailErr(t, "remove unfinished file", os.Remove(file))
+	store := scancatalog.NewCatalogStore(root, home, nil)
+	testutil.FailErr(t, "write replacement", store.SaveDeviceScannerEntry(t.Context(), scancatalog.ScannerEntry{
+		ID: "custom-sca", Driver: scancatalog.DriverExternal, Engine: "true", ScopeKind: string(scancatalog.ScopeDependencies),
+		Categories: []string{"sca"}, Command: []string{"true", scancatalog.ArgTokenScanTarget},
+		OutputParser: scanoutput.OutputParserSARIF, Enabled: new(true),
+	}))
+	got := readable(t, reg.SelectForProject(t.Context(), project, api.ScanCategorySCA))
+	if len(got) != 1 || got[0].ID != "custom-sca" {
+		t.Fatalf("selection after repair = %+v", got)
+	}
+	_, err = reg.Get("custom-sca")
+	testutil.FailErr(t, "load replacement adapter", err)
+}
