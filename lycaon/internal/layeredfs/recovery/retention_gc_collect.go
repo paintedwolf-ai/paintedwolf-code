@@ -113,6 +113,16 @@ func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *Garb
 			}
 		}
 	}
+	var cycleIDs []string
+	for id := range unreferenced {
+		if childCount[id] > 0 {
+			cycleIDs = append(cycleIDs, id)
+		}
+	}
+	if len(cycleIDs) > 0 {
+		slices.Sort(cycleIDs)
+		errs = append(errs, fmt.Errorf("%w: cyclic checkpoint parent references involving %v", ErrCorruptRecoveryMetadata, cycleIDs))
+	}
 	return errors.Join(errs...)
 }
 
