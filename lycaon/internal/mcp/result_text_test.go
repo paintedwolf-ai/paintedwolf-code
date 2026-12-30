@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -47,8 +48,10 @@ func TestTextPreferredOverStructured(t *testing.T) {
 // Binary and referenced content carries no text to inline, but dropping it silently
 // reads to the model as a tool that returned nothing.
 func TestNonTextContentIsAccountedFor(t *testing.T) {
+	rawImage := []byte("IMG-SECRET-PAYLOAD-987654321")
+	encodedImage := base64.StdEncoding.EncodeToString(rawImage)
 	res := &sdkmcp.CallToolResult{Content: []sdkmcp.Content{
-		&sdkmcp.ImageContent{Data: []byte("x"), MIMEType: "image/png"},
+		&sdkmcp.ImageContent{Data: rawImage, MIMEType: "image/png"},
 		&sdkmcp.ResourceLink{URI: "file:///tmp/report.pdf", MIMEType: "application/pdf"},
 	}}
 	got := ExtractToolResultText(res)
@@ -57,8 +60,11 @@ func TestNonTextContentIsAccountedFor(t *testing.T) {
 			t.Fatalf("result %q missing %q", got, want)
 		}
 	}
-	if strings.Contains(got, "x") && strings.Contains(got, "data:") {
-		t.Fatalf("image bytes leaked into the transcript: %q", got)
+	if strings.Contains(got, string(rawImage)) {
+		t.Fatalf("raw image bytes leaked into the transcript: %q", got)
+	}
+	if strings.Contains(got, encodedImage) {
+		t.Fatalf("base64 image bytes leaked into the transcript: %q", got)
 	}
 }
 

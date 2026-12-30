@@ -6,7 +6,6 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp/bindings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"gopkg.in/yaml.v3"
 )
 
 func TestLoadEqualsOnNonBoolFails(t *testing.T) {
@@ -81,22 +80,16 @@ func TestApplySchemaFail(t *testing.T) {
 }
 
 func TestLoadInvalidSchema(t *testing.T) {
-	raw := []byte(`id: bad_schema
+	// Valid YAML map whose schema value fails JSON Schema compilation (properties must be an object).
+	broken := []byte(`id: bad_schema
 provider_id: s
 tool_name: t
 schema:
-  type: not-a-real-type
+  type: object
+  properties: "not-an-object"
 fields: []
 `)
-	// jsonschema may accept unknown type strings depending on draft; force broken schema.
-	var doc map[string]any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		testutil.FailErr(t, "unmarshal YAML document", err)
-	}
-	doc["schema"] = true // not an object schema document
-	broken, err := yaml.Marshal(doc)
-	testutil.FailErr(t, "marshal", err)
-	_, err = bindings.LoadBytes("bad_schema", broken)
+	_, err := bindings.LoadBytes("bad_schema", broken)
 	if err == nil {
 		t.Fatal("expected schema compile error")
 	}

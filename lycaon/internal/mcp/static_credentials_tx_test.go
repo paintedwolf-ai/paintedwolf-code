@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/credentialstore"
@@ -100,27 +101,55 @@ func TestAdminRollbackIsSerializedInsideCatalogTransactionAndSurfacesErrors(t *t
 	}, "")
 	testutil.FailErr(t, "CreateProvider", err)
 
-	writer1Staged := make(chan struct{})
-	writer2Queued := make(chan struct{})
+	configWriteErr := errors.New("simulated config write failure after vault stage")
+	rollbackEntered := make(chan struct{})
+	releaseRollback := make(chan struct{})
+	writer2Started := make(chan struct{})
+	writer2InConfigWrite := make(chan struct{})
+	var rollbackRestored atomic.Bool
+	var writer2SawRestore atomic.Bool
 	var hookOnce sync.Once
+
+	reg.Administration.openStaticCredentials = func(dir string) (*StaticCredentialStore, error) {
+		s, openErr := NewStaticCredentialStoreForDir(dir)
+		if openErr != nil {
+			return nil, openErr
+		}
+		origSet := s.store.Set
+		s.setEntry = func(key, val string) error {
+			err := origSet(key, val)
+			if err == nil && strings.Contains(val, `"initial-token"`) && !strings.Contains(val, `"pending_commit"`) {
+				rollbackRestored.Store(true)
+			}
+			return err
+		}
+		return s, nil
+	}
 	reg.Administration.beforeConfigWrite = func(op, providerID string) error {
 		if op == "update" && providerID == "p-serial" {
 			failed := false
 			hookOnce.Do(func() {
 				failed = true
-				close(writer1Staged)
-				<-writer2Queued
 			})
 			if failed {
-				return errors.New("simulated config write failure after vault stage")
+				return configWriteErr
 			}
+			writer2SawRestore.Store(rollbackRestored.Load())
+			close(writer2InConfigWrite)
+		}
+		return nil
+	}
+	reg.Administration.crashHook = func(stage, op, providerID string) error {
+		if stage == "after_file_rollback_before_cred_rollback" && op == "update" && providerID == "p-serial" {
+			close(rollbackEntered)
+			<-releaseRollback
 		}
 		return nil
 	}
 
 	var wg sync.WaitGroup
 	var err1, err2 error
-	wg.Add(2)
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		tok := "failed-writer-token"
@@ -128,22 +157,38 @@ func TestAdminRollbackIsSerializedInsideCatalogTransactionAndSurfacesErrors(t *t
 			Token: &tok,
 		}, "")
 	}()
+
+	testutil.AwaitClosed(t, "writer 1 entered rollback", rollbackEntered)
+
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		<-writer1Staged
-		close(writer2Queued)
+		close(writer2Started)
 		tok := "concurrent-winner-token"
 		_, err2 = reg.Administration.UpdateProvider(ctx, CallScope{}, "p-serial", api.UpdateMcpProviderRequest{
 			Token: &tok,
 		}, "")
 	}()
+
+	testutil.AwaitClosed(t, "writer 2 started", writer2Started)
+	select {
+	case <-writer2InConfigWrite:
+		t.Fatal("writer 2 entered config write while writer 1 was still inside rollback")
+	default:
+	}
+	close(releaseRollback)
 	wg.Wait()
 	reg.Administration.beforeConfigWrite = nil
+	reg.Administration.crashHook = nil
+	reg.Administration.openStaticCredentials = nil
 
-	if err1 == nil {
-		t.Fatal("expected Writer 1 UpdateProvider to fail")
+	if !errors.Is(err1, configWriteErr) {
+		t.Fatalf("Writer 1 error = %v, want %v", err1, configWriteErr)
 	}
 	testutil.FailErr(t, "Writer 2 UpdateProvider", err2)
+	if !writer2SawRestore.Load() {
+		t.Fatal("writer 2 ran before writer 1 finished restoring companion credentials during rollback")
+	}
 
 	store, err := NewStaticCredentialStoreForDir(stateDir)
 	testutil.FailErr(t, "open store", err)
@@ -611,17 +656,43 @@ func (f *pendingCommitRecoveryFixture) equalDigestCommitMarkRollsForwardCredenti
 
 func (f *pendingCommitRecoveryFixture) crashDuringDeleteKeepsProvider() {
 	reg := f.newReg()
+	deleteCrashErr := errors.New("simulated crash during delete after config write")
+	hookFired := false
+	fileRemovedAtCrash := false
 	reg.Administration.crashHook = func(stage, op, id string) error {
 		if stage == "after_config_write" && op == "delete" && id == pendingCommitProvider {
-			return errors.New("simulated crash during delete after config write")
+			hookFired = true
+			_, statErr := os.Stat(f.globalPath)
+			fileRemovedAtCrash = errors.Is(statErr, os.ErrNotExist)
+			return deleteCrashErr
 		}
 		return nil
 	}
-	if err := reg.Administration.DeleteOverlay(f.ctx, pendingCommitProvider, ""); err == nil {
-		f.t.Fatal("expected simulated crash on delete")
+	err := reg.Administration.DeleteOverlay(f.ctx, pendingCommitProvider, "")
+	if !errors.Is(err, deleteCrashErr) {
+		f.t.Fatalf("DeleteOverlay error = %v, want %v", err, deleteCrashErr)
 	}
-	f.newReg()
+	if !hookFired {
+		f.t.Fatal("expected after_config_write crash hook to fire during delete")
+	}
+	if !fileRemovedAtCrash {
+		f.t.Fatal("expected last-row overlay file to be unlinked before post-removal crash hook")
+	}
+	reg = f.newReg()
+	if _, statErr := os.Stat(f.globalPath); statErr != nil {
+		f.t.Fatalf("expected overlay file to be restored after restart: %v", statErr)
+	}
 	f.assertProviderAndToken(pendingCommitProvider, pendingCommitURLV4, pendingCommitTokenV5CredOnly)
+
+	// Accepted control: deleting the last provider without a crash removes the overlay file cleanly.
+	testutil.FailErr(f.t, "DeleteOverlay control", reg.Administration.DeleteOverlay(f.ctx, pendingCommitProvider, ""))
+	if _, statErr := os.Stat(f.globalPath); !errors.Is(statErr, os.ErrNotExist) {
+		f.t.Fatalf("expected overlay file removed after clean delete, stat err = %v", statErr)
+	}
+	reg = f.newReg()
+	if _, ok := reg.Catalog.GetProvider(f.ctx, CallScope{}, pendingCommitProvider); ok {
+		f.t.Fatalf("expected %q to be absent after clean delete and restart", pendingCommitProvider)
+	}
 }
 
 func TestSubprocessCrashAtPersistentPrefixBoundaries(t *testing.T) {

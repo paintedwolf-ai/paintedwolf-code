@@ -91,6 +91,13 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 					"produces_evidence": map[string]any{"kind": "scan", "shape": evidence.ShapeFileRegion},
 				},
 			}},
+			"alpha2": {{
+				Name:        "check",
+				Description: "alpha2 compatible scan",
+				Meta: sdkmcp.Meta{
+					"produces_evidence": map[string]any{"kind": "scan", "shape": evidence.ShapeFileRegion},
+				},
+			}},
 			"beta": {{
 				Name:        "check",
 				Description: "beta scan",
@@ -124,11 +131,11 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 		},
 	}
 	// Register providers in reverse order to prove stable provider ordering chooses alpha over beta.
-	reg := newTestRegistry(t, conn, "selfbad", "gamma", "beta", "alpha")
+	reg := newTestRegistry(t, conn, "selfbad", "gamma", "beta", "alpha2", "alpha")
 	toolReg := tools.NewDefaultRegistry()
 	reg.Tools.SetToolRegistry(toolReg)
 
-	for _, id := range []string{"beta", "alpha", "gamma", "selfbad"} {
+	for _, id := range []string{"beta", "alpha", "alpha2", "gamma", "selfbad"} {
 		if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, id, true, ""); err != nil {
 			t.Fatalf("SetProviderEnabled(%s) returned error: %v", id, err)
 		}
@@ -138,10 +145,13 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 		t.Fatalf("SyncTools failed on conflicting evidence shapes: %v", err)
 	}
 
-	// Healthy gamma and first conflicting server alpha must be published (tools + evidence kinds).
+	// Healthy gamma, first conflicting server alpha, and compatible alpha2 must be published.
 	registered := reg.Catalog.RegisteredMCPTools()
 	if !slices.Contains(registered, "mcp_alpha_check") {
 		t.Fatalf("expected alpha tool to be published, got %v", registered)
+	}
+	if !slices.Contains(registered, "mcp_alpha2_check") {
+		t.Fatalf("expected compatible alpha2 tool to be published, got %v", registered)
 	}
 	if !slices.Contains(registered, "mcp_gamma_fetch") {
 		t.Fatalf("expected gamma tool to be published, got %v", registered)
@@ -149,8 +159,8 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 	if slices.Contains(registered, "mcp_beta_check") {
 		t.Fatalf("expected later conflicting beta tool to be held back, got %v", registered)
 	}
-	if slices.Contains(registered, "mcp_selfbad_one") {
-		t.Fatalf("expected self-conflicting provider tool to be held back, got %v", registered)
+	if slices.Contains(registered, "mcp_selfbad_one") || slices.Contains(registered, "mcp_selfbad_two") {
+		t.Fatalf("expected all self-conflicting provider tools to be held back, got %v", registered)
 	}
 
 	scanKind := evidence.MCPServerKindPrefix + "scan"
@@ -158,11 +168,17 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 	if got := binding.ShapeForToolKind("mcp_alpha_check", scanKind); got != evidence.ShapeFileRegion {
 		t.Fatalf("alpha scan shape = %q, want %q", got, evidence.ShapeFileRegion)
 	}
+	if got := binding.ShapeForToolKind("mcp_alpha2_check", scanKind); got != evidence.ShapeFileRegion {
+		t.Fatalf("alpha2 scan shape = %q, want %q", got, evidence.ShapeFileRegion)
+	}
 	if got := binding.ShapeForToolKind("mcp_gamma_fetch", reportKind); got != evidence.ShapeURL {
 		t.Fatalf("gamma report shape = %q, want %q", got, evidence.ShapeURL)
 	}
 	if got := reg.Catalog.LastSyncError("alpha"); got != "" {
 		t.Fatalf("alpha LastSyncError = %q, want empty", got)
+	}
+	if got := reg.Catalog.LastSyncError("alpha2"); got != "" {
+		t.Fatalf("alpha2 LastSyncError = %q, want empty", got)
 	}
 	if got := reg.Catalog.LastSyncError("gamma"); got != "" {
 		t.Fatalf("gamma LastSyncError = %q, want empty", got)
@@ -174,9 +190,11 @@ func TestSyncToolsIsolatesConflictingEvidenceKindShapes(t *testing.T) {
 		t.Fatal("expected non-empty LastSyncError for self-conflicting provider")
 	}
 
-	// Turning off alpha allows beta to publish on the next sync.
-	if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, "alpha", false, ""); err != nil {
-		t.Fatalf("disable alpha: %v", err)
+	// Turning off alpha and alpha2 allows beta to publish on the next sync.
+	for _, id := range []string{"alpha", "alpha2"} {
+		if err := reg.Administration.SetProviderEnabled(context.Background(), mcp.CallScope{}, id, false, ""); err != nil {
+			t.Fatalf("disable %s: %v", id, err)
+		}
 	}
 	if err := reg.Tools.SyncTools(context.Background()); err != nil {
 		t.Fatalf("SyncTools after disabling alpha failed: %v", err)
