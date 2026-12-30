@@ -264,7 +264,7 @@ func parseOptions(bound commandprogram.BoundArgv) (options, error) {
 		return options{}, usage("-G", "query data from -d forms, not -F parts")
 	}
 	uploads := o.upload.path() != ""
-	if o.head && (len(o.forms) > 0 || len(o.data) > 0 || uploads) {
+	if o.head && (len(o.forms) > 0 || len(o.data) > 0 || len(o.json) > 0 || uploads) {
 		return options{}, usage("-I", "a HEAD request without a body")
 	}
 	if uploads && (len(o.forms) > 0 || len(o.data) > 0 || len(o.json) > 0) {
