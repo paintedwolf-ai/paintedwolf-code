@@ -6,12 +6,15 @@ import (
 	"bufio"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 )
@@ -171,12 +174,12 @@ func SettledProcesses(cmd *exec.Cmd) int {
 	return count
 }
 
-func writeSettledCount(count int) {
-	if helperSettleFDArg < 0 {
+func writeSettlement(fd, count, code int, sig syscall.Signal) {
+	if fd < 0 {
 		return
 	}
-	syscall.CloseOnExec(helperSettleFDArg)
-	f := os.NewFile(uintptr(helperSettleFDArg), "settle-report")
+	syscall.CloseOnExec(fd)
+	f := os.NewFile(uintptr(fd), "settle-report")
 	defer func() { _ = f.Close() }()
 	var value uint32
 	if count < 0 {
@@ -184,7 +187,47 @@ func writeSettledCount(count int) {
 	} else {
 		value = uint32(count) // #nosec G115 -- count >= 0
 	}
-	var buf [4]byte
+	var buf [6]byte
 	binary.LittleEndian.PutUint32(buf[:], value)
+	buf[4], buf[5] = byte(code), byte(sig) // #nosec G115 -- the kernel supplies an eight-bit status and a signal in 0..64
 	_, _ = f.Write(buf[:])
+}
+
+// ReportsSettlement identifies the launch by the host's pipe binding. A
+// command's own arguments cannot opt in to reporting its wait status.
+func ReportsSettlement(cmd *exec.Cmd) bool {
+	_, ok := settlePipes.Load(cmd)
+	return ok
+}
+
+// RelaySettlement lets the supervisor distinguish the sandboxed target's
+// exit from a later signal to its helper. Only the helper holds the writer.
+// The engine still receives the count through its original pipe.
+func RelaySettlement(cmd *exec.Cmd) (func(int, syscall.Signal) (int, syscall.Signal), error) {
+	const slot = helperSettleFD - helperProfileFD
+	if !IsHelperInvocation(cmd.Args) || len(cmd.ExtraFiles) <= slot || cmd.ExtraFiles[slot] == nil {
+		return nil, errors.New("missing sandbox settlement descriptor")
+	}
+	engine := cmd.ExtraFiles[slot]
+	syscall.CloseOnExec(int(engine.Fd()))
+	var ends [2]int
+	if err := unix.Pipe2(ends[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+		return nil, err
+	}
+	cmd.ExtraFiles[slot] = os.NewFile(uintptr(ends[1]), "helper-settlement")
+	return func(code int, sig syscall.Signal) (int, syscall.Signal) {
+		defer func() {
+			_ = engine.Close()
+			_ = unix.Close(ends[0])
+		}()
+		// An incomplete stop can leave the helper alive. Never wait for
+		// its writer. A complete frame fits in one atomic pipe write.
+		var frame [6]byte
+		n, err := unix.Read(ends[0], frame[:])
+		if err != nil || n != len(frame) {
+			return code, sig
+		}
+		_, _ = engine.Write(frame[:4])
+		return int(frame[4]), syscall.Signal(frame[5])
+	}, nil
 }

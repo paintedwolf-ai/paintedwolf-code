@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -150,6 +151,9 @@ func superviseCommand(cmd *exec.Cmd, cleanup func(), priority ProcessPriority) (
 	cmd.ExtraFiles = append(cmd.ExtraFiles, read, statusWrite)
 	start := supervisorStart{read: statusRead, write: statusWrite, lifetime: write, watched: read, target: cmd.Path}
 	supervisorStarts.Store(cmd, start)
+	if confine.ReportsSettlement(cmd) {
+		layout = "settlement:" + layout
+	}
 	cmd.Args = append([]string{self, supervisorCommand, layout, string(priority), cmd.Path}, cmd.Args...)
 	cmd.Path = self
 	// Under the protected launch nothing the engine starts executes inside
@@ -202,6 +206,7 @@ func signalSupervisor(pid int, start int64, hard bool) bool {
 // supervisorTarget is the command the parent asked the supervisor to start.
 type supervisorTarget struct {
 	descriptors string
+	settlement  bool
 	priority    ProcessPriority
 	path        string
 	args        []string
@@ -211,10 +216,11 @@ func parseSupervisorTarget(args []string) (supervisorTarget, bool) {
 	if len(args) < 4 {
 		return supervisorTarget{}, false
 	}
-	if !validFileLayout(args[0]) {
+	layout, settlement := strings.CutPrefix(args[0], "settlement:")
+	if !validFileLayout(layout) {
 		return supervisorTarget{}, false
 	}
-	return supervisorTarget{descriptors: args[0], priority: ProcessPriority(args[1]), path: args[2], args: args[3:]}, true
+	return supervisorTarget{descriptors: layout, settlement: settlement, priority: ProcessPriority(args[1]), path: args[2], args: args[3:]}, true
 }
 
 // command hands the target the descriptors its parent installed for it: the
@@ -333,8 +339,16 @@ func runCommandSupervisor(args []string) int {
 	syscall.CloseOnExec(status)
 	taken, gone := watchEngine(os.NewFile(uintptr(lifetime), "engine-lifetime"))
 	cmd := target.command()
-	started := startSupervisorTarget(cmd, target.priority)
 	reports := json.NewEncoder(os.NewFile(uintptr(status), "supervisor-reports"))
+	var settlement func(int, syscall.Signal) (int, syscall.Signal)
+	if target.settlement {
+		settlement, err = confine.RelaySettlement(cmd)
+		if err != nil {
+			_ = reportLaunch(reports, err)
+			return 125
+		}
+	}
+	started := startSupervisorTarget(cmd, target.priority)
 	reported := reportLaunch(reports, started)
 	if started != nil {
 		return 127
@@ -363,6 +377,9 @@ func runCommandSupervisor(args []string) int {
 		}
 	}
 	code, sig := supervisorExit(result)
+	if settlement != nil {
+		code, sig = settlement(code, sig)
+	}
 	if sig != 0 {
 		exitWithSignal(sig)
 	}

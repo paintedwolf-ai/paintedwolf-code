@@ -266,7 +266,7 @@ func applyAndExec(profile []byte, resolved string, target []string) error {
 		if err != nil {
 			return err
 		}
-		writeSettledCount(ended)
+		writeSettlement(helperSettleFDArg, ended, code, sig)
 		if sig != 0 {
 			linuxsandbox.ExitWithSignal(sig)
 		}
