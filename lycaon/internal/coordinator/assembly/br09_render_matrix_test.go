@@ -221,6 +221,15 @@ func renderBR09RefusalMatrix(t *testing.T, pe prompts.PromptTemplateEngine, matr
 							"direct_work_returns": dwr,
 						})
 						testutil.FailErr(t, "Format COORDINATOR_ORCHESTRATE_WRITE_DENIED", err)
+						if strings.TrimSpace(block) == "" {
+							t.Fatalf("empty refusal render for route=%s can_task=%v", r.route, canTask)
+						}
+						if !strings.Contains(block, r.tool) {
+							t.Fatalf("refusal render for route=%s missing tool %q:\n%s", r.route, r.tool, block)
+						}
+						if canTask != strings.Contains(block, "instruct_worker") {
+							t.Fatalf("refusal render for route=%s can_task=%v mismatch on task delegation next_steps:\n%s", r.route, canTask, block)
+						}
 						fmt.Fprintf(matrixBuf, "### route=%s | surf=%s | can_task=%v | in_flight=%d | pending=%d | dwr=%v\n\n```\n%s\n```\n\n",
 							r.route, r.surf, canTask, inFlight, pending, dwr, strings.TrimSpace(block))
 					}

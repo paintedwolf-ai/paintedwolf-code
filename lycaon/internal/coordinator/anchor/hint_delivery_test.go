@@ -3,14 +3,16 @@ package anchor_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -225,10 +227,41 @@ func TestRegistryHintLookupUsesAttachedRuleSet(t *testing.T) {
 	testutil.FailErr(t, "install declaration", oar.InstallEngineDeclarationBundled(schemaDir))
 	loader, err := oar.NewLoader(schemaDir)
 	testutil.FailErr(t, "new loader", err)
-	h, err := loader.LoadHintJSON(json.RawMessage(`{"spec_version":"1.0","id":"CUSTOM_HINT","kind":"hint","message":"Custom hint text."}`))
-	testutil.FailErr(t, "load hint", err)
-	if h == nil || h.ID != "CUSTOM_HINT" {
-		t.Fatalf("loaded hint = %+v", h)
+
+	loadHintSet := func(msg string) *oar.RuleSet {
+		t.Helper()
+		dir := t.TempDir()
+		raw := `{"spec_version":"1.0","id":"CUSTOM_HINT","kind":"hint","message":` + string(mustMarshalJSON(t, msg)) + `}`
+		testutil.FailErr(t, "write custom hint", os.WriteFile(filepath.Join(dir, "custom.json"), []byte(raw), 0o600))
+		rs, err := loader.LoadDir(extpacks.OnDisk(dir))
+		testutil.FailErr(t, "load hint dir", err)
+		return rs
 	}
-	_ = oarcore.CheckRuleSet(nil, []*oarcore.Hint{h})
+
+	rsA := loadHintSet("Custom hint copy A.")
+	rsB := loadHintSet("Custom hint copy B.")
+
+	reg := &anchor.Registry{}
+	reg.SetRules(rsA)
+	if got, ok := reg.HintMessage("CUSTOM_HINT"); !ok || got != "Custom hint copy A." {
+		t.Fatalf("HintMessage(rsA) = (%q, %v), want (%q, true)", got, ok, "Custom hint copy A.")
+	}
+	if got, ok := reg.HintMessage("UNKNOWN_CUSTOM_HINT"); ok || got != "" {
+		t.Fatalf("HintMessage(unknown) = (%q, %v), want (\"\", false)", got, ok)
+	}
+
+	reg.SetRules(rsB)
+	if got, ok := reg.HintMessage("CUSTOM_HINT"); !ok || got != "Custom hint copy B." {
+		t.Fatalf("HintMessage(rsB) = (%q, %v), want (%q, true)", got, ok, "Custom hint copy B.")
+	}
+	if got, ok := reg.HintMessage("UNKNOWN_CUSTOM_HINT"); ok || got != "" {
+		t.Fatalf("HintMessage(unknown after reattach) = (%q, %v), want (\"\", false)", got, ok)
+	}
+}
+
+func mustMarshalJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	testutil.FailErr(t, "marshal json", err)
+	return b
 }
