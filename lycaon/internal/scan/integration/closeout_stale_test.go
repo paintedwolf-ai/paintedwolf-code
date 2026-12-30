@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"path/filepath"
 	"testing"
@@ -59,8 +60,12 @@ func TestSecurityCloseoutFailedEvidenceBlocks(t *testing.T) {
 	})
 
 	err := (&scan.SecurityCloseoutChecker{Store: store, Evidence: evidenceStore}).CheckSession(t.Context(), "session-1", projectDir)
-	if err == nil {
-		t.Fatal("expected security gate failure")
+	var gateFailed *scan.GateFailedError
+	if !errors.As(err, &gateFailed) {
+		t.Fatalf("err = %v, want *scan.GateFailedError", err)
+	}
+	if gateFailed.ScanID != obligation.ID {
+		t.Fatalf("gateFailed.ScanID = %q, want %q", gateFailed.ScanID, obligation.ID)
 	}
 	if _, ok := scan.AsGatePending(err); ok {
 		t.Fatalf("failed evidence must block, not wait: %v", err)

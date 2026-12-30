@@ -72,14 +72,23 @@ func TestScanHintResolverNamespacePrefixPrecedence(t *testing.T) {
 }
 
 func TestScanHintResolverScenariosFromConfig(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	cfg, err := hints.Load(filepath.Join(root, "config", "runtime", "scanners", "scan-hints.yaml"))
-	testutil.FailErr(t, "hints.Load failed", err)
+	cfg, err := hints.LoadBundled()
+	testutil.FailErr(t, "hints.LoadBundled failed", err)
+	if len(cfg.Scenarios) == 0 {
+		t.Fatal("bundled scan-hints.yaml contains no scenarios")
+	}
 	resolver := scan.NewScanHintResolver(cfg)
+	mapped := 0
 	for _, sc := range cfg.Scenarios {
 		ruleID, _ := sc.Finding["rule_id"].(string)
 		sev, _ := sc.Finding["severity"].(string)
 		want, _ := sc.Expect["hint_code"].(string)
+		if want == "" {
+			t.Fatalf("scenario %s missing expect.hint_code", sc.ID)
+		}
+		if want != hints.DefaultUnmappedHintCode {
+			mapped++
+		}
 		got := resolver.Resolve([]api.SecurityFinding{
 			scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
 				DriverID: "fixture",
@@ -92,12 +101,14 @@ func TestScanHintResolverScenariosFromConfig(t *testing.T) {
 			t.Fatalf("scenario %s: got %#v want %s", sc.ID, got, want)
 		}
 	}
+	if mapped == 0 {
+		t.Fatal("bundled hint scenarios exercised no non-default mappings")
+	}
 }
 
 func TestScanHintResolverFallbackUnmapped(t *testing.T) {
-	root := configlayout.FindModuleRoot()
-	cfg, err := hints.Load(filepath.Join(root, "config", "runtime", "scanners", "scan-hints.yaml"))
-	testutil.FailErr(t, "hints.Load failed", err)
+	cfg, err := hints.LoadBundled()
+	testutil.FailErr(t, "hints.LoadBundled failed", err)
 	resolver := scan.NewScanHintResolver(cfg)
 	out := resolver.Resolve([]api.SecurityFinding{
 		scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{
