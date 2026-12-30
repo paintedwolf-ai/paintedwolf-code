@@ -867,4 +867,125 @@ describe("literal HTML comment handling", () => {
     expect(hiddenAndTags).not.toContain("<br>");
     expect(hiddenAndTags).not.toContain("<script>");
   });
+
+  it("draws every parser token type visibly in literalHtml all mode without hiding text", () => {
+    const cases: Array<{ label: string; markdown: string; expectedWords: string[] }> = [
+      { label: "heading", markdown: "# MARK_HEADING", expectedWords: ["MARK_HEADING"] },
+      { label: "paragraph", markdown: "MARK_PARA", expectedWords: ["MARK_PARA"] },
+      { label: "blockquote", markdown: "> MARK_QUOTE", expectedWords: ["MARK_QUOTE"] },
+      {
+        label: "list_and_task",
+        markdown: "- [x] MARK_LIST_ITEM",
+        expectedWords: ["MARK_LIST_ITEM"],
+      },
+      {
+        label: "code_fence_info",
+        markdown: "```ts MARK_FENCE_INFO extra\nMARK_CODE_BODY\n```",
+        expectedWords: ["MARK_FENCE_INFO", "MARK_CODE_BODY"],
+      },
+      {
+        label: "table",
+        markdown: "| MARK_TH |\n| --- |\n| MARK_TD |",
+        expectedWords: ["MARK_TH", "MARK_TD"],
+      },
+      {
+        label: "def_top_level",
+        markdown: '[//]: # "MARK_DEF_COMMENT"\n\n[ref]: https://def.test/MARK_DEF_URL "MARK_DEF_TITLE"',
+        expectedWords: ["MARK_DEF_COMMENT", "MARK_DEF_URL", "MARK_DEF_TITLE"],
+      },
+      {
+        label: "def_in_quote_and_list",
+        markdown: "> [q]: <MARK_QUOTE_DEF>\n\n- [l]: <MARK_LIST_DEF>",
+        expectedWords: ["MARK_QUOTE_DEF", "MARK_LIST_DEF"],
+      },
+      {
+        label: "link_with_title_and_empty_text",
+        markdown:
+          '[MARK_LINK_TEXT](https://link.test/MARK_LINK_HREF "MARK_LINK_TITLE") [](https://empty.test/MARK_EMPTY_HREF "MARK_EMPTY_TITLE")',
+        expectedWords: [
+          "MARK_LINK_TEXT",
+          "MARK_LINK_HREF",
+          "MARK_LINK_TITLE",
+          "MARK_EMPTY_HREF",
+          "MARK_EMPTY_TITLE",
+        ],
+      },
+      {
+        label: "image_inline_and_ref",
+        markdown:
+          '![MARK_IMG_ALT](https://img.test/MARK_IMG_SRC "MARK_IMG_TITLE")\n\n![MARK_REF_IMG][imgref]\n\n[imgref]: https://img.test/MARK_REF_SRC "MARK_REF_TITLE"',
+        expectedWords: [
+          "MARK_IMG_ALT",
+          "MARK_IMG_SRC",
+          "MARK_IMG_TITLE",
+          "MARK_REF_IMG",
+          "MARK_REF_SRC",
+          "MARK_REF_TITLE",
+        ],
+      },
+      {
+        label: "inline_formatting",
+        markdown:
+          "**MARK_STRONG** *MARK_EM* ~~MARK_DEL~~ `MARK_CODESPAN` \\*MARK_ESCAPE\\* line1  \nMARK_BR",
+        expectedWords: [
+          "MARK_STRONG",
+          "MARK_EM",
+          "MARK_DEL",
+          "MARK_CODESPAN",
+          "MARK_ESCAPE",
+          "MARK_BR",
+        ],
+      },
+      {
+        label: "html_comment_and_tag",
+        markdown: "<!-- MARK_HTML_COMMENT -->\n\n<div hidden>MARK_HTML_TAG</div>",
+        expectedWords: ["MARK_HTML_COMMENT", "MARK_HTML_TAG"],
+      },
+    ];
+
+    for (const entry of cases) {
+      const html = renderMarkdownHtml(entry.markdown, { literalHtml: "all" });
+      const holder = document.createElement("div");
+      holder.innerHTML = html;
+      expect(holder.querySelector("img")).toBeNull();
+      const visible = holder.textContent ?? "";
+      for (const word of entry.expectedWords) {
+        expect(visible, `${entry.label} missing ${word}`).toContain(word);
+      }
+    }
+  });
+
+  it("reveals invisible chars and entities after parsing while preserving Persian ZWNJ and family emoji", () => {
+    const source = [
+      "Entity &#8203; caught.",
+      "",
+      "\u200B: MARK_NOT_A_LINK_DEF",
+      "",
+      "Extra \u2800 \u3164 \u{E0100} \u0007 controls.",
+      "",
+      "Stray Latin a\u200Cb\u200Dc\uFE0Fd.",
+      "",
+      "Persian می‌خواهم ok.",
+      "",
+      "Emoji 👨‍👩‍👧‍👦 and 👩‍❤️‍👩 ok.",
+    ].join("\n");
+
+    const html = renderMarkdownHtml(source, { literalHtml: "all" });
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    const visible = holder.textContent ?? "";
+
+    expect(visible).toContain("Entity [U+200B] caught.");
+    expect(visible).toContain("[U+200B]: MARK_NOT_A_LINK_DEF");
+    expect(visible).toContain("[U+2800]");
+    expect(visible).toContain("[U+3164]");
+    expect(visible).toContain("[U+E0100]");
+    expect(visible).toContain("[U+0007]");
+    expect(visible).toContain("a[U+200C]b[U+200D]c[U+FE0F]d");
+    expect(visible).toContain("Persian می‌خواهم ok.");
+    expect(visible).not.toContain("می[U+200C]خواهم");
+    expect(visible).toContain("Emoji 👨‍👩‍👧‍👦 and 👩‍❤️‍👩 ok.");
+    expect(visible).not.toContain("👨[U+200D]");
+    expect(visible).not.toContain("❤[U+FE0F]");
+  });
 });

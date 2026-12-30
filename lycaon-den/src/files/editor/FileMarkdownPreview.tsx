@@ -116,7 +116,11 @@ function LargeMarkdownPreview(props: PreviewProps & { scrollport: () => HTMLDivE
             setDocuments((current) => [...current, candidate]);
           }
         };
-        worker.postMessage({ type: "prepare", source });
+        worker.postMessage(
+          props.literalHtml === "all"
+            ? { type: "prepare", source, keepDefs: true }
+            : { type: "prepare", source },
+        );
       } catch {
         fail();
       }

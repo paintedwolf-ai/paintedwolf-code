@@ -99,7 +99,7 @@ export function BlueprintCard(props: Props) {
   // Title-only blueprints without a task list or server-stripped tasks block have no expandable body.
   const hasBody = () =>
     props.loading ||
-    !blueprintIsTitleOnly(previewText()) ||
+    !blueprintIsTitleOnly(previewText(), props.blueprintName) ||
     Boolean(props.tasksError) ||
     Boolean(props.tasksMissing) ||
     Boolean(props.tasks?.some((task) => !task.default)) ||

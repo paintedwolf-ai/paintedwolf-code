@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -51,11 +52,21 @@ type LegSpec struct {
 }
 
 // GraphError reports why a Blueprint's task block cannot be planned. Task and
-// Other name the task ids involved, when the reason concerns any.
+// Other name the task ids involved, when the reason concerns any. Field names
+// the offending JSON key when Reason is "tasks_unknown_field".
 type GraphError struct {
 	Reason string
 	Task   string
 	Other  string
+	Field  string
+}
+
+// ParseOptions controls strictness when parsing a blueprint tasks block.
+type ParseOptions struct {
+	// AllowUnknownFields permits extra JSON keys in already-approved plans so
+	// plans under way do not stop when unknown-field rejection is enforced
+	// before approval.
+	AllowUnknownFields bool
 }
 
 func (e *GraphError) Error() string { return "blueprint tasks: " + e.Reason }
@@ -70,16 +81,29 @@ func (e *GraphError) Message() string {
 
 // ParseBlueprintLegs extracts and validates the task graph embedded in plan.
 // A Blueprint with no task block produces one default implementation leg. A
-// malformed block, a cycle, an unknown dependency or unordered tasks that
-// write the same paths return a GraphError.
+// malformed block, an unknown field, a cycle, an unknown dependency or
+// unordered tasks that write the same paths return a GraphError.
 func ParseBlueprintLegs(plan *api.Blueprint, stripTitle func(string) string) ([]LegSpec, error) {
-	legs, _, _, err := ParseBlueprintLegsWithRange(plan, stripTitle)
+	legs, _, _, err := ParseBlueprintLegsWithOptions(plan, stripTitle, ParseOptions{})
+	return legs, err
+}
+
+// ParseBlueprintLegsApproved parses an already-approved plan without rejecting
+// unknown JSON fields so plans already under way continue uninterrupted.
+func ParseBlueprintLegsApproved(plan *api.Blueprint, stripTitle func(string) string) ([]LegSpec, error) {
+	legs, _, _, err := ParseBlueprintLegsWithOptions(plan, stripTitle, ParseOptions{AllowUnknownFields: true})
 	return legs, err
 }
 
 // ParseBlueprintLegsWithRange parses blueprint tasks and also returns the byte
 // range [blockStart, blockEnd) of the closed tasks block read by the parser.
 func ParseBlueprintLegsWithRange(plan *api.Blueprint, stripTitle func(string) string) ([]LegSpec, int, int, error) {
+	return ParseBlueprintLegsWithOptions(plan, stripTitle, ParseOptions{})
+}
+
+// ParseBlueprintLegsWithOptions parses blueprint tasks with explicit options
+// and returns the byte range [blockStart, blockEnd) of the read tasks block.
+func ParseBlueprintLegsWithOptions(plan *api.Blueprint, stripTitle func(string) string, opts ParseOptions) ([]LegSpec, int, int, error) {
 	var content, title string
 	if plan != nil {
 		content = plan.Content
@@ -91,7 +115,7 @@ func ParseBlueprintLegsWithRange(plan *api.Blueprint, stripTitle func(string) st
 		}
 		return s
 	}
-	tasks, blockStart, blockEnd, hasMarker, err := extractStrictTasks(content)
+	tasks, blockStart, blockEnd, hasMarker, err := extractStrictTasks(content, opts)
 	if err != nil {
 		return nil, blockStart, blockEnd, err
 	}
@@ -158,7 +182,8 @@ func PopulateBlueprintTasks(bp *api.Blueprint, stripTitle func(string) string) {
 	}
 	sum := sha256.Sum256([]byte(bp.Content))
 	bp.ContentDigest = hex.EncodeToString(sum[:])
-	legs, blockStart, blockEnd, err := ParseBlueprintLegsWithRange(bp, stripTitle)
+	opts := ParseOptions{AllowUnknownFields: bp.Status == api.BlueprintStatusApproved}
+	legs, blockStart, blockEnd, err := ParseBlueprintLegsWithOptions(bp, stripTitle, opts)
 	display := stripTasksBlockRange(bp.Content, blockStart, blockEnd)
 	bp.DisplayContent = &display
 	if err != nil {
@@ -225,6 +250,9 @@ func formatGraphError(e *GraphError) string {
 	case "tasks_json_invalid":
 		return "The blueprint tasks block is not valid JSON."
 	case "tasks_unknown_field":
+		if e.Field != "" {
+			return fmt.Sprintf("The blueprint tasks block contains an unknown field %q.", e.Field)
+		}
 		return "The blueprint tasks block contains an unknown field."
 	case "task_id_invalid":
 		return fmt.Sprintf("Task ID %q is empty, has leading/trailing whitespace, or exceeds %d characters.", e.Task, maxWorkIDLen)
@@ -257,7 +285,35 @@ func cleanVerify(in []string) []string {
 	return out
 }
 
-func extractStrictTasks(content string) ([]rawTask, int, int, bool, error) {
+func isKnownTaskField(key string) bool {
+	return strings.EqualFold(key, "id") ||
+		strings.EqualFold(key, "title") ||
+		strings.EqualFold(key, "files") ||
+		strings.EqualFold(key, "depends_on") ||
+		strings.EqualFold(key, "verify")
+}
+
+func firstUnknownTaskField(raw string) (string, error) {
+	var objs []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &objs); err != nil {
+		return "", err
+	}
+	for _, obj := range objs {
+		keys := make([]string, 0, len(obj))
+		for k := range obj {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			if !isKnownTaskField(k) {
+				return k, nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func extractStrictTasks(content string, opts ParseOptions) ([]rawTask, int, int, bool, error) {
 	start := strings.Index(content, tasksMarkerStart)
 	if start < 0 {
 		return nil, -1, -1, false, nil
@@ -274,16 +330,21 @@ func extractStrictTasks(content string) ([]rawTask, int, int, bool, error) {
 	}
 	var tasks []rawTask
 	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&tasks); err != nil {
-		if strings.Contains(err.Error(), "unknown field") {
-			return nil, start, blockEnd, true, &GraphError{Reason: "tasks_unknown_field"}
-		}
 		return nil, start, blockEnd, true, &GraphError{Reason: "tasks_json_invalid"}
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); err != io.EOF {
 		return nil, start, blockEnd, true, &GraphError{Reason: "tasks_json_invalid"}
+	}
+	if !opts.AllowUnknownFields {
+		field, err := firstUnknownTaskField(raw)
+		if err != nil {
+			return nil, start, blockEnd, true, &GraphError{Reason: "tasks_json_invalid"}
+		}
+		if field != "" {
+			return nil, start, blockEnd, true, &GraphError{Reason: "tasks_unknown_field", Field: field}
+		}
 	}
 	return tasks, start, blockEnd, true, nil
 }

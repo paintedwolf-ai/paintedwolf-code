@@ -69,28 +69,46 @@ describe("blueprintPreviewSource", () => {
     );
   });
 
-  it("reveals zero-width and direction-control characters as visible codes", () => {
+  it("leaves invisible chars intact before parsing and reveals them via revealInvisibleBlueprintChars", () => {
+    expect(blueprintPreviewSource("\u200B: keep-as-text")).toBe(
+      "\u200B: keep-as-text",
+    );
     expect(revealInvisibleBlueprintChars("safe\u200Bname\u202Ertl")).toBe(
       "safe[U+200B]name[U+202E]rtl",
     );
-    expect(blueprintPreviewSource("Body\u200Btext\uFEFF")).toBe(
-      "Body[U+200B]text[U+FEFF]",
+    expect(revealInvisibleBlueprintChars("می\u200Cخواهم 👨‍👩‍👧‍👦")).toBe(
+      "می\u200Cخواهم 👨‍👩‍👧‍👦",
     );
   });
 });
 
 describe("blueprintIsTitleOnly", () => {
   // The card's title row already says everything a stub carries.
-  it("recognizes a stub of title-only frontmatter and at most a title heading", () => {
-    expect(blueprintIsTitleOnly("")).toBe(true);
-    expect(blueprintIsTitleOnly("---\ntitle: Ship it\n---\n")).toBe(true);
-    expect(blueprintIsTitleOnly("---\ntitle: Ship it\n---\n\n# Ship it\n\n")).toBe(
-      true,
-    );
-    expect(blueprintIsTitleOnly("# Ship it\n")).toBe(true);
+  it("recognizes a stub of title-only frontmatter and at most a matching title heading", () => {
+    expect(blueprintIsTitleOnly("", "Ship it")).toBe(true);
+    expect(blueprintIsTitleOnly("---\ntitle: Ship it\n---\n", "Ship it")).toBe(true);
+    expect(
+      blueprintIsTitleOnly("---\ntitle: Ship it\n---\n\n# Ship it\n\n", "Ship it"),
+    ).toBe(true);
+    expect(blueprintIsTitleOnly("# Ship it\n", "Ship it")).toBe(true);
   });
 
-  it("treats non-title frontmatter or any body beyond the title as content", () => {
+  it("treats a second title line, mismatched heading, non-title frontmatter, or body as content", () => {
+    expect(
+      blueprintIsTitleOnly(
+        "---\ntitle: Ship it\ntitle: Hidden second title\n---\n",
+        "Ship it",
+      ),
+    ).toBe(false);
+    expect(
+      blueprintIsTitleOnly("---\ntitle: Different title\n---\n", "Ship it"),
+    ).toBe(false);
+    expect(
+      blueprintIsTitleOnly("# Different heading\n", "Ship it"),
+    ).toBe(false);
+    expect(
+      blueprintIsTitleOnly("---\ntitle: Ship it\n---\n\n# Different heading\n", "Ship it"),
+    ).toBe(false);
     expect(blueprintIsTitleOnly("---\ntitle: Ship it\nnote: extra\n---\n")).toBe(
       false,
     );
