@@ -40,6 +40,40 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 	return signal{}, nil
 }
 
+// statementFrameState captures the per-statement frame fields mutated during
+// statement evaluation so they are always restored on normal exit and panic.
+type statementFrameState struct {
+	start          *statementStart
+	rest           *[]commandsurface.Statement
+	errexitIgnored bool
+	procSubst      *procSubstScope
+	inStatement    bool
+	io             descriptorFrame
+	publish        *eligibility
+}
+
+func (f *frame) saveStatementState() statementFrameState {
+	return statementFrameState{
+		start:          f.start,
+		rest:           f.rest,
+		errexitIgnored: f.errexitIgnored,
+		procSubst:      f.procSubst,
+		inStatement:    f.inStatement,
+		io:             f.io,
+		publish:        f.publish,
+	}
+}
+
+func (f *frame) restoreStatementState(saved statementFrameState) {
+	f.start = saved.start
+	f.rest = saved.rest
+	f.errexitIgnored = saved.errexitIgnored
+	f.procSubst = saved.procSubst
+	f.inStatement = saved.inStatement
+	f.io = saved.io
+	f.publish = saved.publish
+}
+
 // statement charges the visit before expanding or admitting anything inside it,
 // so even an empty loop body is bounded by host counters. Inside a pipeline
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
@@ -66,7 +100,15 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 	if err != nil {
 		return signal{}, err
 	}
-	savedStart, savedRest, savedErrexit, savedProcSubst, savedInStatement, savedIO := f.start, f.rest, f.errexitIgnored, f.procSubst, f.inStatement, f.io
+	saved := f.saveStatementState()
+	restored := false
+	restore := func() {
+		if !restored {
+			f.restoreStatementState(saved)
+			restored = true
+		}
+	}
+	defer restore()
 	var rest []commandsurface.Statement
 	var restTracked bool
 	switch s.Command.(type) {
@@ -78,7 +120,7 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		f.rest = nil
 	}
 	f.start = start
-	f.errexitIgnored = savedErrexit || s.Negated
+	f.errexitIgnored = saved.errexitIgnored || s.Negated
 	var procSubst procSubstScope
 	f.procSubst = &procSubst
 	f.inStatement = true
@@ -112,9 +154,12 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 			if finishErr := descriptors.settle(ctx, eligible, f.pipelineRedirects); finishErr != nil && err == nil {
 				err = finishErr
 			}
+			if saved.publish != nil {
+				saved.publish.mark(eligible)
+			}
 		}
 	}
-	f.start, f.rest, f.errexitIgnored, f.procSubst, f.inStatement, f.io = savedStart, savedRest, savedErrexit, savedProcSubst, savedInStatement, savedIO
+	restore()
 	if start != nil {
 		if startErr := start.end(ctx); startErr != nil && err == nil {
 			err = startErr
@@ -249,8 +294,8 @@ func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c c
 // done reports that the loop must stop iterating.
 func (f *frame) loopBody(ctx context.Context, body []commandsurface.Statement) (sig signal, done bool, err error) {
 	f.loops++
+	defer func() { f.loops-- }()
 	sig, err = f.statements(ctx, body)
-	f.loops--
 	if err != nil || f.state.control.Exited() {
 		return signal{}, true, err
 	}
