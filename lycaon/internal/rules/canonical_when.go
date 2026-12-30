@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 )
 
@@ -34,7 +35,7 @@ func CanonicalWhenLeaves(when map[string]any) ([]WhenLeaf, error) {
 	for key, raw := range when {
 		if key == "posture_is" {
 			val, ok := raw.(string)
-			if !ok || strings.TrimSpace(val) == "" {
+			if !ok || !posture.ValidSessionPosture(val) {
 				return nil, fmt.Errorf("posture_is takes a posture name, got %s", describeWhenValue(raw))
 			}
 			leaves = append(leaves, WhenLeaf{Name: "posture_is:" + strings.TrimSpace(val)})

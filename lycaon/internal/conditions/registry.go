@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -61,6 +62,15 @@ type ConditionRegistry struct {
 type paramEntry struct {
 	prefix string
 	fn     ConditionFunc
+}
+
+func (e paramEntry) matches(name string) bool {
+	arg, ok := strings.CutPrefix(name, e.prefix)
+	if !ok || arg == "" {
+		return false
+	}
+	// Postures are a closed vocabulary, even in project expressions.
+	return e.prefix != "posture_is:" || posture.Valid(api.SessionPosture(arg))
 }
 
 // NewRegistry creates an empty registry.
@@ -155,7 +165,7 @@ func (r *ConditionRegistry) Has(name string) bool {
 		return true
 	}
 	for _, e := range r.paramPrefix {
-		if strings.HasPrefix(name, e.prefix) && len(name) > len(e.prefix) {
+		if e.matches(name) {
 			return true
 		}
 	}
@@ -179,7 +189,7 @@ func (r *ConditionRegistry) Evaluate(name string, ctx EvalContext) (bool, error)
 	fn, ok := r.conditions[name]
 	if !ok {
 		for _, e := range r.paramPrefix {
-			if strings.HasPrefix(name, e.prefix) && len(name) > len(e.prefix) {
+			if e.matches(name) {
 				fn, ok = e.fn, true
 				break
 			}
@@ -210,7 +220,7 @@ func (r *ConditionRegistry) Applicable(name string, ctx EvalContext) (bool, erro
 	active := r.applicability[name]
 	if !registered {
 		for _, entry := range r.paramPrefix {
-			if strings.HasPrefix(name, entry.prefix) && len(name) > len(entry.prefix) {
+			if entry.matches(name) {
 				registered = true
 				break
 			}
