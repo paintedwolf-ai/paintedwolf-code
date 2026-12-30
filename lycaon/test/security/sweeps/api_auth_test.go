@@ -127,25 +127,35 @@ func TestVaultLockAcceptsStepAwayReasonsOnly(t *testing.T) {
 		}
 	}
 
-	for i, reason := range []string{"screen_locked", "sleep", "away", "app_quit"} {
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
-		if w.Code != http.StatusOK {
-			t.Fatalf("%s: status %d body %s", reason, w.Code, w.Body.String())
-		}
-		security.AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/vault/lock", nil)
-		var resp wire.LockVaultResponse
-		testutil.FailErr(t, "decode lock vault response", json.Unmarshal(w.Body.Bytes(), &resp))
-		wantLocked := 0
-		if i == 0 {
-			wantLocked = 2
-		}
-		if resp.Locked != wantLocked {
-			t.Fatalf("%s: locked = %d, want %d", reason, resp.Locked, wantLocked)
-		}
-		if readVault(chatA.ID).Unlocked || readVault(chatB.ID).Unlocked {
-			t.Fatalf("%s: active chats remained unlocked after vault lock", reason)
-		}
+	for _, reason := range []string{"screen_locked", "sleep", "away", "app_quit"} {
+		t.Run(reason, func(t *testing.T) {
+			seedUnlocked(reason)
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s: status %d body %s", reason, w.Code, w.Body.String())
+			}
+			security.AssertResponseMatchesOpenAPI(t, w, http.MethodPost, "/v1/vault/lock", nil)
+			var resp wire.LockVaultResponse
+			testutil.FailErr(t, "decode lock vault response", json.Unmarshal(w.Body.Bytes(), &resp))
+			if resp.Locked != 2 {
+				t.Fatalf("%s: locked = %d, want 2", reason, resp.Locked)
+			}
+			if readVault(chatA.ID).Unlocked || readVault(chatB.ID).Unlocked {
+				t.Fatalf("%s: active chats remained unlocked after vault lock", reason)
+			}
+			// Locking again when already locked reports 0.
+			w2 := httptest.NewRecorder()
+			srv.ServeHTTP(w2, security.AuthedRequest(t, http.MethodPost, "/v1/vault/lock", strings.NewReader(`{"reason":"`+reason+`"}`)))
+			if w2.Code != http.StatusOK {
+				t.Fatalf("%s repeat: status %d body %s", reason, w2.Code, w2.Body.String())
+			}
+			var resp2 wire.LockVaultResponse
+			testutil.FailErr(t, "decode repeat lock vault response", json.Unmarshal(w2.Body.Bytes(), &resp2))
+			if resp2.Locked != 0 {
+				t.Fatalf("%s repeat: locked = %d, want 0", reason, resp2.Locked)
+			}
+		})
 	}
 }
 
