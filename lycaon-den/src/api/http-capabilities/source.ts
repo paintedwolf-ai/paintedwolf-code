@@ -131,7 +131,14 @@ export interface SourceClient {
   deleteProjectSource(
     projectId: string,
     path: string,
-    opts: { operationId: string; rootId?: string; recursive?: boolean; sessionId?: string; worktreeId?: string | readonly string[] },
+    opts: {
+      operationId: string;
+      rootId?: string;
+      recursive?: boolean;
+      baseSha256?: string;
+      sessionId?: string;
+      worktreeId?: string | readonly string[];
+    },
   ): Promise<void>;
   getProjectSourceIndex(
     projectId: string,
@@ -261,6 +268,7 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
           operation_id: opts.operationId,
           root_id: opts?.rootId,
           recursive: opts?.recursive,
+          base_sha256: opts?.baseSha256,
           session_id: opts?.sessionId,
           worktree_id: opts?.worktreeId,
         })}`,

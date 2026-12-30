@@ -115,9 +115,25 @@ export async function planFileRevert(
     };
   }
   if (isCreateDiff(endpoints)) {
+    const baseSha =
+      (target.tip?.state === SOURCE_TIP_STATE.CONTENT
+        ? target.tip.sha256?.trim()
+        : undefined) || endpoints.after.sha256?.trim() || "";
+    if (!baseSha) {
+      return {
+        ok: false,
+        conflict: false,
+        error: "File version is unavailable for safe deletion.",
+      };
+    }
     return {
       ok: true,
-      member: { kind: "delete", rootId: target.rootId, path: target.path },
+      member: {
+        kind: "delete",
+        rootId: target.rootId,
+        path: target.path,
+        baseSha256: baseSha,
+      },
       undoContent: endpoints.after.content,
       label: `Reverted ${name}`,
     };
@@ -243,7 +259,12 @@ export async function rejectHunkInFile(
     return applyFileUndo(
       client,
       projectId,
-      { kind: "delete", rootId: target.rootId, path: target.path },
+      {
+        kind: "delete",
+        rootId: target.rootId,
+        path: target.path,
+        baseSha256: baseSha,
+      },
       target.sessionId,
       {
         undoCreate: {
