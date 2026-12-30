@@ -17,7 +17,6 @@ import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { openChatDestination } from "../../chat/composer/chat-destination.ts";
 import { openSessionFromNotification } from "../../notifications/notification-open.ts";
 import { revealApprovalOrigin } from "../../chat/checkpoint/approval-reveal.ts";
-import { approvalSlot } from "../../chat/checkpoint/approval-slots.ts";
 import { ActionsZone, approvalKeyHandler, ContextZone, RedirectRail, ShellCard, ShellHeader, ShellScroll, SubjectBlock, SubjectFact, SubjectLocation, SubjectTargets, useApprovalCollapse } from "./ApprovalShell.tsx";
 import { ApprovalContentLink } from "./ApprovalContentLink.tsx";
 import { ApprovalFileChanges } from "./ApprovalFileChanges.tsx";
@@ -145,7 +144,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     }
     if (loc.revealToolCallId) showInChat(loc.revealToolCallId);
   };
-  const { pathSubjects, pathRungs, setPathRung, stepPathRungs, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, grantMenuNote, optionMeta, primaryLabel, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
+  const { pathSubjects, pathRungs, setPathRung, stepPathRungs, recommended, held, heldBlocked, heldReaders, recommendedDisabled, alternatives, optionSlots, grantMenuNote, optionMeta, primaryLabel, pickSlot, faceMeta, selectOption } = useToolApprovalChoices(props);
   const packageIdentityFacts = (target: ApprovalTarget) => {
     const detail = target.details ?? {};
     const status = target.identity_status;
@@ -487,10 +486,10 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
         </Show>
 
         <ShowLatest when={repeatBlock()}>{repeat => <div class="den-approval-repeat" data-testid="approval-repeat">
-          <p class="den-settings-hint">{copy.repeat.summary(Math.max(repeat().count, repeat().asks ?? 0))}</p>
+          <p class="den-settings-hint">{copy.repeat.summary(repeat().asks ?? repeat().count)}</p>
           <ApprovalContentLink label="Repeated requests" pane="repeat" text={() => [
             copy.repeat.scopeNote, ...(repeat().subjects ?? []),
-            repeat().subjects_truncated ? copy.repeat.truncated(1) : "",
+            repeat().subjects_truncated ? copy.repeat.truncated : "",
             (repeat().suppressed_count ?? 0) > 0 ? copy.repeat.suppressed(repeat().suppressed_count ?? 0) : "",
           ].filter(Boolean).join("\n\n")} />
         </div>}</ShowLatest>
@@ -546,7 +545,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
                 title: option.title,
                 meta: optionMeta(option),
                 group: option.group,
-                slot: approvalSlot(option),
+                slot: optionSlots().get(option.id),
                 disabled: option.disabled || heldBlocked(option),
                 note: heldBlocked(option) ? copy.held.needsDesktop : option.note,
               }))}
