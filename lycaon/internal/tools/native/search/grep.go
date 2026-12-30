@@ -165,16 +165,17 @@ func (r *grepRun) rgCase(spec *textsearch.Spec) {
 	case "-i":
 		spec.IgnoreCase = true
 	case "-S":
-		spec.IgnoreCase = r.smartCaseLower()
+		spec.IgnoreCase = r.smartCaseLower(spec.Dialect == textsearch.Fixed)
 	}
 }
 
 // smartCaseLower is rg -S: case-insensitive unless a pattern holds an
-// uppercase literal (escape sequences are not literals).
-func (r *grepRun) smartCaseLower() bool {
+// uppercase literal (escape sequences are not literals in regex mode, but
+// backslashes are literal characters in fixed-string mode).
+func (r *grepRun) smartCaseLower(fixed bool) bool {
 	for _, p := range r.patternWords() {
 		for i := 0; i < len(p); {
-			if p[i] == '\\' {
+			if !fixed && p[i] == '\\' {
 				i += 2
 				continue
 			}
