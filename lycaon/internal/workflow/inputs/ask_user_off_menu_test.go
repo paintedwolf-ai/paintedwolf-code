@@ -13,26 +13,6 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// answeredAskBody returns the resolved tool row.
-func answeredAskBody(t *testing.T, fx *askUserFixture, ctx context.Context, toolCallID string) map[string]any {
-	t.Helper()
-	msgs, err := fx.repositories.Transcript.GetMessages(ctx, fx.sess.ID)
-	testutil.FailErr(t, "GetMessages", err)
-	for _, m := range msgs {
-		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
-			continue
-		}
-		if m.ToolResult.ToolCallID != toolCallID {
-			continue
-		}
-		var got map[string]any
-		testutil.FailErr(t, "unmarshal answer", json.Unmarshal([]byte(m.Content), &got))
-		return got
-	}
-	t.Fatalf("ask_user tool row %q not rewritten", toolCallID)
-	return nil
-}
-
 // openChoiceAsk adds the original tool row for result projection.
 func openChoiceAsk(t *testing.T, fx *askUserFixture, ctx context.Context, toolCallID string) string {
 	t.Helper()
@@ -73,9 +53,9 @@ func TestAskUserMarksOffMenuAnswers(t *testing.T) {
 		_, err = fx.wfMgr.Feedback.ResolveUserDecision(fx.ctx, fx.sess.ID, run.ID, phaseID, []string{"Log triage"}, "")
 		testutil.FailErr(t, "ResolveUserDecision", err)
 
-		got := answeredAskBody(t, fx, ctx, "call_on_menu")
-		if off, ok := got["off_menu"]; ok && off != false {
-			t.Fatalf("off_menu = %v, want absent for a listed option", off)
+		got := takeAnswer(t, fx.wfMgr, fx.repositories, fx.sess.ID, "call_on_menu")
+		if got.OffMenu || got.Response != "Log triage" {
+			t.Fatalf("answer = %+v, want the listed option", got)
 		}
 	})
 
@@ -91,12 +71,9 @@ func TestAskUserMarksOffMenuAnswers(t *testing.T) {
 		_, err = fx.wfMgr.Feedback.ResolveUserDecision(fx.ctx, fx.sess.ID, run.ID, phaseID, []string{"All of the above"}, "")
 		testutil.FailErr(t, "ResolveUserDecision", err)
 
-		got := answeredAskBody(t, fx, ctx, "call_off_menu")
-		if got["off_menu"] != true {
-			t.Fatalf("off_menu = %v, want true for an answer outside the options", got["off_menu"])
-		}
-		if got["response"] != "All of the above" {
-			t.Fatalf("response = %v", got["response"])
+		got := takeAnswer(t, fx.wfMgr, fx.repositories, fx.sess.ID, "call_off_menu")
+		if !got.OffMenu || got.Response != "All of the above" {
+			t.Fatalf("answer = %+v, want one outside the options", got)
 		}
 	})
 }

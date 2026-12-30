@@ -294,10 +294,25 @@ func (l *turnInbox) takeTurnInput(ctx context.Context, id string, st *promptLoop
 	if err != nil {
 		return false, err
 	}
+	if err := l.takeDecisions(ctx, id, st); err != nil {
+		return sent, err
+	}
 	if err := l.takePolicyFeedback(ctx, id, st); err != nil {
 		return sent, err
 	}
 	return sent, l.takePhaseGuidance(ctx, id, st)
+}
+
+func (l *turnInbox) takeDecisions(ctx context.Context, sessionID string, state *promptLoopTurnState) error {
+	if l.Deps.TakeDecisions == nil {
+		return nil
+	}
+	messages, err := l.Deps.TakeDecisions(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	state.history = append(state.history, messages...)
+	return nil
 }
 
 func (l *turnInbox) takeUserSend(
@@ -353,11 +368,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if err := l.Projection.seedModelIteration(ctx, in.AttemptID, setup.state); err != nil {
 		return nil, err
 	}
-	history, err := l.Nudges.expireSettledRepairs(ctx, in.SessionID, in.History)
-	if err != nil {
-		return nil, err
-	}
-	setup.state.history = history
+	setup.state.markCarried(in.History)
 	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
 		return nil, err
 	}
@@ -371,7 +382,7 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	if l.Context.Deps.Limits != nil {
 		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
 	}
-	err = l.Context.refreshCoordinatorSurface(
+	err := l.Context.refreshCoordinatorSurface(
 		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
 	if err != nil {
 		return nil, err

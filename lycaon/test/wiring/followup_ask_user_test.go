@@ -74,7 +74,7 @@ func TestFollowUpAfterCompletedWorkflowCanAskAndReceiveAnswer(t *testing.T) {
 
 	_, err = h.Workflows.Manager.Feedback.ResolveUserDecision(ctx, sess.ID, active.ID, phaseID, []string{"macOS"}, "")
 	testutil.FailErr(t, "answer follow-up question", err)
-	assertFollowUpAskResult(t, h, sess.ID, "answered", "macOS")
+	assertFollowUpAskResult(t, h, sess.ID, "pending", "")
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, active.ID)
 	testutil.FailErr(t, "load answered workflow", err)
 	if scaffoldvars.HasPendingUserInput(vars) {

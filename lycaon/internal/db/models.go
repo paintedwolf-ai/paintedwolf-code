@@ -263,8 +263,10 @@ type CheckpointAnchors struct {
 
 type CheckpointDecisionStamps struct {
 	SessionID    string `json:"session_id"`
+	CheckpointID string `json:"checkpoint_id"`
 	ToolCallID   string `json:"tool_call_id"`
 	DecisionJson string `json:"decision_json"`
+	AfterResult  int64  `json:"after_result"`
 	CreatedAt    string `json:"created_at"`
 }
 

@@ -188,9 +188,8 @@ func TestLoopRecoversOllamaDroppedToolCall(t *testing.T) {
 						}
 					}
 				}
-				// A repeated drop supersedes the earlier host nudge.
-				if feedback != min(i, 1) {
-					t.Fatalf("request %d carries %d feedback messages, want %d", i, feedback, min(i, 1))
+				if feedback != i {
+					t.Fatalf("request %d carries %d feedback messages, want one for each drop", i, feedback)
 				}
 			}
 			wantDraft := "Writing the page."

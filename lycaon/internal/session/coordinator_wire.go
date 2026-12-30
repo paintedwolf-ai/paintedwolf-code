@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	sessionobservation "github.com/lycaon/lycaon/internal/session/observation"
+	"github.com/lycaon/lycaon/internal/session/persondecisions"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/toolpresentation"
@@ -48,7 +49,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
 	}
 	m.Coordinator.Control = &promptsource.Control{Batch: m.Coordinator.Batch, GracefulCancel: m.Workers.Cancel, Approvals: nil, Obligations: nil, Processes: m.Processes, Runtime: nil, Workflow: nil}
-	m.Coordinator.Inbox = &promptsource.Inbox{Guidance: m.Coordinator.Guidance, Submissions: m.Submissions}
+	m.Coordinator.Inbox = &promptsource.Inbox{Decisions: persondecisions.New(store.Transcript, m.Runner.Transcript), Guidance: m.Coordinator.Guidance, Submissions: m.Submissions}
 	m.Coordinator.Model = &promptsource.Model{PolicyIndex: m.Coordinator.PolicyIndex, Cost: tracker, History: m.Runner.History, LLM: client, LLMService: svc, Limits: m.Limits, Workspace: m.Workspace}
 	m.Coordinator.Projection = &promptsource.Projection{Events: nil, Rejections: m.Workers.Rejections, TranscriptStore: store.Transcript, TurnStore: store.Turns, Stash: stash, Transcript: m.Runner.Transcript, Workflow: nil}
 	m.Coordinator.Nudging = &promptsource.Nudges{DoomLoop: nil, Nudges: m.Coordinator.Nudges, Policy: m.ToolPolicy, Spend: m.Runner.Spend, Workers: nil}

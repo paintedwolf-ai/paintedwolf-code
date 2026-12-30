@@ -355,6 +355,9 @@ func (s stubWorkflowManifest) StampMessages(context.Context, string, []api.Messa
 }
 
 func (s stubWorkflowManifest) AnnouncePendingAsk(context.Context, string) {}
+func (s stubWorkflowManifest) UndeliveredAnswers(context.Context, string) ([]api.Message, error) {
+	return nil, nil
+}
 func (s stubWorkflowManifest) RecordWorkerTerminalProof(context.Context, string, string, string) error {
 	return nil
 }

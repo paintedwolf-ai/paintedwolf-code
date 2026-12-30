@@ -97,6 +97,7 @@ type WorkflowTranscript interface {
 
 type WorkflowAsks interface {
 	AnnouncePendingAsk(ctx context.Context, sessionID string)
+	UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error)
 }
 
 type WorkflowFanout interface {
@@ -151,6 +152,7 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 	m.Coordinator.Control.WorkerCycles = nil
 	m.Coordinator.Context.ActivateAgentWorkflow = nil
 	m.Coordinator.Projection.Workflow = nil
+	m.Coordinator.Inbox.Decisions.SetAnswers(nil)
 	m.Coordinator.Projection.Reviews = nil
 	m.Coordinator.Assembly.Workflow = promptsource.AssemblyWorkflow{}
 	m.Coordinator.Loop.ActiveRuns = nil
@@ -166,6 +168,9 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 			}
 		}
 		m.Coordinator.Projection.Workflow = v.Asks
+		if v.Asks != nil {
+			m.Coordinator.Inbox.Decisions.SetAnswers(v.Asks)
+		}
 		m.Coordinator.Projection.Reviews = v.Reviews
 		var manifests assembly.WorkflowManifestSource
 		if v.Policy != nil {

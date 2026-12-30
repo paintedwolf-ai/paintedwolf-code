@@ -226,6 +226,9 @@ type ControlDeps struct {
 }
 
 type InboxDeps struct {
+	// TakeDecisions delivers what a person answered or decided about a call
+	// whose result is already recorded.
+	TakeDecisions      func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)

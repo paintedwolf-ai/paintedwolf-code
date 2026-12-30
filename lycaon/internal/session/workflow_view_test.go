@@ -158,6 +158,11 @@ func (r *recordingWorkflowView) AnnouncePendingAsk(ctx context.Context, sessionI
 	r.record("AnnouncePendingAsk")
 }
 
+func (r *recordingWorkflowView) UndeliveredAnswers(ctx context.Context, sessionID string) ([]api.Message, error) {
+	r.record("UndeliveredAnswers")
+	return nil, nil
+}
+
 func (r *recordingWorkflowView) RecordWorkerTerminalProof(ctx context.Context, sessionID, completingJobID, summaryStatus string) error {
 	r.record("RecordWorkerTerminalProof")
 	return nil

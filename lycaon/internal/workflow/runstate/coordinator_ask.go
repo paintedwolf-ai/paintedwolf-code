@@ -13,6 +13,9 @@ import (
 // CoordinatorAskVar stores the durable coordinator ask.
 const CoordinatorAskVar = "coordinator_ask"
 
+// answeredAsksVar keeps the answered asks that a later ask of the run followed.
+const answeredAsksVar = "answered_coordinator_asks"
+
 type CoordinatorAskState string
 
 const (
@@ -54,10 +57,25 @@ type CoordinatorAsk struct {
 }
 
 func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
-	raw, ok := vars[CoordinatorAskVar].(map[string]any)
-	if !ok || raw == nil {
-		return CoordinatorAsk{}, false
+	raw, _ := vars[CoordinatorAskVar].(map[string]any)
+	return coordinatorAskFromRecord(raw)
+}
+
+// AnsweredCoordinatorAsks returns every answered ask of the run, oldest first.
+func AnsweredCoordinatorAsks(vars map[string]any) []CoordinatorAsk {
+	records, _ := vars[answeredAsksVar].([]any)
+	records = append(slices.Clone(records), vars[CoordinatorAskVar])
+	var asks []CoordinatorAsk
+	for _, record := range records {
+		raw, _ := record.(map[string]any)
+		if ask, ok := coordinatorAskFromRecord(raw); ok && ask.State == CoordinatorAskAnswered {
+			asks = append(asks, ask)
+		}
 	}
+	return asks
+}
+
+func coordinatorAskFromRecord(raw map[string]any) (CoordinatorAsk, bool) {
 	ask := CoordinatorAsk{
 		ID: strings.TrimSpace(StringValue(raw["id"])), RunID: strings.TrimSpace(StringValue(raw["run_id"])),
 		Prompt: strings.TrimSpace(StringValue(raw["prompt"])), ResponseType: api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["response_type"]))),
@@ -107,6 +125,10 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 
 func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 	vars = CloneVars(vars)
+	if earlier, ok := CoordinatorAskFromVars(vars); ok && earlier.ID != ask.ID && earlier.State == CoordinatorAskAnswered {
+		records, _ := vars[answeredAsksVar].([]any)
+		vars[answeredAsksVar] = append(slices.Clone(records), vars[CoordinatorAskVar])
+	}
 	record := map[string]any{
 		"id": ask.ID, "run_id": ask.RunID, "issued_revision": ask.IssuedRevision,
 		"prompt": ask.Prompt, "response_type": string(ask.ResponseType), "options": append([]string(nil), ask.Options...),
