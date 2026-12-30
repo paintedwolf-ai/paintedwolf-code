@@ -125,14 +125,14 @@ def _write_failed_tests(
 
 # Subtest name patterns that indicate a value generated fresh on each run:
 # UUIDs, timestamps with time-of-day, >=10-digit epochs/nanoseconds, 0x pointer addresses,
-# >=8-char hex tokens containing at least one digit, temp-dir suffixes, or host:port/pid markers.
-# Fixed calendar dates such as 2025-01-01 are intentionally excluded and require exact matches.
+# >=8-char hex tokens containing both a digit and a hex letter (a-f), temp-dir suffixes, or host:port/pid markers.
+# Fixed calendar dates such as 2025-01-01 or 20250101 are intentionally excluded and require exact matches.
 _PER_RUN_SUBTEST_PATTERNS = (
     re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
     re.compile(r"T\d{2}:\d{2}:\d{2}"),
     re.compile(r"(?<!\d)\d{10,}(?!\d)"),
     re.compile(r"(?i)\b0x[0-9a-f]{6,}\b"),
-    re.compile(r"(?i)(?:^|[^0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{8,}(?:$|[^0-9a-f])"),
+    re.compile(r"(?i)(?:^|[^0-9a-f])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?:$|[^0-9a-f])"),
     re.compile(r"(?i)(?:^|[/_-])(?:tmp|temp|tempdir)[_-]?[0-9a-z]{6,}"),
     re.compile(r"(?i)(?:pid=|port=|127\.0\.0\.1:\d+|localhost:\d+)"),
 )
@@ -190,6 +190,7 @@ def _check_replay_honesty(
     violations: list[str] = []
     open_tests: list[tuple[str, str]] = []
     open_pkgs: set[str] = set()
+    valid_entries: list[tuple[str, str]] = []
 
     for entry in recorded_tests:
         if (
@@ -201,11 +202,19 @@ def _check_replay_honesty(
         ):
             violations.append(f"replay manifest {manifest_path} contains a malformed failed_tests entry")
             continue
-        pkg = entry["package"]
-        test = entry["test"]
-        key = (pkg, test)
-        if key in passed_tests:
-            continue
+        valid_entries.append((entry["package"], entry["test"]))
+
+    available_passed = set(passed_tests)
+    remaining: list[tuple[str, str]] = []
+    # Exact matches settle their own recorded failure first so a dynamic match cannot steal them.
+    for key in valid_entries:
+        if key in available_passed:
+            available_passed.remove(key)
+        else:
+            remaining.append(key)
+
+    for key in remaining:
+        pkg, test = key
         if key in skipped_reasons:
             reason = skipped_reasons[key]
             detail = f": {reason}" if reason else ""
@@ -224,11 +233,18 @@ def _check_replay_honesty(
             if _has_per_run_segment(suffix):
                 want_sig = _per_run_signature(test)
                 prefix = parent + "/"
-                matched_subtest = any(
-                    p == pkg and t.startswith(prefix) and _per_run_signature(t) == want_sig
-                    for p, t in passed_tests
+                matched_subtest = next(
+                    (
+                        candidate
+                        for candidate in sorted(available_passed)
+                        if candidate[0] == pkg
+                        and candidate[1].startswith(prefix)
+                        and _per_run_signature(candidate[1]) == want_sig
+                    ),
+                    None,
                 )
-                if matched_subtest:
+                if matched_subtest is not None:
+                    available_passed.remove(matched_subtest)
                     continue
                 violations.append(f"{pkg} {test}: cannot be confirmed (no matching passed subtest on repeat)")
                 open_tests.append(key)
