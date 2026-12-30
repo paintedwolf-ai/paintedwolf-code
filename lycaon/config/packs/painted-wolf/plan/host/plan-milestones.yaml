@@ -14,15 +14,10 @@ workflows:
       label: Research tasks
       skipped_by: research
       next: Task(repo-researcher) or path-explorer for research before expand
-      skipped_next: Research phase skipped — advance per tier path
-    - id: expand
-      label: Expand plan
-      next: The stub covers the approach — continue to critics
     - id: critics
       label: Critics
       skipped_by: review
       next: Task(plan-reviewer) and plan-reviewer-alt for dual critic evidence
-      skipped_next: Critics phase skipped — advance per tier path
     - id: handoff
       label: Handoff -> implement
-      next: Complete critics and obtain plan approval before handoff_implement
+      next: Obtain plan approval before handing off for implementation

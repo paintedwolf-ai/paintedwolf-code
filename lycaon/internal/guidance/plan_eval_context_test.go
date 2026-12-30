@@ -65,12 +65,12 @@ func TestComputePlanProgress_Phases(t *testing.T) {
 	}{
 		{"scope missing phase 0", planPhase0Missing, nil, guidance.DispatchSnapshot{}, 0},
 		{"stub valid scope phase 2 research gate", planWithApproach, nil, guidance.DispatchSnapshot{}, 2},
-		{"research skipped advances past 2", planWithApproach, researchSkipped, guidance.DispatchSnapshot{}, 4},
-		{"research dispatched closes phase 2", planWithApproach, nil, guidance.DispatchSnapshot{ResearchDispatches: 1}, 4},
+		{"research skipped advances past 2", planWithApproach, researchSkipped, guidance.DispatchSnapshot{}, 3},
+		{"research dispatched closes phase 2", planWithApproach, nil, guidance.DispatchSnapshot{ResearchDispatches: 1}, 3},
 		{"incomplete stub stays phase 1", planWithScopeBreaking, researchSkipped, guidance.DispatchSnapshot{}, 1},
-		{"approach present phase 4", planWithApproach, researchSkipped, guidance.DispatchSnapshot{}, 4},
-		{"critics satisfied phase 5", planWithApproach, researchSkipped, guidance.DispatchSnapshot{CriticDispatches: 2}, 5},
-		{"critics skipped phase 5", planWithApproach, allSkipped, guidance.DispatchSnapshot{}, 5},
+		{"approach present phase 3", planWithApproach, researchSkipped, guidance.DispatchSnapshot{}, 3},
+		{"critics satisfied phase 4", planWithApproach, researchSkipped, guidance.DispatchSnapshot{CriticDispatches: 2}, 4},
+		{"critics skipped phase 4", planWithApproach, allSkipped, guidance.DispatchSnapshot{}, 4},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,8 +97,8 @@ func TestComputePlanProgress_FromVars(t *testing.T) {
 	vars := map[string]any{"phase_skipped": map[string]any{"research": true}}
 	progress, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, milestones.SkippedPhases(vars), guidance.DispatchFromVars(vars))
 	testutil.FailErr(t, "ComputePlanProgress", err)
-	if progress.PhaseInferred != 4 {
-		t.Fatalf("phase = %d want 4 (critics open)", progress.PhaseInferred)
+	if progress.PhaseInferred != 3 {
+		t.Fatalf("phase = %d want 3 (critics open)", progress.PhaseInferred)
 	}
 	if len(progress.SkippedPhases) == 0 || progress.SkippedPhases[0] != "2" {
 		t.Fatalf("skipped = %v", progress.SkippedPhases)
@@ -162,18 +162,18 @@ func TestComputePlanProgress_SkippedReviewVsActiveReview(t *testing.T) {
 
 	handoffRef, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, researchSkipped, guidance.DispatchSnapshot{CriticDispatches: 2})
 	testutil.FailErr(t, "ComputePlanProgress handoff reference", err)
-	if handoffRef.PhaseInferred != 5 {
-		t.Fatalf("handoff reference phase = %d want 5", handoffRef.PhaseInferred)
+	if handoffRef.PhaseInferred != 4 {
+		t.Fatalf("handoff reference phase = %d want 4", handoffRef.PhaseInferred)
 	}
 
 	active, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, researchSkipped, guidance.DispatchSnapshot{})
 	testutil.FailErr(t, "ComputePlanProgress active review", err)
-	if active.PhaseInferred != 4 {
-		t.Fatalf("active review phase = %d want 4\n%s", active.PhaseInferred, active.ProgressChecklist)
+	if active.PhaseInferred != 3 {
+		t.Fatalf("active review phase = %d want 3\n%s", active.PhaseInferred, active.ProgressChecklist)
 	}
 	activeDone := parseChecklistCompletion(t, active.ProgressChecklist, len(milestones))
-	if activeDone[4] {
-		t.Fatalf("expected milestone 4 incomplete under active review: done=%v", activeDone)
+	if activeDone[3] {
+		t.Fatalf("expected milestone 3 incomplete under active review: done=%v", activeDone)
 	}
 	if active.NextAction == "" || active.NextAction == handoffRef.NextAction {
 		t.Fatalf("active review next action = %q, want distinct non-empty action before handoff (%q)", active.NextAction, handoffRef.NextAction)
@@ -181,12 +181,12 @@ func TestComputePlanProgress_SkippedReviewVsActiveReview(t *testing.T) {
 
 	skipped, err := guidance.ComputePlanProgress(t.Context(), milestones, planWithApproach, allSkipped, guidance.DispatchSnapshot{})
 	testutil.FailErr(t, "ComputePlanProgress skipped review", err)
-	if skipped.PhaseInferred != 5 {
-		t.Fatalf("skipped review phase = %d want 5\n%s", skipped.PhaseInferred, skipped.ProgressChecklist)
+	if skipped.PhaseInferred != 4 {
+		t.Fatalf("skipped review phase = %d want 4\n%s", skipped.PhaseInferred, skipped.ProgressChecklist)
 	}
 	skippedDone := parseChecklistCompletion(t, skipped.ProgressChecklist, len(milestones))
-	if !skippedDone[4] || skippedDone[5] {
-		t.Fatalf("expected critics complete and handoff still open when review skipped: done=%v", skippedDone)
+	if !skippedDone[3] || !slices.Equal(skippedDone, parseChecklistCompletion(t, handoffRef.ProgressChecklist, len(milestones))) {
+		t.Fatalf("expected the same completion as a finished critique when review skipped: done=%v", skippedDone)
 	}
 	if skipped.NextAction != handoffRef.NextAction {
 		t.Fatalf("skipped review next action = %q, want handoff action %q", skipped.NextAction, handoffRef.NextAction)
@@ -195,7 +195,7 @@ func TestComputePlanProgress_SkippedReviewVsActiveReview(t *testing.T) {
 
 func TestValidatePlanMilestonesRejectsSkippingRequiredMilestones(t *testing.T) {
 	base := shippedPlanMilestones(t)
-	for _, requiredID := range []string{"infer", "stub", "expand", "handoff"} {
+	for _, requiredID := range []string{"infer", "stub", "handoff"} {
 		t.Run(requiredID, func(t *testing.T) {
 			mutated := slices.Clone(base)
 			for i := range mutated {

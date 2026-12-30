@@ -15,7 +15,6 @@ var hintRulePairs = []struct {
 	ruleID   string
 	hintWhen string
 }{
-	{"spec_posture_unresolved", "posture_unresolved and high_risk_tool"},
 	{"spec_posture_no_delegation_dispatch", "not plan_awaiting_approval and posture_is_spec and tool_is_delegation"},
 	{"spec_posture_delegation_awaiting_approval", "plan_awaiting_approval and posture_is_spec and tool_is_delegation"},
 	{"spec_posture_disallowed_agent", "posture_is_spec and tool_names_agent and disallowed_agent"},

@@ -3,17 +3,6 @@
 # that names work on the plan, so an agent is not asked for work in vain.
 
 rules:
-  - id: spec_posture_unresolved
-    when:
-      posture_unresolved: true
-      high_risk_tool: true
-    then:
-      deny:
-        code: SPEC_POSTURE_UNRESOLVED
-        phase_required: "1"
-        phase_required_name: Research depth (stub blueprint)
-        message: establish spec posture via /plan or write a blueprint file first
-
   - id: spec_posture_state_forbidden
     when:
       session_is_agent_mode: true
@@ -22,8 +11,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_STATE_FORBIDDEN
-        phase_required: "5"
-        phase_required_name: Handoff -> implement
+        plan_milestone: handoff
         message: write or edit the plan instead; state tracking tools are build-only
 
   - id: spec_posture_disallowed_agent
@@ -44,8 +32,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
-        phase_required: "5"
-        phase_required_name: Plan approval
+        plan_milestone: handoff
         message: the plan is complete and awaiting the user's approval — they approve via the plan card (Yes); do not delegate or implement, just wait
 
   - id: spec_posture_no_delegation_dispatch
@@ -56,8 +43,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_DELEGATION_FORBIDDEN
-        phase_required: "5"
-        phase_required_name: Handoff -> implement
+        plan_milestone: handoff
         message: hand off the approved plan first; until then only task starts workers
 
   - id: spec_posture_handoff_not_approved
@@ -69,8 +55,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
-        phase_required: "5"
-        phase_required_name: Handoff -> implement
+        plan_milestone: handoff
         message: obtain plan approval before handing off to implement
 
   - id: spec_posture_handoff_early
@@ -83,8 +68,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_HANDOFF_FORBIDDEN
-        phase_required: "5"
-        phase_required_name: Handoff -> implement
+        plan_milestone: handoff
         message: hand off once the plan is complete and approved
 
   - id: spec_posture_task_forbidden_awaiting_approval
@@ -95,8 +79,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_NOT_APPROVED
-        phase_required: "5"
-        phase_required_name: Plan approval
+        plan_milestone: handoff
         min_required: obtain plan approval before dispatching workers
         message: obtain plan approval before task() — approval gate still open
 
@@ -107,8 +90,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_IMPLEMENT_FORBIDDEN
-        phase_required: "5"
-        phase_required_name: Handoff -> implement
+        plan_milestone: handoff
         message: hand off the approved plan before implementer Task
 
   - id: spec_posture_research_phase_skipped
@@ -119,8 +101,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_PHASE_SKIPPED
-        phase_required: "2"
-        phase_required_name: Research tasks
+        plan_milestone: research
         message: Tier skips research — advance per phase path; do not spawn researchers
 
   - id: spec_posture_critic_phase_skipped
@@ -131,8 +112,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_PHASE_SKIPPED
-        phase_required: "4"
-        phase_required_name: Critics
+        plan_milestone: critics
         message: Tier skips critics — advance per phase path
 
   - id: spec_posture_stub_required
@@ -144,8 +124,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_STUB_REQUIRED
-        phase_required: "1"
-        phase_required_name: Research depth (stub blueprint)
+        plan_milestone: stub
         message: "before a critic, write `{% if blueprint_path %}{{ blueprint_path }}{% else %}${overlay_dir}/blueprints/<slug>.md{% endif %}` yourself with {{ required_stub_labels }}"
 
   - id: spec_posture_research_required
@@ -158,8 +137,7 @@ rules:
     then:
       deny:
         code: SPEC_POSTURE_RESEARCH_REQUIRED
-        phase_required: "2"
-        phase_required_name: Research tasks
+        plan_milestone: research
         min_required: "Dispatch task(repo-researcher|path-explorer), then leave research per Phase exit when facts are enough."
         max_playbook: one research dispatch is enough; parallel scouts optional
         message: "Research is still open — finish research and leave research per Phase exit before other milestones."

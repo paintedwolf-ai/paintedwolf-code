@@ -13,14 +13,12 @@ import (
 
 // PlanMilestone is one plan milestone the plan pack declares for a workflow;
 // its index in the declaration is its phase number. SkippedBy names the
-// workflow phase whose phase_skipped marker checks it off. Next and
-// SkippedNext are plan copy (conditions.RenderPlanCopy).
+// workflow phase whose phase_skipped marker checks it off. Next is plan copy (conditions.RenderPlanCopy).
 type PlanMilestone struct {
-	ID          string
-	Label       string
-	SkippedBy   string
-	Next        string
-	SkippedNext string
+	ID        string
+	Label     string
+	SkippedBy string
+	Next      string
 }
 
 type planMilestoneFile struct {
@@ -28,11 +26,10 @@ type planMilestoneFile struct {
 }
 
 type planMilestoneYAML struct {
-	ID          string `yaml:"id"`
-	Label       string `yaml:"label"`
-	SkippedBy   string `yaml:"skipped_by"`
-	Next        string `yaml:"next"`
-	SkippedNext string `yaml:"skipped_next"`
+	ID        string `yaml:"id"`
+	Label     string `yaml:"label"`
+	SkippedBy string `yaml:"skipped_by"`
+	Next      string `yaml:"next"`
 }
 
 var loadPlanMilestones = sync.OnceValues(func() (map[string]PlanMilestones, error) {
@@ -55,11 +52,10 @@ func parsePlanMilestoneDeclarations(data []byte) (map[string]PlanMilestones, err
 		milestones := make(PlanMilestones, 0, len(raw))
 		for _, m := range raw {
 			milestones = append(milestones, PlanMilestone{
-				ID:          strings.TrimSpace(m.ID),
-				Label:       strings.TrimSpace(m.Label),
-				SkippedBy:   strings.TrimSpace(m.SkippedBy),
-				Next:        strings.TrimSpace(m.Next),
-				SkippedNext: strings.TrimSpace(m.SkippedNext),
+				ID:        strings.TrimSpace(m.ID),
+				Label:     strings.TrimSpace(m.Label),
+				SkippedBy: strings.TrimSpace(m.SkippedBy),
+				Next:      strings.TrimSpace(m.Next),
 			})
 		}
 		if err := ValidatePlanMilestones(milestones); err != nil {
@@ -96,7 +92,7 @@ type planMilestoneInput struct {
 }
 
 // skippablePlanMilestones lists the only milestones a declaration may mark
-// skipped_by; required milestones (infer, stub, expand, handoff) cannot be
+// skipped_by; required milestones (infer, stub, handoff) cannot be
 // bypassed by phase_skipped markers.
 var skippablePlanMilestones = map[string]bool{
 	"research": true,
@@ -104,16 +100,14 @@ var skippablePlanMilestones = map[string]bool{
 }
 
 // planMilestoneComplete binds each declarable milestone id to the host fact
-// that completes it when not skipped. Expand is complete with the stub
-// because plan_stub_valid requires ## Approach; handoff, the closing
-// milestone, is reached once every earlier one completes.
+// that completes it when not skipped. Handoff is reached once every earlier
+// milestone completes.
 var planMilestoneComplete = map[string]func(planMilestoneInput) bool{
 	"infer": func(in planMilestoneInput) bool {
 		return !conditions.PlanScope.Missing(in.text) && !conditions.PlanBreaking.Missing(in.text)
 	},
 	"stub":     func(in planMilestoneInput) bool { return conditions.PlanStubValidText(in.text) },
 	"research": researchMilestoneComplete,
-	"expand":   func(planMilestoneInput) bool { return true },
 	"critics":  func(in planMilestoneInput) bool { return in.snap.CriticDispatches >= 2 },
 	"handoff":  func(planMilestoneInput) bool { return true },
 }
@@ -153,13 +147,8 @@ func ValidatePlanMilestones(milestones PlanMilestones) error {
 		if m.SkippedBy != "" && !skippablePlanMilestones[m.ID] {
 			return fmt.Errorf("milestone %q is required and cannot declare skipped_by", m.ID)
 		}
-		if m.SkippedNext != "" && m.SkippedBy == "" {
-			return fmt.Errorf("milestone %q: skipped_next requires skipped_by", m.ID)
-		}
-		for _, text := range []string{m.Next, m.SkippedNext} {
-			if err := conditions.ValidatePlanCopy(text); err != nil {
-				return fmt.Errorf("milestone %q: %w", m.ID, err)
-			}
+		if err := conditions.ValidatePlanCopy(m.Next); err != nil {
+			return fmt.Errorf("milestone %q: %w", m.ID, err)
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(planMilestoneComplete)) {

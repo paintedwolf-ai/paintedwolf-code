@@ -53,7 +53,7 @@ func ComputePlanProgress(ctx context.Context, milestones PlanMilestones, markdow
 	if err != nil {
 		return PlanProgress{}, err
 	}
-	next, err := milestones.nextAction(ctx, phase, skipped)
+	next, err := conditions.RenderPlanCopy(ctx, milestones[phase].Next, "")
 	if err != nil {
 		return PlanProgress{}, err
 	}
@@ -131,19 +131,6 @@ func (d PlanMilestones) skippedIDs(skipped SkippedPhases) []string {
 		}
 	}
 	return out
-}
-
-func (d PlanMilestones) nextAction(ctx context.Context, phase int, skipped SkippedPhases) (string, error) {
-	m := d[phase]
-	text := m.Next
-	if m.SkippedNext != "" && skipped.has(m.SkippedBy) {
-		text = m.SkippedNext
-	}
-	next, err := conditions.RenderPlanCopy(ctx, text, "")
-	if err != nil {
-		return "", fmt.Errorf("plan milestone %q: %w", m.ID, err)
-	}
-	return next, nil
 }
 
 func intVar(vars map[string]any, keys ...string) int {

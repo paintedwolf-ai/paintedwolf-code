@@ -225,7 +225,7 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		if !ok {
 			code = policycode.ApprovalRuleDenied
 		}
-		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
+		return refusal(code, msg, def.PhaseRequired), nil
 	}
 	if unread != nil {
 		return nil, unread

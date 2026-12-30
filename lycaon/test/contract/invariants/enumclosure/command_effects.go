@@ -2,6 +2,7 @@ package enumclosure
 
 import (
 	"go/ast"
+	"go/types"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -52,22 +53,21 @@ var commandEffectSetsRule = invariants.Invariant{
 		invariants.Func("internal/toolcontract", "NewCommandEffects"),
 	},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
-			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) != 1 {
+		set := r.TypedPackage("internal/toolcontract").Types.Scope().Lookup("CommandEffects").Type()
+		for _, pkg := range r.TypedPackages(invariants.Source...) {
+			for _, f := range pkg.Files {
+				ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok || len(call.Args) != 1 {
+						return true
+					}
+					target := pkg.Info.Types[call.Fun]
+					if target.IsType() && types.Identical(target.Type, set) && pkg.Info.Types[call.Args[0]].Value != nil {
+						r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "writes an effect set as a number; build it with NewCommandEffects or AllCommandEffects")
+					}
 					return true
-				}
-				name := call.Fun
-				if sel, ok := name.(*ast.SelectorExpr); ok {
-					name = sel.Sel
-				}
-				id, ok := name.(*ast.Ident)
-				if _, literal := call.Args[0].(*ast.BasicLit); ok && literal && id.Name == "CommandEffects" {
-					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "writes an effect set as a number; build it with NewCommandEffects or AllCommandEffects")
-				}
-				return true
-			})
+				})
+			}
 		}
 	},
 }

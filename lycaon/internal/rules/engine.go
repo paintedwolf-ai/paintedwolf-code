@@ -59,14 +59,13 @@ type RuleOutcome struct {
 	Allowed           bool
 	Code              policycode.Code
 	Message           string
-	RejectCode        policycode.Code
 	PhaseRequired     string
 	PhaseRequiredName string
 	MinRequired       string
 	MaxPlaybook       string
 }
 
-func (o RuleOutcome) GetRejectCode() string        { return o.RejectCode.String() }
+func (o RuleOutcome) GetRejectCode() string        { return o.Code.String() }
 func (o RuleOutcome) GetPhaseRequired() string     { return o.PhaseRequired }
 func (o RuleOutcome) GetPhaseRequiredName() string { return o.PhaseRequiredName }
 func (o RuleOutcome) GetMinRequired() string       { return o.MinRequired }

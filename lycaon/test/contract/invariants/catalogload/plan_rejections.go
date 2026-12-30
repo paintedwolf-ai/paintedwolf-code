@@ -1,6 +1,7 @@
 package catalogload
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -64,8 +65,13 @@ type samplePlan struct {
 	text     string
 }
 
-// planElements is everything the host reads from a plan, as copy names it.
-func planElements() []string { return conditions.PlanStubRequiredLabels() }
+func planElements(r *invariants.Run) []string {
+	keys := append(conditions.PlanStubHeadings(), "title")
+	for _, field := range planFields(r) {
+		keys = append(keys, field.Key)
+	}
+	return keys
+}
 
 func planFields(r *invariants.Run) []conditions.PlanField {
 	fields, err := conditions.PlanBlueprintFields()
@@ -73,30 +79,24 @@ func planFields(r *invariants.Run) []conditions.PlanField {
 	return fields
 }
 
-// planWith writes a plan that carries elements, each field at its first value.
 func planWith(r *invariants.Run, elements []string) samplePlan {
-	values := map[string]string{}
-	for _, field := range planFields(r) {
-		values[field.Key] = field.ValueIDs()[0]
-	}
-	return planWithValues(r, elements, values)
+	return planWithValues(r, elements, nil)
 }
 
 func planWithValues(r *invariants.Run, elements []string, values map[string]string) samplePlan {
 	var front, body strings.Builder
-	for _, element := range elements {
-		switch {
-		case strings.HasPrefix(element, "## "):
-			body.WriteString(element + "\n\ntext\n\n")
-		case element == conditions.PlanStubTitleLabel():
-			front.WriteString("title: Ship it\n")
-		default:
-			i := slices.IndexFunc(planFields(r), func(f conditions.PlanField) bool { return f.Prompt() == element })
-			if i < 0 {
-				r.Fatalf("plan element %q is neither a section, the title nor a field", element)
-			}
-			key := planFields(r)[i].Key
-			front.WriteString(key + ": " + values[key] + "\n")
+	for _, heading := range conditions.PlanStubHeadings() {
+		if slices.Contains(elements, heading) {
+			body.WriteString(heading + "\n\ntext\n\n")
+		}
+	}
+	if slices.Contains(elements, "title") {
+		front.WriteString("title: Ship it\n")
+	}
+	for _, field := range planFields(r) {
+		if slices.Contains(elements, field.Key) {
+			value := cmp.Or(values[field.Key], field.ValueIDs()[0])
+			front.WriteString(field.Key + ": " + value + "\n")
 		}
 	}
 	return samplePlan{elements, "---\n" + front.String() + "---\n" + body.String()}
@@ -105,7 +105,7 @@ func planWithValues(r *invariants.Run, elements []string, values map[string]stri
 // samplePlans is an empty plan, a complete one for each value a field can take,
 // and one lacking each element.
 func samplePlans(r *invariants.Run) []samplePlan {
-	all := planElements()
+	all := planElements(r)
 	plans := []samplePlan{planWith(r, nil)}
 	for _, field := range planFields(r) {
 		for _, value := range field.ValueIDs() {

@@ -68,11 +68,11 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 	scenarios := []specRejectScenario{
 		{
 			name: "delegation forbidden smoke", tool: "plan_from_blueprint", plan: stubComplete,
-			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "5",
+			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "4",
 		},
 		{
 			name: "state forbidden", tool: toolcontract.ToolStateStart, plan: stubComplete,
-			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "5",
+			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "4",
 		},
 		{
 			name: "stub required critic", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
@@ -80,11 +80,11 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 		},
 		{
 			name: "implementer forbidden", tool: "task", args: map[string]any{"agent_type": "implementer"},
-			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "5",
+			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "4",
 		},
 		{
 			name: "handoff not ready", tool: toolcontract.ToolHandoffReserve, plan: scopeBreaking,
-			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "5",
+			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "4",
 		},
 		{
 			name: "scope required", tool: "task", args: map[string]any{"agent_type": "plan-reviewer"},
@@ -105,7 +105,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 		},
 		{
 			name: "not approved handoff", tool: toolcontract.ToolHandoffReserve, plan: expandPlan, phase: "approve",
-			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "5",
+			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "4",
 		},
 		{
 			name: "phase skipped research", tool: "task", args: map[string]any{"agent_type": "repo-researcher"},
@@ -128,10 +128,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			if out.Allowed {
 				t.Fatal("expected deny")
 			}
-			code := out.RejectCode
-			if code.IsZero() {
-				code = out.Code
-			}
+			code := out.Code
 			if code.String() != sc.wantCode {
 				t.Fatalf("code = %q want %q", code, sc.wantCode)
 			}

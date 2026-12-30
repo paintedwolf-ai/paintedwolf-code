@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
 
@@ -61,14 +62,17 @@ func (rule RuleEntry) Deny(eval EvalContext) (*RuleOutcome, error) {
 	}
 	// A rule names its code in YAML; posture loading refuses one with no row.
 	code, _ := registered.Lookup(deny.Code)
-	return &RuleOutcome{
-		Allowed:           false,
-		Code:              code,
-		RejectCode:        code,
-		Message:           message,
-		PhaseRequired:     deny.PhaseRequired,
-		PhaseRequiredName: deny.PhaseRequiredName,
-		MinRequired:       cmp.Or(required, message),
-		MaxPlaybook:       deny.MaxPlaybook,
-	}, nil
+	phase, label, err := deny.phase()
+	if err != nil {
+		return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+	}
+	out := refusal(code, message, phase)
+	out.PhaseRequiredName = label
+	out.MinRequired = cmp.Or(required, message)
+	out.MaxPlaybook = deny.MaxPlaybook
+	return out, nil
+}
+
+func refusal(code policycode.Code, message, phase string) *RuleOutcome {
+	return &RuleOutcome{Code: code, Message: message, PhaseRequired: phase}
 }

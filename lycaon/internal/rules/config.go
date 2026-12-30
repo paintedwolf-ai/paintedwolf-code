@@ -3,10 +3,12 @@ package rules
 import (
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/guidance"
 )
 
 // RulesConfig is the on-disk rules YAML shape.
@@ -30,20 +32,35 @@ type RuleAction struct {
 // required action when it differs from the message. Both are plan copy
 // (conditions.RenderPlanCopy).
 type RuleDenial struct {
-	Code              string `yaml:"code"`
-	Message           string `yaml:"message"`
-	PhaseRequired     string `yaml:"phase_required,omitempty"`
-	PhaseRequiredName string `yaml:"phase_required_name,omitempty"`
-	MinRequired       string `yaml:"min_required,omitempty"`
-	MaxPlaybook       string `yaml:"max_playbook,omitempty"`
+	Code          string `yaml:"code"`
+	Message       string `yaml:"message"`
+	PlanMilestone string `yaml:"plan_milestone,omitempty"`
+	MinRequired   string `yaml:"min_required,omitempty"`
+	MaxPlaybook   string `yaml:"max_playbook,omitempty"`
+}
+
+func (d RuleDenial) phase() (string, string, error) {
+	if d.PlanMilestone == "" {
+		return "", "", nil
+	}
+	milestones, err := guidance.PlanMilestonesFor("plan")
+	if err != nil {
+		return "", "", err
+	}
+	for i, m := range milestones {
+		if m.ID == d.PlanMilestone {
+			return strconv.Itoa(i), m.Label, nil
+		}
+	}
+	return "", "", fmt.Errorf("unknown plan milestone %q", d.PlanMilestone)
 }
 
 func (d RuleDenial) validate() error {
 	if strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Message) == "" {
 		return fmt.Errorf("then.deny requires code and message")
 	}
-	if (d.PhaseRequired == "") != (d.PhaseRequiredName == "") {
-		return fmt.Errorf("then.deny names a phase with both phase_required and phase_required_name")
+	if _, _, err := d.phase(); err != nil {
+		return err
 	}
 	for _, text := range []string{d.Message, d.MinRequired} {
 		if err := conditions.ValidatePlanCopy(text); err != nil {

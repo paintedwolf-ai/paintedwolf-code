@@ -223,7 +223,7 @@ func (w planWalk) follow(state planState, call planCall) (int, string) {
 // names a phase that this run skips, the handoff that closes the plan, or none.
 func (w planWalk) remedy(state planState, out *rules.RuleOutcome) (next planState, lifted, final bool) {
 	if out.Code == policycode.SpecPostureStubRequired && !conditions.PlanStubValidText(state.plan.text) {
-		state.plan = planWith(w.run, planElements())
+		state.plan = planWith(w.run, planElements(w.run))
 		return state, true, false
 	}
 	at, err := strconv.Atoi(out.PhaseRequired)

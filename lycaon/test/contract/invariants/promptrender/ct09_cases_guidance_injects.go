@@ -477,7 +477,7 @@ func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	var labels []string
 	for _, pack := range packs {
 		for _, rule := range pack.Rules {
-			if rule.Then.Deny.PhaseRequired != "" {
+			if rule.Then.Deny.PlanMilestone != "" {
 				phased = append(phased, rule)
 				labels = append(labels, rule.ID)
 			}
