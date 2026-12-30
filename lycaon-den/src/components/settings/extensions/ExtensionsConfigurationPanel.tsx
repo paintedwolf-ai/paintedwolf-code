@@ -39,7 +39,8 @@ export function ExtensionsConfigurationPanel(props: Props) {
   >({});
   const [acceptedPacksRevision, setAcceptedPacksRevision] = createSignal("");
   const [acceptedRevision, setAcceptedRevision] = createSignal("");
-  const [reloadRevision, setReloadRevision] = createSignal(untrack(() => props.expectedRevision()));
+  const [reloadCount, setReloadCount] = createSignal(0);
+  let lastObservedRevision = untrack(() => props.expectedRevision());
   const supersededRevisions = new Set<string>();
   let saveSeq = 0;
   const [saving, setSaving] = createSignal(false);
@@ -47,6 +48,8 @@ export function ExtensionsConfigurationPanel(props: Props) {
   createEffect(
     () => props.expectedRevision(),
     (rev) => {
+      if (rev === lastObservedRevision) return;
+      lastObservedRevision = rev;
       const accepted = untrack(() => acceptedRevision());
       const packsRev = untrack(() => acceptedPacksRevision());
       if (accepted && rev === accepted) {
@@ -57,19 +60,17 @@ export function ExtensionsConfigurationPanel(props: Props) {
       if ((accepted && supersededRevisions.has(rev)) || (packsRev && rev === packsRev)) {
         return;
       }
-      if (rev !== untrack(() => reloadRevision())) {
-        supersededRevisions.clear();
-        setAcceptedRevision("");
-        setAcceptedPacks({});
-        setAcceptedPacksRevision("");
-        setReloadRevision(rev);
-      }
+      supersededRevisions.clear();
+      setAcceptedRevision("");
+      setAcceptedPacks({});
+      setAcceptedPacksRevision("");
+      setReloadCount((n) => n + 1);
     },
   );
 
   const query = createSurfaceQuery({
     name: "extension-configuration",
-    source: () => ({ client: props.client, key: "device", revision: reloadRevision() }),
+    source: () => ({ client: props.client, key: "device", reload: reloadCount() }),
     load: async ({ client }) => {
       const revision = untrack(() => currentRevision());
       return {
@@ -169,8 +170,13 @@ export function ExtensionsConfigurationPanel(props: Props) {
       );
       const nextRevision = response?.view?.revision?.trim() ?? "";
       if (nextRevision && nextRevision !== baseRevision) {
-        supersededRevisions.add(baseRevision);
-        setAcceptedRevision(nextRevision);
+        if (untrack(() => props.expectedRevision()) === nextRevision) {
+          supersededRevisions.clear();
+          setAcceptedRevision("");
+        } else {
+          supersededRevisions.add(baseRevision);
+          setAcceptedRevision(nextRevision);
+        }
         setAcceptedPacksRevision(nextRevision);
       }
       const seq = ++saveSeq;
