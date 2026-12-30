@@ -35,7 +35,7 @@ func (a *enrichAccumulator) render(code policycode.Code, msg string) {
 	if strings.TrimSpace(msg) == "" {
 		msg = code.String()
 	}
-	a.body = AppendOutputBanner(a.body, code.String(), msg)
+	a.facts.HostNote += "\n\n" + AppendOutputBanner("", code.String(), msg)
 	a.facts = a.facts.WithRendered(code)
 }
 
@@ -50,12 +50,8 @@ func (a *enrichAccumulator) raiseRejection(code policycode.Code, msg string) boo
 // appendLine adds a trailing line with no code. Duplicate lines are dropped.
 func (a *enrichAccumulator) appendLine(line string) {
 	line = strings.TrimSpace(line)
-	if line == "" || strings.Contains(a.body, line) {
+	if line == "" || strings.Contains(a.facts.HostNote, line) {
 		return
 	}
-	if strings.TrimSpace(a.body) == "" {
-		a.body = line
-		return
-	}
-	a.body += "\n\n" + line
+	a.facts.HostNote += "\n\n" + line
 }

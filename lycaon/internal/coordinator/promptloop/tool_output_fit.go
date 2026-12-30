@@ -227,19 +227,20 @@ func (l *toolBatch) fitMeasuredToolOutput(
 	measureProjected func(toolInvocation) int,
 ) toolResultProjection {
 	rawContent, rawFacts := run.content, run.facts
+	framing.wireHeaderBytes += len(rawFacts.HostNote)
 	const maxRefits = 3
 	for pass := 0; ; pass++ {
 		projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing)
 		if projected.reject != nil {
 			return projected
 		}
-		run.content, run.outputBanner = projected.content, projected.outputBanner
+		run.content = projected.content
 		run.facts = rawFacts.Merge(projected.facts)
 		run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
 		if run.facts.Resolution() == api.ToolResultOutcomeRejected || effectiveMaxBytes <= 0 {
 			return projected
 		}
-		actualWireBytes := measureProjected(*run)
+		actualWireBytes := measureProjected(*run) + len(run.facts.HostNote)
 		if actualWireBytes <= effectiveMaxBytes {
 			return projected
 		}
@@ -256,7 +257,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		if framing.frameSource != "" && strings.TrimSpace(run.content) != "" && !datamark.Framed(run.content) {
 			datamarkReserve = len(datamark.Frame(framing.frameSource, "x", time.Now().UTC())) - 1
 		}
-		measuredOverhead := actualWireBytes - len(run.content) - datamarkReserve
+		measuredOverhead := actualWireBytes - len(run.content) - len(projected.facts.HostNote) - datamarkReserve
 		framing.wireHeaderBytes = max(framing.wireHeaderBytes+excess, measuredOverhead)
 	}
 }
@@ -267,7 +268,7 @@ func (l *toolBatch) fitMeasuredToolOutput(
 // reporting completed, and never exits silently over-cap: if valid fitting
 // cannot fit, it emits a bounded TOOL_RESULT_TOO_LARGE refusal (or propagates
 // an explicit delivery error when even the minimal refusal exceeds the cap).
-func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message, outputBanner string) error {
+func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message, hostNote string) error {
 	if l == nil || stored == nil {
 		return nil
 	}
@@ -275,35 +276,33 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 	if tooloutput.IsOverlayPromoteTool(toolName) {
 		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
 	}
-	if effectiveMaxBytes <= 0 {
-		return nil
+	body := stored.Content
+	if stored.ToolResult != nil && stored.ToolResult.Content != "" {
+		body = stored.ToolResult.Content
 	}
-	for pass := 0; pass < 3; pass++ {
-		actual := toolWireProjectionBytes(*stored)
-		if actual <= effectiveMaxBytes {
+	for pass := 0; ; pass++ {
+		stored.Content = body + hostNote
+		if stored.ToolResult != nil {
+			stored.ToolResult.Content = stored.Content
+		}
+		if effectiveMaxBytes <= 0 {
 			return nil
 		}
-		excess := actual - effectiveMaxBytes
-		content := stored.Content
-		if stored.ToolResult != nil && strings.TrimSpace(stored.ToolResult.Content) != "" {
-			content = stored.ToolResult.Content
+		excess := toolWireProjectionBytes(*stored) - effectiveMaxBytes
+		if excess <= 0 {
+			return nil
 		}
-		// Preserve leading host evidence handle tags intact.
+		if pass == 3 {
+			break
+		}
 		var prefix strings.Builder
-		rest := content
 		for {
-			tag, after := hostmarker.SplitEvidenceHandleTag(rest)
+			tag, after := hostmarker.SplitEvidenceHandleTag(body)
 			if tag == "" {
 				break
 			}
-			prefix.WriteString(rest[:len(rest)-len(after)])
-			rest = after
-		}
-		// Keep the host notice the fit appended; only the tool's own bytes are trimmed.
-		body, banner := rest, ""
-		if outputBanner != "" && strings.HasSuffix(rest, outputBanner) {
-			body = strings.TrimSuffix(strings.TrimSuffix(rest, outputBanner), "\n\n")
-			banner = rest[len(body):]
+			prefix.WriteString(body[:len(body)-len(after)])
+			body = after
 		}
 		targetBody := len(body) - excess
 		if targetBody <= 0 {
@@ -320,20 +319,10 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 		} else {
 			trimmedBody = runeclamp.FitMarkedBytes(body, targetBody, runeclamp.TruncatedSuffix)
 		}
-		next := prefix.String() + trimmedBody + banner
-		if trimmedBody == "" && strings.HasPrefix(banner, "\n\n") {
-			next = prefix.String() + strings.TrimPrefix(banner, "\n\n")
-		}
-		if next == content {
+		if trimmedBody == "" || trimmedBody == body {
 			break
 		}
-		stored.Content = next
-		if stored.ToolResult != nil {
-			stored.ToolResult.Content = next
-		}
-	}
-	if toolWireProjectionBytes(*stored) <= effectiveMaxBytes {
-		return nil
+		body = prefix.String() + trimmedBody
 	}
 	// Fail closed: emit a bounded TOOL_RESULT_TOO_LARGE delivery refusal and
 	// verify its final projected wire bytes fit; otherwise propagate an error.
@@ -371,7 +360,7 @@ func (l *toolBatch) enforceTransientToolWireCap(
 	toolName string,
 	stored *api.Message,
 	transient **api.Message,
-	outputBanner string,
+	hostNote string,
 ) error {
 	if stored == nil || transient == nil || *transient == nil {
 		return nil
@@ -381,7 +370,7 @@ func (l *toolBatch) enforceTransientToolWireCap(
 		return nil
 	}
 	candidate := transientMessageFromStored(*stored, *transient)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate, outputBanner); err != nil {
+	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, &candidate, hostNote); err != nil {
 		*transient = nil
 		return err
 	}

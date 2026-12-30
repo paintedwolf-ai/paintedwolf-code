@@ -30,7 +30,7 @@ func TestAppendTUINotDrivenBanner(t *testing.T) {
 		Tool:      "command",
 		Output:    "garbage\x1b[?1049h\x1b[Hmenu",
 	})
-	out := first.Output
+	out := first.Facts.HostNote
 	if !strings.Contains(out, "Code: TUI_NOT_DRIVEN") {
 		t.Fatalf("output missing TUI_NOT_DRIVEN banner:\n%s", out)
 	}
@@ -42,9 +42,9 @@ func TestAppendTUINotDrivenBanner(t *testing.T) {
 		SessionID: "s1",
 		Session:   &api.Session{ID: "s1"},
 		Tool:      "command",
-		Output:    out,
+		Output:    first.Body,
 		Facts:     first.Facts,
-	}).Output
+	}).Facts.HostNote
 	if got := strings.Count(again, "Code: TUI_NOT_DRIVEN"); got != 1 {
 		t.Fatalf("want one Code line, got %d:\n%s", got, again)
 	}
