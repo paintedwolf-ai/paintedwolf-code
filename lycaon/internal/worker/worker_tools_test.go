@@ -421,7 +421,7 @@ func TestPrerequisiteFollowsTheProducersLatestRound(t *testing.T) {
 	}))
 	ready := func() bool {
 		t.Helper()
-		task, found, err := f.queue.ReadTask(t.Context(), "job-c")
+		task, found, err := f.queue.reads.ReadTask(t.Context(), "job-c")
 		testutil.FailErr(t, "read dependent job", err)
 		if !found || len(task.Dependencies) != 1 || task.Dependencies[0].WorkerID != "job-1" {
 			t.Fatalf("missing declared producer: %+v", task)

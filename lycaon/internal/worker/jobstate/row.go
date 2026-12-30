@@ -389,7 +389,7 @@ func Prerequisite(row db.WorkerPrerequisiteStatesRow) Dependency {
 		} else if row.LatestRoundUnsettled == 0 && (row.LatestChangedState == "rejected" || upstream.MergeStatus.IsRefused()) {
 			fact.Reason = "rejected"
 		}
-	case upstream.Status.IsUnsuccessful():
+	case upstream.Status.IsUnsuccessful() || (upstream.Status == api.WorkerStatusComplete && !api.WorkerSummaryStatus(upstream.Result.Status).IsSucceeded()):
 		fact.Reason = "failed"
 	case fact.State == api.WorkerDependencyStateBlocked:
 		fact.Reason = "rejected"

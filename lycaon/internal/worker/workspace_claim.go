@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerlane"
-	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -71,11 +70,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if err := workerrecords.CheckInstructions(ctx, b.store.queries, task.WorkerRecordID); err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, jobID, err)
 	}
-	if pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
-		return workerrecords.ProducerStateFromQueries(ctx, b.store.queries, id)
-	}, b.store.readTask, *task); err != nil {
-		return nil, err
-	} else if pending {
+	if !api.PrerequisitesReady(task) {
 		return nil, ErrWorkerPrerequisitesPending
 	}
 	kind := workerrecords.WorkspaceKindOf(task)

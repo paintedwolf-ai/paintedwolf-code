@@ -398,26 +398,6 @@ func (r Reader) readJob(ctx context.Context, jobID string) (api.WorkerTask, bool
 	return *job, true, nil
 }
 
-// PrerequisitePending reports a job one of whose producers has no ready
-// assignment yet. A long-lived producer is judged on its latest round and
-// whether any settled result still has open or shelved changes.
-func PrerequisitePending(ctx context.Context, producerState func(context.Context, string) (workerrecords.ProducerState, error), lookup func(context.Context, string) (*api.WorkerTask, bool, error), job api.WorkerTask) (bool, error) {
-	for _, id := range job.AfterWorkers {
-		state, err := producerState(ctx, id)
-		if err != nil {
-			return false, err
-		}
-		upstream, _, err := lookup(ctx, state.LatestJobID)
-		if err != nil {
-			return false, err
-		}
-		if !api.WorkerAssignmentReady(state.Facts(upstream)) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 // ResultFacts gathers the host facts for one result of snap.
 func (r Reader) ResultFacts(ctx context.Context, snap Snapshot, resultID string) (workerstate.ResultFacts, error) {
 	idx := -1

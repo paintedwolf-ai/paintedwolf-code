@@ -19,8 +19,6 @@ type QuietRounds struct {
 	Progress func(ctx context.Context, childSessionID string) (time.Time, error)
 	// AwaitingApproval reports a child session held at a person's approval.
 	AwaitingApproval func(ctx context.Context, childSessionID string) bool
-	// Waiting reports a pending job held on a prerequisite, which is not quiet.
-	Waiting func(ctx context.Context, task *api.WorkerTask) bool
 	// PauseEnded is when a workflow run last resumed from a pause; zero when
 	// it never paused.
 	PauseEnded func(ctx context.Context, runID string) time.Time
@@ -100,7 +98,7 @@ func (q *QuietRounds) working(ctx context.Context, task *api.WorkerTask) bool {
 	}
 	switch task.Status {
 	case api.WorkerStatusPending:
-		return q.Waiting == nil || !q.Waiting(ctx, task)
+		return api.PrerequisitesReady(task)
 	case api.WorkerStatusRunning:
 		child := strings.TrimSpace(task.ChildSessionID)
 		return child == "" || q.AwaitingApproval == nil || !q.AwaitingApproval(ctx, child)

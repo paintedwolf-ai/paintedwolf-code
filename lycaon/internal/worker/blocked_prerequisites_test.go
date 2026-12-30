@@ -52,7 +52,7 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 	} {
 		_, err := f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{"mode":"write"}', result_json=?, merge_status=? WHERE id='latest'`, step.result, step.status)
 		testutil.FailErr(t, "set latest state", err)
-		task, found, err := f.queue.ReadTask(ctx, "consumer")
+		task, found, err := f.queue.reads.ReadTask(ctx, "consumer")
 		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != step.state {
 			t.Fatalf("read dependent after %s: %+v, %v", step.result, task, err)
 		}

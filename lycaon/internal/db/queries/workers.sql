@@ -480,21 +480,6 @@ LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?;
 
--- name: ProducerAssignmentStateForJob :one
--- The producer's latest round job, whether that round is unsettled, whether
--- any settled result of the producer still has open or shelved changes, and
--- the change state of its latest settled result that changed anything.
--- For a job that runs no worker round, returns the job itself with empty/0 flags.
-SELECT
-    CAST(COALESCE(NULLIF(state.latest_job_id, ''), req.job_id) AS TEXT) AS latest_job_id,
-    CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
-    CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
-    CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
-FROM (SELECT CAST(sqlc.arg(job_id) AS TEXT) AS job_id) req
-LEFT JOIN worker_rounds origin ON origin.job_id = req.job_id
-LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id;
-
-
 -- name: ListWorkerRoundsBefore :many
 SELECT r.changed, r.file_result,
        r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,

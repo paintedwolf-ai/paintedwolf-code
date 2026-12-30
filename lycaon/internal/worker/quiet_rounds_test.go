@@ -225,8 +225,9 @@ func TestQuietRoundsSkipRoundsWaitingOnAPrerequisite(t *testing.T) {
 	h := newQuietHarness(start, 10*time.Minute)
 	job := runningJob("job-1", "", start)
 	job.Status = api.WorkerStatusPending
+	job.AfterWorkers = []string{"producer"}
+	job.Dependencies = []api.WorkerDependency{{WorkerID: "producer", State: api.WorkerDependencyStateWaiting}}
 	h.jobs = []api.WorkerTask{job}
-	h.rounds.Waiting = func(context.Context, *api.WorkerTask) bool { return true }
 	h.rounds.Check(t.Context())
 	h.advance(t, time.Hour)
 	if len(h.notices) != 0 {
