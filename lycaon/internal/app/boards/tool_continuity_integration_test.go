@@ -563,6 +563,25 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 		if len(rounds) != 2 {
 			t.Fatalf("w%d has %d rounds, want exactly 2 (no duplicate from replay or stale call)", i+1, len(rounds))
 		}
+		// Join each original call ID to its intended worker, persisted ordinal-2 job, and instruction.
+		wantWorkerName := fmt.Sprintf("w%d", i+1)
+		wantInstruction := fmt.Sprintf("finish gap %d", i+1)
+		round2 := rounds[1]
+		if receipt.WorkerID != f.workerIDs[i] || receipt.WorkerName != wantWorkerName || round2.JobID != receipt.JobID || round2.Ordinal != 2 {
+			t.Fatalf("%s receipt=%+v did not match %s (%s) persisted round 2 %+v", opID, receipt, wantWorkerName, f.workerIDs[i], round2)
+		}
+		msgs, err := f.records.History(ctx, f.coord, f.workerIDs[i], 0, 20)
+		testutil.FailErr(t, "history "+wantWorkerName, err)
+		foundInst := false
+		for _, msg := range msgs {
+			if msg.Seq == receipt.InstructionSeq && msg.Body == wantInstruction {
+				foundInst = true
+				break
+			}
+		}
+		if !foundInst {
+			t.Fatalf("%s instruction seq %d did not match %q in %s history %+v", opID, receipt.InstructionSeq, wantInstruction, wantWorkerName, msgs)
+		}
 	}
 	w6Rounds, err := f.records.Rounds(ctx, f.coord, f.workerIDs[5])
 	testutil.FailErr(t, "rounds w6", err)

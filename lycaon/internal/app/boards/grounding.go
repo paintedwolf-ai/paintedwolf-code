@@ -379,8 +379,8 @@ func (r *Runtime) ReleaseAccounted(sessionID string, jobIDs []string) {
 }
 
 func (r *Runtime) bindRoundCheckpoints() {
-	session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
+	release := session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
 	if r.deps.Resources != nil {
-		r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { session.SetRoundCheckpoints(nil); return nil })
+		r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { release(); return nil })
 	}
 }

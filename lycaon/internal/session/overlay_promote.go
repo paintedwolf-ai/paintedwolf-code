@@ -84,15 +84,27 @@ func selectPublication(task *api.WorkerTask, round workerrecords.Round, found bo
 }
 
 var (
-	roundCheckpointsMu sync.RWMutex
-	roundCheckpoints   func(context.Context, string) (workerrecords.Round, bool, error)
+	roundCheckpointsMu  sync.RWMutex
+	roundCheckpoints    func(context.Context, string) (workerrecords.Round, bool, error)
+	roundCheckpointsGen uint64
 )
 
-// SetRoundCheckpoints supplies the round record for a job sharing a branch.
-func SetRoundCheckpoints(fn func(context.Context, string) (workerrecords.Round, bool, error)) {
+// SetRoundCheckpoints supplies the round record for a job sharing a branch and
+// returns a release function that clears it only if this installation is still
+// the active one.
+func SetRoundCheckpoints(fn func(context.Context, string) (workerrecords.Round, bool, error)) func() {
 	roundCheckpointsMu.Lock()
-	defer roundCheckpointsMu.Unlock()
+	roundCheckpointsGen++
+	gen := roundCheckpointsGen
 	roundCheckpoints = fn
+	roundCheckpointsMu.Unlock()
+	return func() {
+		roundCheckpointsMu.Lock()
+		if roundCheckpointsGen == gen {
+			roundCheckpoints = nil
+		}
+		roundCheckpointsMu.Unlock()
+	}
 }
 
 // OpenTaskCheckpointStore loads the selected checkpoint or the current branch checkpoint.
