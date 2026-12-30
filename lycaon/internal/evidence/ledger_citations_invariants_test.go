@@ -122,14 +122,14 @@ func TestObservedCitationsSkipsDamagedRecordsInMixedSet(t *testing.T) {
 
 func TestObservedCitationsUsesRecordedPairsNotCartesianProduct(t *testing.T) {
 	rec := Record{
-		Handle:       "grep#1",
-		Kind:         "grep",
-		Shape:        ShapeFileRegion,
-		SourceTool:   "grep",
-		Path:         "a.go",
-		LineRanges:   []LineRange{{Start: 2, End: 2}, {Start: 7, End: 7}},
-		pathsTouched: []string{"a.go", "b.go"},
-		Fidelity:     FidelityStructured,
+		Handle:          "grep#1",
+		Kind:            "grep",
+		Shape:           ShapeFileRegion,
+		SourceTool:      "grep",
+		Path:            "a.go",
+		LineRanges:      []LineRange{{Start: 2, End: 2}, {Start: 7, End: 7}},
+		recordPathIndex: recordPathIndex{pathsTouched: []string{"a.go", "b.go"}},
+		Fidelity:        FidelityStructured,
 	}
 	rec.addGrepLine("a.go", 2, "match in a")
 	rec.addGrepLine("b.go", 7, "match in b")

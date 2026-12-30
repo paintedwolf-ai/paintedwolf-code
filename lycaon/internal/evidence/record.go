@@ -32,10 +32,7 @@ type Record struct {
 	UntrustedContent bool        // true when this record delivered untrusted external content to the model
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
-	grepLines         map[string]map[int]string // grep kind: path → line → content
-	pathsTouched      []string                  // additional normalized paths for ByPath index
-	pathTiers         map[string]string         // normalized path → trust tier at capture
-	rooted            recordPathRoots           // root identity of indexed paths beyond RootID
+	recordPathIndex
 	urls              recordURLs                // addresses beyond the primary URL
 	sourceRowIndex    int                       // 0-based position in source highlights/anchors array when minted
 	hasSourceRowIndex bool
@@ -52,6 +49,14 @@ type Record struct {
 	Attempt        int            `json:"attempt,omitempty"`
 	HeadSHA        string         `json:"head_sha,omitempty"`
 	RecordedAt     string         `json:"at,omitempty"` // RFC3339 in gate JSONL
+}
+
+// recordPathIndex holds the paths and line matches used to look up this record.
+type recordPathIndex struct {
+	grepLines    map[string]map[int]string // grep kind: path → line → content
+	pathsTouched []string                  // additional normalized paths for ByPath index
+	pathTiers    map[string]string         // normalized path → trust tier at capture
+	rooted       recordPathRoots           // root identity of indexed paths beyond RootID
 }
 
 // recordPathRoots is the root identity of a record's indexed paths.
