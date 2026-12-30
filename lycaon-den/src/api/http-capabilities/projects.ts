@@ -1,4 +1,4 @@
-import { formatQuery, type JsonRequester, jsonRequest } from "../http.ts";
+import { formatQuery, type JsonRequester, jsonRequest, type ReadFreshnessOptions } from "../http.ts";
 import type {
   ProjectRemovalAssessment,
   ProjectRemovalRequest,
@@ -43,9 +43,9 @@ export interface ProjectsClient {
     projectId: string,
     artifactId: string,
   ): Promise<void>;
-  listProjects(): Promise<Project[]>;
+  listProjects(opts?: ReadFreshnessOptions): Promise<Project[]>;
   createProject(req: CreateProjectRequest): Promise<Project>;
-  getProject(id: string): Promise<Project>;
+  getProject(id: string, opts?: ReadFreshnessOptions): Promise<Project>;
   updateProject(id: string, req: UpdateProjectRequest): Promise<Project>;
   assessProjectRemoval(id: string): Promise<ProjectRemovalAssessment>;
   createProjectRemoval(id: string, request: ProjectRemovalRequest): Promise<ProjectRemovalResult>;
@@ -105,13 +105,20 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       j(`/v1/projects/${projectId}/artifacts/${artifactId}`, {
         method: "DELETE",
       }),
-    listProjects: async () => {
-      const res = await j<ProjectListResponse>("/v1/projects");
+    listProjects: async (opts) => {
+      const res = await j<ProjectListResponse>(
+        "/v1/projects",
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      );
       return res.projects;
     },
     createProject: (req) =>
       j("/v1/projects", jsonRequest("POST", req)),
-    getProject: (id) => j(`/v1/projects/${id}`),
+    getProject: (id, opts) =>
+      j(
+        `/v1/projects/${id}`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      ),
     updateProject: (id, req) =>
       j(`/v1/projects/${id}`, jsonRequest("PATCH", req)),
     assessProjectRemoval: (id) => j(`/v1/projects/${encodeURIComponent(id)}/removal-assessment`),
