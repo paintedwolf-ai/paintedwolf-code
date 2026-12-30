@@ -144,20 +144,6 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				return path != "pkg/off.py"
 			}
 			v.ensureScope()
-			v.catalogProven = repochange.Coverage(root).Complete
-			indexed, found := false, false
-			err := v.walkSources(ctx, false, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-				if e.Path == "pkg/current.py" {
-					found = true
-					indexed = e.RootID == v.Root.ID
-				}
-				return sourcecatalog.WalkContinue
-			})
-			testutil.FailErr(t, "inventory origin", err)
-			wantIndexed := state == "indexed" && repochange.SettleProvesOrder()
-			if !found || indexed != wantIndexed {
-				t.Fatalf("expected %s, found=%v indexed=%v wantIndexed=%v catalogProven=%v", state, found, indexed, wantIndexed, v.catalogProven)
-			}
 			// A selected path can arrive without an earlier full walk.
 			// Excluded parents must prevent both editor opens and disk
 			// captures, even when the filename itself passes the filter.
@@ -242,9 +228,6 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 
 func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 	ctx := t.Context()
-	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
-		return repochange.SettleUnproven
-	}
 	setup := func(t *testing.T) (string, *DatabaseView, *databaseDrafts) {
 		t.Helper()
 		root := t.TempDir()
@@ -271,7 +254,6 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		v, _, _ := scopedSource(t, root, tc)
 		t.Cleanup(v.Close)
 		v.Catalog = sourcecatalog.New()
-		v.settleWatch = unproven
 		v.Scope.Filter = func(path string, dir bool) bool { return path != "pkg/off.py" }
 		return root, v, docs
 	}
@@ -540,15 +522,11 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 	cat := sourcecatalog.New()
 	_, err := cat.Snapshot(ctx, "p", []sourcecatalog.Root{{ID: tc.Source.Roots[0].ID, Path: root}})
 	testutil.FailErr(t, "warm snapshot", err)
-	unproven := func(context.Context, string, time.Duration) repochange.SettleStatus {
-		return repochange.SettleUnproven
-	}
 
 	t.Run("stable_narrow_to_wide", func(t *testing.T) {
 		v, _, _ := scopedSource(t, root, tc)
 		defer v.Close()
 		v.Catalog = cat
-		v.settleWatch = unproven
 
 		gotA, err := v.FilesAt(ctx, graph.ReadsPath, "base.go")
 		testutil.FailErr(t, "FilesAt(base.go)", err)
@@ -575,9 +553,6 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		if !slices.Equal(paths, []string{"base.go", "usage.go"}) {
 			t.Fatalf("Files() = %v, want [base.go usage.go]", paths)
 		}
-		if v.catalogProven {
-			t.Fatal("unproven delivery must not mark catalog as proven")
-		}
 	})
 
 	t.Run("positive_pin_modified_revokes_expansion", func(t *testing.T) {
@@ -589,7 +564,6 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		v, _, _ := scopedSource(t, subRoot, subTC)
 		defer v.Close()
 		v.Catalog = sourcecatalog.New()
-		v.settleWatch = unproven
 
 		gotA, err := v.FilesAt(ctx, graph.ReadsPath, "base.go")
 		testutil.FailErr(t, "pin base.go", err)
@@ -617,7 +591,6 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		v, _, _ := scopedSource(t, subRoot, subTC)
 		defer v.Close()
 		v.Catalog = sourcecatalog.New()
-		v.settleWatch = unproven
 
 		gotMissing, err := v.FilesAt(ctx, graph.ReadsPath, "added.go")
 		testutil.FailErr(t, "negative lookup added.go", err)
@@ -667,9 +640,6 @@ func TestDatabaseInventoryPrefixListingStaysComplete(t *testing.T) {
 			v, _, _ := scopedSource(t, root, toolCtx)
 			defer v.Close()
 			v.Catalog = sourcecatalog.New()
-			v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-				return repochange.SettleUnproven
-			}
 			listed, err := v.FilesUnder(t.Context(), graph.ReadsPath, "in")
 			testutil.FailErr(t, "list prefix", err)
 			if len(listed) != 1 {
@@ -731,9 +701,6 @@ func continuationView(t *testing.T, root string) *DatabaseView {
 	v, _, _ := scopedSource(t, root, tc)
 	t.Cleanup(v.Close)
 	v.Catalog = sourcecatalog.New()
-	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-		return repochange.SettleUnproven
-	}
 	return v
 }
 
@@ -923,7 +890,7 @@ func TestCreatedPathRevokesItsAbsence(t *testing.T) {
 	}
 }
 
-func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
+func TestDatabaseInventorySeesAdditionsAfterCatalogSnapshot(t *testing.T) {
 	root := t.TempDir()
 	ctx := t.Context()
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n"), 0o600))
@@ -936,21 +903,11 @@ func TestDatabaseInventoryOrderedQuietUsesCatalog(t *testing.T) {
 	v, _, _ := scopedSource(t, root, tc)
 	defer v.Close()
 	v.Catalog = cat
-	v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus {
-		return repochange.SettleQuiet
-	}
-	v.ensureScope()
-	v.catalogProven = true
-	indexed := false
-	err = v.walkSources(ctx, false, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-		if e.Path == "a.go" {
-			indexed = e.RootID == v.Root.ID
-		}
-		return sourcecatalog.WalkContinue
-	})
-	testutil.FailErr(t, "walkSources quiet", err)
-	if !indexed {
-		t.Fatal("expected settled quiet barrier to use indexed catalog generation")
+	testutil.FailErr(t, "add after snapshot", os.WriteFile(filepath.Join(root, "b.go"), []byte("package p\n"), 0o600))
+	files, err := v.Files(ctx, graph.ReadsPath)
+	testutil.FailErr(t, "list after addition", err)
+	if len(files) != 2 || files[0].Path != "a.go" || files[1].Path != "b.go" {
+		t.Fatalf("live listing = %v", files)
 	}
 }
 
@@ -964,7 +921,7 @@ func TestLateReportsRefuseNothing(t *testing.T) {
 		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, ".hidden.go"); return err },
 		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, nil); return err },
 	}
-	for _, status := range []repochange.SettleStatus{repochange.SettleUnproven, repochange.SettleQuiet} {
+	for _, notify := range []bool{false, true} {
 		for _, reported := range []string{"first statement", "between statements", "later statement"} {
 			for _, order := range [][2]string{{"a path", "a listing"}, {"a listing", "a hidden"}} {
 				for _, written := range []string{"", "a.go", "new.go"} {
@@ -972,7 +929,7 @@ func TestLateReportsRefuseNothing(t *testing.T) {
 						continue // The first statement reads again: see the retry test.
 					}
 					refused := written == "a.go" || written == "new.go" && order[0] == "a listing"
-					t.Run(fmt.Sprintf("%v/%s/%s first/written=%s", status, reported, order[0], written), func(t *testing.T) {
+					t.Run(fmt.Sprintf("notify=%v/%s/%s first/written=%s", notify, reported, order[0], written), func(t *testing.T) {
 						ctx, root := t.Context(), t.TempDir()
 						for _, name := range []string{"a.go", "b.go", ".hidden.go"} {
 							testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, name), []byte("package p\n"), 0o600))
@@ -984,12 +941,14 @@ func TestLateReportsRefuseNothing(t *testing.T) {
 						defer v.Close()
 						catalog := sourcecatalog.New()
 						v.Catalog = catalog
-						v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
 						report := func() {
 							event := repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher}
 							if written != "" {
 								event.Paths = []string{written}
 								testutil.FailErr(t, "change", os.WriteFile(filepath.Join(root, written), []byte("package p // changed\n"), 0o600))
+							}
+							if !notify {
+								return
 							}
 							repochange.Notify(ctx, event)
 							catalog.InvalidateRootChange(root, event.Paths, repochange.StructuralPaths(event))

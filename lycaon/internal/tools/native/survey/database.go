@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -51,10 +50,7 @@ type DatabaseView struct {
 	narrow        map[string]error
 	prefixes      map[string]prefixListing
 	draftsAtPin   map[string]tools.EditorDocumentState
-	epoch         repochange.Epoch
-	catalogProven bool
-	settled       bool
-	settleWatch   func(context.Context, string, time.Duration) repochange.SettleStatus
+	readingFacts  bool
 	pinned        pinnedRoot
 	onScanAttempt func(attempt int, phase string)
 	history       *historyView
@@ -120,15 +116,10 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
 	}
-	// Revalidate at the graph's delivery barriers, never once per file.
-	// A new draft must invalidate a previously disk-only pin as well.
-	if v.draftsAtPin != nil {
-		current, err := v.drafts(ctx)
-		if err != nil || !maps.Equal(current, v.draftsAtPin) {
-			return graph.ErrRevoked
-		}
+	if v.files == nil {
+		return ctx.Err()
 	}
-	return ctx.Err()
+	return v.confirmFacts(ctx)
 }
 
 func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
@@ -242,8 +233,6 @@ func (v *DatabaseView) resetScan() {
 	v.files = nil
 	v.stored = nil
 	v.loaded = false
-	v.catalogProven = false
-	v.settled = false
 	v.pinned.forget()
 	v.narrow = nil
 	v.prefixes = nil
@@ -290,20 +279,18 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 	return out, false, outErr
 }
 
-// pinGeneration fixes the root, its epoch and its unsaved documents for the
+// pinGeneration fixes the root and its unsaved documents for the
 // first statement, and checks them for each later one.
 func (v *DatabaseView) pinGeneration(ctx context.Context) error {
 	if v.files != nil {
-		return v.prepareContinuation(ctx)
+		return v.verifyRead(ctx, nil)
 	}
 	if err := v.pinned.pin(v.Root.Path); err != nil {
 		return err
 	}
-	v.catalogProven = v.settleCatalog(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	v.epoch = repochange.CurrentEpoch(v.Root.Path)
 	drafts, err := v.drafts(ctx)
 	if err != nil {
 		return graph.ErrRevoked
@@ -401,7 +388,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 	}
 	defer func() { _ = root.Close() }()
 	capFiles := v.fileCap()
-	res.walkErr = v.walkSources(ctx, sel.unlisted, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if !sel.acceptsEntry(e) {
 			return sourcecatalog.WalkSkip
 		}

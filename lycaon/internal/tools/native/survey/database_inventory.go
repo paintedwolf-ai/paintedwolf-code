@@ -2,109 +2,23 @@ package survey
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
-	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
-func (v *DatabaseView) settleCatalog(ctx context.Context) bool {
-	v.settled = true
-	if !repochange.Coverage(v.Root.Path).Complete {
-		return false
-	}
-	settle := v.settleWatch
-	if settle == nil {
-		if !repochange.SettleProvesOrder() {
-			return false
-		}
-		settle = repochange.SettleRootStatus
-	}
-	status := settle(ctx, v.Root.Path, safecmd.SurveyCatalogJoin)
-	if ctx.Err() != nil {
-		return false
-	}
-	return status == repochange.SettleQuiet && repochange.Coverage(v.Root.Path).Complete
-}
-
-// A catalog answers for listed entries. What a selection spells out beyond them
-// is read from disk, so naming one file never indexes the tree around it.
-//
-// Only a settled, fresh watched generation on an ordered barrier can prove
-// membership. The same visitor prunes both the live walk and the pinned
-// catalog before materialization.
-func (v *DatabaseView) walkSources(ctx context.Context, unlisted bool, visit func(sourcecatalog.Entry) sourcecatalog.WalkStep) error {
+// Membership is a live walk. Only the content proof can avoid a read.
+func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog.Entry) sourcecatalog.WalkStep) error {
 	if err := v.ignored.Err(); err != nil {
 		return err
 	}
-	catalog := v.Catalog
-	if catalog == nil {
-		catalog = sourcecatalog.Process()
-	}
-	root := sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path}
-	useCatalog := v.catalogProven && !unlisted
-	if useCatalog && !v.settled {
-		useCatalog = v.settleCatalog(ctx)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	}
-	if useCatalog {
-		snap, fresh, err := catalog.ObserveWithin(ctx, v.Tools.Identity.ProjectID, []sourcecatalog.Root{root}, safecmd.SurveyCatalogJoin)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
-		snapEpoch, hasEpoch := snap.Epochs[root.ID]
-		if err == nil && fresh && snap.State == sourcecatalog.StateReady &&
-			!snap.Moving && !snap.RootBoundary && !snap.Refreshing &&
-			repochange.Coverage(root.Path).Complete &&
-			hasEpoch && repochange.EpochCurrent(root.Path, snapEpoch) {
-			var expansionErr error
-			err = snap.Walk(ctx, root.ID, ".", func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-				step := visit(e)
-				if step != sourcecatalog.WalkContinue || !e.IsDir || e.IsSymlink || (!e.Boundary && catalog.BoundaryPath(ctx, root.Path, e.Path, true) == "") {
-					return step
-				}
-				subtree := sourcecatalog.Root{ID: root.ID + "\x00" + e.Path, Path: filepath.Join(root.Path, filepath.FromSlash(e.Path)), Within: root.Path}
-				sub, openErr := catalog.ObserveDependencyScope(ctx, subtree)
-				if openErr != nil || sub.State != sourcecatalog.StateReady || sub.RootBoundary || sub.Moving {
-					expansionErr = graph.ErrInventoryPartial
-					return sourcecatalog.WalkStop
-				}
-				stopped, partial := false, false
-				expansionErr = sub.Walk(ctx, subtree.ID, ".", func(child sourcecatalog.Entry) sourcecatalog.WalkStep {
-					child.Path = path.Join(e.Path, child.Path)
-					action := visit(child)
-					stopped = action == sourcecatalog.WalkStop
-					partial = partial || child.Boundary && action == sourcecatalog.WalkContinue
-					return action
-				})
-				if partial {
-					expansionErr = graph.ErrInventoryPartial
-				}
-				if expansionErr != nil || stopped {
-					return sourcecatalog.WalkStop
-				}
-				return sourcecatalog.WalkSkip
-			})
-			if expansionErr != nil {
-				return expansionErr
-			}
-			return err
-		}
-	}
-	return sandbox.SurveyWalk(ctx, root.Path, sandbox.SurveyOptions{IncludeHidden: true}, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+	return sandbox.SurveyWalk(ctx, v.Root.Path, sandbox.SurveyOptions{IncludeHidden: true}, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
 		info, err := item.DirEntry.Info()
 		if err != nil {
 			return sandbox.SurveyStop, err
@@ -119,11 +33,6 @@ func (v *DatabaseView) walkSources(ctx context.Context, unlisted bool, visit fun
 			return sandbox.SurveyContinue, nil
 		}
 	})
-}
-
-func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
-	v.catalogProven = v.settleCatalog(ctx)
-	return v.verifyRead(ctx, nil)
 }
 
 // verifyRead compares every file, absent path and complete listing of this view
@@ -194,21 +103,19 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 // whole project or a prefix. Files that left or changed are caught by their own pins.
 func (v *DatabaseView) verifyListings(ctx context.Context) error {
 	var complete []scanSelection
-	unlisted := false
 	if v.loaded && v.indexErr == nil {
 		complete = append(complete, scanSelection{})
 	}
 	for _, listing := range v.prefixes {
 		if listing.err == nil {
 			complete = append(complete, listing.sel)
-			unlisted = unlisted || listing.sel.unlisted
 		}
 	}
 	if len(complete) == 0 {
 		return nil
 	}
 	joined := false
-	err := v.walkSources(ctx, unlisted, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		_, pinned := v.files[e.Path]
 		step := sourcecatalog.WalkSkip
 		for _, sel := range complete {

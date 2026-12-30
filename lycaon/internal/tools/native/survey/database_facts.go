@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
@@ -44,9 +43,9 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 	if err := v.validateScope(ctx); err != nil {
 		return false, err
 	}
-	first, unwatched := v.files == nil, false
+	first := v.files == nil
 	for attempt := range 2 {
-		err = v.readFacts(ctx, q, unwatched, read)
+		err = v.readFacts(ctx, q, read)
 		if err == nil {
 			err = v.confirmFacts(ctx)
 		}
@@ -56,10 +55,7 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 		if ctx.Err() != nil {
 			return false, cmp.Or(err, ctx.Err())
 		}
-		// Whatever ended the proof of the watch, the files themselves can still
-		// be compared. Only a first statement may start over on changed ones.
-		unwatched = errors.Is(err, pagedview.ErrExpired)
-		if attempt > 0 || !unwatched && (!first || !errors.Is(err, graph.ErrRevoked)) {
+		if attempt > 0 || !first || !errors.Is(err, graph.ErrRevoked) {
 			break
 		}
 	}
@@ -69,24 +65,20 @@ func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read 
 	return err == nil, err
 }
 
-// confirmFacts is confirmRead for stored facts: when the change counter moved,
-// the files that they answered for are compared with the disk.
+// A graph subset can validate itself inside the fact reader. Its enclosing
+// statement confirms the stored rows once the read transaction has closed.
 func (v *DatabaseView) confirmFacts(ctx context.Context) error {
-	epoch := repochange.CurrentEpoch(v.Root.Path)
-	if epoch == v.epoch {
-		return nil
+	if v.stored == nil || v.readingFacts {
+		return v.verifyRead(ctx, nil)
 	}
-	if err := v.verifyRead(ctx, nil); err != nil {
-		return err
+	err := v.readFacts(ctx, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
+	if errors.Is(err, declindex.ErrUnfilled) || errors.Is(err, errNotListed) || errors.Is(err, pagedview.ErrExpired) {
+		return graph.ErrRevoked
 	}
-	if err := v.readFacts(ctx, relation.Question{}, true, func([]graph.File, bool, *filefacts.Reader) error { return nil }); err != nil {
-		return err
-	}
-	v.epoch = epoch
-	return nil
+	return err
 }
 
-func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, unwatched bool, read func([]graph.File, bool, *filefacts.Reader) error) error {
+func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
 	v.ensureScope()
 	if err := v.ignored.Err(); err != nil {
 		return err
@@ -100,7 +92,7 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, unwat
 	}
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
 	query, facts := v.factQuery()
-	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, unwatched || !v.catalogProven, maxUnreadFacts
+	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, true, maxUnreadFacts
 	var filling *relation.Filling
 	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(s declindex.FactSnapshot) error {
 		filling = nil
@@ -117,6 +109,8 @@ func (v *DatabaseView) readFacts(ctx context.Context, q relation.Question, unwat
 		if err := v.pinStored(files); err != nil {
 			return err
 		}
+		v.readingFacts = true
+		defer func() { v.readingFacts = false }()
 		return read(files, partial, s.Reader)
 	})
 	if filling != nil || res.Retry {
@@ -154,8 +148,16 @@ func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error)
 	drafts := v.selectDrafts(scanSelection{})
 	delete(drafts, "go.mod")
 	texts := make(map[string][]byte, len(drafts))
+	if len(drafts) == 0 {
+		return texts, nil
+	}
+	root, err := v.pinned.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
-		item, added, err := v.pin(ctx, name)
+		item, added, err := v.pin(ctx, root, name)
 		if err != nil {
 			return nil, err
 		}

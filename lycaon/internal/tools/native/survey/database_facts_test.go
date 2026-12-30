@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -122,10 +121,10 @@ func TestFirstReadingSaysHowFarItIs(t *testing.T) {
 // statement but the first, which reads again.
 func TestLateReportsKeepStoredFacts(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
-	for _, status := range []repochange.SettleStatus{repochange.SettleUnproven, repochange.SettleQuiet} {
+	for _, notify := range []bool{false, true} {
 		for _, reported := range []string{"first statement", "between statements", "later statement"} {
 			for _, changed := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%v/%s/changed=%v", status, reported, changed), func(t *testing.T) {
+				t.Run(fmt.Sprintf("notify=%v/%s/changed=%v", notify, reported, changed), func(t *testing.T) {
 					root := t.TempDir()
 					writeSurveyFixtureFile(t, root, "a.py", []byte("def old(): return 1\n"))
 					writeSurveyFixtureFile(t, root, "b.py", []byte("def kept(): return 1\n"))
@@ -135,10 +134,12 @@ func TestLateReportsKeepStoredFacts(t *testing.T) {
 					v, _, _ := scopedSource(t, root, tc)
 					v.Catalog = sourcecatalog.New()
 					t.Cleanup(func() { testutil.FailErr(t, "drain catalog", v.Catalog.Drain(context.Background())) })
-					v.settleWatch = func(context.Context, string, time.Duration) repochange.SettleStatus { return status }
 					report := func() {
 						if changed {
 							writeSurveyFixtureFile(t, root, "a.py", []byte("def new(): return 1\n"))
+						}
+						if !notify {
+							return
 						}
 						repochange.Notify(t.Context(), repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher})
 					}
