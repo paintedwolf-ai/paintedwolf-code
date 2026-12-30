@@ -1,6 +1,7 @@
 package blobstore_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -778,4 +779,34 @@ func TestRetainReleasesAcquiredClaimsOnAllErrorPaths(t *testing.T) {
 			t.Fatal("first blob remained retained after stat error on second blob")
 		}
 	})
+}
+
+type noopStreamMemory struct{}
+
+func (noopStreamMemory) Reserve(context.Context, int64) (func(), error) { return func() {}, nil }
+
+func TestPutStreamRetainedKeepsBlobThroughConcurrentDiscard(t *testing.T) {
+	store := newStore(t)
+	blobA, err := store.PutStreamRetained(t.Context(), "op-a", "stream.bin", strings.NewReader("same output"), bytebound.Materialization(64), noopStreamMemory{})
+	testutil.FailErr(t, "put retained stream A", err)
+	blobB, err := store.PutStreamRetained(t.Context(), "op-b", "stream.bin", strings.NewReader("same output"), bytebound.Materialization(64), noopStreamMemory{})
+	testutil.FailErr(t, "put retained stream B", err)
+	if blobA.ID != blobB.ID {
+		t.Fatalf("identical streams produced different ids: %s vs %s", blobA.ID, blobB.ID)
+	}
+	testutil.FailErr(t, "release A claim", store.Release("op-a", []string{blobA.ID}))
+	removed, err := store.DiscardStagedBefore(blobA.ID, time.Now().Add(time.Second))
+	testutil.FailErr(t, "discard while B retains", err)
+	if removed {
+		t.Fatal("discard removed blob while another PutStreamRetained claim was still active")
+	}
+	if _, err := store.Resolve(blobB.ID); err != nil {
+		t.Fatalf("surviving retained blob disappeared: %v", err)
+	}
+	testutil.FailErr(t, "release B claim", store.Release("op-b", []string{blobB.ID}))
+	removed, err = store.DiscardStagedBefore(blobB.ID, time.Time{})
+	testutil.FailErr(t, "discard after last claim released", err)
+	if !removed {
+		t.Fatal("blob was not removed after last retention claim was released")
+	}
 }

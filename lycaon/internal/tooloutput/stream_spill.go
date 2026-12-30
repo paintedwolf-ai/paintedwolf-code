@@ -143,11 +143,17 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 	store := options.Store
 	store.Dir = ToolOutputSpillDir
 	store.StagedTTL = 7 * 24 * time.Hour
+	claim := options.ClaimID + ":stream-reference:" + uuid.NewString()
 	reader := &spillInput{ctx: ctx, source: input.reader, maximum: options.MaximumBytes, display: newDisplayCapture(options.PreviewBytes, tailBytes), digest: sha256.New(), staging: staging}
-	blob, err := store.PutStream(ctx, "command-stream.bin", reader, bytebound.Materialization(options.MaximumBytes), options.WorkingMemory)
+	blob, err := store.PutStreamRetained(ctx, claim, "command-stream.bin", reader, bytebound.Materialization(options.MaximumBytes), options.WorkingMemory)
 	staging.Close()
 	if err != nil {
 		return nil, err
+	}
+	discardClaimed := func() error {
+		releaseErr := store.Release(claim, []string{blob.ID})
+		_, discardErr := store.DiscardStagedBefore(blob.ID, time.Time{})
+		return errors.Join(releaseErr, discardErr)
 	}
 	// The maximum preview is scratch while reading. Once the stream settles,
 	// retain only bytes that were actually captured.
@@ -160,8 +166,7 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 		if err == nil {
 			err = fmt.Errorf("preview state admission returned no release")
 		}
-		_, discardErr := store.DiscardStagedBefore(blob.ID, time.Now().Add(time.Second))
-		return nil, errors.Join(err, discardErr)
+		return nil, errors.Join(err, discardClaimed())
 	}
 	releasePreview = settledPreview
 	// Retention holds the stored bytes, not the encoder's worst case.
@@ -170,23 +175,16 @@ func RetainScreenedStream(ctx context.Context, input ScreenedStream, options Str
 		if err == nil {
 			err = fmt.Errorf("spill admission returned no release")
 		}
-		_, discardErr := store.DiscardStagedBefore(blob.ID, time.Now().Add(time.Second))
-		return nil, errors.Join(err, discardErr)
+		return nil, errors.Join(err, discardClaimed())
 	}
 	if ctx.Err() != nil {
 		reader.failure = ctx.Err()
 		reader.eof = false
 	}
-	claim := options.ClaimID + ":stream-reference:" + uuid.NewString()
 	reference := RetainedStreamReference{Blob: blob, RetentionClaimID: claim, InitiatingClaimID: strings.Clone(options.ClaimID)}
 	body := &RetainedStreamBody{reference: reference, store: store, release: release, memory: options.WorkingMemory, releaseState: releaseState}
 	out := &StreamSpill{Blob: blob, Display: display, EmittedSHA256: hex.EncodeToString(reader.digest.Sum(nil)), Complete: reader.failure == nil && reader.eof, Failure: reader.failure, body: body, reference: reference, releasePreview: releasePreview}
 	retained = true
-	if _, err := store.Retain(claim, []string{blob.ID}); err != nil {
-		out.Complete = false
-		out.Failure = err
-		return out, errors.Join(err, out.Close())
-	}
 	return out, nil
 }
 
