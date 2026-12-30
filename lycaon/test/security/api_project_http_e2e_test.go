@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,23 +89,27 @@ func TestProjectRemovalCascadeAndSSE(t *testing.T) {
 	}
 
 	hub.FlushDebounced()
-	var sawProjectRemovalEvent bool
+	var actions []wire.ProjectEventAction
 	for {
 		select {
 		case env, ok := <-evCh:
 			if !ok {
 				t.Fatal("event subscription closed unexpectedly")
 			}
-			if env.Topic == wire.EventTopicProject && strings.Contains(string(env.Data), projectRow.ID) {
-				sawProjectRemovalEvent = true
+			if env.Topic != wire.EventTopicProject {
+				continue
+			}
+			var event wire.ProjectEvent
+			testutil.FailErr(t, "decode project event", json.Unmarshal(env.Data, &event))
+			if event.ID == projectRow.ID {
+				actions = append(actions, event.Action)
 			}
 		default:
-			goto checkedEvents
+			if !slices.Contains(actions, wire.ProjectEventDeleted) {
+				t.Fatalf("project %s SSE actions = %v, want a deletion", projectRow.ID, actions)
+			}
+			return
 		}
-	}
-checkedEvents:
-	if !sawProjectRemovalEvent {
-		t.Fatalf("expected project removal SSE event for %s on subscribed hub", projectRow.ID)
 	}
 }
 
