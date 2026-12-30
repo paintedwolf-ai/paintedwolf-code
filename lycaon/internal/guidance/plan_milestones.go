@@ -93,14 +93,21 @@ func (s SkippedPhases) has(phase string) bool {
 }
 
 type planMilestoneInput struct {
-	text    string
-	skipped bool
-	snap    DispatchSnapshot
+	text string
+	snap DispatchSnapshot
+}
+
+// skippablePlanMilestones lists the only milestones a declaration may mark
+// skipped_by; required milestones (infer, stub, expand, handoff) cannot be
+// bypassed by phase_skipped markers.
+var skippablePlanMilestones = map[string]bool{
+	"research":     true,
+	"review_depth": true,
+	"critics":      true,
 }
 
 // planMilestoneComplete binds each declarable milestone id to the host fact
-// that completes it. skipped is the milestone's own skip marker; each predicate
-// decides whether that skip completes it. Expand is complete with the stub
+// that completes it when not skipped. Expand is complete with the stub
 // because plan_stub_valid requires ## Approach; handoff, the closing
 // milestone, is reached once every earlier one completes.
 var planMilestoneComplete = map[string]func(planMilestoneInput) bool{
@@ -111,12 +118,12 @@ var planMilestoneComplete = map[string]func(planMilestoneInput) bool{
 	"review_depth": func(in planMilestoneInput) bool {
 		return !conditions.PlanSectionMissing(in.text, "## Plan review depth")
 	},
-	"critics": func(in planMilestoneInput) bool { return in.skipped || in.snap.CriticDispatches >= 2 },
+	"critics": func(in planMilestoneInput) bool { return in.snap.CriticDispatches >= 2 },
 	"handoff": func(planMilestoneInput) bool { return true },
 }
 
 func researchMilestoneComplete(in planMilestoneInput) bool {
-	return in.skipped || !conditions.ResearchRequiredText(in.text) || in.snap.ResearchDispatches > 0
+	return !conditions.ResearchRequiredText(in.text) || in.snap.ResearchDispatches > 0
 }
 
 // planCopyValues are the host values milestone copy may render.
@@ -153,6 +160,9 @@ func ValidatePlanMilestones(milestones PlanMilestones) error {
 		declared[m.ID] = true
 		if _, ok := planMilestoneComplete[m.ID]; !ok {
 			return fmt.Errorf("milestone %q has no host completion predicate", m.ID)
+		}
+		if m.SkippedBy != "" && !skippablePlanMilestones[m.ID] {
+			return fmt.Errorf("milestone %q is required and cannot declare skipped_by", m.ID)
 		}
 		if m.SkippedNext != "" && m.SkippedBy == "" {
 			return fmt.Errorf("milestone %q: skipped_next requires skipped_by", m.ID)

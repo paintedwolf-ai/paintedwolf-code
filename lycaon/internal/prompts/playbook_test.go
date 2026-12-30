@@ -29,6 +29,68 @@ func TestMatchForAgent(t *testing.T) {
 	}
 }
 
+func TestPlanReviewerPlaybooksMatchReviewPhase(t *testing.T) {
+	m := loadTestPlaybookMatcher(t)
+	fallback, err := m.MatchPlaybook(nil, "plan", "review")
+	testutil.FailErr(t, "MatchPlaybook fallback", err)
+	if len(fallback) == 0 {
+		t.Fatal("expected fallback checklist items")
+	}
+
+	for _, tc := range []struct {
+		agent       string
+		wantID      string
+		otherID     string
+		matchPhases []string
+		unmatchedPh string
+	}{
+		{
+			agent:       "plan-reviewer",
+			wantID:      "plan-review-addenda",
+			otherID:     "plan-review-alt-addenda",
+			matchPhases: []string{"review", "review_test"},
+			unmatchedPh: "research",
+		},
+		{
+			agent:       "plan-reviewer-alt",
+			wantID:      "plan-review-alt-addenda",
+			otherID:     "plan-review-addenda",
+			matchPhases: []string{"review", "review_test", "debate"},
+			unmatchedPh: "research",
+		},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			for _, phase := range tc.matchPhases {
+				got, err := m.MatchForAgent(tc.agent, "plan", phase)
+				testutil.FailErr(t, "MatchForAgent "+phase, err)
+				want, err := m.MatchPlaybook([]string{tc.wantID}, "plan", phase)
+				testutil.FailErr(t, "MatchPlaybook "+tc.wantID+" "+phase, err)
+				if !slices.Equal(got, want) {
+					t.Fatalf("%s in phase %q = %v, want declared playbook %q (%v)", tc.agent, phase, got, tc.wantID, want)
+				}
+				if slices.Equal(got, fallback) {
+					t.Fatalf("%s in phase %q matched only fallback (%v)", tc.agent, phase, fallback)
+				}
+				other, err := m.MatchPlaybook([]string{tc.otherID}, "plan", phase)
+				testutil.FailErr(t, "MatchPlaybook "+tc.otherID+" "+phase, err)
+				if slices.Equal(got, other) {
+					t.Fatalf("%s in phase %q was indistinguishable from swapped playbook %q", tc.agent, phase, tc.otherID)
+				}
+				platformReview, err := m.MatchPlaybook([]string{"review-addenda"}, "plan", phase)
+				testutil.FailErr(t, "MatchPlaybook platform review-addenda "+phase, err)
+				if slices.Equal(got, platformReview) {
+					t.Fatalf("%s in phase %q was indistinguishable from platform review-addenda", tc.agent, phase)
+				}
+			}
+			unmatched, err := m.MatchForAgent(tc.agent, "plan", tc.unmatchedPh)
+			testutil.FailErr(t, "MatchForAgent "+tc.unmatchedPh, err)
+			if !slices.Equal(unmatched, fallback) {
+				t.Fatalf("%s in phase %q should stay at fallback only: got=%v want=%v", tc.agent, tc.unmatchedPh, unmatched, fallback)
+			}
+		})
+	}
+}
+
 func TestPlaybookPhaseSelectionAndPrecedenceAcrossTopologies(t *testing.T) {
 	m := loadTestPlaybookMatcher(t)
 	match := func(ids []string, topology, phase string) []string {
