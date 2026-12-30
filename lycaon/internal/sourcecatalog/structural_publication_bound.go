@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -24,6 +26,7 @@ type sharedCompaction struct {
 type compactionFlight struct {
 	done       chan struct{}
 	cancel     context.CancelFunc
+	shared     bool
 	generation int64
 	err        error
 }
@@ -57,24 +60,52 @@ func builderBaseGeneration(builder *structuralBuilder) int64 {
 // and advanced=false when head is already compacted at its current generation
 // (or has at most one segment), so the caller should compact its own candidate.
 func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseGen int64) (bool, error) {
-	pin, err := s.retainGeneration(headGeneration, true)
-	if err != nil {
-		return false, err
-	}
-	c.mu.Lock()
-	if c.drained {
+	for {
+		pin, err := s.retainGeneration(headGeneration, true)
+		if err != nil {
+			return false, err
+		}
+		c.mu.Lock()
+		if c.drained {
+			c.mu.Unlock()
+			pin.Release()
+			return false, pagedview.ErrExpired
+		}
+		if c.lastCompacted > baseGen {
+			c.mu.Unlock()
+			pin.Release()
+			return true, nil
+		}
+		if flight := c.active; flight != nil {
+			c.mu.Unlock()
+			pin.Release()
+			if !flight.shared {
+				select {
+				case <-ctx.Done():
+					return false, ctx.Err()
+				case <-flight.done:
+				}
+				continue
+			}
+			retPin, err := c.await(ctx, s, flight)
+			if err != nil {
+				return false, err
+			}
+			if retPin == nil {
+				return c.lastCompactedGen() > baseGen, nil
+			}
+			gen := retPin.Generation
+			retPin.Release()
+			return gen > baseGen || c.lastCompactedGen() > baseGen, nil
+		}
+		if pin.Generation == c.lastCompacted || len(pin.value.segments) <= 1 {
+			c.mu.Unlock()
+			pin.Release()
+			return false, nil
+		}
+		flight := c.startLocked(ctx, s, pin, true)
 		c.mu.Unlock()
-		pin.Release()
-		return false, pagedview.ErrExpired
-	}
-	if c.lastCompacted > baseGen {
-		c.mu.Unlock()
-		pin.Release()
-		return true, nil
-	}
-	if flight := c.active; flight != nil {
-		c.mu.Unlock()
-		pin.Release()
+
 		retPin, err := c.await(ctx, s, flight)
 		if err != nil {
 			return false, err
@@ -86,24 +117,6 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 		retPin.Release()
 		return gen > baseGen || c.lastCompactedGen() > baseGen, nil
 	}
-	if pin.Generation == c.lastCompacted || len(pin.value.segments) <= 1 {
-		c.mu.Unlock()
-		pin.Release()
-		return false, nil
-	}
-	flight := c.startLocked(ctx, s, pin, true)
-	c.mu.Unlock()
-
-	retPin, err := c.await(ctx, s, flight)
-	if err != nil {
-		return false, err
-	}
-	if retPin == nil {
-		return c.lastCompactedGen() > baseGen, nil
-	}
-	gen := retPin.Generation
-	retPin.Release()
-	return gen > baseGen || c.lastCompactedGen() > baseGen, nil
 }
 
 // compact joins an in-flight compaction for this store or starts one.
@@ -111,30 +124,40 @@ func (c *sharedCompaction) compactHead(ctx context.Context, s *indexStore, baseG
 // and return promptly when ctx cancels; the compaction itself runs on the store
 // lifetime so one caller canceling cannot abort compaction for other waiters.
 func (c *sharedCompaction) compact(ctx context.Context, s *indexStore, source *GenerationPin, freezeBeforeCopy bool) (*GenerationPin, error) {
-	pin, err := source.clone()
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	if c.drained {
+	for {
+		pin, err := source.clone()
+		if err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.drained {
+			c.mu.Unlock()
+			pin.Release()
+			return nil, pagedview.ErrExpired
+		}
+		flight := c.active
+		if flight != nil {
+			c.mu.Unlock()
+			pin.Release()
+			if !flight.shared {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-flight.done:
+				}
+				continue
+			}
+			return c.await(ctx, s, flight)
+		}
+		flight = c.startLocked(ctx, s, pin, freezeBeforeCopy)
 		c.mu.Unlock()
-		pin.Release()
-		return nil, pagedview.ErrExpired
-	}
-	flight := c.active
-	if flight != nil {
-		c.mu.Unlock()
-		pin.Release()
 		return c.await(ctx, s, flight)
 	}
-	flight = c.startLocked(ctx, s, pin, freezeBeforeCopy)
-	c.mu.Unlock()
-	return c.await(ctx, s, flight)
 }
 
 func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *GenerationPin, freezeBeforeCopy bool) *compactionFlight {
 	flightCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel}
+	flight := &compactionFlight{done: make(chan struct{}), cancel: cancel, shared: true}
 	c.active = flight
 	go func() {
 		var (
@@ -146,10 +169,13 @@ func (c *sharedCompaction) startLocked(ctx context.Context, s *indexStore, pin *
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
+				slog.Error("shared compaction panicked", "panic", r, "stack", string(debug.Stack()))
 				runErr = fmt.Errorf("shared compaction panicked: %v", r)
 			} else if !done && runErr == nil {
 				runErr = errors.New("shared compaction aborted")
 			}
+			// c.run and its callees never acquire c.mu (a leaf lock), so
+			// acquiring c.mu here after a panic in c.run cannot deadlock.
 			c.mu.Lock()
 			flight.generation = gen
 			flight.err = runErr
@@ -173,6 +199,9 @@ func (c *sharedCompaction) await(ctx context.Context, s *indexStore, flight *com
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-flight.done:
+	}
+	if !flight.shared {
+		return nil, nil
 	}
 	if flight.err != nil {
 		return nil, flight.err
@@ -212,15 +241,9 @@ func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, 
 		c.mu.Unlock()
 		break
 	}
-	finished := false
 	defer func() {
 		cancel()
-		flightErr := err
-		if !finished && flightErr == nil {
-			flightErr = errors.New("shared compaction aborted")
-		}
 		c.mu.Lock()
-		flight.err = flightErr
 		if c.active == flight {
 			c.active = nil
 		}
@@ -229,21 +252,17 @@ func (c *sharedCompaction) compactCandidate(ctx context.Context, s *indexStore, 
 	}()
 	work, err := newStructuralCompaction(flightCtx, s, candidate)
 	if err != nil {
-		finished = true
 		return nil, err
 	}
 	defer work.close()
 	packed, err = work.seal(flightCtx)
 	if err != nil {
-		finished = true
 		return nil, err
 	}
 	if len(packed.segments) > maxPublishedSegments {
 		packed.close()
-		finished = true
 		return nil, pagedview.ErrBudget
 	}
-	finished = true
 	return packed, nil
 }
 
