@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
