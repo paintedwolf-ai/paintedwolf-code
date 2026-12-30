@@ -713,6 +713,7 @@ it("rejects and undoes a hunk in a plain non-git folder", async () => {
   });
   expect(f.error).not.toHaveBeenCalled();
   expect(f.getContent()).toBe("base-single");
+  adoptFilesWorkspaceRoots(PROJECT, workspace("b"));
   await f.undo();
   expect(f.getContent()).toBe("same bytes");
   expect(f.mutations).toEqual([null, null]);
@@ -729,6 +730,7 @@ it.each([
   });
   expect(f.error).not.toHaveBeenCalled();
   expect(f.getContent()).toBe("base-single");
+  adoptFilesWorkspaceRoots(PROJECT, workspace("b"));
   await f.undo();
   expect(f.getContent()).toBe("same bytes");
   expect(f.mutations).toEqual([expectedQuery, expectedQuery]);

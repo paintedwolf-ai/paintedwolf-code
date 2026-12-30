@@ -159,7 +159,8 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       }
       const res = await revertFileToBaseline(initial.client, initial.projectId, {
         fileId: matchesReview ? initial.change?.fileId ?? "" : "",
-        rootId, path, baseline: initial.baseline, sessionId: initial.sessionId, worktreeId,
+        rootId, path, baseline: initial.baseline, sessionId: initial.sessionId,
+        checkout: worktreeId ? { worktreeId } : { checkoutTarget: "project" },
         comparisonTarget: matchesReview ? initial.target : { rootId, path, baseline: "commit" },
         tip: matchesReview ? initial.change?.tip : null,
       });
@@ -432,7 +433,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       path: initial.path,
       hunk,
       sessionId: readCheckout.sessionId ?? sourceSessionId(),
-      worktreeId: readCheckout.kind === "worktree" ? readCheckout.worktreeId : undefined,
+      checkout: readCheckout.kind === "worktree" ? { worktreeId: readCheckout.worktreeId } : { checkoutTarget: "project" },
       before: initial.before,
       after: initial.doc,
       encoding: initial.encoding,

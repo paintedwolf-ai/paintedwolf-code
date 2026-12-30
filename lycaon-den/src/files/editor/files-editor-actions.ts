@@ -35,7 +35,7 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
-import { bufferCommandCheckout, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
+import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { SECRET_SPAN_STATE } from "../../api/vocab.generated.ts";
@@ -197,7 +197,7 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     editorActionAbort = new AbortController();
     const pid = projectId();
     const isOutside = isOutsideRoot(pid, buf.rootId);
-    const checkout = bufferCommandCheckout(buf, pid);
+    const checkout = resolveBufferWriteTarget(pid, buf);
     if (checkout === null) {
       setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
       return null;

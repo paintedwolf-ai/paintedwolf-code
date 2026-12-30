@@ -10,6 +10,7 @@ import {
   versionRestoreDisabledReason,
   versionRestoreOffered,
 } from "./file-version-restore.ts";
+import { publishLinkedFolder } from "../source/project-checkout-test-fixture.ts";
 import { applyFileUndo } from "../commands/file-mutations.ts";
 import {
   loadedBuffer,
@@ -261,6 +262,15 @@ describe("file version restore", () => {
       undo: { kind: "put", encoding: "utf-8", baseSha256: "older-sha" },
     });
 
+    if (!putResult.ok || !putResult.undo) throw new Error("expected a put undo");
+    publishLinkedFolder("project-1", utf8Buffer.rootId, "wt-b");
+    const replaceProjectSource = vi.fn().mockResolvedValue({ sha256: utf8Buffer.baseSha256 });
+    const undone = await applyFileUndo(stubClient({ replaceProjectSource }), "project-1", putResult.undo);
+    expect(undone.ok).toBe(true);
+    expect(replaceProjectSource).toHaveBeenCalledExactlyOnceWith(
+      "project-1", expect.objectContaining({ base_sha256: "older-sha" }), undefined, { checkoutTarget: "project" },
+    );
+
     const restoreAbsent = vi.fn().mockResolvedValue({
       version_id: "version-old",
       file_id: utf8Buffer.fileId,
@@ -382,7 +392,7 @@ describe("file version restore", () => {
     });
     expect(putRestore.ok).toBe(true);
     if (!putRestore.ok || !putRestore.undo) throw new Error("expected put undo");
-    expect(putRestore.undo).toMatchObject({ kind: "put", worktreeId: "wt-b" });
+    expect(putRestore.undo).toMatchObject({ kind: "put", checkout: { worktreeId: "wt-b" } });
     const putUndone = await applyFileUndo(client, "project-1", putRestore.undo);
     expect(putUndone.ok).toBe(true);
     expect(files.get("wt-b")?.content).toBe("wt-original\n");
@@ -407,7 +417,7 @@ describe("file version restore", () => {
     });
     expect(createRestore.ok).toBe(true);
     if (!createRestore.ok || !createRestore.undo) throw new Error("expected create undo");
-    expect(createRestore.undo).toMatchObject({ kind: "create", worktreeId: "wt-b" });
+    expect(createRestore.undo).toMatchObject({ kind: "create", checkout: { worktreeId: "wt-b" } });
     const createUndone = await applyFileUndo(client, "project-1", createRestore.undo);
     expect(createUndone.ok).toBe(true);
     expect(files.get("wt-b")?.content).toBe("wt-original\n");
@@ -441,7 +451,7 @@ describe("file version restore", () => {
     });
     expect(deleteRestore.ok).toBe(true);
     if (!deleteRestore.ok || !deleteRestore.undo) throw new Error("expected delete undo");
-    expect(deleteRestore.undo).toMatchObject({ kind: "delete", worktreeId: "wt-b" });
+    expect(deleteRestore.undo).toMatchObject({ kind: "delete", checkout: { worktreeId: "wt-b" } });
     const deleteUndone = await applyFileUndo(client, "project-1", deleteRestore.undo);
     expect(deleteUndone.ok).toBe(true);
     expect(files.get("wt-b")).toBeNull();

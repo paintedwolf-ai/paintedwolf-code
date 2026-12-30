@@ -24,3 +24,17 @@ function publishFolders(projectId: string, workspaceId: string, rootIds: string[
     inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
   });
 }
+
+export function publishLinkedFolder(projectId: string, rootId: string, worktreeId: string): void {
+  adoptFilesWorkspaceRoots(projectId, {
+    workspace_id: "workspace-linked",
+    session_scoped: true,
+    roots: [{
+      id: rootId, path: "/repo-linked",
+      branch_id: `worktree:${worktreeId}`, worktree_id: worktreeId,
+      watch: { state: "live", recursive: true, unwatched_directories: 0 },
+    }],
+    outside_root_id: "outside",
+    inventory: { status: "ready", complete: true, roots_generation: 2, indexed_files: 1 },
+  });
+}
