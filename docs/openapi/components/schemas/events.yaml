@@ -650,12 +650,13 @@ components:
     BackgroundProcessTerminationReason:
       type: string
       description: >-
-        Why a background process ended: natural exit, timeout, explicit stop
-        by the agent or user, or host teardown of the owning chat, project,
+        Why a background process ended: natural exit, timeout, a stop with or without
+        a known requester, or host teardown of the owning chat, project,
         detached root, app process, or worker runtime.
       enum:
       - exited
       - timed_out
+      - stopped
       - stopped_by_agent
       - stopped_by_user
       - chat_deleted
