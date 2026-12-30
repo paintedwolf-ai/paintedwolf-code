@@ -306,7 +306,7 @@ func TestAnEndedRecordFollowsTheLastOutputAndPrecedesEveryNotice(t *testing.T) {
 						t.Errorf("the ledger listed the exit before its record: %+v", job)
 					}
 				}
-				rows, err := registry.Output.Rows(t.Context(), start.SessionID, math.MaxUint64, start.Handle)
+				rows, err := registry.Output.Rows(t.Context(), start.SessionID, OutputWindow{Last: math.MaxUint64}, start.Handle)
 				if err != nil || len(rows.Tasks) != 1 || !rows.Tasks[0].Ended {
 					t.Errorf("output rows at the end = %+v, %v", rows, err)
 				}

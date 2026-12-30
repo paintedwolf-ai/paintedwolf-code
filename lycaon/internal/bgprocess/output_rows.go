@@ -14,10 +14,13 @@ import (
 
 // outputSequence numbers the chunks of one session across all its jobs.
 type outputSequence struct {
-	mu   sync.Mutex
-	last uint64
-	// forgotten has the last number of each job the table let go.
-	forgotten map[string]uint64
+	mu        sync.Mutex
+	last      uint64
+	forgotten map[string]outputRange
+}
+
+type outputRange struct {
+	first, last uint64
 }
 
 func (s *outputSequence) current() uint64 {
@@ -55,7 +58,11 @@ func (r *Output) Forgotten(sessionID string) map[string]uint64 {
 	}
 	sequence.mu.Lock()
 	defer sequence.mu.Unlock()
-	return maps.Clone(sequence.forgotten)
+	last := make(map[string]uint64, len(sequence.forgotten))
+	for handle, bounds := range sequence.forgotten {
+		last[handle] = bounds.last
+	}
+	return last
 }
 
 // forget notes, for a job the table lets go, where its output ended.
@@ -69,9 +76,9 @@ func (b *RingBuffer) forget(handle string) {
 		last = b.chunks[len(b.chunks)-1].Seq
 	}
 	if b.sequence.forgotten == nil {
-		b.sequence.forgotten = map[string]uint64{}
+		b.sequence.forgotten = map[string]outputRange{}
 	}
-	b.sequence.forgotten[handle] = last
+	b.sequence.forgotten[handle] = outputRange{first: b.first, last: last}
 }
 
 func (r *Output) newBuffer(sessionID string) *RingBuffer {
@@ -143,16 +150,51 @@ func (r *processTable) lastOutput() map[string]uint64 {
 	return last
 }
 
+// OutputWindow limits projection to the jobs and numbers a statement can see.
+type OutputWindow struct {
+	Known map[string]bool
+	Last  uint64
+}
+
+// Window stops before the first write of any job outside the pinned database
+// snapshot. A reader resuming by sequence must never skip an intervening job,
+// even when that job has already lost its buffer.
+func (r *Output) Window(sessionID string, known map[string]bool, last uint64) OutputWindow {
+	window := OutputWindow{Known: known, Last: last}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	sequence := r.jobs.sequences[sessionID]
+	if sequence == nil {
+		return window
+	}
+	sequence.mu.Lock()
+	defer sequence.mu.Unlock()
+	limit := func(handle string, first uint64) {
+		if !known[handle] && first > 0 {
+			window.Last = min(window.Last, first-1)
+		}
+	}
+	for handle, proc := range r.jobs.sessions[sessionID] {
+		if proc.kind != processKindPTY && proc.buffer.sequence == sequence {
+			limit(handle, proc.buffer.first)
+		}
+	}
+	for handle, bounds := range sequence.forgotten {
+		limit(handle, bounds.first)
+	}
+	return window
+}
+
 // Rows reads the retained output of the session's jobs in sequence order. With
-// no handles it reads every job. What a job writes after number last belongs to
+// no handles it reads every visible job. What a job writes after the window belongs to
 // a later read, so all tasks end at the same number. A chunk ending in the start
 // of a protected value stays back, with everything after it from its job, until
 // the value is complete or the output ends, because a delivered row cannot be
 // screened again.
-func (r *Output) Rows(ctx context.Context, sessionID string, last uint64, handles ...string) (OutputRows, error) {
-	out := OutputRows{Epoch: r.epoch, Through: last}
-	for _, job := range r.jobs.outputJobs(sessionID, handles) {
-		rows, err := r.jobRows(ctx, job.proc, last, &job.OutputTask)
+func (r *Output) Rows(ctx context.Context, sessionID string, window OutputWindow, handles ...string) (OutputRows, error) {
+	out := OutputRows{Epoch: r.epoch, Through: window.Last}
+	for _, job := range r.jobs.outputJobs(sessionID, window.Known, handles) {
+		rows, err := r.jobRows(ctx, job.proc, window.Last, &job.OutputTask)
 		if err != nil {
 			return OutputRows{}, fmt.Errorf("read output of %s: %w", job.ID, err)
 		}
@@ -171,12 +213,12 @@ type outputJob struct {
 	proc *Process
 }
 
-func (r *processTable) outputJobs(sessionID string, handles []string) []outputJob {
+func (r *processTable) outputJobs(sessionID string, known map[string]bool, handles []string) []outputJob {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var jobs []outputJob
 	for handle, proc := range r.sessions[strings.TrimSpace(sessionID)] {
-		if proc.kind == processKindPTY || len(handles) > 0 && !slices.Contains(handles, handle) {
+		if proc.kind == processKindPTY || known != nil && !known[handle] || len(handles) > 0 && !slices.Contains(handles, handle) {
 			continue
 		}
 		jobs = append(jobs, outputJob{OutputTask: OutputTask{ID: handle, Ended: proc.buffer.isClosed()}, proc: proc})

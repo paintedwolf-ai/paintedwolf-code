@@ -47,7 +47,7 @@ func endOutput(reg *Registry, proc *Process) {
 }
 
 func allRows(ctx context.Context, reg *Registry) (OutputRows, error) {
-	return reg.Output.Rows(ctx, "s1", reg.jobs.lastOutput()["s1"])
+	return reg.Output.Rows(ctx, "s1", OutputWindow{Last: reg.jobs.lastOutput()["s1"]})
 }
 
 // outputReader takes the rows after its cursor, as an occurrence subscription does.

@@ -57,8 +57,16 @@ func TestLivingChatDisposalKeepsOutputSequenceAndGapHistory(t *testing.T) {
 			}
 
 			// A subsequent round in the same chat must continue strictly above last1.
-			_ = runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-two\n")
+			h2 := runCompletedProgramChunk(t, reg, sessionID, "proj-1", "round-two\n")
 			last2 := reg.jobs.lastOutput()[sessionID]
+			known := map[string]bool{h2: true}
+			if prior := reg.Output.Window(sessionID, known, last2); prior.Last != 0 {
+				t.Fatalf("continued beyond invisible evicted output to %d", prior.Last)
+			}
+			known[h1] = true
+			if current := reg.Output.Window(sessionID, known, last2); current.Last != last2 {
+				t.Fatalf("known evicted job blocked sequence at %d", current.Last)
+			}
 			if last2 <= last1 {
 				t.Fatalf("last output of %q after round 2 = %d, want > %d (must not reset after %s)", sessionID, last2, last1, tc.reason)
 			}

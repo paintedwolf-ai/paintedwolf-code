@@ -27,9 +27,9 @@ type TaskConfinement struct {
 }
 
 // Confinements reads the session's retained jobs.
-func (r *Output) Confinements(ctx context.Context, sessionID string) ([]TaskConfinement, error) {
+func (r *Output) Confinements(ctx context.Context, sessionID string, known map[string]bool) ([]TaskConfinement, error) {
 	var out []TaskConfinement
-	for _, job := range r.jobs.outputJobs(sessionID, nil) {
+	for _, job := range r.jobs.outputJobs(sessionID, known, nil) {
 		proc := job.proc
 		r.jobs.mu.Lock()
 		confinement, running := proc.confinementLocked(), !proc.hasExit

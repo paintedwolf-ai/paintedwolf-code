@@ -36,15 +36,13 @@ func OpenSnapshot(ctx context.Context, database db.Handle, jobs *bgprocess.Regis
 // later still runs for the whole statement.
 type look struct {
 	tasks   []processruns.Task
-	known   map[string]bool
 	details []processruns.Details
 	// live has the commands this host held a job of.
 	live map[string]processruns.Live
 	// confinements is what the held commands reached and were refused.
 	confinements   []bgprocess.TaskConfinement
 	confinementErr error
-	// output is the number of the last output the statement reads.
-	output uint64
+	output         bgprocess.OutputWindow
 }
 
 // source shares one look among the relations of a statement.
@@ -70,20 +68,21 @@ func (s *source) look(ctx context.Context) (look, error) {
 		return look{}, err
 	}
 	defer release()
-	seen := look{live: at.Live[s.SessionID], output: at.Output[s.SessionID]}
+	seen := look{live: at.Live[s.SessionID]}
 	if seen.tasks, err = processruns.Tasks(ctx, at, s.SessionID, ""); err != nil {
 		return look{}, err
 	}
-	seen.known = make(map[string]bool, len(seen.tasks))
+	known := make(map[string]bool, len(seen.tasks))
 	for _, task := range seen.tasks {
-		seen.known[task.ID] = true
+		known[task.ID] = true
 	}
+	seen.output = s.Jobs.Output.Window(s.SessionID, known, at.Output[s.SessionID])
 	if seen.details, err = processruns.ReadDetails(ctx, at, s.SessionID); err != nil {
 		return look{}, err
 	}
 	// What a command writes, reaches or is refused is whole before its end can be
 	// seen, so these follow the ends.
-	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID)
+	seen.confinements, seen.confinementErr = s.Jobs.Output.Confinements(ctx, s.SessionID, known)
 	// A running command's number is that of the rows read here.
 	for i := range seen.details {
 		if d := &seen.details[i]; d.EndedAt == nil {
