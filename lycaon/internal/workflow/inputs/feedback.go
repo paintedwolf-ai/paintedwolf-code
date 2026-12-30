@@ -55,7 +55,7 @@ func (m *Feedback) TryResolveUserFeedback(ctx context.Context, sessionID, messag
 	if !ok || !runstate.IntakeContainsKey(def, key) {
 		return nil
 	}
-	_, err = m.resolveIntakeFeedback(ctx, authorPersonID, sessionID, def, active, key, strings.TrimSpace(message), false)
+	_, err = m.resolveIntakeFeedback(ctx, authorPersonID, sessionID, def, active, key, strings.TrimSpace(message), "", false)
 	return err
 }
 
@@ -125,7 +125,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 	}
 	// Declared intake is keyed by question while the request uses the phase ID.
 	if def, ok := manifest.PhaseByID(phaseID); ok && len(def.Intake) > 0 {
-		return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, "", response, false)
+		return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, "", response, "", false)
 	}
 	var ask runstate.CoordinatorAsk
 	var messageID string
@@ -177,7 +177,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 	m.Cards.StampFeedbackAnswer(ctx, sessionID, runID, phaseID, messageID, response, answererID)
 	return m.advanceAfterFeedback(ctx, stamped, phaseID, response)
 }
-func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessionID string, def workflowdef.PhaseDef, run *api.WorkflowRun, expectedKey, response string, decision bool) (*api.WorkflowRun, error) {
+func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessionID string, def workflowdef.PhaseDef, run *api.WorkflowRun, expectedKey, response, comment string, decision bool) (*api.WorkflowRun, error) {
 	var key, messageID string
 	var card *api.Message
 	stamped, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
@@ -198,7 +198,7 @@ func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessio
 		}
 		key = intakeKey
 		messageID = runstate.FeedbackMessageID(vars, key)
-		vars, err := runstate.ApplyIntakeResponse(vars, def, def.ID, response)
+		vars, err := runstate.ApplyIntakeResponseWithComment(vars, def, def.ID, response, comment)
 		if err != nil {
 			return nil, false, err
 		}
@@ -212,8 +212,12 @@ func (m *Feedback) resolveIntakeFeedback(ctx context.Context, answererID, sessio
 		return nil, runstate.ErrNotFound
 	}
 	m.Cards.AppendAnnouncement(ctx, sessionID, card)
-	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, key, messageID, response, answererID)
-	return m.advanceAfterFeedback(ctx, stamped, key, response)
+	answer := response
+	if decision {
+		answer = runstate.ComposeChoiceAnswer([]string{response}, comment)
+	}
+	m.Cards.StampFeedbackAnswer(ctx, sessionID, stamped.ID, key, messageID, answer, answererID)
+	return m.advanceAfterFeedback(ctx, stamped, key, answer)
 }
 func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, phaseID string, choices []string, comment string) (*api.WorkflowRun, error) {
 	if m == nil {
@@ -243,12 +247,14 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
+	// Declared intake cards use the intake key as PhaseID; check the current
+	// phase's intake before manifest phase lookup so a same-name phase cannot
+	// shadow a pending intake question.
+	if cur, okCur := manifest.PhaseByID(run.CurrentPhase); okCur && runstate.IntakeContainsKey(cur, phaseID) {
+		return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, cur, phaseID, choices, comment)
+	}
 	def, ok := manifest.PhaseByID(phaseID)
 	if !ok {
-		// Declared intake cards use the intake key as PhaseID.
-		if cur, ok2 := manifest.PhaseByID(run.CurrentPhase); ok2 && runstate.IntakeContainsKey(cur, phaseID) {
-			return m.resolveIntakeDecision(ctx, answerer.ID, sessionID, run, cur, phaseID, choices)
-		}
 		return m.resolveSyntheticToolDecision(ctx, answerer.ID, sessionID, run, phaseID, choices, comment)
 	}
 	fb := def.OnEnter.RequestUserFeedback
@@ -390,7 +396,7 @@ func (m *Feedback) NotifyResolved(ctx context.Context, sessionID, runID, phaseID
 		m.Publication.PublishSession(ctx, run)
 	}
 }
-func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, def workflowdef.PhaseDef, intakeKey string, choices []string) (*api.WorkflowRun, error) {
+func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessionID string, run *api.WorkflowRun, def workflowdef.PhaseDef, intakeKey string, choices []string, comment string) (*api.WorkflowRun, error) {
 	cleaned := make([]string, 0, len(choices))
 	for _, c := range choices {
 		if c = strings.TrimSpace(c); c != "" {
@@ -400,7 +406,7 @@ func (m *Feedback) resolveIntakeDecision(ctx context.Context, answererID, sessio
 	if len(cleaned) != 1 {
 		return nil, fmt.Errorf("%w: intake key %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, intakeKey)
 	}
-	return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, intakeKey, cleaned[0], true)
+	return m.resolveIntakeFeedback(ctx, answererID, sessionID, def, run, intakeKey, cleaned[0], comment, true)
 }
 func (m *Feedback) NotifyPending(ctx context.Context, sessionID string, vars map[string]any) {
 	if m == nil || m.OnFeedbackPending == nil {
