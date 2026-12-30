@@ -2,6 +2,7 @@ package workerlane
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
