@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
 )
 
 func contentSHA256Hex(data []byte) string {
@@ -20,10 +22,10 @@ func contentSHA256Hex(data []byte) string {
 }
 
 // boundedWorkers is the file concurrency for one lookup. Background warming
-// stays on one goroutine.
+// leaves most of the machine to whatever else runs.
 func boundedWorkers(background bool) int {
 	if background {
-		return 1
+		return min(max(runtime.GOMAXPROCS(0)/4, 1), 4)
 	}
 	return min(max(runtime.GOMAXPROCS(0), 1), 16)
 }
@@ -35,7 +37,7 @@ type persistedRows struct {
 	stampOf func(os.FileInfo) FileStamp
 	floorOf func(*os.File) ChangeFloor
 	// keepFailures also accepts a stored failure to read or analyze a file that
-	// has not changed. A lookup that scans tries such a file again instead.
+	// has not changed. Otherwise such a file is tried again.
 	keepFailures bool
 }
 
@@ -95,8 +97,8 @@ func (p persistedRows) checkDigest(fsPath string, lstatInfo os.FileInfo, rec fil
 	if FormatRevisionKey(openedInfo, p.stampOf(openedInfo)) != rec.revisionKey {
 		return verdict{}
 	}
-	data, err := readFileBounded(file, openedInfo.Size(), MaxFileBytes)
-	if err != nil || contentSHA256Hex(data) != rec.contentSHA256 {
+	digest, _, err := digestWithRest(nil, file)
+	if err != nil || digest != rec.contentSHA256 {
 		return verdict{}
 	}
 	return verdict{reuse: true, settles: floor.Settles(fspath.ObserveFile(openedInfo))}
@@ -108,6 +110,30 @@ func (p persistedRows) checkAll(ctx context.Context, files []DiscoveredFile, rec
 	out := make([]verdict, len(files))
 	eachIndex(ctx, len(files), workers, func(i int) { out[i] = p.check(files[i], recs[i]) })
 	return out, ctx.Err()
+}
+
+// wordsIn gives which of the words each file holds. A file that cannot be
+// looked through is left out.
+func (p persistedRows) wordsIn(ctx context.Context, paths []string, of map[string]bool) map[string]map[string]bool {
+	held := make([]map[string]bool, len(paths))
+	eachIndex(ctx, len(paths), boundedWorkers(false), func(i int) {
+		file, err := openRegularInRoot(p.osRoot, p.opener, filepath.FromSlash(paths[i]))
+		if err != nil {
+			return
+		}
+		defer func() { _ = file.Close() }()
+		text, err := io.ReadAll(io.LimitReader(file, MaxFileBytes+1))
+		if err == nil && int64(len(text)) <= MaxFileBytes {
+			held[i] = filefacts.WordsOf(string(text), of)
+		}
+	})
+	found := make(map[string]map[string]bool, len(paths))
+	for i, words := range held {
+		if words != nil {
+			found[paths[i]] = words
+		}
+	}
+	return found
 }
 
 // eachIndex calls work for 0 to count-1 with bounded concurrency. It starts no

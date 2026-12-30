@@ -80,21 +80,13 @@ func (s scanSelection) acceptsEntry(e sourcecatalog.Entry) bool {
 		return onPath && (named || above)
 	}
 	if s.prefix != "" {
-		return above && dirMatchesPrefix(e.Path, s.prefix) || !e.IsDir && relation.MatchesPrefix(e.Path, s.prefix)
+		return above && relation.OnWayToPrefix(e.Path, s.prefix) || !e.IsDir && relation.MatchesPrefix(e.Path, s.prefix)
 	}
 	return true
 }
 
 func (s scanSelection) acceptsFile(name string) bool {
 	return s.acceptsEntry(sourcecatalog.Entry{Path: name})
-}
-
-func dirMatchesPrefix(dir, prefix string) bool {
-	dirSlash := dir + "/"
-	if len(prefix) <= len(dirSlash) {
-		return relation.MatchesPrefix(dirSlash, prefix)
-	}
-	return relation.MatchesPrefix(prefix, dirSlash)
 }
 
 // resolve compares what the selection spells out with the ordinary listing.
@@ -173,14 +165,7 @@ func (v *DatabaseView) takes(ctx context.Context, sel scanSelection, name string
 	if sel.names(name) {
 		return true, nil
 	}
-	if filekind.GrammarForPath(name) != nil {
-		return filekind.LanguageForPath(name) != "", nil
-	}
-	head, err := v.head(ctx, name)
-	if err != nil {
-		return false, err
-	}
-	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head}) != "", nil
+	return filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return v.head(ctx, name) })
 }
 
 func (v *DatabaseView) head(ctx context.Context, name string) ([]byte, error) {
@@ -230,6 +215,9 @@ func (v *DatabaseView) answeredByIndex(sel scanSelection, matched []graph.File) 
 		return true
 	}
 	// The prefix may also name a file that states no language.
+	if strings.Contains(sel.prefix, "_") {
+		return false
+	}
 	info, err := os.Lstat(filepath.Join(v.Root.Path, filepath.FromSlash(sel.prefix)))
 	return errors.Is(err, fs.ErrNotExist) || err == nil && info.IsDir()
 }

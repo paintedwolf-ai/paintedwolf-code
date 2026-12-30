@@ -24,7 +24,7 @@ type goFuncSlot struct {
 
 // extractDocNamespaces extracts the declared package/namespace name, all
 // package/static-container exports, and Go top-level function slots for one
-// document. Shared by full analysis and file summarization.
+// document. Shared by the analysis and the stored facts.
 func extractDocNamespaces(d *document) (string, []packageExport, []goFuncSlot) {
 	pkg := ""
 	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
@@ -130,12 +130,16 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) ([]decl, certainty, string) {
-	if module == "" {
+func (d *document) importOrigins(ref moduleRef) ([]decl, certainty, string) {
+	if local := d.localModule(ref); local != nil {
+		return local, certain, ""
+	}
+	if d.analysis.alone {
 		return nil, certain, ""
 	}
-	if local := d.localModule(module); local != nil {
-		return local, certain, ""
+	module, _ := d.analysis.layout.place(d.unit.file, ref)
+	if module == "" {
+		return nil, certain, ""
 	}
 	lookup := d.analysis.origins.moduleOrigins
 	if d.provider.module.declared() {
@@ -152,11 +156,11 @@ func namesModule(matched []decl, cert certainty, leftOut string) bool {
 }
 
 // localModule is the module of that name written inline in this file.
-func (d *document) localModule(module string) []decl {
-	if !d.usesModulePaths() {
+func (d *document) localModule(ref moduleRef) []decl {
+	if !d.usesModulePaths() || ref.from != asWritten && !(ref.from == fromCrate && isCrateEntry(d.unit.file)) {
 		return nil
 	}
-	mods := d.symbols[symbol{0, module}]
+	mods := d.symbols[symbol{0, ref.name}]
 	if len(mods) != 1 || d.unit.nodes[mods[0].index].Kind != "mod_item" || d.unit.field(mods[0].index, "body") <= 0 {
 		return nil
 	}

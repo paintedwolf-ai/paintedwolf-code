@@ -102,7 +102,7 @@ func (d *document) holdUnnamed(i int) {
 	d.unnamed[i] = d.prefix(d.scope[i]) + anonymous(u.nodes[i])
 }
 
-func anonymous(n Node) string { return "<anonymous@" + strconv.Itoa(n.Start) + ">" }
+func anonymous(n Node) string { return anonymousName + strconv.Itoa(n.Start) + ">" }
 
 // opens reports a node that is a scope for the names inside it.
 func (d *document) opens(i int) bool {

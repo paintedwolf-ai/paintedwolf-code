@@ -825,7 +825,7 @@ func TestAbsentPathCheckStaysInOpenedDirectory(t *testing.T) {
 			}
 
 			swapped := false
-			v.beforeNegativeStep = func(step int, part string) {
+			v.pinned.beforeStep = func(step int, part string) {
 				if step == 1 && part == "inner" && !swapped {
 					swapped = true
 					testutil.FailErr(t, "move sub aside", os.Rename(filepath.Join(root, "sub"), backup))
@@ -879,14 +879,14 @@ func TestAbsentPathCheckRefusesReplacedRoot(t *testing.T) {
 
 			swapped := false
 			walkedChild := false
-			v.beforeRootAcquire = func() {
+			v.pinned.beforeOpen = func() {
 				if !swapped {
 					swapped = true
 					testutil.FailErr(t, "move root aside", os.Rename(root, backup))
 					testutil.FailErr(t, "symlink root to outside", os.Symlink(outside, root))
 				}
 			}
-			v.beforeNegativeStep = func(int, string) {
+			v.pinned.beforeStep = func(int, string) {
 				walkedChild = true
 			}
 

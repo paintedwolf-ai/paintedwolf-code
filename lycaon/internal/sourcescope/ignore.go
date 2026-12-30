@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -89,9 +90,48 @@ func parseIgnore(data []byte, domain []string) []gitignore.Pattern {
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		out = append(out, gitignore.ParsePattern(line, domain))
+		out = append(out, parsePattern(line, domain))
 	}
 	return out
+}
+
+// namePattern is a rule for one name, or for the names with one ending. Most
+// rules are, and each is compared with every part of every path.
+type namePattern struct {
+	domain  []string
+	name    string
+	ending  bool
+	dirOnly bool
+	result  gitignore.MatchResult
+}
+
+// parsePattern reads a rule as gitignore.ParsePattern does.
+func parsePattern(line string, domain []string) gitignore.Pattern {
+	name, include := strings.CutPrefix(line, "!")
+	name, dirOnly := strings.CutSuffix(strings.TrimRight(name, " "), "/")
+	name, ending := strings.CutPrefix(name, "*")
+	if strings.ContainsAny(name, `*?[\/`) {
+		return gitignore.ParsePattern(line, domain)
+	}
+	p := &namePattern{domain: domain, name: name, ending: ending, dirOnly: dirOnly, result: gitignore.Exclude}
+	if include {
+		p.result = gitignore.Include
+	}
+	return p
+}
+
+func (p *namePattern) Match(path []string, isDir bool) gitignore.MatchResult {
+	if len(path) <= len(p.domain) || !slices.Equal(path[:len(p.domain)], p.domain) {
+		return gitignore.NoMatch
+	}
+	path = path[len(p.domain):]
+	i := slices.IndexFunc(path, func(part string) bool {
+		return part == p.name || p.ending && strings.HasSuffix(part, p.name)
+	})
+	if i < 0 || p.dirOnly && !isDir && i == len(path)-1 {
+		return gitignore.NoMatch
+	}
+	return p.result
 }
 
 func directoryPatterns(rootAbs, relDir string) []gitignore.Pattern {

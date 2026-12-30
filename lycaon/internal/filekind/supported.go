@@ -87,6 +87,25 @@ func Language(ctx context.Context, req DetectReq) string {
 	return supportedName(Detect(ctx, req).Grammar)
 }
 
+// NamesOther reports whether a file's name alone states a language that is not
+// supported.
+func NamesOther(name string) bool {
+	return GrammarForPath(name) != nil && LanguageForPath(name) == ""
+}
+
+// StatesLanguage reports whether a file's name or first line states a supported
+// language. head is called only when the name says nothing.
+func StatesLanguage(ctx context.Context, name string, head func() ([]byte, error)) (bool, error) {
+	if GrammarForPath(name) != nil {
+		return LanguageForPath(name) != "", nil
+	}
+	sample, err := head()
+	if err != nil {
+		return false, err
+	}
+	return Language(ctx, DetectReq{Filename: name, HeadSample: sample}) != "", nil
+}
+
 // SupportedGrammar returns the grammar of a supported language, or nil.
 func SupportedGrammar(language string) *grammars.LangEntry {
 	entry := grammars.DetectLanguageByName(language)

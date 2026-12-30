@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -914,7 +915,15 @@ func (s *Store) touchIfDue() {
 func (s *Store) hasCoverage(parser string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.retired && s.coverage != nil && s.coverage.parserVersion == parser
+	if s.retired {
+		return false
+	}
+	for _, ws := range s.coverage {
+		if ws.parserVersion == parser {
+			return true
+		}
+	}
+	return false
 }
 
 // bindDatabaseFile runs during an exclusive switch with no live DB leases.

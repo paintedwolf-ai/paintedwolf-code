@@ -12,8 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/odvcencio/gotreesitter"
 )
 
 // declarationRules counts the changes to what a grammar is given to read and to
@@ -22,20 +26,21 @@ import (
 // grammars.yaml, which matches count, and the name, kind and line of each.
 const declarationRules = 8
 
-// declarationVersion names everything that decides a stored declaration, so a
-// build that would answer differently does not read the rows of another one.
+// declarationVersion names everything that decides a stored declaration or fact,
+// so a build that would answer differently does not read the rows of another one.
 var declarationVersion = sync.OnceValue(func() string {
-	return fmt.Sprintf("%d/%d/%s/%s", declarationRules, declindex.MaxFileBytes, tsparse.ParserRevision, gtsqueries.Digest())
+	return fmt.Sprintf("%d/%s/%d/%s/%s", declarationRules, graph.FactsVersion, declindex.MaxFileBytes, tsparse.ParserRevision, gtsqueries.Digest())
 })
 
 type fileOutlineDeclarationExtractor struct {
 	version string
+	parser  *sourceparse.Parser
 }
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
 // by fileoutline.AnalyzeText and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
-	return fileOutlineDeclarationExtractor{version: declarationVersion()}
+	return fileOutlineDeclarationExtractor{version: declarationVersion(), parser: sourceparse.New()}
 }
 
 func (e fileOutlineDeclarationExtractor) ParserVersion() string {
@@ -93,10 +98,15 @@ type bytesDeclarationResult struct {
 	final     bool
 	symbols   []SourceSymbol
 	decoded   []byte
+	facts     *filefacts.File
 	err       error
 }
 
 func extractDeclarationsFromBytes(ctx context.Context, relPath string, raw []byte, overLimit bool) bytesDeclarationResult {
+	return extractDeclarationsAndFacts(ctx, nil, relPath, raw, overLimit)
+}
+
+func extractDeclarationsAndFacts(ctx context.Context, parser *sourceparse.Parser, relPath string, raw []byte, overLimit bool) bytesDeclarationResult {
 	if err := ctx.Err(); err != nil {
 		return bytesDeclarationResult{err: err}
 	}
@@ -106,12 +116,21 @@ func extractDeclarationsFromBytes(ctx context.Context, relPath string, raw []byt
 		return bytesDeclarationResult{}
 	}
 	if !providesDecoded(ctx, relPath, decoded) {
-		return bytesDeclarationResult{err: ctx.Err()}
+		var facts *filefacts.File
+		if parser != nil && decodeErr == nil && !overLimit {
+			facts = parser.Facts(ctx, relPath, decoded)
+		}
+		return bytesDeclarationResult{facts: facts, err: ctx.Err()}
 	}
 	if overLimit {
+		var facts *filefacts.File
+		if parser != nil && decodeErr == nil {
+			facts = parser.Facts(ctx, relPath, decoded)
+		}
 		return bytesDeclarationResult{
 			supported: true,
 			final:     true,
+			facts:     facts,
 			err:       fmt.Errorf("larger than %d bytes", declindex.MaxFileBytes),
 		}
 	}
@@ -122,7 +141,17 @@ func extractDeclarationsFromBytes(ctx context.Context, relPath string, raw []byt
 			err:       decodeErr,
 		}
 	}
-	symbols, broken, err := contentDeclarations(ctx, relPath, decoded)
+	var facts *filefacts.File
+	var onTree func(*gotreesitter.Tree, []repomap.DefinitionSpan)
+	if parser != nil {
+		onTree = func(tree *gotreesitter.Tree, definitions []repomap.DefinitionSpan) {
+			facts = parser.FactsOf(ctx, relPath, decoded, tree, definitions)
+		}
+	}
+	symbols, broken, err := declarationsOf(fileoutline.AnalyzeDeclarations(ctx, relPath, decoded, onTree))
+	if parser != nil && err == nil && facts == nil {
+		facts = parser.Facts(ctx, relPath, decoded)
+	}
 	if err := ctx.Err(); err != nil {
 		return bytesDeclarationResult{err: err}
 	}
@@ -140,6 +169,7 @@ func extractDeclarationsFromBytes(ctx context.Context, relPath string, raw []byt
 		final:     broken != nil,
 		symbols:   symbols,
 		decoded:   decoded,
+		facts:     facts,
 		err:       broken,
 	}
 }
@@ -156,13 +186,14 @@ func (e fileOutlineDeclarationExtractor) Provides(ctx context.Context, relPath s
 }
 
 func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
-	res := extractDeclarationsFromBytes(ctx, relPath, content, int64(len(content)) > declindex.MaxFileBytes)
+	res := extractDeclarationsAndFacts(ctx, e.parser, relPath, content, int64(len(content)) > declindex.MaxFileBytes)
 	if !res.supported {
-		return declindex.DeclarationExtraction{Err: res.err}
+		return declindex.DeclarationExtraction{Facts: res.facts, Err: res.err}
 	}
 	out := declindex.DeclarationExtraction{
 		Supported:    true,
 		Final:        res.final,
+		Facts:        res.facts,
 		Err:          res.err,
 		Declarations: make([]declindex.ExtractedDeclaration, 0, len(res.symbols)),
 	}
@@ -187,7 +218,10 @@ func contentDeclarations(ctx context.Context, relPath string, content []byte) (s
 	if !fileoutline.StatesFormat(ctx, relPath, content) {
 		return nil, nil, nil
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	return declarationsOf(fileoutline.AnalyzeText(ctx, relPath, content))
+}
+
+func declarationsOf(analysis fileoutline.Result) (symbols []SourceSymbol, broken, err error) {
 	symbols, err = sourceSymbolsFromAnalysis(analysis)
 	if part := analysis.ReadInPart(); err == nil && part != "" {
 		broken = errors.New(part)

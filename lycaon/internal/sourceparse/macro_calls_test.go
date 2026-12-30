@@ -77,7 +77,7 @@ func TestMacrosAndEventsRunTheirOwnKind(t *testing.T) {
 			if got := callTargets(t, tc.files); !slices.Equal(got, tc.want) {
 				t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
 			}
-			assertDocAndSummaryParity(t, tc.name, tc.files)
+			assertStoredRows(t, tc.files)
 		})
 	}
 }

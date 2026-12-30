@@ -253,6 +253,21 @@ func capabilities(r rows) {
 	}
 }
 
+// scoped reports whether recordScope has something to say.
+func (a *analysis) scoped(lang string, direct, directImports bool) bool {
+	return slices.ContainsFunc(semantic, func(rel string) bool {
+		return (!directImports || rel != "imports") && a.partlyRead(lang, rel, direct)
+	})
+}
+
+func (a *analysis) partlyRead(lang, rel string, direct bool) bool {
+	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
+		return false
+	}
+	_, status, _ := enumerated(lang, rel)
+	return status == relation.SupportPartial && a.request[rel]
+}
+
 // GitCapabilityView optionally reports whether a root resides in a Git
 // repository so capabilities can mark Git relations inapplicable on non-repo
 // roots without doing Git work when capabilities is not queried.
@@ -282,12 +297,9 @@ func (a *analysis) recordScope(file File, root Node, id string, direct, directIm
 }
 
 func (a *analysis) recordScopeFor(file File, rel string, root Node, id string, direct bool) {
-	if direct && has("definitions calls imports unresolved_calls call_candidates", rel) {
-		return
-	}
 	// A call through an unbound import form is recorded in
 	// unresolved_calls, so those forms need no file-wide gap.
-	if _, status, _ := enumerated(file.Lang, rel); status == relation.SupportPartial && a.request[rel] {
+	if a.partlyRead(file.Lang, rel, direct) {
 		a.gap(file, rel, "partial_provider", "resolution", int64(root.Line), int64(root.Column), id)
 	}
 }

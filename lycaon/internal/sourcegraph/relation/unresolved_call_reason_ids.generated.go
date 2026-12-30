@@ -43,10 +43,6 @@ const (
 	// ReasonParseRecovery means a syntax error in the caller's file may hide a
 	// declaration or import of the name.
 	ReasonParseRecovery UnresolvedCallReason = "parse_recovery"
-	// ReasonOutsideScope means the module, package or directory set could include
-	// files outside the path prefix, and no whole-inventory export index was
-	// available.
-	ReasonOutsideScope UnresolvedCallReason = "outside_scope"
 	// ReasonConflictingExport means a module on the reexport chain also declares
 	// the name directly.
 	ReasonConflictingExport UnresolvedCallReason = "conflicting_export"
@@ -103,7 +99,6 @@ var allUnresolvedCallReasonValues = []UnresolvedCallReason{
 	ReasonAmbiguousModule,
 	ReasonOriginLeftOut,
 	ReasonParseRecovery,
-	ReasonOutsideScope,
 	ReasonConflictingExport,
 	ReasonReexportLimit,
 	ReasonUnprovenSubmodule,

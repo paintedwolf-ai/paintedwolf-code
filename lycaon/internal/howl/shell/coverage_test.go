@@ -40,7 +40,7 @@ func callLedger(t *testing.T, kind string) *testHost {
 		t.Fatalf("unknown fixture %s", kind)
 	}
 	if complete == 0 {
-		h.facts["diagnostics"] = [][]any{{kind, "resolution", "calls", "python", "a.py", int64(4), int64(1), "site", nil}}
+		h.facts["diagnostics"] = [][]any{{kind, "resolution", "calls", "python", "a.py", int64(4), int64(1), "site", nil, int64(1)}}
 	}
 	h.facts["coverage"] = [][]any{
 		{"", "files", int64(1), int64(1), int64(0)},
@@ -140,7 +140,7 @@ func TestPersistEmptyCoverage(t *testing.T) {
 	}
 	h.facts["coverage"][0][2] = int64(0)
 	h.facts["coverage"] = append(h.facts["coverage"], []any{"", "calls", int64(0), int64(0), nil})
-	h.facts["diagnostics"] = append(h.facts["diagnostics"], []any{"inventory_partial", "inventory", "calls", nil, nil, nil, nil, nil, nil})
+	h.facts["diagnostics"] = append(h.facts["diagnostics"], []any{"inventory_partial", "inventory", "calls", nil, nil, nil, nil, nil, nil, int64(1)})
 	verifyCallProof(t, invoke(t, h, "missing", 3, "0\n", mainPath, "SELECT count(*) FROM calls WHERE callee_id='a'"), "inventory_partial")
 	invoke(t, h, "incomplete-inventory", 3, "2\n", mainPath, "SELECT count(*) FROM diagnostics")
 }

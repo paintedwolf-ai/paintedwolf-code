@@ -88,7 +88,7 @@ func shedSnapshots() (full, narrow, limited relation.Snapshot) {
 	limited = relation.Snapshot{ID: "1", Tables: map[string][][]any{
 		"calls":       {},
 		"coverage":    {{"a.py", "calls", int64(0), int64(0), nil}},
-		"diagnostics": {{"resource_limit", "parse", "calls", "python", "a.py", nil, nil, nil, nil}},
+		"diagnostics": {{"resource_limit", "parse", "calls", "python", "a.py", nil, nil, nil, nil, int64(1)}},
 	}}
 	return full, narrow, limited
 }

@@ -195,7 +195,7 @@ func TestDatabaseViewPrefixAndPathBeyondFileCap(t *testing.T) {
 
 // TestDatabaseViewPrefixMatchesSQLPrefixSemantics verifies A11: for prefixes
 // covering mid-filename splits, ASCII case folding, sibling directories,
-// literal '_' and '%', unsaved drafts, draft-only files, ignored/filtered
+// '_' for any character, literal '%', unsaved drafts, draft-only files, ignored/filtered
 // paths, and oversized files, FilesUnder returns the exact subset of the full
 // listing accepted by relation.MatchesPrefix.
 func TestDatabaseViewPrefixMatchesSQLPrefixSemantics(t *testing.T) {
@@ -261,6 +261,8 @@ func TestDatabaseViewPrefixMatchesSQLPrefixSemantics(t *testing.T) {
 		"src2/",
 		"lit_under/",
 		"lit_under/a_b",
+		"lit_under/a__",
+		"_it_",
 		"lit%pct/",
 		"lit%pct/a%b",
 		"nonexistent/",

@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"path"
@@ -18,7 +19,6 @@ const (
 	certain certainty = iota
 	uncertainAmbiguous
 	uncertainLeftOut
-	uncertainOutsideScope
 )
 
 // paramShape captures the declaring file's parameter facts needed for
@@ -54,7 +54,7 @@ type reexport struct {
 }
 
 // origins answers the six cross-file lookup questions for both the documents
-// store and the file summaries store. A module or package is asked for with the
+// store and the stored facts. A module or package is asked for with the
 // name wanted from it, because a file with a syntax error leaves only the names
 // uncertain that its lost text spells. No name asks about the whole set.
 type origins interface {
@@ -98,114 +98,55 @@ func (l *leftOutIndex) init(partial bool, visible func(File) bool) {
 	l.emitted = map[namespace]bool{}
 }
 
-type leftOutUndo struct {
-	langs    []string
-	packages []namespace
-	modules  []namespace
-	goDirs   []string
-}
-
-func (l *leftOutIndex) rollback(u leftOutUndo) {
-	for i := len(u.langs) - 1; i >= 0; i-- {
-		k := u.langs[i]
-		sl := l.byLang[k]
-		sl = sl[:len(sl)-1]
-		if len(sl) == 0 {
-			delete(l.byLang, k)
-		} else {
-			l.byLang[k] = sl
-		}
-	}
-	for i := len(u.packages) - 1; i >= 0; i-- {
-		k := u.packages[i]
-		sl := l.byPackage[k]
-		sl = sl[:len(sl)-1]
-		if len(sl) == 0 {
-			delete(l.byPackage, k)
-		} else {
-			l.byPackage[k] = sl
-		}
-	}
-	for i := len(u.modules) - 1; i >= 0; i-- {
-		k := u.modules[i]
-		sl := l.byModule[k]
-		sl = sl[:len(sl)-1]
-		if len(sl) == 0 {
-			delete(l.byModule, k)
-		} else {
-			l.byModule[k] = sl
-		}
-	}
-	for i := len(u.goDirs) - 1; i >= 0; i-- {
-		k := u.goDirs[i]
-		sl := l.byGoDir[k]
-		sl = sl[:len(sl)-1]
-		if len(sl) == 0 {
-			delete(l.byGoDir, k)
-		} else {
-			l.byGoDir[k] = sl
-		}
-	}
-}
-
 func (l *leftOutIndex) add(ctx context.Context, s *Source, layout sourceLayout, o omission) error {
-	_, err := l.addTracked(ctx, s, layout, o)
-	return err
-}
-
-func (l *leftOutIndex) addTracked(ctx context.Context, s *Source, layout sourceLayout, o omission) (leftOutUndo, error) {
-	var undo leftOutUndo
 	f := o.file
 	if f.Path == "" || o.reason == "missing_grammar" {
-		return undo, nil
-	}
-	wholeLanguage := func() {
-		l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
-		undo.langs = append(undo.langs, f.Lang)
+		return nil
 	}
 	switch moduleIdentityOf(f.Lang) {
 	case pythonLayout, declaredPackage:
-		wholeLanguage()
+		l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
 	case headerPackage:
-		var pkg string
-		var known bool
-		if s != nil {
+		pkg, known := o.header, o.header != ""
+		if s != nil && !known {
 			var err error
-			pkg, known, err = s.headerPackage(ctx, f)
-			if err != nil {
-				return undo, err
+			if pkg, known, err = s.headerPackage(ctx, f); err != nil {
+				return err
 			}
 		}
 		if !known {
-			wholeLanguage()
+			l.byLang[f.Lang] = append(l.byLang[f.Lang], o)
 			break
 		}
 		k := namespace{f.Lang, pkg}
 		l.byPackage[k] = append(l.byPackage[k], o)
-		undo.packages = append(undo.packages, k)
 	case goDirectory, pathModule:
 		if moduleIdentityOf(f.Lang) == goDirectory {
 			dir := path.Dir(f.Path)
 			l.byGoDir[dir] = append(l.byGoDir[dir], o)
-			undo.goDirs = append(undo.goDirs, dir)
 		}
 		for _, name := range layout.moduleNames(f) {
 			k := moduleKey(f.Lang, name)
 			l.byModule[k] = append(l.byModule[k], o)
-			undo.modules = append(undo.modules, k)
 		}
 	}
-	return undo, nil
+	return nil
 }
 
-// uncertain reports whether a left-out file could declare name.
-func uncertain(list []omission, name string) bool {
-	return slices.ContainsFunc(list, func(o omission) bool { return o.loss.hides(name) })
+// uncertain reports whether a left-out file could declare name in a module, or
+// change what it means there.
+func uncertain(list []omission, name, module string) bool {
+	return slices.ContainsFunc(list, func(o omission) bool {
+		if o.loss != nil && o.loss.unread != nil {
+			return o.loss.unread(name, module)
+		}
+		return o.loss.hides(name)
+	})
 }
 
 func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 	if moduleIdentityOf(lang) == pythonLayout {
-		return l.pythonLeftOut(name)
+		return l.pythonLeftOut(cmp.Or(name, module), module)
 	}
 	k := moduleKey(lang, module)
 	om := l.byModule[k]
@@ -215,29 +156,30 @@ func (l *leftOutIndex) moduleLeftOut(lang, module, name string) (string, bool) {
 		}
 		return "*", true
 	}
-	if uncertain(om, name) {
+	if uncertain(om, name, module) {
 		return module, true
 	}
 	return "", false
 }
 
 func (l *leftOutIndex) packageLeftOut(lang, pkg, name string) (string, bool) {
+	name = cmp.Or(name, pkg)
 	if moduleIdentityOf(lang) == headerPackage {
-		if l.partial || uncertain(l.byLang[lang], name) {
+		if l.partial || uncertain(l.byLang[lang], name, pkg) {
 			return "*", true
 		}
-		if om := l.byPackage[namespace{lang, pkg}]; uncertain(om, name) {
+		if om := l.byPackage[namespace{lang, pkg}]; uncertain(om, name, pkg) {
 			return pkg, true
 		}
 		if dot := strings.LastIndexByte(pkg, '.'); dot > 0 {
 			parent := pkg[:dot]
-			if om := l.byPackage[namespace{lang, parent}]; uncertain(om, name) {
+			if om := l.byPackage[namespace{lang, parent}]; uncertain(om, name, pkg) {
 				return parent, true
 			}
 		}
 		return "", false
 	}
-	if l.partial || uncertain(l.byLang[lang], name) {
+	if l.partial || uncertain(l.byLang[lang], name, pkg) {
 		return "*", true
 	}
 	return "", false
@@ -251,14 +193,14 @@ func (l *leftOutIndex) goDirLeftOut(dir, name string) (string, bool) {
 		}
 		return "*", true
 	}
-	if uncertain(om, name) {
+	if uncertain(om, name, "") {
 		return dir, true
 	}
 	return "", false
 }
 
-func (l *leftOutIndex) pythonLeftOut(name string) (string, bool) {
-	if l.partial || uncertain(l.byLang["python"], name) {
+func (l *leftOutIndex) pythonLeftOut(name, module string) (string, bool) {
+	if l.partial || uncertain(l.byLang["python"], name, module) {
 		return "*", true
 	}
 	return "", false
@@ -331,61 +273,31 @@ func (l *leftOutIndex) emitDiagnostic(a *analysis, lang, set string) {
 	if err == nil {
 		detailVal = string(detail)
 	}
-	a.rows.add("diagnostics", string(relation.ReasonOriginLeftOut), "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal)
-}
-
-func (l *leftOutIndex) mergeOutside(other *leftOutIndex, prefix string) {
-	for lang, list := range other.byLang {
-		for _, o := range list {
-			if !relation.MatchesPrefix(o.file.Path, prefix) {
-				l.byLang[lang] = append(l.byLang[lang], o)
-			}
-		}
-	}
-	for k, list := range other.byPackage {
-		for _, o := range list {
-			if !relation.MatchesPrefix(o.file.Path, prefix) {
-				l.byPackage[k] = append(l.byPackage[k], o)
-			}
-		}
-	}
-	for k, list := range other.byModule {
-		for _, o := range list {
-			if !relation.MatchesPrefix(o.file.Path, prefix) {
-				l.byModule[k] = append(l.byModule[k], o)
-			}
-		}
-	}
-	for dir, list := range other.byGoDir {
-		for _, o := range list {
-			if !relation.MatchesPrefix(o.file.Path, prefix) {
-				l.byGoDir[dir] = append(l.byGoDir[dir], o)
-			}
-		}
-	}
+	a.rows.add("diagnostics", string(relation.ReasonOriginLeftOut), "resolution", "calls", nullable(lang), nil, nil, nil, nullable(set), detailVal, int64(1))
 }
 
 func (a *analysis) prepareOrigins(ctx context.Context, s *Source) error {
-	var visible func(File) bool
-	if s != nil {
-		if pv, ok := s.view.(PathVisibility); ok {
-			visible = pv.PathVisible
-		}
+	if s != nil && s.bind != nil {
+		a.leftOut, a.origins = s.bind.leftOut, s.bind
+		a.leftOut.emitted = map[namespace]bool{}
+		return nil
 	}
-	a.leftOut.init(a.incomplete, visible)
+	a.leftOut.init(a.incomplete, s.visible())
 	for _, o := range a.omissions {
 		if err := a.leftOut.add(ctx, s, a.layout, o); err != nil {
 			return err
 		}
 	}
-	if s != nil && s.prefixBind != nil {
-		if s.prefixBind.index != nil {
-			a.leftOut.mergeOutside(&s.prefixBind.index.leftOut, s.prefixBind.prefix)
+	return nil
+}
+
+// visible reports which paths may be named, or nil when all may be.
+func (s *Source) visible() func(File) bool {
+	if s != nil {
+		if v, ok := s.view.(PathVisibility); ok {
+			return v.PathVisible
 		}
-		a.origins = &combinedOrigins{prefix: s.prefixBind.prefix, local: a, index: s.prefixBind.index}
-		return nil
 	}
-	a.origins = a
 	return nil
 }
 
@@ -460,11 +372,11 @@ func (a *analysis) originReexport(origin decl, name string) (reexport, bool) {
 	if !ok {
 		return reexport{}, false
 	}
-	return reexport{invalid: imp.invalid, module: imp.module, name: imp.name}, true
+	return reexport{invalid: imp.invalid, module: imp.module.name, name: imp.name}, true
 }
 
 func (a *analysis) pythonModuleKind(module string) (pythonModule, certainty, string) {
-	if set, leftOut := a.leftOut.pythonLeftOut(lastSegment(module)); leftOut {
+	if set, leftOut := a.leftOut.pythonLeftOut(lastSegment(module), module); leftOut {
 		return pythonUnknown, uncertainLeftOut, set
 	}
 	k := moduleKey("python", module)

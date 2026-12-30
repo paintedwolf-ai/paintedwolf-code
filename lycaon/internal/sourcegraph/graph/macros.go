@@ -77,7 +77,7 @@ func undeclared(runs string) relation.UnresolvedCallReason {
 // Rust macro in textual scope is proven; any other of that name is a candidate.
 func bindByName(o origins, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if ref.lang == "rust" && ref.kind == deferNamed {
-		if found := rustMacroInScope(o, ref.module, ref.name); found != nil {
+		if found := rustMacroInScope(o, ref.module.name, ref.name); found != nil {
 			return []decl{*found}, relation.ReasonLexicalBinding
 		}
 	}
@@ -85,8 +85,6 @@ func bindByName(o origins, ref deferredRef) ([]decl, relation.UnresolvedCallReas
 	switch cert {
 	case uncertainLeftOut:
 		return nil, relation.ReasonOriginLeftOut
-	case uncertainOutsideScope:
-		return nil, relation.ReasonOutsideScope
 	default:
 		return found, undeclared(ref.runs)
 	}

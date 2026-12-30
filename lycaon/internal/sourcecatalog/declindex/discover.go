@@ -26,7 +26,15 @@ type admission struct {
 func (m *Manager) admission(req Query) admission {
 	return admission{
 		scope: req.Scope, pathAllowed: m.pathAllowed, boundary: req.Boundary,
-		admits: req.Admits, admitsDir: req.AdmitsDir, bounded: make(map[string]bool),
+		admits: req.Admits, admitsDir: func(rel string) bool {
+			if req.AdmitsDir != nil && !req.AdmitsDir(rel) {
+				return false
+			}
+			if req.facts.AdmitsDir != nil && !req.facts.AdmitsDir(rel) {
+				return false
+			}
+			return true
+		}, bounded: make(map[string]bool),
 	}
 }
 
@@ -38,8 +46,7 @@ func (a admission) fresh() admission {
 
 // policy leaves out the caller's callbacks.
 func (a admission) policy() admission {
-	a.admits = nil
-	a.admitsDir = nil
+	a.admits, a.admitsDir = nil, nil
 	return a
 }
 

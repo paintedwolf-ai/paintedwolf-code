@@ -90,10 +90,10 @@ func New(root string, opts Options) *Scope {
 	s.boundaries = append([]string(nil), opts.Plane.BoundaryDirectories...)
 	s.rootBoundary, s.controlPlane = observationFacts(root)
 	for _, p := range opts.Declared.Include {
-		s.include = append(s.include, gitignore.ParsePattern(p, nil))
+		s.include = append(s.include, parsePattern(p, nil))
 	}
 	for _, p := range opts.Declared.Exclude {
-		s.exclude = append(s.exclude, gitignore.ParsePattern(p, nil))
+		s.exclude = append(s.exclude, parsePattern(p, nil))
 	}
 	return s
 }
@@ -109,7 +109,7 @@ func patternsAtAnyDepth(raw []string) []gitignore.Pattern {
 		if strings.Contains(p, "/") && !strings.HasPrefix(p, "**/") {
 			p = "**/" + p
 		}
-		out = append(out, gitignore.ParsePattern(p, nil))
+		out = append(out, parsePattern(p, nil))
 	}
 	return out
 }

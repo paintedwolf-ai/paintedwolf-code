@@ -75,7 +75,7 @@ func TestSyntaxErrorTakesOnlyWhatItHolds(t *testing.T) {
 			if got := callTargets(t, tc.files); !slices.Equal(got, tc.calls) {
 				t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.calls, "\n"))
 			}
-			assertDocAndSummaryParity(t, tc.name, tc.files)
+			assertStoredRows(t, tc.files)
 		})
 	}
 }

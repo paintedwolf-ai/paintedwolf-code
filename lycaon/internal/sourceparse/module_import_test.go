@@ -130,7 +130,7 @@ func importBinds(t *testing.T, m grammar.ImportForm) bool {
 	return false
 }
 
-// diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail).
+// diagnostics columns are (reason, stage, relation, lang, path, line, col, id, detail, sites).
 // Compare every catalogued import form's file-wide partial_provider imports gap
 // count against its true import-free baseline from the catalog, with zero
 // language-list or unbound-form exemptions.

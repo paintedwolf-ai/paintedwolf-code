@@ -84,7 +84,8 @@ func TestDatabaseAnswersIgnoreEarlierQueries(t *testing.T) {
 			return s.LoadPrefix(ctx, []string{"calls"}, "bin/notes")
 		},
 		"callee": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {
-			return s.LoadCallee(ctx, []string{"calls"}, "m00.shared")
+			snap, _, err := s.LoadQuestion(ctx, []string{"calls"}, relation.Question{Callee: "m00.shared"})
+			return snap, err
 		},
 	}
 	ask := func(t *testing.T, state int64, q query, earlier ...query) string {

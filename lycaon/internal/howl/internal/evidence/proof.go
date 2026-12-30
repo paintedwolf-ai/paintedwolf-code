@@ -13,8 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// Prefix holds the literal before the only wildcard of path LIKE 'prefix%'.
-type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee string }
+// Prefix holds what path LIKE 'prefix%' has before its only %.
+type Scope struct{ Path, Prefix, CallerID, CalleeID, Callee, Name, Qualified, Module string }
 
 // Recognize requires a complete simple query, never a text fragment inside
 // a view, join, subquery or compound. Bindings are trusted literal values.
@@ -162,7 +162,7 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 			field = &scope.Path
 			if like {
 				prefix, ok := strings.CutSuffix(value, "%")
-				if !ok || prefix == "" || strings.ContainsAny(prefix, "%_") {
+				if !ok || prefix == "" || strings.Contains(prefix, "%") {
 					return Scope{}
 				}
 				field, value = &scope.Prefix, prefix
@@ -173,6 +173,12 @@ func conditions(p *admit.Plan, bindings map[string]any, rest []string, alias str
 			field = &scope.CalleeID
 		case "callee":
 			field = &scope.Callee
+		case "name":
+			field = &scope.Name
+		case "qualified_name":
+			field = &scope.Qualified
+		case "module":
+			field = &scope.Module
 		default:
 			return Scope{}
 		}
@@ -196,6 +202,7 @@ type positions struct {
 	candidateSite, candidateID                            int
 	callSite, callCaller, callCallee, callCalleeID        int
 	gapReason, gapStage, gapRelation, gapPath, gapEntity  int
+	gapSites                                              int
 	definitionID, definitionName                          int
 	coveragePath, coverageRelation, coverageComplete      int
 }
@@ -229,6 +236,7 @@ var columns = sync.OnceValue(func() positions {
 		gapRelation:      at("diagnostics", "relation"),
 		gapPath:          at("diagnostics", "path"),
 		gapEntity:        at("diagnostics", "entity_id"),
+		gapSites:         at("diagnostics", "sites"),
 		definitionID:     at("definitions", "id"),
 		definitionName:   at("definitions", "qualified_name"),
 		coveragePath:     at("coverage", "path"),
@@ -375,7 +383,7 @@ func Reason(s relation.Snapshot, name string, cols map[string]bool, scope Scope)
 // Unresolved counts the call sites that may belong to the answer and are absent
 // from calls because no unique callee was proven. Each such site has a
 // resolution diagnostic.
-// A compact projection records the sites without their identities.
+// A compact projection records only how many sites there are.
 func Unresolved(s relation.Snapshot, scope Scope) int64 {
 	at := columns()
 	g := index(s, scope)
@@ -386,7 +394,7 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 		}
 		for _, d := range rows {
 			if path != "" && d[at.gapStage] == "resolution" && d[at.gapEntity] == nil {
-				n++
+				n += d[at.gapSites].(int64)
 				continue
 			}
 			id, _ := d[at.gapEntity].(string)
