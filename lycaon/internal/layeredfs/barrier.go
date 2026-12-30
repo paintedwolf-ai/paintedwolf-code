@@ -324,6 +324,20 @@ func (c *Core) BeginCheckpointBarrier(ctx context.Context) (BarrierToken, error)
 	return BarrierToken{ViewID: c.cfg.ViewID, Seq: seq}, nil
 }
 
+// CheckpointBarrierValid reports whether token still holds the active checkpoint barrier.
+func (c *Core) CheckpointBarrierValid(token BarrierToken) error {
+	b := c.barrier
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if token.ViewID == b.viewID && token.Seq == b.expired {
+		return ErrBarrierExpired
+	}
+	if !b.active || token.ViewID != b.viewID || token.Seq != b.seq {
+		return ErrBarrierActive
+	}
+	return nil
+}
+
 // EndCheckpointBarrier releases an active checkpoint barrier on every success or failure path.
 func (c *Core) EndCheckpointBarrier(token BarrierToken) error {
 	b := c.barrier
