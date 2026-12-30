@@ -216,9 +216,9 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 		return err
 	}
 	if m.processes != nil {
-		scopeIDs := make([]string, 0, len(tree)+1)
+		scopeIDs := make([]string, 0, len(deleteSet)+1)
 		scopeIDs = append(scopeIDs, id)
-		scopeIDs = append(scopeIDs, tree...)
+		scopeIDs = append(scopeIDs, deleteSet...)
 		releaseFence, err := m.processes.BeginSessionDeletion(scopeIDs, mode == DeleteAdmissionReviewed, expected)
 		if err != nil {
 			return err

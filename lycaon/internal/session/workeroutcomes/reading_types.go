@@ -113,12 +113,13 @@ type WorkerReading struct {
 	ChildSessionID      string
 	AgentType           string
 	ScopeMode           api.TaskScopeMode
+	Isolated            bool
 	Role                workerstate.Role
 	State               workerstate.State
 	Reason              workerstate.Reason
 	Ops                 []workerstate.Operation
 	JobStatus           api.WorkerStatus
-	OpenDecision        *api.WorkerDecision
+	OpenDecision        *api.WorkerDecisionRequest
 	OutcomeStatus       string
 	ResultID            string
 	LatestResultJobID   string
@@ -169,6 +170,7 @@ var ErrTornWorkerRead = errors.New("parent worker generation changed during read
 // reader can tell whether its reads describe one moment.
 type FencedTasks interface {
 	TaskReader
+	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 	ParentGeneration(ctx context.Context, parentSessionID string) (int64, error)
 }
 

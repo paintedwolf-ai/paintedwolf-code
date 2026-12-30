@@ -52,7 +52,7 @@ func buildRecordWorkerReading(
 	}
 
 	var latestJob *api.WorkerTask
-	var openDecision *api.WorkerDecision
+	var openDecision *api.WorkerDecisionRequest
 	if summary.LatestRound != nil {
 		if latestJob, err = readJob(ctx, req, summary.LatestRound.JobID); err != nil {
 			return WorkerReading{}, err
@@ -87,7 +87,7 @@ func buildRecordWorkerReading(
 		State:            view.State,
 		Reason:           view.Reason,
 		Ops:              append([]workerstate.Operation(nil), view.Ops...),
-		RecoveryRequired: f.Recovery,
+		RecoveryRequired: f.Recovery != workerstate.NoRecovery,
 		Closed:           f.Closed,
 		Planned:          f.Planned,
 		Reusable:         !f.Closed,
@@ -220,7 +220,7 @@ func deriveRoundFacts(
 	childSessionID string,
 	latest workerrecords.Round,
 	job *api.WorkerTask,
-) (*workerstate.Round, *api.WorkerDecision, error) {
+) (*workerstate.Round, *api.WorkerDecisionRequest, error) {
 	out := &workerstate.Round{Settled: latest.SettledAt != ""}
 	if out.Settled {
 		if job != nil {
@@ -228,7 +228,7 @@ func deriveRoundFacts(
 		}
 		return out, nil, nil
 	}
-	var openDecision *api.WorkerDecision
+	var openDecision *api.WorkerDecisionRequest
 	if childSessionID != "" && req.Facts.Decisions != nil {
 		dec, ok, err := req.Facts.Decisions.Get(ctx, childSessionID)
 		if err != nil {
@@ -246,7 +246,11 @@ func deriveRoundFacts(
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
-		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
+		waiting, err := req.Facts.ApprovalWait(ctx, childSessionID)
+		if err != nil {
+			return nil, nil, err
+		}
+		out.ApprovalWait = waiting
 	}
 	return out, openDecision, nil
 }
@@ -322,7 +326,11 @@ func buildJobWorkerReading(
 			round.DecisionPending = ok && dec.WorkerID == task.ID
 		}
 		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
-			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
+			waiting, err := req.Facts.ApprovalWait(ctx, task.ChildSessionID)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			round.ApprovalWait = waiting
 		}
 		if err := applyRoundJobStatus(ctx, req, &task, round); err != nil {
 			return WorkerReading{}, err
