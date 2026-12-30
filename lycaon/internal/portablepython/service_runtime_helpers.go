@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -383,8 +384,9 @@ func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonr
 	if stopLatch == nil || !stopLatch.Stopped() {
 		if p, ok := s.runtime.(runtimePreparer); ok {
 			prepCtx, cancelPrep := context.WithCancelCause(ctx)
-			prepCtx = limitRunTime(prepCtx, s.workClock, runtimePrepareTimeout, cancelPrep)
+			prepCtx, stopPrepBudget := limitRunTimeWithStop(prepCtx, s.workClock, runtimePrepareTimeout, cancelPrep)
 			err := p.Prepare(prepCtx, limits.MaxGuestWork > 0)
+			stopPrepBudget()
 			prepErr := prepCtx.Err()
 			prepCause := context.Cause(prepCtx)
 			cancelPrep(nil)
@@ -407,14 +409,32 @@ func (s *Service) prepareAndLimitRunTime(ctx context.Context, stopLatch *pythonr
 // limitRunTime ends ctx once the program has run for limit. Time waiting for a
 // person to answer an approval does not count.
 func limitRunTime(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) context.Context {
+	limited, _ := limitRunTimeWithStop(ctx, clock, limit, end)
+	return limited
+}
+
+func limitRunTimeWithStop(ctx context.Context, clock hitl.WorkClock, limit time.Duration, end context.CancelCauseFunc) (context.Context, func()) {
 	budget := hitl.NewWorkBudget(clock, limit)
+	stopCh := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			budget.Close()
+		})
+	}
 	go func() {
 		defer budget.Close()
 		select {
 		case <-budget.Expired():
-			end(context.DeadlineExceeded)
+			select {
+			case <-stopCh:
+			default:
+				end(context.DeadlineExceeded)
+			}
+		case <-stopCh:
 		case <-ctx.Done():
 		}
 	}()
-	return hitl.WithHumanWaitObserver(ctx, budget)
+	return hitl.WithHumanWaitObserver(ctx, budget), stop
 }

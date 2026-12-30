@@ -642,9 +642,16 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		return nil, err
 	}
 	if execCtx.Err() != nil {
+		cause := context.Cause(execCtx)
+		code := policycode.PythonCancelled
+		reason := cause.Error()
+		if errors.Is(cause, context.DeadlineExceeded) {
+			code = policycode.PythonWorkLimitExceeded
+			reason = "runtime preparation timed out"
+		}
 		stop := pythonruntime.TerminalStop{
-			Code:   policycode.PythonCancelled,
-			Reason: context.Cause(execCtx).Error(),
+			Code:   code,
+			Reason: reason,
 		}
 		if run.stopLatch != nil {
 			if existing := run.stopLatch.Stop(); existing != nil {

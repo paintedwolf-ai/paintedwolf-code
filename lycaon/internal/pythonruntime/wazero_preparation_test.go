@@ -107,3 +107,62 @@ func TestWazeroRuntimePrepareLifecycle(t *testing.T) {
 		}
 	}
 }
+
+type blockingCompiler struct {
+	wazero.Runtime
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c blockingCompiler) CompileModule(_ context.Context, _ []byte) (wazero.CompiledModule, error) {
+	close(c.entered)
+	<-c.release
+	return nil, errors.New("compile released")
+}
+
+func TestWazeroRuntimePrepareRespectsContextWhileWaitingAndCompiling(t *testing.T) {
+	rt, err := NewWazeroRuntime(t.Context(), RuntimeConfig{WasmBytes: wasmCountedLoopModule(5)})
+	testutil.FailErr(t, "construct runtime", err)
+	defer func() { _ = rt.Close(context.Background()) }()
+
+	base := rt.rt
+	blocker := blockingCompiler{
+		Runtime: base,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	rt.rt = blocker
+
+	// Caller 1 enters CompileModule (which ignores ctx) with a short deadline.
+	ctx1, cancel1 := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel1()
+	done1 := make(chan error, 1)
+	go func() { done1 <- rt.Prepare(ctx1, false) }()
+	<-blocker.entered
+
+	// Caller 2 waits on the compile gate while Caller 1's compilation holds it.
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel2()
+	done2 := make(chan error, 1)
+	go func() { done2 <- rt.Prepare(ctx2, false) }()
+
+	select {
+	case err := <-done1:
+		testutil.FailErr(t, "caller 1 Prepare on deadline", err)
+	case <-time.After(2 * time.Second):
+		close(blocker.release)
+		t.Fatal("caller 1 Prepare hung when CompileModule ignored context deadline")
+	}
+
+	select {
+	case err := <-done2:
+		testutil.FailErr(t, "caller 2 Prepare on deadline while waiting for compile gate", err)
+	case <-time.After(2 * time.Second):
+		close(blocker.release)
+		t.Fatal("caller 2 Prepare hung waiting on compile gate after context deadline")
+	}
+
+	close(blocker.release)
+	rt.rt = base
+	testutil.FailErr(t, "subsequent live Prepare", rt.Prepare(t.Context(), false))
+}

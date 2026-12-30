@@ -248,8 +248,8 @@ func TestExecuteToolExcludesRuntimePreparationFromRunTimeLimit(t *testing.T) {
 		if !errors.Is(prepareCause, context.DeadlineExceeded) {
 			t.Fatalf("hanging prepare cause = %v, want context.DeadlineExceeded", prepareCause)
 		}
-		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
-			t.Fatalf("timed out prepare response = clean:%v stop:%+v, want PYTHON_CANCELLED", resp.CleanCompletion, resp.Stop)
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonWorkLimitExceeded {
+			t.Fatalf("timed out prepare response = clean:%v stop:%+v, want PYTHON_WORK_LIMIT_EXCEEDED", resp.CleanCompletion, resp.Stop)
 		}
 		if got := rt.execCalls.Load(); got != 0 {
 			t.Fatalf("Execute called %d times after timed out Prepare, want 0", got)
