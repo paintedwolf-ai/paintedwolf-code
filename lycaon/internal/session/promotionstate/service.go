@@ -8,7 +8,7 @@ import (
 
 type Service struct {
 	mu             sync.Mutex
-	mergeReconcile scopedstore.LRU[map[string]struct{}]
+	mergeReconcile scopedstore.LRU[map[string]conflictPaths]
 }
 
 func New() *Service { return &Service{} }

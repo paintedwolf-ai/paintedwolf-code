@@ -9,7 +9,7 @@ import (
 
 type reconcilePaths map[string]map[string]bool
 
-func (r reconcilePaths) Allowed(sessionID, relPath string) bool {
+func (r reconcilePaths) Allowed(sessionID, _, relPath string) bool {
 	return r[sessionID][relPath]
 }
 

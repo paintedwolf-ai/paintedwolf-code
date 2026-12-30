@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -24,24 +25,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *MergeService) registerReconcilePaths(sessionID string, assessment PromoteAssessment) {
-	if s == nil || s.Reconcile == nil {
+func (s *MergeService) registerReconcilePaths(sessionID string, task *api.WorkerTask, roots []projectroot.RootRef, assessment PromoteAssessment) {
+	if s == nil || s.Reconcile == nil || task == nil {
 		return
 	}
-	var paths []string
+	promote := PromoteRootsForTask(task, roots)
+	var paths []sandbox.ReconcilePath
 	for _, c := range assessment.Conflicts {
-		paths = append(paths, c.Path)
+		id, err := promote.locateIdentity(task, c.Path)
+		if err == nil && id.RootID != "" {
+			paths = append(paths, sandbox.ReconcilePath{Root: id.Root.Path, Rel: id.ScopeRel})
+		}
 	}
-	if len(paths) > 0 {
-		s.Reconcile.SetMergeReconcilePaths(sessionID, paths)
-	}
-}
-
-func (s *MergeService) clearReconcilePaths(sessionID string) {
-	if s == nil || s.Reconcile == nil {
-		return
-	}
-	s.Reconcile.ClearMergeReconcilePaths(sessionID)
+	s.Reconcile.SetMergeReconcilePaths(sessionID, task.ID, paths)
 }
 
 func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, error) {
@@ -194,7 +190,7 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 		if err := fillMergeResult(ctx, in.out, pending, promoteOutputOpts{Detail: in.detail}); err != nil {
 			return err
 		}
-		s.registerReconcilePaths(in.sessionID, pending)
+		s.registerReconcilePaths(in.sessionID, in.task, roots, pending)
 		if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
 			return fmt.Errorf("persist pending overlay: %w", err)
 		}
@@ -246,7 +242,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	}
 	postCtx := context.WithoutCancel(ctx)
 	in.facts.documents.release(postCtx, true)
-	s.clearReconcilePaths(in.sessionID)
+	s.registerReconcilePaths(in.sessionID, in.task, nil, PromoteAssessment{})
 	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
 	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, s.taskRootRefs(postCtx, in.task)); refreshErr != nil {
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)

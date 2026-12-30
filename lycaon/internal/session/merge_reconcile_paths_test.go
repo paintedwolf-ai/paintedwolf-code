@@ -41,12 +41,19 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	mgr.Promotion.SetMergeReconcilePaths("sess-1", []string{"src/main.go"})
+	mgr.Promotion.SetMergeReconcilePaths("sess-1", "job", []sandbox.ReconcilePath{{Root: root, Rel: "src/main.go"}})
 	boundary.SetMergeReconcileAllowlister(mgr.Promotion)
 
 	ctx := sandbox.WithSessionID(context.Background(), "sess-1")
 	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err != nil {
 		t.Fatalf("expected reconcile write allowed: %v", err)
+	}
+	if err := boundary.AssertWriteScope(ctx, t.TempDir(), "src/main.go", "coordinator"); err == nil {
+		t.Fatal("conflict allowed a write in another root")
+	}
+	pinned := sandbox.WithTurnWritePin(ctx, sandbox.TurnWritePin{RootPath: root, Globs: []string{"tests/**"}})
+	if err := boundary.AssertWriteScope(pinned, root, "src/main.go", "coordinator"); err == nil {
+		t.Fatal("conflict allowed a write outside the turn pin")
 	}
 	if err := boundary.AssertWriteScope(ctx, root, "src/other.go", "coordinator"); err == nil {
 		t.Fatal("expected write outside reconcile set to fail")
@@ -59,7 +66,7 @@ func TestMergeReconcilePathsNotRegisteredForInvestigateProductWrite(t *testing.T
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(filepath.Dir(src), 0o755))
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	if mgr.Promotion.Allowed("sess-investigate", "src/foo.go") {
+	if mgr.Promotion.Allowed("sess-investigate", root, "src/foo.go") {
 		t.Fatal("investigate product path must not be reconcile-allowed without SetMergeReconcilePaths")
 	}
 }

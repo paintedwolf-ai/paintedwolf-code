@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -76,7 +77,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, checkpointSessions.DB(), sid, testdbseed.DefaultProjectID, checkpointRoot)
 	checkpoints := sessioncheckpoint.New(t.TempDir(), checkpointRoot, checkpointSessions.Checkpoints)
 	testutil.FailErr(t, "open checkpoint capture", m.Chats.Captures.Capture.Open(t.Context(), checkpoints, sid, "anchor"))
-	m.Promotion.SetMergeReconcilePaths(sid, []string{"a.go"})
+	root := t.TempDir()
+	m.Promotion.SetMergeReconcilePaths(sid, "job", []sandbox.ReconcilePath{{Root: root, Rel: "a.go"}})
 	calibrationSession := &api.Session{ID: sid}
 	providerID, model := m.Runner.History.Model(t.Context(), calibrationSession)
 	m.Runner.History.ObserveTokens(sid, providerID, model, 150, 100)
@@ -101,7 +103,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	held := map[string]func() bool{
 		"progressClosureExpect": func() bool { _, ok := m.Coordinator.ProgressClosure.Baseline(sid); return ok },
 		"coordinatorBatchTurn":  func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
-		"mergeReconcile":        func() bool { return m.Promotion.Allowed(sid, "a.go") },
+		"mergeReconcile":        func() bool { return m.Promotion.Allowed(sid, root, "a.go") },
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},

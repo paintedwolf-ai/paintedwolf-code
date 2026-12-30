@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -160,5 +161,34 @@ func TestLocateIdentityMapsBaselineSpellings(t *testing.T) {
 	}
 	if id.Primary != filepath.Join(secondary, "notes.md") {
 		t.Fatalf("labeled primary abs = %q", id.Primary)
+	}
+}
+
+func TestConflictWritesFollowTheirResultAndRecordedRoot(t *testing.T) {
+	main, library := t.TempDir(), t.TempDir()
+	roots := []projectroot.RootRef{
+		{ID: "main", Path: main, IsPrimary: true},
+		{ID: "lib", Label: "library", Path: library},
+	}
+	state := promotionstate.New()
+	svc := MergeService{Reconcile: state}
+	preview := func(job string, files ...string) {
+		task := &api.WorkerTask{ID: job, WorkspacePath: main, WorkerFolders: testbaseline.Folders(t, t.TempDir())}
+		var assessment PromoteAssessment
+		for _, file := range files {
+			assessment.Conflicts = append(assessment.Conflicts, PromoteConflict{Path: file})
+		}
+		svc.registerReconcilePaths("session", task, roots, assessment)
+	}
+	preview("one", "@library/a.go", "./@library/name ")
+	preview("two", "b.go")
+	if !state.Allowed("session", library, "a.go") || state.Allowed("session", main, "a.go") ||
+		!state.Allowed("session", main, "@library/name ") || state.Allowed("session", library, "name ") ||
+		state.Allowed("session", main, "@library/name") || !state.Allowed("session", main, "b.go") {
+		t.Fatal("conflicting paths lost their recorded root, spelling or result")
+	}
+	preview("one")
+	if state.Allowed("session", library, "a.go") || !state.Allowed("session", main, "b.go") {
+		t.Fatal("settling one result changed another result's conflict permissions")
 	}
 }

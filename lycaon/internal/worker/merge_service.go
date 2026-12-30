@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -232,7 +233,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	s.registerReconcilePaths(sessionID, assessment)
+	s.registerReconcilePaths(sessionID, task, roots, assessment)
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
@@ -324,8 +325,7 @@ func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) [
 }
 
 type MergeReconcileRegistrar interface {
-	SetMergeReconcilePaths(sessionID string, paths []string)
-	ClearMergeReconcilePaths(sessionID string)
+	SetMergeReconcilePaths(sessionID, jobID string, paths []sandbox.ReconcilePath)
 }
 type PromoteCapture interface {
 	RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation)
