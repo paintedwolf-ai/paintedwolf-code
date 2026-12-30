@@ -53,23 +53,6 @@ func (s *epochSequence) current(key string) Epoch {
 	return Epoch{BootID: epochBoot, Value: s.byDir[key]}
 }
 
-func (s *epochSequence) trySnapshot(key string) (Epoch, bool) {
-	if key == "" || !s.mu.TryLock() {
-		return Epoch{}, false
-	}
-	defer s.mu.Unlock()
-	for publication := range s.publishing {
-		if publication.root == key {
-			return Epoch{}, false
-		}
-	}
-	v, ok := s.byDir[key]
-	if !ok || v == 0 {
-		return Epoch{}, false
-	}
-	return Epoch{BootID: epochBoot, Value: v}, true
-}
-
 // delivery returns the end of one running delivery for key, apart from those
 // starting at one of except, or nil when none is running.
 func (s *epochSequence) delivery(key string, except []uint64) <-chan struct{} {
