@@ -46,6 +46,9 @@ func (d Deps) readReviewAssignments(ctx context.Context, req recordrelations.Req
 	if d.ActiveRunErr != nil {
 		return nil, nil, d.ActiveRunErr
 	}
+	if d.IsWorker {
+		return nil, nil, nil
+	}
 	items, err := d.Reviews.Assignments(ctx, d.effectiveRootSession())
 	if err != nil {
 		return nil, nil, err

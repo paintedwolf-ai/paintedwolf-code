@@ -521,6 +521,9 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, req Request, scopeVal st
 	if r.Topology.withoutRows(meta) != "" {
 		return nil, false
 	}
+	if r.Topology.IsWorker && strings.TrimSpace(r.Topology.WorkerID) == "" && IsWorkerNarrowed(meta.Name) {
+		return nil, false
+	}
 	cols := authorityColumns{
 		session:    slices.Index(meta.Columns, "session_id"),
 		leg:        slices.Index(meta.Columns, "leg_id"),

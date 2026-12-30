@@ -257,7 +257,7 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 			d = asReviewer(d)
 			d.ActiveRunID = ""
 			return d
-		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 0},
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
 		{name: "reviewer/review_subjects/different_active_run", deps: func(d Deps) Deps {
 			d = asReviewer(d)
 			d.ActiveRunID = "run-other"
@@ -267,7 +267,7 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 			d = asReviewer(d)
 			d.WorkerJobID = ""
 			return d
-		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 0},
+		}, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
 		{name: "reviewer/workers/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 0},
 		{name: "reviewer/worker_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 0},
 		{name: "reviewer/overlay_paths/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM overlay_paths", wantRows: 1, wantWithheld: 0},

@@ -24,7 +24,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type allowAllApprovalGate struct{}
+type allowAllApprovalGate struct{ hitl.ApprovalGate }
 
 func (allowAllApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	return nil, nil

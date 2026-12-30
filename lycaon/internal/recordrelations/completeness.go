@@ -65,13 +65,13 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	}
 	switch c {
 	case DeliveryOnly:
-		return false
+		return r == ReasonWithheld
 	case RetainedBody:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonUnreadable || r == ReasonNotCompleted || r == ReasonNotStarted
 	case LedgerWindow:
 		return r == ReasonSettling || r == ReasonUnrecordedHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld || r == ReasonNotRetained
 	case GitHistory:
-		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable
+		return r == ReasonShallowHistory || r == ReasonLedgerUnavailable || r == ReasonWithheld
 	case InventoryRevision:
 		return r == ReasonInventoryRevisionMoved || r == ReasonSettling || r == ReasonWithheld || r == ReasonNotRetained || r == ReasonNotCompleted || r == ReasonNotStarted
 	case HostSnapshot:
