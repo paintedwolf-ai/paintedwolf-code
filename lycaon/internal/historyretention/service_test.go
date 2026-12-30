@@ -213,7 +213,7 @@ func TestSetPolicyRefusesSingleProjectPreview(t *testing.T) {
 	scoped, err := s.Preview(t.Context(), request, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "preview single project", err)
 	request.PreviewToken = scoped.Token
-	policyFile := filepath.Join(s.DataDir, "history-retention-policy.json")
+	policyFile := filepath.Join(s.DataDir, PolicyFilename)
 	beforeBytes, beforeErr := os.ReadFile(policyFile)
 	if _, err := s.SetPolicy(t.Context(), request); !errors.Is(err, ErrPreviewChanged) {
 		t.Fatalf("SetPolicy with single-project preview: got %v, want ErrPreviewChanged", err)
