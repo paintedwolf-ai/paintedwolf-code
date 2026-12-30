@@ -92,14 +92,11 @@ func (s supervisorStart) takeEnd(cmd *exec.Cmd, reports *json.Decoder) error {
 		}
 		_, _ = s.lifetime.Write([]byte{1}) // one that is gone needs no answer
 	}
-	if relayedCommand(cmd) {
-		var delivered bool
-		if err := reports.Decode(&delivered); err != nil || !delivered {
-			if left == nil {
-				return ErrBrokerExitUnknown
-			}
-			return errors.Join(left, ErrBrokerExitUnknown)
+	if relayedCommand(cmd) && !brokerDelivered(reports) {
+		if left == nil {
+			return ErrBrokerExitUnknown
 		}
+		return errors.Join(left, ErrBrokerExitUnknown)
 	}
 	return left
 }

@@ -43,8 +43,7 @@ func parseRelayTarget(program string, args []string) (string, []string, bool) {
 
 // runBrokerRelay starts, through the protected launch's broker, the command
 // or command supervisor its arguments describe, with its own standard streams
-// and extra descriptors, and mirrors that process's exit. The broker is its
-// last descriptor.
+// and extra descriptors, and mirrors that process's exit.
 func runBrokerRelay(args []string) int {
 	program, err := os.Readlink("/proc/self/exe")
 	if err != nil {
@@ -87,13 +86,16 @@ func runBrokerRelay(args []string) int {
 		files...,
 	)
 	// Only the relay can confirm that the broker delivered the final status.
-	// Its report follows the supervisor's own end report on the same pipe.
+	// Supervisors already have a report pipe. Standalone services give the
+	// relay a private one immediately after the broker.
 	var delivery *os.File
 	if args[0] == supervisorCommand {
 		delivery = files[len(files)-1]
-		defer func() { _ = delivery.Close() }()
 		files = files[:len(files)-1]
+	} else {
+		delivery = os.NewFile(uintptr(brokerFD+1), "service-exit")
 	}
+	defer func() { _ = delivery.Close() }()
 	for _, file := range files {
 		_ = file.Close()
 	}
