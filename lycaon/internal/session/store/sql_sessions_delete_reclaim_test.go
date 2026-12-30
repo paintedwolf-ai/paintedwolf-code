@@ -152,7 +152,7 @@ func TestSessionDeleteAtomicWithDescendantsSharedFilesAndPostCommitRecovery(t *t
 	for range 10 {
 		report, err := db.RunMaintenancePass(ctx, repository.core.db, db.RetentionConfig{Enabled: true}, true)
 		testutil.FailErr(t, "resume reclamation via maintenance pass", err)
-		if report.DeletedSessionReclamations == 0 {
+		if !report.HasRowProgress() {
 			break
 		}
 	}

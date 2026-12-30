@@ -151,15 +151,10 @@ func ReclaimDeletedSessionsForProject(ctx context.Context, database Handle, proj
 	}
 }
 
-// ReclaimDeletedSessionsStep executes one bounded physical-reclamation batch
+// reclaimDeletedSessionsStep executes one bounded physical-reclamation batch
 // for the oldest pending row in session_delete_reclamations. Store maintenance
 // calls this on every pass so interrupted post-commit reclamation resumes
 // automatically across restarts without retrying Delete.
-func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, error) {
-	deleted, _, err := reclaimDeletedSessionsStep(ctx, database)
-	return deleted, err
-}
-
 func reclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, bool, error) {
 	var (
 		sessionID string
