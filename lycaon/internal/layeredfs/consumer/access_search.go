@@ -303,6 +303,9 @@ func (e *Engine) inspectSearchCandidate(ctx context.Context, qpath layeredfs.Qua
 		ev, err = e.ReadEvidence(ctx, qpath)
 	}
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			res.IncompleteScope = true
+		}
 		return
 	}
 	obsCopy := ev.Observation

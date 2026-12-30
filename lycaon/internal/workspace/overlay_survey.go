@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -129,6 +130,8 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 	return out, nil
 }
 
+var errOverlaySurveyStop = errors.New("overlay survey stop")
+
 // OverlaySurveyWalk walks a branch, using the indexed consumer overlay when available.
 func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.SurveyOptions, fn func(sandbox.SurveyEntry) (sandbox.SurveyAction, error)) error {
 	branchRoot = filepath.Clean(branchRoot)
@@ -137,35 +140,39 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 		if err != nil {
 			return err
 		}
-		dirs := make(map[string]bool)
-		for _, item := range res.Entries {
-			if err := ctx.Err(); err != nil {
-				return err
+		// Only serve the indexed listing directly when it is complete and untruncated; otherwise
+		// fall through to the live directory walk so a partial listing is never shown as complete.
+		if res.Coverage == consumer.CoverageComplete && !res.Truncated {
+			dirs := make(map[string]bool)
+			for _, item := range res.Entries {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				rel, below := consumer.DescendantRel(item.Path.Rel, scopedRel)
+				if !below || !admitOverlayParents(branchRoot, rel, opts, dirs) {
+					continue
+				}
+				entry := inventoryItemToSurveyEntry(branchRoot, rel, item)
+				admitted, known := dirs[rel]
+				if !known {
+					admitted = admitOverlayEntry(rel, entry.Abs, entry.IsDir, opts)
+				}
+				if entry.IsDir {
+					dirs[rel] = admitted
+				}
+				if !admitted {
+					continue
+				}
+				action, err := fn(entry)
+				if err != nil || action == sandbox.SurveyStop {
+					return err
+				}
+				if action == sandbox.SurveySkipDir && entry.IsDir {
+					dirs[rel] = false
+				}
 			}
-			rel, below := consumer.DescendantRel(item.Path.Rel, scopedRel)
-			if !below || !admitOverlayParents(branchRoot, rel, opts, dirs) {
-				continue
-			}
-			entry := inventoryItemToSurveyEntry(branchRoot, rel, item)
-			admitted, known := dirs[rel]
-			if !known {
-				admitted = admitOverlayEntry(rel, entry.Abs, entry.IsDir, opts)
-			}
-			if entry.IsDir {
-				dirs[rel] = admitted
-			}
-			if !admitted {
-				continue
-			}
-			action, err := fn(entry)
-			if err != nil || action == sandbox.SurveyStop {
-				return err
-			}
-			if action == sandbox.SurveySkipDir && entry.IsDir {
-				dirs[rel] = false
-			}
+			return nil
 		}
-		return nil
 	}
 
 	var walk func(rel string) error
@@ -182,8 +189,11 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 		}
 		for _, entry := range entries {
 			action, err := fn(entry)
-			if err != nil || action == sandbox.SurveyStop {
+			if err != nil {
 				return err
+			}
+			if action == sandbox.SurveyStop {
+				return errOverlaySurveyStop
 			}
 			if action == sandbox.SurveySkipDir {
 				continue
@@ -196,7 +206,10 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 		}
 		return nil
 	}
-	return walk(".")
+	if err := walk("."); err != nil && !errors.Is(err, errOverlaySurveyStop) {
+		return err
+	}
+	return nil
 }
 
 func admitOverlayEntry(rel, abs string, dir bool, opts sandbox.SurveyOptions) bool {
