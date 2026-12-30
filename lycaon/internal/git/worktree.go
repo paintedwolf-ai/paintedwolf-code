@@ -31,11 +31,15 @@ type WorktreeEntry struct {
 
 // MergeConflictError reports an aborted conflicting merge.
 type MergeConflictError struct {
-	Paths []string
+	Paths            []string
+	PathsUnavailable bool
 }
 
 func (e *MergeConflictError) Error() string {
 	if len(e.Paths) == 0 {
+		if e.PathsUnavailable {
+			return "git merge conflict (conflicting file list unavailable)"
+		}
 		return "git merge conflict"
 	}
 	return "git merge conflict: " + strings.Join(e.Paths, ", ")
@@ -388,15 +392,4 @@ func parseWorktreePorcelainZ(out []byte) []WorktreeEntry {
 	}
 	flush()
 	return entries
-}
-
-func splitNonEmptyLines(s string) []string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" {
-			out = append(out, line)
-		}
-	}
-	return out
 }
