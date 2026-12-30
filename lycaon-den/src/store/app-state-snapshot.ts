@@ -9,6 +9,7 @@ import {
 import { loadAppState, patchAppState } from "../platform/persistence/app-state.ts";
 
 let snapshot: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 };
+let persistedSnapshot: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 };
 let snapshotRevision = 0;
 
 const APP_STATE_WRITE_DEBOUNCE_MS = 250;
@@ -49,6 +50,11 @@ function mergePendingPatches(
 /** In-memory app state shared by every store. */
 export function getAppStateSnapshot(): DenAppStateV1 {
   return snapshot;
+}
+
+/** Last app state confirmed written to or loaded from storage. */
+export function getPersistedAppStateSnapshot(): DenAppStateV1 {
+  return persistedSnapshot;
 }
 
 /** Whether a key's snapshot value may not have reached disk yet. */
@@ -111,6 +117,7 @@ export function mergePeerUnfinishedRewindsPatch(
 
 export function setAppStateSnapshot(next: DenAppStateV1): void {
   snapshot = next;
+  persistedSnapshot = next;
   snapshotRevision++;
 }
 
@@ -118,6 +125,7 @@ export function resetAppStateSnapshotForTests(
   next: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 },
 ): void {
   snapshot = next;
+  persistedSnapshot = next;
   snapshotRevision = 0;
   pendingPatch = null;
   inFlightPatch = null;
@@ -139,6 +147,7 @@ export async function loadSharedAppState(): Promise<DenAppStateV1> {
     return snapshot;
   }
   snapshot = loaded;
+  persistedSnapshot = loaded;
   return snapshot;
 }
 
@@ -235,6 +244,7 @@ async function drainPendingPatches(): Promise<void> {
       throw error;
     }
     inFlightPatch = null;
+    persistedSnapshot = merged;
     if (snapshotRevision === revisionAtWrite) {
       snapshot = merged;
     }

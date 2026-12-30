@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_APP_STATE_V1 } from "../../shared/app-state-types.ts";
 import {
   getAppStateSnapshot,
+  getPersistedAppStateSnapshot,
   flushAppState,
   loadSharedAppState,
   persistAppState,
@@ -437,6 +438,26 @@ describe("app-state-snapshot", () => {
     });
 
     await Promise.all([pending, flushAppState()]);
+  });
+
+  it("keeps persisted snapshot unchanged until patchAppState succeeds", async () => {
+    patchAppState.mockRejectedValueOnce(new Error("disk full"));
+    const write = persistAppState({
+      onboarding: { completedSetupRevision: 2 },
+    });
+    const flush = flushAppState();
+    await expect(write).rejects.toThrow("disk full");
+    await expect(flush).rejects.toThrow("disk full");
+    expect(getAppStateSnapshot().onboarding?.completedSetupRevision).toBe(2);
+    expect(getPersistedAppStateSnapshot().onboarding?.completedSetupRevision).toBeUndefined();
+
+    patchAppState.mockResolvedValueOnce({
+      version: 1,
+      recents: [],
+      onboarding: { completedSetupRevision: 2 },
+    });
+    await flushAppState();
+    expect(getPersistedAppStateSnapshot().onboarding?.completedSetupRevision).toBe(2);
   });
 });
 
