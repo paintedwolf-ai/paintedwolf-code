@@ -77,17 +77,21 @@ func (l *toolBatch) settleToolResult(
 		// Host answers carry no subsystem evidence.
 		evidenceKind = "host_answer"
 	}
-	if ctx.Err() != nil {
-		status = api.InvocationStatusInterrupted
-		evidenceKind = "user_stop"
-		if run.failure == nil {
-			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
-		}
-	} else if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
+	// Cancellation of the enclosing turn may arrive after the owner
+	// finished. Only the owner result can establish interruption.
+	program := run.captures.commandProgram
+	if program != nil && program.State == api.CommandProgramStateRejected {
 		status = api.InvocationStatusRejected
 		evidenceKind = "rejection"
 		run.invoked = run.captures.commandStarted
 		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(l.Tools.storedCode(ctx, toolCtx.Identity.SessionID, program.StopCode)).Details)
+	} else if (program != nil && program.State == api.CommandProgramStateInterrupted) ||
+		(run.failure != nil && run.failure.Code == policycode.ToolOwnerInterrupted.String()) {
+		status = api.InvocationStatusInterrupted
+		evidenceKind = "interrupted"
+		if run.failure == nil {
+			run.failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: true, OwnerRef: invocationFailureOwner(run.contract, run.captures)}
+		}
 	} else if !run.succeeded() {
 		status = api.InvocationStatusError
 		evidenceKind = "error"

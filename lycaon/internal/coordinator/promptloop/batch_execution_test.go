@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -232,5 +234,43 @@ func TestParallelBatchLiveHistoryMatchesReload(t *testing.T) {
 		if live, stored := guidance.IntentWindowHandles(commit.history, limit), guidance.IntentWindowHandles(reloaded, limit); !slices.Equal(live, stored) {
 			t.Fatalf("evidence sample of %d: live %v, reload %v", limit, live, stored)
 		}
+	}
+}
+
+func TestTurnCancellationDoesNotReplaceOwnerOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure *api.InvocationFailure
+		program *api.CommandProgramReceipt
+		want    api.InvocationStatus
+	}{
+		{"finished", nil, nil, api.InvocationStatusCompleted},
+		{"failed", &api.InvocationFailure{Code: policycode.ToolOwnerFailed.String()}, nil, api.InvocationStatusError},
+		{"interrupted", &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String()}, nil, api.InvocationStatusInterrupted},
+		{"program stopped", nil, &api.CommandProgramReceipt{State: api.CommandProgramStateInterrupted}, api.InvocationStatusInterrupted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ledger := newArgValidationLedger()
+			batch := &toolBatch{Tools: &toolInvocations{Deps: ToolsDeps{Invocations: ledger}}}
+			receipt, err := ledger.Begin(t.Context(), invocation.Start{ToolName: "command"})
+			testutil.FailErr(t, "open call", err)
+			run := toolInvocation{receipt: receipt, invoked: true, failure: tc.failure}
+			run.captures.commandProgram = tc.program
+			run.facts.Outcome = api.ToolResultOutcomeCompleted
+			if tc.failure != nil {
+				run.facts.Outcome = api.ToolResultOutcomeError
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			settled, err := batch.settleToolResult(ctx, api.ToolCall{Name: "command"}, tools.ToolContext{}, api.Message{ID: "result"}, run)
+			testutil.FailErr(t, "settle after cancellation", err)
+			got := settled.receipt
+			if got.Status != tc.want || !got.Invoked || (got.Failure == nil) != (tc.want == api.InvocationStatusCompleted) {
+				t.Fatalf("settlement = %+v, want %v with owner failure %v", got, tc.want, tc.failure)
+			}
+			if tc.want == api.InvocationStatusInterrupted && got.Failure.Code != policycode.ToolOwnerInterrupted.String() {
+				t.Fatalf("lost interruption cause: %+v", got.Failure)
+			}
+		})
 	}
 }
