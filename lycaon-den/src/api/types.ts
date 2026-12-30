@@ -22904,7 +22904,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Current or settled project removal outcome after cancellation */
-            200: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

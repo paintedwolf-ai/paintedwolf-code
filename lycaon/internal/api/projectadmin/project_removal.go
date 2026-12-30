@@ -105,7 +105,7 @@ func (s *Removal) HandleCancelProjectRemoval(w http.ResponseWriter, r *http.Requ
 		s.writeRemovalLookupError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, result)
+	httpio.WriteJSON(w, http.StatusAccepted, result)
 }
 
 // writeRemovalLookupError answers a failed read of a project's removal
