@@ -20,18 +20,12 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	if projectID == "" || detachedRootID == "" {
 		return
 	}
-	if m.processes != nil {
+	if m.processes != nil && m.projects != nil {
 		sessionIDs := m.projectSessionIDs(ctx, projectID)
-		if len(after) == 0 {
-			if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, "", nil, bgprocess.TerminationRootDetached); err != nil {
-				slog.WarnContext(ctx, "stop background commands after removing last root", "project_id", projectID, "root_id", detachedRootID, "err", err)
-			}
-		} else if m.projects != nil {
-			if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
-				if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
-					if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached); err != nil {
-						slog.WarnContext(ctx, "stop background commands under detached root", "project_id", projectID, "root_id", detachedRootID, "path", detached.Path, "err", err)
-					}
+		if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
+			if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
+				if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached); err != nil {
+					slog.WarnContext(ctx, "stop background commands under detached root", "project_id", projectID, "root_id", detachedRootID, "path", detached.Path, "err", err)
 				}
 			}
 		}
