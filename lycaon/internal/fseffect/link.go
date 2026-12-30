@@ -42,54 +42,57 @@ func HardLinkUnavailable(err error) bool {
 func (t rootLinkTarget) Open() (*os.File, error)     { return t.root.Open(t.name) }
 func (t rootLinkTarget) Lstat() (os.FileInfo, error) { return t.root.Lstat(t.name) }
 
-func platformLink(req LinkRequest) error {
+func platformLink(req LinkRequest) (PublicationState, error) {
 	loc, err := cleanLocation(req.Location)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	if req.Target == "" {
-		return fmt.Errorf("symbolic link target is empty")
+		return PublicationNotCommitted, fmt.Errorf("symbolic link target is empty")
 	}
 	unlock := lockTarget(loc)
 	defer unlock()
 	root, err := os.OpenRoot(loc.Root)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer func() { _ = root.Close() }()
 	parentRel, name := filepath.Split(loc.Rel)
 	parent, err := root.OpenRoot(filepath.Clean(parentRel))
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer func() { _ = parent.Close() }()
 	target := rootLinkTarget{root: parent, name: name}
 	if _, err := parent.Lstat(name); err == nil && !req.Replace {
-		return os.ErrExist
+		return PublicationNotCommitted, os.ErrExist
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return PublicationNotCommitted, err
 	}
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	tmp := ".paintedwolf-link-" + hex.EncodeToString(random[:])
 	if err := parent.Symlink(req.Target, tmp); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer func() { _ = parent.Remove(tmp) }()
 	if req.BeforeCommit != nil {
 		if err := req.BeforeCommit(target); err != nil {
-			return err
+			return PublicationNotCommitted, err
 		}
 	}
 	if _, err := parent.Lstat(name); err == nil && !req.Replace {
-		return os.ErrExist
+		return PublicationNotCommitted, os.ErrExist
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return PublicationNotCommitted, err
 	}
 	if err := parent.Rename(tmp, name); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
-	return SyncDirectory(root, filepath.Clean(parentRel))
+	if err := SyncDirectory(root, filepath.Clean(parentRel)); err != nil {
+		return PublicationReplaced, afterRename(err)
+	}
+	return PublicationDurable, nil
 }

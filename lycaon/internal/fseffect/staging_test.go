@@ -68,7 +68,7 @@ func TestReplaceStagingIsRegisteredOnlyForItsOwnEntry(t *testing.T) {
 func TestConditionalRemoveQuarantineIsRegistered(t *testing.T) {
 	root := t.TempDir()
 	testutil.FailErr(t, "seed target", os.WriteFile(filepath.Join(root, "notes.txt"), []byte("old"), 0o600))
-	err := Remove(RemoveRequest{Kind: RemoveFile,
+	_, err := Remove(RemoveRequest{Kind: RemoveFile,
 		Location: Location{Root: root, Rel: "notes.txt"},
 		BeforeCommit: func(Target) error {
 			quarantine := AddedEntry(t, root)

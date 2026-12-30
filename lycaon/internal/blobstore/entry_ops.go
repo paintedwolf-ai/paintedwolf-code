@@ -92,7 +92,7 @@ func (s Store) commitRemoval(cleanRel string, observed os.FileInfo, cutoff time.
 			return nil
 		},
 	}
-	if err := fseffect.Remove(req); err != nil {
+	if _, err := fseffect.Remove(req); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return true, nil
 		}

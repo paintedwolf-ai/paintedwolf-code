@@ -313,7 +313,7 @@ func (s *FileStore) Delete(ctx context.Context, projectID, path string) error {
 	if err != nil {
 		return err
 	}
-	err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+	_, err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location: fseffect.Location{Root: root, Rel: filepath.FromSlash(path)},
 		BeforeCommit: func(target fseffect.Target) error {
 			info, statErr := target.Lstat()

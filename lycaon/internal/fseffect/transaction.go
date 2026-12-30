@@ -127,7 +127,7 @@ type LinkRequest struct {
 }
 
 // Link creates or atomically replaces a symbolic link through a held parent.
-func Link(req LinkRequest) error { return platformLink(req) }
+func Link(req LinkRequest) (PublicationState, error) { return platformLink(req) }
 
 // ModeUpdateRequest describes a guarded permission change on one held entry.
 

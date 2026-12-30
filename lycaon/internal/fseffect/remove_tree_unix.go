@@ -52,7 +52,7 @@ func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result e
 		}
 		// A selected root may itself be a leaf. Check the entry moved
 		// aside, since the root name can change after Remove inspected it.
-		return removeAtQuarantine(&openedParent{fd: parent, name: name}, "", func(staged *openedParent) error {
+		_, err := removeAtQuarantine(&openedParent{fd: parent, name: name}, "", func(staged *openedParent) error {
 			actual, err := fspath.EntryIdentityAt(staged.fd, staged.name)
 			if err != nil {
 				return err
@@ -62,6 +62,7 @@ func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result e
 			}
 			return r.beforeUnlink()
 		})
+		return err
 	}
 	if !r.permitsDirectory(rel) {
 		return ErrPostcondition
@@ -190,7 +191,8 @@ func (r *TreeRemoval) removePlannedLeaf(fd int, name, rel string, mode uint32) e
 		}
 		return nil
 	}
-	return removeAtQuarantine(parent, quarantine, verify)
+	_, err := removeAtQuarantine(parent, quarantine, verify)
+	return err
 }
 
 func (r *TreeRemoval) removePlannedRegular(parent *openedParent, quarantine, rel string, entry TreeEntry) error {

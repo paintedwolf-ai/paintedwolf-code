@@ -14,23 +14,26 @@ import (
 )
 
 // Remove unlinks a file or empty directory without following symlinks.
-func Remove(req RemoveRequest) error {
+func Remove(req RemoveRequest) (PublicationState, error) {
 	parent, err := openParent(req.Location, false, 0)
 	if err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	defer parent.close()
 	if err := req.validate(); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	switch req.Kind {
 	case RemoveLink:
 		return removeLinkConditionally(parent, req.LinkSHA256)
 	case RemoveFolder:
 		if err := unix.Unlinkat(parent.fd, parent.name, unix.AT_REMOVEDIR); err != nil {
-			return err
+			return PublicationNotCommitted, err
 		}
-		return fsyncFD(parent.fd)
+		if err := fsyncFD(parent.fd); err != nil {
+			return PublicationReplaced, afterRename(err)
+		}
+		return PublicationDurable, nil
 	default:
 		return removeRegularConditionally(parent, req)
 	}
@@ -41,13 +44,13 @@ var (
 	testHookBeforeLinkVerify func()
 )
 
-func removeLinkConditionally(parent *openedParent, wantSHA string) error {
+func removeLinkConditionally(parent *openedParent, wantSHA string) (PublicationState, error) {
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent.fd, parent.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return err
+		return PublicationNotCommitted, err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFLNK {
-		return fmt.Errorf("symbolic link changed before removal")
+		return PublicationNotCommitted, fmt.Errorf("symbolic link changed before removal")
 	}
 	if testHookBeforeLinkStage != nil {
 		testHookBeforeLinkStage()
@@ -75,7 +78,7 @@ func removeLinkConditionally(parent *openedParent, wantSHA string) error {
 	})
 }
 
-func removeRegularConditionally(parent *openedParent, req RemoveRequest) error {
+func removeRegularConditionally(parent *openedParent, req RemoveRequest) (PublicationState, error) {
 	return removeAtQuarantine(parent, "", func(staged *openedParent) error {
 		target := targetAt{parent: staged}
 		info, err := target.Lstat()
@@ -92,17 +95,17 @@ func removeRegularConditionally(parent *openedParent, req RemoveRequest) error {
 	})
 }
 
-func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*openedParent) error) error {
+func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*openedParent) error) (PublicationState, error) {
 	parentFD := parent.fd
 	directory, err := fspath.EntryIdentityAt(parentFD, ".")
 	if err != nil {
-		return fmt.Errorf("identify removal parent: %w", err)
+		return PublicationNotCommitted, fmt.Errorf("identify removal parent: %w", err)
 	}
 	fresh := quarantine == ""
 	if fresh {
 		quarantine, err = unusedRemoveName(parent)
 		if err != nil {
-			return err
+			return PublicationNotCommitted, err
 		}
 	}
 	held := holdStaging(directory, quarantine)
@@ -114,25 +117,28 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 	}
 	if err != nil {
 		held.abandon()
-		return fmt.Errorf("stage removal: %w", err)
+		return PublicationNotCommitted, fmt.Errorf("stage removal: %w", err)
 	}
 	defer held.retire()
 	stagedParent := *parent
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
 		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return errors.Join(err, restoreErr)
+			return PublicationNotCommitted, errors.Join(err, restoreErr)
 		}
-		return err
+		return PublicationNotCommitted, err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
 		commitErr := fmt.Errorf("commit removal: %w", err)
 		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return errors.Join(commitErr, restoreErr)
+			return PublicationNotCommitted, errors.Join(commitErr, restoreErr)
 		}
-		return commitErr
+		return PublicationNotCommitted, commitErr
 	}
-	return fsyncFD(parentFD)
+	if err := fsyncFD(parentFD); err != nil {
+		return PublicationReplaced, afterRename(err)
+	}
+	return PublicationDurable, nil
 }
 
 func restoreStagedEntry(parentFD int, quarantine, name string) error {
