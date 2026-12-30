@@ -323,18 +323,38 @@ print(json.dumps({"pandas_version": pd.__version__, "import_ms": round(imp_ms, 2
 		if !strings.Contains(string(joinedBytes), "0001,0010,2,widget") || !strings.Contains(string(joinedBytes), "0004,0099,3,") {
 			t.Fatalf("unexpected host joined.csv:\n%s", string(joinedBytes))
 		}
-		// Verify ordinary file audit receipts were recorded
-		var receiptCount int
-		err = filepath.WalkDir(receiptDir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr == nil && !d.IsDir() {
-				receiptCount++
+		// Verify persisted audit receipts for this pandas execution cover both outputs.
+		receiptStore, err := portablepython.NewFileReceiptStore(receiptDir)
+		contractcheck.FailErr(t, "open receipt store for pandas", err)
+		execs, err := receiptStore.LoadExecutions()
+		contractcheck.FailErr(t, "load persisted executions for pandas", err)
+		foundExec := false
+		for _, rec := range execs {
+			if rec.ExecutionID == resp.ExecutionID {
+				foundExec = true
+				break
 			}
-			return walkErr
-		})
-		contractcheck.FailErr(t, "walk receipts", err)
-		if receiptCount == 0 {
-			t.Fatalf("expected file audit receipts in %s, got 0", receiptDir)
 		}
+		if !foundExec {
+			t.Fatalf("expected persisted execution receipt for %q in %s", resp.ExecutionID, receiptDir)
+		}
+		pubs, err := receiptStore.LoadPublications(resp.ExecutionID)
+		contractcheck.FailErr(t, "load persisted publications for pandas", err)
+		publishedTargets := make(map[string]bool, len(pubs))
+		for _, pub := range pubs {
+			if pub.Record.ExecutionID != resp.ExecutionID {
+				t.Fatalf("unexpected publication execution %q (want %q)", pub.Record.ExecutionID, resp.ExecutionID)
+			}
+			if pub.Record.CommittedRevision != nil {
+				publishedTargets[pub.Record.Target.RelPath] = true
+			}
+		}
+		for _, wantTarget := range []string{"out/summary.csv", "out/joined.csv"} {
+			if !publishedTargets[wantTarget] {
+				t.Fatalf("missing persisted publication receipt for %q under execution %q (got %v)", wantTarget, resp.ExecutionID, publishedTargets)
+			}
+		}
+		receiptCount := len(pubs)
 		summary.PandasImportMS = out.ImportMS
 		summary.PandasPeakMemPages = resp.Usage.PeakMemoryPages
 		t.Logf("pandas 2.2.3 import=%.2fms wall=%dms peak_pages=%d work=%d receipts=%d",
