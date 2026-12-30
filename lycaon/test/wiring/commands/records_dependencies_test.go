@@ -156,7 +156,7 @@ func TestCallsReachTheExportsOfAnotherProject(t *testing.T) {
 	)
 	joinsWant(t, "links", joinsRead(t, run, link, 3), deal, sum)
 	joinsWant(t, "control: any package with that name in its clause",
-		joinsRead(t, run, joinsWithout(t, joinsWithout(t, joinsWithout(t, link, " AND p.name = r.name"), " AND e.module = i.module"), "p.ecosystem = r.ecosystem AND "), 3),
+		joinsRead(t, run, joinsWithout(t, joinsWithout(t, joinsWithout(t, link, " AND p.name = r.name"), " AND e.module = i.module"), " AND p.ecosystem = r.ecosystem"), 3),
 		deal, "shop.go|8|v3.0.1|||Deal|near/deck.go|3", sum, "web/cart.js|3|^1.0.0||1.5.0|sum|tally/index.js|1")
 
 	// The exporter's package clause decides, not the module's path.

@@ -40,7 +40,7 @@ packages:
 snapshots:
   left@1.0.0(shared@1.0.0):
     dependencies:
-      own: 1.0.0
+      own: link:packages/own
       shared: 1.0.0
   right@1.0.0:
     dependencies:
@@ -322,9 +322,16 @@ snapshots:
 
 func TestMissingMandatoryDependencyLeavesTheLockIncomplete(t *testing.T) {
 	for _, field := range []string{"dependencies", "devDependencies"} {
-		_, err := Parse("package-lock.json", []byte(`{"lockfileVersion":3,"packages":{"":{"`+field+`":{"missing":"1"}}}}`))
-		if err == nil {
-			t.Errorf("missing %s entry treated as optional", field)
+		for file, text := range map[string]string{
+			"package-lock.json": `{"lockfileVersion":3,"packages":{"":{"` + field + `":{"missing":"1"}}}}`,
+			"pnpm-lock.yaml":    "lockfileVersion: '9.0'\nimporters:\n  .:\n    " + field + ": {missing: {version: '1'}}\n",
+		} {
+			if _, err := Parse(file, []byte(text)); err == nil {
+				t.Errorf("%s: missing %s entry treated as optional", file, field)
+			}
 		}
+	}
+	if _, err := Parse("pnpm-lock.yaml", []byte("lockfileVersion: '9.0'\nsnapshots:\n  left@1:\n    dependencies: {missing: '1'}\n")); err == nil {
+		t.Error("missing transitive dependency treated as optional")
 	}
 }

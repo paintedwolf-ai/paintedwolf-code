@@ -163,20 +163,24 @@ func (g *Graph) addPNPM(lock pnpmLock, document int) error {
 		_, ok := lock.Snapshots[value]
 		return prefix + value, ok
 	}
-	for _, importer := range lock.Importers {
-		for _, group := range []map[string]pnpmRequirement{importer.Dependencies, importer.DevDependencies, importer.OptionalDependencies} {
+	for path, importer := range lock.Importers {
+		for i, group := range []map[string]pnpmRequirement{importer.Dependencies, importer.DevDependencies, importer.OptionalDependencies} {
 			for name, r := range group {
 				if id, ok := resolve(name, r.Version); ok {
 					g.require(id, name)
+				} else if i < 2 && !strings.HasPrefix(r.Version, "link:") {
+					return unknown(path, name)
 				}
 			}
 		}
 	}
 	for from, s := range lock.Snapshots {
-		for _, group := range []map[string]string{s.Dependencies, s.OptionalDependencies} {
+		for i, group := range []map[string]string{s.Dependencies, s.OptionalDependencies} {
 			for name, value := range group {
 				if to, ok := resolve(name, value); ok {
 					g.link(prefix+from, to)
+				} else if i == 0 && !strings.HasPrefix(value, "link:") {
+					return unknown(from, name)
 				}
 			}
 		}
