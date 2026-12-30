@@ -48,8 +48,8 @@ type TranscriptChipTarget = {
 export function transcriptChipTarget(
   chip: TranscriptAttachmentChip,
 ): TranscriptChipTarget | null {
-  const path = chip.path?.trim();
-  if (!path) return null;
+  const path = chip.path;
+  if (!path?.trim()) return null;
   if (chip.kind === "path-file") {
     return {
       path,
@@ -119,12 +119,12 @@ function retrievalKind(
 function chipFromPart(part: MessageContentPart, index: number): TranscriptAttachmentChip | null {
   const origin = part.origin;
   if (origin === MESSAGE_ORIGIN.ATTACHMENT) {
-    const source = part.source?.trim();
+    const source = part.source;
     const mime = part.media_type?.trim();
     const blobId = part.blob_id?.trim();
     const byteLength = part.size_bytes;
     if (
-      !source ||
+      !source?.trim() ||
       !mime ||
       !blobId ||
       byteLength == null ||
@@ -151,8 +151,8 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
     if (!kind) return null;
     const mime = part.media_type?.trim();
     if (kind === "path-folder" || kind === "external-folder") {
-      const source = part.path?.trim();
-      if (!source) return null;
+      const source = part.path;
+      if (!source?.trim()) return null;
       return {
         id: `part-${index}`,
         kind,
@@ -178,8 +178,8 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
         mime,
       };
     }
-    const source = part.path?.trim();
-    if (!source) return null;
+    const source = part.path;
+    if (!source?.trim()) return null;
     const range = normalizeLineRange(part.start_line, part.end_line);
     return {
       id: `part-${index}`,

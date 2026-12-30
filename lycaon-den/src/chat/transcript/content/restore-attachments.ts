@@ -31,7 +31,7 @@ function chipToPending(
   const { projectId, roots } = args;
   switch (chip.kind) {
     case "path-file": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       const rootId = chipRootId(chip, roots);
       if (!rootId) return null;
@@ -49,7 +49,7 @@ function chipToPending(
       };
     }
     case "path-folder": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       const rootId = chipRootId(chip, roots);
       if (!rootId) return null;
@@ -65,7 +65,7 @@ function chipToPending(
     }
     case "external-file":
     case "external-folder": {
-      const path = chip.path?.trim();
+      const path = chip.path;
       if (!path) return null;
       return chip.kind === "external-folder" ? { id: newId(), kind: "external-folder", name: chip.label, projectId, path }
         : { id: newId(), kind: "external-file", name: chip.label, projectId, path, mediaType: chip.mime, startLine: chip.startLine, endLine: chip.endLine };
