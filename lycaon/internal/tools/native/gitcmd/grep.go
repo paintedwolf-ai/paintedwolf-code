@@ -226,7 +226,7 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		return nil, nil, 0, err
 	}
 	for i := range sources {
-		if folders := places[sources[i].tree]; len(folders) > 0 {
+		if folders := places[sources[i].tree]; sources[i].prefix && len(folders) > 0 {
 			sources[i].folders = folders
 		}
 	}

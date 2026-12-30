@@ -311,7 +311,7 @@ func (p Prepared) run(ctx context.Context, tc tools.ToolContext, streams command
 	if err != nil {
 		return 0, err
 	}
-	diagnostics, status, err := p.read(ctx, dir, repo.Root, read.args, places, out)
+	diagnostics, status, err := p.read(ctx, dir, repo.Root, read, places, out)
 	if out.err != nil {
 		return 0, out.err
 	}

@@ -23,8 +23,10 @@ var startsAtHead = map[string]bool{"git log": true, "git show": true}
 // pinnedRead is a read form with its revisions replaced by object names, so
 // every step of the read sees the same objects.
 type pinnedRead struct {
-	args    []string
-	objects []string
+	args       []string
+	objects    []string
+	treeLabels map[int]string
+	diffSides  []string
 }
 
 // pin resolves the revisions of a read form once. What Git cannot resolve stays
@@ -37,11 +39,7 @@ func (p Prepared) pin(ctx context.Context, dir string) (pinnedRead, error) {
 		return read, nil
 	}
 	resolve := func(selector string) (string, error) {
-		object, err := git.ResolveOptionalObject(ctx, dir, selector)
-		if err != nil {
-			return "", ctx.Err()
-		}
-		return object, nil
+		return git.ResolveOptionalObject(ctx, dir, selector)
 	}
 	readsObjects := name == "git show" || name == "git diff" || name == "git ls-tree" || name == "git cat-file" && has(p.Argv, "-p")
 	values := valueOptions(command.spec)
@@ -122,27 +120,24 @@ func (p Prepared) pin(ctx context.Context, dir string) (pinnedRead, error) {
 			if err != nil {
 				return read, err
 			}
-			if name == "git show" && len(pinned) == 1 {
-				// Git heads a tree's entries with the name as written.
-				object, err := resolve(pinned[0])
-				if err != nil {
-					return read, err
-				}
-				if object != "" {
-					tree, err := resolve(object + "^{tree}")
-					if err != nil {
-						return read, err
-					}
-					if tree != "" && object == tree {
-						pinned = []string{word}
-					}
-				}
-			}
 			// Without --, a word that names a file is a path, or a mistake Git reports.
 			if len(pinned) == 0 || !pathsMarked && name != "git ls-tree" && name != "git cat-file" && exists(word) {
 				inRevisions = name == "git blame"
 				pinned = []string{word}
 			} else {
+				if name == "git show" && len(pinned) == 1 && pinned[0] != word {
+					if read.treeLabels == nil {
+						read.treeLabels = map[int]string{}
+					}
+					read.treeLabels[len(args)] = word
+				}
+				if name == "git diff" {
+					if named {
+						read.diffSides = append(read.diffSides, word)
+					} else {
+						read.diffSides = append(read.diffSides, objects...)
+					}
+				}
 				read.objects = append(read.objects, objects...)
 				revisions = true
 			}

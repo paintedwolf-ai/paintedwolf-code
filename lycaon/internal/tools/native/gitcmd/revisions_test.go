@@ -52,22 +52,30 @@ func TestPinnedReadsOutliveMovingRevisions(t *testing.T) {
 			if !served {
 				t.Fatalf("no command %q", words[0])
 			}
-			read, err := Prepared{command: &command{spec: spec, args: words}}.pin(t.Context(), dir)
+			prepared := Prepared{command: &command{spec: spec, args: words}}
+			read, err := prepared.pin(t.Context(), dir)
 			testutil.FailErr(t, "pin the revisions", err)
-			before := gittest.Run(t, dir, words...)
-			if after := gittest.Run(t, dir, read.args...); after != before {
-				t.Fatalf("%q printed:\n%s\nGit prints:\n%s", read.args, after, before)
+			run := func() string {
+				if len(read.treeLabels) == 0 {
+					return gittest.Run(t, dir, read.args...)
+				}
+				var out strings.Builder
+				diagnostics, status, err := prepared.read(t.Context(), dir, dir, read, nil, &out)
+				if err != nil || status != 0 {
+					t.Fatalf("read %q: %s, status %d, error %v", read.args, diagnostics, status, err)
+				}
+				return out.String()
 			}
-			if words[0] == "show" && strings.HasSuffix(form, ":data") {
-				// Git heads a tree with the name as written, so that stays.
-				return
+			before := gittest.Run(t, dir, words...)
+			if after := run(); after != before {
+				t.Fatalf("%q printed:\n%s\nGit prints:\n%s", read.args, after, before)
 			}
 			for _, branch := range []string{"main", "side"} {
 				gittest.Run(t, dir, "update-ref", "refs/heads/"+branch, strings.TrimSpace(gittest.Run(t, dir, "commit-tree", "-p", branch, "-m", "moved", "v1^{tree}")))
 			}
 			gittest.Run(t, dir, "tag", "-f", "kept", "v1:notes.txt")
 			gittest.Run(t, dir, "tag", "-f", "v1", "side")
-			if after := gittest.Run(t, dir, read.args...); after != before {
+			if after := run(); after != before {
 				t.Fatalf("%q changed with the branches:\n%s\nbefore:\n%s", read.args, after, before)
 			}
 		})

@@ -4,12 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
@@ -76,74 +72,51 @@ func historyPath(ctx context.Context, root, object string) (string, bool, error)
 	return latestHistory.names[latestHistory.objects[at].name], true, nil
 }
 
-// historyState identifies the refs and the reflog, which every commit, reset and
-// amendment changes.
+// Use the same starting commits as the walk, including commits known only
+// through a reflog. Reflog file locations and timestamps are not identities.
 func historyState(ctx context.Context, root string) (string, error) {
 	var out bytes.Buffer
-	for _, args := range [][]string{
-		{"for-each-ref", "--format=%(objectname) %(refname)"},
-		{"rev-parse", "--verify", "--quiet", "HEAD"},
-		{"rev-parse", "--path-format=absolute", "--git-path", "logs/HEAD"},
-	} {
-		_, status, err := gitexec.RunTo(ctx, root, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: ReadCommandTimeout}, &out)
-		// A repository without a commit has no HEAD.
-		if err != nil || status != 0 && args[2] != "--quiet" {
-			return "", errors.Join(err, fmt.Errorf("read the state of the Git history: git %s: status %d", args[0], status))
-		}
+	_, status, err := gitexec.RunTo(ctx, root, []string{"rev-list", "--all", "--reflog", "--no-walk=unsorted"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: ReadCommandTimeout}, &out)
+	if err != nil {
+		return "", err
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	log, err := os.Stat(filepath.FromSlash(lines[len(lines)-1]))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return "", fmt.Errorf("read the state of the Git reflog: %w", err)
-	default:
-		fmt.Fprintf(&out, "%d %d", log.Size(), log.ModTime().UnixNano())
+	if status != 0 {
+		return "", fmt.Errorf("read Git history tips: status %d", status)
 	}
 	return out.String(), nil
 }
 
 func readHistory(ctx context.Context, root string) (objectHistory, error) {
-	reader := historyReader{known: map[string]int{}}
-	_, status, err := gitexec.RunTo(ctx, root, []string{"rev-list", "--all", "--reflog", "--objects"},
-		gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: ReadCommandTimeout}, &reader)
-	if err != nil || status != 0 {
-		return objectHistory{}, errors.Join(err, fmt.Errorf("read the Git history: status %d", status))
+	var history objectHistory
+	var id objectID
+	known := map[string]int{}
+	err := gitexec.RunRecords(ctx, root, []string{"rev-list", "--all", "--reflog", "--objects", "-z"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: ReadCommandTimeout}, func(record []byte) error {
+			key, value, field := bytes.Cut(record, []byte("="))
+			if !field {
+				var ok bool
+				id, ok = parseObjectID(record)
+				if !ok {
+					return fmt.Errorf("invalid Git history object %q", record)
+				}
+				return nil
+			}
+			if string(key) != "path" {
+				return nil
+			}
+			at, seen := known[string(value)]
+			if !seen {
+				at = len(history.names)
+				known[string(value)] = at
+				history.names = append(history.names, string(value))
+			}
+			history.objects = append(history.objects, placedObject{id: id, name: at})
+			return nil
+		})
+	if err != nil {
+		return objectHistory{}, err
 	}
-	slices.SortFunc(reader.objects, comparePlaced)
-	return objectHistory{objects: reader.objects, names: reader.names}, nil
-}
-
-// historyReader reads the lines "OBJECT PATH". A whole tree has an empty path
-// and a commit none.
-type historyReader struct {
-	objects []placedObject
-	names   []string
-	known   map[string]int
-	pending []byte
-}
-
-func (r *historyReader) Write(raw []byte) (int, error) {
-	r.pending = append(r.pending, raw...)
-	rest := r.pending
-	for {
-		line, after, whole := bytes.Cut(rest, []byte("\n"))
-		if !whole {
-			r.pending = append(r.pending[:0], rest...)
-			return len(raw), nil
-		}
-		rest = after
-		object, name, placed := bytes.Cut(line, []byte(" "))
-		id, ok := parseObjectID(object)
-		if !ok || !placed {
-			continue
-		}
-		at, seen := r.known[string(name)]
-		if !seen {
-			at = len(r.names)
-			r.known[string(name)] = at
-			r.names = append(r.names, string(name))
-		}
-		r.objects = append(r.objects, placedObject{id: id, name: at})
-	}
+	slices.SortFunc(history.objects, comparePlaced)
+	return history, nil
 }

@@ -69,3 +69,31 @@ func leaveTreeEntry(files sandbox.LeftOutFiles, folders []string, name string) b
 	}
 	return true
 }
+
+func (r leavingRead) treeFolders(shown shownObject) []string {
+	if _, named := revisionPath(shown.word); named {
+		return []string{shown.base}
+	}
+	return r.places.folders(shown.tree, r.root)
+}
+
+// A subtree comparison reports names relative to each side. Excluding a
+// changed entry on either side excludes that relative name from the diff.
+func (r leavingRead) heldDifference(name string) string {
+	if name == "" {
+		return ""
+	}
+	for _, side := range r.diffSides {
+		folders := r.places.folders(side, r.root)
+		if path, named := revisionPath(side); named {
+			folders = []string{revisionFile(r.dir, r.root, path)}
+		}
+		if leaveTreeEntry(r.files, folders, name) {
+			return name
+		}
+	}
+	if len(r.diffSides) == 1 && r.files.Leave(filepath.Join(r.root, filepath.FromSlash(name))) {
+		return name
+	}
+	return ""
+}

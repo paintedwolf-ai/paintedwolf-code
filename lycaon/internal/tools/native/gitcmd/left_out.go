@@ -36,9 +36,9 @@ var nameListings = map[string]nameListing{
 type leavingRead struct {
 	p         Prepared
 	dir, root string
-	args      []string
-	files     sandbox.LeftOutFiles
-	places    objectPlaces
+	pinnedRead
+	files  sandbox.LeftOutFiles
+	places objectPlaces
 }
 
 // leavesOut returns what a read under ctx leaves out, or nil when that is
@@ -56,9 +56,10 @@ func holding(files sandbox.LeftOutFiles) sandbox.LeftOutFiles {
 
 // read streams the output of a read form, whose revisions args pins, and
 // returns Git's diagnostics and status.
-func (p Prepared) read(ctx context.Context, dir, root string, args []string, places objectPlaces, out io.Writer) ([]byte, int, error) {
-	r := leavingRead{p: p, dir: dir, root: root, args: args, files: leavesOut(ctx), places: places}
-	if r.files == nil {
+func (p Prepared) read(ctx context.Context, dir, root string, read pinnedRead, places objectPlaces, out io.Writer) ([]byte, int, error) {
+	r := leavingRead{p: p, dir: dir, root: root, pinnedRead: read, files: leavesOut(ctx), places: places}
+	args := read.args
+	if r.files == nil && len(read.treeLabels) == 0 {
 		return r.run(ctx, args, nil, out)
 	}
 	switch p.command.spec.Name {
@@ -89,7 +90,7 @@ func (r leavingRead) list(ctx context.Context, args []string, out io.Writer) ([]
 // readListed runs a form that takes pathspecs without the held files it lists.
 func (r leavingRead) readListed(ctx context.Context, args []string, out io.Writer) ([]byte, int, error) {
 	listing, ok := nameListings[args[0]]
-	if !ok {
+	if !ok || r.files == nil {
 		return r.run(ctx, args, nil, out)
 	}
 	excluded, diagnostics, status, err := r.excluded(ctx, listing.of(args))
@@ -156,6 +157,9 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 // itself, or nothing, and records it as left out.
 func (r leavingRead) held(name string) string {
 	name = strings.TrimSuffix(name, "/")
+	if len(r.diffSides) > 0 {
+		return r.heldDifference(name)
+	}
 	at := func(rel string) string { return filepath.Join(r.root, filepath.FromSlash(rel)) }
 	if name == "" || !r.files.Holds(at(name)) {
 		return ""
@@ -270,7 +274,7 @@ func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, e
 			return nil, 0, err
 		}
 		if files := holding(r.files.ForNames()); shown.tree != "" && files != nil {
-			lines, err := r.treeLines(ctx, shown.listing(), r.places.folders(shown.tree, shown.base), files, out)
+			lines, err := r.treeLines(ctx, shown.listing(), r.treeFolders(shown), files, out)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -282,7 +286,7 @@ func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, e
 
 // shownObject is what one operand of git show or git cat-file selects.
 type shownObject struct {
-	word string
+	word, label string
 	// tree is set for a tree, whose entries lie in base.
 	tree, base string
 	// blob is contents alone.
@@ -363,19 +367,19 @@ func (r leavingRead) showSection(ctx context.Context, options []string, section 
 		return append(args, paths...)
 	}
 	if section[0].tree != "" {
-		if files := holding(r.files.ForNames()); files != nil {
-			lines, err := r.treeLines(ctx, section[0].listing(), r.places.folders(section[0].tree, section[0].base), files, out)
+		lines := &keptLines{out: out, end: '\n'}
+		if r.files != nil {
+			var err error
+			lines, err = r.treeLines(ctx, section[0].listing(), r.treeFolders(section[0]), holding(r.files.ForNames()), out)
 			if err != nil {
 				return nil, 0, err
 			}
-			// Git heads the entries with the tree's name and an empty line.
-			lines.header = 2
-			out = lines
 		}
-		return r.run(ctx, form(section), nil, out)
+		lines.header, lines.label = 2, section[0].label
+		return r.run(ctx, form(section), nil, lines)
 	}
 	changes := slices.DeleteFunc(slices.Clone(section), func(o shownObject) bool { return o.blob })
-	if len(changes) == 0 || has(r.p.Argv, "-s") {
+	if r.files == nil || len(changes) == 0 || has(r.p.Argv, "-s") {
 		return r.run(ctx, form(section), nil, out)
 	}
 	listed := nameListings["show"].of(form(changes))
@@ -417,6 +421,7 @@ func (r leavingRead) shownObjects(ctx context.Context) (options []string, object
 				paths = append(paths, word)
 				continue
 			}
+			object.label = r.treeLabels[i+1]
 			objects = append(objects, object)
 		}
 	}
@@ -442,6 +447,7 @@ func (r leavingRead) treeLines(ctx context.Context, args []string, folders []str
 type keptLines struct {
 	out     io.Writer
 	header  int
+	label   string
 	keep    []bool
 	end     byte
 	pending []byte
@@ -457,6 +463,9 @@ func (k *keptLines) Write(raw []byte) (int, error) {
 		record := k.pending[:at+1]
 		k.pending = k.pending[at+1:]
 		if k.header > 0 {
+			if k.header == 2 && k.label != "" {
+				record = fmt.Appendf(nil, "tree %s\n", k.label)
+			}
 			k.header--
 		} else if len(k.keep) > 0 {
 			kept := k.keep[0]

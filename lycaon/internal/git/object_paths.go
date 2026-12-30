@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -131,7 +133,13 @@ func filesNowHolding(ctx context.Context, root, object string, length int64, lis
 		}
 		rel := filepath.FromSlash(name)
 		info, err := tree.Stat(rel, false, nil)
-		if err != nil || !info.Mode.IsRegular() || info.Size != length {
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode.IsRegular() || info.Size != length {
 			continue
 		}
 		file, _, err := tree.OpenCanonicalFile(rel)
