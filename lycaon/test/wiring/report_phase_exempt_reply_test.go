@@ -179,7 +179,7 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 		},
 	})
 	script := &CitableScriptLLM{}
-	h := BuildForTest(t, WithLLMClient(script), WithManifestRegistry(map[string]workflowdef.Manifest{
+	h := BuildForTest(t, WithoutCoordinatorLoop(), WithLLMClient(script), WithManifestRegistry(map[string]workflowdef.Manifest{
 		manifest.ID + "@" + manifest.Version: manifest,
 	}))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -224,7 +224,7 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 	testutil.FailErr(t, "get messages after failure", err)
 	var blockedReport *wire.Message
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == wire.MessageRoleAssistant && msgs[i].Kind == wire.MessageKindCompletionReport {
+		if msgs[i].WorkflowRunID == run.ID && msgs[i].Role == wire.MessageRoleAssistant && msgs[i].Kind == wire.MessageKindCompletionReport {
 			blockedReport = &msgs[i]
 			break
 		}
