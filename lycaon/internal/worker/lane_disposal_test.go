@@ -137,7 +137,7 @@ func (f *workerToolsFixture) claimRound(t *testing.T, jobID string) *api.WorkerT
 func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	claimed := f.claimRound(t, "job-1")
-	won, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, keptChanges{checkpointID: "checkpoint-1"}, "")
+	won, _, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, keptChanges{checkpointID: "checkpoint-1"}, "")
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
@@ -164,7 +164,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 
 	claimed = f.claimRound(t, "job-3")
-	won, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, keptChanges{}, "")
+	won, _, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, keptChanges{}, "")
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
@@ -270,7 +270,10 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 							t.Fatalf("completed with missing repository: won=%v err=%v", won, err)
 						}
 						var returned bool
-						won, returned, err = settleFailedClaim(ctx, q, q.reads, task, err)
+						won, returned, err = settleFailedClaim(ctx, q, q.reads, task, err, func() error {
+							t.Fatal("a missing repository cannot be resurveyed")
+							return nil
+						})
 						if returned {
 							t.Fatal("accepted report retried despite missing repository")
 						}
