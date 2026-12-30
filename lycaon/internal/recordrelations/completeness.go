@@ -28,6 +28,9 @@ const (
 	ReasonNotCompleted IncompleteReason = "not_completed"
 	// ReasonNotStarted says that the work an answer needs was never done.
 	ReasonNotStarted IncompleteReason = "not_started"
+	// ReasonWithheldKind names a kind of rows that the reader may not see, in a
+	// relation that has rows of another kind too.
+	ReasonWithheldKind IncompleteReason = "withheld_kind"
 )
 
 var incompleteReasons = []IncompleteReason{
@@ -42,6 +45,7 @@ var incompleteReasons = []IncompleteReason{
 	ReasonUnreadable,
 	ReasonNotCompleted,
 	ReasonNotStarted,
+	ReasonWithheldKind,
 }
 
 // ValidIncompleteReason reports whether r is in the closed reason set.
@@ -51,9 +55,6 @@ func ValidIncompleteReason(r IncompleteReason) bool {
 
 // Allows reports whether a relation with completeness rule c may report reason r.
 func (c Completeness) Allows(r IncompleteReason) bool {
-	if !ValidIncompleteReason(r) {
-		return false
-	}
 	if r == ReasonBudget {
 		return true
 	}
@@ -71,6 +72,14 @@ func (c Completeness) Allows(r IncompleteReason) bool {
 	default:
 		return false
 	}
+}
+
+// MayReport reports whether a read of the relation may be incomplete for reason.
+func (r Relation) MayReport(reason IncompleteReason) bool {
+	if reason == ReasonWithheldKind || reason == ReasonUnreadable {
+		return len(r.FurtherKinds) > 0
+	}
+	return r.Completeness.Allows(reason)
 }
 
 // Incomplete reports one typed gap a reader could not enumerate in scope.
@@ -95,7 +104,7 @@ func validateIncomplete(rel Relation, items []Incomplete) ([]CoverageEntry, erro
 	}
 	out := make([]CoverageEntry, len(items))
 	for i, item := range items {
-		if !rel.Completeness.Allows(item.Reason) {
+		if !rel.MayReport(item.Reason) {
 			return nil, fmt.Errorf("record relation %s (%s) cannot report incomplete reason %q", rel.Name, rel.Completeness, item.Reason)
 		}
 		if item.Count < 1 {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,6 +44,9 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 	if err := publishScanSummary(ctx, qtx, scan); err != nil {
 		return err
 	}
+	if err := recordScanTaskTx(ctx, qtx, tx, scan.ID, scan.Status); err != nil {
+		return err
+	}
 	if s.outbox == nil {
 		return nil
 	}
@@ -72,6 +76,31 @@ func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) er
 			LongRunningAt:  scan.LongRunningAt,
 			LongRunning:    scan.LongRunning,
 		})
+}
+
+// recordScanTaskTx records the scan's progress for the sessions bound to it,
+// and its completion once it has ended.
+func recordScanTaskTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID string, status api.CodeScanStatus) error {
+	bound, err := qtx.CountScanSessions(ctx, scanID)
+	if err != nil || bound == 0 {
+		return err
+	}
+	if err := questionledgers.RecordTaskStartedTx(ctx, tx, "scan", scanID); err != nil {
+		return err
+	}
+	mapping, err := questionledgers.MapScanStatus(status)
+	if err != nil || mapping.State != questionledgers.TaskDone {
+		return err
+	}
+	if err := questionledgers.AppendEventTx(ctx, tx, questionledgers.EventInput{
+		Kind:           "scan_finished",
+		TaskID:         scanID,
+		SourceRecordID: scanID,
+		TaskOutcome:    string(mapping.Outcome),
+	}); err != nil {
+		return err
+	}
+	return questionledgers.RecordTaskSettledTx(ctx, tx, "scan", scanID)
 }
 
 func (s *transactions) notify() {

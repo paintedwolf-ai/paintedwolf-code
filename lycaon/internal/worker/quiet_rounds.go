@@ -24,8 +24,9 @@ type QuietRounds struct {
 	// PauseEnded is when a workflow run last resumed from a pause; zero when
 	// it never paused.
 	PauseEnded func(ctx context.Context, runID string) time.Time
-	// Notify delivers a round notice to the worker's coordinator.
-	Notify func(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts)
+	// Notify records and delivers a round notice to the worker's coordinator.
+	// One that fails is raised again at the next check.
+	Notify func(ctx context.Context, parentID string, facts kick.WorkerRoundNoticeFacts) error
 	After  time.Duration
 	Now    func() time.Time
 
@@ -82,7 +83,13 @@ func (q *QuietRounds) Check(ctx context.Context) {
 			delete(q.openWindow, task.ID)
 		}
 		if spawn.ThresholdCrossed(int64(jobPrev.Sub(since)), int64(now.Sub(since)), int64(after)) {
-			q.Notify(ctx, task.ParentSessionID, quietFacts(task, now, now.Sub(since)))
+			if err := q.Notify(ctx, task.ParentSessionID, quietFacts(task, now, since, int64(after))); err != nil {
+				workerPollerLog.Warn("raise quiet round notice", "job_id", task.ID, "error", err)
+				if q.openWindow == nil {
+					q.openWindow = make(map[string]time.Time)
+				}
+				q.openWindow[task.ID] = jobPrev
+			}
 		}
 	}
 	for id := range q.openWindow {
@@ -152,10 +159,12 @@ func roundStartTime(task *api.WorkerTask) time.Time {
 	return task.CreatedAt
 }
 
-func quietFacts(task *api.WorkerTask, now time.Time, quiet time.Duration) kick.WorkerRoundNoticeFacts {
+func quietFacts(task *api.WorkerTask, now, since time.Time, after int64) kick.WorkerRoundNoticeFacts {
+	quiet := now.Sub(since)
 	facts := kick.WorkerRoundNoticeFacts{
 		JobID: task.ID, AgentType: task.AgentType, Kind: kick.RoundNoticeQuiet,
-		ModelCalls: task.ToolLoopsUsed, QuietFor: quiet,
+		ModelCalls: task.ToolLoopsUsed, QuietSince: since, QuietFor: quiet,
+		Threshold: spawn.ReachedThreshold(int64(quiet), after),
 	}
 	switch {
 	case task.Status == api.WorkerStatusPending:

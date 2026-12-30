@@ -129,6 +129,7 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		if err != nil && !errors.Is(err, workspace.ErrUnavailable) {
 			tctx.Host.DatabaseFault = err
 		}
+		tctx.Host.BindRecordReadersForReach = m.recordReadersForReach
 		tctx.Host.BindRecords = m.recordBinding(sess)
 	}
 	m.attachRepoSizeFact(ctx, &tctx)

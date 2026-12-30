@@ -35,30 +35,31 @@ type Workers interface {
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore        Sessions
-	transcriptStore     Transcript
-	workspace           *sessionscope.Service
-	limits              *limits.Service
-	profiles            *profiles.Service
-	captures            *checkpointcontrol.Capture
-	execution           *execution.Lifetime
-	projects            Projects
-	workers             Workers
-	loopbackProv        tools.LoopbackEndpointObserver
-	SourceLedger        sourceledger.Recorder
-	outsideReads        sourceledger.ChatFileRecorder
-	history             tools.SourceHistory
-	commands            sourceledger.CommandWindowOpener
-	gitMutations        tools.SourceGitMutations
-	observations        *sourceledger.Inventory
-	sourceMutations     sourceeffect.Journal
-	checkoutUsage       tools.CheckoutUsageRecorder
-	editorDocuments     tools.EditorDocuments
-	CredentialFiles     tools.CredentialFiles
-	repoProvider        repoinfo.Provider
-	recordReaderBinders []func(context.Context, tools.ToolContext, *recordrelations.Readers)
-	rootRecordBinders   []RootRecordReaderBinder
-	dataDir             string
+	sessionStore          Sessions
+	transcriptStore       Transcript
+	workspace             *sessionscope.Service
+	limits                *limits.Service
+	profiles              *profiles.Service
+	captures              *checkpointcontrol.Capture
+	execution             *execution.Lifetime
+	projects              Projects
+	workers               Workers
+	loopbackProv          tools.LoopbackEndpointObserver
+	SourceLedger          sourceledger.Recorder
+	outsideReads          sourceledger.ChatFileRecorder
+	history               tools.SourceHistory
+	commands              sourceledger.CommandWindowOpener
+	gitMutations          tools.SourceGitMutations
+	observations          *sourceledger.Inventory
+	sourceMutations       sourceeffect.Journal
+	checkoutUsage         tools.CheckoutUsageRecorder
+	editorDocuments       tools.EditorDocuments
+	CredentialFiles       tools.CredentialFiles
+	repoProvider          repoinfo.Provider
+	recordReaderBinders   []func(context.Context, tools.ToolContext, *recordrelations.Readers)
+	rootRecordBinders     []RootRecordReaderBinder
+	recordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers)
+	dataDir               string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
@@ -105,6 +106,13 @@ func (m *Service) AddRecordReaderBinder(fn func(context.Context, tools.ToolConte
 		return
 	}
 	m.recordReaderBinders = append(m.recordReaderBinders, fn)
+}
+
+// SetRecordReadersForReach installs the binder of the relations whose rows
+// depend on the invocation's pinned reach. It adds them to the readers the
+// other binders attached.
+func (m *Service) SetRecordReadersForReach(bind func(*recordrelations.Reach, *recordrelations.Readers)) {
+	m.recordReadersForReach = bind
 }
 
 // RootRecordReaderBinder attaches one root database's readers. rootID and

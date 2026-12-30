@@ -191,7 +191,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 			task.LegID,
 			task.Round,
 			resultID,
-			standing == workeroutcomes.StandingComplete,
+			standing == workerstate.StandingComplete,
 		)
 		return
 	}

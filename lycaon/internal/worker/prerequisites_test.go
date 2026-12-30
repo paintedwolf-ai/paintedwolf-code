@@ -515,8 +515,9 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 			return out, err
 		},
 		Jobs: svc.Tasks,
-		Notify: func(_ context.Context, _, consumer, _, reason string) {
+		Notify: func(_ context.Context, _, consumer, _, reason string) error {
 			notices = append(notices, consumer+":"+reason)
+			return nil
 		},
 	}
 	bp.Check(t.Context())

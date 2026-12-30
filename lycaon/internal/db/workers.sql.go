@@ -567,6 +567,38 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 	return i, err
 }
 
+const getLatestWorkerRound = `-- name: GetLatestWorkerRound :one
+SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       started_by, next_round, next_refused
+FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1
+`
+
+func (q *Queries) GetLatestWorkerRound(ctx context.Context, workerID string) (WorkerRounds, error) {
+	row := q.db.QueryRowContext(ctx, getLatestWorkerRound, workerID)
+	var i WorkerRounds
+	err := row.Scan(
+		&i.WorkerID,
+		&i.Ordinal,
+		&i.JobID,
+		&i.InstructionFirstSeq,
+		&i.InstructionLastSeq,
+		&i.ExecutionTarget,
+		&i.ReviewSubjectJson,
+		&i.OperationID,
+		&i.CreatedAt,
+		&i.SettledAt,
+		&i.CheckpointID,
+		&i.StartCheckpointID,
+		&i.LegacyFolderHolders,
+		&i.Brief,
+		&i.StartedBy,
+		&i.NextRound,
+		&i.NextRefused,
+	)
+	return i, err
+}
+
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
        binding_generation, operation_id, created_at, start_left_out

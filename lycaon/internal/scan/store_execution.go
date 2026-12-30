@@ -234,9 +234,17 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		}); err != nil {
 			return err
 		}
+		// The replaced scan ends for the sessions that asked for it before they
+		// move to the replacement.
+		if err := recordScanTaskTx(ctx, qtx, tx, id, api.CodeScanStatusSuperseded); err != nil {
+			return err
+		}
 		if err := qtx.TransferSessionScanBindings(ctx, db.TransferSessionScanBindingsParams{
 			ReplacementID: replacementScanID, SourceID: id,
 		}); err != nil {
+			return err
+		}
+		if err := attachTransferredScanAudienceTx(ctx, qtx, tx, replacementScanID); err != nil {
 			return err
 		}
 		if err := qtx.TransferAssessmentScanBindings(ctx, db.TransferAssessmentScanBindingsParams{

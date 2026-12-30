@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -702,4 +703,29 @@ func TestLateStopReportsMissingContinuation(t *testing.T) {
 	svc := CancelService{Queue: f.q, Tasks: missingJob{WorkerTasks: f.q.reads, id: next.ID}}
 	_, err := svc.cancelImmediate(t.Context(), first, "coord", askedByPerson())
 	roundsAssertRejectCode(t, err, policycode.WorkerCancelNotFound.String())
+}
+
+// A round that a settlement starts has already heard how the round before it
+// ended: its start in the event ledger is not before that round's end.
+func TestSettledRoundsEventsPrecedeTheNextRound(t *testing.T) {
+	f := newSettlementFixture(t, 4)
+	f.startReadRound(t)
+	f.requestStop(t)
+	f.fence(t)
+	f.instruct(t, "after-stop", "do this next")
+	f.settleStopped(t)
+
+	marks := func(jobID string) (started, settled int64) {
+		t.Helper()
+		var end sql.NullInt64
+		testutil.FailErr(t, "event bounds of "+jobID, f.db.QueryRowContext(t.Context(),
+			`SELECT started_global_seq, settled_global_seq FROM task_event_watermarks WHERE task_id = ? AND session_id = ?`,
+			jobID, f.coord.SessionID).Scan(&started, &end))
+		return started, end.Int64
+	}
+	started, settled := marks("job-1")
+	next, nextSettled := marks(NextRoundJobID("job-1"))
+	if settled <= started || next < settled || nextSettled != 0 {
+		t.Fatalf("round 1 spans events %d to %d and round 2 starts at %d (end %d); want round 2 to start open, at or after round 1's end", started, settled, next, nextSettled)
+	}
 }

@@ -62,7 +62,7 @@ func (q *SQLQueue) EnqueueWithTx(
 		}
 		hooks := TxJobHooks{
 			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
+				return insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false)
 			},
 			Announce: func(ctx context.Context, tx *sql.Tx) error {
 				return q.store.emitJobTx(ctx, tx, task.ID)
