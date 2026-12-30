@@ -1,6 +1,6 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
-import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, linkedCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId, isDisplayedRootCheckout } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
 import { DocumentCapacityError, type DocumentReservation } from "../documents/document-residency.ts";
 import { onCleanup } from "solid-js";
@@ -105,8 +105,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           releaseOpened();
           throw new Error("Source read returned the wrong workspace kind.");
         }
-        const linkedCheckout = Boolean(linkedCheckoutWorktreeId(buf));
-        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
+        if (!isWorker && isDisplayedRootCheckout(projectId(), buf) && res.workspace_id !== filesWorkspaceId()) {
           refreshProjectWorkspace(res.workspace_id);
           releaseOpened();
           return;

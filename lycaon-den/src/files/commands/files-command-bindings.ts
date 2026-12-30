@@ -33,6 +33,7 @@ import { effectiveIndent } from "../editor/files-editor-display.ts";
 import { beginInlineEditPanel, beginRenameCard } from "../../components/source/inline-edit/run-editor-action.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { getFilesEditorView } from "../editor/files-editor-host.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { filesTreeCollapsed } from "../tree/files-tree-window-state.ts";
 import { selectedFileVersion, toggleVersionComparison } from "../history/files-version-selection.ts";
 import { versionRestoreOffered } from "../history/file-version-restore.ts";
@@ -273,7 +274,10 @@ export function bindFilesCommands(options: CommandBindings): void {
     });
     on("files.revertFileChanges", () => {
       const buf = activeBuffer();
-      if (buf && !isWorkerFileBuffer(buf)) void runFileRevert(buf.rootId, buf.path);
+      if (buf && !isWorkerFileBuffer(buf)) {
+        const checkout = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
+        void (checkout !== undefined ? runFileRevert(buf.rootId, buf.path, checkout) : runFileRevert(buf.rootId, buf.path));
+      }
     });
     on("files.rejectHunk", () => {
       if (isWorkerFileBuffer(activeBuffer())) return;

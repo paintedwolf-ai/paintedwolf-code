@@ -90,6 +90,59 @@ export function linkedCheckoutWorktreeId(
   return worktreeIdFromBranchId(target?.branchId);
 }
 
+/**
+ * Whether a buffer targets the checkout currently displayed for its root.
+ * Returns `false` when the buffer explicitly targets a different checkout than the
+ * root on display (e.g. a project-folder tab while a linked worktree is displayed,
+ * or a linked-worktree tab while the project folder or another worktree is displayed).
+ */
+export function isDisplayedRootCheckout(
+  projectId: string,
+  buffer: Pick<FileBuffer, "rootId"> & Partial<Pick<FileBuffer, "branchId" | "worktreeId">>,
+): boolean {
+  const root = workspaceRootCheckout(projectId, buffer.rootId);
+  if (!root) {
+    return !linkedCheckoutWorktreeId(buffer);
+  }
+  if (buffer.branchId !== undefined) {
+    return buffer.branchId === root.branchId;
+  }
+  const wid = buffer.worktreeId?.trim();
+  if (wid) {
+    return root.worktreeId ? wid === root.worktreeId : false;
+  }
+  return true;
+}
+
+/** Explicit checkout UUID currently displayed for a root, falling back to the window's picked worktrees. */
+export function displayedRootCheckoutWorktreeId(
+  projectId: string,
+  rootId: string,
+): string | readonly string[] | undefined {
+  const root = workspaceRootCheckout(projectId, rootId);
+  if (root?.worktreeId) return root.worktreeId;
+  const active = activeProjectWorktreeIds(projectId);
+  return active && active.length > 0 ? active : undefined;
+}
+
+/**
+ * Normalizes a checkout selector to a single UUID string, `undefined` when absent,
+ * or `null` when multiple distinct checkouts make the target ambiguous.
+ */
+export function singleCheckoutWorktreeId(
+  worktreeId: string | readonly string[] | undefined,
+): string | null | undefined {
+  if (worktreeId === undefined) return undefined;
+  if (typeof worktreeId === "string") {
+    const trimmed = worktreeId.trim();
+    return trimmed || undefined;
+  }
+  const unique = [...new Set(worktreeId.map((id) => id.trim()).filter(Boolean))];
+  if (unique.length === 0) return undefined;
+  if (unique.length === 1) return unique[0];
+  return null;
+}
+
 /** Resolves the explicit checkout UUID addressing a specific buffer, independent of the visible tree. */
 export function bufferCheckoutWorktreeId(
   projectId: string,
