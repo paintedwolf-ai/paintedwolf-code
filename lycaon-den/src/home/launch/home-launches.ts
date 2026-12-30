@@ -163,7 +163,7 @@ function sameCompositionContent(
 ): boolean {
   return (
     a.text === b.text &&
-    a.mode === b.mode &&
+    (a.mode ?? "agent") === (b.mode ?? "agent") &&
     JSON.stringify(a.chips) === JSON.stringify(b.chips)
   );
 }
