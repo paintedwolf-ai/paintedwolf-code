@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
@@ -104,25 +105,27 @@ func TestCancelMidRun(t *testing.T) {
 }
 
 type blockExecutor struct {
-	hold    chan struct{}
-	started chan struct{}
+	hold     chan struct{}
+	started  chan struct{}
+	finished chan struct{}
 }
 
 func newBlockExecutor() *blockExecutor {
 	return &blockExecutor{
-		hold:    make(chan struct{}),
-		started: make(chan struct{}),
+		hold:     make(chan struct{}),
+		started:  make(chan struct{}),
+		finished: make(chan struct{}),
 	}
 }
 
 func (b *blockExecutor) Execute(ctx context.Context, task api.WorkerTask, run WorkerRunContext) (api.WorkerResult, error) {
+	defer close(b.finished)
 	close(b.started)
-	select {
-	case <-b.hold:
-		return api.WorkerResult{}, context.Canceled
-	case <-ctx.Done():
+	<-b.hold
+	if ctx.Err() != nil {
 		return api.WorkerResult{}, ctx.Err()
 	}
+	return api.WorkerResult{}, context.Canceled
 }
 
 func TestConcurrencyCapEnforced(t *testing.T) {
@@ -214,11 +217,23 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 		return len(tasks) >= 5
 	})
 
-	msgs, err := mgr.Runner.Transcript.GetMessages(ctx, parent.ID)
-	testutil.FailErr(t, "mgr.GetMessages failed", err)
+	var msgs []api.Message
+	testutil.WaitFor(t, "five worker deliveries reach parent transcript", func() bool {
+		var readErr error
+		msgs, readErr = mgr.Runner.Transcript.GetMessages(ctx, parent.ID)
+		testutil.FailErr(t, "mgr.GetMessages failed", readErr)
+		delivered := 0
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleTool && m.WorkerSummary != nil && strings.Contains(m.WorkerSummary.Envelope, "<task ") {
+				delivered++
+			}
+		}
+		return delivered == 5
+	})
 	if len(msgs) > 20 {
 		t.Fatalf("parent messages = %d, want <= 20", len(msgs))
 	}
+	delivered := 0
 	for _, m := range msgs {
 		if m.Role != api.MessageRoleTool {
 			continue
@@ -226,6 +241,10 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 		if m.WorkerSummary == nil || !strings.Contains(m.WorkerSummary.Envelope, "<task ") {
 			t.Fatalf("parent tool rows must carry a worker completion envelope: content=%q summary=%v", m.Content, m.WorkerSummary)
 		}
+		delivered++
+	}
+	if delivered != 5 {
+		t.Fatalf("delivered worker tool rows = %d, want 5", delivered)
 	}
 }
 
@@ -255,18 +274,17 @@ func TestLocalWorkerPollerRunWaitsForInflightOnCancel(t *testing.T) {
 
 	poller.claimAvailable(runCtx)
 
-	select {
-	case <-block.started:
-	case <-t.Context().Done():
-		t.Fatal("execute did not start")
-	}
+	testutil.AwaitClosed(t, "execute started", block.started)
 
 	cancel()
 	select {
 	case <-runDone:
-	case <-t.Context().Done():
-		t.Fatal("Run did not return after cancel while job in flight")
+		t.Fatal("Run returned before inflight executor settled")
+	case <-time.After(50 * time.Millisecond):
 	}
+	close(block.hold)
+	testutil.AwaitClosed(t, "inflight executor finished", block.finished)
+	testutil.AwaitClosed(t, "Run returned after inflight executor settled", runDone)
 }
 
 func (*blockExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }

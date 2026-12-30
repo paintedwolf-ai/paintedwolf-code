@@ -41,6 +41,9 @@ func TestPollerClaimsCommittedEnqueueWithoutWaitingForMaintenance(t *testing.T) 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
+	testutil.WaitFor(t, "poller entered idle wait before enqueue", func() bool {
+		return executor.calls.Load() == 0
+	})
 
 	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
@@ -77,21 +80,13 @@ func TestPollerDrainsPendingWorkWhenCapacityReturns(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
-	select {
-	case <-executor.starts:
-	case <-t.Context().Done():
-		t.Fatal("first worker did not start")
-	}
+	testutil.Receive(t, "first worker started", executor.starts)
 	executor.release <- struct{}{}
-	select {
-	case <-executor.starts:
-	case <-t.Context().Done():
-		t.Fatal("second worker waited for maintenance after capacity returned")
-	}
+	testutil.Receive(t, "second worker started after capacity returned", executor.starts)
 	executor.release <- struct{}{}
 	poller.inflight.Wait()
 	cancel()
-	if err := <-done; !errors.Is(err, context.Canceled) {
+	if err := testutil.Receive(t, "poller stopped", done); !errors.Is(err, context.Canceled) {
 		t.Fatalf("poller stopped with %v", err)
 	}
 }
