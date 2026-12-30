@@ -211,12 +211,12 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 		if !ok {
 			continue
 		}
-		if isWorkerFinished && actionGroup != "" {
-			seenWorkerActionGroups[actionGroup] = true
-		}
 		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, notice, rendered.Parts...)
 		if err != nil {
 			return err
+		}
+		if msg.ID != "" && actionGroup != "" {
+			seenWorkerActionGroups[actionGroup] = true
 		}
 		subject := kicks.AckPendingNudge(sessionID, lease)
 		if m.onKickAdmitted != nil && msg.ID != "" {

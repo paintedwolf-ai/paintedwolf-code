@@ -92,7 +92,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 	if len(selDec1Again.Matches) != 0 {
 		t.Fatalf("explicit decision watches after commit = %+v, want 0 pending duplicates", selDec1Again.Matches)
 	}
-	askDecision(t, store, owner.SessionID, "worker-a", "job-dec-1", req1)
+	testutil.FailErr(t, "replay admitted decision", store.RecordWorkerDecisions(ctx, owner.SessionID+":worker-a"))
 	selDec1Dup, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches after admitted duplicate", err)
 	if len(selDec1Dup.Matches) != 0 {
