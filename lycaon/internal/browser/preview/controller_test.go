@@ -475,23 +475,44 @@ func TestSetWatchingRespectsParentAndSiblingHolds(t *testing.T) {
 	c.pages[streamKey("child", "p2")] = p2
 	c.mu.Unlock()
 
-	c.SetWatching(t.Context(), "child", true, "p1")
+	// Parent alone starts the child's stream for p1.
 	c.SetWatching(t.Context(), "parent", true, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after parent-only watch = %d, want 1", active)
+	}
+
+	// Adding child watch on p1 and sibling p2 brings active casts to 2.
+	c.SetWatching(t.Context(), "child", true, "p1")
 	c.SetWatching(t.Context(), "child", true, "p2")
 	if active, _ := driver.snapshot(); active != 2 {
 		t.Fatalf("active casts = %d, want 2", active)
 	}
 
-	// Releasing parent hold on p1 must keep p1 running because child still watches it.
-	c.SetWatching(t.Context(), "parent", false, "p1")
+	// Releasing child hold on p1 first must keep p1 running because parent still watches it.
+	c.SetWatching(t.Context(), "child", false, "p1")
 	if active, _ := driver.snapshot(); active != 2 {
-		t.Fatalf("active casts after releasing parent hold = %d, want 2", active)
+		t.Fatalf("active casts after releasing child hold = %d, want 2", active)
 	}
 
-	// Releasing child hold on p1 stops p1 while sibling p2 stays active.
+	// Releasing parent hold on p1 stops p1 while sibling p2 stays active.
+	c.SetWatching(t.Context(), "parent", false, "p1")
+	if active, _ := driver.snapshot(); active != 1 {
+		t.Fatalf("active casts after releasing parent hold = %d, want 1", active)
+	}
+
+	// Re-acquiring both holds and releasing parent first keeps p1 running until child releases too.
+	c.SetWatching(t.Context(), "child", true, "p1")
+	c.SetWatching(t.Context(), "parent", true, "p1")
+	if active, _ := driver.snapshot(); active != 2 {
+		t.Fatalf("active casts after re-watching p1 = %d, want 2", active)
+	}
+	c.SetWatching(t.Context(), "parent", false, "p1")
+	if active, _ := driver.snapshot(); active != 2 {
+		t.Fatalf("active casts after releasing parent hold first = %d, want 2", active)
+	}
 	c.SetWatching(t.Context(), "child", false, "p1")
 	if active, _ := driver.snapshot(); active != 1 {
-		t.Fatalf("active casts after releasing both p1 holds = %d, want 1", active)
+		t.Fatalf("active casts after releasing remaining child hold = %d, want 1", active)
 	}
 	c.Close(t.Context())
 }
