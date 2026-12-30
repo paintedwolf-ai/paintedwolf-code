@@ -38,7 +38,7 @@ import {
 } from "./selection-provenance.ts";
 import type { ChatDestination } from "./shared-composer-document.ts";
 import { classifyDroppedItem, type DropClassification, type DropEvent, type DroppedItem } from "../../platform/files/file-drop.ts";
-import { basenameOfPath, relativeUnderRoot } from "../../api/project-path.ts";
+import { basenameOfPath, relativeUnderRoot, slashPath } from "../../api/project-path.ts";
 import { pathKind } from "../../platform/files/path-kind.ts";
 import { importPathKind, readPathBytes } from "../../platform/files/read-path-bytes.ts";
 import { importExternalAttachment } from "../../platform/files/external-attachment-import.ts";
@@ -231,7 +231,7 @@ function resolveLiteralRootFile(
   if (!raw || isAbsolutePath(raw, platform) || raw.startsWith("/") || (windows && raw.startsWith("\\"))) {
     return null;
   }
-  const normalizedRel = windows ? raw.replace(/\\/g, "/") : raw;
+  const normalizedRel = slashPath(raw, platform);
   if (normalizedRel.split("/").includes("..")) return null;
   const rootN = normalizePathForJail(rootPath, platform);
   if (!rootN || !isAbsolutePath(rootN, platform)) return null;

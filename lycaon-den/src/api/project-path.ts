@@ -7,9 +7,13 @@ import {
 } from "../platform/files/reveal-in-file-manager.ts";
 import { tauriPlatform, type TauriPlatform } from "../platform/runtime.ts";
 
-/** Both path separators are accepted in labels. */
-export function basenameOfPath(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+/** Use the desktop host target, never the browser's platform. */
+export function slashPath(path: string, platform = tauriPlatform()): string {
+  return platform === TAURI_PLATFORM.WINDOWS ? path.replace(/\\/g, "/") : path;
+}
+
+export function basenameOfPath(path: string, platform = tauriPlatform()): string {
+  const parts = slashPath(path, platform).split("/").filter(Boolean);
   return parts[parts.length - 1] || path || "file";
 }
 
@@ -61,8 +65,8 @@ export function projectMatchesDir(
   );
 }
 
-export function normalizeRepoRelativePath(relPath: string): string {
-  return relPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+export function normalizeRepoRelativePath(relPath: string, platform = tauriPlatform()): string {
+  return slashPath(relPath, platform).replace(/^\/+/, "");
 }
 
 function joinRootRelative(
@@ -143,7 +147,7 @@ export function resolveProjectFile(
   if (isAbsolutePath(relPath, platform)) {
     candidate = normalizePathForJail(relPath, platform);
   } else {
-    const rel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const rel = normalizeRepoRelativePath(relPath, platform);
     if (rel.trim() === "") {
       return { error: "empty_path" };
     }
@@ -293,5 +297,5 @@ export function relativeUnderRoot(
   const sep = windows ? "\\" : "/";
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
   const rel = abs.slice(prefix.length);
-  return windows ? rel.replace(/\\/g, "/") : rel;
+  return slashPath(rel, platform);
 }

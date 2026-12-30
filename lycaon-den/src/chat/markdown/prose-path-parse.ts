@@ -1,3 +1,4 @@
+import { slashPath } from "../../api/project-path.ts";
 export type ProsePathTarget = {
   path: string;
   reference?: string;
@@ -11,7 +12,7 @@ export type ProsePathTarget = {
 
 /** Parse a path mention with an optional line range. */
 export function parseProsePathCandidate(candidate: string): ProsePathTarget | undefined {
-  let path = candidate.trim().replace(/\\/g, "/");
+  let path = slashPath(candidate.trim());
   if (!path || /[\r\n\x00]/.test(path)) return undefined;
 
   let line: number | undefined;
