@@ -107,7 +107,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	refStatus := EffectSkipped
 	if req.ImportGitRefs && m.PrivateGit.HasRefs() {
 		refStatus = EffectCompleted
-		if txn.journal.Refs, err = txn.prepareRefs(m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
+		if txn.journal.Refs, err = txn.prepareRefs(ctx, m, pr.cfg.TargetRoots, pr.cfg.PrimaryRoot); err != nil {
 			return nil, err
 		}
 	}

@@ -15,47 +15,23 @@ import (
 
 // prepareRefs records each root's ref undo. Only the built-in namespaced importer runs, because its
 // refs can be restored by compare-and-swap.
-func (txn *Transaction) prepareRefs(m Manifest, targetRoots map[string]string, primaryID string) ([]refUndo, error) {
-	if !m.PrivateGit.HasRefs() {
-		return nil, nil
-	}
+func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots map[string]string, primaryID string) ([]refUndo, error) {
 	if err := ValidateGitRefSegment(m.WorkerID, "worker"); err != nil {
 		return nil, err
 	}
 	if err := ValidateGitRefSegment(m.CheckpointID, "checkpoint"); err != nil {
 		return nil, err
 	}
-	var undo []refUndo
-	if len(m.PrivateGit.Refs) > 0 {
-		hasRepo, err := checkGitRepoDir(targetRoots[primaryID])
-		if err != nil {
-			return nil, err
-		}
-		if hasRepo {
-			txn.journal.Checkpoint.PrimaryRootID = primaryID
-			refs, err := txn.rootRefUndo(m, primaryID, targetRoots[primaryID], m.PrivateGit.Refs, m.PrivateGit.PriorLandedRefs)
-			if err != nil {
-				return nil, err
-			}
-			undo = append(undo, refs...)
-		}
+	targets, err := m.PrivateGit.refTargets(ctx, targetRoots, primaryID)
+	if err != nil {
+		return nil, err
 	}
-	for _, rootID := range slices.Sorted(maps.Keys(m.PrivateGit.Roots)) {
-		if len(m.PrivateGit.Roots[rootID].Refs) == 0 {
-			continue
+	var undo []refUndo
+	for _, target := range targets {
+		if target.rootID == "" {
+			txn.journal.Checkpoint.PrimaryRootID = primaryID
 		}
-		dir := strings.TrimSpace(targetRoots[rootID])
-		if dir == "" {
-			return nil, fmt.Errorf("checkpoint: git refs name unknown root %q", rootID)
-		}
-		hasRepo, err := checkGitRepoDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		if !hasRepo {
-			continue
-		}
-		refs, err := txn.rootRefUndo(m, rootID, dir, m.PrivateGit.Roots[rootID].Refs, m.PrivateGit.Roots[rootID].PriorLandedRefs)
+		refs, err := txn.rootRefUndo(m, target)
 		if err != nil {
 			return nil, err
 		}
@@ -64,8 +40,9 @@ func (txn *Transaction) prepareRefs(m Manifest, targetRoots map[string]string, p
 	return undo, nil
 }
 
-func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named, priorLanded map[string]string) ([]refUndo, error) {
-	gitDir, common, err := txn.resolveRootGitDirs(rootID, dir)
+func (txn *Transaction) rootRefUndo(m Manifest, target gitRefTarget) ([]refUndo, error) {
+	rootID := target.targetRootID
+	gitDir, common, err := txn.resolveRootGitDirs(rootID, target.repoRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -74,16 +51,16 @@ func (txn *Transaction) rootRefUndo(m Manifest, rootID, dir string, named, prior
 	}
 	packed := loadPackedRefsMap(common, gitDir)
 	var refs []refUndo
-	for _, name := range slices.Sorted(maps.Keys(named)) {
+	for _, name := range slices.Sorted(maps.Keys(target.refs)) {
 		suffix, err := ValidateGitRefName(name)
 		if err != nil {
 			return nil, err
 		}
-		oid := strings.ToLower(strings.TrimSpace(named[name]))
+		oid := strings.ToLower(strings.TrimSpace(target.refs[name]))
 		if !isHexOID(oid) || isAllZeroOID(oid) {
 			return nil, fmt.Errorf("checkpoint: invalid ref object")
 		}
-		expectedPrior := strings.ToLower(strings.TrimSpace(priorLanded[name]))
+		expectedPrior := strings.ToLower(strings.TrimSpace(target.priorLandedRefs[name]))
 		workerRef := "refs/lycaon/workers/" + m.WorkerID + "/" + suffix
 		checkpointRef := "refs/lycaon/checkpoints/" + m.CheckpointID + "/" + suffix
 		for _, ref := range []string{workerRef, checkpointRef} {

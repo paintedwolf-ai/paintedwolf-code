@@ -133,6 +133,29 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 	}
 }
 
+func TestMissingRefTargetLeavesOtherRepositoriesUntouched(t *testing.T) {
+	primary := t.TempDir()
+	testutil.FailErr(t, "objects", os.MkdirAll(filepath.Join(primary, ".git/objects"), 0o755))
+	store, err := NewStore(t.TempDir())
+	testutil.FailErr(t, "store", err)
+	oid, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), "checkpoint", ""), "blob", []byte("primary object"))
+	testutil.FailErr(t, "retained object", err)
+	snapshot := PrivateGitSnapshot{
+		Refs: map[string]string{"refs/heads/feature": oid},
+		Roots: map[string]RootGitRefs{
+			"second": {Refs: map[string]string{"refs/heads/feature": oid}},
+		},
+	}
+	roots := map[string]string{"primary": primary, "second": filepath.Join(t.TempDir(), "missing")}
+	_, err = ImportAndValidateCheckpointGitRefs(t.Context(), GitObjectSources{StoreDir: store.RootDir()}, "checkpoint", "worker", snapshot, roots, "primary")
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected a missing target, got %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(primary, ".git/refs/lycaon")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("import reached the primary repository: %v", err)
+	}
+}
+
 func TestSecondaryRootRefImportDistinguishesMissingFolderFromNonGitDir(t *testing.T) {
 	t.Run("missing_second_folder_fails_apply", func(t *testing.T) {
 		primary := t.TempDir()
