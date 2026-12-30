@@ -350,6 +350,18 @@ func TestProcessesUnderRootAndStopUnderRootCanonicalContainment(t *testing.T) {
 		}
 	}
 
+	for _, path := range []string{"", "  "} {
+		if err := reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, path, underA, bgprocess.TerminationRootDetached); err == nil {
+			t.Errorf("accepted missing folder %q", path)
+		}
+	}
+	if err := reg.Lifecycle.StopForProjectDeletion(t.Context(), "", nil); err == nil {
+		t.Error("accepted missing project")
+	}
+	if live := reg.AllRunningBackgroundProcesses(t.Context()); len(live) != 4 {
+		t.Fatalf("invalid stop affected commands, still running = %+v", live)
+	}
+
 	testutil.FailErr(t, "StopUnderRoot(rootA)", reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, underA, bgprocess.TerminationRootDetached))
 
 	for _, stoppedHandle := range []struct {

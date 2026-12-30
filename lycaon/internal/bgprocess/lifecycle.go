@@ -2,6 +2,7 @@ package bgprocess
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -274,14 +275,32 @@ func (r *ProcessLifecycle) StopUnderRoot(
 	handles []RootProcess,
 	reason TerminationReason,
 ) error {
-	if r == nil || r.jobs == nil {
-		return nil
+	if strings.TrimSpace(rootPath) == "" {
+		return errors.New("folder path required to stop commands")
 	}
 	if reason == "" {
 		reason = TerminationReasonFromContext(ctx, TerminationRootDetached)
 	}
+	return r.stopCommands(ctx, projectID, sessionIDs, rootPath, handles, reason)
+}
+
+// StopForProjectDeletion ends commands even outside the attached folders.
+// DisposeProject handles the later removal of their completion records.
+func (r *ProcessLifecycle) StopForProjectDeletion(ctx context.Context, projectID string, sessionIDs map[string]struct{}) error {
+	if strings.TrimSpace(projectID) == "" {
+		return errors.New("project ID required to stop commands")
+	}
+	return r.stopCommands(ctx, projectID, sessionIDs, "", nil, TerminationProjectDeleted)
+}
+
+func (r *ProcessLifecycle) stopCommands(
+	ctx context.Context, projectID string, sessionIDs map[string]struct{},
+	rootPath string, handles []RootProcess, reason TerminationReason,
+) error {
+	if r == nil || r.jobs == nil {
+		return nil
+	}
 	projectID = strings.TrimSpace(projectID)
-	rootPath = strings.TrimSpace(rootPath)
 	seen := make(map[string]*Process)
 	r.jobs.mu.Lock()
 	if projectID != "" {

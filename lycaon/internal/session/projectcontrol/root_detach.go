@@ -210,7 +210,6 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 	return closed, leftFiles, errors.Join(errs...)
 }
 
-// An empty path ends all project commands. Only deleting the project does that.
 func (m *Service) stopCommands(ctx context.Context, projectID, path string, reason bgprocess.TerminationReason, commands []RootDependentBackgroundProcess) error {
 	if m.processes == nil {
 		return nil
@@ -218,6 +217,9 @@ func (m *Service) stopCommands(ctx context.Context, projectID, path string, reas
 	sessions, err := m.projectSessionIDs(ctx, projectID)
 	if err != nil {
 		return err
+	}
+	if reason == bgprocess.TerminationProjectDeleted {
+		return m.processes.Lifecycle.StopForProjectDeletion(ctx, projectID, sessions)
 	}
 	handles := make([]bgprocess.RootProcess, 0, len(commands))
 	for _, proc := range commands {
