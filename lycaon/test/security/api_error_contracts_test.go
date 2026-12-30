@@ -402,7 +402,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source rename outside root",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source/rename",
+			path:       "/v1/projects/" + project.ID + "/source/rename?checkout_target=project",
 			body:       `{"from":"../escape.ts","to":"b.ts"}`,
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",
@@ -418,7 +418,7 @@ func apiErrorSourceMutationRows(f apiErrorMatrixFixture) []apiErrorMatrixRow {
 		{
 			name:       "source copy outside root",
 			method:     http.MethodPost,
-			path:       "/v1/projects/" + project.ID + "/source/copy",
+			path:       "/v1/projects/" + project.ID + "/source/copy?checkout_target=project",
 			body:       `{"from":"../escape.ts","to":"b.ts"}`,
 			wantStatus: http.StatusForbidden,
 			wantCode:   "source_path_denied",

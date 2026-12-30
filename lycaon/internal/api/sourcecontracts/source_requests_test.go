@@ -63,7 +63,7 @@ func TestSourceRequestSurvivesDisconnectAndReturnsOriginalResult(t *testing.T) {
 		return desktoptrash.Receipt{}, os.Remove(path)
 	})
 	id := uuid.NewString()
-	path := "/v1/projects/" + p.ID + "/source?path=file&root_id=" + p.Roots[0].ID + "&operation_id=" + id
+	path := "/v1/projects/" + p.ID + "/source?path=file&root_id=" + p.Roots[0].ID + "&operation_id=" + id + "&checkout_target=project"
 	request := contractfixture.NewAuthedRequest(http.MethodDelete, path, nil)
 	ctx, cancel := context.WithCancel(request.Context())
 	defer cancel()
@@ -72,6 +72,8 @@ func TestSourceRequestSurvivesDisconnectAndReturnsOriginalResult(t *testing.T) {
 	go func() { srv.ServeHTTP(response, request.WithContext(ctx)); close(returned) }()
 	select {
 	case <-started:
+	case <-returned:
+		t.Fatalf("delete returned before trash started: status=%d body=%s", response.Code, response.Body.String())
 	case <-t.Context().Done():
 		t.Fatal("trash did not start")
 	}
@@ -205,7 +207,7 @@ func TestSourceRequestRetryRestoresJSONBodyMetadata(t *testing.T) {
 
 	// Delayed original fails once released because the source file is absent.
 	first := httptest.NewRecorder()
-	srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/copy", bytes.NewReader(body)))
+	srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/copy?checkout_target=project", bytes.NewReader(body)))
 	if first.Code != http.StatusAccepted {
 		t.Fatalf("delayed initial copy status = %d, want 202 (body=%s)", first.Code, first.Body.String())
 	}
@@ -273,7 +275,7 @@ func TestSourceRequestPublishesEveryPersistedState(t *testing.T) {
 	t.Cleanup(unsubscribe)
 
 	id := uuid.NewString()
-	path := "/v1/projects/" + p.ID + "/source?path=file&root_id=" + p.Roots[0].ID + "&operation_id=" + id
+	path := "/v1/projects/" + p.ID + "/source?path=file&root_id=" + p.Roots[0].ID + "&operation_id=" + id + "&checkout_target=project"
 	response := httptest.NewRecorder()
 	srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodDelete, path, nil))
 	// The handler answers the delete inline when it finishes within its wait window and
@@ -350,7 +352,7 @@ func TestSourceRequestReplayMatchesAcceptedFirstAnswer(t *testing.T) {
 		Kind:        "file",
 	})
 	testutil.FailErr(t, "encode create request", err)
-	url := "/v1/projects/" + p.ID + "/source"
+	url := "/v1/projects/" + p.ID + "/source?checkout_target=project"
 
 	first := httptest.NewRecorder()
 	srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, url, bytes.NewReader(body)))
@@ -426,7 +428,7 @@ func TestSourceRequestReplayMatchesCompletedFirstAnswer(t *testing.T) {
 		Kind:        "file",
 	})
 	testutil.FailErr(t, "encode create request", err)
-	url := "/v1/projects/" + p.ID + "/source"
+	url := "/v1/projects/" + p.ID + "/source?checkout_target=project"
 
 	first := httptest.NewRecorder()
 	srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, url, bytes.NewReader(body)))
@@ -482,7 +484,9 @@ func buildDurableHistoryOpCases(
 			name:          "undo",
 			wantOperation: "undoProjectSourceHistory",
 			method:        http.MethodPost,
-			path:          func(string) string { return "/v1/projects/" + projectID + "/source/history/undo" },
+			path: func(string) string {
+				return "/v1/projects/" + projectID + "/source/history/undo?checkout_target=project"
+			},
 			body: func(opID string) []byte {
 				return mustJSON(wire.SourceHistoryMutationRequest{
 					OperationID: opID, ExpectedEntryID: seedRenameID,
@@ -494,7 +498,7 @@ func buildDurableHistoryOpCases(
 				extraRenameID = uuid.NewString()
 				extraCh := watchOp(extraRenameID)
 				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/rename", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
 					OperationID: extraRenameID, RootID: rootID, From: "extra.txt", To: "extra-moved.txt",
 				}))))
 				if rec.Code != http.StatusAccepted {
@@ -508,7 +512,7 @@ func buildDurableHistoryOpCases(
 				undoExtraID := uuid.NewString()
 				undoExtraCh := watchOp(undoExtraID)
 				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
 					OperationID: undoExtraID, ExpectedEntryID: extraRenameID,
 				}))))
 				if rec.Code != http.StatusAccepted {
@@ -529,7 +533,9 @@ func buildDurableHistoryOpCases(
 			name:          "redo",
 			wantOperation: "redoProjectSourceHistory",
 			method:        http.MethodPost,
-			path:          func(string) string { return "/v1/projects/" + projectID + "/source/history/redo" },
+			path: func(string) string {
+				return "/v1/projects/" + projectID + "/source/history/redo?checkout_target=project"
+			},
 			body: func(opID string) []byte {
 				return mustJSON(wire.SourceHistoryMutationRequest{
 					OperationID: opID, ExpectedEntryID: seedRenameID,
@@ -540,7 +546,7 @@ func buildDurableHistoryOpCases(
 				prepRedoID := uuid.NewString()
 				prepRedoCh := watchOp(prepRedoID)
 				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/redo", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/redo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
 					OperationID: prepRedoID, ExpectedEntryID: seedRenameID,
 				}))))
 				if rec.Code != http.StatusAccepted {
@@ -554,7 +560,7 @@ func buildDurableHistoryOpCases(
 				prepUndoID := uuid.NewString()
 				prepUndoCh := watchOp(prepUndoID)
 				rec := httptest.NewRecorder()
-				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
+				srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+projectID+"/source/history/undo?checkout_target=project", bytes.NewReader(mustJSON(wire.SourceHistoryMutationRequest{
 					OperationID: prepUndoID, ExpectedEntryID: seedRenameID,
 				}))))
 				if rec.Code != http.StatusAccepted {
@@ -585,7 +591,7 @@ func buildDurableEntryOpCases(
 			name:          "create",
 			wantOperation: "createProjectSourceEntry",
 			method:        http.MethodPost,
-			path:          func(string) string { return "/v1/projects/" + projectID + "/source" },
+			path:          func(string) string { return "/v1/projects/" + projectID + "/source?checkout_target=project" },
 			body: func(opID string) []byte {
 				return mustJSON(wire.CreateProjectSourceEntryRequest{
 					OperationID: opID, RootID: rootID, Path: "created-retry.txt", Kind: "file",
@@ -610,7 +616,7 @@ func buildDurableEntryOpCases(
 			wantOperation: "deleteProjectSource",
 			method:        http.MethodDelete,
 			path: func(opID string) string {
-				return "/v1/projects/" + projectID + "/source?path=delete-retry.txt&root_id=" + rootID + "&operation_id=" + opID
+				return "/v1/projects/" + projectID + "/source?path=delete-retry.txt&root_id=" + rootID + "&operation_id=" + opID + "&checkout_target=project"
 			},
 			body:           func(string) []byte { return nil },
 			prepareFail:    func() {},
@@ -629,7 +635,7 @@ func buildDurableEntryOpCases(
 			name:          "rename",
 			wantOperation: "renameProjectSource",
 			method:        http.MethodPost,
-			path:          func(string) string { return "/v1/projects/" + projectID + "/source/rename" },
+			path:          func(string) string { return "/v1/projects/" + projectID + "/source/rename?checkout_target=project" },
 			body: func(opID string) []byte {
 				return mustJSON(wire.RenameProjectSourceRequest{
 					OperationID: opID, RootID: rootID, From: "rename-src.txt", To: "rename-dst.txt",
@@ -653,7 +659,7 @@ func buildDurableEntryOpCases(
 			name:          "copy",
 			wantOperation: "copyProjectSource",
 			method:        http.MethodPost,
-			path:          func(string) string { return "/v1/projects/" + projectID + "/source/copy" },
+			path:          func(string) string { return "/v1/projects/" + projectID + "/source/copy?checkout_target=project" },
 			body: func(opID string) []byte {
 				return mustJSON(wire.CopyProjectSourceRequest{
 					OperationID: opID, RootID: rootID, From: "copy-src.txt", To: "copy-dst.txt",
@@ -722,7 +728,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	seedRenameID := uuid.NewString()
 	seedCh := watchOp(seedRenameID)
 	seedRec := httptest.NewRecorder()
-	srv.ServeHTTP(seedRec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
+	srv.ServeHTTP(seedRec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename?checkout_target=project", bytes.NewReader(mustJSON(wire.RenameProjectSourceRequest{
 		OperationID: seedRenameID, RootID: rootID, From: "hist.txt", To: "moved/hist.txt",
 	}))))
 	if seedRec.Code != http.StatusAccepted {
@@ -778,7 +784,7 @@ func TestDurableSourceOperationsRetryAllSixKindsAndExcludeSynchronousReplace(t *
 	testutil.FailErr(t, "seed sync file", os.WriteFile(filepath.Join(root, "sync.txt"), []byte("before"), 0o600))
 	beforeSum := sha256.Sum256([]byte("before"))
 	replaceRec := httptest.NewRecorder()
-	srv.ServeHTTP(replaceRec, contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+p.ID+"/source", bytes.NewReader(mustJSON(wire.PutProjectSourceRequest{
+	srv.ServeHTTP(replaceRec, contractfixture.NewAuthedRequest(http.MethodPut, "/v1/projects/"+p.ID+"/source?checkout_target=project", bytes.NewReader(mustJSON(wire.PutProjectSourceRequest{
 		OperationID: uuid.NewString(), RootID: rootID, Path: "sync.txt", Content: "after",
 		Encoding: "utf-8", BaseSHA256: hex.EncodeToString(beforeSum[:]),
 	}))))
@@ -829,7 +835,7 @@ func testSourceCreate2MiBSucceeds(t *testing.T) {
 	testutil.FailErr(t, "encode create request", err)
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(body)))
+	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source?checkout_target=project", bytes.NewReader(body)))
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("2 MiB create status = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -866,7 +872,7 @@ func testSourceCreateOverContentLimitRejected(t *testing.T) {
 	testutil.FailErr(t, "encode create request", err)
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(body)))
+	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source?checkout_target=project", bytes.NewReader(body)))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("over-content-limit create status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -897,7 +903,7 @@ func testSourceCreateOverBodyLimitRejected(t *testing.T) {
 	payload[len(payload)-1] = '}'
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(payload)))
+	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source?checkout_target=project", bytes.NewReader(payload)))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("over-body-limit create status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -963,7 +969,7 @@ func testSourceRetryAfterRestartWith2MiB(t *testing.T) {
 	testutil.FailErr(t, "encode create request", err)
 
 	first := httptest.NewRecorder()
-	srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source", bytes.NewReader(body)))
+	srv.ServeHTTP(first, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source?checkout_target=project", bytes.NewReader(body)))
 	if first.Code != http.StatusAccepted {
 		t.Fatalf("initial large create status = %d, want 202 (body=%s)", first.Code, first.Body.String())
 	}
@@ -1014,7 +1020,7 @@ func testSourceNonContentOver1MiBRejected(t *testing.T) {
 	testutil.FailErr(t, "encode rename request", err)
 
 	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename", bytes.NewReader(body)))
+	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/source/rename?checkout_target=project", bytes.NewReader(body)))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("oversized rename status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
 	}
