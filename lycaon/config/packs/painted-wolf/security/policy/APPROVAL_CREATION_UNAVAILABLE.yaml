@@ -11,7 +11,7 @@ x-paintedwolf-emit: guard:sandbox_approval
 x-paintedwolf-families: [isolation]
 message: approval cannot prepare a required path
 what: 'No access was granted for `{{ paintedwolf.path }}`.'
-cause: '{% if paintedwolf.system_refusal_kind == "file_permissions" %}File permissions prevent creation there.{% elif paintedwolf.system_refusal_kind == "system_protection" %}System protection or a read-only volume prevents creation there.{% elif paintedwolf.system_refusal_kind %}The operating system refused creation there.{% else %}The parent directory could not be verified.{% endif %}'
+cause: '{% if paintedwolf.system_refusal_kind == "file_permissions" %}File permissions prevent creation there.{% else %}{% if paintedwolf.system_refusal_kind == "system_protection" %}System protection or a read-only volume prevents creation there.{% else %}{% if paintedwolf.system_refusal_kind %}The operating system refused creation there.{% else %}The parent directory could not be verified.{% endif %}{% endif %}{% endif %}'
 why: ''
 fix: 'Choose a writable location{% if paintedwolf.system_refusal_kind == "file_permissions" %} or ask someone who controls the directory permissions to change them{% endif %}.'
 instead: ''
