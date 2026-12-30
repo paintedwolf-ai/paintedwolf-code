@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -32,20 +34,96 @@ func IsOverlayPromoteConflictProtected(content string, codes []string) bool {
 // LLM summarization — keeps result_handle, status counts, omitted counts,
 // not_clean, spill_path, trimmed conflict_digest, and guidance banners.
 func TrimOverlayPromoteChunk(content string) (string, bool) {
+	return TrimOverlayPromoteChunkToBudget(content, 0)
+}
+
+// TrimOverlayPromoteChunkToBudget shrinks an overlay promote payload to fit
+// within targetTokens by dropping whole entries and updating their omitted
+// counts so the resulting JSON always stays valid.
+func TrimOverlayPromoteChunkToBudget(content string, targetTokens int) (string, bool) {
 	inspection := inspectOverlayPromoteToolContent(content)
 	if !inspection.protected || !inspection.validPayload {
 		return "", false
 	}
 	minimal := overlayPromoteChunkMinimal(inspection.result)
-	raw, err := literaljson.Marshal(minimal)
-	if err != nil {
-		return "", false
+	marshal := func() (string, bool) {
+		raw, err := literaljson.Marshal(minimal)
+		if err != nil {
+			return "", false
+		}
+		out := overlayPromoteChunkPreservePrefix + string(raw)
+		if inspection.banners != "" {
+			out += inspection.banners
+		}
+		return out, true
 	}
-	out := overlayPromoteChunkPreservePrefix + string(raw)
-	if inspection.banners != "" {
-		out += inspection.banners
+	out, ok := marshal()
+	if !ok || targetTokens <= 0 || tokenest.EstimateDefault(out) <= targetTokens {
+		return out, ok
+	}
+	for tokenest.EstimateDefault(out) > targetTokens && dropOneOverlayEntry(&minimal) {
+		next, nextOK := marshal()
+		if !nextOK {
+			break
+		}
+		out = next
 	}
 	return out, true
+}
+
+func dropOneOverlayEntry(r *tooloutput.OverlayToolResult) bool {
+	for i := len(r.ConflictDigest) - 1; i >= 0; i-- {
+		if r.ConflictDigest[i].BranchDelta != "" {
+			r.ConflictDigest[i].BranchDelta = ""
+			return true
+		}
+	}
+	if len(r.ConflictDigest) > 0 {
+		r.ConflictDigest = r.ConflictDigest[:len(r.ConflictDigest)-1]
+		r.ConflictDigestOmitted++
+		return true
+	}
+	if len(r.ReadyResolutions) > 0 {
+		r.ReadyResolutions = r.ReadyResolutions[:len(r.ReadyResolutions)-1]
+		r.ReadyResolutionsOmitted++
+		return true
+	}
+	if len(r.NotClean) > 0 {
+		r.NotClean = r.NotClean[:len(r.NotClean)-1]
+		r.NotCleanOmitted++
+		return true
+	}
+	if len(r.PromoteAfter) > 0 {
+		r.PromoteAfter = r.PromoteAfter[:len(r.PromoteAfter)-1]
+		r.PromoteAfterOmitted++
+		return true
+	}
+	if len(r.BlockedBy) > 0 {
+		r.BlockedBy = r.BlockedBy[:len(r.BlockedBy)-1]
+		r.BlockedByOmitted++
+		return true
+	}
+	if len(r.OverlapOverlayIDs) > 0 {
+		r.OverlapOverlayIDs = r.OverlapOverlayIDs[:len(r.OverlapOverlayIDs)-1]
+		r.OverlapOverlayIDsOmitted++
+		return true
+	}
+	if r.SourceEvidence != nil && len(r.SourceEvidence.EvidenceRefs) > 0 {
+		r.SourceEvidence.EvidenceRefs = r.SourceEvidence.EvidenceRefs[:len(r.SourceEvidence.EvidenceRefs)-1]
+		r.SourceEvidenceRefsOmitted++
+		return true
+	}
+	if r.Changed != nil && len(r.Changed.Sample) > 0 {
+		r.Changed.Sample = r.Changed.Sample[:len(r.Changed.Sample)-1]
+		r.Changed.Omitted++
+		return true
+	}
+	if r.SiblingsUnread != nil && len(r.SiblingsUnread.Results) > 0 {
+		r.SiblingsUnread.Results = r.SiblingsUnread.Results[:len(r.SiblingsUnread.Results)-1]
+		r.SiblingsUnread.Omitted++
+		return true
+	}
+	return false
 }
 
 func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
@@ -141,7 +219,7 @@ func capOverlayPromoteBranchDelta(delta string) string {
 	if len(delta) <= overlayPromoteChunkBranchDeltaMax {
 		return delta
 	}
-	return delta[:overlayPromoteChunkBranchDeltaMax] + "\n…"
+	return runeclamp.FitBytesWithMarker(delta, overlayPromoteChunkBranchDeltaMax, "\n…")
 }
 
 func overlayPromoteHasConflictPath(result tooloutput.OverlayToolResult) bool {
