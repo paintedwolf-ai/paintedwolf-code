@@ -72,8 +72,8 @@ export type UserMessageProjection = {
   copyText: string;
 };
 
-function basename(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
+function basename(path: string, external: boolean): string {
+  const parts = path.split(external ? /[/\\]/ : "/").filter(Boolean);
   return parts[parts.length - 1] || path || "file";
 }
 
@@ -89,8 +89,8 @@ export function transcriptChipGlyph(kind: TranscriptAttachmentChip["kind"]): str
   return kind === "attachment" ? attachmentKindGlyph("path-file") : attachmentKindGlyph(kind);
 }
 
-function labelForPath(path: string, startLine?: number, endLine?: number): string {
-  const base = basename(path);
+function labelForPath(path: string, external: boolean, startLine?: number, endLine?: number): string {
+  const base = basename(path, external);
   const range = normalizeLineRange(startLine, endLine);
   if (!range) return base;
   if (range.startLine === range.endLine) return `${base}:${range.startLine}`;
@@ -156,7 +156,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
       return {
         id: `part-${index}`,
         kind,
-        label: basename(source),
+        label: basename(source, kind === "external-folder"),
         detail: source.includes("/") || source.includes("\\") ? source : "",
         path: source,
         rootId: part.root_id?.trim() || undefined,
@@ -170,7 +170,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
       return {
         id: `part-${index}`,
         kind: "search-hit",
-        label: basename(sourceRef),
+        label: basename(sourceRef, true),
         detail: hitKind,
         sourceRef,
         hitKind,
@@ -185,7 +185,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
       id: `part-${index}`,
       kind,
       artifactId: part.artifact_id,
-      label: labelForPath(source, range?.startLine, range?.endLine),
+      label: labelForPath(source, kind === "external-file", range?.startLine, range?.endLine),
       detail: source.includes("/") || source.includes("\\") ? source : "",
       path: source,
       rootId: part.root_id?.trim() || undefined,

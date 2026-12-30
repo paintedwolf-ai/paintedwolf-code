@@ -21,6 +21,7 @@ describe("restoring a recorded request", () => {
       { ...retrieval, reference_kind: "external_folder", path: "/outside/folder " },
     ];
     const { chips } = projectUserMessageParts("", parts);
+    expect(chips[1]?.label).toBe("a\\b");
     expect(chips.slice(0, 3).map((chip) => transcriptChipTarget(chip)?.path)).toEqual(parts.slice(0, 3).map((part) => part.path));
     const restored = restorePendingAttachments({ projectId, sessionId: "chat", project, contentParts: parts });
     expect(restored.droppedCount).toBe(0);
