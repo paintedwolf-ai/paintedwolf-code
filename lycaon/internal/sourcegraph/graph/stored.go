@@ -32,6 +32,8 @@ type Stored struct {
 	forwards map[memberKey]*filefacts.Forward
 	packages map[string][]decl
 	goFuncs  map[string][]storedFunction
+	goFiles  map[string][]goFile
+	swift    map[string][]decl
 	// bound holds what references of the current question were found to mean.
 	bound map[boundKey]boundReference
 	// asks is set while files that are not read may be asked for.
@@ -83,6 +85,7 @@ func (src *Source) NewStored(ctx context.Context, facts *filefacts.Reader, files
 		facts: facts, root: fingerprint(id.RootID, id.Visibility, id.SnapshotID, version), partial: partial, layout: layout,
 		byPath: make(map[string]*storedFile, len(files)), byID: make(map[int64]*storedFile, len(files)), modules: make(map[namespace][]*storedFile, len(files)),
 		members: map[memberKey][]decl{}, forwards: map[memberKey]*filefacts.Forward{}, packages: map[string][]decl{}, goFuncs: map[string][]storedFunction{},
+		goFiles: map[string][]goFile{}, swift: map[string][]decl{},
 	}
 	for _, f := range files {
 		file := &storedFile{File: f, problem: notRead}
@@ -198,6 +201,19 @@ func (s *Stored) place(file *storedFile) {
 	if file.problem != "" && !file.unread {
 		return
 	}
+	if file.problem == "" {
+		switch file.Lang {
+		case "go":
+			if file.head.Header != "" {
+				dir := path.Dir(file.Path)
+				s.goFiles[dir] = append(s.goFiles[dir], goFile{path: file.Path, pkg: file.head.Header})
+			}
+		case "swift":
+			if pkg := s.layout.swiftTarget(file.Path); pkg != "" {
+				s.swift[pkg] = append(s.swift[pkg], decl{file: file.Path})
+			}
+		}
+	}
 	file.prefix = filePrefix(s.root, file.File)
 	names := s.layout.moduleNames(file.File)
 	file.module = names[0]
@@ -282,6 +298,9 @@ func (s *Stored) packageOrigins(lang, pkg, name string) ([]decl, certainty, stri
 	if set, leftOut := s.leftOut.packageLeftOut(lang, pkg, name); leftOut {
 		return nil, uncertainLeftOut, set
 	}
+	if lang == "swift" {
+		return s.swift[pkg], certain, ""
+	}
 	found, ok := s.packages[pkg]
 	if !ok {
 		found = s.decls(s.facts.InPackage(pkg))
@@ -309,16 +328,7 @@ func (s *Stored) goPackage(dir string) ([]goFile, certainty, string) {
 	if set, leftOut := s.leftOut.goDirLeftOut(dir, goClause); leftOut {
 		return nil, uncertainLeftOut, set
 	}
-	var out []goFile
-	for _, file := range s.files {
-		if file.Lang != "go" || path.Dir(file.Path) != dir || file.problem != "" {
-			continue
-		}
-		if file.head.Header != "" {
-			out = append(out, goFile{path: file.Path, pkg: file.head.Header})
-		}
-	}
-	return out, certain, ""
+	return s.goFiles[dir], certain, ""
 }
 
 func (s *Stored) originStars(origin decl) []string {

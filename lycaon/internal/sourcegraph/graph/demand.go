@@ -48,6 +48,10 @@ func (a *analysis) emit(name string, row ...any) {
 	a.rows.add(name, row...)
 }
 
+func (d demand) jsonPointers(u *unit) bool {
+	return u.file.Lang == "json" && (d["nodes"] || d["edges"])
+}
+
 // Budget the requested projection, independent of the retained CST charge.
 // A calls-only query never reserves output for all nodes or all edges.
 func (d demand) estimate(u *unit) int64 {
@@ -55,9 +59,9 @@ func (d demand) estimate(u *unit) int64 {
 	projected := int64(4096) + n*112 + int64(len(u.decls))*512
 	if d["nodes"] {
 		projected += n * 320
-		if u.file.Lang == "json" {
-			projected += int64(pointerQuota(u))
-		}
+	}
+	if d.jsonPointers(u) {
+		projected += int64(pointerQuota(u))
 	}
 	if d["edges"] {
 		projected += n * 560

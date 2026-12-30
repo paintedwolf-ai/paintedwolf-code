@@ -35,10 +35,10 @@ func (u *unit) staticExported(i int, name string) bool {
 // finalizeExports settles what a module exports once all of its imports and
 // writes are known.
 func (d *document) finalizeExports() {
-	switch d.unit.file.Lang {
-	case "python":
+	switch {
+	case d.unit.file.Lang == "python":
 		d.finalizePythonExports()
-	case "javascript", "typescript":
+	case has(webLanguages, d.unit.file.Lang):
 		finalizeWebExports(d)
 	}
 }

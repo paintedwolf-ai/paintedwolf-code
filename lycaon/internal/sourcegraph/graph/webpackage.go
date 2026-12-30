@@ -25,8 +25,7 @@ func newWebLayout(rows *packageRows, unread map[string]string) webLayout {
 }
 
 func (w webLayout) mark(f File) {
-	switch f.Lang {
-	case "javascript", "typescript", "vue":
+	if has(webLanguages, f.Lang) {
 		w.files[webModule(f)] = true
 	}
 }

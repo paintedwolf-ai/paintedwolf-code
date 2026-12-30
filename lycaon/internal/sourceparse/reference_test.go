@@ -212,7 +212,7 @@ func TestAnImportedNameRefersToItsMember(t *testing.T) {
 			continue
 		}
 		t.Run(form.Lang, func(t *testing.T) {
-			w := workspace{form.Provider: form.ProviderText, form.Caller: form.CallerText}
+			w := workspace(form.Files())
 			// The import comes before every use.
 			at := -1
 			for i := range form.CallerText {

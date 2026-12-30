@@ -154,9 +154,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		ref.name = strings.Clone(ref.name)
 		m.exports.modified = append(m.exports.modified, ref)
 	}
-	if d.unit.file.Lang == "python" {
-		d.finalizePythonExports()
-	}
+	d.finalizeExports()
 	for i, n := range d.unit.nodes {
 		if dec, ok := d.decls[i]; ok {
 			slots[i] = len(m.exports.decls)

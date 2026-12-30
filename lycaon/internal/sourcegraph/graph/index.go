@@ -146,7 +146,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		tags[[2]int{tag.Start, tag.End}] = tag
 	}
 	var pointers pointerBuilder
-	if u.file.Lang == "json" && a.request["nodes"] {
+	if a.request.jsonPointers(u) {
 		pointers = pointerBuilder{keys: map[symbol]bool{}, items: map[int]int{}, remaining: pointerQuota(u)}
 	}
 	var dartBodies map[int]int
@@ -175,7 +175,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.holdUnnamed(i)
 		}
 		d.follow(i)
-		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
+		if i != 0 && pointers.keys != nil {
 			d.names[i] = pointers.pointer(d, i)
 		}
 		if i != 0 && d.unit.file.Lang == "json" && a.request["edges"] && has("object array", d.unit.nodes[v.Parent].Kind) {

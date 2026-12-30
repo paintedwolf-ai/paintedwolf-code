@@ -316,7 +316,7 @@ func plainName(lang, target string) string {
 		return withoutArguments(target, '{', '}')
 	case "perl":
 		return strings.TrimPrefix(target, "&")
-	case "typescript", "vue":
+	case "typescript", "tsx", "vue":
 		return strings.TrimSuffix(target, "!")
 	}
 	return target
