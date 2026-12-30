@@ -6,8 +6,8 @@ import type {
 } from "../api/types.ts";
 import { primaryLocation } from "./scan-display.ts";
 
-/** Glob metacharacters that host `pathglob.Covers` evaluates as pattern syntax. */
-const PATH_GLOB_META = /[*?[]/;
+/** Glob metacharacters and escape characters that host `pathglob.Covers` evaluates as pattern syntax. */
+const PATH_GLOB_META = /[*?[\\]/;
 
 function isRepresentableLiteralPath(value: string): boolean {
   return value.length > 0 && value.trim() === value && !PATH_GLOB_META.test(value);

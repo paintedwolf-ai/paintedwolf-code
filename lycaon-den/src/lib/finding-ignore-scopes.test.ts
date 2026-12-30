@@ -159,10 +159,21 @@ describe("ignore scopes", () => {
     expect(sharedFixture.scopeCases.length).toBeGreaterThan(0);
     for (const tc of sharedFixture.scopeCases) {
       const scopes = ignoreScopesFor(tc.paths.map((path) => entry({ path })));
+      const expectedIds = [
+        "findings",
+        "rule",
+        ...(tc.expectPathScope ? ["path"] : []),
+        ...(tc.expectDirectoryScope ? ["directory"] : []),
+      ];
+      expect(scopes.map((scope) => scope.id), tc.name).toEqual(expectedIds);
       const byId = new Map(scopes.map((scope) => [scope.id, scope]));
-      expect(byId.get("findings"), tc.name).toBeDefined();
-      expect(byId.get("path")?.entries[0]?.path ?? null, tc.name).toBe(tc.expectPathScope);
-      expect(byId.get("directory")?.entries[0]?.path ?? null, tc.name).toBe(tc.expectDirectoryScope);
+      expect(byId.get("findings")?.entries, tc.name).toHaveLength(tc.paths.length);
+      expect(byId.get("path")?.entries ?? null, tc.name).toEqual(
+        tc.expectPathScope ? [{ path: tc.expectPathScope }] : null,
+      );
+      expect(byId.get("directory")?.entries ?? null, tc.name).toEqual(
+        tc.expectDirectoryScope ? [{ path: tc.expectDirectoryScope }] : null,
+      );
     }
   });
 
