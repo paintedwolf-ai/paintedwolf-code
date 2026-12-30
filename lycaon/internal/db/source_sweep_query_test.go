@@ -89,8 +89,8 @@ func TestSourceSnapshotDeleteChecksUsePartialIndexes(t *testing.T) {
 	q := New(database)
 	for _, snapID := range []string{"snap-referenced", "snap-unreferenced"} {
 		_, err = q.DeleteUnreferencedSourceSnapshot(ctx, DeleteUnreferencedSourceSnapshotParams{
-			ID:        snapID,
-			CreatedTs: "2099-01-01T00:00:00Z",
+			ID:            snapID,
+			CreatedBefore: "2099-01-01T00:00:00Z",
 		})
 		testutil.FailErr(t, "delete "+snapID, err)
 	}
