@@ -445,6 +445,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 		testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
 			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
 		}, nil))
+		bindRecoveryCheckpoint(t, claimed.WorkspaceRoot, h.primary, h.checkpoints, "chk-"+jobID)
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",

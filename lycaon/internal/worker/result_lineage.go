@@ -52,6 +52,12 @@ func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string
 			if dir := b.readBranchResult(row, held, &result); dir != "" && result.CheckpointID != "" {
 				storeDirs[result.CheckpointID] = dir
 			}
+		} else if row.CheckpointID != "" && row.WorkspaceRelpath != "" {
+			if root, err := b.store.jobs.BranchRoot(row.WorkspaceRelpath); err == nil {
+				if dir, _, err := workspace.ReadBranchCheckpoint(root); err == nil && dir != "" {
+					storeDirs[row.CheckpointID] = dir
+				}
+			}
 		}
 		results = append(results, result)
 	}
