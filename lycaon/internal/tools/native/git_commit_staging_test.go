@@ -120,7 +120,14 @@ func TestCommitStagingRejectsWhenLedgerCannotAnswer(t *testing.T) {
 	_, err := sessionCommitStaging(context.Background(), gm, tctx, "/repo", nil)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.GitCommitNoSessionAuthorship {
-		t.Fatalf("err = %v, want GIT_COMMIT_NO_SESSION_AUTHORSHIP", err)
+		t.Fatalf("nil reader err = %v, want GIT_COMMIT_NO_SESSION_AUTHORSHIP", err)
+	}
+
+	// A real reader error must propagate rather than being dropped or staging paths.
+	ledgerErr := errors.New("ledger database unavailable")
+	tctx.Source.History.Authorship = stubAuthorship{paths: []string{"peer.go"}, err: ledgerErr}
+	if _, err := sessionCommitStaging(context.Background(), gm, tctx, "/repo", nil); !errors.Is(err, ledgerErr) {
+		t.Fatalf("reader error = %v, want %v", err, ledgerErr)
 	}
 }
 
