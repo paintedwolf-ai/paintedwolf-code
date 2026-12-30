@@ -1,12 +1,14 @@
+import { EditorView } from "@codemirror/view";
+import { required } from "../../test/at.ts";
 import { flush } from "solid-js";
 import "../../test/document-outbox-fixture.ts";
-import { PROJECT, ROOTS, loadedBuffer, resetProjectFilesViewTest, filesViewTestFakes, waitForFilesStageReady } from "./project-files-view-test-harness.ts";
+import { PROJECT, ROOTS, deferred, loadedBuffer, resetProjectFilesViewTest, filesViewTestFakes, waitForFilesStageReady } from "./project-files-view-test-harness.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { ProjectFilesView } from "./ProjectFilesView.tsx";
 import { createAppStore } from "../../store/app-state.ts";
 import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
-import { projectFilesState } from "../documents/files-buffer-state.ts";
+import { filesBufferText, projectFilesState } from "../documents/files-buffer-state.ts";
 import { fileBufferKey } from "./project-files-model.ts";
 import { resetAppStateSnapshotForTests, setAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 
@@ -303,17 +305,27 @@ describe("ProjectFilesView stage chrome", () => {
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
     const buffer = loadedBuffer({ path: "src/stays-put.ts" });
-    const onOpenInNewWindow = vi.fn(() => Promise.reject(new Error("no window")));
+    const opening = deferred<void>();
+    const onOpenInNewWindow = vi.fn(() => opening.promise);
+    const moved = vi.fn();
     render(() => (
       <ProjectFilesView
         projectId={PROJECT}
         appStore={appStore}
         roots={ROOTS}
         onOpenInNewWindow={onOpenInNewWindow}
+        onFileTabMovedOut={moved}
       />
     ));
     await waitForFilesStageReady();
-    const tab = screen.getByTestId("files-tab").closest(".den-files-tab")!;
+    const host = await screen.findByTestId("files-editor-host");
+    await waitFor(() => expect(projectFilesState(PROJECT).byKey[buffer.key]?.documentId).toBeTruthy());
+    const view = await waitFor(() => required(EditorView.findFromDOM(host)));
+    const draft = "unsaved " + view.state.doc.toString();
+    view.dispatch({ changes: { from: 0, insert: "unsaved " }, userEvent: "input.type" });
+    const source = () => required(projectFilesState(PROJECT).byKey[buffer.key]);
+    await waitFor(() => expect(source().dirty).toBe(true));
+    const tab = required(screen.getByTestId("files-tab").closest(".den-files-tab"));
 
     tab.dispatchEvent(
       new MouseEvent("pointerdown", {
@@ -330,7 +342,21 @@ describe("ProjectFilesView stage chrome", () => {
     window.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
     await waitFor(() => expect(onOpenInNewWindow).toHaveBeenCalledOnce());
-    expect(projectFilesState(PROJECT).byKey[buffer.key]).toBeDefined();
+    expect(filesBufferText(source())).toBe(draft);
+    expect(moved).not.toHaveBeenCalled();
+    const failure = new Error("window refused");
+    const debug = vi.spyOn(console, "debug");
+    try {
+      opening.reject(failure);
+      await waitFor(() => expect(debug.mock.calls.some(args => args.includes(failure))).toBe(true));
+      expect(source().dirty).toBe(true);
+      expect(filesBufferText(source())).toBe(draft);
+      expect(view.state.doc.toString()).toBe(draft);
+      expect(tab.isConnected).toBe(true);
+      expect(moved).not.toHaveBeenCalled();
+    } finally {
+      debug.mockRestore();
+    }
   });
   it("carries a pulled-off tab with a native transfer and moves it out only when the shell commits", async () => {
     resetProjectFilesForTests();

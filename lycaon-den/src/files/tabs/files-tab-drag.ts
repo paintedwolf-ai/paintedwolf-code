@@ -104,16 +104,16 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
     const runTransfers = transfers;
     const originOpening = runTransfers.captureOpening(originProjectId, key);
     if (!originOpening) return;
-    void runTransfers.publishDraft(key, originProjectId, originOpening).then(
-      async () => {
+    void runTransfers.publishDraft(key, originProjectId, originOpening)
+      .then(async () => {
         if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
-        await openInNewWindow()?.(key, position);
+        const open = openInNewWindow();
+        if (!open) return;
+        await open(key, position);
         if (dragDisposed || !runTransfers.isSameOpening(originProjectId, key, originOpening)) return;
-        // Pull-off moves the source tab.
         await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
-      },
-      (err) => console.debug("[item-window] move file failed", err),
-    );
+      })
+      .catch((err) => console.debug("[item-window] move file failed", err));
   };
 
   let transfers = createFilesTabTransfers({ projectId, closeBuffer, onFileTabMovedOut });
@@ -246,39 +246,40 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       pull.mode = "finish";
       pull.queuedPosition = null;
       if (nativePull === pull) nativePull = null;
-      void pull.promise.then(
-        async (label) => {
-          try {
-            if (
-              dragDisposed ||
-              !originOpening ||
-              !runTransfers.isSameOpening(originProjectId, key, originOpening)
-            ) {
-              throw new Error("The native drag was superseded before completion.");
-            }
-            await runTransfers.publishDraft(key, originProjectId, originOpening);
-            await pull.moving;
-            if (
-              dragDisposed ||
-              !runTransfers.isSameOpening(originProjectId, key, originOpening)
-            ) {
-              throw new Error("The native drag was superseded before completion.");
-            }
-            if (!(await controller.finish(label, position))) {
-              throw new Error("The native drag window could not be finalized.");
-            }
-            await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
-          } catch (err) {
-            void controller
-              .cancel(label)
-              .catch((cancelErr) =>
-                console.debug("[item-window] cancel drag failed", cancelErr),
-              );
-            console.debug("[item-window] move file failed", err);
+      let pendingLabel: string | undefined;
+      void pull.promise
+        .then(async (label) => {
+          pendingLabel = label;
+          if (
+            dragDisposed ||
+            !originOpening ||
+            !runTransfers.isSameOpening(originProjectId, key, originOpening)
+          ) {
+            throw new Error("The native drag was superseded before completion.");
           }
-        },
-        (err) => console.debug("[item-window] begin drag failed", err),
-      );
+          await runTransfers.publishDraft(key, originProjectId, originOpening);
+          await pull.moving;
+          if (
+            dragDisposed ||
+            !runTransfers.isSameOpening(originProjectId, key, originOpening)
+          ) {
+            throw new Error("The native drag was superseded before completion.");
+          }
+          if (!(await controller.finish(label, position))) {
+            throw new Error("The native drag window could not be finalized.");
+          }
+          // The destination is committed even if releasing the original tab fails.
+          pendingLabel = undefined;
+          await runTransfers.releaseCommittedSource(key, originProjectId, originOpening);
+        })
+        .catch((err) => {
+          if (pendingLabel !== undefined) {
+            void controller.cancel(pendingLabel).catch((cancelErr) =>
+              console.debug("[item-window] cancel drag failed", cancelErr),
+            );
+          }
+          console.debug("[item-window] move file failed", err);
+        });
     };
 
     const move = (ev: PointerEvent) => {
