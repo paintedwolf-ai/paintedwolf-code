@@ -158,6 +158,12 @@ func (a testEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string,
 func (a testEditorAdapter) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }
+func (a testEditorAdapter) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (a testEditorAdapter) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (a testEditorAdapter) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (a testEditorAdapter) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil

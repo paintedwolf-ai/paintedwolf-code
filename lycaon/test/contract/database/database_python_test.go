@@ -68,9 +68,9 @@ func pythonRegistryProbe(t *testing.T, f *databaseFixture, svc *sessionscope.Ser
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
 			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
 			Databases: portablepython.DatabaseAccess{Open: func(context.Context, string) portablepython.Databases {
-				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}
+				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context, ...string) error { checks++; return nil }}
 			},
-				Help: func(_ context.Context, namespace, basename string) (string, error) {
+				Help: func(_ context.Context, namespace, basename string, _ bool) (string, error) {
 					renders++
 					if namespace != variable || basename != name {
 						t.Fatal("help rebound to a different scope")
@@ -218,7 +218,7 @@ with sqlite3.connect("$db/root.db") as db:
 		answer func(portablepython.ToolResponse) string
 	}{
 		{query, 1, func(out portablepython.ToolResponse) string {
-			_, message, _ := strings.Cut(out.Stderr, "HostRefusalError: ")
+			_, message, _ := strings.Cut(out.Stderr, "QuotaExceededError: ")
 			return message
 		}},
 		{handled, 0, func(out portablepython.ToolResponse) string { return out.Stdout }},
@@ -273,7 +273,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	}
 	stage("unicode/utf16/utf16.go")
 	partial := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT caller FROM calls WHERE callee='EncodeRune' ORDER BY line"`)
-	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || partial.CompletedEffects != 0 {
+	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || !strings.HasPrefix(partial.Stderr, "sqlite3: status=3 incomplete_evidence=true") || partial.CompletedEffects != 0 {
 		t.Fatalf("Go utf16 command %+v", partial)
 	}
 	uncertain := run(map[string]any{"code": `import os, sqlite3
@@ -335,6 +335,16 @@ func (d *workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ s
 		}
 	}
 	return nil
+}
+
+func (d *workspaceDrafts) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	revisions := make(map[string]int64, len(d.docs))
+	for _, doc := range d.docs {
+		revisions[doc.ID] = doc.Revision
+	}
+	return revisions, nil
 }
 
 func renderedPythonFolder(t *testing.T, text string) string {

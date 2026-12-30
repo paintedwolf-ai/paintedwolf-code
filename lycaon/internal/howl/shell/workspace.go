@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -35,6 +36,14 @@ type workspaceStore struct {
 	generations map[string]int64
 	// tempGrowth holds temp pages beyond tempHeadroom, one tempStep each.
 	tempGrowth []func()
+	// staged records a staged lease's changes until flushed or closed.
+	staged          *sqlite.Session
+	stagedSchema    [32]byte
+	stagedCommitted bool
+	stagedSeq       map[string]int64
+	stagedDropped   map[string]bool
+	stagedInputs    map[string]int64
+	stagedWritten   bool
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -43,6 +52,8 @@ type session struct {
 	progress   progress
 	connected  connected
 	pending    []pendingOutput
+	changes    int64
+	rowID      int64
 	reader     *Cursor
 	params     Parameters
 	arguments  []any
@@ -55,6 +66,8 @@ type session struct {
 	module     *graphsql.Module
 	records    *recordsql.Module
 	copyState  *CopyState
+	program    bool
+	spent      time.Duration
 	release    func()
 }
 
@@ -168,6 +181,14 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	s.records.SetOrigin("main", main.RootID, "")
+	if main.Staged != nil {
+		if s.store.policy.ReadOnly {
+			return nil, fail(Admission, "read-only staged lease")
+		}
+		if err := s.store.recordChanges(ctx); err != nil {
+			return nil, err
+		}
+	}
 	ok = true
 	return s, nil
 }
@@ -225,7 +246,11 @@ func (s *session) closeConnection(ctx context.Context) error {
 	defer s.store.releaseWriter()
 	var err error
 	if s.store.c != nil {
-		err = errors.Join(s.store.rollback(ctx), s.store.c.Close(), s.store.db.Close())
+		err = s.store.rollback(ctx)
+		if s.store.staged != nil {
+			err = errors.Join(err, s.store.settleStaged(context.WithoutCancel(ctx), err == nil))
+		}
+		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
 	}
 	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {

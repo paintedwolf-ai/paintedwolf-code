@@ -3,7 +3,6 @@ package pythonadmission
 import (
 	"context"
 	"fmt"
-	"path"
 	"strings"
 	"sync/atomic"
 
@@ -42,13 +41,13 @@ type ObserverConfig struct {
 	Surface        string
 	ReadOnly       bool
 	AllowedEffects *AllowedEffects
-	AllowedRoots   []string
-	ProtectedPaths []string
-	MaxHostWork    uint64
-	StopLatch      *pythonruntime.StopLatch
-	Clock          pythonruntime.Clock
-	Policy         PolicyEvaluator
-	Evidence       EvidenceSink
+	// Protected reports a workspace entry that no program may use.
+	Protected   func(pythonruntime.CanonicalTarget) bool
+	MaxHostWork uint64
+	StopLatch   *pythonruntime.StopLatch
+	Clock       pythonruntime.Clock
+	Policy      PolicyEvaluator
+	Evidence    EvidenceSink
 }
 
 // AdmissionObserver implements pythonruntime.OperationObserver with pinned
@@ -56,12 +55,11 @@ type ObserverConfig struct {
 // accounting, and structured evidence
 // recording.
 type AdmissionObserver struct {
-	cfg          ObserverConfig
-	clock        pythonruntime.Clock
-	evidence     EvidenceSink
-	allowedRoots map[string]struct{}
-	hostWork     atomic.Uint64
-	opSeq        atomic.Uint64
+	cfg      ObserverConfig
+	clock    pythonruntime.Clock
+	evidence EvidenceSink
+	hostWork atomic.Uint64
+	opSeq    atomic.Uint64
 }
 
 var _ pythonruntime.OperationObserver = (*AdmissionObserver)(nil)
@@ -76,17 +74,10 @@ func NewAdmissionObserver(cfg ObserverConfig) *AdmissionObserver {
 	if ev == nil {
 		ev = NewMemoryEvidenceStore()
 	}
-	roots := make(map[string]struct{}, len(cfg.AllowedRoots))
-	for _, r := range cfg.AllowedRoots {
-		if r != "" {
-			roots[r] = struct{}{}
-		}
-	}
 	return &AdmissionObserver{
-		cfg:          cfg,
-		clock:        clk,
-		evidence:     ev,
-		allowedRoots: roots,
+		cfg:      cfg,
+		clock:    clk,
+		evidence: ev,
 	}
 }
 
@@ -256,13 +247,7 @@ func (o *AdmissionObserver) checkWorkspaceInvariants(op pythonruntime.ReachedOpe
 		return ConditionOutOfScopePath, fmt.Sprintf("path %q escapes workspace root", op.Target.RelPath), true
 	}
 
-	if len(o.allowedRoots) > 0 {
-		if _, ok := o.allowedRoots[op.Target.RootID]; !ok {
-			return ConditionOutOfScopePath, fmt.Sprintf("root %q is outside allowed workspace roots", op.Target.RootID), true
-		}
-	}
-
-	if o.isProtectedPath(op.Target.RelPath) {
+	if o.cfg.Protected != nil && o.cfg.Protected(op.Target) {
 		return ConditionProtectedSink, fmt.Sprintf("path %q is a protected sink", op.Target.RelPath), true
 	}
 
@@ -364,20 +349,6 @@ func (o *AdmissionObserver) recordAdmission(op pythonruntime.ReachedOperation, a
 		Reason:              dec.Reason,
 		RecordedAt:          o.clock.Now().UTC(),
 	})
-}
-
-func (o *AdmissionObserver) isProtectedPath(relPath string) bool {
-	cleaned := strings.TrimPrefix(path.Clean("/"+relPath), "/")
-	for _, p := range o.cfg.ProtectedPaths {
-		prot := strings.TrimPrefix(path.Clean("/"+p), "/")
-		if prot == "" {
-			continue
-		}
-		if cleaned == prot || strings.HasPrefix(cleaned, prot+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 func hasPathEscape(relPath string) bool {

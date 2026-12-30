@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	_ "modernc.org/sqlite"
@@ -36,15 +37,10 @@ func openLedger(ctx context.Context, dir string, mode string) (*sql.DB, error) {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", uri)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		db.SetMaxOpenConns(1)
 	}
-	db.SetMaxOpenConns(1)
-	if err := recognizeLedgerLayout(ctx, db, "main"); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	return db, nil
+	return db, err
 }
 
 func ledgerURI(path, mode string) (string, error) {
@@ -78,13 +74,18 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 //
 // Locks are taken in one order: a database's writer, the project's folder lock
 // (Registry), publishMu, mu, turn. A writer and SQLite's own locks are never
-// waited for: a database or ledger in use answers ErrBusy.
+// waited for: a database or ledger in use answers ErrBusy. So an edit request
+// that holds its database may ask the ledger, and nothing that holds the
+// ledger waits for a database.
 type Directory struct {
 	turn         sync.Mutex // one ledger operation of this engine at a time
 	images       map[string]os.FileInfo
+	writes       writeQueue
+	deciding     sync.Map
 	publishMu    sync.Mutex
 	usage        diskUsage
 	mu           sync.Mutex
+	ledgerMu     sync.Mutex
 	dir          string
 	create       func() error
 	info, stored os.FileInfo
@@ -93,10 +94,44 @@ type Directory struct {
 	holds        int
 	closed       bool
 	releaseErr   error
+	decisions    Decisions
 }
 
 func NewDirectory(dir string, create func() error) *Directory {
 	return &Directory{dir: dir, create: create}
+}
+
+// Decisions knows the changes that are decided and not in their databases yet.
+type Decisions interface {
+	// Waiting reports whether a decided change still needs image.
+	Waiting(ctx context.Context, image string) (bool, error)
+	// Finish places the decided changes to database key.
+	Finish(ctx context.Context, key string, databases Placer) error
+}
+
+// Placer puts prepared images in place once their program is gone.
+type Placer interface {
+	PlaceDecided(ctx context.Context, image shell.PreparedImage) error
+	DropImage(image shell.PreparedImage) error
+}
+
+// Decide makes d finish decided changes before it opens a database. It must be
+// called before the first use of d.
+func (d *Directory) Decide(decisions Decisions) { d.decisions = decisions }
+
+// needed reports whether a decided change still needs image.
+func (d *Directory) needed(ctx context.Context, image string) (bool, error) {
+	if d.decisions == nil {
+		return false, nil
+	}
+	return d.decisions.Waiting(ctx, image)
+}
+
+func (d *Directory) finishDecided(ctx context.Context, key string) error {
+	if d.decisions == nil {
+		return nil
+	}
+	return d.decisions.Finish(ctx, key, d)
 }
 
 func (d *Directory) Capture(ctx context.Context, r Registry, scope Scope) (*Frame, error) {
@@ -134,6 +169,9 @@ func (d *Directory) open(ctx context.Context) error {
 		if err := d.inTurn(ctx, "ro", func() (err error) { saved, err = savedLedger(ctx, d.dir, false); return err }); err != nil {
 			return err
 		}
+		// A leftover that cannot be removed yet is retried on the next open.
+		// It never blocks committed work.
+		_ = d.sweepStaged(ctx)
 	}
 	d.info = info
 	db, err := memoryDB()
@@ -205,22 +243,14 @@ func (d *Directory) copyNames(ctx context.Context, db *sql.DB, mode, to, from st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := recognizeLedgerLayout(ctx, tx, "durable"); err != nil {
-		return err
-	}
-	transfers, err := ledgerTransfers()
-	if err != nil {
-		return err
-	}
-	for _, table := range transfers {
-		// Compare every column explicitly against the indexed destination and
-		// transfer only new or changed rows. Replacing unchanged rows would
-		// advance SQLite's file-change counter on every write-capable lease,
-		// even one that only runs a SELECT.
-		q, err := table.sql(from, to)
-		if err != nil {
-			return err
-		}
+	for _, table := range []string{"namespaces", "generations", "reservations", "incarnations"} {
+		// Both schema copies are created by OpenLedger. Compare every column
+		// against the indexed destination and transfer only new or changed rows.
+		// Replacing unchanged rows would advance SQLite's file-change counter
+		// on every write-capable lease, even one that only runs a SELECT.
+		src, dst := from+"."+table, to+"."+table
+		// #nosec G202 -- Both schema names and all four table names come from the closed ledger list above.
+		q := "INSERT OR REPLACE INTO " + dst + " SELECT incoming.* FROM " + src + " AS incoming NATURAL LEFT JOIN " + dst + " AS current WHERE current.scope IS NULL"
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err
 		}

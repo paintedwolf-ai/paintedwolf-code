@@ -95,18 +95,17 @@ func recoveryStopContextFromGuard(gc *oar.GuardContext, tr *toolrejection.ToolRe
 		}
 	}
 	return pythonevidence.RecoveryStopContext{
-		PolicyCode:            tr.Code,
-		InitiatingTool:        gc.Invocation.Tool,
-		StageName:             stringFromMap(data, "stage_name"),
-		ChildOperation:        stringFromMap(data, "child_operation"),
-		RuntimeKind:           stringFromMap(data, "runtime_kind"),
-		StoppedOperationID:    stringFromMap(data, "stopped_operation_id"),
-		StoppedOperation:      stoppedOp,
-		PriorCompletedEffects: intFromMap(data, "prior_completed_effects"),
-		ExitCode:              intFromMap(data, "exit_code"),
-		HeldOperationID:       stringFromMap(data, "held_operation_id"),
-		Target:                target,
-		Conflict:              conflict,
+		PolicyCode:         tr.Code,
+		InitiatingTool:     gc.Invocation.Tool,
+		StageName:          stringFromMap(data, "stage_name"),
+		ChildOperation:     stringFromMap(data, "child_operation"),
+		RuntimeKind:        stringFromMap(data, "runtime_kind"),
+		StoppedOperationID: stringFromMap(data, "stopped_operation_id"),
+		StoppedOperation:   stoppedOp,
+		ExitCode:           intFromMap(data, "exit_code"),
+		HeldOperationID:    stringFromMap(data, "held_operation_id"),
+		Target:             target,
+		Conflict:           conflict,
 	}
 }
 

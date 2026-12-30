@@ -107,6 +107,12 @@ func (a jqEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string, e
 func (a jqEditorAdapter) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
 	return nil
 }
+func (a jqEditorAdapter) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (a jqEditorAdapter) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (a jqEditorAdapter) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (a jqEditorAdapter) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil

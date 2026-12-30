@@ -3,16 +3,16 @@ id: TOOL_OWNER_INTERRUPTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.jobs_stopped, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.changes_saved, paintedwolf.jobs_stopped, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "TOOL_OWNER_INTERRUPTED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool_owner
 message: Subsystem owner interrupted the action before settlement
-what: 'The operation was interrupted.{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}'
+what: '{% if paintedwolf.changes_saved %}The operation was interrupted after a program in it had saved its changes. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}The operation was interrupted.{% endif %}{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}'
 cause: '{{ paintedwolf.rejection_reason }}'
 why: An interruption does not establish completion.
-fix: ''
+fix: '{% if paintedwolf.changes_saved %}Read what is saved before you run the program again.{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: default
@@ -25,3 +25,7 @@ x-paintedwolf-scenarios:
       tool: command
       reason: program stopped
       jobs_stopped: 2
+  - id: stopped_after_changes_were_saved
+    vars:
+      tool: python
+      changes_saved: 2

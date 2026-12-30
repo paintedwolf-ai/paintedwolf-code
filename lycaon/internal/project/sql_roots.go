@@ -389,14 +389,18 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err := r.enqueueProjectEventTx(ctx, tx, api.ProjectEventUpdated, after); err != nil {
 		return nil, err
 	}
+	advance := func() {}
+	if current.Label != afterLabel(after, rootID) {
+		if advance, err = r.databases.advanceEpoch(ctx, tx, rootID); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	publish()
+	advance()
 	lock.changes.Add(1)
-	if current.Label != afterLabel(after, rootID) {
-		r.databases.advanceEpoch(rootID)
-	}
 	if retiredVar != "" {
 		r.recordRetiredVariable(id, retiredVar)
 	}

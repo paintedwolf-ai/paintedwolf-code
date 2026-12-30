@@ -1,6 +1,8 @@
 package curl
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -47,10 +49,14 @@ func TestCurlPostResponseJarRefusal(t *testing.T) {
 				w.Header().Set("X-Receipt", "ordinary")
 				w.WriteHeader(http.StatusCreated)
 			})
-			got := h.curl(t.Context(), append(tc.args, srv.URL)...)
+			got := h.curl(t.Context(), append(tc.args, "--data-binary", "0123456789", srv.URL)...)
+			sum := sha256.Sum256([]byte("0123456789"))
 			t.Logf("requests=%d exit=%d terminal=%s stop=%q effect=%s", received.Load(), got.result.Status, got.result.Terminal, got.result.StopCode, got.result.EffectCertainty)
 			if received.Load() != 1 || got.result.Status != 2 || got.result.Terminal != toolcontract.ProducerRefused || got.result.StopCode.String() != tc.code || got.result.EffectCertainty != toolcontract.EffectCompleted || !strings.Contains(got.stderr, tc.code) {
 				t.Error("curl lost the completed exchange or its typed settlement refusal")
+			}
+			if got.transfer.SentBytes != 10 || !strings.Contains(got.evidence.EvidenceRef, "sent:sha256:"+hex.EncodeToString(sum[:])) || !strings.Contains(got.evidence.EvidenceRef, "received:sha256:") {
+				t.Errorf("the evidence lost what was sent and received: %+v %q", got.transfer, got.evidence.EvidenceRef)
 			}
 		})
 	}

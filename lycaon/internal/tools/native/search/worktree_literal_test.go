@@ -103,6 +103,12 @@ func (d *draftTestDocuments) VisitUnsavedDocuments(_ context.Context, _ string, 
 	}
 	return nil
 }
+func (d *draftTestDocuments) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	return nil, nil
+}
+func (d *draftTestDocuments) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
 func (d *draftTestDocuments) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (d *draftTestDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil

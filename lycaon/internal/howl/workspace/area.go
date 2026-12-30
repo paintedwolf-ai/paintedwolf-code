@@ -13,6 +13,18 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
+// withdrawn marks an error that proves a database left this view or changed
+// identity. An unmarked error only says that the database was not read.
+type withdrawn struct{ error }
+
+func (w withdrawn) Unwrap() error { return w.error }
+
+// Withdrawn reports whether err proves that a database left this view.
+func Withdrawn(err error) bool {
+	var proof withdrawn
+	return errors.As(err, &proof)
+}
+
 // Scope must be supplied by the caller, never command text. Actor identifies
 // the isolated analytical view (including the worker or branch when applicable).
 type Scope struct{ Project, Session, Actor, Principal string }

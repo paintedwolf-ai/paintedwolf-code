@@ -611,10 +611,46 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.changes_conflicted
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_failed
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_replaced
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_saved
+   type: int
+   diagnostic: true
+ - name: paintedwolf.changes_unmerged
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unresolved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unsaved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_waiting
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_admission
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
  - name: paintedwolf.database_copy
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_conflict
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_denied
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_discarded
    type: bool
    diagnostic: true
  - name: paintedwolf.database_discovery
@@ -628,6 +664,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_limit_seconds
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_objects
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
@@ -658,6 +697,11 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_relation
    type: string
+ - name: paintedwolf.database_restore_available
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_review
+   type: bool
    diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool
@@ -687,6 +731,13 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.database_lost_temporary
+ - name: paintedwolf.database_shape_nullable_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_shape_without_rowid
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_stale
    type: bool
    diagnostic: true
  - name: paintedwolf.database_resume

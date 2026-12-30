@@ -68,7 +68,7 @@ func verifyCrossFolderSourceConflict(t *testing.T, ctx context.Context) {
 
 	store.SimulateHumanEdit("root-a", "", "src.txt", []byte("human-updated-a"))
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict on /alpha/src.txt delete, got report=%+v err=%v", report, err)
 	}
@@ -138,7 +138,7 @@ func verifyScratchToProjectDestConflict(t *testing.T, ctx context.Context) {
 	// External human edit on destination proj/target.txt before settlement.
 	store.SimulateHumanEdit("proj", "", "target.txt", []byte("human-proj"))
 
-	report, err := adapter.Settle(ctx, true)
+	report, err := publishChanges(ctx, adapter)
 	if !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("expected ErrRevisionConflict on destination, got report=%+v err=%v", report, err)
 	}
@@ -186,10 +186,7 @@ func verifyScratchToProjectCancel(t *testing.T, ctx context.Context) {
 		t.Fatalf("Unlink scratch: %s", uerr)
 	}
 
-	report, err := adapter.Settle(ctx, false)
-	if err != nil {
-		t.Fatalf("Settle(false) returned err: %v", err)
-	}
+	report := adapter.Discard()
 	if len(report.Published) != 0 {
 		t.Fatalf("cancelled settlement must publish 0 changes, got %+v", report.Published)
 	}
@@ -232,10 +229,10 @@ func TestConcurrentScratchConflictPreservesWinner(t *testing.T) {
 	_ = w2.Close()
 
 	// inv1 settles first and wins; inv2 must fail with ErrRevisionConflict and preserve winner-1.
-	if _, err := inv1.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, inv1); err != nil {
 		t.Fatalf("inv1 Settle: %v", err)
 	}
-	if _, err := inv2.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
+	if _, err := publishChanges(ctx, inv2); !errors.Is(err, ErrRevisionConflict) {
 		t.Fatalf("inv2 Settle: got %v, want ErrRevisionConflict", err)
 	}
 	if got, ok := store.SavedBytes("scratch", "", "shared.txt"); !ok || string(got) != "winner-1" {

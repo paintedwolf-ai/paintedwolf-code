@@ -3,7 +3,6 @@ package shell
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -44,30 +43,6 @@ func verifyMissingOrAdmissionError(err error) error {
 
 func isAttachStatement(stmt string) bool {
 	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(stmt)), "ATTACH")
-}
-
-func statementTargetsRecordRelation(stmt string) bool {
-	fields := strings.Fields(strings.TrimRight(stmt, ";"))
-	for i := 0; i+1 < len(fields); i++ {
-		if strings.EqualFold(fields[i], "FROM") {
-			name := strings.Trim(fields[i+1], `"`+"'`[];")
-			if _, after, ok := strings.Cut(name, "."); ok {
-				name = strings.Trim(after, `"`+"'`[];")
-			}
-			_, ok := recordrelations.Lookup(name)
-			return ok
-		}
-	}
-	return false
-}
-
-// verifyNoReaderOrMissing also accepts a record relation without a reader,
-// because these fixtures bind none.
-func verifyNoReaderOrMissing(statement string, err error) error {
-	if errors.Is(err, recordrelations.ErrNoReader) && statementTargetsRecordRelation(statement) {
-		return nil
-	}
-	return verifyMissingOrAdmissionError(err)
 }
 
 type hardeningBroker struct{ recordsHost }
@@ -127,7 +102,7 @@ func TestF1F2RegisteredRoutesHardeningAndIsolation(t *testing.T) {
 					}
 					return verifyFileRefusalError(err)
 				},
-				VerifyMissing: func(err error) error { return verifyNoReaderOrMissing(lastStmt, err) },
+				VerifyMissing: verifyMissingOrAdmissionError,
 				Close:         func() error { return s.close(context.WithoutCancel(ctx)) },
 			}, nil
 		},
@@ -205,7 +180,7 @@ func readerConnection(ctx context.Context, route hardening.RouteID, path string,
 			}
 			return verifyFileRefusalError(err)
 		},
-		VerifyMissing: func(err error) error { return verifyNoReaderOrMissing(lastStmt, err) },
+		VerifyMissing: verifyMissingOrAdmissionError,
 		Close:         r.Close,
 	}, nil
 }

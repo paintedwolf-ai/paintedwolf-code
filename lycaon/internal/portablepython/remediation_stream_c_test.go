@@ -51,6 +51,26 @@ func (s *stubLiveEditorDocuments) OpenDocument(
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (s *stubLiveEditorDocuments) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	out := map[string]int64{}
+	for _, d := range s.docs {
+		out[d.ID] = d.Revision
+	}
+	return out, nil
+}
+
+func (*stubLiveEditorDocuments) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
+
+func (*stubLiveEditorDocuments) RetainRevision(context.Context, string, string, int64) error {
+	return nil
+}
+
+func (*stubLiveEditorDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+
 func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
 	return nil
 }

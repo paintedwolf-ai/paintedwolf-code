@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"modernc.org/sqlite"
@@ -75,9 +76,9 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	// Namesakes in schemas that do not serve the relation are ignored.
 	unmodified := map[dbTableKey]map[string]int{}
 	for i, col := range cols {
-		db := admit.Fold(col.DatabaseName)
-		table := admit.Fold(col.TableName)
-		origin := admit.Fold(col.OriginName)
+		db := schema.Fold(col.DatabaseName)
+		table := schema.Fold(col.TableName)
+		origin := schema.Fold(col.OriginName)
 		if table == "" || origin == "" || !slices.Contains(servedBy(table), db) {
 			continue
 		}
@@ -97,7 +98,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 	var candidates []candidate
 	for _, rel := range readEvidence {
-		tableKey := admit.Fold(string(rel.Name))
+		tableKey := schema.Fold(string(rel.Name))
 		for _, db := range servedBy(tableKey) {
 			byCol := unmodified[dbTableKey{db: db, table: tableKey}]
 			if len(byCol) == 0 {
@@ -105,7 +106,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 			}
 			var contentIdx []int
 			for _, contentCol := range rel.Evidence.Content {
-				if idx, ok := byCol[admit.Fold(contentCol)]; ok {
+				if idx, ok := byCol[schema.Fold(contentCol)]; ok {
 					contentIdx = append(contentIdx, idx)
 				}
 			}
@@ -132,7 +133,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 
 	cand := candidates[0]
 	rel := cand.rel
-	tableKey := admit.Fold(string(rel.Name))
+	tableKey := schema.Fold(string(rel.Name))
 	ref, ok := shape.Tables[tableKey]
 	count, nullable := ref.CountForSchema(cand.db, true)
 	// A view hides how often it reads the relation, so its identity and content
@@ -148,7 +149,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 	}
 	idCols := make([]int, len(rel.Evidence.Identity))
 	for i, idCol := range rel.Evidence.Identity {
-		idx, ok := byCol[admit.Fold(idCol)]
+		idx, ok := byCol[schema.Fold(idCol)]
 		if !ok {
 			return uncreditedPlan([]recordrelations.Relation{rel}, UncreditedNotIdentified)
 		}
@@ -175,10 +176,10 @@ func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func
 	}
 	nonRecordRead := map[string]bool{}
 	for obj := range p.Reads {
-		if slices.Contains(servedBy(obj.Name), admit.Fold(obj.DB)) {
+		if slices.Contains(servedBy(obj.Name), schema.Fold(obj.DB)) {
 			add(obj.Name)
 		} else if obj.DB != "" {
-			nonRecordRead[admit.Fold(obj.Name)] = true
+			nonRecordRead[schema.Fold(obj.Name)] = true
 		}
 	}
 	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages

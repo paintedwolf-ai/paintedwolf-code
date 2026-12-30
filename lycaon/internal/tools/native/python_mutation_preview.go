@@ -1,0 +1,103 @@
+package native
+
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Preview describes one change of a program to files on disk, for the review of
+// all of them. It changes nothing.
+func (d *PythonMutationDoor) Preview(ctx context.Context, change pythondocuments.StagedFileMutation) ([]tools.FileChange, error) {
+	root, err := d.rootFor(change.Target)
+	if err != nil {
+		return nil, err
+	}
+	target := d.mutationTargetFor(root, change.Target.RelPath)
+	switch change.Operation {
+	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
+		return d.previewWrite(ctx, target, change.Data)
+	case pythonruntime.WorkspaceDelete:
+		return d.previewRemoval(ctx, target)
+	case pythonruntime.WorkspaceMkdir:
+		return []tools.FileChange{d.describe(agentMutation{Op: api.SourceChangeOpCreate, AbsPath: target.Abs, IsDir: true}, target.Location, fseffect.Location{}, false)}, nil
+	case pythonruntime.WorkspaceMove:
+		if change.Source == nil {
+			return nil, pythonruntime.ErrnoENOENT
+		}
+		source := d.mutationTargetFor(root, change.Source.RelPath)
+		if change.HasModifiedBytes {
+			write, err := d.previewWrite(ctx, target, change.Data)
+			if err != nil {
+				return nil, err
+			}
+			removal, err := d.previewRemoval(ctx, source)
+			return append(write, removal...), err
+		}
+		return d.previewRename(ctx, source, target)
+	}
+	mutation, err := metadataMutation(ctx, target, timesDescription(change.AccessTime, change.ModifyTime), "")
+	if err != nil {
+		return nil, err
+	}
+	return []tools.FileChange{d.describe(mutation, target.Location, fseffect.Location{}, true)}, nil
+}
+
+func (d *PythonMutationDoor) describe(m agentMutation, target, from fseffect.Location, metadata bool) tools.FileChange {
+	preview := agentMutationPreview(d.tctx, m, target, from)
+	if metadata {
+		preview.PreviewNote = m.MetadataChange
+	}
+	return mutationFileChange(m, preview)
+}
+
+func (d *PythonMutationDoor) previewWrite(ctx context.Context, target mutationTarget, data []byte) ([]tools.FileChange, error) {
+	before, err := captureAgentFileAt(target.Location, ctx, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	mutation := agentMutation{Op: api.SourceChangeOpWrite, AbsPath: target.Abs,
+		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size,
+		After: data, AfterSHA256: textfile.SHA256(data), AfterSize: int64(len(data))}
+	if !before.exists {
+		mutation.Op = api.SourceChangeOpCreate
+	}
+	out := []tools.FileChange{d.describe(mutation, target.Location, fseffect.Location{}, false)}
+	replaced, needed, err := unversionedReplacement(ctx, d.tctx, target, mutation)
+	if err == nil && needed && replaced.Unrecoverable {
+		out = append(out, d.describe(replaced, target.Location, fseffect.Location{}, true))
+	}
+	return out, err
+}
+
+func (d *PythonMutationDoor) previewRemoval(ctx context.Context, target mutationTarget) ([]tools.FileChange, error) {
+	mutation, _, err := prepareRemoval(ctx, d.tctx, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	return []tools.FileChange{d.describe(mutation, target.Location, fseffect.Location{}, mutation.Unrecoverable)}, nil
+}
+
+func (d *PythonMutationDoor) previewRename(ctx context.Context, from, to mutationTarget) ([]tools.FileChange, error) {
+	after, err := captureAgentFileAt(from.Location, ctx, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	displaced, before, err := prepareRemoval(ctx, d.tctx, to, nil)
+	if err != nil {
+		return nil, err
+	}
+	mutation := agentMutation{Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
+		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size,
+		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}
+	out := []tools.FileChange{d.describe(mutation, to.Location, from.Location, false)}
+	if before.exists && before.isDir == after.isDir && displaced.Unrecoverable {
+		out = append(out, d.describe(displaced, to.Location, fseffect.Location{}, true))
+	}
+	return out, nil
+}

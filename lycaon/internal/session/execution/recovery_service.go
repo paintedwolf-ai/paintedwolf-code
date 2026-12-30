@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // Recovery fences interrupted turns and restores missing tool projections.
@@ -19,6 +21,20 @@ type Recovery struct {
 	rewinds      *checkpointcontrol.Rewinds
 	invocations  invocation.Recorder
 	codes        registered.SessionCodes
+	changes      InterruptedChanges
+	rejects      *guidance.StaticRejectFormatter
+}
+
+// InterruptedChanges reports what became of the changes of a call that has no
+// answer, or nil when it made none.
+type InterruptedChanges interface {
+	InterruptedChanges(ctx context.Context, tool, sessionID, toolCallID string) (*toolrejection.ToolReject, error)
+}
+
+// SetInterruptedChanges sets what tells an interrupted call's result apart from
+// one that changed nothing, and how it is worded.
+func (m *Recovery) SetInterruptedChanges(changes InterruptedChanges, rejects *guidance.StaticRejectFormatter) {
+	m.changes, m.rejects = changes, rejects
 }
 
 func NewRecovery(sessionStore Sessions, turnStore Turns, transcript *transcript.Service, status *Status, rewinds *checkpointcontrol.Rewinds, codes registered.SessionCodes) *Recovery {

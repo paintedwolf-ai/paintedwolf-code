@@ -99,10 +99,6 @@ func (r *RootAdapter) Utimens(ctx context.Context, p string, atim, mtim int64, f
 	return r.overlay.Utimens(ctx, r.qualifyGuestPath(p), atim, mtim, followSymlinks)
 }
 
-func (r *RootAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pythonruntime.SettlementReport, error) {
-	return r.overlay.Settle(ctx, cleanCompletion)
-}
-
 // Utimens stages explicit access and modification times on the target in the
 // overlay. Clean settlement publishes surviving explicit times through the
 // reviewed metadata door (set_times).

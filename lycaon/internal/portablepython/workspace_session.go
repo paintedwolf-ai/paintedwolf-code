@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"maps"
 	"path"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -19,19 +19,56 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+const maxWorkspaceConnections = 16
+
+type workspaceConnection struct {
+	reader   *shell.Reader
+	cursor   *shell.Cursor
+	cursorID string
+	// partial is the last cursor counted as incomplete.
+	partial *shell.Cursor
+	many    *shell.ManyStmt
+	// unstaged is why a writable database opened for reading only.
+	unstaged error
+}
+
+// refusal gives a refused write its real cause: a database that had no room
+// for this program's changes is at a limit, not read-only.
+func (c *workspaceConnection) refusal(err error) error {
+	if c.unstaged != nil && shell.Kind(err) == shell.ReadOnly {
+		return c.unstaged
+	}
+	return err
+}
+
+// refused undoes the transaction a statement opened when it was refused before
+// it ran. sqlite3 begins only once a statement compiles, so nothing may leave
+// that transaction, or the locks that come with it, behind.
+func (c *workspaceConnection) refused(wasOpen bool, err error) error {
+	if !wasOpen && c.reader.InTransaction() && shell.Kind(err) != shell.Execution {
+		if undo := c.reader.Rollback(); undo != nil {
+			err = errors.Join(err, undo)
+		}
+	}
+	return c.refusal(err)
+}
+
 type workspaceSession struct {
-	access                 Databases
-	cancel                 context.CancelFunc
-	failed                 bool
-	ctx                    context.Context
-	latch                  *pythonruntime.StopLatch
-	observer               pythonruntime.OperationObserver
-	reader                 *shell.Reader
-	copyState              *shell.CopyState
-	connectionID, cursorID string
-	cursor                 *workspaceCursor
-	usage                  WorkspaceUsage
-	partialCursor          *shell.Cursor
+	access      Databases
+	cancel      context.CancelFunc
+	failed      bool
+	ctx         context.Context
+	latch       *pythonruntime.StopLatch
+	observer    pythonruntime.OperationObserver
+	connections map[string]*workspaceConnection
+	copyState   *shell.CopyState
+	usage       WorkspaceUsage
+	// stages holds at most one staged image per root for the invocation.
+	stages map[string]shell.Staging
+	// used names every root this program opened. Its reads and writes rest on
+	// all of them, so each must stay authorized until settlement.
+	used            map[string]bool
+	discardedWrites int
 }
 
 // newWorkspaceSession answers a run's requests from d. A view it cannot serve
@@ -41,18 +78,20 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 		d.Fault = errWorkspace
 	}
 	if d.Fault != nil {
-		d.Validate = context.Context.Err
+		d.Validate = func(ctx context.Context, _ ...string) error { return ctx.Err() }
 		d.Order, d.Roots = nil, nil
 	}
 	d.Roots = maps.Clone(d.Roots)
 	d.Order = slices.Clone(d.Order)
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
+	d.Writable = maps.Clone(d.Writable)
+	d.Previews = maps.Clone(d.Previews)
 	cs := d.CopyState
 	if cs == nil {
 		cs = shell.NewCopyState()
 	}
-	return &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, copyState: cs}
+	return &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, connections: map[string]*workspaceConnection{}, copyState: cs, stages: map[string]shell.Staging{}, used: map[string]bool{}}
 }
 
 // frozen reports whether d is a complete view of uniquely named databases.
@@ -86,7 +125,11 @@ func (s *workspaceSession) alive() bool {
 	return s.ctx.Err() == nil && !s.latch.Stopped()
 }
 func (s *workspaceSession) valid() bool {
-	return s.alive() && s.access.Validate(s.ctx) == nil
+	return s.alive() && s.validate(s.ctx) == nil
+}
+
+func (s *workspaceSession) validate(ctx context.Context) error {
+	return s.access.Validate(ctx, slices.Sorted(maps.Keys(s.used))...)
 }
 func workspaceID() string {
 	var b [16]byte
@@ -94,20 +137,30 @@ func workspaceID() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (s *workspaceSession) closeReader() error {
-	if s.reader == nil {
+func (s *workspaceSession) closeConnection(id string) error {
+	conn := s.connections[id]
+	if conn == nil {
 		return nil
 	}
-	if s.cursor != nil {
-		s.cursor.takePending()
-	}
-	err := s.reader.Close()
+	delete(s.connections, id)
+	s.discardedWrites += conn.reader.UncommittedWrites()
+	err := conn.reader.Close()
 	s.settle(err)
-	s.reader = nil
-	s.cursor = nil
-	s.cursorID = ""
-	s.connectionID = ""
+	conn.cursor = nil
+	conn.cursorID = ""
+	if conn.many != nil {
+		conn.many.Close()
+		conn.many = nil
+	}
 	return err
+}
+
+func (s *workspaceSession) closeConnections() error {
+	var errs []error
+	for id := range s.connections {
+		errs = append(errs, s.closeConnection(id))
+	}
+	return errors.Join(errs...)
 }
 
 func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
@@ -123,15 +176,13 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	revoked := false
 	switch {
 	case s.usage.Requests > 32768:
-		err = errWorkspace
+		err = errWorkspaceLimit
 	default:
-		if validateErr := s.access.Validate(s.ctx); validateErr != nil {
+		if validateErr := s.validate(s.ctx); validateErr != nil {
 			// Root or authority revocation ends any open cursor immediately so no
 			// buffered rows can drain, while returning the typed host refusal code.
-			s.failed = true
 			revoked = true
-			_ = s.closeReader()
-			err = validateErr
+			err = s.revoke(validateErr)
 		} else if s.access.Fault != nil {
 			err = s.access.Fault
 		} else if err == nil {
@@ -139,20 +190,14 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			if err == nil && guard != nil {
 				if err = guard.Guard(func() error { return nil }); err != nil {
 					s.settle(err)
-					_ = s.closeReader()
+					_ = s.closeConnections()
 				}
 			}
 			if err == nil {
-				s.noteIncomplete(&reply, guard)
-			}
-			if err == nil {
-				if validateErr := s.access.Validate(s.ctx); validateErr != nil {
-					s.failed = true
+				s.noteIncomplete(&reply, s.connections[req.Connection], guard)
+				if validateErr := s.validate(s.ctx); validateErr != nil {
 					revoked = true
-					_ = s.closeReader()
-					reply = workspaceReply{}
-					guard = nil
-					err = validateErr
+					err = s.revoke(validateErr)
 				}
 			}
 		} else {
@@ -168,21 +213,25 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 			s.usage.Partial++
 			code, reason = "", "partial"
 		}
-		var limit *hardening.Limit
+		var limit *shell.Limit
 		if shell.Kind(err) == shell.BudgetExceeded && errors.As(err, &limit) {
 			reason = pythoncatalog.DatabaseLimit(int64(limit.Time/time.Second), limit.Instructions)
 		}
-		reply = workspaceReply{Error: reason, Code: code}
+		reply = workspaceReply{Error: reason, Code: code, ErrorClass: errorClass(err)}
+		if conn := s.connections[req.Connection]; conn != nil {
+			inTx := conn.reader.InTransaction()
+			reply.InTransaction = &inTx
+		}
 		guard = nil
 	}
-	data, fits := reply.encode(s.replyLimit())
-	if !fits {
+	data, err := json.Marshal(reply)
+	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
 		s.usage.Refused++
-		_ = s.closeReader()
-		return []byte(`{"error":"limit"}`), nil, true
+		_ = s.closeConnections()
+		return []byte(limitReply), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
-		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data))/1024 + uint64(reply.page.count),
+		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
 	})
 	if !s.alive() {
 		s.failed = true
@@ -190,25 +239,60 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 	}
 	if !revoked && !isError && !s.valid() {
 		s.failed = true
-		_ = s.closeReader()
+		_ = s.closeConnections()
 		return nil, nil, false
 	}
-	s.usage.Rows += int(reply.page.count)
 	s.usage.Bytes += len(data)
 	return data, guard, isError
 }
 
+// revoke ends the session's connections because of cause.
+func (s *workspaceSession) revoke(cause error) error {
+	s.failed = true
+	_ = s.closeConnections()
+	return cause
+}
+
+// limitReply answers when no ordinary reply can be sent.
+const limitReply = `{"error":"limit","error_class":"limit"}`
+
+// errorClass names the guest exception class of a refused request, or none
+// for the general one.
+func errorClass(err error) string {
+	switch kind := shell.Kind(err); {
+	case errors.Is(err, shell.ErrPartial):
+		return "partial"
+	case shell.IsConstraint(err):
+		return "integrity"
+	case kind == shell.ReadOnly || kind == shell.RecordsReadOnly:
+		return "read_only"
+	case kind == shell.BudgetExceeded:
+		return "limit"
+	case kind == shell.Unsupported:
+		return "unsupported"
+	}
+	return ""
+}
+
 // noteIncomplete tells the program that its cursor read an incomplete record
 // source, and counts each such cursor once whether or not the program looks.
-func (s *workspaceSession) noteIncomplete(reply *workspaceReply, c *shell.Cursor) {
-	if c == nil || !c.Incomplete() {
+func (s *workspaceSession) noteIncomplete(reply *workspaceReply, conn *workspaceConnection, c *shell.Cursor) {
+	if conn == nil || c == nil || !c.Incomplete() {
 		return
 	}
 	reply.Incomplete = true
-	if s.partialCursor != c {
-		s.partialCursor = c
+	if conn.partial != c {
+		conn.partial = c
 		s.usage.Partial++
 	}
+}
+
+// refuseOversized answers a request too large to read.
+func (s *workspaceSession) refuseOversized() []byte {
+	s.usage.Requests++
+	s.usage.Refused++
+	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{HostWorkCharged: 1 + uint64(workspaceRequest/1024)})
+	return []byte(limitReply)
 }
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
@@ -247,143 +331,268 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		return out, nil, errWorkspace
 	}
 	if q.Action == "connect" {
-		if s.reader != nil {
-			return out, nil, errWorkspace
+		if len(s.connections) >= maxWorkspaceConnections {
+			return out, nil, errWorkspaceLimit
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget, CopyState: s.copyState})
+		rootName := s.access.name(q.Root)
+		in := shell.Invocation{
+			Origin:      s.access.Origin,
+			Args:        []string{q.Root},
+			Broker:      guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used},
+			Budget:      s.access.Budget,
+			CopyState:   s.copyState,
+			OperationID: s.access.OperationID,
+			Previews:    s.access.Previews[rootName],
+		}
+		open := shell.OpenReader
+		var unstaged error
+		if s.access.Writable[rootName] {
+			b, err := s.staged(q.Root)
+			switch {
+			case err == nil:
+				in.Broker, open = b, shell.OpenStaged
+			case shell.Kind(err) == shell.BudgetExceeded:
+				unstaged = err
+			default:
+				return out, nil, err
+			}
+		}
+		r, err := open(s.ctx, in)
 		if err != nil {
 			return out, nil, err
 		}
-		s.reader = r
-		s.connectionID = workspaceID()
-		out.Connection = s.connectionID
+		id := workspaceID()
+		s.connections[id] = &workspaceConnection{reader: r, unstaged: unstaged}
+		out.Connection = id
+		inTx := r.InTransaction()
+		out.InTransaction = &inTx
 		return out, nil, nil
 	}
-	if s.reader == nil || s.connectionID != q.Connection {
+	conn := s.connections[q.Connection]
+	if conn == nil {
 		return out, nil, errWorkspace
 	}
-	if q.Action == "execute" || q.Action == "rollback" {
+	if q.Action == "execute" || q.Action == "executemany" || q.Action == "many_open" || q.Action == "rollback" || q.Action == "commit" || q.Action == "begin" {
 		s.usage.Statements++
-		if s.cursor != nil || s.usage.Statements > shell.MaxStatements {
+		if s.usage.Statements > shell.MaxStatements {
+			return out, nil, errWorkspaceLimit
+		}
+		if conn.cursor != nil || conn.many != nil {
 			return out, nil, errWorkspace
 		}
 	}
 	switch q.Action {
+	case "many_open", "many_step", "many_close":
+		return s.handleMany(conn, q)
+	case "begin":
+		err := conn.reader.Begin(q.Isolation)
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, err
 	case "rollback":
-		return out, nil, s.reader.Rollback()
+		err := conn.reader.Rollback()
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, err
+	case "commit":
+		err := conn.reader.Commit()
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, err
 	case "close":
-		return out, nil, s.closeReader()
+		return out, nil, s.closeConnection(q.Connection)
+	case "executemany":
+		paramSets, err := q.rowParameters()
+		if err != nil {
+			return out, nil, err
+		}
+		wasOpen := conn.reader.InTransaction()
+		if q.Begin {
+			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
+				return out, nil, conn.refusal(err)
+			}
+		}
+		n, err := conn.reader.ExecuteMany(q.SQL, paramSets)
+		if err != nil {
+			return out, nil, conn.refused(wasOpen, err)
+		}
+		inTx := conn.reader.InTransaction()
+		out.RowCount = &n
+		out.InTransaction = &inTx
+		return out, nil, nil
 	case "execute":
 		p, err := q.parameters()
 		if err != nil {
 			return out, nil, err
 		}
-		c, err := s.reader.Execute(q.SQL, p)
-		if err != nil {
-			return out, nil, err
+		wasOpen := conn.reader.InTransaction()
+		if q.Begin {
+			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
+				return out, nil, conn.refusal(err)
+			}
 		}
-		if len(c.Columns) == 0 {
+		c, err := conn.reader.Execute(q.SQL, p)
+		if err != nil {
+			return out, nil, conn.refused(wasOpen, err)
+		}
+		rc, lrid := c.RowCount, c.LastRowID
+		out.RowCount = &rc
+		out.LastRowID = &lrid
+		out.Columns = c.Columns
+		if !c.HasRows {
 			closeErr := c.Close()
+			inTx := conn.reader.InTransaction()
+			out.InTransaction = &inTx
 			return out, c, closeErr
 		}
-		s.cursorID = workspaceID()
-		s.cursor = &workspaceCursor{Cursor: c}
-		out.Cursor = s.cursorID
-		out.Columns = c.Columns
+		conn.cursorID = workspaceID()
+		conn.cursor = c
+		out.Cursor = conn.cursorID
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
 		return out, c, nil
 	}
-	c := s.cursor
-	if c == nil || s.cursorID != q.Cursor {
+	c := conn.cursor
+	if c == nil || conn.cursorID != q.Cursor {
 		return out, nil, errWorkspace
 	}
+	return s.handleCursor(conn, c, q)
+}
+
+func (s *workspaceSession) handleCursor(conn *workspaceConnection, c *shell.Cursor, q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
+	var out workspaceReply
 	switch q.Action {
 	case "close_cursor":
-		c.takePending()
-		s.cursor = nil
+		conn.cursor = nil
+		conn.cursorID = ""
 		closeErr := c.Close()
-		return out, c.Cursor, closeErr
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, c, closeErr
 	case "fetch":
-		reply, guard, err := s.fetch(q.Count)
-		if err != nil {
-			_ = c.Close()
-			s.cursor = nil
+		if q.Count < 1 || q.Count > 32 {
+			return out, nil, errWorkspace
 		}
-		return reply, guard, err
+		size := 0
+		for len(out.Rows) < q.Count && size < workspaceResponse/8 {
+			row, err := c.Next()
+			if err != nil || row == nil {
+				conn.cursor = nil
+				conn.cursorID = ""
+				out.Done = true
+				rc, lrid := c.RowCount, c.LastRowID
+				out.RowCount = &rc
+				out.LastRowID = &lrid
+				inTx := conn.reader.InTransaction()
+				out.InTransaction = &inTx
+				return out, c, err
+			}
+			values := make([]wireValue, len(row))
+			for i, v := range row {
+				enc, err := workspaceValue(v)
+				if err != nil {
+					_ = c.Close()
+					conn.cursor = nil
+					conn.cursorID = ""
+					return out, nil, err
+				}
+				values[i] = enc
+				size += len(enc.Data)*6 + 32
+				if size > workspaceResponse {
+					_ = c.Close()
+					conn.cursor = nil
+					conn.cursorID = ""
+					return out, nil, errWorkspaceLimit
+				}
+			}
+			out.Rows = append(out.Rows, values)
+			s.usage.Rows++
+			if c.Exhausted {
+				conn.cursor = nil
+				conn.cursorID = ""
+				out.Done = true
+				rc, lrid := c.RowCount, c.LastRowID
+				out.RowCount = &rc
+				out.LastRowID = &lrid
+				inTx := conn.reader.InTransaction()
+				out.InTransaction = &inTx
+				return out, c, nil
+			}
+		}
+		return out, c, nil
 	}
 	return out, nil, errWorkspace
 }
 
-// The reader has already advanced past any row held for the next fetch.
-// Its bytes outlive the device request, so hold their reservation with the
-// cursor until the next fetch, cursor close or connection teardown.
-type workspaceCursor struct {
-	*shell.Cursor
-	pending []byte
-	release func()
-}
-
-func (c *workspaceCursor) takePending() []byte {
-	row := c.pending
-	if row != nil {
-		c.release()
-		c.pending, c.release = nil, nil
-	}
-	return row
-}
-
-func (c *workspaceCursor) nextRow() ([]byte, error) {
-	if held := c.takePending(); held != nil {
-		return held, nil
-	}
-	values, err := c.Next()
-	if err != nil || values == nil {
-		return nil, err
-	}
-	return encodeWorkspaceRow(values)
-}
-
-func (s *workspaceSession) replyLimit() int {
-	return min(workspaceResponse, workspaceTotal-s.usage.Bytes)
-}
-
-func (s *workspaceSession) fetch(count uint8) (workspaceReply, *shell.Cursor, error) {
-	c := s.cursor
+func (s *workspaceSession) handleMany(conn *workspaceConnection, q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
-	limit := s.replyLimit()
-	warning, err := (workspaceReply{Incomplete: true}).pageEnd()
-	if err != nil {
-		return out, c.Cursor, err
-	}
-	for out.page.count < count {
-		row, err := c.nextRow()
+	switch q.Action {
+	case "many_open":
+		m, err := conn.reader.OpenMany(q.SQL)
 		if err != nil {
-			return out, c.Cursor, err
+			return out, nil, conn.refusal(err)
 		}
-		fits, err := out.addRow(row, c.Incomplete(), limit)
-		if err != nil {
-			return out, c.Cursor, err
-		}
-		if !fits {
-			if out.page.count > 0 && row != nil {
-				release, err := s.access.Budget.Reserve(s.ctx, "", int64(cap(row)))
-				if err != nil {
-					return out, c.Cursor, err
-				}
-				c.pending, c.release = row, release
+		if q.Begin {
+			if err := conn.reader.BeginImplicitMode(q.SQL, q.Isolation); err != nil {
+				m.Close()
+				return out, nil, err
 			}
-			break
 		}
-		if out.Done {
-			s.cursor = nil
-			break
+		conn.many = m
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, nil
+	case "many_step":
+		if conn.many == nil || conn.cursor != nil {
+			return out, nil, errWorkspace
 		}
-		// Do not advance if we could not tell the guest about a gap
-		// discovered on that step. The accepted row still fits as is.
-		if len(out.page.data)+len(warning) > limit {
-			break
+		p, err := q.parameters()
+		if err != nil {
+			return out, nil, err
 		}
+		n, err := conn.many.Step(p)
+		if err != nil {
+			return out, nil, conn.refusal(err)
+		}
+		inTx := conn.reader.InTransaction()
+		out.RowCount = &n
+		out.InTransaction = &inTx
+		return out, nil, nil
+	case "many_close":
+		if conn.many == nil {
+			return out, nil, errWorkspace
+		}
+		conn.many.Close()
+		conn.many = nil
+		inTx := conn.reader.InTransaction()
+		out.InTransaction = &inTx
+		return out, nil, nil
 	}
-	return out, c.Cursor, nil
+	return out, nil, errWorkspace
+}
+
+// staged returns the invocation's staged image of a writable root, created
+// at the first connect so TEMP and transactions stay on one connection.
+func (s *workspaceSession) staged(public string) (guestBroker, error) {
+	b := guestBroker{Broker: s.access.Broker, access: s.access, stages: s.stages, used: s.used, operand: s.access.operand(public)}
+	if b.operand == "" {
+		return b, errWorkspace
+	}
+	if st := s.stages[b.operand]; st != nil {
+		b.stage = st
+		return b, nil
+	}
+	stager, ok := s.access.Broker.(shell.Stager)
+	if !ok {
+		return b, errWorkspace
+	}
+	st, err := stager.Stage(s.ctx, b.operand)
+	if err != nil {
+		return b, err
+	}
+	s.stages[b.operand] = st
+	b.stage = st
+	return b, nil
 }
 
 // WorkspaceAvailable reports importer support. The caller separately verifies

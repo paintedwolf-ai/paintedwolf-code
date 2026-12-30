@@ -2,8 +2,10 @@ package admit
 
 import (
 	"maps"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -32,7 +34,7 @@ func TestPreparedActions(t *testing.T) {
 	for _, q := range []string{
 		"ATTACH '/tmp/foo' AS another", "DELETE FROM calls", "DROP TABLE calls", "INSERT INTO calls SELECT * FROM calls",
 		"CREATE INDEX q ON calls(path)", "CREATE TEMP TABLE CALLS(i)", "CREATE VIEW howl_secret AS SELECT 1",
-		"CREATE TRIGGER t BEFORE DELETE ON queue BEGIN SELECT 1;END", "CREATE VIRTUAL TABLE t USING fts5",
+		"CREATE TRIGGER t BEFORE DELETE ON calls BEGIN SELECT 1;END", "CREATE VIRTUAL TABLE t USING fts5",
 		"DELETE FROM catalog.investigations", "PRAGMA writable_schema=ON", "PRAGMA foreign_keys=OFF",
 		"EXPLAIN SELECT load_extension('u')", "EXPLAIN QUERY PLAN DELETE FROM calls",
 		"SELECT load_extension('u')", "SELECT * FROM sqlite_schema", "CREATE TABLE x AS SELECT * FROM sqlite_master",
@@ -139,5 +141,73 @@ func TestAutomaticReprepare(t *testing.T) {
 	drift = false
 	if err := stmt.QueryRowContext(ctx).Scan(&got); err == nil || !denied {
 		t.Fatalf("reprepare changed authority got=%d denied=%v err=%v", got, denied, err)
+	}
+}
+
+func TestWriteActionsReturnsFreshCopy(t *testing.T) {
+	first := WriteActions()
+	if len(first) == 0 {
+		t.Fatal("WriteActions returned empty slice")
+	}
+	want := first[0]
+	first[0] = 0
+	second := WriteActions()
+	if second[0] != want {
+		t.Fatalf("WriteActions mutated: got %d, want %d", second[0], want)
+	}
+}
+
+// TestOnlyApprovedModulesAreReadable ranges over every module this SQLite
+// build has. A table the agent made under the same name stays readable.
+func TestOnlyApprovedModulesAreReadable(t *testing.T) {
+	ctx := t.Context()
+	db, c, err := sqlconn.Open(ctx, sqlite.NewPrivateDriver(), ":memory:?_dqs=0&_defensive=1")
+	testutil.FailErr(t, "open", err)
+	defer db.Close()
+	defer c.Close()
+	var modules []string
+	rows, err := c.QueryContext(ctx, "SELECT DISTINCT lower(name) FROM pragma_module_list")
+	testutil.FailErr(t, "modules", err)
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		testutil.FailErr(t, "scan", rows.Scan(&name))
+		modules = append(modules, name)
+	}
+	testutil.FailErr(t, "modules", rows.Err())
+	a := Policy{Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true}}
+	compile := func(query string) error {
+		toks, _, err := sqlconn.Lex(c, query)
+		testutil.FailErr(t, "lex", err)
+		_, err = a.Compile(t.Context(), c, query, toks)
+		return err
+	}
+	refused := 0
+	for _, name := range modules {
+		if hardening.ModuleAllowed(name) || a.Reserved(name) {
+			continue
+		}
+		view := "CREATE TEMP VIEW through AS SELECT * FROM " + name
+		_, err := c.ExecContext(ctx, view)
+		testutil.FailErr(t, view, err)
+		for _, query := range []string{
+			"SELECT * FROM " + name, "SELECT count(*) FROM " + name, "SELECT other.* FROM main." + strings.ToUpper(name) + " AS other",
+			"SELECT * FROM through", "SELECT EXISTS(SELECT 1 FROM " + name + ")",
+		} {
+			if compile(query) == nil {
+				t.Errorf("admitted %q", query)
+			}
+		}
+		refused++
+		_, err = c.ExecContext(ctx, "DROP VIEW through; CREATE TABLE main."+name+"(own)")
+		testutil.FailErr(t, "create own "+name, err)
+		for _, query := range []string{"SELECT own FROM " + name, "SELECT count(*) FROM main." + name} {
+			if err := compile(query); err != nil {
+				t.Errorf("refused the agent's own table %q: %v", query, err)
+			}
+		}
+	}
+	if refused == 0 {
+		t.Fatal("this SQLite build reports no unapproved module")
 	}
 }

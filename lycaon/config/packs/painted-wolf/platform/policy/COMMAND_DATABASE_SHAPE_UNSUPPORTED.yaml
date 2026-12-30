@@ -1,0 +1,49 @@
+spec_version: "1.0"
+id: COMMAND_DATABASE_SHAPE_UNSUPPORTED
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.database_objects, paintedwolf.database_shape_nullable_key, paintedwolf.database_shape_without_rowid, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_DATABASE_SHAPE_UNSUPPORTED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Table change cannot be saved
+what: >-
+  The change to {% if paintedwolf.database_objects %}table {{ paintedwolf.database_objects }}{% else %}one of the tables{% endif %} cannot be saved.
+cause: >-
+  {% if paintedwolf.database_shape_nullable_key %}It adds, changes or removes rows that have NULL in a primary-key column.{% else %}{% if paintedwolf.database_shape_without_rowid %}It changes the definition of a WITHOUT ROWID table.{% else %}The saved copy could not be made identical to the table in the program.{% endif %}{% endif %}
+why: Nothing was published to the session database.
+fix: >-
+  {% if paintedwolf.database_shape_nullable_key %}Give every row a primary key without NULL, then run the program again.{% else %}{% if paintedwolf.database_shape_without_rowid %}Leave that table as it is, create a table under another name with the new columns, then run the program again.{% else %}Copy the rows into a new table under another name, then run the program again.{% endif %}{% endif %}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: nullable-key
+    vars:
+      tool: python
+      database_shape_nullable_key: true
+      database_objects: ["notes"]
+    expect_contains:
+      - "The change to table notes cannot be saved."
+      - "NULL in a primary-key column"
+      - "Nothing was published to the session database."
+  - id: without-rowid-schema-change
+    vars:
+      tool: python
+      database_shape_without_rowid: true
+      database_objects: ["kv"]
+    expect_contains:
+      - "The change to table kv cannot be saved."
+      - "WITHOUT ROWID"
+  - id: shape-without-table
+    vars:
+      tool: command
+      database_shape_nullable_key: true
+    expect_contains:
+      - "The change to one of the tables cannot be saved."
+  - id: generic-shape
+    vars:
+      tool: command

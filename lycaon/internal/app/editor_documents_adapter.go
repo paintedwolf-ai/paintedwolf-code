@@ -16,11 +16,6 @@ type editorDocumentsAdapter struct {
 	service *editordoc.Service
 }
 
-// NewEditorDocumentsAdapter adapts an editor document service for tool calls.
-func NewEditorDocumentsAdapter(service *editordoc.Service) tools.EditorDocuments {
-	return editorDocumentsAdapter{service: service}
-}
-
 func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
 	d, ok, err := a.service.OpenText(ctx, projectID, branch, rootID, path)
 	if err != nil || !ok {
@@ -53,6 +48,14 @@ func (a editorDocumentsAdapter) VisitUnsavedDocuments(ctx context.Context, proje
 func (a editorDocumentsAdapter) RetainRevision(ctx context.Context, projectID, documentID string, revision int64) error {
 	_, err := a.service.Pin(ctx, projectID, documentID, revision)
 	return documentEditError(err)
+}
+
+func (a editorDocumentsAdapter) DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error) {
+	return a.service.DocumentRevisions(ctx, projectID)
+}
+
+func (a editorDocumentsAdapter) FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (int64, bool, error) {
+	return a.service.FirstTextSince(ctx, projectID, documentID, since, toolCallID)
 }
 
 func agentCall(call tools.EditorAgentCall) editordoc.AgentCall {
@@ -90,7 +93,7 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
 	return editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, OperationID: edit.OperationID, RetainDraft: edit.RetainDraft, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
 	}
 }
@@ -122,8 +125,14 @@ func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied
 	if err != nil {
 		return tools.EditorDocumentApplied{}, err
 	}
-	return tools.EditorDocumentApplied{Document: text, Saved: result.Saved,
-		HeldVersionID: result.HeldVersionID, PublicationError: result.PublicationError}, nil
+	return tools.EditorDocumentApplied{
+		Document:          text,
+		Saved:             result.Saved,
+		HeldVersionID:     result.HeldVersionID,
+		PublicationError:  result.PublicationError,
+		Replayed:          result.Replayed,
+		CommittedRevision: result.CommittedRevision,
+	}, nil
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
@@ -152,8 +161,7 @@ func editorDocumentText(d *editordoc.Document) (tools.EditorDocumentText, error)
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {
-		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
-			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
+		inputs[i] = agentEditInput(projectID, edit)
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)
 	if err != nil {
@@ -165,7 +173,7 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 		if err != nil {
 			return nil, err
 		}
-		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes}
+		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes, Accepted: preview.Accepted}
 	}
 	return out, nil
 }

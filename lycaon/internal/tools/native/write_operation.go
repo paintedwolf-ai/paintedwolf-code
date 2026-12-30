@@ -102,9 +102,7 @@ func (t *WriteTool) Apply(ctx context.Context, input WriteInput, tctx tools.Tool
 	}
 	if input.Admission == WriteExecutionPinned {
 		defer func() {
-			if err == nil && result.Accepted && !result.Saved {
-				err = &UnpublishedWrite{Result: result}
-			}
+			result, err = requirePublished(result, err)
 		}()
 
 		if input.Exact {

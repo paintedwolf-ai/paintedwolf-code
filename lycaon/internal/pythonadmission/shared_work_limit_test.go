@@ -33,14 +33,13 @@ func TestSharedAdmissionObserverWorkLimitAcrossMounts(t *testing.T) {
 	latch := pythonruntime.NewStopLatch(nil)
 	acc := pythonruntime.NewExecutionAccounting()
 	obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
-		ExecutionID:  "cross-mount-work-limit",
-		CallID:       "call-1",
-		Actor:        "agent:implement",
-		View:         "workspace",
-		Surface:      "python",
-		AllowedRoots: []string{"root-a", "root-b"},
-		MaxHostWork:  4,
-		StopLatch:    latch,
+		ExecutionID: "cross-mount-work-limit",
+		CallID:      "call-1",
+		Actor:       "agent:implement",
+		View:        "workspace",
+		Surface:     "python",
+		MaxHostWork: 4,
+		StopLatch:   latch,
 		Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 		},

@@ -1,0 +1,53 @@
+spec_version: "1.0"
+id: COMMAND_CHANGES_INCOMPLETE
+kind: policy
+on: tool.rejected
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {class: python_execution}
+requires_facts: [paintedwolf.changes_conflicted, paintedwolf.changes_failed, paintedwolf.changes_replaced, paintedwolf.changes_saved, paintedwolf.changes_unmerged, paintedwolf.changes_unresolved, paintedwolf.changes_unsaved, paintedwolf.changes_waiting, paintedwolf.database_restore_available, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_CHANGES_INCOMPLETE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Changes are incomplete
+what: >-
+  The program finished, but {% if paintedwolf.changes_saved %}only part of its changes is saved. Files and databases saved: {{ paintedwolf.changes_saved }}.{% else %}none of its changes is saved.{% endif %}
+cause: >-
+  {% if paintedwolf.changes_waiting %}Not saved yet: {{ paintedwolf.changes_waiting }}. The host still saves these changes. {% endif %}{% if paintedwolf.changes_unmerged %}Held by the open document but not on disk, because the file changed outside the editor: {{ paintedwolf.changes_unmerged }}. {% endif %}{% if paintedwolf.changes_unsaved %}Held by the open document but not on disk, because saving the file failed: {{ paintedwolf.changes_unsaved }}. {% endif %}{% if paintedwolf.changes_conflicted %}Changed by someone else after the program read or replaced them, and left as they are: {{ paintedwolf.changes_conflicted }}. {% endif %}{% if paintedwolf.changes_unresolved %}Interrupted while they were written, so their content is not known: {{ paintedwolf.changes_unresolved }}. {% endif %}{% if paintedwolf.changes_failed %}Not changed: {{ paintedwolf.changes_failed }}. {% endif %}{% if paintedwolf.changes_replaced %}Removed or replaced before the program's change could be saved in them: {{ paintedwolf.changes_replaced }}.{% endif %}
+why: >-
+  {% if paintedwolf.database_restore_available %}A person can restore the saved database from Database reviews.{% endif %}
+fix: >-
+  {% if paintedwolf.changes_saved %}Do not run the program again as it is. {% else %}{% if paintedwolf.changes_waiting %}Do not run the program again as it is. {% endif %}{% endif %}{% if paintedwolf.changes_unmerged %}Ask the person to merge {{ paintedwolf.changes_unmerged }} in the editor, and do not repeat those edits. {% endif %}{% if paintedwolf.changes_unsaved %}Check why {{ paintedwolf.changes_unsaved }} cannot be written, and do not repeat those edits. {% endif %}{% if paintedwolf.changes_conflicted %}Read the files that someone else changed, then make only their changes again. {% endif %}{% if paintedwolf.changes_unresolved %}Read the interrupted files and correct them if needed. {% endif %}{% if paintedwolf.changes_failed %}Make the changes that are missing.{% endif %}
+instead: ''
+x-paintedwolf-scenarios:
+  - id: database-waits
+    vars:
+      tool: python
+      changes_saved: 1
+      changes_waiting: ["notes.db"]
+      database_restore_available: true
+  - id: files-conflict-after-the-check
+    vars:
+      tool: python
+      changes_saved: 2
+      changes_conflicted: ["report.txt"]
+      changes_failed: ["out/report.txt"]
+  - id: nothing-saved
+    vars:
+      tool: python
+      changes_saved: 0
+      changes_failed: ["report.txt"]
+  - id: held-by-open-documents
+    vars:
+      tool: python
+      changes_saved: 0
+      changes_unmerged: ["notes.md"]
+      changes_unsaved: ["report.txt"]
+  - id: finished-after-a-stop
+    vars:
+      tool: python
+      changes_saved: 1
+      changes_unresolved: ["report.txt"]
+      changes_replaced: ["old.db"]

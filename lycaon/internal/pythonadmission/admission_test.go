@@ -233,9 +233,8 @@ func TestWorkspaceScopeProtectedSinkAndHostWorkLimit(t *testing.T) {
 		defer cancel()
 		latch := pythonruntime.NewStopLatch(cancel)
 		obs := NewAdmissionObserver(ObserverConfig{
-			ExecutionID:  "exec-scope",
-			AllowedRoots: []string{"root-a"},
-			StopLatch:    latch,
+			ExecutionID: "exec-scope",
+			StopLatch:   latch,
 		})
 		dec, err := obs.Admit(context.Background(), pythonruntime.ReachedOperation{
 			Family:    pythonruntime.EffectFilesystemRead,
@@ -257,9 +256,9 @@ func TestWorkspaceScopeProtectedSinkAndHostWorkLimit(t *testing.T) {
 		defer cancel()
 		latch := pythonruntime.NewStopLatch(cancel)
 		obs := NewAdmissionObserver(ObserverConfig{
-			ExecutionID:    "exec-prot",
-			ProtectedPaths: []string{".ssh", "credentials.json"},
-			StopLatch:      latch,
+			ExecutionID: "exec-prot",
+			Protected:   func(target pythonruntime.CanonicalTarget) bool { return target.RelPath == ".ssh/id_rsa" },
+			StopLatch:   latch,
 		})
 		dec, err := obs.Admit(context.Background(), pythonruntime.ReachedOperation{
 			Family:    pythonruntime.EffectFilesystemWrite,

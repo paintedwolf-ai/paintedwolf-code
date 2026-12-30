@@ -124,7 +124,7 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 		checkInstalledNetworkAndStreaming(t, ctx)
 	})
 
-	// 3. PY05 Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
+	// 3. Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
 	// exercised through a fresh composed execution.Build runtime (never opening
 	// FileReceiptStore or BlobRetainedStreamPort manually in the test).
 	t.Run("Files/Den/session reopen and cross-session/worker isolation", func(t *testing.T) {
@@ -435,9 +435,11 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	}
 
 	// Execute a denied protected write in the same session.
+	denyTC := workspaceTC("sess-reopen-a", "implement", "", wsDir)
+	denyTC.Identity.ToolCallID = "call-sess-reopen-a-deny"
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
-	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	}, denyTC)
 	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}

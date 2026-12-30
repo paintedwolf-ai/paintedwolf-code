@@ -109,7 +109,7 @@ func TestOverlaySetTimesAndMultiRootHostPaths(t *testing.T) {
 		t.Fatalf("stat web/note.txt: st=%+v errno=%v", stWeb, errno)
 	}
 
-	report, err := overlay.Settle(ctx, true)
+	report, err := publishChanges(ctx, overlay)
 	if err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestOverlaySetTimesBothOmitIsNoOpAndPreservesAttribution(t *testing.T) {
 	if evs := setTimesEvents(); len(evs) != 1 || evs[0].ParentOperationID != "op-explicit-times" {
 		t.Fatalf("both-OMIT emitted extra set_times event or altered attribution: %+v", evs)
 	}
-	report, err := overlay.Settle(ctx, true)
+	report, err := publishChanges(ctx, overlay)
 	if err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
@@ -257,7 +257,7 @@ func verifyFdUtimensOmitAndNoFollow(t *testing.T, ctx context.Context) {
 	}
 	_ = f.Close()
 
-	report, err := overlay.Settle(ctx, true)
+	report, err := publishChanges(ctx, overlay)
 	if err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
@@ -306,7 +306,7 @@ func verifyMetadataFailureAfterContentPublication(t *testing.T, ctx context.Cont
 		t.Fatalf("Utimens: %v", errno)
 	}
 
-	report, err := overlay.Settle(ctx, true)
+	report, err := publishChanges(ctx, overlay)
 	if err == nil {
 		t.Fatal("expected settlement error when SetTimesPath fails after content write")
 	}

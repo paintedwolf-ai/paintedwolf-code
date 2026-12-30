@@ -139,7 +139,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 		return landing{}, err
 	}
 	preview := previews[0]
-	change := editorFileChange(tctx, resolved, preview)
+	change := editorFileChange(tctx, documentEditTarget(resolved), preview)
 	if err := tctx.ReviewFileChanges(ctx, change); err != nil {
 		tctx.WithholdFileDelivery(ctx)
 		return landing{}, err
@@ -191,9 +191,72 @@ func retryEditorOperation[T any](ctx context.Context, path string, body func() (
 	}
 }
 
-func editorFileChange(tctx tools.ToolContext, resolved projectpaths.Resolved, preview tools.EditorDocumentPreview) tools.FileChange {
-	return tools.FileChange{Path: resolved.Abs, Preview: api.ApprovalFileChange{
-		Path: resolved.DisplayPath, RootID: resolved.Root.ID, Operation: string(api.SourceChangeOpWrite),
+// DocumentEditTarget names the file an open document edit changes: its root,
+// the path the review shows and the path on disk.
+type DocumentEditTarget struct {
+	RootID, Path, Abs string
+}
+
+func documentEditTarget(resolved projectpaths.Resolved) DocumentEditTarget {
+	return DocumentEditTarget{RootID: resolved.Root.ID, Path: resolved.DisplayPath, Abs: resolved.Abs}
+}
+
+// ApplyReviewedDocumentEdit reviews a program's edit of an open document and
+// applies exactly what was reviewed. admit runs after the review, immediately
+// before the edit reaches the document. An edit the document already holds under
+// its operation ID was reviewed when it was accepted, and returns that result.
+func ApplyReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentPreview, tools.EditorDocumentApplied, error) {
+	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
+	if err != nil {
+		return tools.EditorDocumentPreview{}, tools.EditorDocumentApplied{}, err
+	}
+	preview := previews[0]
+	if !preview.Accepted {
+		if err := tctx.ReviewFileChanges(ctx, editorFileChange(tctx, target, preview)); err != nil {
+			return preview, tools.EditorDocumentApplied{}, err
+		}
+		// The review fences the revision it previewed; typing after the capture
+		// is already anchored in that preview.
+		edit.ReviewedRevision = preview.Before.Revision
+	}
+	if err := admit(); err != nil {
+		return preview, tools.EditorDocumentApplied{}, err
+	}
+	applied, err := documents.ApplyAgentEdit(ctx, tctx.Identity.ProjectID, edit)
+	if err != nil {
+		return preview, tools.EditorDocumentApplied{}, err
+	}
+	tctx.RecordModelAuthoredCredentials(ctx, target.Abs, []byte(edit.Content))
+	recordLandedDocument(tctx, applied.Document)
+	return preview, applied, nil
+}
+
+// PublishReviewedDocumentEdit is ApplyReviewedDocumentEdit for a caller whose
+// edit succeeds only on disk. An UnpublishedWrite comes with the applied edit.
+func PublishReviewedDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit, admit func() error) (tools.EditorDocumentApplied, error) {
+	_, applied, err := ApplyReviewedDocumentEdit(ctx, tctx, documents, target, edit, admit)
+	if err != nil {
+		return applied, err
+	}
+	_, err = requirePublished(WriteResult{Path: target.Path, Accepted: true, Saved: applied.Saved, HeldVersionID: applied.HeldVersionID,
+		PublicationError: applied.PublicationError, DocumentID: applied.Document.ID, AcceptedRevision: applied.CommittedRevision}, nil)
+	return applied, err
+}
+
+// PreviewDocumentEdit describes an edit of an open document for a review that
+// covers more than this edit. The edit applies only to the revision it is
+// pinned to.
+func PreviewDocumentEdit(ctx context.Context, tctx tools.ToolContext, documents tools.EditorDocuments, target DocumentEditTarget, edit tools.EditorDocumentEdit) (tools.FileChange, error) {
+	previews, err := documents.PreviewAgentEdits(ctx, tctx.Identity.ProjectID, []tools.EditorDocumentEdit{edit})
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	return editorFileChange(tctx, target, previews[0]), nil
+}
+
+func editorFileChange(tctx tools.ToolContext, target DocumentEditTarget, preview tools.EditorDocumentPreview) tools.FileChange {
+	return tools.FileChange{Path: target.Abs, Preview: api.ApprovalFileChange{
+		Path: target.Path, RootID: target.RootID, Operation: string(api.SourceChangeOpWrite),
 		// The review carries the reference the call named, never the value it resolves.
 		Before: tctx.Effects.Secrets.ReferenceEchoes(preview.Before.Text), After: tctx.Effects.Secrets.ReferenceEchoes(preview.After),
 		BeforeSHA256: preview.Before.SHA256, AfterSHA256: preview.AfterSHA256,

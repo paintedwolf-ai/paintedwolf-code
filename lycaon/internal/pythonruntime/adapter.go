@@ -172,15 +172,50 @@ type RevisionConflict struct {
 	ActualRevision   string          `json:"actual_revision"`
 }
 
+// FileChangeFailure is why a file change that was to go through is not on disk.
+type FileChangeFailure string
+
+const (
+	// FileChangeConflict: the file changed after the program was allowed to.
+	FileChangeConflict FileChangeFailure = "conflict"
+	// FileChangeRefused: the change was refused while it was made.
+	FileChangeRefused FileChangeFailure = "refused"
+	// FileChangeUnresolved: a stop left it open whether the change was made.
+	FileChangeUnresolved FileChangeFailure = "unresolved"
+	// FileChangeDependent: an earlier change to the same entry was not made.
+	FileChangeDependent FileChangeFailure = "dependent"
+	// FileChangeUnmerged: the open document holds the change. The file changed
+	// outside the editor, so a person has to merge both.
+	FileChangeUnmerged FileChangeFailure = "unmerged"
+	// FileChangeUnsaved: the open document holds the change. Saving it failed.
+	FileChangeUnsaved FileChangeFailure = "unsaved"
+	// FileChangeStopped: its chat was deleted first.
+	FileChangeStopped FileChangeFailure = "stopped"
+	// FileChangeFailed: writing failed.
+	FileChangeFailed FileChangeFailure = "failed"
+)
+
+// FailedChange is a file change that was to go through and is not on disk. The
+// other changes of its program are.
+type FailedChange struct {
+	Target    CanonicalTarget   `json:"target"`
+	Operation string            `json:"operation"`
+	Reason    FileChangeFailure `json:"reason"`
+	Conflict  *RevisionConflict `json:"conflict,omitempty"`
+}
+
 // SettlementReport summarizes clean-success publication or failure discard of
 // the per-program workspace overlay.
 type SettlementReport struct {
-	CleanCompletion     bool               `json:"clean_completion"`
-	Published           []PublishedChange  `json:"published,omitempty"`
-	Discarded           []CanonicalTarget  `json:"discarded,omitempty"`
-	Conflicts           []RevisionConflict `json:"conflicts,omitempty"`
-	PartialFailure      error              `json:"-"`
-	PartialFailureError string             `json:"partial_failure_error,omitempty"`
+	CleanCompletion bool               `json:"clean_completion"`
+	Published       []PublishedChange  `json:"published,omitempty"`
+	Discarded       []CanonicalTarget  `json:"discarded,omitempty"`
+	Conflicts       []RevisionConflict `json:"conflicts,omitempty"`
+	Failed          []FailedChange     `json:"failed,omitempty"`
+	// Waiting changes go through and are not made yet.
+	Waiting             []CanonicalTarget `json:"waiting,omitempty"`
+	PartialFailure      error             `json:"-"`
+	PartialFailureError string            `json:"partial_failure_error,omitempty"`
 }
 
 // GuestFile is the byte-oriented open descriptor handle returned by
@@ -207,8 +242,7 @@ type TimestampGuestFile interface {
 	Utimens(atim, mtim int64) Errno
 }
 
-// WorkspaceAdapter mediates all guest filesystem operations and per-program
-// overlay settlement (implemented by PY03).
+// WorkspaceAdapter mediates all guest filesystem operations.
 type WorkspaceAdapter interface {
 	Open(ctx context.Context, req OpenRequest) (GuestFile, Errno)
 	Stat(ctx context.Context, path string) (StatInfo, Errno)
@@ -221,7 +255,13 @@ type WorkspaceAdapter interface {
 	// ErrnoEXDEV for unsupported cross-mount renames.
 	Rename(ctx context.Context, oldPath, newPath string) Errno
 	Readlink(ctx context.Context, path string) (string, Errno)
-	// Settle publishes surviving workspace changes when cleanCompletion is
-	// true, or discards unpublished overlay state on failure, stop, or trap.
+}
+
+// SettledWorkspace is the workspace of one program, whose changes are held until
+// the program ends.
+type SettledWorkspace interface {
+	WorkspaceAdapter
+	// Settle makes the changes of a program that finished cleanly and drops
+	// those of any other.
 	Settle(ctx context.Context, cleanCompletion bool) (*SettlementReport, error)
 }

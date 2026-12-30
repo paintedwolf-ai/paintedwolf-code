@@ -138,10 +138,10 @@ func decidedKind(err error) ErrorKind {
 }
 
 func causeKind(err error) ErrorKind {
-	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
+	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}
-	if errors.Is(err, graphsql.ErrGeneration) {
+	if errors.Is(err, graphsql.ErrGeneration) || errors.Is(err, ErrContended) {
 		return Stale
 	}
 	if errors.Is(err, graph.ErrRevoked) {
@@ -165,6 +165,13 @@ func causeKind(err error) ErrorKind {
 	var duplicate *AlreadyCommittedError
 	if errors.As(err, &duplicate) {
 		return AlreadyPublished
+	}
+	var outcome *IntentOutcomeError
+	if errors.As(err, &outcome) {
+		if outcome.State == "partial" {
+			return Uncertain
+		}
+		return Admission
 	}
 	var wrapped *failure
 	if errors.As(err, &wrapped) {
@@ -201,6 +208,12 @@ func storageKind(err error) ErrorKind {
 		}
 	}
 	return Execution
+}
+
+// IsConstraint reports whether err is a SQLite constraint violation.
+func IsConstraint(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&255 == lib.SQLITE_CONSTRAINT
 }
 
 func prepareError(tokens []string, err error) error {
@@ -329,10 +342,10 @@ func (s *session) lookupFailure(tokens []string, err error) error {
 	if len(tokens) == 5 && tokens[4] == ";" {
 		tokens = tokens[:4]
 	}
-	if len(tokens) != 4 || admit.Fold(tokens[0]) != "select" || admit.Fold(tokens[2]) != "from" {
+	if len(tokens) != 4 || schema.Fold(tokens[0]) != "select" || schema.Fold(tokens[2]) != "from" {
 		return err
 	}
-	col, name := admit.Fold(tokens[1]), admit.Fold(tokens[3])
+	col, name := schema.Fold(tokens[1]), schema.Fold(tokens[3])
 	if (col != "*" && !lookupName(col)) || !lookupName(name) {
 		return err
 	}

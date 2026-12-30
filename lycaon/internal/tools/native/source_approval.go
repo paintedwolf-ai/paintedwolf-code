@@ -18,19 +18,7 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	checkProgress := func() error {
-		if tc.Effects.CheckMutationProgress == nil || preview.RootID == "" || m.Op == api.SourceChangeOpDelete {
-			return nil
-		}
-		return tc.Effects.CheckMutationProgress(ctx, preview.RootID, m.AbsPath)
-	}
-	if err := checkProgress(); err != nil {
-		return err
-	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
-		return err
-	}
-	if err := checkProgress(); err != nil {
+	if err := tc.ReviewFileChanges(ctx, mutationFileChange(m, preview)); err != nil {
 		return err
 	}
 	verifyTarget := verifyMutationSnapshot
@@ -47,21 +35,13 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 	return nil
 }
 
+func mutationFileChange(m agentMutation, preview api.ApprovalFileChange) tools.FileChange {
+	return tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable, Removes: m.Op == api.SourceChangeOpDelete}
+}
+
 func reviewHeldAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutation, target fseffect.Location, held fseffect.Target) error {
 	preview := agentMutationPreview(tc, m, target, fseffect.Location{})
-	checkProgress := func() error {
-		if tc.Effects.CheckMutationProgress == nil || preview.RootID == "" {
-			return nil
-		}
-		return tc.Effects.CheckMutationProgress(ctx, preview.RootID, m.AbsPath)
-	}
-	if err := checkProgress(); err != nil {
-		return err
-	}
-	if err := tc.ReviewFileChanges(ctx, tools.FileChange{Preview: preview, Path: m.AbsPath, FromPath: m.FromAbsPath, RecoveryLoss: m.Unrecoverable}); err != nil {
-		return err
-	}
-	if err := checkProgress(); err != nil {
+	if err := tc.ReviewFileChanges(ctx, mutationFileChange(m, preview)); err != nil {
 		return err
 	}
 	return verifyHeldMutationSnapshot(ctx, target, held, m.BeforeSHA256)
@@ -143,12 +123,15 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 	return p
 }
 
+// PreviewTextOmitted stands for a text that a review has no room for.
+const PreviewTextOmitted = "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+
 func approvalText(raw []byte, size int64) (string, string) {
 	if size > sourceblob.MaxRevisionContentBytes {
 		return "", "This file is too large for a text preview. The change identifies its size and content hash."
 	}
 	if size > int64(len(raw)) {
-		return "", "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+		return "", PreviewTextOmitted
 	}
 	if len(raw) == 0 {
 		return "", ""

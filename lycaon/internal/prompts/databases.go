@@ -70,9 +70,12 @@ func pythonDatabase(namespace, basename string) PythonDatabase {
 	return PythonDatabase{Namespace: strconv.Quote(namespace), Basename: strconv.Quote(basename)}
 }
 
-// WorkspacePythonFacts supplies the same authorized operand to package help.
-func WorkspacePythonFacts(namespace, basename string) map[string]any {
-	return map[string]any{"workspace_operand": pythonDatabase(namespace, basename)}
+// WorkspacePythonFacts supplies the same authorized operand and write authority to package help.
+func WorkspacePythonFacts(namespace, basename string, writable bool) map[string]any {
+	return map[string]any{
+		"workspace_operand":  pythonDatabase(namespace, basename),
+		"workspace_writable": writable,
+	}
 }
 
 // DatabaseClaims applies the actual request's projected command effects. The

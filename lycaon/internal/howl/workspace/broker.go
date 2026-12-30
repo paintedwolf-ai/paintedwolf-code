@@ -22,15 +22,12 @@ type OpenSource func(ctx context.Context, key, rootID string) (relation.Source, 
 
 type broker struct {
 	frame   *Frame
+	paired  *handoffGuard
 	acquire OpenSource
 	dir     string
 	disk    bool
 	reach   *recordrelations.Reach
 	readers func(Entry) *recordrelations.Readers
-}
-
-func (b *broker) Guard(ctx context.Context, keys []string, publish func() error) error {
-	return b.frame.Guard(ctx, keys, publish)
 }
 
 // BindRecords returns the stored broker with reach and record readers on every
@@ -104,10 +101,13 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	if e.records {
 		return b.openRecords(ctx, e)
 	}
+	if err := b.frame.area.directory.finishDecided(ctx, e.Key); err != nil {
+		return nil, err
+	}
 	var lease *shell.Lease
 	var closed atomic.Bool
-	validate := func(ctx context.Context) error {
-		return b.frame.Guard(ctx, []string{e.Key}, func() error {
+	validate := func(ctx context.Context, key string) error {
+		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
 				return errLeaseClosed
 			}
@@ -116,7 +116,7 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 	}
 	err = b.frame.Guard(ctx, []string{e.Key}, func() error {
 		ro := readonly || e.root.ReadOnly
-		candidate := &shell.Lease{RootID: e.Key, ReadOnly: ro || !b.disk, Validate: validate}
+		candidate := &shell.Lease{RootID: e.Key, ReadOnly: ro || !b.disk, Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate}
 		unpin, err := b.frame.area.directory.pin(ctx, !candidate.ReadOnly)
 		if err != nil {
 			return err
@@ -161,8 +161,8 @@ func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shel
 // read-only, so the connection can hold TEMP objects and nothing else.
 func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error) {
 	var closed atomic.Bool
-	validate := func(ctx context.Context) error {
-		return b.frame.Guard(ctx, []string{e.Key}, func() error {
+	validate := func(ctx context.Context, key string) error {
+		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
 				return errLeaseClosed
 			}
@@ -176,8 +176,8 @@ func (b *broker) openRecords(ctx context.Context, e Entry) (*shell.Lease, error)
 			return err
 		}
 		lease = &shell.Lease{RootID: e.Key, ReadOnly: true, New: true, Memory: true, Records: true, Reach: b.reach, RecordReaders: b.recordReaders(e),
-			Validate: validate,
-			Close:    sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
+			Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate,
+			Close: sync.OnceValue(func() error { closed.Store(true); unpin(); return nil })}
 		return nil
 	})
 	if err != nil {
@@ -215,7 +215,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	d := b.frame.area.directory
 	known, ready := true, false
 	err := d.useLedger(ctx, "ro", func(db *sql.DB) error {
-		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE database_key=?", key).Scan(&ready)
+		err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
 		if errors.Is(err, sql.ErrNoRows) {
 			known, err = false, nil
 		}
@@ -257,7 +257,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	}
 	l.Path = path
 	if !missing {
-		if err := b.frame.area.directory.observeImage(key, info); err != nil {
+		if err := d.observeImage(key, info); err != nil {
 			return nil, err
 		}
 	}
@@ -280,11 +280,11 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			if !info.Mode().IsRegular() || info.Size() == 0 {
 				return corrupt("empty database")
 			}
-			if err := b.frame.area.directory.observeImage(key, info); err != nil {
+			if err := d.observeImage(key, info); err != nil {
 				return err
 			}
 			return d.useLedger(ctx, "rw", func(db *sql.DB) error {
-				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE database_key=?", key)
+				result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
 				if err != nil {
 					return err
 				}
@@ -298,4 +298,47 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 		})
 	}
 	return func() { initializing.Delete(path) }, nil
+}
+
+// activation reports whether a database file is ready.
+func (d *Directory) activation(ctx context.Context, key, mode string) (ready bool, err error) {
+	err = d.useLedger(ctx, mode, func(db *sql.DB) error {
+		qErr := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			return nil
+		}
+		if qErr != nil {
+			return qErr
+		}
+		return nil
+	})
+	return ready, err
+}
+
+// announce records that a database will get its file. Until activated confirms
+// the file, the database reads as empty.
+func (d *Directory) announce(ctx context.Context, key string) error {
+	_, err := d.changeLedger(ctx, "INSERT INTO activations VALUES(?,0) ON CONFLICT(owner) DO NOTHING", key)
+	return err
+}
+
+func (d *Directory) activated(ctx context.Context, key string) error {
+	n, err := d.changeLedger(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
+	if err == nil && n != 1 {
+		return ErrUnavailable
+	}
+	return err
+}
+
+func (d *Directory) changeLedger(ctx context.Context, change, key string) (int64, error) {
+	var rows int64
+	err := d.useLedger(ctx, "rw", func(db *sql.DB) error {
+		result, err := db.ExecContext(ctx, change, key)
+		if err != nil {
+			return ErrUnavailable
+		}
+		rows, err = result.RowsAffected()
+		return err
+	})
+	return rows, err
 }

@@ -146,7 +146,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			default:
 				current, err := os.ReadFile(path)
 				testutil.FailErr(t, "read intervening edit", err)
-				if string(current) != "other edit" || refusal.Code() != policycode.CommandRevisionConflict || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
+				if string(current) != "other edit" || refusal.Code() != policycode.CommandRevisionConflict || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["program_completed_effects"] != int64(1) {
 					t.Fatalf("conflict facts=%+v refusal=%+v current=%q", typed.Data, refusal, current)
 				}
 			}
