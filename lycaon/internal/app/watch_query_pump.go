@@ -46,6 +46,7 @@ type watchQueries struct {
 
 	mu      sync.Mutex
 	commits []workspace.Commit
+	noticed []observedStore
 }
 
 // Committed notes a commit to a managed database. It never waits, because the
@@ -59,11 +60,27 @@ func (p *watchQueries) Committed(commit workspace.Commit) {
 	p.signal()
 }
 
-func (p *watchQueries) signalCommits() {
+// Noticed notes a change to followed files. It never waits, because every
+// notice passes through its caller.
+func (p *watchQueries) Noticed(parts []observedStore) {
 	p.mu.Lock()
-	commits := p.commits
-	p.commits = nil
+	for _, part := range parts {
+		if !slices.Contains(p.noticed, part) {
+			p.noticed = append(p.noticed, part)
+		}
+	}
 	p.mu.Unlock()
+	p.signal()
+}
+
+func (p *watchQueries) signalNoted() {
+	p.mu.Lock()
+	commits, noticed := p.commits, p.noticed
+	p.commits, p.noticed = nil, nil
+	p.mu.Unlock()
+	for _, part := range noticed {
+		p.observe([]string{part.store}, []observedStore{part})
+	}
 	for _, commit := range commits {
 		p.engine.SignalAdvance(queryengine.AdvanceEvent{
 			Kind: queryengine.AdvanceData, ProjectID: commit.Project,
@@ -83,10 +100,11 @@ func (q *watchQueries) signal() {
 // the next one counts every observed store as changed, since events were missed.
 func (q *watchQueries) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
-	defer q.running.Wait()
-	defer stop()
 	q.followed, q.drafts = map[string]func(){}, map[string]draftState{}
 	defer q.releaseProjects()
+	defer q.evaluator.followed.release(func(string) bool { return false })
+	defer q.running.Wait()
+	defer stop()
 	var observed <-chan wire.EventEnvelope
 	if q.hub != nil {
 		ch, unsubscribe, err := q.hub.Subscribe(ctx, events.Subscription{
@@ -107,6 +125,7 @@ func (q *watchQueries) Run(ctx context.Context) error {
 	defer timer.Stop()
 	for {
 		q.followProjects(ctx)
+		q.evaluator.followed.release(q.engine.Live)
 		var due <-chan time.Time
 		if at, ok := q.engine.NextStep(); ok {
 			timer.Reset(min(time.Until(at), watchQueryLongestWait))
@@ -166,7 +185,7 @@ func (q *watchQueries) step(ctx context.Context) {
 }
 
 func (q *watchQueries) drainAndStep(ctx context.Context) error {
-	q.signalCommits()
+	q.signalNoted()
 	for {
 		rows, err := q.store.DrainWakeWork(ctx, watchQueryWakeBatch)
 		if err != nil {

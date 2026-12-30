@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 )
@@ -30,6 +31,7 @@ type appWatchEvaluatorConfig struct {
 // that live in memory.
 type appWatchQueryEvaluator struct {
 	appWatchEvaluatorConfig
+	followed followedPaths
 
 	obsMu        sync.Mutex
 	obsRevisions map[observedStore]int64
@@ -42,6 +44,7 @@ func newAppWatchQueryEvaluator(cfg appWatchEvaluatorConfig) *appWatchQueryEvalua
 	return &appWatchQueryEvaluator{
 		appWatchEvaluatorConfig: cfg,
 		obsRevisions:            map[observedStore]int64{},
+		followed:                followedPaths{changed: func([]observedStore) {}, sets: map[string]*pathnotice.Set{}},
 	}
 }
 
@@ -196,7 +199,7 @@ func (r *watchReader) query(prepared *shell.Prepared, args ...any) (watchAnswer,
 func (e *appWatchQueryEvaluator) positions(ctx context.Context, reader *watchReader, route queryengine.RouteContext, inputs []sqlshape.RevisionInput) (queryengine.PositionVector, error) {
 	pos := queryengine.NewPositionVector()
 	for _, input := range inputs {
-		key := queryengine.StoreKey{Database: input.Database, Root: input.Root, Store: input.Store, Table: input.Table}
+		key := storeKeyOf(input)
 		switch {
 		case input.Contract == sqlshape.ContractClock:
 		case input.Contract == sqlshape.ContractObserved:
@@ -326,10 +329,12 @@ func (m *watchWatermark) Close() error {
 // Evaluate re-admits and runs a statement on the recipient's managed
 // connection. Revisions and occurrence bounds are read before the rows, so a
 // row written meanwhile is seen again rather than skipped.
-func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (e *appWatchQueryEvaluator) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (_ queryengine.EvalSnapshot, err error) {
 	if sub == nil || sub.Analysis == nil {
 		return queryengine.EvalSnapshot{}, &queryengine.EvalError{Code: queryengine.EvalErrSQLError, Message: "missing subscription analysis"}
 	}
+	ctx, ended := e.followed.begin(ctx, sub)
+	defer func() { ended(err) }()
 	source, err := e.open(ctx, route)
 	if err != nil {
 		return queryengine.EvalSnapshot{}, watchReadError(ctx, err)

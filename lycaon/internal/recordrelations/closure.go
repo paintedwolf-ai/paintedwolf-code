@@ -55,7 +55,7 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 			errs = append(errs, fmt.Errorf("record relation %s: unknown evidence kind %q", name, e.Evidence.Kind))
 		}
 		r := Relation{Name: name, Database: e.Database, Kind: e.Kind, FurtherKinds: e.FurtherKinds, Owner: e.Owner, ExecutionCapability: e.ExecutionCapability, Evidence: e.Evidence,
-			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires, ReadsFrom: e.ReadsFrom, Watch: e.Watch}
+			Untrusted: e.Untrusted, Persistable: *e.Persistable, Completeness: e.Completeness, Requires: e.Requires, Pattern: e.Pattern, ReadsFrom: e.ReadsFrom, Watch: e.Watch}
 		for _, col := range t.Columns {
 			if col.Hidden {
 				r.Arguments = append(r.Arguments, col.Name)
@@ -94,6 +94,9 @@ func Close(c Catalog, tables map[Name]Table, vocab Vocabulary) ([]Relation, erro
 					errs = append(errs, fmt.Errorf("record relation %s drops %q (%s), but column %s exists", name, f.Field, f.Drop, colName))
 				}
 			}
+		}
+		if e.Pattern != "" {
+			named = append(named, e.Pattern)
 		}
 		if e.ReadsFrom != "" {
 			named = append(named, e.ReadsFrom)

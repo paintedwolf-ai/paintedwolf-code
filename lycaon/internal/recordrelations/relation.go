@@ -96,6 +96,7 @@ type Relation struct {
 	Persistable         bool
 	Completeness        Completeness
 	Requires            []Require
+	Pattern string
 	ReadsFrom           string
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
@@ -141,6 +142,7 @@ func Lookup(name string) (Relation, bool) {
 // column or argument name. Values are SQLite values (string, int64, float64,
 // []byte or nil).
 type Request struct {
+	Patterns []Pattern
 	Equal map[string]any
 	// Above holds a lower bound per integer column: the statement keeps only
 	// rows whose value is greater. SQLite still filters, so a reader uses it
@@ -370,3 +372,40 @@ func adapt[T row](name Name, read func(context.Context, Request) ([]T, []Incompl
 		return out, coverage, nil
 	}
 }
+
+// Pattern is one SQLite LIKE or GLOB pattern.
+type Pattern struct {
+	Text string
+	Glob bool
+}
+
+// literal is the text before the first wildcard. LIKE ignores ASCII case.
+func (p Pattern) literal() string {
+	wildcards := "%_"
+	if p.Glob {
+		wildcards = "*?["
+	}
+	text := p.Text
+	if i := strings.IndexAny(text, wildcards); i >= 0 {
+		text = text[:i]
+	}
+	return p.fold(text)
+}
+
+func (p Pattern) fold(s string) string {
+	if p.Glob {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+// Starts reports whether value begins with the pattern's literal start.
+func (p Pattern) Starts(value string) bool { return strings.HasPrefix(p.fold(value), p.literal()) }
+
+// Within reports whether the pattern's literal start begins with value.
+func (p Pattern) Within(value string) bool { return strings.HasPrefix(p.literal(), p.fold(value)) }

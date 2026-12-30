@@ -70,6 +70,7 @@ func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchR
 	}
 	evaluator := newAppWatchQueryEvaluator(appWatchEvaluatorConfig{hostDB: database, catalog: catalog, open: recipients.open, liveResolve: liveRoute})
 	queries := &watchQueries{store: store, evaluator: evaluator, arbiter: arbiter, recipients: recipients, wake: make(chan struct{}, 1)}
+	evaluator.followed.changed = queries.Noticed
 	queries.engine = queryengine.NewEngine(queryengine.Config{
 		OnScheduled:       queries.signal,
 		OnDeliverWake:     watches.OfferAmbientWake,

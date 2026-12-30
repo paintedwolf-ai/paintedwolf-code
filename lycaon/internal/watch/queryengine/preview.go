@@ -56,8 +56,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 
 	stmtHash := StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached)
 	tempSub := &Subscription{
-		WatchID:       "preview",
-		Handle:        "preview",
 		Route:         route,
 		Request:       req,
 		Analysis:      analysis,
