@@ -122,8 +122,11 @@ func Decided(err error) bool { return decidedKind(err) != "" }
 
 // Limit names the budget a BudgetExceeded error ran out of.
 func Limit(err error) string {
+	var limit *hardening.Limit
 	switch {
-	case errors.Is(err, sqlconn.ErrBudget):
+	case errors.As(err, &limit) && limit.Time > 0:
+		return "time"
+	case limit != nil:
 		return "instructions"
 	case errors.Is(err, sqlite.ErrRowLimit):
 		return "rows"

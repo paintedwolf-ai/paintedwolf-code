@@ -162,8 +162,7 @@ type parser struct {
 
 // ParseStrict parses tokens under the strict allowlisted grammar.
 // Returns an error if the statement uses constructs outside the strict grammar
-// (CTEs, window functions, scalar subqueries, RIGHT/FULL/CROSS JOIN, non-UNION ALL
-// compounds, CASE, etc.).
+// (CTEs, window functions, scalar subqueries, RIGHT/FULL/CROSS JOIN, CASE, etc.).
 func ParseStrict(tokens []Token) (*QueryAST, error) {
 	p := &parser{tokens: tokens}
 	q, err := p.parseQuery()
@@ -218,16 +217,20 @@ func (p *parser) parseQuery() (*QueryAST, error) {
 		return nil, err
 	}
 	ast := &QueryAST{Branches: []*SelectBranch{first}}
-	for p.peek().Kind == TokIdent && p.peek().Upper == "UNION" {
+	for p.peek().Kind == TokIdent {
+		op := p.peek().Upper
+		if op != "UNION" && op != "INTERSECT" && op != "EXCEPT" {
+			break
+		}
 		p.pos++
-		if !p.matchKW("ALL") {
-			return nil, fmt.Errorf("only UNION ALL is admitted in strict grammar")
+		if op == "UNION" && p.matchKW("ALL") {
+			op = "UNION ALL"
 		}
 		branch, err := p.parseSelectBranch()
 		if err != nil {
 			return nil, err
 		}
-		ast.Operators = append(ast.Operators, "UNION ALL")
+		ast.Operators = append(ast.Operators, op)
 		ast.Branches = append(ast.Branches, branch)
 	}
 	if len(ast.Branches) > 1 {
