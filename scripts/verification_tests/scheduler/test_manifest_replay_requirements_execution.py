@@ -708,9 +708,24 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
 
         dynamic_pairs = [
             ("pid=1234", "pid=5678", True),
+            ("run_pid=1234", "run_pid=5678", True),
             ("port=43210", "port=54321", True),
+            ("localhost:8080", "localhost:9090", True),
+            ("temp_ab12cd", "temp_ef34gh", True),
             ("case-dead1234-end", "case-beef5678-end", True),
+            ("run_dead1234_ok", "run_beef5678_ok", True),
+            ("ptr_0x1234abcd_x", "ptr_0x5678ef01_x", True),
             ("2025-01-01T12:34:56.789Z", "2025-01-01T09:00:00.123456+02:00", True),
+            ("temp_handoff", "temp_other", False),
+            ("temp_cleanup", "temp_other", False),
+            ("temperature", "temp_other", False),
+            ("import=1", "import=2", False),
+            ("rapid=1", "rapid=2", False),
+            ("mylocalhost:8080", "mylocalhost:9090", False),
+            ("xdead1234", "xbeef5678", False),
+            ("dead1234z", "beef5678z", False),
+            ("g0x1234abcd", "g0x5678ef01", False),
+            ("0x1234abcdz", "0x5678ef01z", False),
             ("20250101", "20250102", False),
             ("2025-01-01", "2025-01-02", False),
         ]
@@ -720,3 +735,41 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
                 if expect_dynamic:
                     self.assertEqual(mod._per_run_signature(f"TestX/{first}"), mod._per_run_signature(f"TestX/{second}"))
         self.assertEqual(mod._per_run_signature("TestX/case-dead1234-end"), "TestX/case-<DYNAMIC>-end")
+        self.assertEqual(mod._per_run_signature("TestX/run_dead1234_ok"), "TestX/run_<DYNAMIC>_ok")
+        self.assertEqual(mod._per_run_signature("TestX/ptr_0x1234abcd_x"), "TestX/ptr_<DYNAMIC>_x")
+
+    def test_repeat_records_unfinished_test_and_stays_red_until_it_passes(self):
+        mode_file = self.root / "repeat-unfinished-mode.txt"
+        mode_file.write_text("crash")
+        source = (
+            'package repunfinished\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestFirst(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "crash" {\n'
+            '\t\tt.Fatal("first failed")\n'
+            "\t}\n"
+            "}\n\n"
+            "func TestUnfinished(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tswitch strings.TrimSpace(string(mode)) {\n'
+            '\tcase "crash":\n\t\tos.Exit(2)\n'
+            '\tcase "skip-second":\n\t\tt.Skip("second skipped on repeat")\n'
+            "\t}\n"
+            "}\n"
+        )
+        self._commit_package_source("repunfinished", "unfinished_test.go", source, "Add unfinished test fixture")
+        _, manifest = self._run_initial_failure("repunfinished")
+        recorded_names = {item["test"] for item in manifest["failed_tests"]}
+        self.assertEqual(recorded_names, {"TestFirst", "TestUnfinished"})
+        self.assertTrue(any(pkg.endswith("/repunfinished") for pkg in manifest["failed_packages_without_tests"]), manifest)
+
+        mode_file.write_text("skip-second")
+        still_red = self._run_replay()
+        self.assertNotEqual(still_red.returncode, 0, still_red.stdout + "\n" + still_red.stderr)
+        self.assertIn("TestUnfinished", still_red.stdout + "\n" + still_red.stderr)
+
+        mode_file.write_text("pass")
+        now_green = self._run_replay()
+        self.assertEqual(now_green.returncode, 0, now_green.stdout + "\n" + now_green.stderr)

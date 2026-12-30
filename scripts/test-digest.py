@@ -132,10 +132,10 @@ _PER_RUN_SUBTEST_PATTERNS = (
     re.compile(r"(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
     re.compile(r"T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"),
     re.compile(r"(?<!\d)\d{10,}(?!\d)"),
-    re.compile(r"(?i)\b0x[0-9a-f]{6,}\b"),
-    re.compile(r"(?i)(?<![0-9a-f])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?![0-9a-f])"),
-    re.compile(r"(?i)(?:(?<=^)|(?<=[/_-]))(?:tmp|temp|tempdir)[_-]?[0-9a-z]{6,}"),
-    re.compile(r"(?i)(?:pid=\d+|port=\d+|127\.0\.0\.1:\d+|localhost:\d+)"),
+    re.compile(r"(?i)(?<![0-9a-z])0x[0-9a-f]{6,}(?![0-9a-z])"),
+    re.compile(r"(?i)(?<![0-9a-z])(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}(?![0-9a-z])"),
+    re.compile(r"(?i)(?<![0-9a-z])(?:tmp|temp|tempdir)[_-]?(?=[0-9a-z]*\d)[0-9a-z]{6,}(?![0-9a-z])"),
+    re.compile(r"(?i)(?<![0-9a-z])(?:pid=\d+|port=\d+|127\.0\.0\.1:\d+|localhost:\d+)(?![0-9a-z])"),
 )
 
 
@@ -320,6 +320,8 @@ def main(argv: list[str]) -> int:
     pending_waits: dict[str, list[str]] = defaultdict(list)
     packages_seen: set[str] = set()
     packages_finished: set[str] = set()
+    started_tests: set[tuple[str, str]] = set()
+    finished_tests: set[tuple[str, str]] = set()
     timings: dict[tuple[str, str], float] = {}
     cached: set[str] = set()
     test_results = {action: 0 for action in GO_TERMINAL_ACTIONS}
@@ -354,7 +356,10 @@ def main(argv: list[str]) -> int:
         key = (pkg, test)
         if pkg and test:
             packages_with_tests.add(pkg)
+            if action == "run":
+                started_tests.add(key)
             if action in GO_TERMINAL_ACTIONS:
+                finished_tests.add(key)
                 test_results[action] += 1
             if action == "skip":
                 reason = skip_reason(output.get(key, []))
@@ -401,12 +406,20 @@ def main(argv: list[str]) -> int:
     if args.process_rc:
         build_errors.append(f"Go exited with status {args.process_rc}")
 
+    unfinished_tests = sorted(started_tests - finished_tests)
+    failed_test_set = set(failed_tests)
+    for key in unfinished_tests:
+        if key not in failed_test_set:
+            failed_tests.append(key)
+            failed_test_set.add(key)
+            failed_output[key].extend(output.pop(key, []))
+
     out = sys.stdout
     by_pkg: dict[str, list[str]] = defaultdict(list)
     for pkg, test in failed_tests:
         by_pkg[pkg].append(test)
 
-    unfinished_pkgs = packages_seen - packages_finished
+    unfinished_pkgs = (packages_seen - packages_finished) | {pkg for pkg, _ in unfinished_tests}
     all_failed_pkgs = set(by_pkg) | failed_pkgs | build_failed_pkgs | unfinished_pkgs
     pkg_only_failures = ((failed_pkgs | build_failed_pkgs) - set(by_pkg)) | unfinished_pkgs
     replay_failures, open_failed_tests, open_failed_pkgs = (
