@@ -282,12 +282,21 @@ func TestCapabilityGrantStoreRewritesStoredPermitsAndNativeAuthority(t *testing.
 	if len(op.Authority) != 1 || string(op.Authority[0].Kind) != "generic_grant" || op.Authority[0].Grant == nil || op.Authority[0].Grant.Scope != hitl.ApprovalGrantScopeOnce {
 		t.Fatalf("migrated approval_operation = %+v", op)
 	}
-}
 
-func TestCapabilityGrantStoreCoversAuthorityVocabulary(t *testing.T) {
+	// Verify the exercised historical conversions above together with the
+	// non-converted catalog kinds cover the declared authority vocabulary.
+	exercised := map[string]bool{
+		string(parsed.Plan.Options[0].Authority[0].Kind): true,
+		string(parsed.Plan.Options[1].Authority[0].Kind): true,
+		string(parsed.Plan.Options[2].Authority[0].Kind): true,
+		string(op.Authority[0].Kind):                     true,
+	}
+	if !exercised["generic_grant"] {
+		t.Fatalf("historical permit conversions did not produce generic_grant: %+v", exercised)
+	}
 	requireAuthorityVocabularyCoverage(t, map[hitl.AuthorityDeltaKind]bool{
 		hitl.AuthorityCurrentAction:    true,
-		hitl.AuthorityGrant:            true,
+		hitl.AuthorityGrant:            exercised["generic_grant"],
 		hitl.AuthorityAskQuiet:         true,
 		hitl.AuthorityTrustDestination: true,
 	})
