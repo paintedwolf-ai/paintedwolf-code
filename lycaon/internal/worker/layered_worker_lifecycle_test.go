@@ -697,7 +697,8 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 	if len(got) == 0 || got[len(got)-1].PID != pid {
 		t.Fatalf("MCP launched in the view is not recorded: pid=%d %+v", pid, got)
 	}
-	testutil.FailErr(t, "wait MCP", server.Wait())
+	_, err = lexec.WaitPrepared(server)
+	testutil.FailErr(t, "wait MCP", err)
 }
 
 func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
