@@ -32,7 +32,7 @@ type LeaseWakeFunc func(ctx context.Context, lease awaitstore.Lease, winner awai
 
 // PlainWorkerWakeFunc wakes a parent session through the plain worker-outcome path
 // when a failed watch retry later discovers the watch is no longer waiting.
-type PlainWorkerWakeFunc func(ctx context.Context, parentSessionID, jobID, status string)
+type PlainWorkerWakeFunc func(ctx context.Context, parentSessionID, jobID, status string) error
 
 type pendingWorkerWake struct {
 	parentSessionID string
@@ -231,7 +231,11 @@ func (s *Store) flushPendingWorkerWakes(ctx context.Context, watchID string) err
 		if recordedCount > 0 {
 			continue
 		}
-		wakeFn(ctx, item.parentSessionID, item.jobID, item.status)
+		if err := wakeFn(ctx, item.parentSessionID, item.jobID, item.status); err != nil {
+			requeue = append(requeue, item)
+			errs = append(errs, err)
+			continue
+		}
 	}
 	if len(requeue) > 0 {
 		s.pendingWakesMu.Lock()

@@ -136,18 +136,22 @@ func (b *SessionOutcomeBridge) OnOutcomeDelivered(ctx context.Context, task api.
 // WakeParentForUnclaimedWorker wakes the parent session through the plain
 // worker-outcome path when a failed watch retry later discovers the watch is
 // no longer waiting for jobID.
-func (b *SessionOutcomeBridge) WakeParentForUnclaimedWorker(ctx context.Context, parentSessionID, jobID, status string) {
+func (b *SessionOutcomeBridge) WakeParentForUnclaimedWorker(ctx context.Context, parentSessionID, jobID, status string) error {
 	if b == nil || b.Results == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
-		return
+		return nil
 	}
 	task, ok, err := b.Results.ReadTask(ctx, jobID)
-	if err != nil || !ok {
-		return
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
 	}
 	if strings.TrimSpace(task.ParentSessionID) == "" {
 		task.ParentSessionID = strings.TrimSpace(parentSessionID)
 	}
 	b.scheduleParentWake(ctx, task, jobID, status)
+	return nil
 }
 
 func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task workeroutcomes.SummaryInput, jobID, status string) {

@@ -889,6 +889,66 @@ func TestOutcomeBridgeWatchCanceledBetweenFailureAndRetryWakesPlain(t *testing.T
 	}
 }
 
+type flakyReadTaskResults struct {
+	stubBridgeResults
+	readErr error
+}
+
+func (f *flakyReadTaskResults) ReadTask(ctx context.Context, jobID string) (workeroutcomes.SummaryInput, bool, error) {
+	if f.readErr != nil {
+		return workeroutcomes.SummaryInput{}, false, f.readErr
+	}
+	return f.stubBridgeResults.ReadTask(ctx, jobID)
+}
+
+func TestOutcomeBridgePlainWakeRetriesWhenReadTaskFailsOnce(t *testing.T) {
+	database, clock, ws, bridge, workers, owner, _ := newOutcomeBridgeFixture(t, "bridge_plain_wake_read_retry.db", "job-read-retry")
+	ctx := t.Context()
+
+	results := &flakyReadTaskResults{stubBridgeResults: bridge.Results.(stubBridgeResults)}
+	bridge.Results = results
+
+	rec, err := ws.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Delivery: watch.DeliveryWake,
+		Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-read-retry"}}},
+	})
+	testutil.FailErr(t, "register watch", err)
+
+	_, err = database.ExecContext(ctx, `CREATE TRIGGER fail_match_read_retry
+		BEFORE INSERT ON watch_matches
+		WHEN NEW.watch_id = '`+rec.WatchID+`'
+		BEGIN
+			SELECT RAISE(ABORT, 'injected match failure before cancel');
+		END`)
+	testutil.FailErr(t, "create trigger", err)
+
+	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, "job-read-retry", api.WorkerResult{Summary: "done"}))
+	if workers.wakes != 0 {
+		t.Fatalf("plain wakes immediately after failure = %d, want 0", workers.wakes)
+	}
+
+	_, err = database.ExecContext(ctx, `DROP TRIGGER fail_match_read_retry`)
+	testutil.FailErr(t, "drop trigger", err)
+
+	_, err = ws.Cancel(ctx, owner, rec.Handle)
+	testutil.FailErr(t, "cancel watch", err)
+
+	// ReadTask fails on the first retry; the pending wake must stay queued for the next try.
+	results.readErr = context.DeadlineExceeded
+	clock.Advance(2 * time.Second)
+	_ = ws.AdvanceDue(ctx)
+	if workers.wakes != 0 {
+		t.Fatalf("plain wakes while ReadTask failed = %d, want 0", workers.wakes)
+	}
+
+	results.readErr = nil
+	clock.Advance(5 * time.Second)
+	testutil.FailErr(t, "AdvanceDue after ReadTask recovers", ws.AdvanceDue(ctx))
+	if workers.wakes != 1 {
+		t.Fatalf("plain wakes after ReadTask recovered = %d, want 1", workers.wakes)
+	}
+}
+
 func TestServeRunRefusedHTTPServerClosesListenerWithoutPanic(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
