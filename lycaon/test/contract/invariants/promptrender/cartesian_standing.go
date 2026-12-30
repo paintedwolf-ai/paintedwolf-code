@@ -627,6 +627,25 @@ func renderWorkerRunnerCapabilities(ctx context.Context, s *Stock, sum *Cartesia
 	return nil
 }
 
+func renderUnreadableRecords(ctx context.Context, s *Stock, sum *CartesianSummary) error {
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: s.Profiles, Schemas: s.Schemas, RootCount: 1,
+		RecordsUnreadable: true,
+	}, prompts.TurnProjection{ProfileID: "implement", Declared: true})
+	if err != nil {
+		return err
+	}
+	vars, err := prompts.Vars(reader, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Engine().Render(ctx, "partials/workspace-roots.md", vars); err != nil {
+		return err
+	}
+	sum.markCase("unreadable session database")
+	return nil
+}
+
 func runWorkerPersonaAndInjectMatrix(
 	ctx context.Context,
 	s *Stock,
@@ -634,6 +653,9 @@ func runWorkerPersonaAndInjectMatrix(
 	sum *CartesianSummary,
 ) error {
 	if err := renderWorkerRunnerCapabilities(ctx, s, sum); err != nil {
+		return err
+	}
+	if err := renderUnreadableRecords(ctx, s, sum); err != nil {
 		return err
 	}
 	engine := s.Engine()

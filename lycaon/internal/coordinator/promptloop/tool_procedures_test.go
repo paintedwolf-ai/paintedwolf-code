@@ -367,7 +367,7 @@ func TestAppendToolProceduresRenderTheReaderProjectedSchemas(t *testing.T) {
 
 func testCoordinatorReader(t *testing.T, offered ...string) prompts.Reader {
 	t.Helper()
-	host, err := testHostFacts(t.Context(), &api.Session{})
+	host, err := testHostFacts(t.Context(), &api.Session{}, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "host facts", err)
 	reader, err := prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,

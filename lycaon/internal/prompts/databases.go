@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -72,6 +73,15 @@ type DatabaseClaim struct {
 	Index, Writable bool
 }
 
+// RecordsClaim is the row of the session records. Subjects name what they hold
+// for this reader. Its fields are flat because templates see an embedded struct
+// as a nested value.
+type RecordsClaim struct {
+	Operand  string
+	Index    bool
+	Subjects []string
+}
+
 // PythonDatabase carries independent string literals for an environment key and a path component.
 type PythonDatabase struct {
 	Namespace, Basename string
@@ -95,13 +105,11 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 // The standing block and change notices share one projection, so a
 // notice repeats the current inventory and the discovery command only.
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
-	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := reader.Valid() && reader.CanReachProgram(toolcontract.SessionDatabaseCommand()) && reader.Effects().Allows(query) &&
-		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
-	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
+	visible := reader.view.queriesDatabases()
+	writable := visible && reader.Effects().Allows(save) && reader.view.Facts["session_mode"] != "ask"
 	out := make([]map[string]any, len(rows))
-	python := reader.Valid() && reader.host.PythonServices.Runtime && slices.Contains(reader.offered, "python") &&
+	python := reader.Valid() && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 		toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "code")
 	first := true
 	for i, src := range rows {
@@ -141,19 +149,51 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	return out
 }
 
+func (v readerView) queriesDatabases() bool {
+	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	return toolcontract.CommandLanguageReachable(toolcontract.SessionDatabaseCommand(), v.Held) && v.Effects.Allows(query) &&
+		toolschema.SchemaAcceptsField(v.Schemas.byTool["command"], "command")
+}
+
+// recordsClaim is the row of the session records, or nil for a reader who can
+// query none of them. folders are the projected rows shown above it.
+func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
+	if reader.view.RecordsDatabase == "" {
+		return nil
+	}
+	subjects := recordrelations.Subjects(reader.view.ReadableTables)
+	if len(subjects) == 0 {
+		return nil
+	}
+	discovery := !slices.ContainsFunc(folders, func(row map[string]any) bool {
+		claim, ok := row["database"].(DatabaseClaim)
+		return ok && claim.Index
+	})
+	return &RecordsClaim{Operand: reader.view.RecordsDatabase, Index: discovery, Subjects: subjects}
+}
+
 func clearDatabaseIdentity(row map[string]any) {
 	delete(row, "id")
 	delete(row, "database_location")
 }
 
 func projectDatabaseClaims(reader Reader, out map[string]any) {
+	var projected []map[string]any
 	if input, present := out["workspace_roots"]; present {
 		rows, _ := input.([]map[string]any)
-		projected := DatabaseClaims(reader, rows)
+		projected = DatabaseClaims(reader, rows)
 		for _, row := range projected {
 			clearDatabaseIdentity(row)
 		}
 		out["workspace_roots"] = projected
+	}
+	delete(out, "records_database")
+	delete(out, "records_unreadable")
+	if reader.view.RecordsUnreadable && reader.view.queriesDatabases() {
+		out["records_unreadable"] = true
+	}
+	if claim := recordsClaim(reader, projected); claim != nil {
+		out["records_database"] = *claim
 	}
 	if out["root_notice"] != true {
 		return
@@ -179,8 +219,8 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	if !validRows || !validItems {
 		reader = Reader{}
 	}
-	projected := projectRoots(reader, rows, false)
-	for _, row := range projected {
+	current := projectRoots(reader, rows, false)
+	for _, row := range current {
 		clearDatabaseIdentity(row)
 	}
 	next := make([]map[string]any, len(items))
@@ -190,7 +230,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		ClearDatabaseClaims(next[i])
 	}
 	if hasAfter {
-		out["after"] = projected
+		out["after"] = current
 	}
 	if hasChanges {
 		out["changes"] = next

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/skills"
@@ -169,11 +170,12 @@ func (c *Catalog) profileReader(profileID string) (prompts.Reader, error) {
 		prof.CommandEffects = toolcontract.AllCommandEffects()
 	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:  []sandbox.ToolProfile{prof},
-		Schemas:   c.schemas,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:       []sandbox.ToolProfile{prof},
+		Schemas:        c.schemas,
+		RootCount:      1,
+		FolderDatabase: true,
+		HasGit:         true,
+		WebSearch:      true,
 	}, prompts.TurnProjection{ProfileID: prof.ID, Offered: visible, Declared: true})
 }
 
@@ -242,6 +244,12 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 			"skill %q lists %q in any_of_tools, which resolves to no registered tool — "+
 				"the disjunction can never be satisfied",
 			skill.Name, tool))
+	}
+	for _, name := range skill.AnyOfRelations() {
+		if !recordrelations.IsQueryTable(name) {
+			problems = append(problems, fmt.Sprintf(
+				"skill %q lists %q in any_of_relations, which names no table of one database", skill.Name, name))
+		}
 	}
 	return problems
 }
@@ -449,8 +457,8 @@ var fallbackStockCatalog = sync.OnceValue(func() *Catalog {
 	return c
 })
 
-// SkillToolsOfferedForReader reports whether reader's offered tools and
-// projected schemas cover sk's rendered body, host_resources, and any_of_tools.
+// SkillToolsOfferedForReader reports whether reader has what sk declares it
+// needs and, for a stock skill, every tool that its rendered body names.
 func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 	return skillToolsOfferedForReaderWith(sk, reader, nil)
 }
@@ -458,6 +466,10 @@ func SkillToolsOfferedForReader(sk skills.Skill, reader prompts.Reader) bool {
 // A non-nil localCache keeps one validation pass's renders out of the
 // process-wide cache.
 func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, localCache map[string]skillRenderMemo) bool {
+	in := SkillAdmissionOf(sk)
+	if !meetsDeclaredNeeds(in, reader) {
+		return false
+	}
 	if sk.UserProvided {
 		return true
 	}
@@ -465,7 +477,6 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		return false
 	}
 	fp := reader.Fingerprint()
-	in := SkillAdmissionOf(sk)
 	var memoKey string
 	if fp != "" {
 		memoKey = fp + "\x00" + in.Key()
@@ -496,16 +507,6 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	if c == nil {
 		return true
 	}
-	// A host_resources skill needs a tool accepting the field; decide that
-	// before rendering, so an unoffered skill never renders for this reader.
-	if in.HostResources {
-		if hostResTools, _ := vars["runner_host_resources_tools"].([]string); len(hostResTools) == 0 {
-			if memoKey != "" {
-				skillOfferedForReaderCache.Store(memoKey, false)
-			}
-			return false
-		}
-	}
 	offered := reader.Held()
 	rendered, renderErr := renderSkillTextProjected(localCache, in.Body, vars)
 	if renderErr != nil {
@@ -516,6 +517,21 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		skillOfferedForReaderCache.Store(memoKey, res)
 	}
 	return res
+}
+
+// meetsDeclaredNeeds checks what a skill's metadata declares: a tool that can
+// ask for host resources, one of its tools, and one of its tables.
+func meetsDeclaredNeeds(in SkillAdmission, reader prompts.Reader) bool {
+	if in.HostResources && !reader.CanRequestHostResources() {
+		return false
+	}
+	if len(in.AnyOfTools) > 0 {
+		held := reader.Held()
+		if !slices.ContainsFunc(in.AnyOfTools, func(tool string) bool { return held[tool] }) {
+			return false
+		}
+	}
+	return len(in.AnyOfRelations) == 0 || slices.ContainsFunc(in.AnyOfRelations, reader.CanQueryTable)
 }
 
 func evalSkillRenderedReach(
@@ -580,13 +596,5 @@ func evalSkillRenderedReach(
 			}
 		}
 	}
-	if len(anyOf) == 0 {
-		return true
-	}
-	for _, tool := range anyOf {
-		if offered[tool] {
-			return true
-		}
-	}
-	return false
+	return true
 }

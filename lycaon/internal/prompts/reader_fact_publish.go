@@ -2,10 +2,12 @@ package prompts
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -57,6 +59,7 @@ func publishAllReaderFamilies(
 	vocab ReaderFactVocabulary,
 	webSearch bool,
 	offeredSet, rawCanRequest, reachHeld map[string]bool,
+	readable []string,
 	deps *factToolRecorder,
 ) error {
 	profileHasPub, err := pub.ForSource(readerSourceProfileHas)
@@ -92,6 +95,13 @@ func publishAllReaderFamilies(
 		return err
 	}
 	if err := publishCanRunFamily(canRunPub, reachHeld, deps); err != nil {
+		return err
+	}
+	canReadPub, err := pub.ForSource(readerSourceCanRead)
+	if err != nil {
+		return err
+	}
+	if err := publishCanReadFamily(canReadPub, readable, deps); err != nil {
 		return err
 	}
 	skillPub, err := pub.ForSource(readerSourceAgentHasSkill)
@@ -194,6 +204,20 @@ func publishCanRunFamily(
 	for _, program := range toolcontract.DeclaredCommandPrograms() {
 		reachable := deps.bool("can_run."+program, toolcontract.CommandLanguageReachable(program, reachHeld), "command")
 		if err := PublishReaderFamilyMember(canRunPub, ReaderFamilyCanRun, program, reachable); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func publishCanReadFamily(
+	canReadPub *ReaderSourcePublisher,
+	readable []string,
+	deps *factToolRecorder,
+) error {
+	for _, t := range recordrelations.QueryTables() {
+		can := deps.bool("can_read."+t.Name, slices.Contains(readable, t.Name), "command")
+		if err := PublishReaderFamilyMember(canReadPub, ReaderFamilyCanRead, t.Name, can); err != nil {
 			return err
 		}
 	}

@@ -17,7 +17,7 @@ func TestReaderAndExecutionAgreeOnRecordGrants(t *testing.T) {
 			testutil.FailErr(t, "load reader profile", err)
 			profiles := []sandbox.ToolProfile{profile}
 			offered := []string{"command"}
-			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1}, prompts.TurnProjection{
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: profiles, RootCount: 1, FolderDatabase: true, RecordsDatabase: recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)}, prompts.TurnProjection{
 				ProfileID: profile.ID, Plan: toolsurface.Compile(offered, nil), Offered: offered,
 			})
 			testutil.FailErr(t, "build prompt reader", err)
@@ -27,7 +27,7 @@ func TestReaderAndExecutionAgreeOnRecordGrants(t *testing.T) {
 			}
 			for name, root := range map[recordrelations.Name]bool{"observations": false, "source_changes": true, "endpoint_readiness": false} {
 				want, _ := reach.CanReadObject(string(name), root)
-				if got := reader.CanReadRecordRelation(name); got != want {
+				if got := reader.CanQueryTable(string(name)); got != want {
 					t.Errorf("%s prompt access = %t, execution = %t", name, got, want)
 				}
 			}

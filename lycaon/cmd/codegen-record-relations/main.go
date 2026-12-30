@@ -65,7 +65,11 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	body, err := render(relations, tables, types)
+	queryTables, err := schema.QueryTables()
+	if err != nil {
+		return err
+	}
+	body, err := render(relations, tables, types, queryTables)
 	if err != nil {
 		return err
 	}
@@ -244,7 +248,7 @@ func columnTypes(vocabDir string) (map[string]map[string]columnType, error) {
 	return out, nil
 }
 
-func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType) ([]byte, error) {
+func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable) ([]byte, error) {
 	importSet := map[string]bool{}
 	hasRowValidation := false
 	for _, r := range relations {
@@ -283,11 +287,15 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	for _, r := range relations {
 		fmt.Fprintf(&b, "\t%s Name = %q\n", ident(string(r.Name)), r.Name)
 	}
-	b.WriteString(")\n\nvar compiled = []Relation{\n")
+	b.WriteString(")\n\nvar queryTables = []QueryTable{\n")
+	for _, t := range queryTables {
+		fmt.Fprintf(&b, "\t{Name: %q, Database: %q},\n", t.Name, t.Database)
+	}
+	b.WriteString("}\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
 			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
-			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
+			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {

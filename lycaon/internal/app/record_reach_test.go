@@ -30,11 +30,17 @@ func TestRecordReachFollowsProfileInTheComposedApplication(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load shipped profiles", err)
 
-	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess)
-	testutil.FailErr(t, "resolve reader facts", err)
 	checked := 0
 	for _, profile := range profiles {
+		host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, profile.ID)
+		testutil.FailErr(t, "resolve reader facts for "+profile.ID, err)
+		if host.RecordsUnreadable {
+			t.Errorf("%s: a profile decision was reported as a failed read", profile.ID)
+		}
 		if !profile.ToolAllowed("command") {
+			if host.RecordsDatabase != "" || host.FolderDatabase {
+				t.Errorf("%s cannot run commands but was offered databases", profile.ID)
+			}
 			continue
 		}
 		checked++
@@ -42,6 +48,12 @@ func TestRecordReachFollowsProfileInTheComposedApplication(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no shipped profile runs commands")
+	}
+	testutil.FailErr(t, "close databases", app.Sessions.Manager.Workspace.CloseDatabases())
+	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, toolcontract.CoordinatorProfileID)
+	testutil.FailErr(t, "resolve reader facts without databases", err)
+	if !host.RecordsUnreadable || host.RecordsDatabase != "" || host.FolderDatabase {
+		t.Errorf("closed databases: unreadable %t, records %q, folders %t", host.RecordsUnreadable, host.RecordsDatabase, host.FolderDatabase)
 	}
 }
 

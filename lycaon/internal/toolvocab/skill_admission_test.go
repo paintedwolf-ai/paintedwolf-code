@@ -47,6 +47,7 @@ func TestSkillAdmissionKeyCoversExactlyAdmissionInputs(t *testing.T) {
 		"body":                mutate(func(sk *skills.Skill) { sk.Body = "Run the other check." }),
 		"host resources":      mutate(func(sk *skills.Skill) { sk.Metadata["host_resources"] = "gpu" }),
 		"any-of tools":        mutate(func(sk *skills.Skill) { sk.Metadata["paintedwolf.any_of_tools"] = "read, write" }),
+		"any-of relations":    mutate(func(sk *skills.Skill) { sk.Metadata["paintedwolf.any_of_relations"] = "messages" }),
 		"authoring reference": mutate(func(sk *skills.Skill) { sk.Metadata["authoring_reference"] = "true" }),
 	}
 	nonInputs := map[string]skills.Skill{

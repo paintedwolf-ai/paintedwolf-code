@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -31,11 +32,14 @@ func hasCapabilityBindingPrefix(name string) bool {
 	return false
 }
 
-// HasReservedReaderFactPrefix reports whether ref begins with a reserved reader-fact prefix.
+// HasReservedReaderFactPrefix reports whether ref lies under a reserved
+// reader-fact prefix. A prefix without a trailing underscore names a family with
+// dotted members: it reserves the name itself and them, not longer names.
 func HasReservedReaderFactPrefix(ref string) bool {
 	ref = strings.TrimSpace(ref)
+	name, _, _ := strings.Cut(ref, ".")
 	for _, prefix := range reservedReaderFactPrefixes {
-		if strings.HasPrefix(ref, prefix) {
+		if name == prefix || strings.HasSuffix(prefix, "_") && strings.HasPrefix(ref, prefix) {
 			return true
 		}
 	}
@@ -244,6 +248,8 @@ func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member 
 		return v.Skills[member]
 	case "command_programs":
 		return toolcontract.IsDeclaredCommandProgram(member)
+	case "database_tables":
+		return recordrelations.IsQueryTable(member)
 	default:
 		return false
 	}
