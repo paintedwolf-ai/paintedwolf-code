@@ -1,6 +1,9 @@
 package runeclamp
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // TruncatedSuffix is recognized by tool-output debug capture.
 const TruncatedSuffix = "\n" + Marker + "[truncated]"
@@ -85,6 +88,16 @@ func FitBytesMiddle(s string, maxBytes int) string {
 // FitBytesWithMarker returns a UTF-8 prefix of s with marker counted within maxBytes.
 func FitBytesWithMarker(s string, maxBytes int, marker string) string {
 	return fitBytes(s, maxBytes, marker, fitHead)
+}
+
+// FitMarkedBytes fits text that may already end in a truncation marker.
+// Count the existing marker toward the input size so a refit cannot silently
+// drop it. If the marker cannot fit, strip it to avoid keeping a fragment.
+func FitMarkedBytes(s string, maxBytes int, marker string) string {
+	if maxBytes < len(marker) {
+		s = strings.TrimSuffix(s, marker)
+	}
+	return FitBytesWithMarker(s, maxBytes, marker)
 }
 
 // FitBytesTailWithMarker returns a UTF-8 suffix of s with marker counted within maxBytes.
