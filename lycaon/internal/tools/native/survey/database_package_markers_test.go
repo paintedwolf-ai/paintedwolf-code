@@ -532,10 +532,10 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 			t.Fatalf("p0000 definitions = %v, want [p0000.a.f]", got)
 		}
 		// One walk for collectScan (2000), one walk for verifyListings (2000),
-		// plus in-memory scope checks in resolvePythonPackages (2001); zero
-		// verifyMarkers checks across the 2,000 packages.
-		if want := 3*packageCount + 1; markerChecks != want {
-			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + resolvePythonPackages)", markerChecks, want)
+		// plus scope checks only for the 2 packages that contain Python sources
+		// (p0000 and p0001); zero verifyMarkers checks across the 2,000 packages.
+		if want := 2*packageCount + 2; markerChecks != want {
+			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + 2 source packages)", markerChecks, want)
 		}
 		if want := 2 * (packageCount + 1); dirVisits != want {
 			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings only)", dirVisits, want)
