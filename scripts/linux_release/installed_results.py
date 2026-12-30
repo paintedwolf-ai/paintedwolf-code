@@ -21,6 +21,23 @@ def outcome(value: object) -> str:
     return value
 
 
+def _read_target_variant(path: Path, filename: str) -> tuple[str | None, str | None]:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, "is unreadable"
+    if not isinstance(doc, dict):
+        return None, "must be a JSON object"
+    if filename == "variant.json":
+        variant = doc.get("variant")
+        variant_id = variant.get("id") if isinstance(variant, dict) else None
+    else:
+        variant_id = doc.get("variant_id")
+    if not isinstance(variant_id, str) or not variant_id:
+        return None, "is missing a valid variant_id"
+    return variant_id, None
+
+
 def _validate_case_journal(
     path: Path,
     *,
@@ -31,6 +48,7 @@ def _validate_case_journal(
     capability: str,
     case_id: str,
     case_status: str,
+    require_binding: bool = True,
 ) -> tuple[list[str], str | None, bool]:
     errors: list[str] = []
     try:
@@ -45,13 +63,16 @@ def _validate_case_journal(
         errors.append("execution.json artifact record/checksum differs from final artifact")
     if journal.get("capability") != capability or journal.get("case") != case_id:
         errors.append("execution.json case identity differs from case")
-    rec_env = journal.get("environment_id")
-    if rec_env != environment_id:
-        errors.append("execution.json environment_id differs from row environment")
-    rec_variant = journal.get("variant_id")
-    if not isinstance(rec_variant, str) or rec_variant not in planned_variants:
-        errors.append("execution.json variant_id is missing or not planned for row")
-        rec_variant = None
+    rec_variant: str | None = None
+    if require_binding:
+        rec_env = journal.get("environment_id")
+        if rec_env != environment_id:
+            errors.append("execution.json environment_id differs from row environment")
+        raw_variant = journal.get("variant_id")
+        if not isinstance(raw_variant, str) or raw_variant not in planned_variants:
+            errors.append("execution.json variant_id is missing or not planned for row")
+        else:
+            rec_variant = raw_variant
     raw_status = journal.get("status")
     record_failed = False
     if not isinstance(raw_status, str) or raw_status not in STATUSES:
@@ -94,42 +115,86 @@ def case_results(
             raise ValueError(f"case {key} has no retained evidence")
         paths = set()
         bound_variants: set[str] = set()
+        target_variants: dict[str, str] = {}
+        journals: list[tuple[Path, str | None, str, bool, bool]] = []
         for record in records:
             resolved = evidence.retained_file(record, root)
             if record["path"] in paths:
                 raise ValueError(f"case {key} repeats an evidence file")
             paths.add(record["path"])
             parts = Path(record["path"]).parts
-            if len(parts) == 2 and parts[1] == "execution.json":
-                # Target-level ExecutionBinding receipt attached by guest execution merge.
+            if len(parts) == 2 and parts[1] in {"execution.json", "variant.json", "execution-request.json"}:
+                target_id = parts[0]
+                t_variant, t_err = _read_target_variant(resolved, parts[1])
+                if t_err is not None:
+                    errors.append(f"case {key}: target {target_id} {parts[1]} {t_err}")
+                elif target_id in target_variants and target_variants[target_id] != t_variant:
+                    errors.append(f"case {key}: target {target_id} declares conflicting variants")
+                elif t_variant is not None:
+                    target_variants[target_id] = t_variant
                 continue
             if parts and parts[-1] == "execution.json":
-                if (len(parts) == 3 and parts == (capability, key, "execution.json")) or (
-                    len(parts) == 4 and parts[1:] == (capability, key, "execution.json")
+                if len(parts) == 3 and parts == (capability, key, "execution.json"):
+                    journals.append((resolved, None, key, True, True))
+                elif len(parts) == 4 and parts[1:] == (capability, key, "execution.json"):
+                    journals.append((resolved, parts[0], key, True, True))
+                elif (capability, key) == ("installation", "clean-install-and-launch") and (
+                    (len(parts) == 3 and parts in {
+                        ("installation", "preinstallation-transaction", "execution.json"),
+                        ("installation", "first-launch-transaction", "execution.json"),
+                    }) or (len(parts) == 4 and parts[1:] in {
+                        ("installation", "preinstallation-transaction", "execution.json"),
+                        ("installation", "first-launch-transaction", "execution.json"),
+                    })
                 ):
-                    rec_errors, rec_variant, rec_failed = _validate_case_journal(
-                        resolved,
-                        source_commit=source_commit,
-                        artifact=artifact,
-                        environment_id=environment_id,
-                        planned_variants=planned_variants,
-                        capability=capability,
-                        case_id=key,
-                        case_status=status,
-                    )
-                    if rec_failed:
-                        any_record_failed = True
-                    errors.extend(f"case {key}: {err}" for err in rec_errors)
-                    if not rec_errors and rec_variant is not None:
-                        bound_variants.add(rec_variant)
+                    target_id = parts[0] if len(parts) == 4 else None
+                    aux_case = parts[-2]
+                    journals.append((resolved, target_id, aux_case, False, aux_case != "preinstallation-transaction"))
                 else:
                     errors.append(f"case {key}: execution.json path does not belong to {capability}/{key}")
+        target_journal_variants: dict[str, str] = {}
+        for resolved, target_id, expected_case, is_primary, require_binding in journals:
+            rec_errors, rec_variant, rec_failed = _validate_case_journal(
+                resolved,
+                source_commit=source_commit,
+                artifact=artifact,
+                environment_id=environment_id,
+                planned_variants=planned_variants,
+                capability=capability,
+                case_id=expected_case,
+                case_status=status,
+                require_binding=require_binding,
+            )
+            if target_id is not None and require_binding:
+                if target_id in target_variants and rec_variant != target_variants[target_id]:
+                    rec_errors.append(
+                        f"execution.json under target {target_id} names variant {rec_variant!r} "
+                        f"instead of target variant {target_variants[target_id]!r}"
+                    )
+                if rec_variant is not None:
+                    prior = target_journal_variants.get(target_id)
+                    if prior is not None and prior != rec_variant:
+                        rec_errors.append(
+                            f"execution.json under target {target_id} conflicts with prior variant {prior!r}"
+                        )
+                    else:
+                        target_journal_variants[target_id] = rec_variant
+            if rec_failed:
+                any_record_failed = True
+            errors.extend(f"case {key}: {err}" for err in rec_errors)
+            if is_primary and not rec_errors and rec_variant is not None:
+                bound_variants.add(rec_variant)
         if status == "passed":
-            missing_variants = sorted(planned_variants - bound_variants)
-            if missing_variants:
-                errors.append(
-                    f"case {key}: missing bound execution.json evidence for planned variants {', '.join(missing_variants)}"
-                )
+            if not planned_variants:
+                errors.append(f"case {key}: empty planned variants for row")
+            elif not bound_variants:
+                errors.append(f"case {key}: missing bound execution.json evidence")
+            else:
+                missing_variants = sorted(planned_variants - bound_variants)
+                if missing_variants:
+                    errors.append(
+                        f"case {key}: missing bound execution.json evidence for planned variants {', '.join(missing_variants)}"
+                    )
     errors.extend(f"case {key}: missing" for key in sorted(set(required) - seen))
     return errors, any_record_failed
 
@@ -157,6 +222,8 @@ def row_errors(item: dict, row: dict, artifact: dict, source_commit: str,
     if any(not isinstance(value, str) or not value.strip() for value in actual.values()):
         raise ValueError("environment facts must contain nonempty recorded values")
     planned_variants = {v["id"] for v in planned_variants_for(environment, row["capability"], capabilities)}
+    if not planned_variants:
+        errors.append("row has no planned qualification variants")
     c_errors, record_failed = case_results(
         item["cases"],
         row["cases"],
@@ -177,6 +244,8 @@ def admit(catalog: dict, campaign: object, final_artifacts: object,
     """Validate collector output; final_artifacts comes from the release owner."""
     evidence.source(source_commit)
     rows = expand(catalog)
+    if not rows:
+        raise ValueError("support matrix catalog expands to an empty plan")
     facts = catalog.get("recorded_environment_facts")
     if (not isinstance(facts, list) or not facts or len(set(facts)) != len(facts)
             or any(not isinstance(key, str) or not key for key in facts)):

@@ -14,7 +14,7 @@ from ..campaign.runtime import bind
 from .native_workflows import PACKAGE, native_lock, package_database_control, prepare_install, query
 from .native_package.native import command, current_package, operations
 from .native_package.payload import inspect
-from .records import CaseUnavailable, Journal, retain
+from .records import CaseUnavailable, journal_document, retain
 
 PROCESS_OBSERVER = r'''
 import json,sys,os
@@ -215,8 +215,7 @@ def verify(root: Path, execution: dict, artifact: dict) -> dict:
     if not isinstance(journal, dict):
         raise ValueError('bootstrap removal omitted its actual operation journal')
     observations = journal.get('observations', {})
-    expected = Journal(format_version=1, source_commit=execution['source_commit'], artifact=artifact,
-                       capability='installation', case='bootstrap-removal', status='passed', observations=observations)
+    expected = journal_document(binding, 'installation', 'bootstrap-removal', 'passed', observations)
     if (journal != expected or type(journal['format_version']) is not int or not isinstance(observations, dict)
             or observations.get('recovery_required') is not False
             or any(observations.get(name) is not True for name in
