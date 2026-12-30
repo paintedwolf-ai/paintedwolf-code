@@ -209,6 +209,23 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             self.assertEqual(seen_during, [False])
             self.assertEqual(os.environ.get("LINUX_PACKAGE_SIGNING_KEY"), "caller-key-value")
 
+    def test_r2_objects_put_s3_passes_operation_key_and_source_file(self):
+        src = self.work / "payload.txt"
+        src.write_text("fixture", encoding="utf-8")
+        commands = []
+
+        def fake_run(cmd, **_kwargs):
+            commands.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        with patch.dict(os.environ, {"RELEASE_R2_TRANSPORT": "s3"}), \
+             patch.object(r2_objects.subprocess, "run", side_effect=fake_run):
+            r2_objects.put("prefix/immutable.pkg", src, mutable=False)
+            r2_objects.put("prefix/current.json", src, mutable=True)
+        self.assertEqual(len(commands), 2)
+        self.assertEqual(commands[0][2:5], ["immutable", "prefix/immutable.pkg", str(src)])
+        self.assertEqual(commands[1][2:5], ["put", "prefix/current.json", str(src)])
+
     def test_pacman_rehearsal_runs_local_and_r2_lifecycle(self):
         with self.assertRaisesRegex(ValueError, "invalid pacman generation"):
             pacman_rehearsal.rejected(lambda: None)

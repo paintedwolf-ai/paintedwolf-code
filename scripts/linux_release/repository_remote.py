@@ -139,6 +139,11 @@ def main():
             or not isinstance(result.get("generations"), list)
             or not result["generations"]
             or not all(isinstance(gen, dict) and gen for gen in result["generations"])
+            or result.get("status") not in (None, "passed", "ok")
+            or result.get("passed") is False
+            or bool(result.get("errors"))
+            or any(gen.get("status") not in (None, "passed", "ok") or gen.get("passed") is False
+                   for gen in result["generations"])
         ):
             raise ValueError("remote receipt differs from the selected fixture scope")
         result["module_bundle_sha256"] = bundle_sha256
