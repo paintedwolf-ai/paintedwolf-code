@@ -3,6 +3,9 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -190,12 +193,30 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				if !targetLoop.Waits.SessionSleepingOnProcess("s1", "proc-b") {
 					t.Fatal("unscoped process_done condition must match proc-b")
 				}
+				var pendingEvents int
+				deps := loopDepsSnapshotForTest(targetLoop)
+				deps.PublishWaitLease = func(_ context.Context, _ string, lease WaitLease) {
+					if lease.Delivery == api.WaitDeliveryStateReportPending {
+						pendingEvents++
+					}
+				}
+				targetLoop.SetDeps(deps)
+				targetLoop.Waits.WaitReportPending(ctx, "s1", "proc-b")
+				targetLoop.Waits.WaitReportPending(ctx, "s1", "proc-b")
+				if pendingEvents != 1 {
+					t.Fatalf("report_pending publications = %d, want 1", pendingEvents)
+				}
 				_ = targetLoop.Nudges.Nudge(ctx, "s1", anchor.ProcessFinished, "", "proc-b", anchor.Envelope{})
 				if targetLoop.Waits.IsSleeping("s1") {
 					t.Fatal("proc-b completion must end wait containing unscoped process_done")
 				}
 				if _, active, err := store.ForSession(ctx, "s1"); err != nil || active {
 					t.Fatalf("stored wait lease stayed active after proc-b completion: active=%v err=%v", active, err)
+				}
+				settled, ok, err := store.LatestResumeCandidate(ctx, "s1")
+				testutil.FailErr(t, "LatestResumeCandidate", err)
+				if !ok || settled.Winner.Kind != string(WaitTriggerProcessDone) || !slices.Equal(settled.Winner.Handles, []string{"proc-b"}) {
+					t.Fatalf("settled process winner = %+v (ok=%v), want process_done handle [proc-b]", settled.Winner, ok)
 				}
 			})
 		}
@@ -258,6 +279,11 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 				}
 				if _, active, err := store.ForSession(ctx, "s1"); err != nil || active {
 					t.Fatalf("stored worker wait lease stayed active after worker-b wake: active=%v err=%v", active, err)
+				}
+				settled, ok, err := store.LatestResumeCandidate(ctx, "s1")
+				testutil.FailErr(t, "LatestResumeCandidate", err)
+				if !ok || settled.Winner.Kind != string(WaitTriggerNextWorkerDone) || settled.Winner.Outcome != awaitstore.OutcomeMessage || !slices.Equal(settled.Winner.Handles, []string{"worker-b"}) {
+					t.Fatalf("settled worker winner = %+v (ok=%v), want next_worker_done message handle [worker-b]", settled.Winner, ok)
 				}
 			})
 		}
@@ -338,5 +364,50 @@ func TestImmediateAndParkedWatchWaitLogOutcomeAndLease(t *testing.T) {
 	}
 	if !sawImmediate || !sawParked {
 		t.Fatalf("missing watch wait phase records: immediate=%v parked=%v phases=%+v", sawImmediate, sawParked, phases)
+	}
+}
+
+func TestDeliverEndedWaitTextsDequeuesOnlyAfterSuccess(t *testing.T) {
+	ctx := t.Context()
+	loop := NewLoopEngine()
+	loop.Deliveries.rememberEndedWait("sess", awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: "p1", Outcome: awaitstore.OutcomeInterrupted, Report: "first"})
+	loop.Deliveries.rememberEndedWait("sess", awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: "p2", Outcome: awaitstore.OutcomeInterrupted, Report: "second"})
+	loop.Deliveries.rememberEndedWait("sess", awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: "p3", Outcome: awaitstore.OutcomeInterrupted, Report: "third"})
+
+	appendErr := errors.New("transcript append failed")
+	var delivered []string
+	attempts := 0
+	err := loop.Deliveries.DeliverEndedWaitTexts(ctx, "sess", func(_ context.Context, text string) error {
+		attempts++
+		if attempts == 2 {
+			return appendErr
+		}
+		delivered = append(delivered, text)
+		return nil
+	})
+	if !errors.Is(err, appendErr) {
+		t.Fatalf("first DeliverEndedWaitTexts error = %v, want %v", err, appendErr)
+	}
+	if len(delivered) != 1 || !strings.Contains(delivered[0], "first") {
+		t.Fatalf("delivered before failure = %v, want only first wait", delivered)
+	}
+
+	err = loop.Deliveries.DeliverEndedWaitTexts(ctx, "sess", func(_ context.Context, text string) error {
+		delivered = append(delivered, text)
+		return nil
+	})
+	testutil.FailErr(t, "retry DeliverEndedWaitTexts", err)
+	if len(delivered) != 3 || !strings.Contains(delivered[1], "second") || !strings.Contains(delivered[2], "third") {
+		t.Fatalf("delivered after retry = %v, want [first, second, third]", delivered)
+	}
+
+	extra := 0
+	err = loop.Deliveries.DeliverEndedWaitTexts(ctx, "sess", func(_ context.Context, _ string) error {
+		extra++
+		return nil
+	})
+	testutil.FailErr(t, "third DeliverEndedWaitTexts", err)
+	if extra != 0 {
+		t.Fatalf("extra deliveries after queue drained = %d, want 0", extra)
 	}
 }

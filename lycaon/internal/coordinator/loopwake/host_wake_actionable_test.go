@@ -347,40 +347,61 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 		},
 	}
+	varsFor := func(phase string, entryID int64) map[string]any {
+		return runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+			Phase:   phase,
+			EntryID: entryID,
+			Kind:    runstate.PhaseWakeEntry,
+		})
+	}
 	for _, tc := range []struct {
-		name   string
-		run    *api.WorkflowRun
-		runErr error
-		want   api.WakeReason
+		name    string
+		run     *api.WorkflowRun
+		vars    map[string]any
+		runErr  error
+		varsErr error
+		want    api.WakeReason
 	}{
 		{
-			name: "running in held phase and revision is actionable",
+			name: "running in held phase and committed entry is actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
+			want: "",
+		},
+		{
+			name: "unrelated write bumping revision keeps committed entry actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 7},
+			vars: varsFor("hunt", 3),
 			want: "",
 		},
 		{
 			name: "different run in same phase is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-2", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "same run second visit of same phase is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 5},
+			vars: varsFor("hunt", 5),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "already advanced to another phase is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "triage", Revision: 4},
+			vars: varsFor("triage", 4),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "failed run is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusFailed, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "paused run is non-actionable",
 			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusPaused, CurrentPhase: "hunt", Revision: 3},
+			vars: varsFor("hunt", 3),
 			want: api.WakeReasonNonActionable,
 		},
 		{
@@ -393,10 +414,17 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 			runErr: errors.New("db unavailable"),
 			want:   api.WakeReasonLookupFailed,
 		},
+		{
+			name:    "active run vars lookup error returns lookup failed",
+			run:     &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			varsErr: errors.New("vars unavailable"),
+			want:    api.WakeReasonLookupFailed,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fn := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-				ActiveRun: func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
+				ActiveRun:     func(context.Context, string) (*api.WorkflowRun, error) { return tc.run, tc.runErr },
+				ActiveRunVars: func(context.Context, string) (map[string]any, error) { return tc.vars, tc.varsErr },
 			})
 			if got := fn(t.Context(), in); got != tc.want {
 				t.Fatalf("HostWakeActionable(%s) = %q, want %q", tc.name, got, tc.want)
