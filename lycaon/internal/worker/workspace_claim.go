@@ -27,6 +27,9 @@ const workspacePreparationEmitInterval = 500 * time.Millisecond
 // ErrWorkerBranchClaimFailed is returned when a write worker cannot get an isolated sandbox.
 var ErrWorkerBranchClaimFailed = fmt.Errorf("worker branch claim failed")
 
+// ErrWorkerBranchUnread marks a worker branch whose state could not be read.
+var ErrWorkerBranchUnread = fmt.Errorf("worker branch unreadable")
+
 var workerWorkspaceLog = observability.LazyComponent("worker_workspace")
 
 // WorkerWorkspaceManager provisions isolated sandbox copies for write workers.

@@ -1,7 +1,6 @@
 package jobstate
 
 import (
-	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -44,8 +43,8 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 }
 
 // BranchRoot resolves a stored worker branch relpath to its physical directory.
-func (reader Reader) BranchRoot(relpath sql.NullString) (string, error) {
-	rel := db.StringFromNull(relpath)
+func (reader Reader) BranchRoot(relpath string) (string, error) {
+	rel := strings.TrimSpace(relpath)
 	if rel == "" {
 		return "", nil
 	}

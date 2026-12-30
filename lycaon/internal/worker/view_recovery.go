@@ -69,7 +69,7 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views Work
 		if report.Deletable() && !report.HadRuntime {
 			continue
 		}
-		task, err := recoveredTask(ctx, tasks, report.WorkerID)
+		task, err := recoveredTask(ctx, queue.reads, report.WorkerID)
 		if err != nil {
 			// The branch of a single job has that job's name, so the job can be stopped unread.
 			if stopped, stopErr := stopByHost(ctx, queue, report.WorkerID); !stopped {
