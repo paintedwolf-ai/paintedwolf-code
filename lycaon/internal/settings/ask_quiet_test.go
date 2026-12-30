@@ -25,8 +25,23 @@ func TestAskQuietDayExpiresAndChatSurvives(t *testing.T) {
 	if !created || day.ID == "" || day.ExpiresAt == nil {
 		t.Fatalf("day quiet = %+v created=%v", day, created)
 	}
+	if ttl := time.Until(*day.ExpiresAt); ttl < 24*time.Hour-5*time.Second || ttl > 24*time.Hour+5*time.Second {
+		t.Fatalf("day quiet TTL = %v, want ~24h", ttl)
+	}
 	if _, ok := gate.AskQuietLive("chat-1", day.Key); !ok {
 		t.Fatal("day quiet should be live")
+	}
+
+	timed, created := gate.PutAskQuiet(hitl.AskQuiet{
+		ChatSessionID: "chat-1",
+		Key:           "authority_misuse:short-ttl/check",
+		Label:         "short-ttl / check",
+	}, 1)
+	if !created || timed.ID == "" || timed.ExpiresAt == nil {
+		t.Fatalf("timed quiet = %+v created=%v", timed, created)
+	}
+	if _, ok := gate.AskQuietLive("chat-1", timed.Key); !ok {
+		t.Fatal("timed quiet should be live before expiry")
 	}
 
 	chat, created := gate.PutAskQuiet(hitl.AskQuiet{
@@ -40,8 +55,8 @@ func TestAskQuietDayExpiresAndChatSurvives(t *testing.T) {
 
 	gate.NoteAskQuietSuppressed("chat-1", chat.Key)
 	listed := gate.ListAskQuiets("chat-1")
-	if len(listed) != 2 {
-		t.Fatalf("list = %d", len(listed))
+	if len(listed) != 3 {
+		t.Fatalf("list = %d, want 3", len(listed))
 	}
 	var suppressed int
 	for _, q := range listed {
@@ -51,6 +66,33 @@ func TestAskQuietDayExpiresAndChatSurvives(t *testing.T) {
 	}
 	if suppressed != 1 {
 		t.Fatalf("suppressed = %d", suppressed)
+	}
+
+	// Let the timed quiet expire naturally without manual revocation; day and chat quiets survive.
+	if wait := time.Until(*timed.ExpiresAt) + 25*time.Millisecond; wait > 0 {
+		time.Sleep(wait)
+	}
+	if _, ok := gate.AskQuietLive("chat-1", timed.Key); ok {
+		t.Fatal("expired quiet must no longer be live")
+	}
+	for _, q := range gate.ListAskQuiets("chat-1") {
+		if q.ID == timed.ID {
+			t.Fatalf("expired quiet still listed: %+v", q)
+		}
+	}
+	if _, ok := gate.AskQuietLive("chat-1", day.Key); !ok {
+		t.Fatal("day quiet should remain live after shorter quiet expires")
+	}
+	if _, ok := gate.AskQuietLive("chat-1", chat.Key); !ok {
+		t.Fatal("chat quiet should survive timed quiet expiry")
+	}
+	reissued, created := gate.PutAskQuiet(hitl.AskQuiet{
+		ChatSessionID: "chat-1",
+		Key:           timed.Key,
+		Label:         "reissued after expiry",
+	}, hitl.DayRungTTLSeconds)
+	if !created || reissued.ExpiresAt == nil || !reissued.ExpiresAt.After(time.Now()) {
+		t.Fatalf("reissue after natural expiry = %+v created=%v", reissued, created)
 	}
 
 	if !gate.RevokeAskQuiet(day.ID) {
