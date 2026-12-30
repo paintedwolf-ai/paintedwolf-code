@@ -195,6 +195,24 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	if slot.noTagger {
 		return tagParseResult{noTagger: true}
 	}
+	if !keepTree {
+		var (
+			facts   TreeFacts
+			regions []EmbeddedRegion
+		)
+		err := BorrowFacts(ctx, entry, src, func(tree *gotreesitter.Tree, f TreeFacts) error {
+			facts = f
+			regions = EmbeddedRegions(ctx, entry.Name, tree, src)
+			return nil
+		})
+		if err != nil {
+			return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
+		}
+		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+			return tagParseResult{failure: failure}
+		}
+		return tagParseResult{facts: facts, regions: regions}
+	}
 	read, facts, err := readFacts(ctx, entry, src)
 	if err != nil {
 		read.Release()
@@ -205,10 +223,6 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 		return tagParseResult{failure: failure}
 	}
 	regions := EmbeddedRegions(ctx, entry.Name, read.Tree, src)
-	if !keepTree {
-		read.Release()
-		return tagParseResult{facts: facts, regions: regions}
-	}
 	return tagParseResult{facts: facts, regions: regions, tree: read.Tree}
 }
 

@@ -105,14 +105,30 @@ func tagTreeWithQuery(w *treeWalk, q *gotreesitter.Query, tree *gotreesitter.Tre
 	}
 	recovered := tree.RootNode().HasErrorOrMissing()
 	var tags []gotreesitter.Tag
-	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
-	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
-		if recovered && !recognized(m, w) {
-			continue
-		}
+	add := func(m gotreesitter.QueryMatch) {
 		tag := extractTagFromMatch(m, w.src)
 		if tag.Kind != "" {
 			tags = append(tags, tag)
+		}
+	}
+	var unsure []gotreesitter.QueryMatch
+	cursor := q.Exec(tree.RootNode(), w.lang, w.src)
+	for m, more := cursor.NextMatch(); more && !w.ended(); m, more = cursor.NextMatch() {
+		if !recovered {
+			add(m)
+			continue
+		}
+		unsure = append(unsure, m)
+		if definition, name := definitionAndName(m); definition != nil {
+			w.addName(definition, name)
+		}
+	}
+	for _, m := range unsure {
+		if w.ended() {
+			break
+		}
+		if recognized(m, w) {
+			add(m)
 		}
 	}
 	return tags

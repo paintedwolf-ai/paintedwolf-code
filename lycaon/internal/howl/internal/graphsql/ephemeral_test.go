@@ -44,7 +44,7 @@ func (v *ephemeralTestView) Validate(context.Context) error { return nil }
 func (v *ephemeralTestView) PythonPackageMarker(context.Context, string) (graph.PackageMarker, error) {
 	return graph.PackageMarkerAbsent, nil
 }
-func (v *ephemeralTestView) Base(ctx context.Context) (graph.View, error) {
+func (v *ephemeralTestView) Base(ctx context.Context, _ graph.Reads) (graph.View, error) {
 	return v.baseFn(ctx)
 }
 
