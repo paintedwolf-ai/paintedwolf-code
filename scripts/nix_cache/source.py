@@ -33,9 +33,13 @@ def describe_verified_source(request: dict, source: Path, *, source_store: str =
             or type(rehearsal) is not bool or not isinstance(source_store, str)):
         raise ValueError("Nix source verification requires an explicit physical Git checkout")
     if source_store != "daemon":
-        parsed = urllib.parse.parse_qs(source_store.removeprefix("local?"), strict_parsing=True)
-        if (not rehearsal or not source_store.startswith("local?") or set(parsed) != {"root"}
-                or len(parsed["root"]) != 1 or not Path(parsed["root"][0]).is_absolute()):
+        if not rehearsal or not source_store.startswith("local?"):
+            raise RefusalError("unsupported-source-store", "Nix source verification uses the local daemon or an explicit disposable rehearsal store")
+        try:
+            parsed = urllib.parse.parse_qs(source_store.removeprefix("local?"), strict_parsing=True)
+        except ValueError as error:
+            raise RefusalError("unsupported-source-store", "Nix source verification uses the local daemon or an explicit disposable rehearsal store") from error
+        if set(parsed) != {"root"} or len(parsed["root"]) != 1 or not Path(parsed["root"][0]).is_absolute():
             raise RefusalError("unsupported-source-store", "Nix source verification uses the local daemon or an explicit disposable rehearsal store")
     commit = selected["application_commit"]
     if git(source, "rev-parse", commit + "^{commit}").decode().strip() != commit:
