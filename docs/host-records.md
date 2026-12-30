@@ -30,6 +30,12 @@ A hidden row is reported as withheld, never as which row or how many. A scan tha
 
 A NULL is a statement too. An unknown author is NULL and not a guess. So is the folder of a path that a worker holds or worked on when the host cannot tell it: the task is no longer recorded, its folder is no longer in the project, or the path lies in no folder of the project. A plain path whose task or folder is no longer recorded is shown to everyone who may read the relation, because nothing says that it is out of reach. A path that lies in no folder of the project is withheld from a reader limited to some folders. A path that a review took from a scan is in the scan's folder and shown only to a reader who may read the file. Where a relation lists the lines of a file, the lines without a recorded author are rows too, with the author `unknown`: they were written before the history began, or a change from outside the app replaced them. A removed line has no author, because the version compared does not contain it. Only a binary or empty file has no lines; text whose encoding the host cannot decode is a gap. A last line that only gained or lost its newline appears as removed and added with the same text.
 
+## Command records
+
+Join `process_details.id` to `output.task_id` by the session’s job handle. Each statement reads the command records from one database snapshot. A later statement can see a newly finished job. The exit code records the status the host observed. A request to stop a job cannot supply a missing exit code or identify who requested the stop.
+
+Within an output epoch, `seq` orders chunks across jobs. Each job’s byte offsets refer to its original stream even when screening changes the displayed length. Output still awaiting screening can appear on a later read. An earlier chunk that the host has discarded leaves a gap when the read asks for it.
+
 ## Evidence and trust
 
 A row that reaches the model unchanged, with the columns that identify it, counts as having been read, as the same record does through a tool. An aggregate, a view, a cut value or a changed one does not. The host then offers the query that would.
