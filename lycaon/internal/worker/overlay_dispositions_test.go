@@ -446,7 +446,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 			CheckpointID: "chk-" + jobID, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
 		}, nil))
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -941,7 +941,7 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 
 				settleWithChanges := func() {
 					comp, err := h.svcs.Queue.store.CompleteJob(
-						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
+						ctx, deliveryPending, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
 						claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 					)
 					testutil.FailErr(t, "CompleteJob", err)

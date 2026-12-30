@@ -237,7 +237,7 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 // completeUnsealed stores the pending result left by ErrOverlayBudgetExceeded.
 func (f *layeredWorkerFixture) completeUnsealed(t *testing.T, task *api.WorkerTask) {
 	t.Helper()
-	done, err := f.queue.store.CompleteJob(t.Context(), task.ID, api.WorkerResult{Status: "complete"}, task.ClaimToken, api.WorkerMergeStatusPending, "", "", "")
+	done, err := f.queue.store.CompleteJob(t.Context(), deliveryPending, task.ID, api.WorkerResult{Status: "complete"}, task.ClaimToken, api.WorkerMergeStatusPending, "", "", "")
 	testutil.FailErr(t, "store unsealed result", err)
 	if !done.Committed || done.Suspended {
 		t.Fatal("unsealed result not pending")

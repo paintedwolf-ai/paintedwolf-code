@@ -24,10 +24,17 @@ type JobCompletion struct {
 	NextRefused api.WorkerRoundNextRefused
 }
 
+type resultDelivery bool
+
+const (
+	deliveryPending  resultDelivery = false
+	deliveryIncluded resultDelivery = true
+)
+
 // CompleteJob commits a job's result. A job that runs a worker round settles
 // that round in the same transaction, linking the checkpoint its changes
 // published; a job suspended on a decision leaves its round open.
-func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
+func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return JobCompletion{}, err
@@ -116,6 +123,17 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 			Error: "", FailureJson: sql.NullString{}, CreatedAt: completedAt, ClaimToken: claimToken,
 		}); err != nil {
 			return JobCompletion{}, err
+		}
+		if delivery == deliveryIncluded {
+			n, err := q.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
+				WorkerJobID: id, OutcomeID: resultID, DeliveredAt: db.NullString(completedAt),
+			})
+			if err != nil {
+				return JobCompletion{}, err
+			}
+			if n != 1 {
+				return JobCompletion{}, fmt.Errorf("worker %s could not acknowledge the included result", id)
+			}
 		}
 		if criteriaOutcomesJSON != "" && criteriaOutcomesJSON != "[]" {
 			if _, err := q.RecordWorkerResultCriteriaOutcomes(ctx, db.RecordWorkerResultCriteriaOutcomesParams{
