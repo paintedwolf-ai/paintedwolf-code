@@ -96,7 +96,7 @@ var projectRoots = []invariants.Invariant{{
 					if r.Exempt(f.Site(sel.Pos())) {
 						return true
 					}
-					r.ReportAt(sel.Pos(), "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
+					r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "reads BaseOverlayID outside start-request validation; read the recorded base from worker_dependencies")
 				}
 				return true
 			})

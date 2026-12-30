@@ -208,9 +208,16 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 	case ChangeShelved:
 		f.BaseState = BaseStateShelved
 	case ChangeNone:
-		if strings.TrimSpace(ref.CheckpointID) != "" {
-			f.BaseState = BaseStateOpen
-			return nil
+		if baseRounds, rErr := s.records.Rounds(ctx, actor, ref.WorkerID); rErr == nil {
+			for _, r := range baseRounds {
+				if r.JobID == ref.JobID {
+					if h, hErr := r.ResultBase(); hErr == nil && h.Changed() {
+						f.BaseState = BaseStateOpen
+						return nil
+					}
+					break
+				}
+			}
 		}
 		unchanged, uErr := s.records.ResultUnchanged(ctx, ref.JobID)
 		if uErr != nil {

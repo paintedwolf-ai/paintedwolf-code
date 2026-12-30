@@ -149,12 +149,10 @@ func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Cont
 	return l.ListPendingOverlayPromote(ctx, sessionID)
 }
 
-// ======================================================================	}
-}
+// =============================================================================
 
 // Changed-path proof, grounding, and baseline enforcement
-// ======================================================================	}
-}
+// =============================================================================
 
 
 // Host changed-path proof equals independent outside diff across create, edit,
@@ -347,12 +345,10 @@ func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 	}
 }
 
-// ======================================================================	}
-}
+// =============================================================================
 
 // Dispositions (landed, rejected, shelved) and typed refusals
-// ======================================================================	}
-}
+// =============================================================================
 
 
 type overlayDispositionHarness struct {
@@ -601,12 +597,10 @@ func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 	}
 }
 
-// ======================================================================	}
-}
+// =============================================================================
 
 // Verification receipts & multi-worker overlay merge plan
-// ======================================================================	}
-}
+// =============================================================================
 
 
 // A mutable preview requires matching settled checks and fresh trunk observations.
