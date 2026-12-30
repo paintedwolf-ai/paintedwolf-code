@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rej
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_PREVIEW_STALE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-emit: rule:overlay_promote
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} could not be landed because its preview is stale{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has a stale preview'
 cause: 'The project files or the worker checkpoint changed after the preview was taken.'

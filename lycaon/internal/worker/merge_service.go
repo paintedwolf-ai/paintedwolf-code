@@ -133,6 +133,9 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 }
 
 func translateCheckpointError(ctx context.Context, s *MergeService, overlayID string, err error) error {
+	if err == nil {
+		return nil
+	}
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
 	if s != nil {

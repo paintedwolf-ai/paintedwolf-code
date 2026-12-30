@@ -9,7 +9,7 @@ requires_facts: [paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rej
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-emit: rule:overlay_promote
 message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot be landed because its saved checkpoint is not usable{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has an unusable checkpoint'
 cause: 'The checkpoint is missing, damaged, failed integrity checks, or belongs to a different worker, task, project, or source generation.'
