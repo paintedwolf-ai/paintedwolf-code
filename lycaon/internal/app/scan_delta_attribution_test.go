@@ -64,6 +64,127 @@ func (s *contentKeyedScanner) Run(_ context.Context, req scanbase.ScanRequest) (
 	}, nil
 }
 
+func runScanDeltaNoticeScenario(
+	t *testing.T,
+	ledgerOpen []api.SecurityFinding,
+	baseFindings []api.SecurityFinding,
+	currentFindings []api.SecurityFinding,
+) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	database := testdbfixture.Open(t, "scan.db")
+	store := scanbase.NewSQLStore(database)
+	snapDir := t.TempDir()
+	snapshots := sourcesnapshot.New(
+		store.DB(),
+		sourceblob.New(filepath.Join(snapDir, "content")),
+		filepath.Join(snapDir, "observations.db"),
+		backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+			backgroundwork.ResourceMetadata: {Total: 1},
+			backgroundwork.ResourceIO:       {Total: 1},
+			backgroundwork.ResourceCPU:      {Total: 1},
+		}),
+	)
+	t.Cleanup(func() { _ = snapshots.Close() })
+	root := t.TempDir()
+	filePath := filepath.Join(root, "a.go")
+
+	// Seed ledger open findings if requested, using a separate prior scan outside base comparison.
+	if len(ledgerOpen) > 0 {
+		seedJob := api.CodeScan{
+			ID:            "seed-ledger",
+			CanonicalPath: root,
+			ScannerID:     "fixture",
+			Status:        api.CodeScanStatusComplete,
+			TargetKind:    api.ScanTargetPaths,
+			TargetPaths:   []string{"a.go"},
+			Findings:      ledgerOpen,
+		}
+		testutil.FailErr(t, "insert seed scan", store.Runs.Insert(ctx, seedJob, []string{"a.go"}, ""))
+		testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
+	}
+
+	// Capture base snapshot with content marker "base" and cache its scan findings.
+	testutil.FailErr(t, "write base file", os.WriteFile(filePath, []byte("base\n"), 0o600))
+	baseSnap, err := snapshots.EnsurePath(ctx, root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "capture base snapshot", err)
+	baseEntries, err := snapshots.EntriesUnder(ctx, baseSnap.ID, root, ".")
+	testutil.FailErr(t, "read base snapshot entries", err)
+	if len(baseEntries) != 1 {
+		t.Fatalf("expected 1 base entry, got %d", len(baseEntries))
+	}
+	testutil.FailErr(t, "cache base findings", store.Findings.SaveBlobFindings(ctx, "exec-fp", []scanbase.CachedFileResult{{
+		ContentID: baseEntries[0].ContentID(),
+		Path:      baseEntries[0].Path,
+		Findings:  baseFindings,
+	}}, time.Now().UTC()))
+
+	// Capture current snapshot with content marker "current".
+	testutil.FailErr(t, "write current file", os.WriteFile(filePath, []byte("current\n"), 0o600))
+	curSnap, err := snapshots.EnsurePath(ctx, root, sourcesnapshot.VerifyContent)
+	testutil.FailErr(t, "capture current snapshot", err)
+
+	scanner := &contentKeyedScanner{
+		id: "fixture",
+		byMarker: map[string][]api.SecurityFinding{
+			"base":    baseFindings,
+			"current": currentFindings,
+		},
+	}
+	ingester := &scanbase.IngesterImpl{Module: scancfg.DefaultModuleConfig()}
+	runner := scanexecution.NewRunner(store, &scantest.MockRegistry{Scanner: scanner}, ingester, scancfg.DefaultRunnerConfig(), nil)
+	runner.Snapshots = snapshots
+	runner.DataDir = t.TempDir()
+
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt.Anchors().Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	scans := &coordinatorcontrol.Scans{
+		Runtime:  rt,
+		Sessions: &staticDeltaRecipient{sessionID: "sess-1"},
+	}
+	forward := forwardScanDelta(scans)
+	runner.OnDelta = func(cbCtx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
+		if completed.Delta == nil || completed.Delta.Status != "complete" {
+			t.Errorf("expected complete base comparison, got %+v", completed.Delta)
+		}
+		forward(cbCtx, completed, delta)
+		cancel()
+	}
+
+	testutil.FailErr(t, "insert delta scan", store.Runs.Insert(ctx, api.CodeScan{
+		ID:                   "delta-scan",
+		CanonicalPath:        root,
+		Status:               api.CodeScanStatusPending,
+		ScannerID:            "fixture",
+		SourceSnapshotID:     curSnap.ID,
+		SourceCaptureQuality: string(sourcesnapshot.CaptureExact),
+		ExecutionFingerprint: "exec-fp",
+		TargetKind:           api.ScanTargetPaths,
+	}, []string{"a.go"}, baseSnap.ID))
+
+	_ = runner.Run(ctx)
+
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: []sandbox.ToolProfile{{
+			ID:    prompts.CoordinatorProfileID,
+			Tools: map[string]bool{"scan_query": true},
+		}},
+	}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
+	testutil.FailErr(t, "build prompt reader", err)
+	if kickID := rt.Anchors().Kicks().TakePendingKickIDUnless("sess-1", nil); kickID == "" {
+		t.Fatal("expected scan delta kick to be queued")
+	}
+	text, lease, ok, err := rt.Anchors().Kicks().RenderPendingNudge(t.Context(), "sess-1", kick.CoordinatorKickRenderContext{Reader: reader})
+	testutil.FailErr(t, "render scan delta notice", err)
+	if !ok {
+		t.Fatal("expected pending scan delta notice")
+	}
+	rt.Anchors().Kicks().AckPendingNudge("sess-1", lease)
+	return text
+}
+
 func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 	setupanchor.Install()
 
@@ -73,131 +194,10 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 	findingF1 := findingstest.Finding("rule-f1", api.FindingLevelMedium, "fixed by edit f1", "a.go", 4)
 	findingF2 := findingstest.Finding("rule-f2", api.FindingLevelLow, "ledger-only cleared f2", "a.go", 5)
 
-	runScenario := func(
-		t *testing.T,
-		ledgerOpen []api.SecurityFinding,
-		baseFindings []api.SecurityFinding,
-		currentFindings []api.SecurityFinding,
-	) string {
-		t.Helper()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-
-		database := testdbfixture.Open(t, "scan.db")
-		store := scanbase.NewSQLStore(database)
-		snapDir := t.TempDir()
-		snapshots := sourcesnapshot.New(
-			store.DB(),
-			sourceblob.New(filepath.Join(snapDir, "content")),
-			filepath.Join(snapDir, "observations.db"),
-			backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-				backgroundwork.ResourceMetadata: {Total: 1},
-				backgroundwork.ResourceIO:       {Total: 1},
-				backgroundwork.ResourceCPU:      {Total: 1},
-			}),
-		)
-		t.Cleanup(func() { _ = snapshots.Close() })
-		root := t.TempDir()
-		filePath := filepath.Join(root, "a.go")
-
-		// Seed ledger open findings if requested, using a separate prior scan outside base comparison.
-		if len(ledgerOpen) > 0 {
-			seedJob := api.CodeScan{
-				ID:            "seed-ledger",
-				CanonicalPath: root,
-				ScannerID:     "fixture",
-				Status:        api.CodeScanStatusComplete,
-				TargetKind:    api.ScanTargetPaths,
-				TargetPaths:   []string{"a.go"},
-				Findings:      ledgerOpen,
-			}
-			testutil.FailErr(t, "insert seed scan", store.Runs.Insert(ctx, seedJob, []string{"a.go"}, ""))
-			testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
-		}
-
-		// Capture base snapshot with content marker "base" and cache its scan findings.
-		testutil.FailErr(t, "write base file", os.WriteFile(filePath, []byte("base\n"), 0o600))
-		baseSnap, err := snapshots.EnsurePath(ctx, root, sourcesnapshot.VerifyContent)
-		testutil.FailErr(t, "capture base snapshot", err)
-		baseEntries, err := snapshots.EntriesUnder(ctx, baseSnap.ID, root, ".")
-		testutil.FailErr(t, "read base snapshot entries", err)
-		if len(baseEntries) != 1 {
-			t.Fatalf("expected 1 base entry, got %d", len(baseEntries))
-		}
-		testutil.FailErr(t, "cache base findings", store.Findings.SaveBlobFindings(ctx, "exec-fp", []scanbase.CachedFileResult{{
-			ContentID: baseEntries[0].ContentID(),
-			Path:      baseEntries[0].Path,
-			Findings:  baseFindings,
-		}}, time.Now().UTC()))
-
-		// Capture current snapshot with content marker "current".
-		testutil.FailErr(t, "write current file", os.WriteFile(filePath, []byte("current\n"), 0o600))
-		curSnap, err := snapshots.EnsurePath(ctx, root, sourcesnapshot.VerifyContent)
-		testutil.FailErr(t, "capture current snapshot", err)
-
-		scanner := &contentKeyedScanner{
-			id: "fixture",
-			byMarker: map[string][]api.SecurityFinding{
-				"base":    baseFindings,
-				"current": currentFindings,
-			},
-		}
-		ingester := &scanbase.IngesterImpl{Module: scancfg.DefaultModuleConfig()}
-		runner := scanexecution.NewRunner(store, &scantest.MockRegistry{Scanner: scanner}, ingester, scancfg.DefaultRunnerConfig(), nil)
-		runner.Snapshots = snapshots
-		runner.DataDir = t.TempDir()
-
-		rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
-		rt.Anchors().Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-		scans := &coordinatorcontrol.Scans{
-			Runtime:  rt,
-			Sessions: &staticDeltaRecipient{sessionID: "sess-1"},
-		}
-		forward := forwardScanDelta(scans)
-		runner.OnDelta = func(cbCtx context.Context, completed api.CodeScan, delta scanexecution.DeltaAttribution) {
-			if completed.Delta == nil || completed.Delta.Status != "complete" {
-				t.Errorf("expected complete base comparison, got %+v", completed.Delta)
-			}
-			forward(cbCtx, completed, delta)
-			cancel()
-		}
-
-		testutil.FailErr(t, "insert delta scan", store.Runs.Insert(ctx, api.CodeScan{
-			ID:                   "delta-scan",
-			CanonicalPath:        root,
-			Status:               api.CodeScanStatusPending,
-			ScannerID:            "fixture",
-			SourceSnapshotID:     curSnap.ID,
-			SourceCaptureQuality: string(sourcesnapshot.CaptureExact),
-			ExecutionFingerprint: "exec-fp",
-			TargetKind:           api.ScanTargetPaths,
-		}, []string{"a.go"}, baseSnap.ID))
-
-		_ = runner.Run(ctx)
-
-		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles: []sandbox.ToolProfile{{
-				ID:    prompts.CoordinatorProfileID,
-				Tools: map[string]bool{"scan_query": true},
-			}},
-		}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID, Declared: true})
-		testutil.FailErr(t, "build prompt reader", err)
-		if kickID := rt.Anchors().Kicks().TakePendingKickIDUnless("sess-1", nil); kickID == "" {
-			t.Fatal("expected scan delta kick to be queued")
-		}
-		text, lease, ok, err := rt.Anchors().Kicks().RenderPendingNudge(t.Context(), "sess-1", kick.CoordinatorKickRenderContext{Reader: reader})
-		testutil.FailErr(t, "render scan delta notice", err)
-		if !ok {
-			t.Fatal("expected pending scan delta notice")
-		}
-		rt.Anchors().Kicks().AckPendingNudge("sess-1", lease)
-		return text
-	}
-
 	t.Run("equal counts with different findings does not blame edit for preexisting finding", func(t *testing.T) {
 		// Ledger already knows Y (which the edit introduced); X was already in base but unrecorded in ledger.
 		// Base delta has 1 introduced (Y); ledger has 1 newly recorded (X). Both counts are 1.
-		got := runScenario(
+		got := runScanDeltaNoticeScenario(
 			t,
 			[]api.SecurityFinding{findingY},
 			[]api.SecurityFinding{findingX},
@@ -213,7 +213,7 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 
 	t.Run("two introduced by edit with one already known still attributes the other to edits", func(t *testing.T) {
 		// Edit introduced Y and Z (count 2); ledger already knows Y so ledger sees only Z (count 1).
-		got := runScenario(
+		got := runScanDeltaNoticeScenario(
 			t,
 			[]api.SecurityFinding{findingY},
 			nil,
@@ -231,7 +231,7 @@ func TestRunnerDeltaNoticeMatchesFindingsByIdentityNotCounts(t *testing.T) {
 		// Base has X and F1; ledger has F1 and F2; current has X and Z.
 		// Introduced: Z is introduced by edits, X is newly recorded.
 		// Fixed: F1 is fixed by edits, F2 is cleared from ledger only.
-		got := runScenario(
+		got := runScanDeltaNoticeScenario(
 			t,
 			[]api.SecurityFinding{findingF1, findingF2},
 			[]api.SecurityFinding{findingX, findingF1},

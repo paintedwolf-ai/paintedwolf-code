@@ -302,16 +302,102 @@ func countHistoryKickDataParts(history []api.Message) int {
 	return count
 }
 
+type workerKickReplayCase struct {
+	name               string
+	spec               settledWorkerRoundSpec
+	decisionPending    bool
+	wantNoticeRows     int
+	wantHistDataParts  int
+	wantPresentations  int
+	wantTailNoticeSelf bool
+}
+
+func runWorkerKickReplayCase(t *testing.T, tc workerKickReplayCase) {
+	ctx := t.Context()
+	h := newWorkerKickReplayHarness(t, tc.decisionPending)
+	h.seedSettledRound(tc.spec)
+
+	env := anchor.Envelope{Subject: tc.spec.jobID, WorkerAttempt: tc.spec.jobAttempt}
+	if tc.decisionPending {
+		env.WorkerDecisionRequest = map[string]any{
+			"blocker_class": "decision",
+			"worker":        tc.spec.name,
+			"question":      "Proceed with option A?",
+			"options":       []string{"A", "B"},
+		}
+	}
+	h.svc.Emit(ctx, h.sess.ID, anchor.WorkerTaskFinished, env)
+	testutil.FailErr(t, "deliver pending worker kick", h.svc.DeliverPending(ctx, h.sess.ID))
+
+	// Reload from SQLite to verify durable replay across restart.
+	reloaded, err := h.st.Transcript.GetMessages(ctx, h.sess.ID)
+	testutil.FailErr(t, "reload transcript from sqlite", err)
+
+	var storedKick *api.Message
+	for i := range reloaded {
+		if reloaded[i].Kind == api.MessageKindHostKick {
+			storedKick = &reloaded[i]
+		}
+	}
+	if storedKick == nil {
+		t.Fatalf("expected persisted host_kick in sqlite, got %d messages", len(reloaded))
+	}
+	if storedKick.WorkerID != tc.spec.jobID {
+		t.Fatalf("stored kick WorkerID = %q, want %q", storedKick.WorkerID, tc.spec.jobID)
+	}
+	if gotNotices := h.countWorkerResultNotices(storedKick.ID); gotNotices != tc.wantNoticeRows {
+		t.Fatalf("worker_result_notices rows for %s = %d, want %d", storedKick.ID, gotNotices, tc.wantNoticeRows)
+	}
+
+	history := api.FilterProviderPromptHistory(reloaded)
+	if gotData := countHistoryKickDataParts(history); gotData != tc.wantHistDataParts {
+		t.Fatalf("provider history kick worker_result_data parts = %d, want %d", gotData, tc.wantHistDataParts)
+	}
+
+	tail := api.LiveHostSignalTailMessages(reloaded)
+	if len(tail) != 1 {
+		t.Fatalf("live tail len = %d, want 1", len(tail))
+	}
+	if tail[0].WorkerID != tc.spec.jobID {
+		t.Fatalf("live tail WorkerID = %q, want %q", tail[0].WorkerID, tc.spec.jobID)
+	}
+	if tc.wantTailNoticeSelf && tail[0].RequestAssembly.NoticeMessageID != storedKick.ID {
+		t.Fatalf("live tail NoticeMessageID = %q, want %q", tail[0].RequestAssembly.NoticeMessageID, storedKick.ID)
+	}
+
+	// Retry before assistant reply preserves one-turn authority idempotently.
+	if retryTail := api.LiveHostSignalTailMessages(reloaded); len(retryTail) != 1 {
+		t.Fatalf("retry live tail len = %d, want 1", len(retryTail))
+	}
+
+	assembled := append(append([]api.Message(nil), history...), tail...)
+	currentNotices := workercompletion.CurrentWorkerNotices(assembled)
+	if !slices.Equal(currentNotices, []string{storedKick.ID}) {
+		t.Fatalf("CurrentWorkerNotices = %v, want [%s]", currentNotices, storedKick.ID)
+	}
+
+	if tc.spec.resultID != "" {
+		if gotPres := h.countWorkerPresentations(tc.spec.resultID); gotPres != tc.wantPresentations {
+			t.Fatalf("worker_result_presentations for %s = %d, want %d", tc.spec.resultID, gotPres, tc.wantPresentations)
+		}
+	}
+
+	// Persisting an assistant reply and reloading from SQLite consumes live authority.
+	testutil.FailErr(t, "append assistant reply", h.st.Transcript.AppendMessages(ctx, h.sess.ID, api.Message{
+		ID:        uuid.NewString(),
+		Role:      api.MessageRoleAssistant,
+		Content:   "Acknowledged.",
+		CreatedAt: time.Now().UTC(),
+	}))
+	afterReply, err := h.st.Transcript.GetMessages(ctx, h.sess.ID)
+	testutil.FailErr(t, "reload transcript after reply", err)
+	if consumedTail := api.LiveHostSignalTailMessages(afterReply); len(consumedTail) != 0 {
+		t.Fatalf("live tail after assistant reply len = %d, want 0", len(consumedTail))
+	}
+}
+
 func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T) {
-	cases := []struct {
-		name               string
-		spec               settledWorkerRoundSpec
-		decisionPending    bool
-		wantNoticeRows     int
-		wantHistDataParts  int
-		wantPresentations  int
-		wantTailNoticeSelf bool
-	}{
+	cases := []workerKickReplayCase{
 		{
 			name: "unpresented_with_handle_dedups_and_binds_notice",
 			spec: settledWorkerRoundSpec{
@@ -399,87 +485,7 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			h := newWorkerKickReplayHarness(t, tc.decisionPending)
-			h.seedSettledRound(tc.spec)
-
-			env := anchor.Envelope{Subject: tc.spec.jobID, WorkerAttempt: tc.spec.jobAttempt}
-			if tc.decisionPending {
-				env.WorkerDecisionRequest = map[string]any{
-					"blocker_class": "decision",
-					"worker":        tc.spec.name,
-					"question":      "Proceed with option A?",
-					"options":       []string{"A", "B"},
-				}
-			}
-			h.svc.Emit(ctx, h.sess.ID, anchor.WorkerTaskFinished, env)
-			testutil.FailErr(t, "deliver pending worker kick", h.svc.DeliverPending(ctx, h.sess.ID))
-
-			// Reload from SQLite to verify durable replay across restart.
-			reloaded, err := h.st.Transcript.GetMessages(ctx, h.sess.ID)
-			testutil.FailErr(t, "reload transcript from sqlite", err)
-
-			var storedKick *api.Message
-			for i := range reloaded {
-				if reloaded[i].Kind == api.MessageKindHostKick {
-					storedKick = &reloaded[i]
-				}
-			}
-			if storedKick == nil {
-				t.Fatalf("expected persisted host_kick in sqlite, got %d messages", len(reloaded))
-			}
-			if storedKick.WorkerID != tc.spec.jobID {
-				t.Fatalf("stored kick WorkerID = %q, want %q", storedKick.WorkerID, tc.spec.jobID)
-			}
-			if gotNotices := h.countWorkerResultNotices(storedKick.ID); gotNotices != tc.wantNoticeRows {
-				t.Fatalf("worker_result_notices rows for %s = %d, want %d", storedKick.ID, gotNotices, tc.wantNoticeRows)
-			}
-
-			history := api.FilterProviderPromptHistory(reloaded)
-			if gotData := countHistoryKickDataParts(history); gotData != tc.wantHistDataParts {
-				t.Fatalf("provider history kick worker_result_data parts = %d, want %d", gotData, tc.wantHistDataParts)
-			}
-
-			tail := api.LiveHostSignalTailMessages(reloaded)
-			if len(tail) != 1 {
-				t.Fatalf("live tail len = %d, want 1", len(tail))
-			}
-			if tail[0].WorkerID != tc.spec.jobID {
-				t.Fatalf("live tail WorkerID = %q, want %q", tail[0].WorkerID, tc.spec.jobID)
-			}
-			if tc.wantTailNoticeSelf && tail[0].RequestAssembly.NoticeMessageID != storedKick.ID {
-				t.Fatalf("live tail NoticeMessageID = %q, want %q", tail[0].RequestAssembly.NoticeMessageID, storedKick.ID)
-			}
-
-			// Retry before assistant reply preserves one-turn authority idempotently.
-			if retryTail := api.LiveHostSignalTailMessages(reloaded); len(retryTail) != 1 {
-				t.Fatalf("retry live tail len = %d, want 1", len(retryTail))
-			}
-
-			assembled := append(append([]api.Message(nil), history...), tail...)
-			currentNotices := workercompletion.CurrentWorkerNotices(assembled)
-			if !slices.Equal(currentNotices, []string{storedKick.ID}) {
-				t.Fatalf("CurrentWorkerNotices = %v, want [%s]", currentNotices, storedKick.ID)
-			}
-
-			if tc.spec.resultID != "" {
-				if gotPres := h.countWorkerPresentations(tc.spec.resultID); gotPres != tc.wantPresentations {
-					t.Fatalf("worker_result_presentations for %s = %d, want %d", tc.spec.resultID, gotPres, tc.wantPresentations)
-				}
-			}
-
-			// Persisting an assistant reply and reloading from SQLite consumes live authority.
-			testutil.FailErr(t, "append assistant reply", h.st.Transcript.AppendMessages(ctx, h.sess.ID, api.Message{
-				ID:        uuid.NewString(),
-				Role:      api.MessageRoleAssistant,
-				Content:   "Acknowledged.",
-				CreatedAt: time.Now().UTC(),
-			}))
-			afterReply, err := h.st.Transcript.GetMessages(ctx, h.sess.ID)
-			testutil.FailErr(t, "reload transcript after reply", err)
-			if consumedTail := api.LiveHostSignalTailMessages(afterReply); len(consumedTail) != 0 {
-				t.Fatalf("live tail after assistant reply len = %d, want 0", len(consumedTail))
-			}
+			runWorkerKickReplayCase(t, tc)
 		})
 	}
 }

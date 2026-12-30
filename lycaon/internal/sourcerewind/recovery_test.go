@@ -775,69 +775,68 @@ func prepareStepRow(t *testing.T, mutations *projectsource.SourceMutationService
 	testutil.FailErr(t, "prepare interrupted step row", err)
 }
 
+func setupTwoFileRecoveryFixture(t *testing.T, spec twoFileKindSpec, alphaBefore, alphaAfter []byte) (*recoveryFixture, string) {
+	t.Helper()
+	rootDir := t.TempDir()
+	handle := testdbfixture.Open(t, "sourcerewind-"+spec.name+".db")
+	projectID := "proj-" + uuid.NewString()
+	rootID := "root-" + uuid.NewString()
+	seedProjectRoot(t, handle, projectID, rootID, rootDir)
+
+	ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
+	mutations := projectsource.NewSourceMutationService(handle, ledger)
+	proj := &project.Project{
+		ID:           projectID,
+		SourceBranch: sourcebranch.Trunk,
+		Roots:        []project.Root{{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true}},
+	}
+
+	alphaID := seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "alpha.txt", alphaBefore)
+	betaID := spec.seedSecond(t, handle, rootDir, ledger, projectID, rootID)
+
+	op := &sourcerewind.Operation{
+		AttemptID:   uuid.NewString(),
+		ProjectID:   projectID,
+		WorkspaceID: proj.WorkspaceID(),
+		Phase:       sourcerewind.PhasePrepared,
+		Files: []sourcerewind.File{
+			{
+				RewindFile: sourceledger.RewindFile{
+					FileID:   alphaID,
+					BranchID: sourcebranch.Trunk,
+					Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaBefore), Content: alphaBefore},
+					Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaAfter), Content: alphaAfter},
+				},
+				RootPath:     rootDir,
+				AllowedRoots: []string{rootDir},
+				Mode:         0o644,
+			},
+			spec.secondFile(rootID, rootDir, betaID),
+		},
+	}
+
+	return &recoveryFixture{
+		handle:    handle,
+		ledger:    ledger,
+		mutations: mutations,
+		service:   &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations},
+		proj:      proj,
+		rootDir:   rootDir,
+		op:        op,
+	}, rootDir
+}
+
 // TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds verifies recovery when
 // the app stops after saving the mutation row and before changing disk, for
 // write, rename, and removal in both forward and rollback directions.
 func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
 	alphaBefore := []byte("alpha-after-agent\n")
 	alphaAfter := []byte("alpha-before-agent\n")
-
-	setupTwoFiles := func(t *testing.T, spec twoFileKindSpec) (*recoveryFixture, string) {
-		t.Helper()
-		rootDir := t.TempDir()
-		handle := testdbfixture.Open(t, "sourcerewind-"+spec.name+".db")
-		projectID := "proj-" + uuid.NewString()
-		rootID := "root-" + uuid.NewString()
-		seedProjectRoot(t, handle, projectID, rootID, rootDir)
-
-		ledger := sourceledger.New(handle, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
-		mutations := projectsource.NewSourceMutationService(handle, ledger)
-		proj := &project.Project{
-			ID:           projectID,
-			SourceBranch: sourcebranch.Trunk,
-			Roots:        []project.Root{{ID: rootID, ProjectID: projectID, Path: rootDir, IsPrimary: true}},
-		}
-
-		alphaID := seedFileHistory(t, handle, ledger, projectID, rootID, rootDir, "alpha.txt", alphaBefore)
-		betaID := spec.seedSecond(t, handle, rootDir, ledger, projectID, rootID)
-
-		op := &sourcerewind.Operation{
-			AttemptID:   uuid.NewString(),
-			ProjectID:   projectID,
-			WorkspaceID: proj.WorkspaceID(),
-			Phase:       sourcerewind.PhasePrepared,
-			Files: []sourcerewind.File{
-				{
-					RewindFile: sourceledger.RewindFile{
-						FileID:   alphaID,
-						BranchID: sourcebranch.Trunk,
-						Expected: sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaBefore), Content: alphaBefore},
-						Target:   sourceledger.RestorableVersion{RootID: rootID, Path: "alpha.txt", State: api.SourceVersionStateContent, SHA256: textfile.SHA256(alphaAfter), Content: alphaAfter},
-					},
-					RootPath:     rootDir,
-					AllowedRoots: []string{rootDir},
-					Mode:         0o644,
-				},
-				spec.secondFile(rootID, rootDir, betaID),
-			},
-		}
-
-		return &recoveryFixture{
-			handle:    handle,
-			ledger:    ledger,
-			mutations: mutations,
-			service:   &sourcerewind.Service{Planner: ledger.Comparisons, Mutations: mutations},
-			proj:      proj,
-			rootDir:   rootDir,
-			op:        op,
-		}, rootDir
-	}
-
 	errStop := errors.New("stop after file 0")
 
 	for _, spec := range secondFileKindSpecs() {
 		t.Run(spec.name+"_forward_stop_before_write_recover_forward", func(t *testing.T) {
-			fix, rootDir := setupTwoFiles(t, spec)
+			fix, rootDir := setupTwoFileRecoveryFixture(t, spec, alphaBefore, alphaAfter)
 			persisted := marshalOp(t, fix.op)
 			saves := 0
 			err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
@@ -880,7 +879,7 @@ func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
 		})
 
 		t.Run(spec.name+"_forward_stop_before_write_recover_rollback", func(t *testing.T) {
-			fix, rootDir := setupTwoFiles(t, spec)
+			fix, rootDir := setupTwoFileRecoveryFixture(t, spec, alphaBefore, alphaAfter)
 			persisted := marshalOp(t, fix.op)
 			saves := 0
 			err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
@@ -927,7 +926,7 @@ func TestStopAfterPrepareBeforeDiskMutationAcrossOpKinds(t *testing.T) {
 		})
 
 		t.Run(spec.name+"_rollback_stop_before_write_recover_rollback", func(t *testing.T) {
-			fix, rootDir := setupTwoFiles(t, spec)
+			fix, rootDir := setupTwoFileRecoveryFixture(t, spec, alphaBefore, alphaAfter)
 			persisted := marshalOp(t, fix.op)
 			testutil.FailErr(t, "initial apply", fix.service.Apply(t.Context(), fix.proj, fix.op, func() error {
 				persisted = marshalOp(t, fix.op)

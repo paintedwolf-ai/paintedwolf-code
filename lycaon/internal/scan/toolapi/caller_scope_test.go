@@ -833,37 +833,39 @@ func TestGuidanceMatchesByClusterKeyAcrossScopedQueryAndPack(t *testing.T) {
 		}
 	})
 
-	t.Run("merge_by_advisory_preserves_hint_code_when_rule_changes", func(t *testing.T) {
-		adv := func(id, alias string) *api.AdvisoryRef {
-			return &api.AdvisoryRef{
-				OSVID:   id,
-				Aliases: []string{alias},
-				Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
-			}
+	t.Run("merge_by_advisory_preserves_hint_code_when_rule_changes", testGuidanceMergeByAdvisoryPreservesHintCode)
+}
+
+func testGuidanceMergeByAdvisoryPreservesHintCode(t *testing.T) {
+	adv := func(id, alias string) *api.AdvisoryRef {
+		return &api.AdvisoryRef{
+			OSVID:   id,
+			Aliases: []string{alias},
+			Package: &api.AdvisoryPackageRef{Name: "lodash", Version: "4.17.20", Ecosystem: "npm"},
 		}
-		first := api.SecurityFinding{
-			RuleID:    "TRIVY-1",
-			Tool:      api.ToolDescriptor{DriverID: "trivy"},
-			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
-			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("GHSA-1111", "CVE-2021-1")},
-			},
-		}
-		second := api.SecurityFinding{
-			RuleID:    "OSV-1",
-			Tool:      api.ToolDescriptor{DriverID: "osv"},
-			Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
-			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("CVE-2021-1", "GHSA-1111")},
-			},
-		}
-		second = scanfindings.SetHintCode(second, "SCAN_HINT_SHARED")
-		merged := scanfindings.MergeByAdvisory([]api.SecurityFinding{first, second})
-		if len(merged) != 1 {
-			t.Fatalf("merged len = %d, want 1", len(merged))
-		}
-		if merged[0].Properties == nil || merged[0].Properties.Lycaon == nil || merged[0].Properties.Lycaon.HintCode != "SCAN_HINT_SHARED" {
-			t.Fatalf("merged HintCode = %+v, want SCAN_HINT_SHARED", merged[0].Properties)
-		}
-	})
+	}
+	first := api.SecurityFinding{
+		RuleID:    "TRIVY-1",
+		Tool:      api.ToolDescriptor{DriverID: "trivy"},
+		Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("GHSA-1111", "CVE-2021-1")},
+		},
+	}
+	second := api.SecurityFinding{
+		RuleID:    "OSV-1",
+		Tool:      api.ToolDescriptor{DriverID: "osv"},
+		Locations: []api.SecurityFindingLocation{{URI: "package-lock.json", StartLine: 1}},
+		Properties: &api.SecurityFindingProperties{
+			Lycaon: &api.SecurityFindingLycaonProperties{Kind: api.FindingKindSCA, Advisory: adv("CVE-2021-1", "GHSA-1111")},
+		},
+	}
+	second = scanfindings.SetHintCode(second, "SCAN_HINT_SHARED")
+	merged := scanfindings.MergeByAdvisory([]api.SecurityFinding{first, second})
+	if len(merged) != 1 {
+		t.Fatalf("merged len = %d, want 1", len(merged))
+	}
+	if merged[0].Properties == nil || merged[0].Properties.Lycaon == nil || merged[0].Properties.Lycaon.HintCode != "SCAN_HINT_SHARED" {
+		t.Fatalf("merged HintCode = %+v, want SCAN_HINT_SHARED", merged[0].Properties)
+	}
 }

@@ -389,346 +389,357 @@ func TestLinuxTrashBindMountBoundary(t *testing.T) {
 	}
 }
 
+func setupSameMountSubvolumeFixture(t *testing.T) (srcRoot, dstRoot, treeDir string, from, to fseffect.Location, identity string) {
+	t.Helper()
+	base := t.TempDir()
+	srcRoot = filepath.Join(base, "src")
+	dstRoot = filepath.Join(base, "dst")
+	treeDir = filepath.Join(srcRoot, "tree")
+	testutil.FailErr(t, "create dirs", errors.Join(
+		os.MkdirAll(filepath.Join(treeDir, "nested"), 0o700),
+		os.MkdirAll(dstRoot, 0o700),
+	))
+	testutil.FailErr(t, "seed original file", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("original"), 0o600))
+	testutil.FailErr(t, "seed symlink", os.Symlink("nested/item.txt", filepath.Join(treeDir, "link")))
+	id, err := fspath.EntryIdentity(treeDir)
+	testutil.FailErr(t, "read tree identity", err)
+	return srcRoot, dstRoot, treeDir, fseffect.Location{Root: srcRoot, Rel: "tree"}, fseffect.Location{Root: dstRoot, Rel: "tree"}, id
+}
+
 func TestRelocateSameMountSubvolumeGuardsConcurrentMutations(t *testing.T) {
-	setup := func(t *testing.T) (srcRoot, dstRoot, treeDir string, from, to fseffect.Location, identity string) {
-		t.Helper()
-		base := t.TempDir()
-		srcRoot = filepath.Join(base, "src")
-		dstRoot = filepath.Join(base, "dst")
-		treeDir = filepath.Join(srcRoot, "tree")
-		testutil.FailErr(t, "create dirs", errors.Join(
-			os.MkdirAll(filepath.Join(treeDir, "nested"), 0o700),
-			os.MkdirAll(dstRoot, 0o700),
-		))
-		testutil.FailErr(t, "seed original file", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("original"), 0o600))
-		testutil.FailErr(t, "seed symlink", os.Symlink("nested/item.txt", filepath.Join(treeDir, "link")))
-		id, err := fspath.EntryIdentity(treeDir)
-		testutil.FailErr(t, "read tree identity", err)
-		return srcRoot, dstRoot, treeDir, fseffect.Location{Root: srcRoot, Rel: "tree"}, fseffect.Location{Root: dstRoot, Rel: "tree"}, id
+	t.Run("new file added after copy keeps original and reports error", testSubvolumeRelocateNewFileAddedAfterCopy)
+	t.Run("existing file changed after copy keeps original and reports error", testSubvolumeRelocateExistingFileChangedAfterCopy)
+	t.Run("unchanged tree relocates and removes original", testSubvolumeRelocateUnchangedTree)
+	t.Run("read-only folder in tree relocates and removes original", testSubvolumeRelocateReadOnlyFolder)
+	t.Run("hard links in tree relocate and remove original", testSubvolumeRelocateHardLinks)
+	t.Run("mid-removal failure through platformMove keeps trashinfo and complete trash copy", testSubvolumePlatformMoveMidRemovalFailure)
+	t.Run("tree change with old path recreated before rename back keeps copy, trashinfo, and original", testSubvolumePlatformMoveOldPathRecreated)
+	t.Run("error after stage rename restores original when free and keeps copy when occupied", testSubvolumePlatformMoveErrorAfterStageRename)
+	t.Run("rollback does not delete third-party file placed at destination", testSubvolumeRelocateRollbackPreservesThirdPartyDest)
+	t.Run("late write through open handle before removal preserves both copies", testSubvolumeRelocateLateWritePreservesBothCopies)
+}
+
+func testSubvolumeRelocateNewFileAddedAfterCopy(t *testing.T) {
+	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	prev := afterSubvolumeClone
+	afterSubvolumeClone = func() {
+		testutil.FailErr(t, "add new file after copy", os.WriteFile(filepath.Join(treeDir, "nested", "added.txt"), []byte("new-work"), 0o600))
 	}
+	t.Cleanup(func() { afterSubvolumeClone = prev })
 
-	t.Run("new file added after copy keeps original and reports error", func(t *testing.T) {
-		_, dstRoot, treeDir, from, to, identity := setup(t)
-		prev := afterSubvolumeClone
-		afterSubvolumeClone = func() {
-			testutil.FailErr(t, "add new file after copy", os.WriteFile(filepath.Join(treeDir, "nested", "added.txt"), []byte("new-work"), 0o600))
-		}
-		t.Cleanup(func() { afterSubvolumeClone = prev })
+	err := relocateSameMountSubvolume(from, to, identity)
+	if !errors.Is(err, fseffect.ErrPostcondition) {
+		t.Fatalf("relocateSameMountSubvolume with added file = %v, want ErrPostcondition", err)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "added.txt")); readErr != nil || string(body) != "new-work" {
+		t.Fatalf("added file lost or changed: %q, %v", body, readErr)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "item.txt")); readErr != nil || string(body) != "original" {
+		t.Fatalf("original file lost or changed: %q, %v", body, readErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(dstRoot, "tree")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("destination copy was not cleaned up: %v", statErr)
+	}
+}
 
-		err := relocateSameMountSubvolume(from, to, identity)
-		if !errors.Is(err, fseffect.ErrPostcondition) {
-			t.Fatalf("relocateSameMountSubvolume with added file = %v, want ErrPostcondition", err)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "added.txt")); readErr != nil || string(body) != "new-work" {
-			t.Fatalf("added file lost or changed: %q, %v", body, readErr)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "item.txt")); readErr != nil || string(body) != "original" {
-			t.Fatalf("original file lost or changed: %q, %v", body, readErr)
-		}
-		if _, statErr := os.Lstat(filepath.Join(dstRoot, "tree")); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("destination copy was not cleaned up: %v", statErr)
-		}
+func testSubvolumeRelocateExistingFileChangedAfterCopy(t *testing.T) {
+	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	prev := afterSubvolumeClone
+	afterSubvolumeClone = func() {
+		testutil.FailErr(t, "modify file after copy", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("modified-after-copy"), 0o600))
+	}
+	t.Cleanup(func() { afterSubvolumeClone = prev })
+
+	err := relocateSameMountSubvolume(from, to, identity)
+	if !errors.Is(err, fseffect.ErrPostcondition) {
+		t.Fatalf("relocateSameMountSubvolume with modified file = %v, want ErrPostcondition", err)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "item.txt")); readErr != nil || string(body) != "modified-after-copy" {
+		t.Fatalf("modified file lost or changed: %q, %v", body, readErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(dstRoot, "tree")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("destination copy was not cleaned up: %v", statErr)
+	}
+}
+
+func testSubvolumeRelocateUnchangedTree(t *testing.T) {
+	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	prev := afterSubvolumeClone
+	afterSubvolumeClone = nil
+	t.Cleanup(func() { afterSubvolumeClone = prev })
+
+	if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+		t.Fatalf("relocateSameMountSubvolume on unchanged tree = %v, want nil", err)
+	}
+	if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("original tree still exists after unchanged relocation: %v", statErr)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", "item.txt")); readErr != nil || string(body) != "original" {
+		t.Fatalf("relocated file = %q, %v", body, readErr)
+	}
+	if link, readErr := os.Readlink(filepath.Join(dstRoot, "tree", "link")); readErr != nil || link != "nested/item.txt" {
+		t.Fatalf("relocated symlink = %q, %v", link, readErr)
+	}
+}
+
+func testSubvolumeRelocateReadOnlyFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("must run as non-root to enforce 0555 directory permissions")
+	}
+	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	roDir := filepath.Join(treeDir, "readonly")
+	testutil.FailErr(t, "create readonly dir", os.MkdirAll(roDir, 0o700))
+	testutil.FailErr(t, "seed readonly file", os.WriteFile(filepath.Join(roDir, "locked.txt"), []byte("locked"), 0o400))
+	testutil.FailErr(t, "chmod readonly dir", os.Chmod(roDir, 0o555))
+	t.Cleanup(func() {
+		_ = os.Chmod(roDir, 0o700)
+		_ = os.Chmod(filepath.Join(dstRoot, "tree", "readonly"), 0o700)
 	})
 
-	t.Run("existing file changed after copy keeps original and reports error", func(t *testing.T) {
-		_, dstRoot, treeDir, from, to, identity := setup(t)
-		prev := afterSubvolumeClone
-		afterSubvolumeClone = func() {
-			testutil.FailErr(t, "modify file after copy", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("modified-after-copy"), 0o600))
-		}
-		t.Cleanup(func() { afterSubvolumeClone = prev })
+	if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+		t.Fatalf("relocateSameMountSubvolume with 0555 folder = %v, want nil", err)
+	}
+	if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("original tree still exists after 0555 relocation: %v", statErr)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "readonly", "locked.txt")); readErr != nil || string(body) != "locked" {
+		t.Fatalf("relocated readonly file = %q, %v", body, readErr)
+	}
+}
 
-		err := relocateSameMountSubvolume(from, to, identity)
-		if !errors.Is(err, fseffect.ErrPostcondition) {
-			t.Fatalf("relocateSameMountSubvolume with modified file = %v, want ErrPostcondition", err)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(treeDir, "nested", "item.txt")); readErr != nil || string(body) != "modified-after-copy" {
-			t.Fatalf("modified file lost or changed: %q, %v", body, readErr)
-		}
-		if _, statErr := os.Lstat(filepath.Join(dstRoot, "tree")); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("destination copy was not cleaned up: %v", statErr)
-		}
-	})
+func testSubvolumeRelocateHardLinks(t *testing.T) {
+	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	first := filepath.Join(treeDir, "nested", "hard-a.txt")
+	second := filepath.Join(treeDir, "nested", "hard-b.txt")
+	testutil.FailErr(t, "write first hard link", os.WriteFile(first, []byte("shared-inode"), 0o600))
+	testutil.FailErr(t, "create second hard link", os.Link(first, second))
 
-	t.Run("unchanged tree relocates and removes original", func(t *testing.T) {
-		_, dstRoot, treeDir, from, to, identity := setup(t)
-		prev := afterSubvolumeClone
-		afterSubvolumeClone = nil
-		t.Cleanup(func() { afterSubvolumeClone = prev })
+	if err := relocateSameMountSubvolume(from, to, identity); err != nil {
+		t.Fatalf("relocateSameMountSubvolume with hard links = %v, want nil", err)
+	}
+	if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("original tree still exists after hard-link relocation: %v", statErr)
+	}
+	for _, name := range []string{"hard-a.txt", "hard-b.txt"} {
+		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", name)); readErr != nil || string(body) != "shared-inode" {
+			t.Fatalf("relocated %s = %q, %v", name, body, readErr)
+		}
+	}
+}
 
-		if err := relocateSameMountSubvolume(from, to, identity); err != nil {
-			t.Fatalf("relocateSameMountSubvolume on unchanged tree = %v, want nil", err)
-		}
-		if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("original tree still exists after unchanged relocation: %v", statErr)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", "item.txt")); readErr != nil || string(body) != "original" {
-			t.Fatalf("relocated file = %q, %v", body, readErr)
-		}
-		if link, readErr := os.Readlink(filepath.Join(dstRoot, "tree", "link")); readErr != nil || link != "nested/item.txt" {
-			t.Fatalf("relocated symlink = %q, %v", link, readErr)
-		}
-	})
+func testSubvolumePlatformMoveMidRemovalFailure(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+	treeDir := filepath.Join(base, "src", "tree")
+	testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
+	testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(treeDir, "b.txt"), []byte("beta"), 0o600))
 
-	t.Run("read-only folder in tree relocates and removes original", func(t *testing.T) {
-		if os.Geteuid() == 0 {
-			t.Skip("must run as non-root to enforce 0555 directory permissions")
-		}
-		_, dstRoot, treeDir, from, to, identity := setup(t)
-		roDir := filepath.Join(treeDir, "readonly")
-		testutil.FailErr(t, "create readonly dir", os.MkdirAll(roDir, 0o700))
-		testutil.FailErr(t, "seed readonly file", os.WriteFile(filepath.Join(roDir, "locked.txt"), []byte("locked"), 0o400))
-		testutil.FailErr(t, "chmod readonly dir", os.Chmod(roDir, 0o555))
-		t.Cleanup(func() {
-			_ = os.Chmod(roDir, 0o700)
-			_ = os.Chmod(filepath.Join(dstRoot, "tree", "readonly"), 0o700)
-		})
+	prevRelocate := relocateGuarded
+	relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
+	t.Cleanup(func() { relocateGuarded = prevRelocate })
 
-		if err := relocateSameMountSubvolume(from, to, identity); err != nil {
-			t.Fatalf("relocateSameMountSubvolume with 0555 folder = %v, want nil", err)
+	prevRemove := removeSubvolumeSource
+	removeSubvolumeSource = func(loc fseffect.Location, _ string) error {
+		stagedDir := filepath.Join(loc.Root, loc.Rel)
+		if err := os.Remove(filepath.Join(stagedDir, "a.txt")); err != nil {
+			return err
 		}
-		if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("original tree still exists after 0555 relocation: %v", statErr)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "readonly", "locked.txt")); readErr != nil || string(body) != "locked" {
-			t.Fatalf("relocated readonly file = %q, %v", body, readErr)
-		}
-	})
+		return errors.New("simulated mid-removal failure after first entry")
+	}
+	t.Cleanup(func() { removeSubvolumeSource = prevRemove })
 
-	t.Run("hard links in tree relocate and remove original", func(t *testing.T) {
-		_, dstRoot, treeDir, from, to, identity := setup(t)
-		first := filepath.Join(treeDir, "nested", "hard-a.txt")
-		second := filepath.Join(treeDir, "nested", "hard-b.txt")
-		testutil.FailErr(t, "write first hard link", os.WriteFile(first, []byte("shared-inode"), 0o600))
-		testutil.FailErr(t, "create second hard link", os.Link(first, second))
+	receipt, err := platformMove(treeDir)
+	if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
+		t.Fatalf("platformMove = %v, want ErrSubvolumeSourceCleanupIncomplete", err)
+	}
+	if !strings.Contains(err.Error(), ".pw-trash-remove-") {
+		t.Fatalf("cleanup incomplete error must name private staged path, got: %v", err)
+	}
+	if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
+		t.Fatalf(".trashinfo was deleted after removal began: %v", statErr)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
+		t.Fatalf("trash copy missing a.txt: %q, %v", body, readErr)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "b.txt")); readErr != nil || string(body) != "beta" {
+		t.Fatalf("trash copy missing b.txt: %q, %v", body, readErr)
+	}
+}
 
-		if err := relocateSameMountSubvolume(from, to, identity); err != nil {
-			t.Fatalf("relocateSameMountSubvolume with hard links = %v, want nil", err)
-		}
-		if _, statErr := os.Lstat(treeDir); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("original tree still exists after hard-link relocation: %v", statErr)
-		}
-		for _, name := range []string{"hard-a.txt", "hard-b.txt"} {
-			if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", name)); readErr != nil || string(body) != "shared-inode" {
-				t.Fatalf("relocated %s = %q, %v", name, body, readErr)
-			}
-		}
-	})
+func testSubvolumePlatformMoveOldPathRecreated(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+	srcParent := filepath.Join(base, "src")
+	treeDir := filepath.Join(srcParent, "tree")
+	testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
 
-	t.Run("mid-removal failure through platformMove keeps trashinfo and complete trash copy", func(t *testing.T) {
-		base := t.TempDir()
-		t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
-		treeDir := filepath.Join(base, "src", "tree")
-		testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
-		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
-		testutil.FailErr(t, "write b.txt", os.WriteFile(filepath.Join(treeDir, "b.txt"), []byte("beta"), 0o600))
+	prevRelocate := relocateGuarded
+	relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
+	t.Cleanup(func() { relocateGuarded = prevRelocate })
 
-		prevRelocate := relocateGuarded
-		relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
-		t.Cleanup(func() { relocateGuarded = prevRelocate })
+	prevAfterClone := afterSubvolumeClone
+	afterSubvolumeClone = func() {
+		testutil.FailErr(t, "mutate tree after clone", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha-mutated"), 0o600))
+	}
+	t.Cleanup(func() { afterSubvolumeClone = prevAfterClone })
 
-		prevRemove := removeSubvolumeSource
-		removeSubvolumeSource = func(loc fseffect.Location, _ string) error {
-			stagedDir := filepath.Join(loc.Root, loc.Rel)
-			if err := os.Remove(filepath.Join(stagedDir, "a.txt")); err != nil {
-				return err
-			}
-			return errors.New("simulated mid-removal failure after first entry")
-		}
-		t.Cleanup(func() { removeSubvolumeSource = prevRemove })
+	prevAfterStage := afterSubvolumeStage
+	afterSubvolumeStage = func() {
+		testutil.FailErr(t, "recreate old path", os.WriteFile(treeDir, []byte("replacement"), 0o600))
+	}
+	t.Cleanup(func() { afterSubvolumeStage = prevAfterStage })
 
-		receipt, err := platformMove(treeDir)
-		if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
-			t.Fatalf("platformMove = %v, want ErrSubvolumeSourceCleanupIncomplete", err)
-		}
-		if !strings.Contains(err.Error(), ".pw-trash-remove-") {
-			t.Fatalf("cleanup incomplete error must name private staged path, got: %v", err)
-		}
-		if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
-			t.Fatalf(".trashinfo was deleted after removal began: %v", statErr)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
-			t.Fatalf("trash copy missing a.txt: %q, %v", body, readErr)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "b.txt")); readErr != nil || string(body) != "beta" {
-			t.Fatalf("trash copy missing b.txt: %q, %v", body, readErr)
-		}
-	})
+	receipt, err := platformMove(treeDir)
+	if !errors.Is(err, ErrSubvolumeSourceLeftover) {
+		t.Fatalf("platformMove = %v, want ErrSubvolumeSourceLeftover", err)
+	}
+	if !strings.Contains(err.Error(), ".pw-trash-remove-") {
+		t.Fatalf("leftover error must name private staged path, got: %v", err)
+	}
+	if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
+		t.Fatalf(".trashinfo was deleted when rename back failed: %v", statErr)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
+		t.Fatalf("trash copy was deleted or corrupted: %q, %v", body, readErr)
+	}
+	if body, readErr := os.ReadFile(treeDir); readErr != nil || string(body) != "replacement" {
+		t.Fatalf("recreated old path was overwritten: %q, %v", body, readErr)
+	}
+	matches, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
+	testutil.FailErr(t, "glob staged path", globErr)
+	if len(matches) != 1 {
+		t.Fatalf("staged original entries = %v, want 1", matches)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(matches[0], "a.txt")); readErr != nil || string(body) != "alpha-mutated" {
+		t.Fatalf("staged original content = %q, %v", body, readErr)
+	}
+}
 
-	t.Run("tree change with old path recreated before rename back keeps copy, trashinfo, and original", func(t *testing.T) {
-		base := t.TempDir()
-		t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
-		srcParent := filepath.Join(base, "src")
-		treeDir := filepath.Join(srcParent, "tree")
-		testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
-		testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
+func testSubvolumePlatformMoveErrorAfterStageRename(t *testing.T) {
+	for _, occupyOldPath := range []bool{false, true} {
+		name := "free_old_path"
+		if occupyOldPath {
+			name = "occupied_old_path"
+		}
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
+			srcParent := filepath.Join(base, "src")
+			treeDir := filepath.Join(srcParent, "tree")
+			testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
+			testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
 
-		prevRelocate := relocateGuarded
-		relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
-		t.Cleanup(func() { relocateGuarded = prevRelocate })
+			prevRelocate := relocateGuarded
+			relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
+			t.Cleanup(func() { relocateGuarded = prevRelocate })
 
-		prevAfterClone := afterSubvolumeClone
-		afterSubvolumeClone = func() {
-			testutil.FailErr(t, "mutate tree after clone", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha-mutated"), 0o600))
-		}
-		t.Cleanup(func() { afterSubvolumeClone = prevAfterClone })
-
-		prevAfterStage := afterSubvolumeStage
-		afterSubvolumeStage = func() {
-			testutil.FailErr(t, "recreate old path", os.WriteFile(treeDir, []byte("replacement"), 0o600))
-		}
-		t.Cleanup(func() { afterSubvolumeStage = prevAfterStage })
-
-		receipt, err := platformMove(treeDir)
-		if !errors.Is(err, ErrSubvolumeSourceLeftover) {
-			t.Fatalf("platformMove = %v, want ErrSubvolumeSourceLeftover", err)
-		}
-		if !strings.Contains(err.Error(), ".pw-trash-remove-") {
-			t.Fatalf("leftover error must name private staged path, got: %v", err)
-		}
-		if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
-			t.Fatalf(".trashinfo was deleted when rename back failed: %v", statErr)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
-			t.Fatalf("trash copy was deleted or corrupted: %q, %v", body, readErr)
-		}
-		if body, readErr := os.ReadFile(treeDir); readErr != nil || string(body) != "replacement" {
-			t.Fatalf("recreated old path was overwritten: %q, %v", body, readErr)
-		}
-		matches, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
-		testutil.FailErr(t, "glob staged path", globErr)
-		if len(matches) != 1 {
-			t.Fatalf("staged original entries = %v, want 1", matches)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(matches[0], "a.txt")); readErr != nil || string(body) != "alpha-mutated" {
-			t.Fatalf("staged original content = %q, %v", body, readErr)
-		}
-	})
-
-	t.Run("error after stage rename restores original when free and keeps copy when occupied", func(t *testing.T) {
-		for _, occupyOldPath := range []bool{false, true} {
-			name := "free_old_path"
-			if occupyOldPath {
-				name = "occupied_old_path"
-			}
-			t.Run(name, func(t *testing.T) {
-				base := t.TempDir()
-				t.Setenv("XDG_DATA_HOME", filepath.Join(base, "xdg"))
-				srcParent := filepath.Join(base, "src")
-				treeDir := filepath.Join(srcParent, "tree")
-				testutil.FailErr(t, "create dirs", os.MkdirAll(treeDir, 0o700))
-				testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(treeDir, "a.txt"), []byte("alpha"), 0o600))
-
-				prevRelocate := relocateGuarded
-				relocateGuarded = func(fseffect.Location, fseffect.Location, string) error { return unix.EXDEV }
-				t.Cleanup(func() { relocateGuarded = prevRelocate })
-
-				syncErr := errors.New("simulated directory sync failure after rename")
-				prevStage := stageSubvolumeSource
-				stageSubvolumeSource = func(from, to fseffect.Location, id string) error {
-					if err := fseffect.RelocateGuarded(from, to, id); err != nil {
+			syncErr := errors.New("simulated directory sync failure after rename")
+			prevStage := stageSubvolumeSource
+			stageSubvolumeSource = func(from, to fseffect.Location, id string) error {
+				if err := fseffect.RelocateGuarded(from, to, id); err != nil {
+					return err
+				}
+				if occupyOldPath {
+					if err := os.WriteFile(filepath.Join(from.Root, from.Rel), []byte("replacement"), 0o600); err != nil {
 						return err
 					}
-					if occupyOldPath {
-						if err := os.WriteFile(filepath.Join(from.Root, from.Rel), []byte("replacement"), 0o600); err != nil {
-							return err
-						}
-					}
-					return syncErr
 				}
-				t.Cleanup(func() { stageSubvolumeSource = prevStage })
-
-				receipt, err := platformMove(treeDir)
-				if !errors.Is(err, syncErr) {
-					t.Fatalf("platformMove = %v, want wrapped sync error", err)
-				}
-				if !occupyOldPath {
-					if HasSourceLeftover(err) {
-						t.Fatalf("unexpected leftover error after clean restore: %v", err)
-					}
-					if body, readErr := os.ReadFile(filepath.Join(treeDir, "a.txt")); readErr != nil || string(body) != "alpha" {
-						t.Fatalf("original was not restored to old path: %q, %v", body, readErr)
-					}
-					if _, statErr := os.Lstat(receipt.Path); !errors.Is(statErr, os.ErrNotExist) {
-						t.Fatalf("trash copy was not cleaned up after restore: %v", statErr)
-					}
-					if _, statErr := os.Lstat(receipt.Metadata); !errors.Is(statErr, os.ErrNotExist) {
-						t.Fatalf(".trashinfo was not cleaned up after restore: %v", statErr)
-					}
-					return
-				}
-				if !errors.Is(err, ErrSubvolumeSourceLeftover) {
-					t.Fatalf("platformMove = %v, want ErrSubvolumeSourceLeftover", err)
-				}
-				if !strings.Contains(err.Error(), ".pw-trash-remove-") {
-					t.Fatalf("leftover error must name private staged path, got: %v", err)
-				}
-				if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
-					t.Fatalf("trash copy was deleted when old path was occupied: %q, %v", body, readErr)
-				}
-				if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
-					t.Fatalf(".trashinfo was deleted when old path was occupied: %v", statErr)
-				}
-				if body, readErr := os.ReadFile(treeDir); readErr != nil || string(body) != "replacement" {
-					t.Fatalf("recreated old path was overwritten: %q, %v", body, readErr)
-				}
-			})
-		}
-	})
-
-	t.Run("rollback does not delete third-party file placed at destination", func(t *testing.T) {
-		_, dstRoot, treeDir, from, to, identity := setup(t)
-		dstPath := filepath.Join(dstRoot, "tree")
-
-		prevAfterClone := afterSubvolumeClone
-		afterSubvolumeClone = func() {
-			// Simulate a third party replacing the destination and mutating the source
-			// so relocation must roll back without touching the third-party file.
-			testutil.FailErr(t, "remove cloned dest to simulate third-party takeover", os.RemoveAll(dstPath))
-			testutil.FailErr(t, "write third-party file at dest", os.WriteFile(dstPath, []byte("third-party-data"), 0o600))
-			testutil.FailErr(t, "mutate source to force rollback", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("mutated-src"), 0o600))
-		}
-		t.Cleanup(func() { afterSubvolumeClone = prevAfterClone })
-
-		if err := relocateSameMountSubvolume(from, to, identity); err == nil {
-			t.Fatal("relocateSameMountSubvolume succeeded despite mutated source")
-		}
-		body, readErr := os.ReadFile(dstPath)
-		if readErr != nil || string(body) != "third-party-data" {
-			t.Fatalf("rollback deleted or corrupted third-party file at destination: %q, %v", body, readErr)
-		}
-	})
-
-	t.Run("late write through open handle before removal preserves both copies", func(t *testing.T) {
-		srcParent, dstRoot, treeDir, from, to, identity := setup(t)
-		itemPath := filepath.Join(treeDir, "nested", "item.txt")
-		openWriter, err := os.OpenFile(itemPath, os.O_WRONLY|os.O_APPEND, 0o600)
-		testutil.FailErr(t, "open file handle before relocation", err)
-		t.Cleanup(func() { _ = openWriter.Close() })
-
-		prevBeforeRemove := beforeSubvolumeFileRemove
-		beforeSubvolumeFileRemove = func(rel string) {
-			if strings.HasSuffix(rel, "item.txt") {
-				_, werr := openWriter.WriteString("-late-write")
-				testutil.FailErr(t, "write through open handle before removal", werr)
+				return syncErr
 			}
-		}
-		t.Cleanup(func() { beforeSubvolumeFileRemove = prevBeforeRemove })
+			t.Cleanup(func() { stageSubvolumeSource = prevStage })
 
-		err = relocateSameMountSubvolume(from, to, identity)
-		if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
-			t.Fatalf("relocateSameMountSubvolume = %v, want ErrSubvolumeSourceCleanupIncomplete when open file changed", err)
+			receipt, err := platformMove(treeDir)
+			if !errors.Is(err, syncErr) {
+				t.Fatalf("platformMove = %v, want wrapped sync error", err)
+			}
+			if !occupyOldPath {
+				if HasSourceLeftover(err) {
+					t.Fatalf("unexpected leftover error after clean restore: %v", err)
+				}
+				if body, readErr := os.ReadFile(filepath.Join(treeDir, "a.txt")); readErr != nil || string(body) != "alpha" {
+					t.Fatalf("original was not restored to old path: %q, %v", body, readErr)
+				}
+				if _, statErr := os.Lstat(receipt.Path); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf("trash copy was not cleaned up after restore: %v", statErr)
+				}
+				if _, statErr := os.Lstat(receipt.Metadata); !errors.Is(statErr, os.ErrNotExist) {
+					t.Fatalf(".trashinfo was not cleaned up after restore: %v", statErr)
+				}
+				return
+			}
+			if !errors.Is(err, ErrSubvolumeSourceLeftover) {
+				t.Fatalf("platformMove = %v, want ErrSubvolumeSourceLeftover", err)
+			}
+			if !strings.Contains(err.Error(), ".pw-trash-remove-") {
+				t.Fatalf("leftover error must name private staged path, got: %v", err)
+			}
+			if body, readErr := os.ReadFile(filepath.Join(receipt.Path, "a.txt")); readErr != nil || string(body) != "alpha" {
+				t.Fatalf("trash copy was deleted when old path was occupied: %q, %v", body, readErr)
+			}
+			if _, statErr := os.Lstat(receipt.Metadata); statErr != nil {
+				t.Fatalf(".trashinfo was deleted when old path was occupied: %v", statErr)
+			}
+			if body, readErr := os.ReadFile(treeDir); readErr != nil || string(body) != "replacement" {
+				t.Fatalf("recreated old path was overwritten: %q, %v", body, readErr)
+			}
+		})
+	}
+}
+
+func testSubvolumeRelocateRollbackPreservesThirdPartyDest(t *testing.T) {
+	_, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	dstPath := filepath.Join(dstRoot, "tree")
+
+	prevAfterClone := afterSubvolumeClone
+	afterSubvolumeClone = func() {
+		// Simulate a third party replacing the destination and mutating the source
+		// so relocation must roll back without touching the third-party file.
+		testutil.FailErr(t, "remove cloned dest to simulate third-party takeover", os.RemoveAll(dstPath))
+		testutil.FailErr(t, "write third-party file at dest", os.WriteFile(dstPath, []byte("third-party-data"), 0o600))
+		testutil.FailErr(t, "mutate source to force rollback", os.WriteFile(filepath.Join(treeDir, "nested", "item.txt"), []byte("mutated-src"), 0o600))
+	}
+	t.Cleanup(func() { afterSubvolumeClone = prevAfterClone })
+
+	if err := relocateSameMountSubvolume(from, to, identity); err == nil {
+		t.Fatal("relocateSameMountSubvolume succeeded despite mutated source")
+	}
+	body, readErr := os.ReadFile(dstPath)
+	if readErr != nil || string(body) != "third-party-data" {
+		t.Fatalf("rollback deleted or corrupted third-party file at destination: %q, %v", body, readErr)
+	}
+}
+
+func testSubvolumeRelocateLateWritePreservesBothCopies(t *testing.T) {
+	srcParent, dstRoot, treeDir, from, to, identity := setupSameMountSubvolumeFixture(t)
+	itemPath := filepath.Join(treeDir, "nested", "item.txt")
+	openWriter, err := os.OpenFile(itemPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	testutil.FailErr(t, "open file handle before relocation", err)
+	t.Cleanup(func() { _ = openWriter.Close() })
+
+	prevBeforeRemove := beforeSubvolumeFileRemove
+	beforeSubvolumeFileRemove = func(rel string) {
+		if strings.HasSuffix(rel, "item.txt") {
+			_, werr := openWriter.WriteString("-late-write")
+			testutil.FailErr(t, "write through open handle before removal", werr)
 		}
-		if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", "item.txt")); readErr != nil || string(body) != "original" {
-			t.Fatalf("destination copy = %q, %v, want original", body, readErr)
-		}
-		matches, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
-		testutil.FailErr(t, "glob staged source", globErr)
-		if len(matches) != 1 {
-			t.Fatalf("staged source entries = %v, want 1 preserved copy", matches)
-		}
-		if body, readErr := os.ReadFile(filepath.Join(matches[0], "nested", "item.txt")); readErr != nil || string(body) != "original-late-write" {
-			t.Fatalf("staged source content = %q, %v, want original-late-write", body, readErr)
-		}
-	})
+	}
+	t.Cleanup(func() { beforeSubvolumeFileRemove = prevBeforeRemove })
+
+	err = relocateSameMountSubvolume(from, to, identity)
+	if !errors.Is(err, ErrSubvolumeSourceCleanupIncomplete) {
+		t.Fatalf("relocateSameMountSubvolume = %v, want ErrSubvolumeSourceCleanupIncomplete when open file changed", err)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(dstRoot, "tree", "nested", "item.txt")); readErr != nil || string(body) != "original" {
+		t.Fatalf("destination copy = %q, %v, want original", body, readErr)
+	}
+	matches, globErr := filepath.Glob(filepath.Join(srcParent, ".pw-trash-remove-*"))
+	testutil.FailErr(t, "glob staged source", globErr)
+	if len(matches) != 1 {
+		t.Fatalf("staged source entries = %v, want 1 preserved copy", matches)
+	}
+	if body, readErr := os.ReadFile(filepath.Join(matches[0], "nested", "item.txt")); readErr != nil || string(body) != "original-late-write" {
+		t.Fatalf("staged source content = %q, %v, want original-late-write", body, readErr)
+	}
 }
