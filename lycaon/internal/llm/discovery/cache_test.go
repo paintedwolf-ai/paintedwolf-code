@@ -106,13 +106,39 @@ func TestDiscoveryFailureRetainsUsableMetadataButFailsFreshRead(t *testing.T) {
 func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
 	c := NewCache(nil, nil)
 	started := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
 	c.Refresh(t.Context(), "provider", func(ctx context.Context) ([]modelinfo.Entry, error) {
 		close(started)
 		<-ctx.Done()
+		close(canceled)
+		<-release
 		return nil, ctx.Err()
 	})
 	<-started
-	testutil.FailErr(t, "stop discovery refresh", c.Close(t.Context()))
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- c.Close(t.Context())
+	}()
+	select {
+	case <-canceled:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("Close did not cancel in-flight refresh")
+	}
+	select {
+	case err := <-closeDone:
+		close(release)
+		t.Fatalf("Close returned (%v) before in-flight refresh ended", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-closeDone:
+		testutil.FailErr(t, "stop discovery refresh", err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not return after in-flight refresh ended")
+	}
 	_, err := c.Load(t.Context(), "provider", func(context.Context) ([]modelinfo.Entry, error) {
 		t.Error("discovery restarted after shutdown")
 		return nil, nil
