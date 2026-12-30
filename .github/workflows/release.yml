@@ -1189,8 +1189,8 @@ jobs:
           set -euo pipefail
           python3 scripts/release_distribution.py casks --source release-metadata --tap tap --channel "${CHANNEL}" --plan release-plan/channel-plan.json
           cd tap
-          git config user.name painted-wolf-release
-          git config user.email release-bot@users.noreply.github.com
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- Casks/painted-wolf-code*.rb
           git diff --cached --quiet && exit 0
           git commit -m "${CASK_TOKEN} ${VERSION}"
