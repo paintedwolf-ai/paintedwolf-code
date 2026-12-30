@@ -17,7 +17,7 @@ func nameWorker(t *testing.T, store *Store, worker, jobID string) {
 		`INSERT OR IGNORE INTO workers (id, project_id, session_id, name, child_session_id, agent_type, scope_mode, operation_id, created_at, updated_at)
 			SELECT parent_session_id || ':' || ?1, project_id, parent_session_id, ?1, child_session_id, agent_type, 'write', 'spawn:' || ?1, ?3, ?3
 			FROM worker_jobs WHERE id = ?2`,
-		`UPDATE worker_rounds SET settled_at = ?3 WHERE settled_at IS NULL AND job_id != ?2
+		`UPDATE worker_rounds SET settled_at = ?3, legacy_folder_holders = 0 WHERE settled_at IS NULL AND job_id != ?2
 			AND worker_id = (SELECT parent_session_id || ':' || ?1 FROM worker_jobs WHERE id = ?2)`,
 		`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at)
 			SELECT w.id, 1 + (SELECT COUNT(*) FROM worker_rounds WHERE worker_id = w.id), ?2, 'local', 'round:' || ?2, ?3
