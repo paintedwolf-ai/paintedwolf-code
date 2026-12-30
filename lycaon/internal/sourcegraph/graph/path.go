@@ -64,9 +64,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	s.dropSubset()
 	s.dropLive()
 	view, narrow := s.view.(PathInventory)
-	if narrow {
-		s.dropInventory()
-	} else {
+	if !narrow {
 		if err := s.list(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}
@@ -92,6 +90,9 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	naming, known, err := s.namingFiles(ctx, files, false)
 	if err != nil {
 		return relation.Snapshot{}, err
+	}
+	if !known && slices.Contains(tables, "definitions") {
+		files = nil
 	}
 	return s.loadSubset(ctx, key, tables, files, partial || !known, naming, nil)
 }

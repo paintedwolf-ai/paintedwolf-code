@@ -336,7 +336,7 @@ func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (gra
 		}
 		return graph.PackageMarkerAbsent, nil
 	}
-	if !v.admitsPath(marker) {
+	if !v.admitsPath(scanSelection{}, marker) {
 		return graph.PackageMarkerAbsent, nil
 	}
 	root, err := v.pinned.open()

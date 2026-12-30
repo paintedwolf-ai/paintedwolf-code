@@ -17,6 +17,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// callDifferences are the languages whose notes and graph differ on purpose.
+var callDifferences = map[string]string{
+	"html":   "The relations of an HTML file describe the document. Notes also show the calls in its scripts.",
+	"promql": "PromQL cannot declare a function, so a note about a call would lead nowhere.",
+}
+
 // nearView names files without reading them, and records what is read.
 type nearView struct {
 	workspace

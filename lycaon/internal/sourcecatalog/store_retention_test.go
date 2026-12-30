@@ -969,7 +969,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 				runtime.Gosched()
 			}
 
-			removed, err := catalog.Trees.ReconcileTreeStores(ctx, []string{sharedDir})
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile while tree writer held", err)
 			if removed != 0 {
 				t.Fatalf("ReconcileTreeStores removed %d files while tree writer was held, want 0", removed)
@@ -985,7 +985,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 			}
 			ageSQLiteFiles(treeFile)
 
-			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile after tree retirement finished", err)
 			if removedAfter == 0 {
 				t.Fatalf("aged tree file %s was not cleaned after retirement finished", treeFile)
@@ -1055,7 +1055,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 				runtime.Gosched()
 			}
 
-			removed, err := catalog.Trees.ReconcileTreeStores(ctx, []string{sharedDir})
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile while decl lease held", err)
 			if removed != 0 {
 				t.Fatalf("ReconcileTreeStores removed %d files while declaration store was draining, want 0", removed)
@@ -1071,7 +1071,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 			}
 			// Re-age after DB close (WAL checkpoint on close may bump mtime).
 			testutil.FailErr(t, "re-age decl file", os.Chtimes(declFile, old, old))
-			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile after decl retirement finished", err)
 			if removedAfter != 1 {
 				t.Fatalf("aged declaration file %s was not cleaned after retirement finished: removed=%d", declFile, removedAfter)
@@ -1475,7 +1475,7 @@ func TestSuspendSkipsFencedFolderAndSuspendsUnfencedFolder(t *testing.T) {
 	}
 	fencedTree, err := catalog.Trees.indexStore(ctx, "project", rootFenced)
 	testutil.FailErr(t, "fenced tree store", err)
-	fencedDecl, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", rootFenced), "project", rootFenced.ID, rootFenced.Path)
+	fencedDecl, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", rootFenced), ProjectID: "project", RootID: rootFenced.ID, RootPath: rootFenced.Path})
 	testutil.FailErr(t, "fenced decl store", err)
 
 	resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dirFenced})

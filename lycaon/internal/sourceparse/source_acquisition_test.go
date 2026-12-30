@@ -17,9 +17,9 @@ type recordedView struct {
 	partial      bool
 }
 
-func (v *recordedView) Files(ctx context.Context) ([]graph.File, error) {
+func (v *recordedView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
 	v.lists++
-	files, err := v.workspace.Files(ctx)
+	files, err := v.workspace.Files(ctx, reads)
 	if v.partial {
 		return files, graph.ErrInventoryPartial
 	}

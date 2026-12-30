@@ -65,7 +65,8 @@ func TestRecheckFileBeforePublishRejectsSameMetadataContentEdit(t *testing.T) {
 	fixedStamp := func(info os.FileInfo) FileStamp {
 		return FileStamp{Modified: origInfo.ModTime().UnixNano(), Changed: origInfo.ModTime().UnixNano()}
 	}
-	u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: fixedStamp, floorOf: func(*os.File) ChangeFloor { return ChangeFloor{} }}, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, 1)
+	mgr := newTestManager(t)
+	u := scanOneFile(context.Background(), persistedRows{osRoot: osRoot, opener: opener, stampOf: fixedStamp, floorOf: mgr.changeFloor}, DiscoveredFile{Path: "a.go"}, stubWatchExtractor{}, 1)
 	if u.state != DeclarationStateComplete && u.state != DeclarationStateEmpty {
 		t.Fatalf("scanOneFile state = %q err=%q", u.state, u.errorMsg)
 	}
