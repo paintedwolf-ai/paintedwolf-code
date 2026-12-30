@@ -78,11 +78,19 @@ func LatchIntakeKey(vars map[string]any, key string) (map[string]any, error) {
 }
 
 func SetIntakeDecision(vars map[string]any, key, choice string) map[string]any {
+	return SetIntakeDecisionWithComment(vars, key, choice, "")
+}
+
+func SetIntakeDecisionWithComment(vars map[string]any, key, choice, comment string) map[string]any {
 	vars = SetHostVar(vars, "intake."+key, choice)
-	return SetDecisionChoice(vars, key, choice, "")
+	return SetDecisionChoice(vars, key, choice, comment)
 }
 
 func ApplyIntakeResponse(vars map[string]any, def workflowdef.PhaseDef, phaseID, response string) (map[string]any, error) {
+	return ApplyIntakeResponseWithComment(vars, def, phaseID, response, "")
+}
+
+func ApplyIntakeResponseWithComment(vars map[string]any, def workflowdef.PhaseDef, phaseID, response, comment string) (map[string]any, error) {
 	key, ok := PendingIntakeKey(def, vars)
 	if !ok {
 		return nil, fmt.Errorf("phase %q has no pending intake key", phaseID)
@@ -99,7 +107,7 @@ func ApplyIntakeResponse(vars map[string]any, def workflowdef.PhaseDef, phaseID,
 	if !slices.Contains(q.Options, response) {
 		return nil, fmt.Errorf("intake response %q is not an option for key %q", response, key)
 	}
-	vars = SetIntakeDecision(vars, key, response)
+	vars = SetIntakeDecisionWithComment(vars, key, response, comment)
 	if nextKey, more := NextPendingIntakeKey(def, vars); more {
 		vars, err = LatchIntakeKey(vars, nextKey)
 		if err != nil {
