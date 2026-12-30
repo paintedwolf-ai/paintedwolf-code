@@ -29,7 +29,7 @@ import {
   stageComposerMutation,
 } from "../../chat/composer/composer-document-store.ts";
 import { composerDraftForSession } from "../../chat/composer/composer-drafts.ts";
-import type { Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
+import type { ResolveCheckpointRequest, Message, PendingFeedback, Session, WorkflowRun, WorkflowSummary } from "../../api/types.ts";
 
 const runRewind = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("../../chat/recovery/session-recovery.ts", async (importOriginal) => ({
@@ -682,10 +682,11 @@ describe("attachment-free workflow answer and approval redirect preservation", (
 
     await sendDraft(composer(), "use a different command");
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(1));
-    expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({
+    expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, toolCp.checkpointId, {
+      kind: "tool_approval",
       action: "reject",
       guidance: "use a different command",
-    });
+    } satisfies ResolveCheckpointRequest);
     expect(onSend).not.toHaveBeenCalled();
     await waitFor(() => expect(composerDraftForSession(SESSION)).toBe(""));
     expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual([
@@ -721,9 +722,11 @@ describe("attachment-free workflow answer and approval redirect preservation", (
       kind: "content_apply",
       status: "pending",
       content_apply: {
-        id: "cp-content-1",
-        target_path: "src/app.ts",
-      } as unknown as PendingCheckpoint["content_apply"],
+        tool: "edit_file",
+        path: "src/app.ts",
+        after: "updated",
+        hunks: [],
+      },
     };
     setPending([contentCp]);
     expect((await stageComposerMutation(destination, [stagedPastedText])).ok).toBe(true);
@@ -731,10 +734,11 @@ describe("attachment-free workflow answer and approval redirect preservation", (
 
     await sendDraft(composer(), "revise the diff");
     await waitFor(() => expect(resolveCheckpoint).toHaveBeenCalledTimes(1));
-    expect(resolveCheckpoint.mock.calls[0]?.[2]).toMatchObject({
-      action: "reject",
+    expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, contentCp.checkpointId, {
+      kind: "content_apply",
+      decision: "reject",
       guidance: "revise the diff",
-    });
+    } satisfies ResolveCheckpointRequest);
     expect(onSend).not.toHaveBeenCalled();
     await waitFor(() => expect(composerDraftForSession(SESSION)).toBe(""));
     expect(pendingAttachmentsForSession(SESSION).map((a) => a.id)).toEqual(["att-paste-1"]);
