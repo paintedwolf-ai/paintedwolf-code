@@ -75,22 +75,13 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 	return out, nil
 }
 
-// treeWorkerResolver binds a sourceView to workerworkspace.Service.Resolve(IntentLive).
+// treeWorkerResolver leases worker workspaces for a tree without renewing or rebuilding them.
 type treeWorkerResolver struct {
 	service *workerworkspace.Service
-	view    *sourceView
 }
 
-func (r *treeWorkerResolver) ResolveLive(ctx context.Context, workspaceKey, expectedIncarnation string) (*sourcetree.MountedWorkerWorkspace, error) {
-	if r == nil || r.service == nil || r.view == nil {
-		return nil, &workerworkspace.Fault{Kind: workerworkspace.FaultNotFound, Message: "worker workspace not found"}
-	}
-	r.view.mu.Lock()
-	chatID := r.view.navigation.treeIntent.ChatID
-	scope := r.view.scope
-	r.view.mu.Unlock()
-
-	resolved, err := r.service.Resolve(ctx, people.Person{ID: scope.Person}, scope.Project, chatID, workspaceKey, expectedIncarnation, workerworkspace.IntentLive)
+func (r treeWorkerResolver) ResolveLive(ctx context.Context, scope pagedview.Scope, chatID string, workspace sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
+	resolved, err := r.service.Resolve(ctx, people.Person{ID: scope.Person}, scope.Project, chatID, workspace.WorkspaceKey, workspace.Incarnation, workerworkspace.IntentLive)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +126,7 @@ func (s *Trees) refreshTreeWorkers(ctx context.Context, view *sourceView) {
 		return
 	}
 	tree := view.navigation.tree
-	changed, err := tree.ReplaceWorkerWorkspaces(ctx, proj.tree)
+	changed, err := tree.ReplaceWorkerWorkspaces(ctx, chatID, proj.tree)
 	if err != nil {
 		view.mu.Unlock()
 		s.markTreeWorkersUnavailable(view, chatID)
