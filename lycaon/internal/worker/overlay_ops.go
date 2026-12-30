@@ -556,7 +556,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		return promoteWork{}, err
 	}
 	var carried []string
-	if bound != nil && bound.stacked != nil {
+	if bound != nil {
 		line, err := chat.Of(task.ID)
 		if err != nil {
 			lease.Release()
