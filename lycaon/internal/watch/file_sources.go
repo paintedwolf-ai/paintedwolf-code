@@ -222,7 +222,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
 	if _, statErr := os.Stat(grant.Path); statErr != nil {
-		return true, markSourceWatchUnavailable(s, ctx, reg)
+		return handleSourceReadError(s, ctx, reg, grant.Path, statErr)
 	}
 
 	persisted := reg.Cursors[fileManifestCursorKey(altIdx)]
@@ -241,7 +241,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		return false, ctx.Err()
 	}
 	if err != nil {
-		return true, markSourceWatchUnavailable(s, ctx, reg)
+		return handleSourceReadError(s, ctx, reg, grant.Path, err)
 	}
 	if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
 		return true, err

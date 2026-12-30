@@ -33,6 +33,7 @@ type InspectView struct {
 	Handle          string            `json:"handle"`
 	State           State             `json:"state"`
 	Outcome         TerminalOutcome   `json:"outcome,omitempty"`
+	SourceStatus    string            `json:"source_status,omitempty"`
 	Delivery        DeliveryMode      `json:"delivery"`
 	Destination     string            `json:"destination"`
 	ExpiresAt       string            `json:"expires_at"`
@@ -135,11 +136,16 @@ func (s *Store) Inspect(ctx context.Context, owner Owner, handle string) (Inspec
 		reg.Cursors = nil
 		reg.Lifecycle.Overflow = nil
 	}
+	sourceStatus := ""
+	if reg.Lifecycle.State.IsWatching() {
+		sourceStatus = reg.Cursors[sourceStatusCursorKey]
+	}
 	return InspectView{
 		WatchID:         reg.WatchID,
 		Handle:          reg.Handle,
 		State:           reg.Lifecycle.State,
 		Outcome:         reg.Lifecycle.Outcome,
+		SourceStatus:    sourceStatus,
 		Delivery:        reg.Lifecycle.Delivery,
 		Destination:     reg.Owner.Destination(),
 		ExpiresAt:       reg.Lifecycle.ExpiresAt.UTC().Format(time.RFC3339),
