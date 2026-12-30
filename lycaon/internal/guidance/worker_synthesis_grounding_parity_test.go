@@ -30,7 +30,6 @@ func TestWorkerSynthesisGroundingParity_sameInputSameVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		finding    guidance.WorkerFindingInput
-		synthOnly  bool
 		wantWorker string
 		wantSynth  string
 	}{
@@ -39,7 +38,7 @@ func TestWorkerSynthesisGroundingParity_sameInputSameVerdict(t *testing.T) {
 			wantWorker: policycode.WorkerEvidenceHandleUnknown.String(), wantSynth: policycode.SynthCitationUnverifiable.String()},
 		{name: "wrong-excerpt", finding: guidance.WorkerFindingInput{Path: "src/a.go", Evidence: "read#1", Line: 1, Excerpt: "package b"},
 			wantWorker: policycode.WorkerEvidenceHandleUnknown.String(), wantSynth: policycode.SynthCitationUnverifiable.String()},
-		{name: "handle-only", finding: guidance.WorkerFindingInput{Evidence: "read#1", Line: 1, Excerpt: "package a"}, synthOnly: true},
+		{name: "handle-only", finding: guidance.WorkerFindingInput{Evidence: "read#1", Line: 1, Excerpt: "package a"}},
 		{name: "fabricated", finding: guidance.WorkerFindingInput{Path: "internal/phantom.go", Line: 1, Excerpt: "package phantom"},
 			wantWorker: policycode.WorkerEvidenceHandleUnknown.String(), wantSynth: policycode.SynthHandleNotInLegs.String()},
 	} {
@@ -51,9 +50,18 @@ func TestWorkerSynthesisGroundingParity_sameInputSameVerdict(t *testing.T) {
 			if workerEval.Code != tc.wantWorker {
 				t.Fatalf("worker code = %q, want %q", workerEval.Code, tc.wantWorker)
 			}
-			report := guidance.CoordinatorCompletionReport{Synthesis: "report"}
-			if !tc.synthOnly {
-				report.CitedEvidence = []guidance.CoordinatorCitedEvidence{{Path: tc.finding.Path, Line: tc.finding.Line, Excerpt: tc.finding.Excerpt}}
+			synthEvidence := tc.finding.Evidence
+			if synthEvidence != "" {
+				synthEvidence = "leg-a:" + synthEvidence
+			}
+			report := guidance.CoordinatorCompletionReport{
+				Synthesis: "report",
+				CitedEvidence: []guidance.CoordinatorCitedEvidence{{
+					Evidence: synthEvidence,
+					Path:     tc.finding.Path,
+					Line:     tc.finding.Line,
+					Excerpt:  tc.finding.Excerpt,
+				}},
 			}
 			synthEv := guidance.CloseoutEvidence{Ledger: evidence.NamespaceLedger(ev, "leg-a")}
 			synthEval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: root}, "implement_synthesis", report, synthEv)

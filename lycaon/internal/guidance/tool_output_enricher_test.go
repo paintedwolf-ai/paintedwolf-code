@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -112,15 +113,48 @@ func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 }
 
 func TestEnricher_EmptyOutputNoBanners(t *testing.T) {
-	e := NewToolOutputEnricher(&HintConfig{}, nil, nil)
-	out := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "s1",
-		Session:   &api.Session{ID: "s1", Posture: api.SessionPostureSpec},
-		Tool:      "read",
-		Output:    "",
-	}).Output
-	if strings.Contains(out, ">>> Tool feedback") {
-		t.Fatalf("empty output should stay empty, got:\n%s", out)
+	hints := &HintConfig{HintCodes: map[string]HintEntry{
+		policycode.RepoMapEmpty.String(): {Emit: EmitBanner, What: "repo map empty"},
+		"SPEC_POSTURE_PROGRESS":          {Message: "progress {{ paintedwolf.progress }}"},
+	}}
+	e := NewToolOutputEnricher(hints, nil, nil)
+	facts := ToolResultFacts{}.WithCode(policycode.RepoMapEmpty)
+	for _, tc := range []struct {
+		name   string
+		output string
+	}{
+		{name: "empty", output: ""},
+		{name: "whitespace", output: "   \n\t "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := EnrichInput{
+				SessionID: "s1",
+				Session:   &api.Session{ID: "s1", Posture: api.SessionPostureSpec},
+				Tool:      "read",
+				Output:    tc.output,
+				Facts:     facts,
+				PlanProgress: PlanProgress{
+					PhaseInferred:     1,
+					PhaseInferredName: "stub",
+					NextAction:        "write stub",
+					ProgressChecklist: "[ ] Phase 1 — stub\n",
+					ChecklistHash:     "h1",
+				},
+			}
+			got := e.Enrich(t.Context(), in)
+			if got.Output != tc.output {
+				t.Fatalf("output = %q, want unchanged %q", got.Output, tc.output)
+			}
+			if !reflect.DeepEqual(got.Facts, facts) {
+				t.Fatalf("facts = %+v, want preserved %+v", got.Facts, facts)
+			}
+			if got.Facts.RenderedCode(policycode.RepoMapEmpty) {
+				t.Fatal("empty/whitespace output must not mark raised banner code as rendered")
+			}
+			if got.ToolSpecificBannerApplied {
+				t.Fatal("empty/whitespace output must not report ToolSpecificBannerApplied")
+			}
+		})
 	}
 }
 
