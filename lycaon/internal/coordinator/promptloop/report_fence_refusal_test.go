@@ -247,12 +247,15 @@ func TestCloseoutObservationScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		}
 	}
 
-	// Later turn omits prior turn's uncredited reason.
+	// Later turn omits prior turn's uncredited reason and direct query.
 	obsLaterTurn, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: sessID, CurrentTurn: 2}, nil, "implement_investigate", readMatch, false, authReach)
 	testutil.FailErr(t, "observe closeout in later turn", err)
 	laterData := obsLaterTurn.facts.RejectData[policycode.InvestHandleNotObserved.String()]
 	if _, hasReason := laterData["citation_uncredited_reason"]; hasReason {
 		t.Fatalf("later turn should omit prior turn citation_uncredited_reason: %+v", laterData)
+	}
+	if _, hasQuery := laterData["citation_uncredited_query"]; hasQuery {
+		t.Fatalf("later turn should omit prior turn citation_uncredited_query: %+v", laterData)
 	}
 }
 
@@ -344,15 +347,21 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 
 	runCase := func(t *testing.T, turn int, programs *toolreach.ProgramTable) map[string]any {
 		t.Helper()
+		wantCode := policycode.MidTurnNoteHandleUnground.String()
 		var gotData map[string]any
-		var gotCode string
+		var evaluated bool
 		loop := NewPromptLoopForTest(PromptLoopDeps{
 			Closeout: CloseoutDeps{
 				EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
-					for code, data := range gc.RejectData {
-						gotCode = code
-						gotData = data
+					evaluated = true
+					if len(gc.RejectData) != 1 {
+						t.Fatalf("RejectData keys = %d (%v), want exactly 1 (%s)", len(gc.RejectData), gc.RejectData, wantCode)
 					}
+					data, ok := gc.RejectData[wantCode]
+					if !ok {
+						t.Fatalf("RejectData missing %q: %v", wantCode, gc.RejectData)
+					}
+					gotData = data
 					return nil
 				},
 			},
@@ -365,8 +374,8 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 		batch := &toolBatch{Context: loop.Context, Closeout: loop.Closeout}
 		_, err := batch.publishMidTurnText(t.Context(), sess, sessID, history, "carrier-1", "implement_investigate", nil, nil, st)
 		testutil.FailErr(t, "publishMidTurnText", err)
-		if gotCode != policycode.MidTurnNoteHandleUnground.String() {
-			t.Fatalf("withheld code = %q, want %q", gotCode, policycode.MidTurnNoteHandleUnground.String())
+		if !evaluated {
+			t.Fatal("EvaluateMidTurnNote was not called")
 		}
 		return gotData
 	}
@@ -383,9 +392,12 @@ func TestPublishMidTurnTextScopesUncreditedCitationFacts(t *testing.T) {
 		t.Fatalf("narrowed mid-turn data = %+v, want reason only without query", narrowed)
 	}
 
-	// Foreign turn omits prior turn's uncredited reason.
+	// Foreign turn omits prior turn's uncredited reason and direct query.
 	foreign := runCase(t, 2, authPrograms)
 	if _, hasReason := foreign["citation_uncredited_reason"]; hasReason {
 		t.Fatalf("foreign turn mid-turn data should omit citation_uncredited_reason: %+v", foreign)
+	}
+	if _, hasQuery := foreign["citation_uncredited_query"]; hasQuery {
+		t.Fatalf("foreign turn mid-turn data should omit citation_uncredited_query: %+v", foreign)
 	}
 }

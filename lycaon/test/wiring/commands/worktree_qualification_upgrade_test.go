@@ -10,8 +10,10 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/worktrees"
@@ -52,7 +55,42 @@ func (l *instrumentedGitLister) ListWorktrees(ctx context.Context, toplevel stri
 	return l.mgr.ListWorktrees(ctx, toplevel)
 }
 
+const (
+	worktreeGitLogEnv  = "PW_WORKTREE_GIT_PROCESS_LOG"
+	worktreeGitShimEnv = "PW_WORKTREE_GIT_PROCESS_SHIM"
+)
+
 func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
+	gitLogPath := os.Getenv(worktreeGitLogEnv)
+	if gitLogPath == "" {
+		// Re-exec this test in a fresh process with LYCAON_GIT_BINARY pointing at
+		// a shim so every real git OS process launched by any route is counted.
+		realGit, err := gitengine.BinaryPath()
+		testutil.FailErr(t, "resolve bundled git binary", err)
+		shimDir := t.TempDir()
+		logPath := filepath.Join(shimDir, "git-invocations.log")
+		shimPath := filepath.Join(shimDir, "git-shim")
+		escapedRealGit := strings.ReplaceAll(realGit, "'", "'\"'\"'")
+		escapedLogPath := strings.ReplaceAll(logPath, "'", "'\"'\"'")
+		script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\t%%s\\n' \"$PWD\" \"$*\" >> '%s'\nexec '%s' \"$@\"\n",
+			escapedLogPath, escapedRealGit)
+		testutil.FailErr(t, "write git shim", os.WriteFile(shimPath, []byte(script), 0o755))
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.v", "-test.run=^TestWorktreeQualificationRapidEventsWorkCountGate$")
+		cmd.Env = append(os.Environ(),
+			worktreeGitLogEnv+"="+logPath,
+			worktreeGitShimEnv+"="+shimPath,
+		)
+		out, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("work-count gate subprocess failed: %v\n%s", runErr, out)
+		}
+		return
+	}
+	if shimPath := os.Getenv(worktreeGitShimEnv); shimPath != "" {
+		t.Setenv(gitengine.EnvTest, "1")
+		t.Setenv(gitengine.EnvGitBinary, shimPath)
+	}
+
 	h := wiring.BuildForTest(t)
 	baseDir := gitrepo.CanonicalDir(t.TempDir())
 	primaryDir := filepath.Join(baseDir, "primary")
@@ -93,6 +131,10 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 		},
 	})
 
+	// Clear fixture setup git calls so only real git processes started during
+	// the rapid refresh storm are counted.
+	testutil.FailErr(t, "truncate git process log", os.WriteFile(gitLogPath, nil, 0o600))
+
 	// Hold the first listing, fire all rapid duplicate notifications while it is
 	// in flight, then release so the follow-up coalesces into exactly one rebuild.
 	inv.ScheduleRefresh(t.Context(), spec)
@@ -132,8 +174,34 @@ func TestWorktreeQualificationRapidEventsWorkCountGate(t *testing.T) {
 	if got := lister.nonPrimaryCalls.Load(); got != 0 {
 		t.Fatalf("per-descendant or sibling git launches = %d, want 0", got)
 	}
-	t.Logf("work-count gate: siblings=%d events=%d list_builds=%d non_primary_git=%d inspector_checks=%d",
-		siblingCount, duplicateEvents, listCalls, lister.nonPrimaryCalls.Load(), inspectorCalls.Load())
+
+	rawLog, err := os.ReadFile(gitLogPath)
+	testutil.FailErr(t, "read git process log", err)
+	var realGitProcs, statusProcs, nonPrimaryProcs int
+	for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
+		if line == "" {
+			continue
+		}
+		realGitProcs++
+		cwd, args, _ := strings.Cut(line, "\t")
+		if slices.Contains(strings.Fields(args), "status") {
+			statusProcs++
+		}
+		if gitrepo.CanonicalDir(cwd) != lister.primaryToplevel {
+			nonPrimaryProcs++
+		}
+	}
+	if realGitProcs != 2 {
+		t.Fatalf("real git processes started = %d, want 2 (log:\n%s)", realGitProcs, string(rawLog))
+	}
+	if statusProcs != 0 {
+		t.Fatalf("real git status processes started = %d, want 0 (log:\n%s)", statusProcs, string(rawLog))
+	}
+	if nonPrimaryProcs != 0 {
+		t.Fatalf("real git processes outside primary checkout = %d, want 0 (log:\n%s)", nonPrimaryProcs, string(rawLog))
+	}
+	t.Logf("work-count gate: siblings=%d events=%d list_builds=%d real_git_procs=%d status_procs=%d non_primary_procs=%d inspector_checks=%d",
+		siblingCount, duplicateEvents, listCalls, realGitProcs, statusProcs, nonPrimaryProcs, inspectorCalls.Load())
 }
 
 func materializeUpgradeCorpusData(t *testing.T, corpusDir, targetDataDir, dbFileName string) {
