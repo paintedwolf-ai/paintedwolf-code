@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,8 +21,8 @@ func TestHeldPageCurrentURLFallbackAndRedirectAndNavigation(t *testing.T) {
 	if got := fallback.CurrentURL(); got != fallback.TargetURL {
 		t.Fatalf("CurrentURL() before live sync = %q, want %q", got, fallback.TargetURL)
 	}
-	if got := fallback.syncLiveURL(nil); got != fallback.TargetURL {
-		t.Fatalf("syncLiveURL(nil) = %q, want %q", got, fallback.TargetURL)
+	if got := fallback.syncLiveURL(nil); got != "" || fallback.CurrentURL() != "" {
+		t.Fatalf("failed observation retained requested address: %q", got)
 	}
 
 	if testing.Short() {
@@ -61,12 +62,19 @@ func TestHeldPageCurrentURLFallbackAndRedirectAndNavigation(t *testing.T) {
 		t.Fatalf("CurrentURL after redirect = %q, want %q (TargetURL=%q)", got, wantLanded, held.TargetURL)
 	}
 
+	var observed string
 	_, err = held.Act(t.Context(), []CaptureAction{
 		{Type: "click", ActionLocator: ActionLocator{Selector: "#go"}},
-	}, nil)
-	testutil.FailErr(t, "click link to /next", err)
+		{Type: "click", ActionLocator: ActionLocator{Selector: "["}},
+	}, func(_ CaptureAction, _ json.RawMessage) { observed = held.CurrentURL() })
+	if err == nil {
+		t.Fatal("expected the second action to fail")
+	}
 
 	wantNext := srv.URL + "/next"
+	if observed != wantNext {
+		t.Fatalf("observer saw %q, want %q", observed, wantNext)
+	}
 	if got := held.CurrentURL(); !strings.EqualFold(got, wantNext) {
 		t.Fatalf("CurrentURL after click navigation = %q, want %q", got, wantNext)
 	}
