@@ -38,27 +38,20 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // faultWorkspaces wraps workspace.Manager with deterministic gate and failure hooks.
 type faultWorkspaces struct {
-	inner     *workspace.Manager
+	*workspace.Manager
 	mu        sync.Mutex
 	enterGate chan struct{}
 	exitGate  chan struct{}
 	failErr   error
 	calls     atomic.Int64
 	evicted   []string
-}
-
-func (w *faultWorkspaces) CheckFolder(ctx context.Context, root string) error {
-	return w.inner.CheckFolder(ctx, root)
-}
-
-func (w *faultWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
-	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
 }
 
 func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -76,7 +69,7 @@ func (w *faultWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projec
 	if fail != nil {
 		return nil, workspace.SandboxLayout{}, fail
 	}
-	return w.inner.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
+	return w.Manager.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
 }
 
 func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID, parentCheckpointID string) (*workspace.Binding, workspace.SandboxLayout, error) {
@@ -87,24 +80,20 @@ func (w *faultWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots [
 	if fail != nil {
 		return nil, workspace.SandboxLayout{}, fail
 	}
-	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
+	return w.Manager.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
 func (w *faultWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	w.mu.Lock()
 	w.evicted = append(w.evicted, binding.Root)
 	w.mu.Unlock()
-	return w.inner.DestroyWorkerWorkspace(ctx, binding)
+	return w.Manager.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type mutableLaneState struct {
-	inner   workerlane.LaneState
+	workerlane.LaneState
 	mu      sync.Mutex
 	recover bool
-}
-
-func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string) (bool, error) {
-	return s.inner.PromotionUnsettled(ctx, jobID)
 }
 
 func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, error) {
@@ -114,7 +103,7 @@ func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, er
 	if held {
 		return true, nil
 	}
-	return s.inner.Readiness(ctx, root)
+	return s.LaneState.Readiness(ctx, root)
 }
 
 type raceQualificationEnv struct {
@@ -159,9 +148,9 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	testutil.FailErr(t, "open checkpoint coordinator", err)
 	mgr.WithRecovery(rec)
 	queue.Branches.SetWorkerWorkspaceManager(mgr)
-	fw := &faultWorkspaces{inner: mgr}
+	fw := &faultWorkspaces{Manager: mgr}
 	records := workerrecords.New(sqlDB)
-	ls := &mutableLaneState{inner: workerlane.NewM14State(queue.reads)}
+	ls := &mutableLaneState{LaneState: workerlane.NewM14State(queue.reads)}
 	lanes := &WorkerLanes{Lanes: workerlane.New(fw, records), Records: records, State: ls, Checkpoints: rec}
 	queue.Branches.SetWorkerLanes(lanes)
 
@@ -169,12 +158,16 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue.reads, Decisions: decisions,
-			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
-					return false, err
+					return workerstate.NoRecovery, err
 				}
-				return ls.Readiness(ctx, prep.PreparationRef)
+				recovery, err := ls.Readiness(ctx, prep.PreparationRef)
+				if recovery {
+					return workerstate.RecoveryNeeded, err
+				}
+				return workerstate.NoRecovery, err
 			},
 		},
 		Agents:     prompts.AgentMutationCapable,
@@ -774,7 +767,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 	t.Run("settled_pending_without_checkpoint", func(t *testing.T) {
 		e := newRaceQualificationEnv(t)
 		e.queue.Branches.SetWorkerLanes(nil)
-		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.inner})
+		e.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{e.workspaces.Manager})
 		e.insertChildSession(t, "child-mat", "implementer")
 		_, eff, err := e.invoke(t, "task", "start-mat", map[string]any{
 			"name": "mat", "agent_type": "implementer", "scope": map[string]any{"mode": "write"},

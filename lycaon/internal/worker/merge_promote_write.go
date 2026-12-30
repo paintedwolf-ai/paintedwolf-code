@@ -283,10 +283,13 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	in.facts.documents.release(postCtx, true)
 	s.clearReconcilePaths(in.sessionID)
 	in.lease.Release()
-	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, in.checkpointID, plan)
+	s.finalizeMergedOverlay(postCtx, in.task, in.jobID, plan)
 	for _, carried := range in.carried {
-		result, _ := in.chat.Result(carried)
-		s.finalizeCarriedOverlay(postCtx, carried, result.CheckpointID)
+		s.reviews.replace(carried, nil, nil)
+		if s.Coord != nil {
+			_ = s.Coord.ReleaseReservations(postCtx, in.sessionID, carried)
+		}
+		_ = s.teardownBranch(postCtx, carried)
 	}
 	if _, refreshErr := s.Lanes.Refresh(postCtx, in.task, s.taskRootRefs(postCtx, in.task)); refreshErr != nil {
 		slog.WarnContext(postCtx, "lane refresh after promotion deferred", "job_id", in.jobID, "err", refreshErr)
@@ -297,7 +300,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	return nil
 }
 
-func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.WorkerTask, jobID, checkpointID string, plan obligation.Plan) {
+func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.WorkerTask, jobID string, plan obligation.Plan) {
 	if s.Scans != nil && !plan.Empty() {
 		if err := s.Scans.PublishObligation(ctx, plan); err != nil {
 			slog.WarnContext(ctx, "scan obligation publication deferred", "landed_change_id", plan.ID, "scan_id", plan.ScanID, "err", err)
@@ -309,33 +312,7 @@ func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.Work
 	if s.OnPromoted != nil && task != nil {
 		s.OnPromoted(ctx, *task)
 	}
-	s.releaseMergedBranch(ctx, task, jobID, checkpointID)
-}
-
-// finalizeCarriedOverlay releases what a result held whose changes landed inside another.
-func (s *MergeService) finalizeCarriedOverlay(ctx context.Context, jobID, checkpointID string) {
-	s.reviews.replace(jobID, nil, nil)
-	task, ok := s.Queue.Get(jobID)
-	if !ok || task == nil {
-		return
-	}
-	if s.Coord != nil {
-		_ = s.Coord.ReleaseReservations(ctx, task.ParentSessionID, jobID)
-	}
-	s.releaseMergedBranch(ctx, task, jobID, checkpointID)
-}
-
-func (s *MergeService) releaseMergedBranch(ctx context.Context, task *api.WorkerTask, jobID, checkpointID string) {
-	if err := s.teardownBranch(ctx, task, checkpointID); err != nil {
-		slog.WarnContext(ctx, "merged overlay cleanup deferred", "job_id", jobID, "err", err)
-		return
-	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	err := s.Store.ClearWorkerWorkspace(cleanupCtx, jobID)
-	cancel()
-	if err != nil {
-		slog.WarnContext(ctx, "merged overlay metadata cleanup deferred", "job_id", jobID, "err", err)
-	}
+	_ = s.teardownBranch(ctx, jobID)
 }
 
 func deletedPromotionPaths(changes []sourcefeed.Change) []string {
@@ -631,7 +608,7 @@ func (s *MergeService) stackedPromotionRequest(chat ChatResults, task *api.Worke
 }
 
 func (s *MergeService) stackedPromotionPlan(ctx context.Context, chat ChatResults, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.StackedPromotionPlan, *recovery.Coordinator, error) {
-	coordinator, request, err := s.stackedPromotionRequest(chat, roots, manifest, promoter, choices)
+	coordinator, request, err := s.stackedPromotionRequest(chat, task, roots, manifest, promoter, choices)
 	if err != nil {
 		return nil, nil, err
 	}

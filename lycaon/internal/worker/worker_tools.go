@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -456,7 +457,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}
-	return err
+	return runstate.RefuseToolCall(tool, err)
 }
 
 func admittedOps(ops []workerstate.Operation) []string {

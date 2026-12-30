@@ -217,14 +217,9 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		s.reviews.replace(update.JobID, nil, nil)
 	}
 	s.clearReconcilePaths(sessionID)
-	if err := s.teardownBranch(ctx, task, rejected.CheckpointID); err != nil {
-		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
-	} else if s.Store != nil {
-		cleanupCtx, cancel := promoteCleanupContext(ctx)
-		err := s.Store.ClearWorkerWorkspace(cleanupCtx, overlayID)
-		cancel()
-		if err != nil {
-			slog.WarnContext(ctx, "rejected overlay metadata cleanup deferred", "overlay_id", overlayID, "err", err)
+	for _, update := range updates {
+		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
+			out.CleanupPending = true
 		}
 	}
 	if s.Coord != nil {
@@ -235,7 +230,15 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	}
 	sort.Strings(out.Orphaned)
 	if s.Accounted != nil {
-		s.Accounted(sessionID, []string{overlayID})
+		var accounted []string
+		for _, update := range updates {
+			if update.Status == api.WorkerMergeStatusRejected {
+				accounted = append(accounted, update.JobID)
+			}
+		}
+		if len(accounted) > 0 {
+			s.Accounted(sessionID, accounted)
+		}
 	}
 	return out, nil
 }
@@ -257,9 +260,11 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 			// It could not land whatever the comparison said.
 			continue
 		}
-		if task, ok := s.Queue.Get(carrier.JobID); ok && task != nil {
-			children = append(children, *task)
+		task, ok := s.Queue.Get(carrier.JobID)
+		if !ok || task == nil {
+			return nil, nil, fmt.Errorf("read carrying result %s before rebase", carrier.JobID)
 		}
+		children = append(children, *task)
 	}
 	var outs []api.OverlayRebaseOutcome
 	var updates []MergeStatusUpdate
@@ -290,7 +295,7 @@ func (s *MergeService) assessChildRebases(ctx context.Context, chat ChatResults,
 // assessChildRebase re-reads one carrying result against the moved project,
 // holding its branch for the read.
 func (s *MergeService) assessChildRebase(ctx context.Context, chat ChatResults, child api.WorkerTask) (PromoteAssessment, error) {
-	lease, err := s.holdBranch(ctx, child.ID)
+	lease, err := s.holdBranch(ctx, chat, &child)
 	if err != nil {
 		return PromoteAssessment{}, err
 	}
