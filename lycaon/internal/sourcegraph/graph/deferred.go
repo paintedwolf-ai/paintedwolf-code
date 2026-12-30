@@ -173,6 +173,9 @@ type caller struct {
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
 func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if ref.kind == deferNamed {
+		if ref.relative {
+			ref.module = from.module
+		}
 		return bindByName(o, ref)
 	}
 	found, basis := bindOrigin(o, noteLeftOut, from, ref)

@@ -55,7 +55,7 @@ func (w *exportSearch) exported(origin decl, name string, hops int) ([]decl, rel
 	to, ok := w.origins.originReexport(origin, name)
 	switch {
 	case !ok:
-		visible := slices.DeleteFunc(direct, func(dec decl) bool { return !dec.exported && !w.sees(dec) })
+		visible := slices.DeleteFunc(slices.Clone(direct), func(dec decl) bool { return !dec.exported && !w.sees(dec) })
 		if len(visible) == 0 && name != "" && name != webDefault {
 			return w.behindStars(origin, name, hops+1)
 		}

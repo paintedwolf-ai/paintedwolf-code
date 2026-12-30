@@ -11,7 +11,7 @@ import (
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
-const FactsVersion = "6"
+const FactsVersion = "7"
 
 // FileFacts is what one file says by itself, in the form that is stored.
 func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.File, error) {
@@ -58,7 +58,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	}
 	references := map[string]int{}
 	for _, call := range m.sites.calls {
-		site := siteFacts(d, call.index, d.readReference(call.index))
+		site := siteFacts(d, call.index, d.callReference(call.index))
 		site.Target = call.target
 		if ref := call.deferred; ref.kind != deferNone {
 			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: filefacts.Module{Name: ref.module}, Relative: ref.relative, Written: ref.written}
@@ -127,7 +127,7 @@ func nodeFacts(i int, n Node) filefacts.Node {
 }
 
 func shapeFacts(p paramShape) filefacts.Shape {
-	out := filefacts.Shape{Count: p.count, Optional: int(p.optional), Exact: p.exact}
+	out := filefacts.Shape{Count: p.count, Special: p.special, Optional: int(p.optional), Exact: p.exact}
 	if len(p.labels) > 0 {
 		out.Labels = p.labels
 	}
@@ -147,6 +147,14 @@ func siteFacts(d *document, i int, ref callReference) filefacts.Site {
 	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: ref.target, Target: -1, Reference: -1}
 	if i := ref.through; i > 0 {
 		site.Via = &filefacts.Via{Node: nodeFacts(i, u.nodes[i]), Member: ref.member}
+		if ref.deferred.kind == deferModulePath && ref.member != "" {
+			site.Via.Path = ref.deferred.module
+			if ref.deferred.relative {
+				site.Via.Path = joinDots(site.Via.Path, ref.deferred.name)
+			} else {
+				site.Via.Child = firstSegment(ref.deferred.name)
+			}
+		}
 	}
 	returned, use := d.result(i)
 	site.Use = use

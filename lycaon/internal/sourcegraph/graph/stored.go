@@ -249,7 +249,7 @@ func (file *storedFile) decl(d filefacts.Decl) decl {
 	out := decl{
 		id: nodeID(file.prefix, d.Index, n), file: file.Path, index: d.Index, node: n, kind: d.Kind, name: d.Name,
 		qualified: qualify(file.File, file.module, d.Index, d.Qualified), exported: d.Exported, static: d.Static, direct: d.Direct,
-		params: paramShape{count: d.Shape.Count, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)},
+		params: paramShape{count: d.Shape.Count, special: d.Shape.Special, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)},
 	}
 	if d.Index == 0 {
 		out.name = out.qualified
@@ -544,6 +544,9 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 			if site.Via != nil {
 				meant.through = storedNodeID(file, site.Via.Node)
 				meant.member = site.Via.Member
+				if site.Via.Path != "" && namesModuleAt(s, file.File, site.Via.Path) {
+					meant.member = site.Via.Child
+				}
 			}
 			a.leaveOpen(at, site.Spelling, meant.options, meant.basis, &remaining, meant.through, meant.qualifier, meant.member)
 			continue
@@ -580,7 +583,7 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	case deferGoPackage:
 		key.dir = ref.dir
 		key.test = isGoTest(file.Path)
-	case deferPythonChild, deferImport, deferModulePath, deferGoImport:
+	case deferPythonChild, deferImport, deferModulePath, deferGoImport, deferNamed:
 		key.caller = file.Path
 	}
 	if has(narrowedByArguments, ref.lang) {

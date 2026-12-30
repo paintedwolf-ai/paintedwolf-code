@@ -25,6 +25,8 @@ const (
 // cross-file arity, Swift external-label and C++ scalar-literal narrowing.
 type paramShape struct {
 	count   int
+	// special is one plus the first variadic or separator position, or zero.
+	special int
 	labels  []string
 	literal []string
 	exact   bool

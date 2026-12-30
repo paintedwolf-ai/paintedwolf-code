@@ -64,6 +64,7 @@ type Decl struct {
 // arguments of a call.
 type Shape struct {
 	Count    int      `json:"n,omitempty"`
+	Special  int      `json:"s,omitempty"`
 	Optional int      `json:"o,omitempty"`
 	Labels   []string `json:"l,omitempty"`
 	Literal  []string `json:"t,omitempty"`
@@ -71,7 +72,7 @@ type Shape struct {
 }
 
 func (s Shape) empty() bool {
-	return s.Count == 0 && s.Optional == 0 && len(s.Labels) == 0 && len(s.Literal) == 0 && !s.Exact
+	return s.Count == 0 && s.Special == 0 && s.Optional == 0 && len(s.Labels) == 0 && len(s.Literal) == 0 && !s.Exact
 }
 
 // Module is a module as a reference to it is written.
@@ -106,6 +107,8 @@ type Site struct {
 type Via struct {
 	Node
 	Member string
+	// A crate path may turn out to name a module instead of a member.
+	Path, Child string
 }
 
 // Reference is a callee that other files decide, and how many calls of the file

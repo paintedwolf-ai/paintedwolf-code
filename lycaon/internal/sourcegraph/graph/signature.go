@@ -117,6 +117,12 @@ func (u *unit) paramShape(i int, kind string) paramShape {
 	}
 	params := u.params(i)
 	shape := paramShape{count: len(params)}
+	for pos, p := range params {
+		if variadicOrSeparatorParam(u, p) {
+			shape.special = pos + 1
+			break
+		}
+	}
 	switch u.file.Lang {
 	case "swift":
 		if len(params) > 0 {

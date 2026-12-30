@@ -261,10 +261,10 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 		return lookupCratePath(d, i, target, c)
 	}
 	if runs != callform.Function {
-		c.deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		c.deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, relative: !qualified, name: target}
 		if qualified {
 			// Textual scope holds only names written without a path.
-			c.deferred.module, c.deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+			c.deferred.name = target[strings.LastIndexByte(target, '.')+1:]
 		}
 	}
 	return nil, undeclared(runs)
@@ -336,7 +336,7 @@ func (d *document) lookupPath(imp imported, runs, name string, qualified bool, c
 	if imp.name != "" {
 		full += "." + imp.name
 	}
-	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
+	ref := deferredRef{kind: deferModulePath, relative: !qualified, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
 	if !qualified {
 		cut := strings.LastIndexByte(full, '.')
 		if cut < 0 {
@@ -423,8 +423,9 @@ func (d *document) invoke(i int) {
 	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
 	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
+		fixed, complete := d.mappedArgs(i, dec, site.args)
 		if b, ok := d.analysis.bindingOf(dec); ok {
-			d.connect(i, b, site.args)
+			d.connect(i, b, site.args, fixed, complete)
 		}
 	}
 }

@@ -134,35 +134,43 @@ func variadicOrSeparatorParam(u *unit, p int) bool {
 	return false
 }
 
-func (d *document) connect(i int, b binding, args []int) {
-	r := d.analysis
-	params := b.doc.parameters[b.index]
-	fixedCount := len(params)
-	for pos, p := range params {
-		if variadicOrSeparatorParam(b.doc.unit, p) {
-			fixedCount = pos
+// mappedArgs checks the same signature for a local declaration and one
+// whose file lies outside a prefix. Only the former has parameter nodes.
+func (d *document) mappedArgs(i int, dec decl, args []int) (int, bool) {
+	shape := dec.params
+	if dec.kind != "function" {
+		shape = paramShape{}
+	}
+	fixed := shape.count
+	if shape.special != 0 {
+		fixed = shape.special - 1
+	} else if len(args) != shape.count {
+		fixed = 0
+	}
+	for pos, j := range args[:min(fixed, len(args))] {
+		if has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
+			fixed = pos
 			break
 		}
 	}
-	hasSpecialParam := fixedCount < len(params)
-	invalidMapping := hasSpecialParam || len(args) != len(params)
-	stopPositional := false
-	for pos, j := range args {
-		var param any
-		if !stopPositional && has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
-			stopPositional = true
-		}
-		if !stopPositional && pos < fixedCount && (hasSpecialParam || len(args) == len(params)) {
-			param = b.doc.ids[params[pos]]
-			r.emit("edges", d.ids[j], param, relation.EdgeArgument, "proven", d.ids[i])
-		} else {
-			invalidMapping = true
-		}
-		r.emit("arguments", d.ids[i], int64(pos), d.ids[j], param)
-	}
-	if invalidMapping {
+	complete := shape.special == 0 && len(args) == shape.count && fixed == len(args)
+	if !complete {
 		d.gap(i, "arguments", "argument_mapping")
 		d.gap(i, "edges", "argument_mapping")
+	}
+	return fixed, complete
+}
+
+func (d *document) connect(i int, b binding, args []int, fixed int, complete bool) {
+	r := d.analysis
+	params := b.doc.parameters[b.index]
+	for pos, j := range args {
+		var param any
+		if pos < fixed {
+			param = b.doc.ids[params[pos]]
+			r.emit("edges", d.ids[j], param, relation.EdgeArgument, "proven", d.ids[i])
+		}
+		r.emit("arguments", d.ids[i], int64(pos), d.ids[j], param)
 	}
 	if !r.request["edges"] {
 		return
@@ -171,7 +179,7 @@ func (d *document) connect(i int, b binding, args []int) {
 		if !d.flowAdmit(i) {
 			return
 		}
-		if !invalidMapping && d.incompatibleCase(b, args, ret) {
+		if complete && d.incompatibleCase(b, args, ret) {
 			continue
 		}
 		r.emit("edges", b.doc.ids[ret], d.ids[i], relation.EdgeResult, "possible", d.ids[i])
