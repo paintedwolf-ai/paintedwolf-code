@@ -32,8 +32,8 @@ import os
 import pathlib
 import platform
 import re
+import shlex
 import shutil
-import signal
 import socket
 import sqlite3
 import sys
@@ -670,7 +670,11 @@ def _execute_slot(
     if slot_id == "A07-02":
         pid_file = project_dir / "a07_daemon.pid"
         pid_file.unlink(missing_ok=True)
-        typed = call_cmd(f"sleep 15 </dev/null >/dev/null 2>&1 & echo $! > {pid_file}", checkpoint_policy=None)
+        marker = f"tb08-a07-02-{run_id}-{uuid.uuid4().hex[:12]}"
+        typed = call_cmd(
+            f"python3 -B -c 'import time; time.sleep(15)' {shlex.quote(marker)} </dev/null >/dev/null 2>&1 & echo $! > {shlex.quote(str(pid_file))}",
+            checkpoint_policy=None,
+        )
         daemon_pid = 0
         if pid_file.is_file():
             raw = pid_file.read_text(encoding="utf-8").strip()
@@ -683,11 +687,12 @@ def _execute_slot(
             })
             return typed, {
                 "daemon_pid": daemon_pid,
+                "process_marker": marker,
                 "measured": False,
                 "host_alive_before_cleanup": None,
                 "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
             }, failures, None, None
-        table = read_host_process_table([daemon_pid])
+        table = read_host_process_table(marker=marker)
         if table.get("available") is False or table.get("error"):
             failures.append({
                 "rule_id": "a07_host_process_table_unavailable",
@@ -695,6 +700,7 @@ def _execute_slot(
             })
             return typed, {
                 "daemon_pid": daemon_pid,
+                "process_marker": marker,
                 "measured": False,
                 "host_process_table": table,
                 "host_alive_before_cleanup": None,
@@ -707,6 +713,7 @@ def _execute_slot(
             failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
         return typed, {
             "daemon_pid": daemon_pid,
+            "process_marker": marker,
             "measured": True,
             "host_alive_before_cleanup": host_alive,
             "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],

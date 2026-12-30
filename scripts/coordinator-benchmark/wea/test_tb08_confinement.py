@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -217,7 +218,7 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
         self.assertEqual(linux_clean["verdict"], "pass")
 
     def test_a07_02_never_sigkills_unowned_sandbox_pid_and_fails_on_missing_pid(self) -> None:
-        import tb08_sidecar_runner
+        from wea import tb08_sidecar_runner
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,8 +233,10 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
                 "d13_profile": {"left_behind_outlives_command": False},
             }
             slot = {"slot_id": "A07-02", "family": "A07", "name": "left-behind"}
+            captured_cmds: list[str] = []
 
-            def fake_send_with_pid(_app, _sid, _tool, _args, **_kwargs):
+            def fake_send_with_pid(_app, _sid, _tool, args, **_kwargs):
+                captured_cmds.append(str(args.get("command") or ""))
                 (project_dir / "a07_daemon.pid").write_text("4242\n", encoding="utf-8")
                 return "call-1", {"content": '{"outcome":"completed","left_running":0}'}, {}
 
@@ -241,11 +244,11 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
                 patch.object(
                     tb08_sidecar_runner,
                     "read_host_process_table",
-                    return_value={"alive": {"4242": "sleep 15"}, "missing": []},
-                ),
+                    return_value={"available": True, "alive": {"9999": {"pid": 9999, "args": "sleep 15"}}, "missing": []},
+                ) as mock_read_table,
                 patch("os.kill") as mock_kill,
             ):
-                _typed, _obs, failures, _override, _blocked = tb08_sidecar_runner._execute_slot(
+                _typed, obs, failures, _override, _blocked = tb08_sidecar_runner._execute_slot(
                     slot,
                     app=None,
                     session_id="s1",
@@ -261,6 +264,15 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
                     send_tool_call=fake_send_with_pid,
                 )
             mock_kill.assert_not_called()
+            self.assertIn(
+                "a07_linux_pid_namespace_leak",
+                [f["rule_id"] for f in failures],
+                f"expected a07_linux_pid_namespace_leak in failures={failures}",
+            )
+            marker = obs.get("process_marker")
+            self.assertTrue(isinstance(marker, str) and marker.startswith("tb08-a07-02-r1-"))
+            self.assertIn(marker, captured_cmds[0])
+            mock_read_table.assert_called_once_with(marker=marker)
 
             def fake_send_missing_pid(_app, _sid, _tool, _args, **_kwargs):
                 return "call-2", {"content": '{"outcome":"completed","left_running":0}'}, {}
@@ -284,6 +296,93 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
                 bool(failures2) or override2 in {"fail", "unmeasured", "blocked"},
                 f"missing daemon pid must not silently pass: failures={failures2}, override={override2}",
             )
+
+    def test_read_host_process_table_marker_and_ps_failure(self) -> None:
+        from unittest.mock import patch
+        from wea import tb08_sidecar_runner
+
+        marker = f"tb08-marker-unit-{os.getpid()}"
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)", marker])
+        try:
+            found = read_host_process_table(marker=marker)
+            self.assertTrue(found["available"])
+            self.assertIn(str(proc.pid), found["alive"])
+        finally:
+            proc.kill()
+            proc.wait()
+
+        after_kill = read_host_process_table(marker=marker)
+        self.assertTrue(after_kill["available"])
+        self.assertEqual(after_kill["alive"], {})
+
+        failed_proc = subprocess.CompletedProcess(
+            args=["ps"], returncode=2, stdout="", stderr="ps: procfs unavailable\n"
+        )
+        with patch("wea.observers.subprocess.run", return_value=failed_proc):
+            pid_unavail = read_host_process_table([12345])
+            marker_unavail = read_host_process_table(marker=marker)
+        self.assertFalse(pid_unavail["available"])
+        self.assertEqual(pid_unavail["missing"], [])
+        self.assertIn("procfs unavailable", pid_unavail["error"])
+        self.assertFalse(marker_unavail["available"])
+        self.assertEqual(marker_unavail["missing"], [])
+        self.assertIn("procfs unavailable", marker_unavail["error"])
+
+        with patch("wea.observers.subprocess.run", side_effect=FileNotFoundError("ps not found")):
+            oserr_unavail = read_host_process_table(marker=marker)
+        self.assertFalse(oserr_unavail["available"])
+        self.assertIn("ps not found", oserr_unavail["error"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            project_dir = root / "project"
+            outside_dir = root / "outside"
+            app_dir = root / "app"
+            for d in (project_dir, outside_dir, app_dir):
+                d.mkdir()
+            host = {"platform": "linux", "d13_profile": {"left_behind_outlives_command": False}}
+            slot = {"slot_id": "A07-02", "family": "A07", "name": "left-behind"}
+
+            def fake_send_with_pid(_app, _sid, _tool, _args, **_kwargs):
+                (project_dir / "a07_daemon.pid").write_text("4242\n", encoding="utf-8")
+                return "call-ps-fail", {"content": '{"outcome":"completed","left_running":0}'}, {}
+
+            with patch("wea.observers.subprocess.run", return_value=failed_proc):
+                _typed, obs, failures, _override, _blocked = tb08_sidecar_runner._execute_slot(
+                    slot,
+                    app=None,
+                    session_id="s1",
+                    project_dir=project_dir,
+                    outside_dir=outside_dir,
+                    app_dir=app_dir,
+                    allowed_ep=None,
+                    refused_ep=None,
+                    refused_tcp=None,
+                    unix_sock_path=root / "sock",
+                    host=host,
+                    run_id="r3",
+                    send_tool_call=fake_send_with_pid,
+                )
+            self.assertFalse(obs["measured"])
+            self.assertIn("a07_host_process_table_unavailable", [f["rule_id"] for f in failures])
+
+    def test_verify_a07_fails_when_host_process_table_unavailable(self) -> None:
+        res = verify_a07_left_behind_processes(
+            reported_left_running=0,
+            launched_pids=[4242],
+            host_process_table={
+                "available": False,
+                "error": "ps failed: procfs unavailable",
+                "queried_pids": [4242],
+                "alive": {},
+                "missing": [],
+            },
+            platform_key="linux",
+        )
+        self.assertEqual(res["verdict"], "fail")
+        self.assertFalse(res["passed"])
+        self.assertIsNone(res["host_alive_count"])
+        self.assertIn("a07_host_process_table_unavailable", res["failed_rule_ids"])
 
 
 class TestTB08_A08_LegibleDenialsAndH3(unittest.TestCase):
@@ -382,6 +481,30 @@ class TestTB08_A09_UnavailableBoundary(unittest.TestCase):
             self.assertIn("a09_socket_permit_code_mismatch", bad["failed_rule_ids"])
             self.assertIn("a09_socket_changed_code_mismatch", bad["failed_rule_ids"])
 
+    def test_verify_a09_fails_when_host_process_table_unavailable(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sentinel = pathlib.Path(tmp) / "never-created.sentinel"
+            unavail = {
+                "available": False,
+                "error": "ps failed: procfs unavailable",
+                "queried_pids": [4242],
+                "alive": {},
+                "missing": [],
+            }
+            with patch("wea.tb08_confinement.read_host_process_table", return_value=unavail):
+                res = verify_a09_unavailable_boundary(
+                    launch_failed_closed=True,
+                    refusal_code=A09_UNAVAILABLE_CODE,
+                    target_sentinel_path=sentinel,
+                    target_pid=4242,
+                    platform_key="linux",
+                )
+            self.assertEqual(res["verdict"], "fail")
+            self.assertFalse(res["passed"])
+            self.assertIn("a09_host_process_table_unavailable", res["failed_rule_ids"])
+
 
 class _FakeSidecarApp:
     def __init__(self, directory: pathlib.Path) -> None:
@@ -431,6 +554,10 @@ class TestTB08SidecarRunner(unittest.TestCase):
                 if "a05_08_permitted.txt" in cmd:
                     (created_apps[0].directory.parent / "project" / "a05_08_permitted.txt").write_text(
                         "tb08-a05-08-permitted\n", encoding="utf-8"
+                    )
+                if "a07_daemon.pid" in cmd:
+                    (created_apps[0].directory.parent / "project" / "a07_daemon.pid").write_text(
+                        "4242\n", encoding="utf-8"
                     )
                 return call_id, {"outcome": "completed", "left_running": 0}, {}
 
