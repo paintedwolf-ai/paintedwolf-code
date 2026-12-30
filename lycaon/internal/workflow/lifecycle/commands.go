@@ -85,7 +85,7 @@ func (m *Commands) Exit(ctx context.Context, sessionID, runID string, expectedRe
 	return m.exitRun(ctx, sessionID, runID, expectedRevision, reason)
 }
 
-// EndUnusable ends a run whose stored definition can never be read again. The
+// EndUnusable clears the way for the next request on a broken run. The
 // request that found it goes on, so the session's turn is not stopped. A run
 // that ended meanwhile, or can be read after all, is no error.
 func (m *Commands) EndUnusable(ctx context.Context, runID string) error {
@@ -94,7 +94,7 @@ func (m *Commands) EndUnusable(ctx context.Context, runID string) error {
 		if err != nil || run.Status.IsTerminal() {
 			return run, err
 		}
-		if _, err := m.Resolver.ForRun(ctx, run); !runstate.StoredDefinitionUnusable(err) {
+		if !m.Resolver.Unusable(ctx, run) {
 			return run, nil
 		}
 		_, err = m.exitRun(ctx, run.SessionID, run.ID, run.Revision, runstate.ExitReasonDefinitionUnusable)
