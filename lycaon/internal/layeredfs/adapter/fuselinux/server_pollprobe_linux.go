@@ -45,9 +45,12 @@ func pollProbeAttr() layeredfs.EntryAttr {
 	return layeredfs.EntryAttr{Kind: layeredfs.EntryRegular, Mode: 0o400, Nlink: 1}
 }
 
-func pollProbeOpenOut() []byte {
+func pollProbeOpenOut(noFlush bool) []byte {
 	out := make([]byte, 16)
 	binary.LittleEndian.PutUint64(out[0:8], pollProbeFH)
+	if noFlush {
+		binary.LittleEndian.PutUint32(out[8:12], fuseOpenNoFlush)
+	}
 	return out
 }
 

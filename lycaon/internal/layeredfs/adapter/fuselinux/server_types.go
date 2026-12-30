@@ -159,6 +159,7 @@ type Server struct {
 
 	negotiated atomic.Pointer[NegotiatedProtocol]
 	poll       pollProbe
+	flushCount atomic.Int64
 
 	nodes *nodeTable
 
