@@ -65,7 +65,7 @@ func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T
 	}
 }
 
-func TestReconcileSpillsAcceptsCurrentAndLegacyChunkDirsAndRejectsPlainFiles(t *testing.T) {
+func TestReconcileSpillsRemovesOnlyRecognizedChunkAndStagingDirs(t *testing.T) {
 	ctx := t.Context()
 	rawDB := testdbfixture.Open(t, "spill-reconcile-dirs.db")
 	store := NewSQLStore(rawDB)
@@ -101,20 +101,30 @@ func TestReconcileSpillsAcceptsCurrentAndLegacyChunkDirsAndRejectsPlainFiles(t *
 	mixedForeignFile := filepath.Join(mixedDir, "base-notes.txt")
 	testutil.FailErr(t, "write mixed base-notes.txt", os.WriteFile(mixedForeignFile, []byte("keep"), 0o600))
 
+	unknown := filepath.Join(projReal, "foreign-folder", "notes")
+	mixed := filepath.Join(projReal, "mixed-folder")
+	keptFiles := []string{baseNotesFile, chunksV2File, mixedForeignFile}
+	for _, dir := range []string{unknown, filepath.Join(mixed, "notes"), filepath.Join(mixed, "chunks-v2")} {
+		testutil.FailErr(t, "create retained directory", os.MkdirAll(dir, 0o755))
+		file := filepath.Join(dir, "0.json")
+		testutil.FailErr(t, "write retained content", os.WriteFile(file, []byte("keep"), 0o600))
+		keptFiles = append(keptFiles, file)
+	}
+
 	removed, err := ReconcileSpills(ctx, dataDir, store)
 	testutil.FailErr(t, "ReconcileSpills", err)
 	if removed != 3 {
-		t.Fatalf("ReconcileSpills removed = %d, want 3", removed)
+		t.Errorf("ReconcileSpills removed = %d, want 3", removed)
 	}
 
 	for _, gone := range []string{filepath.Dir(chunksV2Orphan), filepath.Dir(legacyChunksOrphan), filepath.Dir(baseDirOrphan)} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
-			t.Fatalf("expected %s removed, stat err = %v", filepath.Base(gone), err)
+			t.Errorf("expected %s removed, stat err = %v", filepath.Base(gone), err)
 		}
 	}
-	for _, kept := range []string{baseNotesFile, chunksV2File, mixedForeignFile} {
-		if _, err := os.Stat(kept); err != nil {
-			t.Fatalf("ReconcileSpills deleted folder with plain file %s: %v", filepath.Base(kept), err)
+	for _, kept := range keptFiles {
+		if contents, err := os.ReadFile(kept); err != nil || string(contents) != "keep" {
+			t.Errorf("expected plain file %s preserved, got %q, err = %v", kept, contents, err)
 		}
 	}
 }
