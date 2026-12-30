@@ -95,9 +95,6 @@ func (m *gitCommitManager) lockIndex(dir string) (*indexLock, error) {
 		return nil, errors.New("no place to record a lock on the index")
 	}
 	repo, err := gitrepo.Discover(dir)
-	if errors.Is(err, gitrepo.ErrNotRepository) {
-		return nil, ErrNotRepository
-	}
 	if err != nil {
 		return nil, err
 	}

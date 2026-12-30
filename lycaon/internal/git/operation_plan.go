@@ -366,9 +366,6 @@ func readStashes(ctx context.Context, dir string, window ...string) ([]StashEntr
 // for a log that it cannot read.
 func requireEmptyStashLog(dir string) error {
 	repo, err := gitrepo.Discover(dir)
-	if errors.Is(err, gitrepo.ErrNotRepository) {
-		return ErrNotRepository
-	}
 	if err != nil {
 		return err
 	}

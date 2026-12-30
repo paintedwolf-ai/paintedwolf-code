@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -144,9 +143,6 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 // because Git rewrites the index it makes a tree of.
 func (r *restoreReview) readIndexTree(ctx context.Context, dir string) (string, error) {
 	repo, err := gitrepo.Discover(dir)
-	if errors.Is(err, gitrepo.ErrNotRepository) {
-		return "", ErrNotRepository
-	}
 	if err != nil {
 		return "", err
 	}

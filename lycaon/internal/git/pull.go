@@ -153,9 +153,6 @@ func fetchPull(ctx context.Context, dir string, operands []string, quiet bool, s
 // The name FETCH_HEAD resolves to its first line, marked or not.
 func markedForMerge(ctx context.Context, dir string, operands []string) (PullSource, error) {
 	repo, err := gitrepo.Discover(dir)
-	if errors.Is(err, gitrepo.ErrNotRepository) {
-		return PullSource{}, ErrNotRepository
-	}
 	if err != nil {
 		return PullSource{}, err
 	}
