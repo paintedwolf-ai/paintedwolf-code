@@ -378,6 +378,12 @@ type publishedOutput struct {
 	published    commandprogram.OutputPublished
 	err          error
 	beforeReturn func()
+	onAbandon    func()
+}
+
+func (o publishedOutput) Abandon(context.Context) error {
+	o.onAbandon()
+	return nil
 }
 
 func (o publishedOutput) Publish(context.Context) (commandprogram.OutputPublished, error) {
@@ -1094,6 +1100,24 @@ func TestDirectWriteOriginsAcrossInterruption(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestARedirectReleasesItsStageWhenOriginReadsFail(t *testing.T) {
+	store := newFakeProvenanceStore()
+	run := &programRun{custody: store, tc: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s"}}}
+	_, _, err := run.storedCustody(t.Context())
+	testutil.FailErr(t, "read previous origins", err)
+	store.custodyErr = errors.New("store unavailable")
+	abandoned := 0
+	redirect := trackedStagedOutput{run: run, path: "out", StagedOutput: publishedOutput{
+		beforeReturn: func() { t.Fatal("published despite unreadable origins") },
+		onAbandon:    func() { abandoned++ },
+	}}
+	_, err = redirect.Publish(t.Context())
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != policycode.FileOriginUnreadable || !rej.BeforeEffect || abandoned != 1 {
+		t.Fatalf("publish returned %v and abandoned %d times", err, abandoned)
 	}
 }
 
