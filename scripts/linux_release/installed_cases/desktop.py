@@ -1,8 +1,10 @@
 """Actual installed desktop interactions; missing drivers remain unverified."""
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 import json
+import os
 import re
 
 from ..native_package_records import CandidateSelection
@@ -78,16 +80,63 @@ def installation_transaction(binding: dict, root: Path) -> list[dict] | None:
     return row["evidence"]
 
 
+def _nix_fresh_start_binding(binding: dict, *, check_profile_absence: bool = False) -> dict | None:
+    artifact = binding.get("artifact")
+    if not isinstance(artifact, dict):
+        return None
+    identity = artifact.get("identity")
+    if not isinstance(identity, dict) or identity.get("kind") != "nix-closure":
+        return None
+    if artifact.get("installation") in package_extensions():
+        raise ValueError("native package artifact cannot use Nix fresh-start proof")
+    store_path = identity.get("store_path")
+    sha256_hex = identity.get("sha256")
+    if (not isinstance(store_path, str) or not store_path.startswith("/nix/store/")
+            or not isinstance(sha256_hex, str) or re.fullmatch(r"[a-f0-9]{64}", sha256_hex) is None):
+        raise ValueError("Nix fresh start requires an exact /nix/store artifact path and sha256")
+    expected_nar_hash = "sha256-" + base64.b64encode(bytes.fromhex(sha256_hex)).decode()
+    expected_install_root = str(Path(store_path) / "lib/painted-wolf-code")
+    expected_launcher = str(Path(store_path) / "bin/painted-wolf-code")
+    payload = binding.get("payload")
+    launcher = binding.get("launcher")
+    if (not isinstance(payload, dict) or payload.get("status") != "passed"
+            or payload.get("content_verified") is not True
+            or payload.get("store_path") != store_path
+            or payload.get("nar_hash") != expected_nar_hash
+            or binding.get("install_root") != expected_install_root
+            or not isinstance(launcher, dict) or launcher.get("path") != expected_launcher):
+        raise ValueError("first Nix launch store path or NAR hash differs from the selected artifact")
+    if check_profile_absence and (
+        os.path.lexists(Path.home() / ".config/paintedwolf")
+        or os.path.lexists(Path.home() / ".local/share/dev.paintedwolf.code")
+    ):
+        raise ValueError("first Nix launch requires absent product and webview profiles before startup")
+    return {
+        "nix_store_path": store_path,
+        "nix_nar_hash": expected_nar_hash,
+        "launcher_path": expected_launcher,
+    }
+
+
 def prepare_first_launch(binding: dict, root: Path) -> dict:
     installation = installation_transaction(binding, root)
+    nix_proof = None
     if installation is None:
-        raise ValueError("first postinstallation launch requires its actual fresh installation")
+        nix_proof = _nix_fresh_start_binding(binding, check_profile_absence=True)
+        if nix_proof is None:
+            raise ValueError("first postinstallation launch requires its actual fresh installation")
     nonce = binding.get("execution_nonce")
     if not isinstance(nonce, str) or re.fullmatch(r"[a-f0-9]{32}", nonce) is None:
         raise ValueError("first postinstallation launch requires the fresh controller nonce")
-    return observe_startup(binding, root, "first-launch-transaction",
-        {"execution_nonce": nonce, "profile_absent_before": True, "webview_profile_absent_before": True,
-         "preinstallation_evidence": installation})
+    observations = {
+        "execution_nonce": nonce,
+        "profile_absent_before": True,
+        "webview_profile_absent_before": True,
+        "preinstallation_evidence": installation,
+    }
+    if nix_proof is not None:
+        observations.update(nix_proof)
+    return observe_startup(binding, root, "first-launch-transaction", observations)
 
 
 def observe_startup(binding: dict, root: Path, phase: str, observations: dict) -> dict:
@@ -168,7 +217,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         return retain(binding, capability, case, root, "unverified",
                       {"reason": "native-desktop-interaction-driver-required"})
     transaction = installation_transaction(binding, root)
-    if transaction is not None:
+    nix_proof = _nix_fresh_start_binding(binding) if transaction is None else None
+    if transaction is not None or nix_proof is not None:
         first = binding.get("first_launch_transaction")
         if first is None:
             return retain(binding, capability, case, root, "unverified",
@@ -180,6 +230,8 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
                 or observations.get("webview_profile_absent_before") is not True
                 or observations.get("preinstallation_evidence") != transaction):
             raise ValueError("first launch journal differs from the fresh preinstallation request")
+        if nix_proof is not None and any(observations.get(k) != v for k, v in nix_proof.items()):
+            raise ValueError("first Nix launch journal store path or NAR hash differs from the selected artifact")
         interactive = observations.get("interactive_window", {})
         if first["status"] == "passed" and (observations.get("engine_health") != 200
                 or not isinstance(interactive, dict) or interactive.get("visible") is not True
@@ -190,7 +242,9 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
             raise ValueError("first launch journal omitted its actual interaction and capture witnesses")
         result = retain(binding, capability, case, root, first["status"],
                         {"first_postinstallation_launch": observations})
-        result["evidence"].extend(transaction + first["evidence"])
+        if transaction is not None:
+            result["evidence"].extend(transaction)
+        result["evidence"].extend(first["evidence"])
         return result
     app = InstalledApp(binding)
     try:
