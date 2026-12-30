@@ -51,7 +51,7 @@ var trackedCalls = map[string][]string{
 	"git status":    {"status -- '{r}'", "status '{r}'"},
 	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
 	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
-	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}", "show file-tag"},
+	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}", "show file-tag", "show nested-file-tag"},
 	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
 	"git ls-files":  {"ls-files -s '{r}'"},
 	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
@@ -238,6 +238,7 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		merge := strings.TrimSpace(gittest.Run(t, holder, "commit-tree", tree, "-p", "HEAD", "-p", "HEAD~1", "-m", "merge"))
 		gittest.Run(t, holder, "branch", "merged", merge)
 		gittest.Run(t, holder, "tag", "-a", "file-tag", "-m", "file contents", "HEAD:data/secrets/target.json")
+		gittest.Run(t, holder, "tag", "-a", "nested-file-tag", "-m", "another annotation", "file-tag")
 		gittest.Run(t, holder, "read-tree", "HEAD")
 		testutil.FailErr(t, "write a patch", os.WriteFile(filepath.Join(holder, "change.patch"),
 			[]byte("--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n"), 0o600))
