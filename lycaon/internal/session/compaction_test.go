@@ -598,16 +598,21 @@ func TestCompactOversizedPreservesBoundedReadPagesInSession(t *testing.T) {
 	mgr.Runner.History.Wait()
 
 	view := appliedView(t, mgr, store, sess.ID)
+	seen := make([]string, 0, 2)
 	for _, m := range view {
 		if m.ID != "t1" && m.ID != "t2" {
 			continue
 		}
+		seen = append(seen, m.ID)
 		if m.CompactedChunk != nil {
 			t.Fatalf("bounded read %s unexpectedly compacted", m.ID)
 		}
 		if m.Content != readPage {
 			t.Fatalf("bounded read %s content mutated", m.ID)
 		}
+	}
+	if len(seen) != 2 || seen[0] != "t1" || seen[1] != "t2" {
+		t.Fatalf("retained bounded read pages = %v, want [t1 t2]", seen)
 	}
 }
 
