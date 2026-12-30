@@ -68,9 +68,23 @@ fn non_utf8_picked_paths_are_refused_rather_than_altered() {
 
     let root = crate::test_support::TempDir::new("non-utf8-picker");
     let bad_dir = root.path().join(OsStr::from_bytes(b"dir-\xff"));
-    std::fs::create_dir(&bad_dir).unwrap();
     let bad_file = root.path().join(OsStr::from_bytes(b"file-\xff.txt"));
-    std::fs::write(&bad_file, b"fixture").unwrap();
+
+    // Read and folder picks check existence first. A save can reach the
+    // encoding check even on filesystems that cannot create these names.
+    assert!(picked_path_text(&bad_dir).is_err());
+    assert!(picked_path_text(&bad_file).is_err());
+    let save = options(PickTarget::Save { file_name: "draft.txt".into() });
+    assert!(valid_selection(&bad_file, Some(GrantMode::Write)));
+    assert!(select_path(save, |_| Ok(Some(bad_file.clone()))).is_err());
+
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::create_dir(&bad_dir).unwrap();
+        std::fs::write(&bad_file, b"fixture").unwrap();
+        assert!(valid_selection(&bad_dir, None));
+        assert!(valid_selection(&bad_file, Some(GrantMode::Read)));
+    }
 
     assert!(select_path(options(PickTarget::Folder), |_| Ok(Some(bad_dir.clone()))).is_err());
     assert!(select_path(options(PickTarget::File { filter: None }), |_| Ok(Some(bad_file.clone()))).is_err());
