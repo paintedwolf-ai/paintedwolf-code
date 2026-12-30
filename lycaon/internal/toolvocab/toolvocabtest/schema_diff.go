@@ -342,8 +342,15 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 				}
 			}
 		}
-		narrowed, _ := narrowPostureProfiles(profiles, posture.CommandEffects, false)
-		snaps = append(snaps, collectCoordinatorTurnSnapshots(ctx, reg, newExec(narrowed, false), posture.ID, surfaces)...)
+		narrowed, err := narrowPostureProfiles(profiles, posture.CommandEffects, false)
+		if err != nil {
+			return nil, err
+		}
+		coordSnaps, err := collectCoordinatorTurnSnapshots(ctx, reg, newExec(narrowed, false), posture.ID, surfaces)
+		if err != nil {
+			return nil, err
+		}
+		snaps = append(snaps, coordSnaps...)
 	}
 	for i, prof := range profiles {
 		if len(prof.WaitConditions) == 0 {
@@ -366,14 +373,17 @@ func collectProjectedSnapshots(ctx context.Context, schemas *toolschema.Config, 
 	return snaps, nil
 }
 
-func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegistry, exec *toolexecution.Executor, posture api.SessionPosture, surfaces surfacecatalog.Catalog) []ProjectedSchemaSnapshot {
+func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegistry, exec *toolexecution.Executor, posture api.SessionPosture, surfaces surfacecatalog.Catalog) ([]ProjectedSchemaSnapshot, error) {
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) int { return 1 }})
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect state"}}
 	var snaps []ProjectedSchemaSnapshot
 	for _, mode := range api.AllSessionModeValues() {
 		for _, surfID := range surfaces.SurfaceIDs() {
 			row, err := surfaces.Surface(surfID)
-			if err != nil || (mode == api.SessionModeAsk && row.RequiresAgent) {
+			if err != nil {
+				return nil, fmt.Errorf("surface %q: %w", surfID, err)
+			}
+			if mode == api.SessionModeAsk && row.RequiresAgent {
 				continue
 			}
 			loaded := stringSliceSet(row.LoadableTools())
@@ -391,12 +401,14 @@ func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegi
 				RunContext: api.CoordinatorRunContext{RunID: "run-1", WorkflowID: "wf-1", PhaseCoordinatorSurface: surfID, AdvanceWhenGateMet: "coordinator", PhaseHostHeld: surfID == "await_host", HasComposeDraft: surfID == "workflow_compose"},
 				Machine:    inject.Machine{ProfileID: prompts.CoordinatorProfileID},
 			}
-			if turn, projErr := promptloop.ProjectTurnTools(ctx, deps, sess, history, frame); projErr == nil {
-				snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("coord/%s/%s/%s", mode, posture, surfID), turn.Metas))
+			turn, projErr := promptloop.ProjectTurnTools(ctx, deps, sess, history, frame)
+			if projErr != nil {
+				return nil, fmt.Errorf("project coordinator turn tools (%s/%s/%s): %w", mode, posture, surfID, projErr)
 			}
+			snaps = append(snaps, snapshotFromMetas(fmt.Sprintf("coord/%s/%s/%s", mode, posture, surfID), turn.Metas))
 		}
 	}
-	return snaps
+	return snaps, nil
 }
 
 func normalizeSchemaPath(path string) string {
