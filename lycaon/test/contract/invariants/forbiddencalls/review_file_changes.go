@@ -20,7 +20,8 @@ var reviewFileChangesCoverage = []invariants.Invariant{{
 	// Every production caller of (tools.ToolContext).ReviewFileChanges must be
 	// registered in the unified refusal table so no file-change producer can
 	// mutate disk, draft, or Git index when a rule or person refuses.
-	Name: "review-file-changes-callers-covered-by-refusal-table",
+	Name:  "review-file-changes-callers-covered-by-refusal-table",
+	Claim: "Every production caller of tools.ToolContext.ReviewFileChanges is registered in the unified refusal test table.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl("internal/tools", "ToolContext"),
 		invariants.File("lycaon/" + reviewCoverageTestFile),
@@ -28,7 +29,7 @@ var reviewFileChangesCoverage = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		covered := loadCoveredReviewCallers(r)
 		if len(covered) == 0 {
-			r.Report("expected non-empty %s table in %s", reviewCoverageMapName, reviewCoverageTestFile)
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "expected non-empty %s table in %s", reviewCoverageMapName, reviewCoverageTestFile)
 			return
 		}
 		seen := make(map[string]bool, len(covered))
@@ -47,19 +48,19 @@ var reviewFileChangesCoverage = []invariants.Invariant{{
 					site := f.Site(ident.Pos())
 					seen[site] = true
 					if !covered[site] {
-						r.ReportAt(ident.Pos(), "ReviewFileChanges caller %s is missing from %s in %s", site, reviewCoverageMapName, reviewCoverageTestFile)
+						r.ReportAt(ident.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: site}, "ReviewFileChanges caller %s is missing from %s in %s", site, reviewCoverageMapName, reviewCoverageTestFile)
 					}
 					return true
 				})
 			}
 		}
 		if len(seen) == 0 {
-			r.Report("expected at least one production caller of tools.ToolContext.ReviewFileChanges")
+			r.Report(invariants.ID{Call: "check", Finding: "violation"}, "expected at least one production caller of tools.ToolContext.ReviewFileChanges")
 			return
 		}
 		for site := range covered {
 			if !seen[site] {
-				r.Report("stale entry %s in %s (%s) does not call tools.ToolContext.ReviewFileChanges", site, reviewCoverageMapName, reviewCoverageTestFile)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "stale entry %s in %s (%s) does not call tools.ToolContext.ReviewFileChanges", site, reviewCoverageMapName, reviewCoverageTestFile)
 			}
 		}
 	},

@@ -191,10 +191,11 @@ func TestAChangeOfAUnitIsMadeOnceOrRefused(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "change.db")
 	const sessionID = "coord-change"
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	insertWorkflowRun(t, sqlDB, "wf-change", sessionID)
 	records := workerrecords.New(sqlDB)
 	svcs := worker.NewSQLServices(sqlDB, 8)
 	rt := workertopology.New(records, svcs.Queue, svcs.Tasks)
-	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir()},
+	batch, units, err := rt.CreateBatch(t.Context(), orchestration.TopologyBatch{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), WorkflowRunID: "wf-change"},
 		[]orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths"}})
 	testutil.FailErr(t, "create batch", err)
 	changes := func() (n int) {
@@ -215,9 +216,14 @@ func TestAChangeOfAUnitIsMadeOnceOrRefused(t *testing.T) {
 	// The answer of the change got lost, so the runtime still holds the old unit.
 	restoredSvcs := worker.NewSQLServices(sqlDB, 8)
 	restored := workertopology.New(records, restoredSvcs.Queue, restoredSvcs.Tasks)
-	_, _, err = restored.CreateBatch(t.Context(), *batch, units)
+	restoredBatchID, found, err := restored.BatchByWorkflowRun(t.Context(), "wf-change")
+	testutil.FailErr(t, "restore batch", err)
+	if !found {
+		t.Fatal("restored batch not found")
+	}
+	_, err = restored.ListUnits(t.Context(), restoredBatchID)
 	testutil.FailErr(t, "hold the old unit", err)
-	testutil.FailErr(t, "ask for the change again", restored.UpdateUnit(t.Context(), "change", batch.ID, change))
+	testutil.FailErr(t, "ask for the change again", restored.UpdateUnit(t.Context(), "change", restoredBatchID, change))
 	if changes() != 1 {
 		t.Fatalf("changes stored = %d", changes())
 	}

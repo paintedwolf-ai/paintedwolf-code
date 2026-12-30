@@ -1571,8 +1571,6 @@ components:
       $ref: components/schemas/settings/review.yaml#/components/schemas/ReviewSettingsResponse
     UpdateReviewSettingsRequest:
       $ref: components/schemas/settings/review.yaml#/components/schemas/UpdateReviewSettingsRequest
-    SkipReviewPathRequest:
-      $ref: components/schemas/settings/review.yaml#/components/schemas/SkipReviewPathRequest
     VerifySettingsResponse:
       $ref: components/schemas/settings/verification.yaml#/components/schemas/VerifySettingsResponse
     UpdateVerifySettingsRequest:

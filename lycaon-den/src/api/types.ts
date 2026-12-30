@@ -10817,12 +10817,6 @@ export interface components {
             /** @description Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently. */
             expected_revision?: string;
         };
-        SkipReviewPathRequest: {
-            path: string;
-            tool?: string;
-            /** @enum {string} */
-            mode: "day" | "always";
-        };
         VerifySettingsResponse: {
             scope: components["schemas"]["SettingsScope"];
             test: string;
@@ -35562,7 +35556,6 @@ export type InheritedContentReviewRule = components["schemas"]["InheritedContent
 export type ContentReviewSkip = components["schemas"]["ContentReviewSkip"];
 export type ReviewSettingsResponse = components["schemas"]["ReviewSettingsResponse"];
 export type UpdateReviewSettingsRequest = components["schemas"]["UpdateReviewSettingsRequest"];
-export type SkipReviewPathRequest = components["schemas"]["SkipReviewPathRequest"];
 export type VerifySettingsResponse = components["schemas"]["VerifySettingsResponse"];
 export type UpdateVerifySettingsRequest = components["schemas"]["UpdateVerifySettingsRequest"];
 export type SecurityScannersSettingsResponse = components["schemas"]["SecurityScannersSettingsResponse"];

@@ -263,6 +263,7 @@ var detectionPacks = []invariants.Invariant{{
 	// tools paired with TargetFile, so future file-writing tools cannot be
 	// missed silently.
 	Name:    "detection-pack-file-write-rules-select-written-file",
+	Claim:   "Detection-pack rules covering file writes select on WrittenFile rather than pairing a Tool list with TargetFile.",
 	Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf/security/host/detection-packs")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.Tree("lycaon/config/packs/painted-wolf/security/host/detection-packs", ".yml", ".yaml") {
@@ -271,7 +272,7 @@ var detectionPacks = []invariants.Invariant{{
 			}
 			var raw map[string]any
 			if err := yaml.Unmarshal(f.Bytes(), &raw); err != nil {
-				r.Report("%s: %v", f.Rel, err)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s: %v", f.Rel, err)
 				continue
 			}
 			det, _ := raw["detection"].(map[string]any)
@@ -297,11 +298,11 @@ var detectionPacks = []invariants.Invariant{{
 				}
 			}
 			if hasToolList && hasTargetFile {
-				r.Report("%s pairs a Tool list with TargetFile; select WrittenFile instead", f.Rel)
+				r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s pairs a Tool list with TargetFile; select WrittenFile instead", f.Rel)
 			}
 			if strings.HasPrefix(f.Rel, "credential-stores/rules/") || strings.HasPrefix(f.Rel, "key-material/rules/") {
 				if hasTargetFile || !hasWrittenFile {
-					r.Report("%s is a floor write rule and must select on WrittenFile rather than TargetFile", f.Rel)
+					r.Report(invariants.ID{Call: "check", Finding: "violation"}, "%s is a floor write rule and must select on WrittenFile rather than TargetFile", f.Rel)
 				}
 			}
 		}

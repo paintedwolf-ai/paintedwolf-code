@@ -52,7 +52,7 @@ func TestReadOpenedWithMarksWriteDuringReadUnstable(t *testing.T) {
 		observed = true
 	})
 
-	data, release, err := revisions.readOpenedWith(ctx, tc, resolved, file, 1<<20, func(r io.Reader) ([]byte, func(), error) {
+	data, _, release, err := revisions.readOpenedWith(ctx, tc, resolved, file, 1<<20, func(r io.Reader) ([]byte, func(), error) {
 		// Modify the open file on disk between obsBefore and obsAfter.
 		if writeErr := os.WriteFile(path, []byte("package p\nfunc A() {} // changed during read\n"), 0o600); writeErr != nil {
 			return nil, nil, writeErr

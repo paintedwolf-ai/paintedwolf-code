@@ -9879,13 +9879,6 @@ type SkillActivation struct {
 	AllowedTools string `json:"allowed_tools,omitempty"`
 }
 
-// SkipReviewPathRequest
-type SkipReviewPathRequest struct {
-	Path string `json:"path"`
-	Tool string `json:"tool,omitempty"`
-	Mode string `json:"mode"`
-}
-
 // SourceAttributedText Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes.
 type SourceAttributedText struct {
 	Index        uint32              `json:"index"`

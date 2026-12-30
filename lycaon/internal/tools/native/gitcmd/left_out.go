@@ -133,7 +133,7 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 			return nil, diagnostics, status, err
 		}
 		before := len(excluded)
-		for name := range strings.SplitSeq(names.String(), "\x00") {
+		for _, name := range strings.Split(names.String(), "\x00") {
 			// Git may put an empty line between a commit and its files.
 			name = strings.TrimPrefix(name, "\n")
 			if args[0] == "status" && len(name) > 3 {
@@ -429,7 +429,7 @@ func (r leavingRead) treeLines(ctx context.Context, args []string, base string, 
 		// Git reports its own error for the form as written.
 		return lines, err
 	}
-	for name := range strings.SplitSeq(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
+	for _, name := range strings.Split(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
 		lines.keep = append(lines.keep, !files.Leave(filepath.Join(base, filepath.FromSlash(name))))
 	}
 	return lines, nil

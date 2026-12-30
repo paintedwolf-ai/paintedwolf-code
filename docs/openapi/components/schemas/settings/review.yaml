@@ -116,20 +116,3 @@ components:
         expected_revision:
           type: string
           description: Optional revision from the prior snapshot; when supplied, PATCH fails with 409 if the layer changed concurrently.
-    SkipReviewPathRequest:
-      x-go-generate: true
-      type: object
-      required:
-      - path
-      - mode
-      additionalProperties: false
-      properties:
-        path:
-          type: string
-        tool:
-          type: string
-        mode:
-          type: string
-          enum:
-          - day
-          - always

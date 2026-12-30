@@ -199,29 +199,36 @@ func checkCategoryReach(
 		testutil.FailErr(t, "NewApprovalStoreAt", err)
 		_, err = store.UpsertGlobalGrant(ApprovalGrant{
 			ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategoryLocalPort, Pattern: lp.Pattern(),
-			LocalPort: lp, ProjectID: grantProjectID, ExpiresAt: &future, GrantedByPersonID: testutil.HostOwner().ID,
+			Title: "Local port 8080", LocalPort: lp, ProjectID: grantProjectID, ExpiresAt: &future, GrantedByPersonID: testutil.HostOwner().ID,
 		})
 		testutil.FailErr(t, "UpsertGlobalGrant local_port", err)
 		g := &RuleApprovalGate{store: store}
 		gotCovered = len(g.PortGrants("", actionProjectID)) == 1
 	case hitl.ApprovalGrantCategorySecret:
 		fp := secretmatch.SecretFingerprint("sha256:secret-fp")
-		recipients := []secretmatch.Recipient{{ID: "dest-1", Surface: secretmatch.SurfaceModel}}
-		g := &RuleApprovalGate{
-			store: &ApprovalStore{
-				global: &ApprovalConfig{
-					Grants: []ApprovalGrant{{
-						ID: grant.ID, Scope: grant.Scope, Category: ApprovalCategorySecret,
-						Pattern:   secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{fp}),
-						ProjectID: grantProjectID, ExpiresAt: &future,
-						SecretFingerprints: []string{string(fp)},
-						SecretRecipients:   recipients,
-						Witness:            hitl.SecretReleaseWitness(recipients),
-					}},
-				},
-			},
+		recipients := []secretmatch.Recipient{{ID: "dest-1", Surface: secretmatch.SurfaceModel, Label: "Destination 1"}}
+		store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+		testutil.FailErr(t, "NewApprovalStoreAt", err)
+		_, err = store.UpsertGlobalGrant(ApprovalGrant{
+			ID: grant.ID, Scope: hitl.ApprovalGrantScopeProject, Category: ApprovalCategorySecret,
+			Title:     "Secret release",
+			Pattern:   secretmatch.FingerprintDigest([]secretmatch.SecretFingerprint{fp}),
+			ProjectID: grantProjectID, ExpiresAt: &future,
+			GrantedByPersonID:  testutil.HostOwner().ID,
+			SecretFingerprints: []string{string(fp)},
+			SecretRecipients:   recipients,
+			Witness:            hitl.SecretReleaseWitness(recipients),
+		})
+		if grantProjectID == "" {
+			if err == nil {
+				t.Fatal("UpsertGlobalGrant secret without project succeeded, want rejection")
+			}
+			gotCovered = false
+		} else {
+			testutil.FailErr(t, "UpsertGlobalGrant secret", err)
+			g := &RuleApprovalGate{store: store}
+			gotCovered = g.SecretFingerprintsCovered("", actionProjectID, "dest-1", string(secretmatch.SurfaceModel), []string{string(fp)})
 		}
-		gotCovered = g.SecretFingerprintsCovered("", actionProjectID, "dest-1", string(secretmatch.SurfaceModel), []string{string(fp)})
 	case hitl.ApprovalGrantCategorySecretRedact:
 		fp := secretmatch.SecretFingerprint("sha256:redact-fp")
 		g := &RuleApprovalGate{

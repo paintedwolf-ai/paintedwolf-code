@@ -65,12 +65,12 @@ func namedFiles(argv commandprogram.BoundArgv, parsed *command, directory string
 }
 
 // revisionFile resolves the PATH of REV:PATH: from dir when it starts with a dot
-// segment, else from the repository's root.
-func revisionFile(dir, root, named string) string {
+// segment, else from the repository's top folder.
+func revisionFile(dir, repoDir, named string) string {
 	if named == "." || named == ".." || strings.HasPrefix(named, "./") || strings.HasPrefix(named, "../") {
 		return filepath.Join(dir, filepath.FromSlash(named))
 	}
-	return filepath.Join(root, filepath.FromSlash(named))
+	return filepath.Join(repoDir, filepath.FromSlash(named))
 }
 
 // revisionPath returns the PATH of a REV:PATH or :[STAGE:]PATH operand. A colon

@@ -17,7 +17,8 @@ var writeClassification = []invariants.Invariant{{
 	// Deciding whether a tool call writes files belongs to toolcontract.WritesFiles.
 	// No package outside internal/toolcontract may re-derive that answer by name
 	// or by combining MutatesContent with file-change contract fields.
-	Name: "write-classification-single-owner",
+	Name:  "write-classification-single-owner",
+	Claim: "Deciding whether a tool call writes files belongs solely to toolcontract.WritesFiles.",
 	Anchors: []invariants.Anchor{
 		invariants.Func(toolContractPackageDir, "WritesFiles"),
 		invariants.Func(toolContractPackageDir, "MutatesContent"),
@@ -82,7 +83,7 @@ func checkWriteClassificationSingleOwner(r *invariants.Run) {
 					return true
 				})
 				if usesMutationAxis && usesFileChangeAxis {
-					r.ReportAt(fn.Pos(), fn.Name.Name, "%s combines content/path mutation checks with file-change contract fields; call toolcontract.WritesFiles instead", fn.Name.Name)
+					r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: fn.Name.Name}, "%s combines content/path mutation checks with file-change contract fields; call toolcontract.WritesFiles instead", fn.Name.Name)
 				}
 			}
 		}

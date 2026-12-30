@@ -100,7 +100,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			answered()
 			continue
 		}
-		named := hitl.NamedReads(action, result.Decision)
+		named := hitl.NamedReadsForStatement(action, result.Decision)
 		_, err = e.Approvals.awaitActionApproval(ctx, action, action.Invocation.Args, tc, result)
 		if err == nil && read.At != "" {
 			tc.Files.ProgramReads.OpenAt(named, read.At)

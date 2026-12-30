@@ -53,16 +53,19 @@ import (
 // invariant review-file-changes-callers-covered-by-refusal-table discovers
 // callers by type and fails if a new caller is missing from this map.
 var noChangesNothingReviewCallers = map[string]string{
-	"internal/toolhost/editor_bridge.go:ReviewOpenMove":                "python_move",
-	"internal/toolhost/editor_bridge.go:applyReviewed":                 "python_write",
-	"internal/tools/native/batch_review.go:ReviewBatch":                "native_rm",
-	"internal/tools/native/batch_review.go:ReviewCoupledBatch":         "native_gzip",
-	"internal/tools/native/editor_document.go:landEditedText":          "document_edit",
-	"internal/tools/native/git_restore_review.go:reviewGitFiles":       "git_checkout_paths",
-	"internal/tools/native/gitcmd/file_mutation.go:reviewContext":      "git_rm",
-	"internal/tools/native/source_approval.go:reviewAgentMutation":     "native_mv",
-	"internal/tools/native/source_approval.go:reviewHeldAgentMutation": "python_write",
-	"internal/tools/native/write_pinned.go:landPinnedText":             "document_edit_pinned",
+	"internal/toolhost/editor_bridge.go:(*editorDocumentsBridge).ReviewOpenMove": "python_move",
+	"internal/toolhost/editor_bridge.go:(*editorDocumentsBridge).applyReviewed":  "python_write",
+	"internal/tools/file_change_review.go:ToolContext.ReviewSeparateFileChanges": "native_rm",
+	"internal/tools/native/batch_review.go:ReviewBatch":                          "native_rm",
+	"internal/tools/native/batch_review.go:ReviewCoupledBatch":                   "native_gzip",
+	"internal/tools/native/editor_document.go:landEditedText":                    "document_edit",
+	"internal/tools/native/git_restore_review.go:reviewGitFiles":                 "git_checkout_paths",
+	"internal/tools/native/gitcmd/file_mutation.go:(*fileMutation).reviewContext": "git_rm",
+	"internal/tools/native/source_approval.go:reviewAgentMutation":               "native_mv",
+	"internal/tools/native/source_approval.go:reviewHeldAgentMutation":           "python_write",
+	"internal/tools/native/write_pinned.go:landPinnedText":                       "document_edit_pinned",
+	"internal/worker/overlay_tools.go:RegisterOverlayTools":                      "document_edit",
+	"internal/workflow/persist_tools.go:RegisterPersistTool":                     "document_edit",
 }
 
 type noChangeFixture struct {

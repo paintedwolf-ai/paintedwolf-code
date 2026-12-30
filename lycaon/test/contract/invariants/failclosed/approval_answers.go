@@ -67,8 +67,9 @@ func approvalCardsDeliverTheirAnswer(r *invariants.Run) {
 		for opener, call := range openers {
 			key := files[opener] + ":" + opener.Name()
 			settles := slices.ContainsFunc(calls[opener], func(callee *types.Func) bool { return slices.Contains(calls[callee], wait) })
-			if !waits[opener] && !settles && !r.Exempt(key) {
-				r.ReportAt(call.Pos(), key, "%s opens an approval card and nothing in its package waits for the answer", key)
+			id := invariants.ID{Call: "check", Finding: "violation", Key: key}
+			if !waits[opener] && !settles && !r.Exempt(id) {
+				r.ReportAt(call.Pos(), id, "%s opens an approval card and nothing in its package waits for the answer", key)
 			}
 		}
 	}
@@ -172,8 +173,9 @@ func checkpointRegistrationsEndFromStoredState(r *invariants.Run) {
 				key := rel + ":" + caller.Name()
 				if finishCalls := findDirectCallsByName(pkg.Info, fn.Body, "FinishCheckpoint"); len(finishCalls) > 0 {
 					cleared++
-					if !readsState(calls[caller]) && !r.Exempt(key) {
-						r.ReportAt(finishCalls[0].Pos(), key, "%s clears a checkpoint registration without reading its stored state via PollCheckpoint", key)
+					id := invariants.ID{Call: "check", Finding: "violation", Key: key}
+					if !readsState(calls[caller]) && !r.Exempt(id) {
+						r.ReportAt(finishCalls[0].Pos(), id, "%s clears a checkpoint registration without reading its stored state via PollCheckpoint", key)
 					}
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -187,8 +189,9 @@ func checkpointRegistrationsEndFromStoredState(r *invariants.Run) {
 					}
 					cleared++
 					litCalls := collectDirectBodyCalls(pkg.Info, lit.Body)
-					if !readsState(litCalls) && !r.Exempt(key) {
-						r.ReportAt(finishCalls[0].Pos(), key, "%s closure clears a checkpoint registration without reading its stored state via PollCheckpoint", key)
+					id := invariants.ID{Call: "check", Finding: "violation", Key: key}
+					if !readsState(litCalls) && !r.Exempt(id) {
+						r.ReportAt(finishCalls[0].Pos(), id, "%s closure clears a checkpoint registration without reading its stored state via PollCheckpoint", key)
 					}
 					return true
 				})

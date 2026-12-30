@@ -494,8 +494,8 @@ func TestAnAnswerAboutASensitiveFileOpensThatFileForReading(t *testing.T) {
 		if plans := allowEveryCard(t, s); len(plans) != 0 {
 			t.Errorf("%d approvals, want 0: %v", len(plans), asked(plans))
 		}
-		if body := s.result(t); !strings.Contains(body, "COMMAND_SYNTAX_UNSUPPORTED") {
-			t.Errorf("result = %q, want COMMAND_SYNTAX_UNSUPPORTED", body)
+		if !s.resultNames(t, "COMMAND_SYNTAX_UNSUPPORTED") {
+			t.Errorf("expected COMMAND_SYNTAX_UNSUPPORTED refusal")
 		}
 	})
 }

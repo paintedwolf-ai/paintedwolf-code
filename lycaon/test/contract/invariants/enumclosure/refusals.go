@@ -12,10 +12,11 @@ const refusalPolicyDir = "lycaon/config/packs/painted-wolf/security/policy/"
 
 var refusalRecoveryRule = invariants.Invariant{
 	Name:    "refusal-recoveries-name-their-request",
+	Claim:   "Every confine.RefusalRecovery constant is named as capability_request.<field> in an after-refusal policy.",
 	Anchors: []invariants.Anchor{invariants.Decl("internal/confine", "RefusalRecovery"), invariants.Dir(strings.TrimSuffix(refusalPolicyDir, "/"))},
 	Exempt: []invariants.Exemption{
-		{Key: "RecoverNone", Reason: "a floor no approval opens"},
-		{Key: "RecoverOutboundPort", Reason: "the kernel reports a port without its address, so no exact request is known"},
+		{Call: "check", Finding: "violation", Key: "RecoverNone", Reason: "a floor no approval opens"},
+		{Call: "check", Finding: "violation", Key: "RecoverOutboundPort", Reason: "the kernel reports a port without its address, so no exact request is known"},
 	},
 	Check: refusalRecoveriesNameTheirRequest,
 }
@@ -37,8 +38,9 @@ func refusalRecoveriesNameTheirRequest(r *invariants.Run) {
 	for _, name := range sortedKeys(recoveries) {
 		c := recoveries[name]
 		field := constant.StringVal(c.Val())
-		if !strings.Contains(policies.String(), "capability_request."+field) && !r.Exempt(name) {
-			r.ReportAt(c.Pos(), "no after-refusal policy names capability_request.%s for confine.%s", field, name)
+		id := invariants.ID{Call: "check", Finding: "violation", Key: name}
+		if !strings.Contains(policies.String(), "capability_request."+field) && !r.Exempt(id) {
+			r.ReportAt(c.Pos(), id, "no after-refusal policy names capability_request.%s for confine.%s", field, name)
 		}
 	}
 }

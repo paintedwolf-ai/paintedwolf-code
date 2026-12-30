@@ -30,10 +30,7 @@ export function ContentApplyBody(props: ApprovalCardProps) {
     [CONTENT_REVIEW_SKIP_DURATION.DAY]: { title: copy.grantMenu.skipDay, meta: copy.grantMenu.skipDayMeta },
     [CONTENT_REVIEW_SKIP_DURATION.ALWAYS]: { title: copy.grantMenu.skipAlways, meta: copy.grantMenu.skipAlwaysMeta },
   };
-  const skipDurations: readonly ContentReviewSkipDuration[] = [
-    CONTENT_REVIEW_SKIP_DURATION.DAY,
-    CONTENT_REVIEW_SKIP_DURATION.ALWAYS,
-  ];
+  const skipDurations: readonly ContentReviewSkipDuration[] = Object.values(CONTENT_REVIEW_SKIP_DURATION);
 
   const wholeOnly = () => Boolean(payload()?.whole_only);
   const hasHunks = () => !wholeOnly() && hunks().length > 0;

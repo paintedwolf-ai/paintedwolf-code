@@ -733,7 +733,7 @@ func ProgramReads(action ProposedAction, decision *gate.Decision) []ProgramRead 
 			return nil
 		}
 	}
-	reads, complete := namedReads(action, decision)
+	reads, complete := namedReads(action, decision, false)
 	if !complete {
 		return nil
 	}
@@ -743,13 +743,21 @@ func ProgramReads(action ProposedAction, decision *gate.Decision) []ProgramRead 
 // NamedReads names the places a card shows for reading, whatever else it asks
 // about. Another command may take these over from it and nothing more.
 func NamedReads(action ProposedAction, decision *gate.Decision) []ProgramRead {
-	reads, _ := namedReads(action, decision)
+	reads, _ := namedReads(action, decision, false)
+	return reads
+}
+
+// NamedReadsForStatement returns the read places named on a card for one
+// statement so repeated executions of that exact statement (for example in a
+// loop) reuse its answer while the file stays unchanged.
+func NamedReadsForStatement(action ProposedAction, decision *gate.Decision) []ProgramRead {
+	reads, _ := namedReads(action, decision, true)
 	return reads
 }
 
 // namedReads leaves out a sensitive place that the card's own command does not
 // read as one file and nothing else; complete reports that there was none.
-func namedReads(action ProposedAction, decision *gate.Decision) (reads []ProgramRead, complete bool) {
+func namedReads(action ProposedAction, decision *gate.Decision, sameStatement bool) (reads []ProgramRead, complete bool) {
 	if decision == nil || decision.File == nil {
 		return nil, true
 	}
@@ -766,7 +774,7 @@ func namedReads(action ProposedAction, decision *gate.Decision) (reads []Program
 			Place:     pathgrant.Path{Path: subject.Path, Access: pathgrant.AccessRead, Tree: subject.Folder},
 			Sensitive: slices.Contains(sensitive, subject.Path),
 		}
-		if read.Sensitive && (subject.Folder || !action.Invocation.OnlyReads || !readsContent(action, subject.Path)) {
+		if read.Sensitive && (subject.Folder || (!sameStatement && !action.Invocation.OnlyReads) || !readsContent(action, subject.Path)) {
 			complete = false
 			continue
 		}

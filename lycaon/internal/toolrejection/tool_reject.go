@@ -47,13 +47,15 @@ type ToolReject struct {
 	cause         error
 }
 
-// WithCause attaches the underlying typed error to a ToolReject for errors.Is/As
-// inspection without exposing it as rendered model prose.
+// WithCause attaches the underlying typed error to a copy of ToolReject for
+// errors.Is/As inspection without exposing it as rendered model prose.
 func (e *ToolReject) WithCause(err error) *ToolReject {
-	if e != nil {
-		e.cause = err
+	if e == nil {
+		return nil
 	}
-	return e
+	copied := e.Clone()
+	copied.cause = err
+	return copied
 }
 
 func (e *ToolReject) Unwrap() error {
