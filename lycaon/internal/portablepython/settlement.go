@@ -12,13 +12,10 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // FileReview answers for all file changes of one program together.
 type FileReview struct {
-	// Changes is what a person sees.
-	Changes []api.ApprovalFileChange
 	// Admit asks for every change. It changes nothing.
 	Admit func(ctx context.Context) error
 }
@@ -138,9 +135,8 @@ func (s *settlement) collect(plan *settlementPlan) error {
 	return nil
 }
 
-// ask gets every answer that a person or a rule can give. Files come after the
-// rows: a change to rows that needs a person ends the program at once, while a
-// change to files waits for the answer.
+// Prepare database changes before asking about the files. An invalid
+// database change ends the program without a question.
 func (s *settlement) ask(ctx context.Context, plan *settlementPlan) error {
 	if err := s.current(ctx); err != nil {
 		return err
@@ -153,7 +149,7 @@ func (s *settlement) ask(ctx context.Context, plan *settlementPlan) error {
 		}
 	}
 	if len(plan.roots) > 0 {
-		if err := s.session.askRoots(ctx, s.id, plan, files.Changes); err != nil {
+		if err := s.session.preflightRoots(ctx, s.id, plan); err != nil {
 			return err
 		}
 	}
@@ -231,15 +227,10 @@ func (s *settlement) carryOut(ctx context.Context, plan *settlementPlan, record 
 		slog.WarnContext(ctx, "the record of a finished Python change could not be closed", "execution_id", record.ExecutionID, "error", err)
 		err = nil
 	}
-	databases := record.Databases()
-	if s.session != nil && databases != nil {
-		}
-	return databases, record.Files, err
+	return record.Databases(), record.Files, err
 }
 
-
-// refuse answers for a settlement that changed nothing. What was approved for
-// it stays approved for the next attempt.
+// refuse reports why a settlement ended before publishing any change.
 func (s *settlement) refuse(plan *settlementPlan, err error) (*DatabaseSettlement, *pythonruntime.SettlementReport, error) {
 	var conflict *pythondocuments.RevisionConflictError
 	var refused *toolrejection.ChangeRefused
@@ -315,9 +306,9 @@ func (s *workspaceSession) changedRootCount() int {
 	return n
 }
 
-// askRoots describes the change to every database and then asks for each. A
-// database whose staged rows equal its saved ones leaves the plan.
-func (s *workspaceSession) askRoots(ctx context.Context, execution string, plan *settlementPlan, _ []api.ApprovalFileChange) error {
+// Ignore databases whose staged rows equal their saved ones. Each remaining
+// change must match the same set of generations and digests.
+func (s *workspaceSession) preflightRoots(ctx context.Context, execution string, plan *settlementPlan) error {
 	bases, digests := map[string]int64{}, map[string]string{}
 	changed := plan.roots[:0]
 	for _, r := range plan.roots {
@@ -358,7 +349,6 @@ func (s *workspaceSession) askRoots(ctx context.Context, execution string, plan 
 	return nil
 }
 
-
 // prepareRoots takes the writer of every database and imports the changes into
 // prepared images, where they can still fail without changing anything.
 func (s *workspaceSession) prepareRoots(ctx context.Context, plan *settlementPlan) error {
@@ -386,9 +376,8 @@ func (s *workspaceSession) prepareRoots(ctx context.Context, plan *settlementPla
 		if len(result.Commits) == 0 {
 			return fmt.Errorf("database %s committed nothing", r.name)
 		}
-		generation := result.Commits[len(result.Commits)-1].Generation
 		r.outcome.describe(summary)
-		r.outcome.Generation, r.outcome.RestoreGeneration, r.outcome.RestoreAvailable = generation, generation, summary.Destructive
+		r.outcome.Generation = result.Commits[len(result.Commits)-1].Generation
 	}
 	return nil
 }

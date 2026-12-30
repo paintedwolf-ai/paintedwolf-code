@@ -96,7 +96,6 @@ func (r SettlementRecord) Databases() *DatabaseSettlement {
 	out := &DatabaseSettlement{Outcome: r.Outcome, ExecutionID: r.ExecutionID, Roots: len(r.Roots), DiscardedStatements: r.DiscardedStatements}
 	for _, root := range r.Roots {
 		out.RootOutcomes = append(out.RootOutcomes, root.DatabaseRootOutcome)
-		out.RestoreAvailable = out.RestoreAvailable || root.Outcome == DatabasePublished && root.RestoreAvailable
 	}
 	return out
 }

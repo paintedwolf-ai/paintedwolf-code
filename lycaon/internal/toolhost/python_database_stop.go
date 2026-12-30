@@ -17,7 +17,7 @@ func PythonChangesStop(ds *portablepython.DatabaseSettlement, files *pythonrunti
 	if ds != nil && (ds.Outcome == portablepython.DatabaseRefused || ds.Outcome == portablepython.DatabaseDiscarded) {
 		return refusedDatabasesStop(ds)
 	}
-	return incompleteChangesStop(ds, files)
+	return missingChangesStop("python", programChanges{databases: ds, files: files})
 }
 
 // refusedDatabasesStop reports databases that kept what they had. Nothing else
@@ -37,12 +37,11 @@ func refusedDatabasesStop(ds *portablepython.DatabaseSettlement) *toolrejection.
 		noteDatabaseShape(data, shell.UnsupportedShapeReason(reason))
 		return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
 	}
-	data["database_kind"] = settlementKind(ds, reason)
 	stop := policycode.CommandDatabaseStopped
 	if ds.Outcome == portablepython.DatabaseDiscarded {
 		data["database_discarded"] = true
 	} else {
-		stop = classifyRefusedSettlement(data, reason, settlementReviewPending(ds))
+		stop = classifyRefusedSettlement(data, reason)
 	}
 	return &toolrejection.ToolReject{Code: stop, Data: data, NoFallback: true}
 }
@@ -51,15 +50,6 @@ func refusedDatabasesStop(ds *portablepython.DatabaseSettlement) *toolrejection.
 type programChanges struct {
 	databases *portablepython.DatabaseSettlement
 	files     *pythonruntime.SettlementReport
-}
-
-// incompleteChangesStop reports the changes that were not made. Without any, it
-// reports a review that a saved change did not reach.
-func incompleteChangesStop(ds *portablepython.DatabaseSettlement, files *pythonruntime.SettlementReport) *toolrejection.ToolReject {
-	if stop := missingChangesStop("python", programChanges{databases: ds, files: files}); stop != nil {
-		return stop
-	}
-	return undeliveredReviewStop(ds)
 }
 
 type missingChangeBuckets struct {
@@ -87,12 +77,10 @@ func sortedCompact(names []string) []string {
 func missingChangesStop(tool string, programs ...programChanges) *toolrejection.ToolReject {
 	var buckets missingChangeBuckets
 	var saved, held int64
-	restore := false
 	for _, program := range programs {
 		program.nameMissing(&buckets)
 		saved += program.saved()
 		held += program.held()
-		restore = restore || program.databases != nil && program.databases.RestoreAvailable
 	}
 	if buckets.empty() {
 		return nil
@@ -103,9 +91,6 @@ func missingChangesStop(tool string, programs ...programChanges) *toolrejection.
 		"program_effects_final":     len(buckets.waiting) == 0,
 		"program_completed_effects": saved + held,
 		"program_uncertain_effects": int64(len(buckets.unresolved)),
-	}
-	if restore {
-		data["database_restore_available"] = true
 	}
 	if len(buckets.conflicted) > 0 {
 		data["changes_conflicted"] = sortedCompact(buckets.conflicted)
@@ -207,28 +192,6 @@ func (p programChanges) failed(reasons ...pythonruntime.FileChangeFailure) (n in
 	return n
 }
 
-// undeliveredReviewStop reports edits that were asked for in a saved database and
-// did not reach their review.
-func undeliveredReviewStop(ds *portablepython.DatabaseSettlement) *toolrejection.ToolReject {
-	if ds == nil {
-		return nil
-	}
-	at := slices.IndexFunc(ds.RootOutcomes, func(root portablepython.DatabaseRootOutcome) bool { return root.Reason != "" })
-	if at < 0 {
-		return nil
-	}
-	saved := programChanges{databases: ds}.saved()
-	data := map[string]any{
-		"tool":                      "python",
-		"database_commits":          saved,
-		"database_kind":             ds.RootOutcomes[at].Reason,
-		"program_effects_final":     true,
-		"program_completed_effects": saved,
-		"program_uncertain_effects": int64(0),
-	}
-	return &toolrejection.ToolReject{Code: classifyDatabaseKind(data, shell.ErrorKind(ds.RootOutcomes[at].Reason), nil), Data: data, NoFallback: true}
-}
-
 func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policycode.Code, reason string, objects []string) {
 	code = ds.Code
 	reason = ds.Reason
@@ -249,36 +212,23 @@ func settlementFailureDetail(ds *portablepython.DatabaseSettlement) (code policy
 	return code, reason, objects
 }
 
-func settlementKind(ds *portablepython.DatabaseSettlement, reason string) string {
-	if reason != "" {
-		return reason
-	}
-	return string(ds.Outcome)
-}
-
-// settlementReviewPending reports whether a person can still authorize the
-// refused change. Any other approval refusal is final for this invocation.
-func settlementReviewPending(ds *portablepython.DatabaseSettlement) bool {
-	return slices.ContainsFunc(ds.RootOutcomes, func(ro portablepython.DatabaseRootOutcome) bool {
-		return ro.ReviewPending
-	})
-}
-
 // classifyRefusedSettlement records the refusal's typed cause and returns the
 // code for it. The codes agree with DatabaseStop for the same shell kind.
-func classifyRefusedSettlement(data map[string]any, reason string, reviewPending bool) policycode.Code {
+func classifyRefusedSettlement(data map[string]any, reason string) policycode.Code {
 	switch reason {
-	case "stale_generation", "schema_changed", "root_replaced", "changeset_conflict":
+	case "stale_generation", "schema_changed", portablepython.DatabaseReplacedReason, "changeset_conflict", portablepython.FileConflictReason:
 		data["database_conflict"] = true
 		return policycode.CommandDatabaseStopped
 	case portablepython.FileChangeRefusedReason:
-		data["database_denied"] = true
-		if reviewPending {
-			data["database_review"] = true
-		}
-		return policycode.CommandDatabaseStopped
+		reason = string(shell.Admission)
 	}
-	return classifyDatabaseKind(data, shell.ErrorKind(reason), nil)
+	stop := projectpaths.DatabaseStop(shell.ErrorKind(reason), nil, shell.Result{})
+	for k, v := range stop.Data {
+		if _, exists := data[k]; !exists {
+			data[k] = v
+		}
+	}
+	return stop.Code
 }
 
 func noteDatabaseShape(data map[string]any, reason shell.UnsupportedShapeReason) {
@@ -288,14 +238,4 @@ func noteDatabaseShape(data map[string]any, reason shell.UnsupportedShapeReason)
 	case shell.ShapeNullableKey:
 		data["database_shape_nullable_key"] = true
 	}
-}
-
-func classifyDatabaseKind(data map[string]any, kind shell.ErrorKind, err error) policycode.Code {
-	stop := projectpaths.DatabaseStop(kind, err, shell.Result{})
-	for k, v := range stop.Data {
-		if _, exists := data[k]; !exists {
-			data[k] = v
-		}
-	}
-	return stop.Code
 }

@@ -646,9 +646,6 @@ host_facts:
  - name: paintedwolf.database_conflict
    type: bool
    diagnostic: true
- - name: paintedwolf.database_denied
-   type: bool
-   diagnostic: true
  - name: paintedwolf.database_discarded
    type: bool
    diagnostic: true
@@ -696,12 +693,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_relation
    type: string
-   diagnostic: true
- - name: paintedwolf.database_restore_available
-   type: bool
-   diagnostic: true
- - name: paintedwolf.database_review
-   type: bool
    diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool

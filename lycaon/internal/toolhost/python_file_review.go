@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func pythonSettlement(tc tools.ToolContext, door *native.PythonMutationDoor, editor *editorDocumentsBridge) portablepython.SettlementOptions {
@@ -50,11 +49,8 @@ func reviewPythonFiles(tc tools.ToolContext, door *native.PythonMutationDoor, ed
 			}
 			all = append(all, described...)
 		}
-		review := portablepython.FileReview{Admit: func(ctx context.Context) error { return tc.ReviewFileChanges(ctx, all...) }}
-		review.Changes = make([]api.ApprovalFileChange, len(all))
-		for i, change := range all {
-			review.Changes[i] = change.Preview
-		}
-		return review, nil
+		return portablepython.FileReview{Admit: func(ctx context.Context) error {
+			return tc.ReviewFileChanges(ctx, all...)
+		}}, nil
 	}
 }

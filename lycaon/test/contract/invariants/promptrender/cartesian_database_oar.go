@@ -194,11 +194,20 @@ func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproduce
 			wantCode: policycode.CommandDatabaseStopped,
 		},
 		{
+			name:       "file-conflict-before-publication",
+			settlement: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: portablepython.FileConflictReason},
+			wantCode:   policycode.CommandDatabaseStopped,
+		},
+		{
+			name:       "file-change-refused",
+			settlement: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: portablepython.FileChangeRefusedReason},
+			wantCode:   policycode.CommandDatabaseStopped,
+		},
+		{
 			name: "database-saved-file-changed-by-another",
 			settlement: &portablepython.DatabaseSettlement{
-				Outcome:          portablepython.DatabaseIncomplete,
-				RestoreAvailable: true,
-				RootOutcomes:     []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
+				Outcome:      portablepython.DatabaseIncomplete,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
 			},
 			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
 				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeConflict},

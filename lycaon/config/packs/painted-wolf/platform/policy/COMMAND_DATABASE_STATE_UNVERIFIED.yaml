@@ -26,7 +26,7 @@ x-paintedwolf-reasons:
   words:
     recovery:
       cause: The saved database requires recovery.
-      fix: Running it again does not help. Report that the saved database is damaged and that a new chat starts with a new one.
+      fix: Running it again does not help. Report that the app cannot use the saved database as it stands and that a new chat starts with a new one.
     stale:
       cause: The database or this session's access to it changed while the command ran.
       fix: Report the failed step and any confirmed effects.

@@ -3,7 +3,6 @@ package portablepython_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"testing"
 
@@ -13,38 +12,34 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A no to any one of a program's databases, or to its files, saves nothing at
-// all. The approvals that others gave are given back.
+// A refusal of the files also prevents the program's database changes.
 func TestARefusedChangeSavesNothing(t *testing.T) {
 	svc := newRealPortablePythonService(t)
 	declined := errors.New("declined")
 	for _, shape := range changeShapes() {
-		for _, refused := range []int{shape.databases} {
-			if refused == shape.databases && len(shape.after) == 0 {
-				continue
-			}
-			t.Run(fmt.Sprintf("%s/refused %d", shape, refused), func(t *testing.T) {
-				engine := newChangedChat(t, svc, shape).start(t, &interruption{})
-				defer engine.stop(t)
-				engine.request.Settlement.ReviewFiles = func(_ context.Context, changes []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
-					return portablepython.FileReview{Admit: func(context.Context) error {
-						if refused == shape.databases {
-							return declined
-						}
-						return nil
-					}}, nil
-				}
-				resp, err := engine.runChange(t)
-				testutil.FailErr(t, "run", err)
-				if resp.CleanCompletion || shape.databases > 0 && (resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused) {
-					t.Fatalf("answer %+v, databases %+v", resp, resp.Databases)
-				}
-				engine.requireWhole(t, false)
-				if n := engine.count(t, "SELECT count(*) FROM python_settlements"); n != 0 {
-					t.Errorf("a refused change left %d records", n)
-				}
-			})
+		if len(shape.after) == 0 {
+			continue
 		}
+		t.Run(shape.String(), func(t *testing.T) {
+			engine := newChangedChat(t, svc, shape).start(t, &interruption{})
+			defer engine.stop(t)
+			asked := 0
+			engine.request.Settlement.ReviewFiles = func(context.Context, []pythondocuments.StagedFileMutation) (portablepython.FileReview, error) {
+				return portablepython.FileReview{Admit: func(context.Context) error {
+					asked++
+					return declined
+				}}, nil
+			}
+			resp, err := engine.runChange(t)
+			testutil.FailErr(t, "run", err)
+			if asked != 1 || resp.CleanCompletion || shape.databases > 0 && (resp.Databases == nil || resp.Databases.Outcome != portablepython.DatabaseRefused) {
+				t.Fatalf("asked %d times, answer %+v, databases %+v", asked, resp, resp.Databases)
+			}
+			engine.requireWhole(t, false)
+			if n := engine.count(t, "SELECT count(*) FROM python_settlements"); n != 0 {
+				t.Errorf("a refused change left %d records", n)
+			}
+		})
 	}
 }
 

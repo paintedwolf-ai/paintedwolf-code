@@ -53,26 +53,22 @@ const (
 	DatabaseIncomplete DatabaseOutcome = "incomplete"
 	// DatabaseRefused: a check, a review or a conflict refused the changes and none was made.
 	DatabaseRefused DatabaseOutcome = "refused"
-	// DatabaseDiscarded: the program did not finish cleanly, so its staged changes were discarded.
+	// DatabaseDiscarded covers a failed program or writes left in an open transaction.
 	DatabaseDiscarded DatabaseOutcome = "discarded"
 )
 
 // DatabaseRootOutcome is what became of the changes to one database.
 type DatabaseRootOutcome struct {
-	Root              string          `json:"root"`
-	Outcome           DatabaseOutcome `json:"outcome"`
-	OperationID       string          `json:"operation_id,omitempty"`
-	Generation        int64           `json:"generation,omitempty"`
-	PriorGeneration   int64           `json:"prior_generation,omitempty"`
-	Objects           []string        `json:"objects,omitempty"`
-	Destructive       bool            `json:"destructive,omitempty"`
-	Digest            string          `json:"digest,omitempty"`
-	Code              policycode.Code `json:"code,omitzero"`
-	Reason            string          `json:"reason,omitempty"`
-	RestoreAvailable  bool            `json:"restore_available,omitempty"`
-	RestoreGeneration int64           `json:"restore_generation,omitempty"`
-	// ReviewPending means that a person can still allow the refused change.
-	ReviewPending bool `json:"review_pending,omitempty"`
+	Root            string          `json:"root"`
+	Outcome         DatabaseOutcome `json:"outcome"`
+	OperationID     string          `json:"operation_id,omitempty"`
+	Generation      int64           `json:"generation,omitempty"`
+	PriorGeneration int64           `json:"prior_generation,omitempty"`
+	Objects         []string        `json:"objects,omitempty"`
+	Destructive     bool            `json:"destructive,omitempty"`
+	Digest          string          `json:"digest,omitempty"`
+	Code            policycode.Code `json:"code,omitzero"`
+	Reason          string          `json:"reason,omitempty"`
 }
 
 // DatabaseSettlement is the settlement as a tool result reports it.
@@ -82,7 +78,6 @@ type DatabaseSettlement struct {
 	Roots               int                   `json:"roots"`
 	DiscardedStatements int                   `json:"discarded_statements,omitempty"`
 	RootOutcomes        []DatabaseRootOutcome `json:"root_outcomes,omitempty"`
-	RestoreAvailable    bool                  `json:"restore_available,omitempty"`
 	Code                policycode.Code       `json:"code,omitzero"`
 	Reason              string                `json:"reason,omitempty"`
 	Objects             []string              `json:"objects,omitempty"`
