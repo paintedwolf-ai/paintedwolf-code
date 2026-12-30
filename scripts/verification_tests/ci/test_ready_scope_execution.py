@@ -224,6 +224,11 @@ class ReadyDriftTests(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertIn(['codegen:wire-enums:check'], ready_scope.drift_runs({'full': False, 'paths': [path]}))
 
+    def test_lockfile_only_change_selects_den_types_drift_check(self):
+        with patch('ci_policy.impact.go_scope', return_value=[]):
+            runs = ready_scope.drift_runs({'full': False, 'paths': ['lycaon-den/bun.lock']})
+        self.assertIn(['codegen:den-types:check'], runs)
+
     def test_catalog_refuses_incomplete_drift_declarations(self):
         from verification_tests.ci.fixture_plan import plan
 
