@@ -242,12 +242,23 @@ corrupt_passes AS (
   WHERE (NOT json_valid(p.scanners_json) OR json_type(p.scanners_json) != 'array'
          OR NOT json_valid(p.required_roots_json) OR json_type(p.required_roots_json) != 'array'
          OR (
+           p.required_roots_json = '[]'
+           AND EXISTS (
+             SELECT 1 FROM json_each(p.scanners_json) AS sc
+             WHERE sc.type != 'text' OR TRIM(CAST(sc.value AS TEXT)) = ''
+           )
+         )
+         OR (
            p.required_roots_json != '[]'
            AND EXISTS (
              SELECT 1 FROM json_each(p.required_roots_json) AS rr
              WHERE rr.type != 'object'
                 OR TRIM(CAST(COALESCE(json_extract(rr.value, '$.root_id'), '') AS TEXT)) = ''
                 OR COALESCE(json_type(rr.value, '$.scanners'), '') != 'array'
+                OR EXISTS (
+                  SELECT 1 FROM json_each(rr.value, '$.scanners') AS sc
+                  WHERE sc.type != 'text' OR TRIM(CAST(sc.value AS TEXT)) = ''
+                )
            )
          ))
     AND (filter.canonical_path = ''
