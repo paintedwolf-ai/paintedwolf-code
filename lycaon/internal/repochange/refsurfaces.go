@@ -23,6 +23,7 @@ type refSurfaces struct {
 	gitDir       string
 	commonDir    string
 	worktreesDir string
+	logDir       string
 }
 
 func (s refSurfaces) index() string { return filepath.Join(s.gitDir, "index") }
@@ -64,12 +65,23 @@ func (s refSurfaces) checkoutFile(path string) bool {
 // A reader needs the registry and each administrative folder, but only
 // its own log tree. Other checkouts may share this same registry.
 func (s refSurfaces) needsFolder(folder string) bool {
-	return folder == s.gitDir || pathWithin(s.logs(), folder) ||
+	return folder == s.gitDir || pathWithin(s.logDir, folder) ||
 		s.ownCheckouts() && (folder == s.checkouts() || filepath.Dir(folder) == s.checkouts())
 }
 
 func (s refSurfaces) refs() string { return filepath.Join(s.commonDir, "refs") }
 func (s refSurfaces) logs() string { return filepath.Join(s.gitDir, "logs") }
+
+// Register the physical log directory once across checkouts. Each reader
+// still opens the files through its own Git path, even after a link moves.
+func (s refSurfaces) logNotice(path string) string {
+	if s.logDir != s.logs() && pathWithin(s.logDir, path) {
+		rel, _ := filepath.Rel(s.logDir, path)
+		return filepath.Join(s.logs(), rel)
+	}
+	return path
+}
+
 func (s refSurfaces) checkouts() string {
 	if s.worktreesDir != "" {
 		return s.worktreesDir

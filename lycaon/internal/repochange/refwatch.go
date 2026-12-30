@@ -3,6 +3,7 @@ package repochange
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -75,7 +76,11 @@ func (w *refObserver) read() gitLayout {
 	layout := gitLayout{state: layoutUnwatched, surfaces: refSurfaces{
 		gitDir: gitrepo.CanonicalDir(repo.GitDir), commonDir: gitrepo.CanonicalDir(repo.CommonDir),
 		worktreesDir: gitrepo.CanonicalDir(repo.WorktreesDir()),
+		logDir:       gitrepo.CanonicalDir(filepath.Join(repo.GitDir, "logs")),
 	}}
+	if layout.surfaces.logDir == "" {
+		layout.surfaces.logDir = layout.surfaces.logs()
+	}
 	if repo.Root == gitrepo.CanonicalDir(w.root) {
 		layout.state = layoutWatched
 	}
@@ -138,7 +143,10 @@ func (w *refObserver) look(ctx context.Context, asked uint64) (*repositoryRefs, 
 	}
 	if before != layoutUnread && to != from {
 		// Everything the root said about Git was about another checkout, or none.
-		changes = append(changes, refChange{reader: w, kind: HeadMoved}, refChange{reader: w, kind: IndexChanged})
+		changes = append(changes, refChange{reader: w, kind: HeadMoved})
+		if from.gitDir != to.gitDir || from.commonDir != to.commonDir || from.worktreesDir != to.worktreesDir {
+			changes = append(changes, refChange{reader: w, kind: IndexChanged})
+		}
 	}
 	w.mu.Lock()
 	w.layout, w.answered = layout.state, answered

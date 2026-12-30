@@ -316,9 +316,10 @@ func (r *repositoryRefs) replaced(ctx context.Context) []refChange {
 
 // observeOwn compares the own files one notice is about. A folder of logs that
 // came or went brings or takes files without a notice of their own.
-func (r *repositoryRefs) observeOwn(path string, removed, came bool) []refChange {
+func (r *repositoryRefs) observeOwn(notice string, removed, came bool) []refChange {
 	var changes []refChange
 	for reader := range r.readers {
+		path := reader.surfaces.logNotice(notice)
 		_, listed := reader.files.listed[path]
 		switch {
 		case path == reader.surfaces.commondir():
@@ -330,7 +331,7 @@ func (r *repositoryRefs) observeOwn(path string, removed, came bool) []refChange
 		ownCheckoutsDir := reader.surfaces.ownCheckouts() &&
 			(path == reader.surfaces.checkouts() || filepath.Dir(path) == reader.surfaces.checkouts())
 		replaced := (removed || came) && !pathWithin(r.surfaces.commonDir, path) && pathWithin(path, reader.surfaces.gitDir)
-		if replaced {
+		if replaced || path == reader.surfaces.logs() && (removed || came) {
 			r.confirm(reader)
 		}
 		if replaced || path == reader.surfaces.logs() || ownCheckoutsDir || reader.files.isUnlisted(path) || listed && (removed || came) {
@@ -350,13 +351,18 @@ func (r *repositoryRefs) confirm(reader *refObserver) {
 }
 
 func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
-	r.dropGoneFolders(reader.surfaces.logs())
+	r.dropGoneFolders(reader.surfaces.logDir)
 	paths := reader.files.known(reader.surfaces.gitDir)
 	paths[reader.surfaces.index()] = struct{}{}
 	if head := reader.surfaces.privateHead(); head != "" {
 		paths[head] = struct{}{}
 	}
-	for _, path := range reader.surfaces.logsBelow(reader.surfaces.logs(), r.follow, reader.files.list) {
+	logs := reader.surfaces.logs()
+	followLog := func(folder string) {
+		rel, _ := filepath.Rel(logs, folder)
+		r.follow(filepath.Join(reader.surfaces.logDir, rel))
+	}
+	for _, path := range reader.surfaces.logsBelow(logs, followLog, reader.files.list) {
 		paths[path] = struct{}{}
 	}
 	if reader.surfaces.ownCheckouts() {
@@ -438,7 +444,7 @@ func (r *repositoryRefs) compareUnwatched(ctx context.Context) {
 		}
 		for reader := range r.readers {
 			if !reader.files.complete() || slices.ContainsFunc(refused, func(folder string) bool {
-				return pathWithin(reader.surfaces.logs(), folder) ||
+				return pathWithin(reader.surfaces.logDir, folder) ||
 					(reader.surfaces.ownCheckouts() && pathWithin(reader.surfaces.checkouts(), folder))
 			}) {
 				r.followOwn(reader)
