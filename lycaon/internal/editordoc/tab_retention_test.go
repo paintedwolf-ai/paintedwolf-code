@@ -2,6 +2,7 @@ package editordoc
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -31,18 +32,83 @@ func TestSuspendedTabProtectsRootWithoutPresence(t *testing.T) {
 func TestRetentionReconcilesOrphanWindowsAndPreservesOtherPeople(t *testing.T) {
 	f := newExternalFixture(t, map[string]string{"a.txt": "base"})
 	d := f.open(t, "a.txt")
-	testutil.FailErr(t, "retain lost window", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:lost", []string{d.ID}, nil, nil))
-	testutil.FailErr(t, "retain restored window", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:restored", []string{d.ID}, nil, nil))
-	testutil.FailErr(t, "reconcile windows", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:main", nil, []string{"window:main", "window:restored"}, nil))
-	var count int
-	testutil.FailErr(t, "count retained windows", f.store.db.QueryRowContext(t.Context(), `SELECT count(*) FROM editor_document_retention WHERE document_id=?`, d.ID).Scan(&count))
-	if count != 1 {
-		t.Fatalf("retained windows = %d", count)
+	owner, err := f.store.people.HostOwner(t.Context())
+	testutil.FailErr(t, "read host owner", err)
+	_, err = f.store.db.ExecContext(t.Context(), `DROP INDEX idx_people_one_owner`)
+	testutil.FailErr(t, "allow second person in fixture", err)
+	otherPersonID := uuid.NewString()
+	_, err = f.store.db.ExecContext(t.Context(), `INSERT INTO people (id, role, created_at) VALUES (?, 'owner', '2026-01-01T00:00:00Z')`, otherPersonID)
+	testutil.FailErr(t, "seed second person", err)
+	otherCtx := people.WithCaller(t.Context(), people.Person{ID: otherPersonID, Role: api.PersonRoleOwner})
+
+	type retentionTuple struct{ personID, clientID string }
+	readRetained := func() []retentionTuple {
+		t.Helper()
+		rows, err := f.store.db.QueryContext(t.Context(),
+			`SELECT person_id, client_id FROM editor_document_retention WHERE document_id=? ORDER BY person_id, client_id`, d.ID)
+		testutil.FailErr(t, "list retained tuples", err)
+		defer func() { _ = rows.Close() }()
+		var got []retentionTuple
+		for rows.Next() {
+			var item retentionTuple
+			testutil.FailErr(t, "scan retained tuple", rows.Scan(&item.personID, &item.clientID))
+			got = append(got, item)
+		}
+		testutil.FailErr(t, "iterate retained tuples", rows.Err())
+		return got
 	}
-	stranger := people.WithCaller(t.Context(), people.Person{ID: uuid.NewString(), Role: api.PersonRoleOwner})
-	if err := f.service.ReplaceRetention(stranger, f.project.ID, "window:restored", nil, nil, nil); !errors.Is(err, ErrReplicaIdentity) {
-		t.Fatalf("foreign release = %v", err)
+	assertRetained := func(step string, want []retentionTuple) {
+		t.Helper()
+		slices.SortFunc(want, func(a, b retentionTuple) int {
+			if a.personID != b.personID {
+				if a.personID < b.personID {
+					return -1
+				}
+				return 1
+			}
+			if a.clientID < b.clientID {
+				return -1
+			}
+			if a.clientID > b.clientID {
+				return 1
+			}
+			return 0
+		})
+		if got := readRetained(); !slices.Equal(got, want) {
+			t.Fatalf("%s: retained tuples = %+v, want %+v", step, got, want)
+		}
 	}
+
+	testutil.FailErr(t, "retain owner lost window", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:lost", []string{d.ID}, nil, nil))
+	testutil.FailErr(t, "retain owner restored window", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:restored", []string{d.ID}, nil, nil))
+	testutil.FailErr(t, "retain other person window a", f.service.ReplaceRetention(otherCtx, f.project.ID, "window:other-a", []string{d.ID}, nil, nil))
+	testutil.FailErr(t, "retain other person window b", f.service.ReplaceRetention(otherCtx, f.project.ID, "window:other-b", []string{d.ID}, nil, nil))
+
+	// Owner's sweep removes only owner's omitted window:lost, preserving window:restored and all of otherPersonID's windows.
+	testutil.FailErr(t, "reconcile owner windows", f.service.ReplaceRetention(t.Context(), f.project.ID, "window:main", nil, []string{"window:main", "window:restored"}, nil))
+	assertRetained("after owner sweep", []retentionTuple{
+		{personID: owner.ID, clientID: "window:restored"},
+		{personID: otherPersonID, clientID: "window:other-a"},
+		{personID: otherPersonID, clientID: "window:other-b"},
+	})
+
+	// Another person cannot release owner's client.
+	if err := f.service.ReplaceRetention(otherCtx, f.project.ID, "window:restored", nil, nil, nil); !errors.Is(err, ErrReplicaIdentity) {
+		t.Fatalf("foreign release = %v, want ErrReplicaIdentity", err)
+	}
+
+	// Other person releasing one of their own clients leaves owner and their remaining client intact.
+	testutil.FailErr(t, "release other person window a", f.service.ReplaceRetention(otherCtx, f.project.ID, "window:other-a", nil, nil, nil))
+	assertRetained("after other person release", []retentionTuple{
+		{personID: owner.ID, clientID: "window:restored"},
+		{personID: otherPersonID, clientID: "window:other-b"},
+	})
+
+	// Other person's namespace sweep removes only their omitted window:other-b, leaving owner's window:restored intact.
+	testutil.FailErr(t, "reconcile other person windows", f.service.ReplaceRetention(otherCtx, f.project.ID, "window:other-main", nil, []string{"window:other-main"}, nil))
+	assertRetained("after other person sweep", []retentionTuple{
+		{personID: owner.ID, clientID: "window:restored"},
+	})
 }
 
 func TestStatusesDoNotAdmitDocumentsOrReconcileDisk(t *testing.T) {
