@@ -423,41 +423,71 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 
 		var collectCount atomic.Int32
 		var waitCount atomic.Int32
+		var collectTimedOut, waitTimedOut, wakeTimedOut atomic.Bool
+		var collectErr, commitErr, selectErr, wakeErr error
 		var wg sync.WaitGroup
 		wg.Add(3)
 
 		go func() {
 			defer wg.Done()
-			startGate.WaitReleased(2 * time.Second)
+			if !startGate.WaitReleased(2 * time.Second) {
+				collectTimedOut.Store(true)
+				return
+			}
 			batch, ok, rErr := ReserveCollectBatch(t.Context(), trialStore, trialOwner, inject.WatchDestination{Key: fmt.Sprintf("req:race:%d", trial)})
-			if rErr == nil && ok && len(batch.Matches) > 0 {
-				if cErr := CommitCollectBatch(t.Context(), trialStore, trialOwner.SessionID, batch.DeliveryID); cErr == nil {
-					collectCount.Add(1)
+			if rErr != nil {
+				collectErr = rErr
+				return
+			}
+			if ok && len(batch.Matches) > 0 {
+				if cErr := CommitCollectBatch(t.Context(), trialStore, trialOwner.SessionID, batch.DeliveryID); cErr != nil {
+					commitErr = cErr
+					return
 				}
+				collectCount.Add(1)
 			}
 		}()
 
 		go func() {
 			defer wg.Done()
-			startGate.WaitReleased(2 * time.Second)
+			if !startGate.WaitReleased(2 * time.Second) {
+				waitTimedOut.Store(true)
+				return
+			}
 			selRes, sErr := trialStore.SelectOrPark(t.Context(), SelectRequest{
 				Owner:     trialOwner,
 				Handles:   []string{rec.Handle},
 				AllowPark: false,
 			})
-			if sErr == nil && !selRes.Parked && len(selRes.Matches) > 0 {
+			if sErr != nil {
+				selectErr = sErr
+				return
+			}
+			if !selRes.Parked && len(selRes.Matches) > 0 {
 				waitCount.Add(1)
 			}
 		}()
 
 		go func() {
 			defer wg.Done()
-			startGate.WaitReleased(2 * time.Second)
-			_, _ = trialStore.TriggerAmbientWake(t.Context(), trialOwner.SessionID)
+			if !startGate.WaitReleased(2 * time.Second) {
+				wakeTimedOut.Store(true)
+				return
+			}
+			_, wakeErr = trialStore.TriggerAmbientWake(t.Context(), trialOwner.SessionID)
 		}()
 
 		startGate.Release()
 		wg.Wait()
+
+		if collectTimedOut.Load() || waitTimedOut.Load() || wakeTimedOut.Load() {
+			t.Fatalf("trial %d: barrier WaitReleased timed out (collect=%t wait=%t wake=%t)",
+				trial, collectTimedOut.Load(), waitTimedOut.Load(), wakeTimedOut.Load())
+		}
+		testutil.FailErr(t, fmt.Sprintf("trial %d: ReserveCollectBatch", trial), collectErr)
+		testutil.FailErr(t, fmt.Sprintf("trial %d: CommitCollectBatch", trial), commitErr)
+		testutil.FailErr(t, fmt.Sprintf("trial %d: SelectOrPark", trial), selectErr)
+		testutil.FailErr(t, fmt.Sprintf("trial %d: TriggerAmbientWake", trial), wakeErr)
 
 		total := collectCount.Load() + waitCount.Load() + wakeCount.Load()
 		if total != 1 {
@@ -795,18 +825,25 @@ func checkWW04CancelRacesWithMatch(t *testing.T, store *Store, owner Owner, clk 
 
 	raceGate := newWW02Barrier()
 	var cancelRcpt CancelReceipt
-	var cancelErr error
+	var cancelErr, matchErr error
+	var cancelTimedOut, matchTimedOut atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		raceGate.WaitReleased(2 * time.Second)
+		if !raceGate.WaitReleased(2 * time.Second) {
+			cancelTimedOut.Store(true)
+			return
+		}
 		cancelRcpt, cancelErr = store.Cancel(t.Context(), owner, wRace.Handle)
 	}()
 	go func() {
 		defer wg.Done()
-		raceGate.WaitReleased(2 * time.Second)
-		_, _, _ = store.RecordMatch(t.Context(), wRace.WatchID, MatchInput{
+		if !raceGate.WaitReleased(2 * time.Second) {
+			matchTimedOut.Store(true)
+			return
+		}
+		_, _, matchErr = store.RecordMatch(t.Context(), wRace.WatchID, MatchInput{
 			SourceKind:   ConditionProcessDone,
 			OccurrenceID: "occ-cancel-race",
 			Outcome:      "satisfied",
@@ -815,7 +852,11 @@ func checkWW04CancelRacesWithMatch(t *testing.T, store *Store, owner Owner, clk 
 	}()
 	raceGate.Release()
 	wg.Wait()
+	if cancelTimedOut.Load() || matchTimedOut.Load() {
+		t.Fatalf("cancel-race barrier WaitReleased timed out (cancel=%t match=%t)", cancelTimedOut.Load(), matchTimedOut.Load())
+	}
 	testutil.FailErr(t, "cancel in race", cancelErr)
+	testutil.FailErr(t, "record match in race", matchErr)
 	if cancelRcpt.State != StateTerminal || (cancelRcpt.Outcome != OutcomeCanceled && cancelRcpt.Outcome != OutcomeCompleted) {
 		t.Fatalf("unexpected cancel-race outcome: %+v", cancelRcpt)
 	}
