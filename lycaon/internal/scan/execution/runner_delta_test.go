@@ -1,10 +1,12 @@
 package execution
 
 import (
+	"context"
 	"testing"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -78,5 +80,50 @@ func TestSingleFileRejectsSpanningFindings(t *testing.T) {
 	spanning.Locations = append(spanning.Locations, api.SecurityFindingLocation{URI: "other.go", StartLine: 1})
 	if _, single := singleFile(spanning); single {
 		t.Fatal("a finding across files counted as single-file")
+	}
+}
+
+func TestRecordFindingHistoryDoesNotEmitOnDeltaWhenEventPersistenceFails(t *testing.T) {
+	root := ledgerRoot(t)
+	store := ledgerFixture(t, root, "sast", "execution-1")
+	deltaCalls := 0
+	runner := &Runner{
+		reads:    store.Reads,
+		runs:     store.Runs,
+		findings: store.Findings,
+		ignores:  store.Ignores,
+		database: store.DB(),
+		OnDelta: func(context.Context, api.CodeScan, DeltaAttribution) {
+			deltaCalls++
+		},
+	}
+
+	finding := findingstest.Finding("rule-a", api.FindingLevelHigh, "unsafe input", "a.go", 7)
+	result := &scanoutput.Result{Findings: []api.SecurityFinding{finding}}
+	scanoutput.NormalizeResultPaths(result, root)
+	job := ledgerScan(t, store, "fail-history-write", root, "sast", api.ScanTargetFull, api.ScanCoverageComplete, result.Findings...)
+
+	// Force RecordFindingEvents to fail at the SQLite write boundary while
+	// findingHistoryDelta's read path still computes a non-empty delta.
+	_, err := store.DB().ExecContext(t.Context(), `
+		CREATE TRIGGER block_finding_event_insert
+		BEFORE INSERT ON scan_finding_events
+		BEGIN
+			SELECT RAISE(ABORT, 'simulated finding event write failure');
+		END;
+	`)
+	testutil.FailErr(t, "create trigger", err)
+
+	runner.recordFindingHistoryWithBase(t.Context(), &job, nil)
+	if deltaCalls != 0 {
+		t.Fatalf("OnDelta called %d time(s) after RecordFindingEvents failed, want 0", deltaCalls)
+	}
+
+	// Control: once event persistence succeeds, OnDelta fires once.
+	_, err = store.DB().ExecContext(t.Context(), `DROP TRIGGER block_finding_event_insert`)
+	testutil.FailErr(t, "drop trigger", err)
+	runner.recordFindingHistoryWithBase(t.Context(), &job, nil)
+	if deltaCalls != 1 {
+		t.Fatalf("OnDelta called %d time(s) after RecordFindingEvents succeeded, want 1", deltaCalls)
 	}
 }
