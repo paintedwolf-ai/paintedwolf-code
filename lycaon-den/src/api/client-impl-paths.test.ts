@@ -503,4 +503,42 @@ describe("client-impl observed request contract", () => {
     expect(validOtherOperation).toBe(API_OPERATIONS.deleteProjectSource);
     expect(validOtherOperation).not.toBe(API_OPERATIONS.renameProjectSource);
   });
+
+  it("transmits base_sha256 on deleteProjectSource when a reviewed digest is supplied", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "token",
+    });
+
+    await client.deleteProjectSource("p1", "a.ts", {
+      operationId: "op-digest",
+      baseSha256: "deadbeef0123456789",
+    });
+    await client.deleteProjectSource("p1", "b.ts", {
+      operationId: "op-nodigest",
+    });
+
+    expect(urls).toHaveLength(2);
+    const withDigest = new URL(urls[0]!);
+    expect(withDigest.pathname).toBe("/v1/projects/p1/source");
+    expect(withDigest.searchParams.get("base_sha256")).toBe("deadbeef0123456789");
+    expect(withDigest.searchParams.get("operation_id")).toBe("op-digest");
+    assertOperationQuery(withDigest.pathname + withDigest.search, "DELETE");
+
+    const withoutDigest = new URL(urls[1]!);
+    expect(withoutDigest.searchParams.has("base_sha256")).toBe(false);
+    assertOperationQuery(withoutDigest.pathname + withoutDigest.search, "DELETE");
+  });
 });
