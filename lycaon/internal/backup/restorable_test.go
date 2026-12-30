@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/localdata"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -181,13 +184,36 @@ func TestRestorableRelPathTracksTheBackupSet(t *testing.T) {
 
 func TestStageRejectsArchiveNamingControlPlaneFiles(t *testing.T) {
 	t.Parallel()
+	src := t.TempDir()
+	srcDBPath := filepath.Join(src, storeRelPath)
+	srcDB := testdbfixture.OpenPath(t, srcDBPath)
+	baseArchivePath := filepath.Join(t.TempDir(), "valid.zip")
+	_, err := Create(t.Context(), CreateOpts{
+		ConfigDir:         src,
+		DBPath:            srcDBPath,
+		SQLDB:             srcDB,
+		SchemaUserVersion: db.SchemaVersion,
+		AppVersion:        "test",
+	}, baseArchivePath)
+	testutil.FailErr(t, "create valid archive", err)
+	baseRaw, err := os.ReadFile(baseArchivePath)
+	testutil.FailErr(t, "read valid archive", err)
+
+	// Control: the unmodified archive stages cleanly with the matching schema version.
+	_, err = Stage(t.Context(), StageOpts{
+		ConfigDir:     t.TempDir(),
+		ArchivePath:   baseArchivePath,
+		SchemaVersion: db.SchemaVersion,
+	})
+	testutil.FailErr(t, "stage unmodified valid archive", err)
+
 	for _, rel := range controlPlaneRelPaths {
 		cfg := t.TempDir()
-		archive := stageArchive(t, map[string]string{rel: "flag: true\n"})
+		archive := appendArchiveFile(t, baseRaw, rel, []byte("flag: true\n"))
 		_, err := Stage(context.Background(), StageOpts{
 			ConfigDir:     cfg,
 			ArchivePath:   writeArchiveFixture(t, archive),
-			SchemaVersion: 999,
+			SchemaVersion: db.SchemaVersion,
 		})
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("Stage(%q) err = %v, want ErrInvalid", rel, err)
@@ -196,6 +222,43 @@ func TestStageRejectsArchiveNamingControlPlaneFiles(t *testing.T) {
 			t.Errorf("Stage(%q) installed the file despite rejecting the archive", rel)
 		}
 	}
+}
+
+func appendArchiveFile(t *testing.T, raw []byte, rel string, content []byte) []byte {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	testutil.FailErr(t, "open base archive", err)
+	sum := sha256.Sum256(content)
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, entry := range zr.File {
+		rc, openErr := entry.Open()
+		testutil.FailErr(t, "open entry", openErr)
+		data, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		testutil.FailErr(t, "read entry", readErr)
+		if entry.Name == "manifest.json" {
+			var manifest Manifest
+			testutil.FailErr(t, "decode manifest", json.Unmarshal(data, &manifest))
+			manifest.Files = append(manifest.Files, ManifestFile{
+				RelPath: rel,
+				Size:    int64(len(content)),
+				SHA256:  hex.EncodeToString(sum[:]),
+			})
+			data, err = json.Marshal(manifest)
+			testutil.FailErr(t, "encode manifest", err)
+		}
+		w, createErr := zw.Create(entry.Name)
+		testutil.FailErr(t, "create entry", createErr)
+		_, writeErr := w.Write(data)
+		testutil.FailErr(t, "write entry", writeErr)
+	}
+	w, err := zw.Create(rel)
+	testutil.FailErr(t, "create extra entry", err)
+	_, err = w.Write(content)
+	testutil.FailErr(t, "write extra entry", err)
+	testutil.FailErr(t, "close archive", zw.Close())
+	return out.Bytes()
 }
 
 func TestStageRejectsPartialReplacementScope(t *testing.T) {
