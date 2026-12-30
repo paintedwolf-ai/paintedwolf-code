@@ -2597,11 +2597,11 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), hookedCP, authority)
 	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
-	executor.Boundary.SetSessionListenGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
-		return listenRT.SessionPorts(session)
+	executor.Boundary.SetSessionListenGrant(func(_ context.Context, session, project string) (bool, []uint16) {
+		return listenRT.SessionPortsForProject(session, project)
 	})
-	executor.Boundary.SetSessionLoopbackGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
-		return loopbackRT.SessionPorts(session)
+	executor.Boundary.SetSessionLoopbackGrant(func(_ context.Context, session, project string) (bool, []uint16) {
+		return loopbackRT.SessionPortsForProject(session, project)
 	})
 	executor.Capabilities.SetLocalListenGate(netBroker.ListenGate())
 	executor.Capabilities.SetLoopbackConnectGate(netBroker.LoopbackGate())
