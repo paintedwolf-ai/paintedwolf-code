@@ -321,10 +321,12 @@ func (m *Service) withPostToolGuidance(ctx context.Context, sess *api.Session, t
 	return out
 }
 
+const maxReportedCommandBytes = 1024
+
 func CommandCompletionDigest(completion bgprocess.Completion) string {
 	const (
 		maxTailBytes    = 4096
-		maxCommandBytes = 1024
+		maxCommandBytes = maxReportedCommandBytes
 	)
 	tail := truncateUTF8Tail(strings.TrimSpace(completion.Tail), maxTailBytes)
 	finishedAt := completion.FinishedAt.UTC().Format(time.RFC3339Nano)
