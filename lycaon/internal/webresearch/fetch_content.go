@@ -11,19 +11,24 @@ import (
 type mimeClass string
 
 const (
+	mimeVisual      mimeClass = "visual"
 	mimeTextual     mimeClass = "textual"
 	mimeBinary      mimeClass = "binary"
 	mimeUnsupported mimeClass = "unsupported"
 )
 
-var binaryExt = map[string]struct{}{
+var visualExt = map[string]struct{}{
+	".svg": {},
 	".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}, ".webp": {}, ".ico": {},
+}
+
+var binaryExt = map[string]struct{}{
 	".woff": {}, ".woff2": {}, ".ttf": {}, ".otf": {}, ".eot": {},
 }
 
 var textualExt = map[string]struct{}{
 	".html": {}, ".htm": {}, ".css": {}, ".js": {}, ".mjs": {}, ".cjs": {},
-	".json": {}, ".svg": {}, ".xml": {}, ".txt": {}, ".md": {}, ".markdown": {},
+	".json": {}, ".xml": {}, ".txt": {}, ".md": {}, ".markdown": {},
 	".yaml": {}, ".yml": {}, ".ts": {}, ".tsx": {}, ".jsx": {}, ".map": {},
 	".csv": {}, ".tsv": {}, ".svgz": {},
 }
@@ -47,8 +52,8 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		return mimeUnsupported, "content_type"
 	}
 
-	if ct == "image/svg+xml" {
-		return mimeTextual, "svg"
+	if strings.HasPrefix(ct, "image/") {
+		return mimeVisual, "content_type"
 	}
 	if strings.HasPrefix(ct, "text/") ||
 		jsonMediaType(ct) ||
@@ -62,8 +67,7 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		return mimeTextual, "content_type"
 	}
 
-	if strings.HasPrefix(ct, "image/") ||
-		strings.HasPrefix(ct, "font/") ||
+	if strings.HasPrefix(ct, "font/") ||
 		ct == "application/font-woff" ||
 		ct == "application/font-woff2" ||
 		ct == "application/vnd.ms-fontobject" {
@@ -75,8 +79,8 @@ func classifyFetchMIME(contentType, urlPath string, body []byte) (mimeClass, str
 		if _, ok := unsupportedExt[ext]; ok {
 			return mimeUnsupported, "extension"
 		}
-		if ext == ".svg" {
-			return mimeTextual, "svg"
+		if _, ok := visualExt[ext]; ok {
+			return mimeVisual, "extension"
 		}
 		if _, ok := textualExt[ext]; ok {
 			return mimeTextual, "extension"
