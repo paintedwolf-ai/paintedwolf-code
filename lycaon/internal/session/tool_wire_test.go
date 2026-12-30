@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -216,8 +217,14 @@ func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	if _, ok := residueObj["pack"]; ok {
 		t.Fatal("commit path must not lossy-trim pack substance inline")
 	}
-	if !strings.Contains(out, "wire_spill_path") {
-		t.Fatal("expected wire_spill_path on summarize spill")
+	spillPath, _ := residueObj["wire_spill_path"].(string)
+	if spillPath == "" {
+		t.Fatalf("expected non-empty wire_spill_path in residue: %v", residueObj)
+	}
+	spilledBytes, err := os.ReadFile(spillPath)
+	testutil.FailErr(t, "read spilled pack from wire_spill_path", err)
+	if !strings.Contains(string(spilledBytes), string(raw)) {
+		t.Fatalf("spilled file at %s (%d bytes) did not preserve full summarize pack", spillPath, len(spilledBytes))
 	}
 }
 
