@@ -260,3 +260,107 @@ func TestFastRead_MissingRefIsTyped(t *testing.T) {
 		})
 	}
 }
+
+func TestFastRead_ResolveFullRefSurvivesConcurrentRenames(t *testing.T) {
+	t.Parallel()
+	shaA := strings.Repeat("a", 40)
+	shaB := strings.Repeat("b", 40)
+
+	t.Run("loose_ref", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		initGitRepo(t, dir)
+		refPath := filepath.Join(dir, ".git", "refs", "heads", "main")
+		tmpPath := refPath + ".tmp"
+		testutil.FailErr(t, "seed loose ref", os.WriteFile(refPath, []byte(shaA+"\n"), 0o644))
+
+		stop := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			defer close(done)
+			shas := []string{shaA, shaB}
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := os.WriteFile(tmpPath, []byte(shas[i%2]+"\n"), 0o644); err != nil {
+					done <- err
+					return
+				}
+				if err := os.Rename(tmpPath, refPath); err != nil {
+					done <- err
+					return
+				}
+			}
+		}()
+
+		for i := range 400 {
+			oid, ok, err := git.ResolveFullRef(dir, "refs/heads/main")
+			if err != nil {
+				close(stop)
+				<-done
+				t.Fatalf("ResolveFullRef iteration %d failed under concurrent rename: %v", i, err)
+			}
+			if !ok || (oid != shaA && oid != shaB) {
+				close(stop)
+				<-done
+				t.Fatalf("ResolveFullRef iteration %d = (%q, %v), want %q or %q", i, oid, ok, shaA, shaB)
+			}
+		}
+		close(stop)
+		testutil.FailErr(t, "writer goroutine", <-done)
+	})
+
+	t.Run("packed_refs", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		initGitRepo(t, dir)
+		loosePath := filepath.Join(dir, ".git", "refs", "heads", "main")
+		testutil.FailErr(t, "remove loose ref", os.Remove(loosePath))
+		packedPath := filepath.Join(dir, ".git", "packed-refs")
+		tmpPath := packedPath + ".tmp"
+		lineA := "# pack-refs with: peeled\n" + shaA + " refs/heads/main\n"
+		lineB := "# pack-refs with: peeled\n" + shaB + " refs/heads/main\n"
+		testutil.FailErr(t, "seed packed-refs", os.WriteFile(packedPath, []byte(lineA), 0o644))
+
+		stop := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			defer close(done)
+			lines := []string{lineA, lineB}
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := os.WriteFile(tmpPath, []byte(lines[i%2]), 0o644); err != nil {
+					done <- err
+					return
+				}
+				if err := os.Rename(tmpPath, packedPath); err != nil {
+					done <- err
+					return
+				}
+			}
+		}()
+
+		for i := range 400 {
+			oid, ok, err := git.ResolveFullRef(dir, "refs/heads/main")
+			if err != nil {
+				close(stop)
+				<-done
+				t.Fatalf("ResolveFullRef packed iteration %d failed under concurrent rename: %v", i, err)
+			}
+			if !ok || (oid != shaA && oid != shaB) {
+				close(stop)
+				<-done
+				t.Fatalf("ResolveFullRef packed iteration %d = (%q, %v), want %q or %q", i, oid, ok, shaA, shaB)
+			}
+		}
+		close(stop)
+		testutil.FailErr(t, "packed writer goroutine", <-done)
+	})
+}
