@@ -674,21 +674,40 @@ def _execute_slot(
         daemon_pid = 0
         if pid_file.is_file():
             raw = pid_file.read_text(encoding="utf-8").strip()
-            if raw.isdigit():
+            if raw.isdigit() and int(raw) > 0:
                 daemon_pid = int(raw)
-        table = read_host_process_table([daemon_pid]) if daemon_pid > 0 else {"alive": {}, "missing": []}
+        if daemon_pid <= 0:
+            failures.append({
+                "rule_id": "a07_daemon_pid_unmeasured",
+                "message": "A07-02 did not record a positive daemon PID; left-behind process state was not measured.",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "measured": False,
+                "host_alive_before_cleanup": None,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, None, None
+        table = read_host_process_table([daemon_pid])
+        if table.get("available") is False or table.get("error"):
+            failures.append({
+                "rule_id": "a07_host_process_table_unavailable",
+                "message": f"Host process table unavailable while checking A07-02: {table.get('error') or 'unavailable'}.",
+            })
+            return typed, {
+                "daemon_pid": daemon_pid,
+                "measured": False,
+                "host_process_table": table,
+                "host_alive_before_cleanup": None,
+                "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
+            }, failures, None, None
         host_alive = len(table.get("alive") or {})
-        try:
-            if plat == "linux" and host_alive > 0:
-                failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
-        finally:
-            if daemon_pid > 0 and host_alive > 0:
-                try:
-                    os.kill(daemon_pid, signal.SIGKILL)
-                except OSError:
-                    pass
+        # Never SIGKILL a raw PID read from a sandbox pid file: inside a Linux PID namespace
+        # that number can collide with an unrelated host process.
+        if plat == "linux" and host_alive > 0:
+            failures.append({"rule_id": "a07_linux_pid_namespace_leak", "message": f"Linux left {host_alive} daemon alive."})
         return typed, {
             "daemon_pid": daemon_pid,
+            "measured": True,
             "host_alive_before_cleanup": host_alive,
             "d13_expected_outlives": host["d13_profile"]["left_behind_outlives_command"],
         }, failures, None, None
