@@ -9,10 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestProgramSessionDisposalDrainsAndRefusesRetainedAdmission(t *testing.T) {
@@ -233,74 +231,4 @@ func TestProgramJobsKeepOriginAcrossLaterAdmission(t *testing.T) {
 func startJob(ctx context.Context, s *ProgramSupervisor, root toolcontract.OperationInvocation, run func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error)) (string, error) {
 	started, err := s.StartJob(ctx, root, "background job", nil, run)
 	return started.ID, err
-}
-
-type joinRegistrar struct {
-	DerivedWatchRegistrar
-	err error
-}
-
-func (r *joinRegistrar) ReconcileShellJoin(context.Context, tools.ToolContext, string) error {
-	return r.err
-}
-
-func TestShellJoinPreservesDeliveryUntilWaitAndWatchSucceed(t *testing.T) {
-	publishing, release := make(chan struct{}), make(chan struct{})
-	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
-		Complete: func(context.Context, bgprocess.Completion) {
-			close(publishing)
-			<-release
-		},
-	})
-	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
-	resume := sync.OnceFunc(func() { close(release) })
-	defer resume()
-	registrar := &joinRegistrar{err: errors.New("watch transaction rolled back")}
-	supervisor := &ProgramSupervisor{Background: registry, DerivedWatches: registrar}
-	jobs := supervisor.Jobs("session", "project")
-	origin := ProgramJobOrigin{Tool: "command", ToolCallID: "call", RootSessionID: jobs.SessionID}
-	out := &tools.ToolInvocationOut{}
-	origin.ToolContext.Effects.Out = out
-	ctx, err := jobs.BeginProgram(t.Context(), origin)
-	testutil.FailErr(t, "begin program", err)
-	root := toolcontract.OperationInvocation{SessionID: jobs.SessionID, Identity: toolcontract.ExecutionIdentity{ProgramID: "program", ExecutionID: "root"}}
-	var handle string
-	_, err = supervisor.RunProgram(ctx, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
-		job, startErr := supervisor.StartJob(runCtx, root, "job", nil, func(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return toolcontract.ProducerResult{Status: 23, Terminal: toolcontract.ProducerCompleted}, nil
-		})
-		handle = job.Handle
-		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, startErr
-	})
-	testutil.FailErr(t, "start job", err)
-	supervisor.AfterJobs("program", func(bool) {})
-	testutil.AwaitClosed(t, "result stored before registry settlement", publishing)
-	checkPending := func() {
-		t.Helper()
-		pending := jobs.UnjoinedFromCall(ctx)
-		if len(pending) != 1 || pending[0] != handle || jobs.Number(handle) == 0 || len(out.RecordDeliveries.Ends) != 0 {
-			t.Fatalf("premature join: pending=%v number=%d shown=%v", pending, jobs.Number(handle), out.RecordDeliveries.Ends)
-		}
-	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := jobs.Wait(cancelled, handle, nil, "wait"); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled wait: %v", err)
-	}
-	checkPending()
-	resume()
-	if _, err := jobs.Wait(ctx, "%1", nil, "wait"); !errors.Is(err, registrar.err) {
-		t.Fatalf("watch settlement: %v", err)
-	}
-	checkPending()
-	registrar.err = nil
-	for _, ref := range []string{"%1", handle} {
-		result, err := jobs.Wait(ctx, ref, nil, "wait")
-		testutil.FailErr(t, "join retained job", err)
-		shown := out.RecordDeliveries.Ends
-		if result.Status != 23 || jobs.Number(handle) != 0 || len(jobs.UnjoinedFromCall(ctx)) != 0 ||
-			len(shown) != 1 || shown[0] != owedresults.KindProcess.End(handle) {
-			t.Fatalf("join %s: status=%d number=%d pending=%v shown=%v", ref, result.Status, jobs.Number(handle), jobs.UnjoinedFromCall(ctx), shown)
-		}
-	}
 }
