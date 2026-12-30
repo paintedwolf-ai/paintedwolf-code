@@ -380,6 +380,16 @@ func TestEvaluateWorkerCitations_surfaceSnapshotRefusalScope(t *testing.T) {
 			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "done in 5 in total"},
 			wantCode: policycode.WorkerEvidenceHandleUnknown.String(),
 		},
+		{
+			name:     "page ticket number is not a hex color",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "See ticket #1234 and PR #4943"},
+			wantCode: policycode.WorkerEvidenceHandleUnknown.String(),
+		},
+		{
+			name:     "page real hex color uses page measure refusal",
+			finding:  guidance.WorkerFindingInput{Evidence: "page#1", Line: 1, Excerpt: "header uses #ff00aa"},
+			wantCode: policycode.PageMeasureUngrounded.String(),
+		},
 	}
 
 	for _, tc := range cases {
