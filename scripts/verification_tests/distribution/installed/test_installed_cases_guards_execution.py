@@ -570,6 +570,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
                 jpath.parent.mkdir(parents=True, exist_ok=True)
                 journal = {
                     'format_version': 1, 'source_commit': src, 'artifact': art,
+                    'environment_id': env['id'], 'variant_id': vspec['id'],
                     'capability': row['capability'], 'case': cid, 'status': 'passed', 'observations': {},
                 }
                 raw = (json.dumps(journal, sort_keys=True) + '\n').encode('utf-8')
