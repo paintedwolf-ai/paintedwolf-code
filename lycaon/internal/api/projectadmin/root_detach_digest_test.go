@@ -502,7 +502,6 @@ func TestDeleteProjectHalfFailedStopThenCancelAdmitsLostWorkAndSkipsFolderNote(t
 		errCh2 <- removal.deleteProject(projectremoval.WithCancelGate(opCtx2, &projectremoval.CancelGate{}), created.ID, true, digest2, func(wire.ProjectRemovalProgress) {})
 	}()
 	<-abortOk.started
-	// Wait briefly for ForceCancelForProjectDelete to finish and enter waitForDrain.
 	cancel2(projectremoval.ErrUserCanceled)
 	<-errCh2
 
