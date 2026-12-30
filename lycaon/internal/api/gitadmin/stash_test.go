@@ -255,3 +255,65 @@ func TestHandleGitStashFailureCarriesActionAndCompletedStep(t *testing.T) {
 		t.Fatalf("partial pop still claims stash save failed: %q", popAfterApplyBody.Message)
 	}
 }
+
+func TestHandleGitStashPopPreservesStashAndReportsConflict(t *testing.T) {
+	dir, mgr := initRealGitRepoForTest(t)
+	proj := &project.Project{
+		ID:    "proj-pop-conflict",
+		Name:  "PopConflict",
+		Roots: []project.Root{{ID: "root-1", Label: "main", Path: dir}},
+	}
+	repos := git.DiscoverRepos(t.Context(), proj.SourceRoots())
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 repo, got %d", len(repos))
+	}
+
+	// Create a stash that edits base.txt.
+	testutil.FailErr(t, "write stashed change", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("stashed-version\n"), 0o644))
+	testutil.FailErr(t, "push stash", mgr.Stash(t.Context(), dir, "conflict-stash"))
+	wantOID, err := git.ResolveOptionalObject(t.Context(), dir, "stash@{0}")
+	testutil.FailErr(t, "resolve stash OID", err)
+	if wantOID == "" {
+		t.Fatal("expected stash OID before pop")
+	}
+
+	// Commit a conflicting change to base.txt so applying the stash conflicts.
+	testutil.FailErr(t, "write conflicting commit", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("committed-conflict\n"), 0o644))
+	runGitCmd(t, dir, "add", "base.txt")
+	runGitCmd(t, dir, "commit", "-m", "conflicting base.txt change")
+
+	h := &Handler{
+		ProjectRegistry: &stubProjectRegistry{project: proj},
+		Board:           &board.SnapshotBuilder{Git: mgr},
+		git:             mgr,
+		responses:       &httpio.Responder{Notices: loadNoticeCatalogForTest(t), Logger: slog.Default()},
+	}
+
+	w := postStashRequest(t, h, proj.ID, repos[0].ID, wire.GitStashRequest{Action: "pop"})
+	if w.Code == http.StatusOK {
+		t.Fatalf("conflicting pop returned HTTP 200, want error with visible conflict status (body=%s)", w.Body.String())
+	}
+
+	var body wire.ErrorResponse
+	testutil.FailErr(t, "decode conflict response", json.Unmarshal(w.Body.Bytes(), &body))
+	if body.Code != wire.ApiErrorCodeGitStashFailed {
+		t.Fatalf("code = %q, want %q (status=%d body=%s)", body.Code, wire.ApiErrorCodeGitStashFailed, w.Code, w.Body.String())
+	}
+	if body.Details["action"] != "pop" || body.Details["status"] != string(git.OperationConflicts) {
+		t.Fatalf("conflict details = %#v, want action=pop and status=conflicts", body.Details)
+	}
+	rawConflicts, ok := body.Details["conflicts"].([]any)
+	if !ok || len(rawConflicts) == 0 || rawConflicts[0] != "base.txt" {
+		t.Fatalf("conflict paths = %#v, want [base.txt]", body.Details["conflicts"])
+	}
+	if !strings.Contains(strings.ToLower(body.Message), "conflict") {
+		t.Fatalf("response message %q does not surface conflict", body.Message)
+	}
+
+	// The stash entry must remain listed so the user can retry after resolving.
+	remaining, err := mgr.ListStashes(t.Context(), dir, 0, 10)
+	testutil.FailErr(t, "list stashes after conflicting pop", err)
+	if len(remaining) != 1 || remaining[0].OID != wantOID {
+		t.Fatalf("remaining stashes = %+v, want conflicting stash %q preserved", remaining, wantOID)
+	}
+}
