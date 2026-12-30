@@ -44,7 +44,7 @@ func assessLiveFolder(promote *PromoteResult, identity promoteIdentity, path str
 	if !worker.kind.IsDir() || project.exists && (!project.kind.IsDir() || project.perm != worker.perm) {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(path)}
 	}
-	return promotePathVerdict{live: live, noop: true}
+	return promotePathVerdict{live: live, noop: project.exists}
 }
 
 func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
@@ -268,8 +268,8 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			}
 			continue
 		}
-		if verdict.noop {
-			// Clean no-ops remain visible without a write.
+		if verdict.noop || verdict.live.createsDirectory() {
+			// Neither an unchanged path nor a directory has merged bytes.
 			if _, ok := seenClean[rel]; !ok {
 				seenClean[rel] = struct{}{}
 				out.CleanPaths = append(out.CleanPaths, rel)

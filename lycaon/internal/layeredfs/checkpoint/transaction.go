@@ -64,23 +64,23 @@ type TransactionConfig struct {
 	// DeferPermissions keeps targets accessible through the caller's last checks.
 	// FinishLanding must succeed before recording a successful promotion.
 	DeferPermissions bool
-	Reached    func(step TransactionStep, path string) error
-	RetainLink func(fseffect.HardLinkRequest) error
+	Reached          func(step TransactionStep, path string) error
+	RetainLink       func(fseffect.HardLinkRequest) error
 }
 
 // Transaction is the one promotion transaction. Every target effect has a durable undo before it
 // happens, a failed promotion restores the original target before it returns, and a crash leaves a
 // record that recovery rolls back. Nothing waits on a retry to complete a partial promotion.
 type Transaction struct {
-	requested     map[layeredfs.QualifiedPath]placedChange
+	requested          map[layeredfs.QualifiedPath]placedChange
 	permissionsPending bool
-	cfg           TransactionConfig
-	dir           string
-	targets       *promotionTargets
-	journal       transactionJournal
-	index         map[layeredfs.QualifiedPath]int
-	keepOriginals bool
-	closed        bool
+	cfg                TransactionConfig
+	dir                string
+	targets            *promotionTargets
+	journal            transactionJournal
+	index              map[layeredfs.QualifiedPath]int
+	keepOriginals      bool
+	closed             bool
 
 	// respelled are the targets that have another target's place in another spelling. Such a target
 	// exists only while the project lists it in its own spelling.

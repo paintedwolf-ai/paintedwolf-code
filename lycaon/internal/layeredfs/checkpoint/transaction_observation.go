@@ -76,7 +76,6 @@ func observeLanding(ctx context.Context, txn *Transaction, read func(map[string]
 	return nil
 }
 
-
 // FinishLanding checks the effect after the caller has prepared its records,
 // while every target is still accessible, then installs final permissions.
 func FinishLanding(ctx context.Context, txn *Transaction, preview *PromotionPreview) error {

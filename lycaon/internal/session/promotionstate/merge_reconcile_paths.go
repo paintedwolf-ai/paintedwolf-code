@@ -3,8 +3,8 @@ package promotionstate
 import (
 	"context"
 	"errors"
-	"slices"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"

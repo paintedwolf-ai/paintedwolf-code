@@ -12,7 +12,7 @@ import (
 
 type reviewedFileObservations struct {
 	project   promotePrimarySnapshot
-	folder *liveLanding
+	folder    *liveLanding
 	hasWorker bool
 	worker    promotePrimarySnapshot
 }

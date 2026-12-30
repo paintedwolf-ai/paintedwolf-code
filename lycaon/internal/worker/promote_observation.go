@@ -229,3 +229,7 @@ func observeLiveLanding(ctx context.Context, p PromoteRoots, id promoteIdentity,
 	result.mode, result.overlap = checkpoint.LandingMode(os.FileMode(base.Mode), worker.mode, project.mode, choice)
 	return result, nil
 }
+
+func (l *liveLanding) createsDirectory() bool {
+	return l != nil && l.entryOnly && l.workerEntry.kind.IsDir() && !l.projectEntry.exists
+}

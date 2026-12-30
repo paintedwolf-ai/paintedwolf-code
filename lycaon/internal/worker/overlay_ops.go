@@ -444,7 +444,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	facts := promotionSourceFacts{documents: documents}
 	tx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, direct, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
-		DeferPermissions: true,
+		DeferPermissions:      true,
 		ReadLanded: func(landed map[string]checkpoint.LandedChange) error {
 			var readErr error
 			facts, readErr = s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents, landed)
@@ -598,7 +598,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	zeroTx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
-		DeferPermissions: true,
+		DeferPermissions:      true,
 	})
 	if err != nil {
 		return out, s.failedTransactionStart(ctx, claim, err)

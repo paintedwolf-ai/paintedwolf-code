@@ -180,6 +180,11 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 				ambiguous := makeTask("space")
 				ambiguous.WorkerName = "ambiguous"
 				testutil.FailErr(t, "edit ambiguous path", os.WriteFile(filepath.Join(ambiguous.WorkspaceRoot, "edit.txt "), []byte("other"), 0644))
+				distinct := makeTask("distinct")
+				base := filepath.Join(distinct.WorkspaceRoot, "edit.txt")
+				testutil.FailErr(t, "match baseline content", os.WriteFile(base, []byte("base"), 0600))
+				testutil.FailErr(t, "match baseline mode", os.Chmod(base, 0600))
+				testutil.FailErr(t, "edit only the space-ending name", os.WriteFile(base+" ", []byte("another"), 0644))
 				gone := makeTask("lost")
 				gone.WorkerName = "gone"
 				earlier := *jobs.other
@@ -187,7 +192,7 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 				unnamed := *jobs.other
 				unnamed.ID = "unknown-name"
 				unnamed.WorkerName = ""
-				jobs.pending = []api.WorkerTask{*jobs.other, *known, *ambiguous, *gone, earlier, unnamed}
+				jobs.pending = []api.WorkerTask{*jobs.other, *known, *ambiguous, *distinct, *gone, earlier, unnamed}
 				moved := false
 				jobs.listed = func() {
 					if !moved {
