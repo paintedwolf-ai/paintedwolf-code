@@ -196,7 +196,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
 				}
 				for _, file := range files {
-					if visits[file.Path] != 2 || reads[file.Path] != 1 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
+					if visits[file.Path] != 1 || reads[file.Path] != 1 || file != databaseFile(t.Context(), file.Path, "answer = 42\n") {
 						t.Fatalf("wrong capture %+v", file)
 					}
 				}

@@ -53,7 +53,6 @@ type DatabaseView struct {
 	draftsAtPin   map[string]tools.EditorDocumentState
 	readingFacts  bool
 	pinned        pinnedRoot
-	onScanAttempt func(attempt int, phase string)
 	history       *historyView
 	index         []graph.File
 	indexErr      error
@@ -218,18 +217,9 @@ func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix
 func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.File, error) {
 	initialScan := v.files == nil
 	for attempt := range 2 {
-		if v.onScanAttempt != nil {
-			v.onScanAttempt(attempt, "start")
-		}
 		files, retry, err := v.scanOnce(ctx, sel, initialScan && attempt == 0)
 		if !retry {
-			if err == nil && v.onScanAttempt != nil {
-				v.onScanAttempt(attempt, "commit")
-			}
 			return files, err
-		}
-		if v.onScanAttempt != nil {
-			v.onScanAttempt(attempt, "discard")
 		}
 		v.resetScan()
 	}
