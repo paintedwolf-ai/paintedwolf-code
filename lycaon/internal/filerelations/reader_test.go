@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"reflect"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -163,6 +164,35 @@ func TestFollowerRefusalEndsTheRead(t *testing.T) {
 	for _, req := range []recordrelations.Request{{}, {Equal: map[string]any{"path": "a.txt"}}} {
 		if _, _, err := bind(dir, everything).ObservedFiles(ctx, req); !errors.Is(err, refused) {
 			t.Errorf("read went on without following: %v", err)
+		}
+	}
+}
+
+func TestNamedPathsReturnExactlyTheirListingRows(t *testing.T) {
+	root := t.TempDir()
+	names := []string{"a.go", "tree/a.go", "tree/.git/index", ".git/HEAD", "tree/space [2]", "tree/naïve", "tree/private/a", "odd\\name"}
+	for _, name := range names {
+		write(t, root, name, "data")
+	}
+	testutil.FailErr(t, "link tree", os.Symlink("tree", filepath.Join(root, "linked")))
+	testutil.FailErr(t, "link file", os.Symlink("a.go", filepath.Join(root, "file-link")))
+	read := bind(root, func(name string) bool { return name != "tree/private" }).ObservedFiles
+	listing, gaps, err := read(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "list root", err)
+	if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonFileUnreadable || gaps[0].Count != 1 {
+		t.Fatalf("unrepresentable name: %+v", gaps)
+	}
+	byName := map[string]recordrelations.ObservedFilesRow{}
+	for _, row := range listing {
+		byName[row.Path] = row
+		names = append(names, row.Path)
+	}
+	for _, name := range append(names, "linked/a.go", "linked/private/a", "file-link/child", "tree/../a.go", "absent") {
+		got, _, err := read(t.Context(), recordrelations.Request{Equal: map[string]any{"path": name}})
+		testutil.FailErr(t, "read "+name, err)
+		row, listed := byName[name]
+		if !listed && len(got) != 0 || listed && (len(got) != 1 || !reflect.DeepEqual(got[0], row)) {
+			t.Errorf("%s: listed %t as %+v, named %+v", name, listed, row, got)
 		}
 	}
 }

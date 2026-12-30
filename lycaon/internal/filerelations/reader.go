@@ -287,6 +287,12 @@ func (w *walk) digest(rel string, row *recordrelations.ObservedFilesRow) error {
 	if err != nil {
 		return err
 	}
+	return w.hashOpened(name, before, file, row)
+}
+
+// hashOpened charges the bytes read, then checks that the opened version
+// still owns this name before exposing its size and digest together.
+func (w *walk) hashOpened(name string, before fs.FileInfo, file io.Reader, row *recordrelations.ObservedFilesRow) error {
 	hash := sha256.New()
 	n, err := io.Copy(hash, contextReader{w.ctx, io.LimitReader(file, maxHashedBytes-w.hashed+1)})
 	w.hashed += n
