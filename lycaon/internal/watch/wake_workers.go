@@ -77,7 +77,7 @@ func (s *Store) RunAmbientWakes(ctx context.Context) {
 					if ctx.Err() != nil {
 						return
 					}
-					s.runWake(ctx, id)
+					runWake(s, ctx, id)
 				}
 			}
 		}()
@@ -85,7 +85,7 @@ func (s *Store) RunAmbientWakes(ctx context.Context) {
 	workers.Wait()
 }
 
-func (s *Store) runWake(ctx context.Context, id string) {
+func runWake(s *Store, ctx context.Context, id string) {
 	admitted, err := s.TriggerAmbientWake(ctx, id)
 	s.wakes.mu.Lock()
 	delete(s.wakes.scheduled, id)

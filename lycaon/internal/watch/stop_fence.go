@@ -149,13 +149,13 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 		sessionID := id
 		stoppedAt := now.UTC()
 		s.DeliverOrRetry(ctx, "settle_stopped_before:"+sessionID+":"+nowStr, func(retryCtx context.Context) error {
-			return s.settleStoppedSessionBefore(retryCtx, sessionID, stoppedAt)
+			return settleStoppedSessionBefore(s, retryCtx, sessionID, stoppedAt)
 		})
 	}
 	return summary, nil
 }
 
-func (s *Store) settleStoppedSessionBefore(ctx context.Context, sessionID string, stoppedAt time.Time) error {
+func settleStoppedSessionBefore(s *Store, ctx context.Context, sessionID string, stoppedAt time.Time) error {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT run_id, COALESCE(started_at, ''), created_at FROM watch_runs WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')`,
 		sessionID)

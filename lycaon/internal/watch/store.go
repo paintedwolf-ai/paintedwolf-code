@@ -154,7 +154,8 @@ func (s *Store) SetPlainWorkerWakeHandler(fn PlainWorkerWakeFunc) {
 	s.mu.Unlock()
 }
 
-func (s *Store) recordPendingWorkerWake(watchID string, item pendingWorkerWake) {
+func (r watchRetry) recordPendingWorkerWake(watchID string, item pendingWorkerWake) {
+	s := r.store
 	if s == nil || strings.TrimSpace(watchID) == "" || strings.TrimSpace(item.parentSessionID) == "" || strings.TrimSpace(item.jobID) == "" {
 		return
 	}
@@ -172,7 +173,8 @@ func (s *Store) recordPendingWorkerWake(watchID string, item pendingWorkerWake) 
 	s.pendingWakesMu.Unlock()
 }
 
-func (s *Store) hasPendingWorkerWakes(watchID string) bool {
+func (r watchRetry) hasPendingWorkerWakes(watchID string) bool {
+	s := r.store
 	if s == nil || watchID == "" {
 		return false
 	}
@@ -181,7 +183,8 @@ func (s *Store) hasPendingWorkerWakes(watchID string) bool {
 	return len(s.pendingWorkerWakes[watchID]) > 0
 }
 
-func (s *Store) flushPendingWorkerWakes(ctx context.Context, watchID string) error {
+func (r watchRetry) flushPendingWorkerWakes(ctx context.Context, watchID string) error {
+	s := r.store
 	if !s.Configured() || strings.TrimSpace(watchID) == "" {
 		return nil
 	}
@@ -286,7 +289,7 @@ func retireWatchRuntime(s *Store, watchID string) {
 		return
 	}
 	s.heap.Remove(KindWatchExpiry, watchID)
-	if !s.hasPendingWorkerWakes(watchID) {
+	if !(watchRetry{store: s}).hasPendingWorkerWakes(watchID) {
 		s.heap.Remove(KindProducerReplay, watchID)
 	}
 	s.heap.Remove(KindWatchTimer, watchID)

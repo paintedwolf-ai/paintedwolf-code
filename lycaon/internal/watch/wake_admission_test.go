@@ -12,7 +12,7 @@ func driveWake(t *testing.T, s *Store) {
 	t.Helper()
 	select {
 	case id := <-s.wakes.queue:
-		s.runWake(t.Context(), id)
+		runWake(s, t.Context(), id)
 	default:
 		t.Fatal("expected ambient wake offer")
 	}
