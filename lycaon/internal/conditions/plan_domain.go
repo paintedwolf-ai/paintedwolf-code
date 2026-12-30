@@ -100,8 +100,8 @@ func planContent(ctx EvalContext, deps RegistryDeps) (string, bool, error) {
 	return "", false, nil
 }
 
-func validatePlanTasks(content string) bool {
-	legs, err := plantasks.ParseBlueprintLegs(&api.Blueprint{Content: content}, nil)
+func validatePlanTasks(content string, stripTitle func(string) string) bool {
+	legs, err := plantasks.ParseBlueprintLegs(&api.Blueprint{Content: content}, stripTitle)
 	if err != nil || len(legs) == 0 || legs[0].Default {
 		return false
 	}
@@ -124,7 +124,7 @@ func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	if !PlanStubValidText(text) {
 		return false, nil
 	}
-	return validatePlanTasks(text), nil
+	return validatePlanTasks(text, deps.StripTitle), nil
 }
 
 func implementWorkflowReady(ctx EvalContext, deps RegistryDeps) (bool, error) {

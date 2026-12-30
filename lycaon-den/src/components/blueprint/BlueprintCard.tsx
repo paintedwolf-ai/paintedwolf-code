@@ -76,12 +76,9 @@ export function BlueprintCard(props: Props) {
       else setExpanded(true);
     },
   );
-  const tasksMissing = () =>
-    Boolean(props.tasksMissing) ||
-    (!props.loading && props.content !== null && !props.tasksError && !props.tasks?.length);
   const canApprove = () =>
     props.view.canApprove && !props.loading && props.onApprove &&
-    !props.tasksError && !tasksMissing() &&
+    !props.tasksError && !props.tasksMissing &&
     props.content !== null && props.content === shownContent();
 
   const submitRevision = () => {
@@ -103,7 +100,7 @@ export function BlueprintCard(props: Props) {
     props.loading ||
     !blueprintIsTitleOnly(previewText()) ||
     Boolean(props.tasksError) ||
-    tasksMissing() ||
+    Boolean(props.tasksMissing) ||
     Boolean(props.tasks?.some((task) => !task.default)) ||
     (props.displayContent != null && props.content != null && props.displayContent !== props.content);
 
@@ -154,7 +151,7 @@ export function BlueprintCard(props: Props) {
                 <BlueprintTasksPanel
                   tasks={props.tasks}
                   tasksError={props.tasksError}
-                  tasksMissing={tasksMissing()}
+                  tasksMissing={props.tasksMissing}
                 />
               </>
             }

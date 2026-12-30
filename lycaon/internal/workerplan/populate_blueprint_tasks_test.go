@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -292,4 +294,23 @@ func TestPopulateBlueprintTasksEncodedJSON(t *testing.T) {
 			t.Fatalf("Den wire fixture %s drifted from Go json.Marshal output.\nwant:\n%s\ngot:\n%s", fixturePath, string(encoded), string(got))
 		}
 	})
+}
+
+func TestPlantasksDefaultConstantsMatchHostConstants(t *testing.T) {
+	legs, err := workerplan.ParseBlueprintLegs(&api.Blueprint{
+		Title:   "Default constants",
+		Content: "# Default constants\n",
+	})
+	if err != nil {
+		t.Fatalf("ParseBlueprintLegs: %v", err)
+	}
+	if len(legs) != 1 {
+		t.Fatalf("len(legs) = %d, want 1", len(legs))
+	}
+	if legs[0].AgentType != orchestration.ProfileImplementer {
+		t.Fatalf("default AgentType = %q, want %q", legs[0].AgentType, orchestration.ProfileImplementer)
+	}
+	if legs[0].ScopeMode != workerrecords.ScopeWrite {
+		t.Fatalf("default ScopeMode = %q, want %q", legs[0].ScopeMode, workerrecords.ScopeWrite)
+	}
 }

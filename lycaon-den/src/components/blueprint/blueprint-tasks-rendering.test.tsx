@@ -270,6 +270,7 @@ describe("P3402 server-driven blueprint task rendering", () => {
       content: "# Legacy server\n\n## Goal\n\nNo tasks field.\n",
       tasks: null,
       tasksError: null,
+      tasksMissing: true,
     });
     expect(screen.getByTestId("blueprint-tasks-missing").textContent).toMatch(
       /tasks are unavailable/i,
@@ -304,6 +305,7 @@ describe("P3402 server-driven blueprint task rendering", () => {
         warning={null}
         tasks={null}
         tasksError={null}
+        tasksMissing
         awaitingApproval
         canApprove
         changed={false}
@@ -323,6 +325,45 @@ describe("P3402 server-driven blueprint task rendering", () => {
     expect(modalApprove.disabled).toBe(true);
     modalApprove.click();
     expect(onModalApprove).not.toHaveBeenCalled();
+  });
+
+  it("shows no red tasks-missing error on an old card without a loaded plan or during a refresh", () => {
+    const oldCard = render(() => (
+      <BlueprintCard
+        anchorId="bp-old-card"
+        view={blueprintCardViewFromMeta(
+          cardMeta({
+            status: "approved",
+            phase: "building",
+            can_approve: false,
+            show_actions: false,
+          }),
+        )}
+        blueprintName="Older plan"
+        content="# Older plan\n\n## Goal\n\nAlready approved.\n"
+        tasks={null}
+        tasksError={null}
+        tasksMissing={false}
+        loading={false}
+        warning={null}
+        onRevise={vi.fn()}
+        onOpen={vi.fn()}
+      />
+    ));
+    expect(screen.queryByTestId("blueprint-tasks-missing")).toBeNull();
+    expect(screen.queryByTestId("blueprint-tasks-error")).toBeNull();
+    oldCard.unmount();
+
+    const refreshingCard = renderCardWithTasks({
+      content: "# Active plan\n\n## Goal\n\nRefreshing tasks.\n",
+      tasks: null,
+      tasksError: null,
+      tasksMissing: false,
+      loading: false,
+    });
+    expect(screen.queryByTestId("blueprint-tasks-missing")).toBeNull();
+    expect(screen.queryByTestId("blueprint-tasks-error")).toBeNull();
+    refreshingCard.unmount();
   });
 
   it("decodes real Go-encoded Blueprint JSON answers and uses host display_content without client block search", () => {

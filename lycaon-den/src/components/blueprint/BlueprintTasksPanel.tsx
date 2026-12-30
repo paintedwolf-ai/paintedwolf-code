@@ -7,6 +7,7 @@ type Props = {
   tasksMissing?: boolean;
   loading?: boolean;
   stale?: boolean;
+  staleMessage?: string | null;
 };
 
 /** Renders server-parsed blueprint tasks as plain DOM elements (never Markdown). */
@@ -41,7 +42,8 @@ export function BlueprintTasksPanel(props: Props) {
           fallback={
             <p class="den-blueprint-tasks__status" data-testid="blueprint-tasks-loading">
               {props.stale
-                ? "Tasks do not match the current blueprint text. Save or reload before approving."
+                ? props.staleMessage ||
+                  "Tasks do not match the current blueprint text. Reload before approving."
                 : "Loading tasks…"}
             </p>
           }

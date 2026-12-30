@@ -288,18 +288,21 @@ describe("createChatBlueprintState", () => {
       expect(state.blueprintLoadingFor(BLUEPRINT_PATH)).toBe(false);
       expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan\n");
 
-      // A revision refetches; the current text stays up until the new one lands.
+      // A revision refetches; the current text stays up until the new one lands,
+      // and tasksMissing stays false during the refresh.
       setRun({ ...run()!, ui: { ...planUi, plan_revision_at: "r2" } } as WorkflowRun);
       await vi.waitFor(() => expect(getBlueprint).toHaveBeenCalledTimes(2));
       expect(state.blueprintLoadingFor(BLUEPRINT_PATH)).toBe(false);
+      expect(state.blueprintTasksMissingFor(BLUEPRINT_PATH)).toBe(false);
       expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan\n");
       resolveRevised(blueprint("# Plan v2\n"));
       await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan v2\n"));
 
-      // The record outlives its run.
+      // The record outlives its run; an old plan not awaiting approval never reports tasksMissing.
       setRun(null);
       await Promise.resolve();
       expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# Plan v2\n");
+      expect(state.blueprintTasksMissingFor(BLUEPRINT_PATH)).toBe(false);
       expect(state.blueprintLoadingFor(BLUEPRINT_PATH)).toBe(false);
     } finally {
       dispose();
@@ -497,17 +500,21 @@ describe("createChatBlueprintState", () => {
     editorReplica("document-1")!.replaceLocal("# Edited\n");
     applyFilesBufferDraft("project-1", key, "# Edited\n");
 
-    // Unsaved draft blocks approval and never saves-and-approves in one click.
+    // Unsaved draft blocks approval with a Save-only message and never saves-and-approves in one click.
     expect(state.reviewTasksStale()).toBe(true);
+    expect(state.reviewTasksStaleMessage()).toBe(
+      "Tasks do not match your unsaved edits. Save before approving.",
+    );
     expect(state.reviewCanApprove()).toBe(false);
     expect(state.reviewApprovalDecision()).toEqual({
       allowed: false,
       reason: "unsaved_draft",
-      message: "Tasks do not match the current blueprint text. Save or reload before approving.",
+      message: "Tasks do not match your unsaved edits. Save before approving.",
     });
     state.approve();
     await vi.waitFor(() => expect(errors).toHaveLength(1));
-    expect(String(errors[0])).toContain("Save or reload before approving");
+    expect(String(errors[0])).toContain("Save before approving");
+    expect(String(errors[0])).not.toMatch(/reload/i);
     expect(order).toEqual([]);
     expect(client.approveBlueprint).not.toHaveBeenCalled();
 

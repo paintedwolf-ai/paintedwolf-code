@@ -38,6 +38,7 @@ type Props = {
   tasksMissing?: boolean;
   tasksLoading?: boolean;
   tasksStale?: boolean;
+  tasksStaleMessage?: string | null;
   awaitingApproval: boolean;
   canApprove: boolean;
   changed: boolean;
@@ -87,9 +88,6 @@ export function BlueprintReviewModal(props: Props) {
     }
   });
 
-  const tasksMissing = () =>
-    Boolean(props.tasksMissing) ||
-    (!props.tasksLoading && !props.tasksStale && !props.tasksError && !props.tasks?.length);
   const previewSource = (source: string) =>
     blueprintPreviewSource(
       props.serverContent != null &&
@@ -197,9 +195,10 @@ export function BlueprintReviewModal(props: Props) {
           <BlueprintTasksPanel
             tasks={props.tasks}
             tasksError={props.tasksError}
-            tasksMissing={tasksMissing()}
+            tasksMissing={props.tasksMissing}
             loading={props.tasksLoading}
             stale={props.tasksStale}
+            staleMessage={props.tasksStaleMessage}
           />
           <Show
             keyed
@@ -327,7 +326,7 @@ export function BlueprintReviewModal(props: Props) {
                     Boolean(props.tasksError) ||
                     Boolean(props.tasksLoading) ||
                     Boolean(props.tasksStale) ||
-                    tasksMissing()
+                    Boolean(props.tasksMissing)
                   }
                   onClick={props.onApprove}
                 >

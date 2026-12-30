@@ -300,6 +300,7 @@ export function ChatView(props: ChatViewProps) {
           tasksMissing={blueprint.reviewTasksMissing()}
           tasksLoading={blueprint.reviewTasksLoading()}
           tasksStale={blueprint.reviewTasksStale()}
+          tasksStaleMessage={blueprint.reviewTasksStaleMessage()}
           projectId={props.projectId}
           appStore={props.appStore}
           roots={currentProject()?.roots ?? []}

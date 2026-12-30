@@ -442,6 +442,7 @@ describe("blueprint approval review binding", () => {
           tasksError={state.reviewTasksError()}
           tasksLoading={state.reviewTasksLoading()}
           tasksStale={state.reviewTasksStale()}
+          tasksStaleMessage={state.reviewTasksStaleMessage()}
           awaitingApproval={state.awaitingApproval()}
           canApprove={state.reviewCanApprove()}
           changed={state.blueprintChangedWarning()}
@@ -605,6 +606,7 @@ describe("blueprint approval review binding", () => {
           tasksError={state.reviewTasksError()}
           tasksLoading={state.reviewTasksLoading()}
           tasksStale={state.reviewTasksStale()}
+          tasksStaleMessage={state.reviewTasksStaleMessage()}
           awaitingApproval={state.awaitingApproval()}
           canApprove={state.reviewCanApprove()}
           changed={state.blueprintChangedWarning()}
@@ -623,10 +625,10 @@ describe("blueprint approval review binding", () => {
     flush(() => state.openReview({ view: "code" }));
     await waitFor(() => expect(screen.getByTestId("blueprint-review-approve")).toBeTruthy());
 
-    // 1. Dirty draft disables approve and never saves-and-approves in one click.
+    // 1. Dirty draft disables approve with a Save-only message and never saves-and-approves in one click.
     expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("blueprint-tasks-loading").textContent).toBe(
-      "Tasks do not match the current blueprint text. Save or reload before approving.",
+      "Tasks do not match your unsaved edits. Save before approving.",
     );
     state.approve();
     await waitFor(() => expect(errors).toHaveLength(1));
@@ -639,12 +641,15 @@ describe("blueprint approval review binding", () => {
     expect(projectFilesState("project-1").byKey[key]?.dirty).toBe(true);
     expect(editorReplica("document-1")!.history.state.doc.toString()).toBe(PLAN_EDITED);
 
-    // 3. Conflict after save: host swaps to B -> buffer (PLAN_EDITED) != server read (PLAN_B) -> stays blocked.
+    // 3. Conflict after save: host swaps to B, leaving the buffer stale with Reload copy.
     failSave = false;
     swapHostAfterSave = true;
     expect(await state.savePendingEdits()).toBe(true);
     await waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe(PLAN_B));
     expect(state.reviewTasksStale()).toBe(true);
+    expect(screen.getByTestId("blueprint-tasks-loading").textContent).toBe(
+      "Tasks do not match the current blueprint text. Reload before approving.",
+    );
     expect((screen.getByTestId("blueprint-review-approve") as HTMLButtonElement).disabled).toBe(true);
     expect(host.approvedContent).toBeNull();
     expect(state.reviewOpen()).toBe(true);
