@@ -363,8 +363,8 @@ func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) 
 	records := workerrecords.New(f.sqlDB)
 	decisions := sessiondecisions.NewSQL(f.sqlDB)
 	ops := &workerops.Service{
-		Reader:     workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
-		Agents:     prompts.AgentMutationCapable,
+		Reader:           workerops.Reader{Records: records, Jobs: f.svcs.Queue.reads, Decisions: decisions},
+		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 	f.merge.Names = records

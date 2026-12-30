@@ -354,10 +354,6 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	assertDependentState(t, q, queries, records, depID, false, "waiting", true)
 
 	// Landing Round 1 satisfies the producer's assignment even though Round 2 is aborted.
-	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
-		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
-	})
-	testutil.FailErr(t, "dispose r1 landed", err)
 	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	var eventState string
@@ -526,10 +522,6 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 	}
 
 	// Landing the shelved result clears the block and releases the dependent.
-	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
-		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
-	})
-	testutil.FailErr(t, "land r1", err)
 	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	bp.Check(t.Context())
@@ -808,10 +800,6 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 		for idx, r := range sc.rounds {
 			if r.settled && r.checkpoint != "" && (r.changeDisp == "shelved" || r.changeDisp == "") {
 				jobID := fmt.Sprintf("p-job-%d", idx+1)
-				_, err := queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
-					JobID: jobID, ChangeState: "landed", OperationID: "land-" + jobID, ChangedAt: db.NullString(now),
-				})
-				testutil.FailErr(t, "land shelved lineage "+jobID, err)
 				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusMerged}}))
 			}
 		}
