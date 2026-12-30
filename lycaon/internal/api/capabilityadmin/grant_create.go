@@ -145,18 +145,7 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 		Source:            "settings",
 		GrantedByPersonID: requestscope.Caller(r).ID,
 	}
-	if _, err := s.Settings.Approvals.UpsertGlobalGrant(persisted); err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	personactions.Note(r.Context(), "grant_id", persisted.ID)
-	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
-	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{persisted.ToDomain()})
-	if len(mapped) == 0 {
-		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "approval grant mapping failed")
-		return
-	}
-	httpio.WriteJSON(w, http.StatusCreated, mapped[0])
+	s.upsertAndWriteGlobalGrant(w, r, persisted)
 }
 
 // createHostGrant uses the same host-pattern derivation as approval cards.
@@ -212,13 +201,27 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 		Source:            "settings",
 		GrantedByPersonID: requestscope.Caller(r).ID,
 	}
-	if _, err := s.Settings.Approvals.UpsertGlobalGrant(persisted); err != nil {
+	s.upsertAndWriteGlobalGrant(w, r, persisted)
+}
+
+func (s *Grants) upsertAndWriteGlobalGrant(w http.ResponseWriter, r *http.Request, persisted settings.ApprovalGrant) {
+	created, err := s.Settings.Approvals.UpsertGlobalGrant(persisted)
+	if err != nil {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	personactions.Note(r.Context(), "grant_id", persisted.ID)
+	inForce := persisted
+	if !created {
+		for _, existing := range s.Settings.Approvals.GlobalGrants() {
+			if existing.ID == persisted.ID {
+				inForce = existing
+				break
+			}
+		}
+	}
+	personactions.Note(r.Context(), "grant_id", inForce.ID)
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
-	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{persisted.ToDomain()})
+	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{inForce.ToDomain()})
 	if len(mapped) == 0 {
 		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "approval grant mapping failed")
 		return
