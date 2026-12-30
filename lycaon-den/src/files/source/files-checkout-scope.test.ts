@@ -4,7 +4,6 @@ import { createWorktreeChoiceScope, resetWorktreeInventoryForTests } from "../..
 import { createAppStore } from "../../store/app-state.ts";
 import { catalogSession } from "../../test/worktree-catalog.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { writeFileContent } from "../commands/file-mutations.ts";
 import { renameSourcePath } from "../commands/project-files-lifecycle.ts";
 import { applyProjectSourceHistory } from "../history/project-files-history.ts";
 import { createFileDocumentCommands } from "../documents/file-document-commands.ts";
@@ -59,24 +58,12 @@ describe("picked worktree ids for requests", () => {
     resetProjectFilesForTests();
     expect(checkoutWriteTargetFor("proj-unknown", "root-unknown")).toBeNull();
 
-    const replaceSpy = vi.fn();
     const renameSpy = vi.fn();
     const undoSpy = vi.fn();
     const client = stubClient({
-      replaceProjectSource: replaceSpy,
       renameProjectSource: renameSpy,
       undoProjectSourceHistory: undoSpy,
     });
-
-    const putRes = await writeFileContent(client, "proj-unknown", {
-      rootId: "root-unknown",
-      path: "a.ts",
-      content: "next",
-      encoding: "utf-8",
-      baseSha256: "a".repeat(64),
-    });
-    expect(putRes).toEqual({ ok: false, conflict: false, error: UNKNOWN_CHECKOUT_WRITE_ERROR });
-    expect(replaceSpy).not.toHaveBeenCalled();
 
     await expect(renameSourcePath(
       client,

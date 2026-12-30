@@ -195,8 +195,10 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     version: FileVersionView,
   ) => {
     const c = client();
+    const pid = projectId();
     const history = versionHistoryForBuffer(buffer);
     if (!c || versionRestoreDisabledReason({
+      projectId: pid,
       buffer,
       history,
       version,
@@ -232,8 +234,10 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       | { kind: "commit"; entry: FileHistoryCommit },
   ) => {
     const c = client();
+    const pid = projectId();
     const history = versionHistoryForBuffer(buffer);
     if (!c || listedRestoreDisabledReason({
+      projectId: pid,
       buffer,
       history,
       restoring: restoringVersion(),

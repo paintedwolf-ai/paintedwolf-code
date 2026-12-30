@@ -190,13 +190,12 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     const c = client();
     const buf = activeBuffer();
     const sessionId = currentSessionId()?.trim();
-    if (!c || !buf || isComposedBufferKind(buf.kind) || !sessionId) return null;
-    const view = getFilesEditorView(projectId(), buf.key);
+    const pid = projectId();
+    if (!c || !buf || isComposedBufferKind(buf.kind) || !sessionId || isOutsideRoot(pid, buf.rootId)) return null;
+    const view = getFilesEditorView(pid, buf.key);
     if (!view) return null;
     editorActionAbort?.abort();
     editorActionAbort = new AbortController();
-    const pid = projectId();
-    const isOutside = isOutsideRoot(pid, buf.rootId);
     const checkout = resolveBufferWriteTarget(pid, buf);
     if (checkout === null) {
       setSaveError(UNKNOWN_CHECKOUT_WRITE_ERROR);
@@ -208,8 +207,6 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
       sessionId,
       rootId: buf.rootId,
       ...checkout,
-      isOutside,
-      fileId: isOutside ? buf.fileId ?? undefined : undefined,
       path: buf.path,
       bufferKey: buf.key,
       documentId: buf.documentId,
@@ -258,7 +255,9 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     capturedPosition?: number | null): Pick<FilesContextMenuActions,
     "editorCopyAsShown" | "editorCopyPath" | "editorCopyRelativePath" | "editorAddSelectionToChat" | "editorSymbol" | "editorSelectionVerb" | "renameShortcutHint" | "goToDefinitionShortcutHint" | "editorEmphasizeScope" | "editorSecret" | "editorHasFinding" | "addSelectionShortcutHint"> => {
     const originProjectId = projectId();
-    const originBufferKey = activeBuffer()?.key;
+    const originBuffer = activeBuffer();
+    const originBufferKey = originBuffer?.key;
+    const outside = originBuffer ? isOutsideRoot(originProjectId, originBuffer.rootId) : false;
     const originId = syncActiveOrigin();
     const originEpoch = activeOriginEpoch;
     const originView = capturedEditorView ?? (originBufferKey ? getFilesEditorView(originProjectId, originBufferKey) : undefined);
@@ -307,27 +306,35 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     },
     editorSymbol: {
       target: capturedSymbolTarget,
-      rename: () => {
-        if (!isOriginLive()) return;
-        if (capturedSymbolTarget.kind !== "symbol") return;
-        const ctx = buildEditorActionContext();
-        if (ctx) {
-          void beginRenameCard(ctx, {
-            symbol: capturedSymbolTarget.symbol,
-            position: capturedSymbolTarget.from,
-          });
-        }
-      },
+      ...(!outside
+        ? {
+            rename: () => {
+              if (!isOriginLive()) return;
+              if (capturedSymbolTarget.kind !== "symbol") return;
+              const ctx = buildEditorActionContext();
+              if (ctx) {
+                void beginRenameCard(ctx, {
+                  symbol: capturedSymbolTarget.symbol,
+                  position: capturedSymbolTarget.from,
+                });
+              }
+            },
+          }
+        : {}),
       goToDefinition: () => {
         if (!isOriginLive()) return;
         if (capturedSymbolTarget.kind !== "symbol") return;
         void runGoToDefinition(capturedSymbolTarget.from);
       },
     },
-    editorSelectionVerb: (verb) => {
-      if (!isOriginLive()) return;
-      void runEditorVerb(verb);
-    },
+    ...(!outside
+      ? {
+          editorSelectionVerb: (verb) => {
+            if (!isOriginLive()) return;
+            void runEditorVerb(verb);
+          },
+        }
+      : {}),
     renameShortcutHint: bindingForHandler("editor.renameSymbol"),
     goToDefinitionShortcutHint: bindingForHandler("files.goToDefinition"),
     editorEmphasizeScope: () => {

@@ -62,8 +62,6 @@ export type EditorActionContext = {
   rootId: string;
   worktreeId?: string | readonly string[];
   checkoutTarget?: "project";
-  isOutside?: boolean;
-  fileId?: string;
   path: string;
   bufferKey: string;
   documentId?: string | null;
@@ -110,8 +108,6 @@ export async function resolveScopeForView(
     sessionId: args.sessionId,
     rootId: args.rootId,
     worktreeId: args.worktreeId,
-    isOutside: args.isOutside,
-    fileId: args.fileId,
     path: args.path,
     sha256: args.contentSha256,
     signal: args.abortSignal,

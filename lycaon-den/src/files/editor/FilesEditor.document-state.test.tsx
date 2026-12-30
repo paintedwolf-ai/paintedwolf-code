@@ -45,6 +45,7 @@ import {
   projectFilesState,
   type FileBuffer,
 } from "../documents/files-buffer-state.ts";
+import { createFileDocumentCommands } from "../documents/file-document-commands.ts";
 
 describe("FilesEditor", () => {
   afterEach(() => registerNoticePublisher(null));
@@ -588,6 +589,78 @@ describe("bars above the editor", () => {
       await commands.runDeletedFileRestore(outsideDeleted, "ver-prev-outside");
       expect(restoreProjectSourceVersion).not.toHaveBeenCalled();
       expect(setRestoringVersion).not.toHaveBeenCalled();
+    } finally {
+      clearOutsideRoot(PROJECT);
+    }
+  });
+
+  it("does not offer make-editable or restore-version on an outside tab and makeBufferEditable is a no-op", () => {
+    recordOutsideRoot(PROJECT, "outside-root");
+    try {
+      const key = openFilesBuffer(PROJECT, {
+        rootId: "outside-root",
+        rootLabel: "Outside project",
+        path: "tmp/ro.txt",
+        fileId: "file-outside-ro",
+        intent: "permanent",
+      });
+      applyFilesBufferLoad(PROJECT, key, {
+        ...PROJECT_SOURCE_IDENTITY,
+        file_id: "file-outside-ro",
+        version_id: "v-1",
+        path: "tmp/ro.txt",
+        content: "locked\n",
+        over_limit: false,
+        writable: false,
+        binary: false,
+        size_bytes: 7,
+        sha256: "ro-sha",
+        encoding: "utf-8",
+      });
+      const buf = projectFilesState(PROJECT).byKey[key]!;
+      const { unmount } = render(() => (
+        <FilesEditor
+          {...editorProps(buf)}
+          onMakeEditable={vi.fn()}
+        />
+      ));
+      expect(screen.queryByTestId("files-editor-make-editable")).toBeNull();
+      unmount();
+
+      render(() => (
+        <FilesEditor
+          {...editorProps(buf)}
+          version={{
+            versionId: "v-old",
+            fileId: "file-outside-ro",
+            rootId: "outside-root",
+            path: "tmp/ro.txt",
+            op: "write",
+            ts: "2026-08-23T10:00:00Z",
+            beforeAvailability: "available",
+            sha256: "old-sha",
+            sizeBytes: 5,
+            availability: "available",
+            source: { kind: "text", before: "old\n", after: "older\n" },
+          }}
+        />
+      ));
+      expect(screen.queryByTestId("files-editor-restore-version")).toBeNull();
+
+      const makeEditableSpy = vi.fn();
+      const setSaveError = vi.fn();
+      const docCommands = createFileDocumentCommands({
+        projectId: () => PROJECT,
+        client: () => stubClient({ makeProjectSourceEditable: makeEditableSpy }),
+        sourceSessionId: () => "session-1",
+        state: () => projectFilesState(PROJECT),
+        versionForBuffer: () => null,
+        refreshScopeMarks: async () => undefined,
+        setSaveError,
+      });
+      docCommands.makeBufferEditable(buf);
+      expect(makeEditableSpy).not.toHaveBeenCalled();
+      expect(setSaveError).not.toHaveBeenCalled();
     } finally {
       clearOutsideRoot(PROJECT);
     }

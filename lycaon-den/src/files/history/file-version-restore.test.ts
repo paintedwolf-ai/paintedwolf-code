@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import type { CheckoutWriteTarget } from "../../api/http.ts";
+import type { SourceFileVersion } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileVersionView } from "./file-version.ts";
 import {
+  listedRestoreDisabledReason,
   restoreListedCommit,
   restoreRetainedVersion,
   versionRestoreDisabledReason,
   versionRestoreOffered,
 } from "./file-version-restore.ts";
+import { clearOutsideRoot, recordOutsideRoot } from "../source/outside-namespace.ts";
 import { publishLinkedFolder } from "../source/project-checkout-test-fixture.ts";
 import { applyFileUndo } from "../commands/file-mutations.ts";
 import {
@@ -57,19 +60,19 @@ describe("file version restore", () => {
       loadingMore: false,
     };
     expect(versionRestoreDisabledReason({
-      buffer: { ...buffer, dirty: true }, history, version: selected(),
+      projectId: "project-1", buffer: { ...buffer, dirty: true }, history, version: selected(),
       restoring: false,
     })).toContain("Save or discard");
     expect(versionRestoreDisabledReason({
-      buffer, history, version: selected({ availability: "unavailable" }),
+      projectId: "project-1", buffer, history, version: selected({ availability: "unavailable" }),
       restoring: false,
     })).toContain("unavailable");
     expect(versionRestoreDisabledReason({
-      buffer, history, version: selected({ availability: "binary" }),
+      projectId: "project-1", buffer, history, version: selected({ availability: "binary" }),
       restoring: false,
     })).toBeNull();
     expect(versionRestoreDisabledReason({
-      buffer, history, version: selected({ sha256: buffer.baseSha256 }),
+      projectId: "project-1", buffer, history, version: selected({ sha256: buffer.baseSha256 }),
       restoring: false,
     })).toContain("already matches");
   });
@@ -456,5 +459,66 @@ describe("file version restore", () => {
     expect(deleteUndone.ok).toBe(true);
     expect(files.get("wt-b")).toBeNull();
     expect(files.get("main")?.content).toBe("main-bytes\n");
+  });
+
+  it("refuses version and commit restore on outside tabs while allowing normal tabs", () => {
+    const projectId = "project-outside-restore";
+    recordOutsideRoot(projectId, "outside-root");
+    try {
+      const history = {
+        status: "ready" as const,
+        gitStatus: "ready" as const,
+        current: { state: "content" as const, sha256: "current-sha" },
+        versions: [],
+        commits: [],
+        arrivals: [],
+        gitHistoryState: "available" as const,
+        trackedSince: null,
+        nextVersionsCursor: null,
+        nextGitCursor: null,
+        loadingMore: false,
+      };
+      const normalBuf = { ...loadedBuffer(), rootId: "r1", fileId: "file-1", baseSha256: "current-sha" };
+      const outsideBuf = { ...loadedBuffer(), rootId: "outside-root", fileId: "file-out", baseSha256: "current-sha" };
+      const versionRow = {
+        kind: "version" as const,
+        version: {
+          id: "v-1",
+          file_id: "file-out",
+          root_id: "outside-root",
+          path: "tmp/a.ts",
+          op: "write",
+          created_at: "2026-08-23T10:00:00Z",
+          state: "content" as const,
+          capture_state: "stored" as const,
+          content_sha256: "older-sha",
+          size_bytes: 5,
+        } as unknown as SourceFileVersion,
+      };
+      const commitRow = {
+        kind: "commit" as const,
+        entry: {
+          commit: {
+            commit: "abc1234567",
+            subject: "init",
+            authored_at: "2026-08-23T10:00:00Z",
+            committed_at: "2026-08-23T10:00:00Z",
+            source_path: "tmp/a.ts",
+            blob_oid: "blob-1",
+          },
+          previousBlobOid: null,
+        },
+      };
+
+      expect(versionRestoreDisabledReason({ projectId, buffer: normalBuf, history, version: selected(), restoring: false })).toBeNull();
+      expect(listedRestoreDisabledReason({ projectId, buffer: normalBuf, history, restoring: false, row: versionRow })).toBeNull();
+      expect(listedRestoreDisabledReason({ projectId, buffer: normalBuf, history, restoring: false, row: commitRow })).toBeNull();
+
+      expect(versionRestoreDisabledReason({ projectId, buffer: outsideBuf, history, version: selected(), restoring: false })).not.toBeNull();
+      expect(listedRestoreDisabledReason({ projectId, buffer: outsideBuf, history, restoring: false, row: versionRow })).not.toBeNull();
+      expect(listedRestoreDisabledReason({ projectId, buffer: outsideBuf, history, restoring: false, row: commitRow })).not.toBeNull();
+    } finally {
+      clearOutsideRoot(projectId);
+    }
   });
 });
