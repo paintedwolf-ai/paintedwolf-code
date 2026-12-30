@@ -204,7 +204,7 @@ func TestDeviceHostGrantWithoutProjectCoversChatsInProjects(t *testing.T) {
 		t.Fatalf("device host grant without project_id did not cover egress in another project")
 	}
 
-	// Control: a device-scoped host grant WITH project_id stays bound to that project.
+	// Control: a device-scoped host grant WITH project_id works in that project and stays bound to it.
 	recBound := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
 		Category:    wire.ApprovalGrantCategoryHost,
 		Scope:       wire.ApprovalGrantScopeDevice,
@@ -219,7 +219,32 @@ func TestDeviceHostGrantWithoutProjectCoversChatsInProjects(t *testing.T) {
 	if bound.Reach != wire.ApprovalGrantReachProject {
 		t.Fatalf("device host grant with project_id reach = %q, want %q", bound.Reach, wire.ApprovalGrantReachProject)
 	}
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "scoped.example.net")) {
+		t.Fatalf("project-bound device host grant did not cover egress in its own project %q", chat.ProjectID)
+	}
 	if s.Access.Gate.GrantCovers(egressAction("other-project", "scoped.example.net")) {
 		t.Fatalf("project-bound device host grant leaked into other-project")
+	}
+
+	// Project-scoped host grant created in Settings works in its own project and stays bound to it.
+	recProject := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
+		Category:    wire.ApprovalGrantCategoryHost,
+		Scope:       wire.ApprovalGrantScopeProject,
+		ProjectID:   chat.ProjectID,
+		HostPattern: "project-only.example.net",
+	})
+	if recProject.Code != http.StatusCreated {
+		t.Fatalf("create project host grant answered %d %s", recProject.Code, recProject.Body.String())
+	}
+	var projectGrant wire.ApprovalGrant
+	testutil.FailErr(t, "decode project grant", json.Unmarshal(recProject.Body.Bytes(), &projectGrant))
+	if projectGrant.Reach != wire.ApprovalGrantReachProject {
+		t.Fatalf("project host grant reach = %q, want %q", projectGrant.Reach, wire.ApprovalGrantReachProject)
+	}
+	if !s.Access.Gate.GrantCovers(egressAction(chat.ProjectID, "project-only.example.net")) {
+		t.Fatalf("project host grant did not cover egress in its own project %q", chat.ProjectID)
+	}
+	if s.Access.Gate.GrantCovers(egressAction("other-project", "project-only.example.net")) {
+		t.Fatalf("project host grant leaked into other-project")
 	}
 }
