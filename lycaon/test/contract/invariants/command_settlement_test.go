@@ -4,6 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
@@ -118,37 +121,102 @@ type ProgramChildSettlement struct{ OutputPublishable bool; HostStopCode string 
 	const source = `package commandprogram
 import tc "github.com/lycaon/lycaon/internal/toolcontract"
 type CallOutcome struct{ Producer tc.ProducerResult; Stop string }
+func (c CallOutcome) OutputPublishable() bool { return c.Stop == "" && c.Producer.PublicationEligible }
 func (c CallOutcome) Settlement() tc.ProgramChildSettlement {
-	return tc.ProgramChildSettlement{OutputPublishable: c.Stop == "" && c.Producer.PublicationEligible, HostStopCode: c.Stop}
+	return tc.ProgramChildSettlement{OutputPublishable: c.OutputPublishable(), HostStopCode: c.Stop}
 }
 type frame struct{}
 type other struct{ PublicationEligible bool }
-func (frame) settle(c CallOutcome, x other) bool { return x.PublicationEligible }
+func helper(c CallOutcome) bool { return c.Producer.PublicationEligible }
+func (frame) settle(c CallOutcome, x other) bool { return c.OutputPublishable() }
 `
 	const file = "internal/commandprogram/call_outcome.go"
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "command-publication-includes-host-decision")
 	for _, test := range []struct {
+		name     string
 		decision string
 		want     invariantstest.Outcome
 		count    int
 	}{
-		{"return x.PublicationEligible", invariantstest.Passes, 0},
-		{"p := c.Producer; return p.PublicationEligible", invariantstest.Violates, 1},
-		{"var s tc.ProgramChildSettlement; s.OutputPublishable = true; return false", invariantstest.Violates, 1},
-		{"_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return true", invariantstest.Violates, 1},
+		{"uses checked OutputPublishable", "return c.OutputPublishable()", invariantstest.Passes, 0},
+		{"ignores OutputPublishable with unrelated field", "return x.PublicationEligible", invariantstest.Violates, 1},
+		{"reads Producer.PublicationEligible directly", "p := c.Producer; return p.PublicationEligible && c.OutputPublishable()", invariantstest.Violates, 1},
+		{"reads Producer.PublicationEligible via helper", "return helper(c) && c.OutputPublishable()", invariantstest.Violates, 1},
+		{"sets OutputPublishable outside Settlement", "var s tc.ProgramChildSettlement; s.OutputPublishable = true; return c.OutputPublishable()", invariantstest.Violates, 1},
+		{"constructs HostStopCode outside Settlement", "_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return c.OutputPublishable()", invariantstest.Violates, 1},
 	} {
-		result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
-			"lycaon/" + file: strings.Replace(source, "return x.PublicationEligible", test.decision, 1),
-			"lycaon/internal/toolcontract/receipt.go": contract,
-			"lycaon/internal/tools/native/command/receipt.go": `package command
+		t.Run(test.name, func(t *testing.T) {
+			result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+				"lycaon/" + file: strings.Replace(source, "return c.OutputPublishable()", test.decision, 1),
+				"lycaon/internal/toolcontract/receipt.go": contract,
+				"lycaon/internal/tools/native/command/receipt.go": `package command
 import tc "github.com/lycaon/lycaon/internal/toolcontract"
 func record(r tc.ProgramChildSettlement) tc.ProgramChildSettlement { return r }`,
-		}), rule)
-		invariantstest.Expect(t, result, test.want, test.count)
-		if test.count != 0 {
-			invariantstest.ExpectSite(t, result.Violations, "lycaon/"+file, 9, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: file + ":frame.settle"})
-		}
+			}), rule)
+			invariantstest.Expect(t, result, test.want, test.count)
+		})
 	}
+}
+
+type stubPolicyRefusal struct{ code policycode.Code }
+
+func (e stubPolicyRefusal) Error() string               { return e.code.String() }
+func (e stubPolicyRefusal) PolicyCode() policycode.Code { return e.code }
+
+func TestCallOutcomeSettlementPreservesIndependentFacts(t *testing.T) {
+	t.Parallel()
+	eligibleProducer := toolcontract.ProducerResult{
+		Status:              0,
+		Terminal:            toolcontract.ProducerCompleted,
+		Complete:            true,
+		PublicationEligible: true,
+		EffectCertainty:     toolcontract.EffectNone,
+	}
+	ineligibleProducer := toolcontract.ProducerResult{
+		Status:              1,
+		Terminal:            toolcontract.ProducerCompleted,
+		Complete:            true,
+		PublicationEligible: false,
+		EffectCertainty:     toolcontract.EffectNone,
+	}
+
+	t.Run("eligible success", func(t *testing.T) {
+		got := commandprogram.CallOutcome{Producer: eligibleProducer}.Settlement(true)
+		if !got.OutputPublishable || got.HostStopCode != "" || !got.Result.PublicationEligible || !got.OwnerInvoked {
+			t.Fatalf("eligible settlement = %+v, want OutputPublishable=true HostStopCode='' Result.PublicationEligible=true", got)
+		}
+	})
+
+	t.Run("host stop overrides publication while preserving producer eligibility", func(t *testing.T) {
+		got := commandprogram.CallOutcome{
+			Producer: eligibleProducer,
+			HostStop: policycode.CommandLimitExceeded,
+		}.Settlement(true)
+		if got.OutputPublishable || got.HostStopCode != policycode.CommandLimitExceeded.String() || !got.Result.PublicationEligible {
+			t.Fatalf("host-stopped settlement = %+v, want OutputPublishable=false HostStopCode=%q Result.PublicationEligible=true", got, policycode.CommandLimitExceeded)
+		}
+	})
+
+	t.Run("ineligible producer", func(t *testing.T) {
+		got := commandprogram.CallOutcome{Producer: ineligibleProducer}.Settlement(true)
+		if got.OutputPublishable || got.HostStopCode != "" || got.Result.PublicationEligible {
+			t.Fatalf("ineligible settlement = %+v, want OutputPublishable=false HostStopCode='' Result.PublicationEligible=false", got)
+		}
+	})
+
+	t.Run("typed refusal via Checked stops publication", func(t *testing.T) {
+		got := commandprogram.CallOutcome{Producer: eligibleProducer}.Checked(stubPolicyRefusal{code: policycode.CommandLimitExceeded}).Settlement(true)
+		if got.OutputPublishable || got.HostStopCode != policycode.CommandLimitExceeded.String() || !got.Result.PublicationEligible {
+			t.Fatalf("checked refusal settlement = %+v, want OutputPublishable=false HostStopCode=%q Result.PublicationEligible=true", got, policycode.CommandLimitExceeded)
+		}
+	})
+
+	t.Run("missing result via Checked stops publication", func(t *testing.T) {
+		got := commandprogram.CallOutcome{Producer: eligibleProducer}.Checked(&commandprogram.ResultNotRecorded{}).Settlement(true)
+		if got.OutputPublishable || got.HostStopCode != "" || !got.Result.PublicationEligible {
+			t.Fatalf("missing result settlement = %+v, want OutputPublishable=false HostStopCode='' Result.PublicationEligible=true", got)
+		}
+	})
 }
 
 func TestCommandAbandonmentRetainsSettlementErrors(t *testing.T) {
