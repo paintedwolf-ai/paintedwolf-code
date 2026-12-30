@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestExtractToolDescriptionsDistinguishesProvenanceAndWalksSchemas(t *testing.T) {
@@ -118,6 +119,33 @@ func TestExtractToolDescriptionsDistinguishesProvenanceAndWalksSchemas(t *testin
 	for _, entry := range hostOnly {
 		if entry.Tool == "mcp_github_issue_read" || !entry.HostAuthored() {
 			t.Fatalf("HostAuthoredToolDescriptions included external entry: %+v", entry)
+		}
+	}
+}
+
+func TestHistoricalObservationRejectsAgentNamesAsRecordFields(t *testing.T) {
+	vocab, err := toolvocabtest.StockBacktickVocab()
+	testutil.FailErr(t, "load backtick vocab", err)
+	evalCtx := toolvocabtest.ClaimEvaluationContext{Vocab: vocab}
+
+	validBlock := toolvocabtest.ClaimBlock{
+		Label:   "valid-record-fields",
+		Subject: toolvocabtest.SubjectHistoricalObservation(api.MessageOriginHost),
+		Text:    "Observed `receipt.tool`, `proof_json.changed_paths`, `proof_json.visual_artifact_ids`, and `report_json.summary`.",
+	}
+	if violations := toolvocabtest.EvaluateClaimBlock(evalCtx, validBlock); len(violations) != 0 {
+		t.Fatalf("valid record fields rejected: %+v", violations)
+	}
+
+	for _, invalidClaim := range []string{"receipt.implementer", "proof_json.implementer", "report_json.implementer"} {
+		block := toolvocabtest.ClaimBlock{
+			Label:   "agent-name-as-field",
+			Subject: toolvocabtest.SubjectHistoricalObservation(api.MessageOriginHost),
+			Text:    "Observed `" + invalidClaim + "`.",
+		}
+		violations := toolvocabtest.EvaluateClaimBlock(evalCtx, block)
+		if len(violations) != 1 || violations[0].Claim != invalidClaim {
+			t.Fatalf("%s: violations = %+v, want 1 violation for %q", invalidClaim, violations, invalidClaim)
 		}
 	}
 }
