@@ -385,11 +385,6 @@ func WithVars(data map[string]any) KickOption {
 
 func cloneKickMeta(m kickMeta) kickMeta {
 	out := m
-	out.completedAt = nil
-	out.workerRoundNotice = nil
-	out.workerDecisionRequest = nil
-	out.promotedPaths = nil
-	out.vars = nil
 	if m.completedAt != nil {
 		t := m.completedAt.UTC()
 		out.completedAt = &t
@@ -403,15 +398,21 @@ func cloneKickMeta(m kickMeta) kickMeta {
 		for k, v := range m.workerDecisionRequest {
 			out.workerDecisionRequest[k] = v
 		}
+	} else {
+		out.workerDecisionRequest = nil
 	}
 	if len(m.promotedPaths) > 0 {
 		out.promotedPaths = append([]string(nil), m.promotedPaths...)
+	} else {
+		out.promotedPaths = nil
 	}
 	if len(m.vars) > 0 {
 		out.vars = make(map[string]any, len(m.vars))
 		for k, v := range m.vars {
 			out.vars[k] = v
 		}
+	} else {
+		out.vars = nil
 	}
 	return out
 }
