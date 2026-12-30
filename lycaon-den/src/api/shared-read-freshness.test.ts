@@ -76,7 +76,7 @@ describe("connection-scoped shared read freshness", () => {
     await vi.waitFor(() => expect(releaseFirstGet).toBeTypeOf("function"));
 
     onEvent?.({ id: "p1", action: "updated", project: afterDetach });
-    await clientB.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1" });
+    await clientB.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1", assessment_token: "tok", remove_extensions: [], force: false });
     const refreshing = store.refreshProject("p1");
 
     await refreshing;
@@ -178,7 +178,7 @@ describe("connection-scoped shared read freshness", () => {
     const client = createLycaonClient(conn);
 
     // Start mutation, then start a GET while the mutation is in flight.
-    const deleting = client.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1" });
+    const deleting = client.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1", assessment_token: "tok", remove_extensions: [], force: false });
     await vi.waitFor(() => expect(releaseDelete).toBeTypeOf("function"));
 
     const midMutationGet = client.getProject("p1");
@@ -259,12 +259,12 @@ describe("connection-scoped shared read freshness", () => {
     await vi.waitFor(() => expect(releaseP1B).toBeTypeOf("function"));
 
     // Unrelated write to p2 on connA must NOT evict GET p1 on connA.
-    await clientA.createProjectRemoval("p2", { operation_id: "op-2", root_id: "r2" });
+    await clientA.createProjectRemoval("p2", { operation_id: "op-2", root_id: "r2", assessment_token: "tok", remove_extensions: [], force: false });
     const readA2 = clientA.getProject("p1");
     expect(getP1ACalls).toBe(1);
 
     // Write to p1 on connA must NOT evict GET p1 on connB.
-    await clientA.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1" });
+    await clientA.createProjectRemoval("p1", { operation_id: "op-1", root_id: "r1", assessment_token: "tok", remove_extensions: [], force: false });
     const readB2 = clientB.getProject("p1");
     expect(getP1BCalls).toBe(1);
 
