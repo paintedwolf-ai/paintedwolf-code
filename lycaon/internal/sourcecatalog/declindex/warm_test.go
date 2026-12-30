@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/filefacts"
-
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
 )

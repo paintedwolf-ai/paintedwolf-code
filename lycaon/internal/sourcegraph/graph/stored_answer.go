@@ -68,9 +68,17 @@ func needsFacts(tables []string) bool {
 	})
 }
 
-func needsAll(q relation.Question, tables []string) bool {
-	asked := storedQuestion{Question: q}
-	return q.Path == "" && q.Prefix == "" && asked.word() == "" && needsFacts(tables)
+func askedFor(asked relation.Question, tables []string) *storedQuestion {
+	q := &storedQuestion{Question: asked, sites: slices.Contains(tables, "unresolved_calls") || slices.Contains(tables, "call_candidates")}
+	if q.sites {
+		// Every open call is a row of the answer, whatever it says.
+		q.Callee = ""
+	}
+	return q
+}
+
+func (q *storedQuestion) allFiles() bool {
+	return q.Path == "" && q.Prefix == "" && q.word() == ""
 }
 
 // need asks for the unread files that the question is about: all in its path,
@@ -81,14 +89,15 @@ func (s *Stored) need(q *storedQuestion, tables []string) error {
 	if unread.Left() == 0 || !needsFacts(tables) {
 		return nil
 	}
+	if q.allFiles() {
+		return &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+	}
 	if q.Path != "" || q.Prefix != "" {
 		for _, file := range q.files {
 			if file.unread {
 				unread.Read(file.Path)
 			}
 		}
-	} else if q.word() == "" {
-		return &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
 	} else if err := s.search(q); err != nil {
 		return err
 	}
@@ -143,16 +152,12 @@ func (s *Stored) search(q *storedQuestion) error {
 
 // question finds the files and calls that a question can touch.
 func (s *Stored) question(asked relation.Question, tables []string) (*storedQuestion, error) {
-	q := &storedQuestion{Question: asked, sites: slices.Contains(tables, "unresolved_calls") || slices.Contains(tables, "call_candidates")}
+	q := askedFor(asked, tables)
 	for _, file := range s.files {
 		if asked.Path != "" && file.Path != asked.Path || !relation.MatchesPrefix(file.Path, asked.Prefix) {
 			continue
 		}
 		q.files = append(q.files, file)
-	}
-	if q.sites {
-		// Every open call is a row of the answer, whatever it says.
-		q.Callee = ""
 	}
 	if q.named() {
 		q.targets = map[int64][]int{}

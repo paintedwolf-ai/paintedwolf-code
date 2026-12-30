@@ -49,7 +49,7 @@ func (s *Source) LoadQuestion(ctx context.Context, tables []string, q relation.Q
 	s.dropSubset()
 	s.dropLive()
 	s.dropInventory()
-	ask := FactQuestion{Question: q, All: needsAll(q, tables)}
+	ask := FactQuestion{Question: q, All: needsFacts(tables) && askedFor(q, tables).allFiles()}
 	ok, err = view.ReadFacts(ctx, ask, func(files []File, partial bool, facts *filefacts.Reader) error {
 		s.dropLive()
 		s.answer = storedAnswer{tables: key, asked: q, rows: rows{}}
