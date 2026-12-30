@@ -358,7 +358,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
 	})
 	testutil.FailErr(t, "dispose r1 landed", err)
-	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	var eventState string
 	err = database.QueryRowContext(t.Context(), `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=? ORDER BY id DESC LIMIT 1`, depID).Scan(&eventState)
@@ -530,7 +530,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
 	})
 	testutil.FailErr(t, "land r1", err)
-	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	bp.Check(t.Context())
 	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -812,7 +812,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 					JobID: jobID, ChangeState: "landed", OperationID: "land-" + jobID, ChangedAt: db.NullString(now),
 				})
 				testutil.FailErr(t, "land shelved lineage "+jobID, err)
-				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatus(t.Context(), jobID, api.WorkerMergeStatusMerged))
+				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusMerged}}))
 			}
 		}
 		afterNext, afterErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})

@@ -273,7 +273,7 @@ func TestMergeServiceCheckpointExactBaseConflictSurface(t *testing.T) {
 
 	overlay := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches", jobID)
 	testutil.FailErr(t, "MkdirAll overlay", os.MkdirAll(overlay, 0o755))
-	cpStore := openRecoveryCheckpointStore(t, q.Branches)
+	cpStore := openRecoveryCheckpointStore(t)
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID:     "view-cp-conf",

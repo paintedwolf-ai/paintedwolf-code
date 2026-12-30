@@ -677,7 +677,7 @@ func checkParentDelivery(t *testing.T, host *session.Host, repos *store.Reposito
 		t.Error("delivery requested the revision of a later round")
 		return "later", "other"
 	})
-	input, ok, err := host.Workers.Results.ReadTask(ctx, got.ID)
+	input, ok, err := host.Workers.Results.TaskByID(ctx, got.ID)
 	testutil.FailErr(t, "read delivery input", err)
 	if !ok {
 		t.Fatal("missing delivery input")
