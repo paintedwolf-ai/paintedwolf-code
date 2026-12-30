@@ -13,11 +13,11 @@ vi.mock("../runtime.ts", async (importOriginal) => ({
   isTauriRuntime: () => tauri,
 }));
 
-const copyTextToClipboard = vi.fn(async (_text: string) => undefined);
+const copyToClipboard = vi.fn(async (_text: string) => undefined);
 const writeClipboardText = vi.fn(async (_text: string) => undefined);
 vi.mock("../../utils/clipboard.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../utils/clipboard.ts")>()),
-  copyTextToClipboard: (text: string) => copyTextToClipboard(text),
+  copyToClipboard: (text: string) => copyToClipboard(text),
   writeClipboardText: (text: string) => writeClipboardText(text),
 }));
 
@@ -70,7 +70,7 @@ beforeEach(() => {
   minimize.mockClear();
   toggleMaximize.mockClear();
   setFullscreen.mockClear();
-  copyTextToClipboard.mockReset();
+  copyToClipboard.mockReset();
   writeClipboardText.mockReset();
 });
 
@@ -170,7 +170,7 @@ describe("inWindowAppMenuItems", () => {
   it("retains the opening editable when menu focus moves, and refuses a removed target", async () => {
     const execCommand = vi.fn(() => true);
     Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
-    copyTextToClipboard.mockClear();
+    copyToClipboard.mockClear();
     const textarea = document.createElement("textarea");
     textarea.value = "draft";
     document.body.append(textarea);
@@ -181,19 +181,19 @@ describe("inWindowAppMenuItems", () => {
     edit.submenu.find((item) => item.label === "Redo")?.onSelect?.();
     expect(execCommand.mock.calls).toEqual([["undo"], ["redo"]]);
     edit.submenu.find((item) => item.label === "Copy")?.onSelect?.();
-    await vi.waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledWith("draft"));
+    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("draft"));
 
     textarea.blur();
-    copyTextToClipboard.mockClear();
+    copyToClipboard.mockClear();
     edit.submenu.find((item) => item.label === "Copy")?.onSelect?.();
     edit.submenu.find((item) => item.label === "Undo")?.onSelect?.();
-    await vi.waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledWith("draft"));
+    await vi.waitFor(() => expect(copyToClipboard).toHaveBeenCalledWith("draft"));
     expect(execCommand).toHaveBeenCalledTimes(3);
     textarea.remove();
-    copyTextToClipboard.mockClear();
+    copyToClipboard.mockClear();
     edit.submenu.find((item) => item.label === "Copy")?.onSelect?.();
     edit.submenu.find((item) => item.label === "Undo")?.onSelect?.();
-    expect(copyTextToClipboard).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
     expect(execCommand).toHaveBeenCalledTimes(3);
   });
 
@@ -205,11 +205,11 @@ describe("inWindowAppMenuItems", () => {
     textarea.setSelectionRange(0, 5);
     const edit = section(inWindowAppMenuItems(), "Edit");
     textarea.readOnly = true;
-    copyTextToClipboard.mockClear();
+    copyToClipboard.mockClear();
     edit.submenu.find((item) => item.label === "Cut")?.onSelect?.();
     edit.submenu.find((item) => item.label === "Undo")?.onSelect?.();
     expect(textarea.value).toBe("draft");
-    expect(copyTextToClipboard).not.toHaveBeenCalled();
+    expect(copyToClipboard).not.toHaveBeenCalled();
     textarea.remove();
   });
 
@@ -261,7 +261,7 @@ describe("AppMenuButton", () => {
     document.body.append(textarea);
     textarea.focus();
     textarea.setSelectionRange(1, 4);
-    copyTextToClipboard.mockClear();
+    copyToClipboard.mockClear();
     const trigger = screen.getByTestId("window-app-menu");
     if (method === "pointer") {
       const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true });

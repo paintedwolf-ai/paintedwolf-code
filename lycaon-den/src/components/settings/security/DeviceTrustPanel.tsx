@@ -9,6 +9,7 @@ import { SettingsTextLink } from "../SettingsTextLink.tsx";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
 
 type Props = {
   client: LycaonClient;
@@ -30,15 +31,29 @@ export function DeviceTrustPanel(props: Props) {
   const catchNotice = (err: unknown, fallback: string) =>
     noticeFromCaught(err, APP_SCOPE, { title: fallback, message: fallback });
 
+  const isMounted = createMountedGuard();
   const toggle = (surface: TrustSurfaceSetting, enabled: boolean) => {
+    const c = props.client;
     const target = query.capture();
     setSavingId(surface.id);
     setError(undefined);
-    void props.client
+    void c
       .updateTrustSettings({ enabled: { [surface.id]: enabled } })
       .then((res) => target.publish(res))
-      .catch((err) => setError(catchNotice(err, TRUST_COPY.saveError)))
-      .finally(() => setSavingId(null));
+      .catch((err) => {
+        const notice = catchNotice(err, TRUST_COPY.saveError);
+        reportSettingsWriteError({
+          setting: "Device trust",
+          message: notice.message,
+          error: err,
+          isVisible: isMounted,
+          cancelled: props.client !== c,
+          showInline: () => setError(notice),
+        });
+      })
+      .finally(() => {
+        if (isMounted()) setSavingId(null);
+      });
   };
 
   return (
@@ -77,7 +92,11 @@ export function DeviceTrustPanel(props: Props) {
                   checked={surface.enabled}
                   disabled={savingId() === surface.id}
                   data-testid={`device-trust-toggle-${surface.id}`}
-                  onChange={(e) => toggle(surface, e.currentTarget.checked)}
+                  onChange={(e) => {
+                    const next = e.currentTarget.checked;
+                    e.currentTarget.checked = surface.enabled;
+                    toggle(surface, next);
+                  }}
                 >
                   <span class="sr-only">{surface.label}</span>
                 </DenCheckbox>

@@ -145,11 +145,11 @@ func reportCardUpdates(r *invariants.Run, pkg *invariants.TypedPackage, updates 
 			}
 			if fn, ok := pkg.Info.Defs[id].(*types.Func); ok {
 				if _, port := receiver(fn).(*types.Interface); port && updates.updates(fn) {
-					r.ReportAt(id.Pos(), f.Site(id.Pos())+":"+fn.Name(), "declares %s, which updates stored messages; append worker cards", fn.Name())
+					r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos()) + ":" + fn.Name()}, "declares %s, which updates stored messages; append worker cards", fn.Name())
 				}
 			}
 			if fn, ok := pkg.Info.Uses[id].(*types.Func); ok && fn.Pkg() != pkg.Types && updates.updates(fn.Origin()) {
-				r.ReportAt(id.Pos(), f.Site(id.Pos())+":"+fn.Name(), "calls %s, which updates stored messages; append worker cards", fn.Name())
+				r.ReportAt(id.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(id.Pos()) + ":" + fn.Name()}, "calls %s, which updates stored messages; append worker cards", fn.Name())
 			}
 			return true
 		})

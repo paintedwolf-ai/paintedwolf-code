@@ -11,9 +11,10 @@ import { InlineRenameInput } from "./inline-rename/InlineRenameInput.tsx";
 import { projectPathMenuItems } from "./project-path-menu-items.ts";
 import { DenButton } from "./primitives/DenButton.tsx";
 import { Scrollport } from "./primitives/Scrollport.tsx";
+import { SCHEMA_BOUNDS } from "../api/schema-bounds.generated.ts";
 import { chromeProps } from "../styling/ui-chrome.ts";
 
-const ROOT_LABEL_MAX = 64;
+const ROOT_LABEL_MAX = SCHEMA_BOUNDS.UpdateProjectRootRequest.label.maxLength;
 
 export type WorkspaceFoldersPanelProps = {
   open: boolean;

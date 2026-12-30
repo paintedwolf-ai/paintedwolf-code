@@ -393,3 +393,103 @@ it("keeps a fetched completion across delayed progress and remount", async () =>
  expect(get).toHaveBeenCalledTimes(1);
  again.unmount();
 });
+
+it("retains healthy sibling summaries and continues loading later chunks when one summary fails", async () => {
+ const progA = { id: "batch-fail-a", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const progB = { id: "batch-ok-b", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const progC = { id: "batch-ok-c", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const entryA = row(progA, "call-batch-a");
+ const entryB = row(progB, "call-batch-b");
+ const entryC = row(progC, "call-batch-c");
+ const factFor = (id: string) => ({ id, label: "Run", subject: id, group: "Running programs", state: "completed", outcome: "Finished", execution_ids: [id], spans: [], steps: [] });
+
+ let failA = true;
+ let inFlight = 0;
+ let maxInFlight = 0;
+ const get = vi.fn(async (_session: string, programId: string) => {
+  inFlight += 1;
+  maxInFlight = Math.max(maxInFlight, inFlight);
+  await Promise.resolve();
+  try {
+   if (programId === "batch-fail-a" && failA) {
+    throw new Error("transient failure");
+   }
+   const p = programId === "batch-fail-a" ? progA : programId === "batch-ok-b" ? progB : progC;
+   return { program: p, activities: [factFor(`act-${programId}`)], executions: [], nodes: [] };
+  } finally {
+   inFlight -= 1;
+  }
+ });
+ const client = stubClient({ getCommandProgramReceipt: get });
+ vi.mocked(getLycaonClient).mockReturnValue(client);
+
+ const view = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entryA, entryB, entryC], () => "session");
+  return (
+   <span>
+    {[entryA, entryB, entryC].map((e) => {
+     const resolved = snapshot(e.part);
+     if (resolved?.activities === undefined) return "fallback";
+     return resolved.activities[0]?.id ?? "loading";
+    }).join("|")}
+   </span>
+  );
+ });
+
+ await waitFor(() => expect(view.container.textContent).toBe("fallback|act-batch-ok-b|act-batch-ok-c"));
+ expect(maxInFlight).toBeLessThanOrEqual(2);
+ view.unmount();
+
+ // Retrying the failed key on remount succeeds while B and C remain served from cache.
+ failA = false;
+ const callsBeforeRetry = get.mock.calls.length;
+ const retryView = render(() => {
+  const snapshot = useCommandActivitySnapshots(() => [entryA, entryB, entryC], () => "session");
+  return (
+   <span>
+    {[entryA, entryB, entryC].map((e) => snapshot(e.part)?.activities?.[0]?.id ?? "loading").join("|")}
+   </span>
+  );
+ });
+ await waitFor(() => expect(retryView.container.textContent).toBe("act-batch-fail-a|act-batch-ok-b|act-batch-ok-c"));
+ expect(get.mock.calls.length).toBe(callsBeforeRetry + 1);
+ retryView.unmount();
+});
+
+it("scopes snapshot failures by program revision so a newer revision shows as loading", async () => {
+ const rev1 = { id: "prog-rev-fail", state: "completed", activity_revision: 1 } as CommandProgramReceipt;
+ const rev2 = { id: "prog-rev-fail", state: "completed", activity_revision: 2 } as CommandProgramReceipt;
+ const fact2 = { id: "act-rev-2", label: "Run", subject: "v2", group: "Running programs", state: "completed", outcome: "Finished", execution_ids: ["x"], spans: [], steps: [] };
+ let resolveRev2!: (value: unknown) => void;
+ let attempt = 0;
+ const get = vi.fn(() => {
+  attempt += 1;
+  if (attempt === 1) return Promise.reject(new Error("rev 1 failed"));
+  return new Promise((resolve) => { resolveRev2 = resolve; });
+ });
+ vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: get }));
+
+ const [entries, setEntries] = createSignal<readonly ActivitySpanEntry[]>([row(rev1, "call-rev")]);
+ const view = render(() => {
+  const snapshot = useCommandActivitySnapshots(entries, () => "session");
+  const status = () => {
+   const current = entries()[0];
+   if (current?.kind !== "tool") return "none";
+   const resolved = snapshot(current.part);
+   if (resolved?.activities === undefined) return "failed";
+   return resolved.activities[0]?.id ?? "loading";
+  };
+  return <span>{status()}</span>;
+ });
+
+ await waitFor(() => expect(view.container.textContent).toBe("failed"));
+
+ // Advancing to revision 2 while its fetch is in flight must show loading, not failed.
+ setEntries([row(rev2, "call-rev")]);
+ await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+ expect(view.container.textContent).toBe("loading");
+
+ resolveRev2({ program: rev2, activities: [fact2], executions: [], nodes: [] });
+ await waitFor(() => expect(view.container.textContent).toBe("act-rev-2"));
+ view.unmount();
+});

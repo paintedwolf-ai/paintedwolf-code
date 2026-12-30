@@ -75,12 +75,38 @@ class RasterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ui = SimpleNamespace(workspace=Path(directory))
             cases=[]
-            with patch.object(raster, "observe_raster", side_effect=lambda path,*args: {"fixture":path.stem,"passed":True}), \
-                    patch.object(raster,"read_image", side_effect=[{"passed":True,"text":""},{"passed":True,"text":"Summer meadow"}]), \
-                    patch.object(raster,"expect_png_rejection",side_effect=lambda t,p,n,c: {"fixture":n,"passed":True}):
-                raster.verify(ui,None,{},PROFILE,cases,None)
-            self.assertEqual(len(cases),24)
-            self.assertEqual(len(list(Path(directory).glob("language-*.png"))),8)
+            rejection_codes = iter(["IMAGE_CORRUPTED", "IMAGE_CORRUPTED", "IMAGE_DIMENSIONS_EXCEEDED"])
+
+            def fake_submit(_turn, _provider, _tool, _args):
+                return (dict(FACTS, outcome="rejected", codes=[next(rejection_codes)]), {})
+
+            def fake_read_image(_turn, _provider, path, size):
+                if path.name == "blank.png":
+                    return {"passed": True, "text": ""}
+                if path.name == "rotation-0.png":
+                    return {"passed": True, "text": raster.LANGUAGES["eng"]}
+                lang = path.stem.split("-")[-1] if path.stem.startswith("language-") else "eng"
+                return {"passed": True, "text": raster.LANGUAGES.get(lang, raster.LANGUAGES["eng"])}
+
+            last_text = [raster.LANGUAGES["eng"]]
+
+            def fake_recognize(_binding, _pgm, _size, language):
+                if language in raster.LANGUAGES:
+                    last_text[0] = raster.LANGUAGES[language]
+                text = last_text[0]
+                return {"language": language, "words": [{"text": text}], "text": text}
+
+            def fake_decode(raw):
+                width, height = struct.unpack(">II", raw[16:24])
+                return f"P5\n{width} {height}\n255\n".encode() + bytes(width * height)
+
+            with patch.object(recovery, "submit", side_effect=fake_submit), \
+                    patch.object(raster, "read_image", side_effect=fake_read_image), \
+                    patch.object(raster, "recognize", side_effect=fake_recognize):
+                raster.verify(ui, None, {}, PROFILE, cases, fake_decode)
+            self.assertEqual(len(cases), 24)
+            self.assertEqual([row.get("fixture") for row in cases], raster.EXPECTED_FIXTURES)
+            self.assertEqual(len(list(Path(directory).glob("language-*.png"))), 8)
             self.assertTrue(all(row["passed"] for row in cases))
 
     def test_host_image_requires_completed_png_of_expected_size(self):
@@ -179,7 +205,7 @@ class SessionTests(unittest.TestCase):
                 raise ValueError("format unavailable")
             cases.extend([{"passed":True}]*16)
         def raster_ok(_, __, *, binding, combined, decode, cases):
-            cases.extend([{"passed":True}]*24)
+            cases.extend([{"fixture": name, "passed": True} for name in raster.EXPECTED_FIXTURES])
         with patch.object(session,"InstalledApp",return_value=app), \
                 patch.object(session.DocumentProvider,"gui",return_value=provider), \
                 patch.object(session,"GuiToolTurn"), patch.object(recovery,"verify",side_effect=formats_ok), \

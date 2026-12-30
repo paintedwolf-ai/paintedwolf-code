@@ -14,19 +14,19 @@ var gitDoor = []invariants.Invariant{{
 	Claim:   "Every git subprocess goes through gitexec: no PATH lookup, no fixed binary path, no direct exec, and no scoped config writes.",
 	Anchors: []invariants.Anchor{invariants.Package("internal/gitexec")},
 	Exempt: []invariants.Exemption{
-		{Key: "test/contract/invariants/forbiddencalls/git.go:<package>", Reason: "the check names the forbidden path to detect and report it"},
+		{Call: "check", Finding: "violation", Key: "test/contract/invariants/forbiddencalls/git.go:<package>", Reason: "the check names the forbidden path to detect and report it"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
 				if strings.Contains(value, "/usr/bin/git") {
-					r.ReportAt(lit.Pos(), f.Site(lit.Pos()), "literal /usr/bin/git")
+					r.ReportAt(lit.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(lit.Pos())}, "literal /usr/bin/git")
 				}
 			})
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			for _, finding := range scanGitOneDoor(f) {
-				r.ReportAt(finding.pos, f.Site(finding.pos), "%s", finding.what)
+				r.ReportAt(finding.pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(finding.pos)}, "%s", finding.what)
 			}
 		}
 	},
@@ -200,7 +200,7 @@ var gitArgv = []invariants.Invariant{{
 					if argvConstant(elt) || terminated || leftmostIsStringConstant(elt) || i > 0 && argvFlagLiteral(lit.Elts[i-1]) {
 						continue
 					}
-					r.ReportAt(elt.Pos(), f.Site(elt.Pos()), "caller value in an option position; insert gitargv.EndOfOptions before it")
+					r.ReportAt(elt.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(elt.Pos())}, "caller value in an option position; insert gitargv.EndOfOptions before it")
 				}
 			}, gitRun)
 		}

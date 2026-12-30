@@ -8,6 +8,16 @@ const isBudgetDebt = (issue) => issue.user?.login === "github-actions[bot]" &&
   /<!-- paintedwolf-maintainability:v[12] -->/.test(issue.body || "");
 const isExempt = (issue) => exemptUsers.has(issue.user?.login?.toLowerCase()) || isBudgetDebt(issue);
 
+// Any reply from a non-bot person after a lifecycle label keeps the issue active.
+const hasHumanReplySince = (comments, since) => {
+  const cutoff = typeof since === "number" ? since : Date.parse(since);
+  return comments.some(
+    (comment) =>
+      comment.user?.type !== "Bot" &&
+      Date.parse(comment.created_at) > cutoff,
+  );
+};
+
 async function markStale({ github, context, core }) {
   const debugOnly = process.env.DEBUG_ONLY === "true";
   const cutoff = Date.now() - 90 * 86400000;
@@ -30,9 +40,7 @@ async function markStale({ github, context, core }) {
       const comments = await github.paginate(github.rest.issues.listComments, {
         ...args, since: labeledAt, per_page: 100,
       });
-      const replied = comments.some((comment) => comment.user?.type !== "Bot" &&
-        Date.parse(comment.created_at) > Date.parse(labeledAt));
-      if (!replied) continue;
+      if (!hasHumanReplySince(comments, labeledAt)) continue;
       core.info(`${debugOnly ? "[dry-run] " : ""}unstale #${issue.number}`);
       if (!debugOnly) {
         await github.rest.issues.addLabels({ ...args, labels: ["never-stale"] });
@@ -57,4 +65,4 @@ async function markStale({ github, context, core }) {
   }
 }
 
-module.exports = { isExempt, markStale };
+module.exports = { isExempt, hasHumanReplySince, markStale };

@@ -18,6 +18,7 @@ import type {
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
+import { reportSettingsWriteError } from "../settings-write-error.ts";
 import { confirmAndOpenExternalLink } from "../../../platform/desktop/external-link.ts";
 import { ListSurfaceInbox } from "../../list/ListSurfaceInbox.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -132,7 +133,14 @@ export function HostResourcesSettingsPanel(props: Props) {
       const next = await props.client.updateHostResource(resource.id, { access });
       if (active) target.publish(next);
     } catch (err) {
-      if (active) setError(catchNotice(err, "Host-resource policy could not be saved."));
+      const notice = catchNotice(err, "Host-resource policy could not be saved.");
+      reportSettingsWriteError({
+        setting: "Host resource access",
+        message: notice.message,
+        error: err,
+        isVisible: () => active,
+        showInline: () => setError(notice),
+      });
     } finally {
       if (active) setSavingId(undefined);
     }

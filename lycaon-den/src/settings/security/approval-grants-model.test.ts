@@ -21,10 +21,19 @@ function defaultSubject(label: string, kind: ApprovalSubject["kind"] = "action")
   return { kind, title: label, targets: [{ kind: "action", label }] };
 }
 
+function defaultReach(overrides: Partial<ApprovalGrant>): ApprovalGrant["reach"] {
+  if (overrides.reach) return overrides.reach;
+  const scope = overrides.scope ?? "project";
+  if (scope === "chat") return "chat";
+  if (scope === "project") return "project";
+  return overrides.project_id ? "project" : "all_projects";
+}
+
 function grant(overrides: Partial<ApprovalGrant> & { id: string }): ApprovalGrant {
   return {
     title: overrides.title ?? "Grant",
     scope: overrides.scope ?? "project",
+    reach: defaultReach(overrides),
     category: overrides.category ?? "tool",
     subject: overrides.subject ?? defaultSubject("read"),
     coverage: overrides.coverage ?? "the read tool",
@@ -81,6 +90,50 @@ describe("project approval inventory", () => {
   it("uses only the host's elevated-effect field to classify priority rows", () => {
     expect(hasElevatedEffects(grant({ id: "ordinary", title: "Host execution" }))).toBe(false);
     expect(hasElevatedEffects(grant({ id: "elevated", elevated_effects: ["host_execution"] }))).toBe(true);
+  });
+
+  it("lists a cross-project device approval from project A in project B as valid everywhere, while hiding project-bound device approvals from A", () => {
+    const resourceFromA = grant({
+      id: "host-resource-from-a",
+      scope: "device",
+      reach: "all_projects",
+      category: "host_resource",
+      project_id: "project-a",
+      project_dir: "/work/project-a",
+      subject: {
+        kind: "action",
+        title: "Host access",
+        targets: [{ kind: "host_resource", label: "audio.input" }],
+      },
+    });
+    const hostBoundToA = grant({
+      id: "host-bound-to-a",
+      scope: "device",
+      reach: "project",
+      category: "host",
+      project_id: "project-a",
+      // Absent project_dir exercises the old project_id vs project_dir mismatch.
+      subject: {
+        kind: "destination_set",
+        title: "api.example.com",
+        targets: [{ kind: "destination", label: "api.example.com" }],
+      },
+    });
+
+    expect(
+      projectApprovalGrants([resourceFromA, hostBoundToA], "project-b", undefined, new Set())
+        .map((row) => row.id),
+    ).toEqual(["host-resource-from-a"]);
+
+    const resourceView = savedApprovalRowView(resourceFromA);
+    expect(resourceView.scope).toBe("Device · Other chats may use this");
+    expect(resourceView.allows).toContain("Every project");
+    expect(resourceView.allows).not.toContain("This project only");
+
+    const boundView = savedApprovalRowView(hostBoundToA);
+    expect(boundView.scope).toBe("Device · This project only");
+    expect(boundView.allows).toContain("This project only");
+    expect(boundView.allows).not.toContain("Every project");
   });
 });
 

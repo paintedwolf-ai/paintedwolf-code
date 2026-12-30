@@ -87,7 +87,7 @@ func checkRenderPath(r *invariants.Run, entry string, functions map[string][]ren
 		for _, spec := range file.Syntax().Imports {
 			path, err := strconv.Unquote(spec.Path.Value)
 			if err == nil && slices.Contains(renderIOImports, path) {
-				r.ReportAt(spec.Pos(), file.Rel, "%s reaches file with I/O import %s", entry, path)
+				r.ReportAt(spec.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: file.Rel}, "%s reaches file with I/O import %s", entry, path)
 			}
 		}
 	}
