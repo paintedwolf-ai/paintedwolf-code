@@ -211,7 +211,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if req.ReviewStaged != nil && !stagingUnchanged {
 			stagedParent := *parent
 			stagedParent.name = tmpName
-			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer, nil); err != nil {
+			if err := verifyTarget(targetAt{parent: &stagedParent}, result, req.CopyBuffer); err != nil {
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}

@@ -46,6 +46,12 @@ func TestRunRejectsRetainedGoroutine(t *testing.T) {
 }
 
 func TestRunRejectsUntrackedNativeHandle(t *testing.T) {
+	// Warm Go's poller and calibrate before introducing exactly one new fd.
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatalf("warm the native descriptor counter: %v", err)
+	}
+	f.Close()
 	var escaped *os.File
 	defer func() {
 		if escaped != nil {
@@ -54,7 +60,6 @@ func TestRunRejectsUntrackedNativeHandle(t *testing.T) {
 	}()
 	zero := 0
 	code := Run(suiteFunc(func() int {
-		var err error
 		escaped, err = os.Open(os.DevNull)
 		if err != nil {
 			t.Fatalf("open the test descriptor that escapes the suite: %v", err)

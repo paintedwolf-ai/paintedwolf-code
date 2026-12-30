@@ -37,7 +37,7 @@ func TestPendingWaitReportsRunWhileWaitsComeAndGo(t *testing.T) {
 	for worker := range 4 {
 		waits.Go(func() {
 			for round := range rounds {
-				TrackWait(t, fmt.Sprintf("worker %d round %d", worker, round))()
+				trackWait(t, fmt.Sprintf("worker %d round %d", worker, round))()
 			}
 		})
 	}
