@@ -82,11 +82,8 @@ func BindSearchArgv(spec toolcontract.CommandSpecification, argv commandprogram.
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, rewritten)
 	for i := range bound.Items {
 		if op := bound.Items[i].Operand; op != nil {
-			for _, orig := range restore {
-				if op.Value == "+"+orig[1:] {
-					op.Value = orig
-					break
-				}
+			if orig, ok := restore[bound.Items[i].Words.First]; ok {
+				op.Value = orig
 			}
 		}
 	}
