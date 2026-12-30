@@ -118,12 +118,18 @@ func runStackedAncestorEvidenceErrorCases(t *testing.T) {
 		)
 		promDir := filepath.Join(fx.cpStore.RootDir(), "promotions")
 		testutil.FailErr(t, "mkdir promotions", os.MkdirAll(promDir, 0o700))
-		testutil.FailErr(t, "corrupt promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), []byte("{broken"), 0o600))
-		_, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
-			ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
-		})
-		if err == nil {
-			t.Fatal("expected error for unreadable promotion record")
+		for _, raw := range []string{
+			"{broken", "{}",
+			`{"transaction_id":"tx-other","checkpoint_id":"parent","state":"applied","file_promotion_status":"completed","ref_import_status":"skipped"}`,
+			`{"transaction_id":"tx-parent","checkpoint_id":"parent","state":"applied"}`,
+		} {
+			testutil.FailErr(t, "corrupt promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), []byte(raw), 0o600))
+			_, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+				ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
+			})
+			if err == nil {
+				t.Fatalf("accepted unreadable promotion record %s", raw)
+			}
 		}
 	})
 
