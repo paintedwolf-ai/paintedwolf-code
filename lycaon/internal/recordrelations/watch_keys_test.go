@@ -36,11 +36,11 @@ func TestWatchKeysIdentifySiblingRows(t *testing.T) {
 			EndpointReadinessRow{Target: "localhost:8001", Protocol: "http", Method: "GET", ProbeGeneration: "1"},
 			EndpointReadinessRow{Target: "localhost:8000", Protocol: "tcp", ProbeGeneration: "1"},
 		},
-		"tasks":              {TasksRow{Id: "1"}, TasksRow{Id: "2"}},
-		"requirements":       {RequirementsRow{Id: "1"}, RequirementsRow{Id: "2"}},
-		"worker_details":     {WorkerDetailsRow{Id: "1"}, WorkerDetailsRow{Id: "2"}},
-		"scan_details":       {ScanDetailsRow{Id: "1"}, ScanDetailsRow{Id: "2"}},
-		"decision_details":   {DecisionDetailsRow{Id: "1"}, DecisionDetailsRow{Id: "2"}},
+		"tasks":            {TasksRow{Id: "1"}, TasksRow{Id: "2"}},
+		"requirements":     {RequirementsRow{Id: "1"}, RequirementsRow{Id: "2"}},
+		"worker_details":   {WorkerDetailsRow{Id: "1"}, WorkerDetailsRow{Id: "2"}},
+		"scan_details":     {ScanDetailsRow{Id: "1"}, ScanDetailsRow{Id: "2"}},
+		"decision_details": {DecisionDetailsRow{Id: "1"}, DecisionDetailsRow{Id: "2"}},
 	}
 	for _, rel := range All() {
 		if rel.Watch == nil {
