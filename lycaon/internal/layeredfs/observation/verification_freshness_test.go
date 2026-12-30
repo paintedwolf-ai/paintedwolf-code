@@ -119,3 +119,51 @@ func TestReadBeginningBeforeNewOpeningKeepsEarlierWatchEpoch(t *testing.T) {
 		t.Fatalf("check relying on pre-opening read must be stale, got %+v", res)
 	}
 }
+
+func TestBindVerificationReceiptAtDetectsMidCheckTrunkChangeDespiteReread(t *testing.T) {
+	tr := newFreshnessTracker(t, "v-midcheck-change")
+	qA := layeredfs.QualifiedPath{RootID: "r1", Rel: "a.go"}
+
+	// Read, start, change same file, re-read same file, end -> stale.
+	tr.RecordServerFSObservation(layeredfs.ObservationEvent{
+		ViewID: "v-midcheck-change", Path: qA, Layer: layeredfs.LayerTrunk, Kind: layeredfs.ObserveRead, SHA256: "sha-a-1", Size: 10,
+	})
+	start := tr.SnapshotScopeGeneration([]string{"r1"})
+	tr.RecordTrunkChange(TrunkChangeEvent{
+		Path: qA, Kind: TrunkWriteInPlace, NewSHA256: "sha-a-2", NewSize: 12,
+	})
+	tr.RecordServerFSObservation(layeredfs.ObservationEvent{
+		ViewID: "v-midcheck-change", Path: qA, Layer: layeredfs.LayerTrunk, Kind: layeredfs.ObserveRead, SHA256: "sha-a-2", Size: 12,
+	})
+	binding := tr.BindVerificationReceiptAt("check-changed-during", "cp1", []string{"r1"}, start)
+	res := tr.EvaluateReceiptFreshness(binding, "cp1")
+	if !res.Stale || res.StaleReason != StaleReasonObservedDependencyChanged {
+		t.Fatalf("change to bound file between start and end must invalidate binding even after reread, got %+v", res)
+	}
+	if len(res.InvalidatingPaths) != 1 || res.InvalidatingPaths[0] != qA {
+		t.Fatalf("InvalidatingPaths = %+v, want [%+v]", res.InvalidatingPaths, qA)
+	}
+}
+
+func TestBindVerificationReceiptAtKeepsValidWhenUnrelatedFileChangesBeforeReread(t *testing.T) {
+	tr := newFreshnessTracker(t, "v-midcheck-other")
+	qA := layeredfs.QualifiedPath{RootID: "r1", Rel: "a.go"}
+	qB := layeredfs.QualifiedPath{RootID: "r1", Rel: "b.go"}
+
+	// Read a.go, start, change b.go, re-read a.go, end -> valid.
+	tr.RecordServerFSObservation(layeredfs.ObservationEvent{
+		ViewID: "v-midcheck-other", Path: qA, Layer: layeredfs.LayerTrunk, Kind: layeredfs.ObserveRead, SHA256: "sha-a-1", Size: 10,
+	})
+	start := tr.SnapshotScopeGeneration([]string{"r1"})
+	tr.RecordTrunkChange(TrunkChangeEvent{
+		Path: qB, Kind: TrunkWriteInPlace, NewSHA256: "sha-b-2", NewSize: 12,
+	})
+	tr.RecordServerFSObservation(layeredfs.ObservationEvent{
+		ViewID: "v-midcheck-other", Path: qA, Layer: layeredfs.LayerTrunk, Kind: layeredfs.ObserveRead, SHA256: "sha-a-1", Size: 10,
+	})
+	binding := tr.BindVerificationReceiptAt("check-other-changed", "cp1", []string{"r1"}, start)
+	res := tr.EvaluateReceiptFreshness(binding, "cp1")
+	if res.Stale {
+		t.Fatalf("change to unrelated file must not invalidate reread of unchanged file, got %+v", res)
+	}
+}

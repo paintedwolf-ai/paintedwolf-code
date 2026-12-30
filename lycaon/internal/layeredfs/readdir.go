@@ -13,6 +13,7 @@ func (c *Core) ReadDir(qpath QualifiedPath) ([]DirEntry, error) {
 		return nil, err
 	}
 	defer c.barrier.leaveOp()
+	startEpochBoot, startEpochVal := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolveWith(c, qpath, true, false, false)
 	if err != nil {
 		return nil, err
@@ -24,13 +25,18 @@ func (c *Core) ReadDir(qpath QualifiedPath) ([]DirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	emitObservation(c, ObservationEvent{
+	ev := ObservationEvent{
 		Path:       res.qpath,
 		Layer:      res.layer,
 		NodeID:     res.attr.NodeID,
 		Generation: res.attr.Generation,
 		Kind:       ObserveReadDir,
-	})
+	}
+	if res.layer == LayerTrunk {
+		ev.WatchEpochBootID = startEpochBoot
+		ev.WatchEpochValue = startEpochVal
+	}
+	emitObservation(c, ev)
 	return entries, nil
 }
 
