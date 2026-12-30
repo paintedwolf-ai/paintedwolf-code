@@ -176,19 +176,32 @@ export function ProjectChatsView(props: Props) {
     setSortDir(key === "title" ? "asc" : "desc");
   };
 
+  const selectedSummaries = new Map<string, SessionSummary>();
   const selectedCount = () => selected().size;
   const pageAllSelected = () =>
     rows().length > 0 && rows().every((r) => selected().has(r.id));
   const toggleSelectPage = () => {
     const next = new Set(selected());
     if (pageAllSelected()) {
-      for (const r of rows()) next.delete(r.id);
+      for (const r of rows()) {
+        next.delete(r.id);
+        selectedSummaries.delete(r.id);
+      }
     } else {
-      for (const r of rows()) next.add(r.id);
+      for (const r of rows()) {
+        next.add(r.id);
+        selectedSummaries.set(r.id, r);
+      }
     }
     setSelected(next);
   };
   const toggleSelect = (id: string, on: boolean) => {
+    if (on) {
+      const row = rows().find((candidate) => candidate.id === id);
+      if (row) selectedSummaries.set(id, row);
+    } else {
+      selectedSummaries.delete(id);
+    }
     setSelected((current) => {
       const next = new Set(current);
       if (on) next.add(id);
@@ -196,7 +209,10 @@ export function ProjectChatsView(props: Props) {
       return next;
     });
   };
-  const clearSelection = () => setSelected(new Set<string>());
+  const clearSelection = () => {
+    selectedSummaries.clear();
+    setSelected(new Set<string>());
+  };
 
   const afterMutation = () => {
     clearSelection();
@@ -204,6 +220,7 @@ export function ProjectChatsView(props: Props) {
   };
 
   const deselect = (id: string) => {
+    selectedSummaries.delete(id);
     setSelected((current) => {
       const next = new Set(current);
       next.delete(id);
@@ -218,7 +235,7 @@ export function ProjectChatsView(props: Props) {
   ) => {
     if (ids.length === 0) return;
     for (const id of ids) {
-      const row = rows().find((candidate) => candidate.id === id);
+      const row = rows().find((candidate) => candidate.id === id) ?? selectedSummaries.get(id);
       if (row && (await apply(row))) deselect(id);
     }
     void refetch();
@@ -238,6 +255,7 @@ export function ProjectChatsView(props: Props) {
   });
   createEffect(() => props.projectId, () => {
     deleteScope.invalidate();
+    selectedSummaries.clear();
   });
   onCleanup(() => deleteScope.invalidate());
 
@@ -251,7 +269,7 @@ export function ProjectChatsView(props: Props) {
 
     while (pendingIds.length > 0) {
       const targets = pendingIds.map((id) => {
-        const row = rows().find((candidate) => candidate.id === id);
+        const row = rows().find((candidate) => candidate.id === id) ?? selectedSummaries.get(id);
         return { sessionId: id, title: row ? rowTitle(row) : sessionTitle(undefined) };
       });
       const admission = await confirmChatDeleteWithAdmission({
