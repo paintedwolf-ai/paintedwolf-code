@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -58,36 +59,15 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 }
 
 func resolveGitReviewTarget(ctx context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, tool string, file git.RestoreFile) (projectpaths.Resolved, error) {
-	resolved, err := assertGitOperationPath(ctx, boundary, tc, gitReviewModelPath(file.Path), tool)
-	if err == nil {
-		return resolved, nil
+	allowBlockedParent := file.IndexOnly && !file.After.Exists
+	resolved, err := projectpaths.ResolveWriteRootRelative(ctx, boundary, tc, file.Path, allowBlockedParent, func(r projectpaths.Resolved) error {
+		return assertResolvedProfileWriteScope(ctx, boundary, tc, r, r.ScopeRel, tool)
+	})
+	if err != nil {
+		relSlash := filepath.ToSlash(file.Path)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tc, relSlash, tc.ProfileID(), tool, err, func(path string) error {
+			return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
+		})
 	}
-	if !file.IndexOnly || file.After.Exists || sandbox.HasParentTraversal(file.Path) {
-		return projectpaths.Resolved{}, err
-	}
-	// A vanished index record below a path that is now a regular file on disk
-	// cannot resolve through that file as a directory. Verify the blocking
-	// regular-file ancestor through projectpaths so the vanished index record
-	// is shown for approval under the same resolved root.
-	cleanRel := filepath.ToSlash(filepath.Clean(file.Path))
-	for ancestor := filepath.Dir(cleanRel); ancestor != "." && ancestor != "/" && ancestor != ""; ancestor = filepath.Dir(ancestor) {
-		ancestorResolved, ancestorErr := assertGitOperationPath(ctx, boundary, tc, gitReviewModelPath(ancestor), tool)
-		if ancestorErr != nil {
-			continue
-		}
-		info, lerr := os.Lstat(ancestorResolved.Abs)
-		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
-			continue
-		}
-		rel := strings.TrimPrefix(cleanRel, ancestor+"/")
-		return projectpaths.ChildResolved(tc, ancestorResolved, filepath.FromSlash(rel)), nil
-	}
-	return projectpaths.Resolved{}, err
-}
-
-func gitReviewModelPath(relPath string) string {
-	if strings.HasPrefix(relPath, "@") {
-		return "./" + relPath
-	}
-	return relPath
+	return resolved, nil
 }

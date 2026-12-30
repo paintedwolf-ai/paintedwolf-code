@@ -78,6 +78,60 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 	return resolved, nil
 }
 
+// ResolveWriteRootRelative resolves relPath relative to the call's HostWriteRoot
+// through ResolveWrite and an optional profile-scope check. When allowBlockedParent
+// is true and direct resolution fails, it locates the blocking regular-file
+// (non-symlink, non-directory) ancestor first, checks and records only that one,
+// and derives the child under it.
+func ResolveWriteRootRelative(
+	ctx context.Context,
+	b *sandbox.Boundary,
+	tctx tools.ToolContext,
+	relPath string,
+	allowBlockedParent bool,
+	check func(Resolved) error,
+) (Resolved, error) {
+	if sandbox.HasParentTraversal(relPath) {
+		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, relPath), relPath)
+	}
+	writeRoot := tools.HostWriteRoot(tctx)
+	if writeRoot == "" {
+		return Resolved{}, noRootsReject()
+	}
+	resolveAndCheck := func(abs string) (Resolved, error) {
+		resolved, err := ResolveWrite(ctx, b, tctx, abs)
+		if err != nil {
+			return Resolved{}, err
+		}
+		if check != nil {
+			if err := check(resolved); err != nil {
+				return Resolved{}, err
+			}
+		}
+		return resolved, nil
+	}
+	absolute := filepath.Join(writeRoot, filepath.FromSlash(relPath))
+	resolved, err := resolveAndCheck(absolute)
+	if err == nil || !allowBlockedParent {
+		return resolved, err
+	}
+	cleanRel := filepath.ToSlash(filepath.Clean(relPath))
+	for ancestor := filepath.Dir(cleanRel); ancestor != "." && ancestor != "/" && ancestor != ""; ancestor = filepath.Dir(ancestor) {
+		ancestorAbs := filepath.Join(writeRoot, filepath.FromSlash(ancestor))
+		info, lerr := os.Lstat(ancestorAbs)
+		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+			continue
+		}
+		ancestorResolved, ancestorErr := resolveAndCheck(ancestorAbs)
+		if ancestorErr != nil {
+			return Resolved{}, ancestorErr
+		}
+		rel := strings.TrimPrefix(cleanRel, ancestor+"/")
+		return ChildResolved(tctx, ancestorResolved, filepath.FromSlash(rel)), nil
+	}
+	return Resolved{}, err
+}
+
 // ResolveReview resolves a path inside the attached roots that the caller may
 // both read and write. It records no edit.
 func ResolveReview(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (Resolved, error) {
