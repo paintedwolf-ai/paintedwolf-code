@@ -1,4 +1,5 @@
 import { flush } from "solid-js";
+import type { CheckoutWriteTarget } from "../../../api/http.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ const target: HunkReviewTarget = {
   projectId: "project-1",
   sessionId: "session-1",
   rootId: "root-1",
-  worktreeId: undefined,
+  checkout: { checkoutTarget: "project" },
   path: "src/file.ts",
   before: "one\ntwo\nthree",
   after: "ONE\ntwo\nTHREE",
@@ -91,10 +92,10 @@ describe("HunkReviewPanel", () => {
       const replaceProjectSource = vi.fn(async (
         _projectId: string,
         body: { content: string; base_sha256: string },
-        _sessionId?: string,
-        worktreeId?: string | readonly string[],
+        _sessionId: string | undefined,
+        checkout: CheckoutWriteTarget,
       ) => {
-        const key = typeof worktreeId === "string" ? worktreeId : "main";
+        const key = typeof checkout.worktreeId === "string" ? checkout.worktreeId : "main";
         const current = checkouts.get(key)!;
         if (current.sha256 !== body.base_sha256) {
           throw new Error(`SHA mismatch on ${key}: expected ${current.sha256}, got ${body.base_sha256}`);
@@ -107,7 +108,7 @@ describe("HunkReviewPanel", () => {
       const onClose = vi.fn();
       const wtTarget: HunkReviewTarget = {
         ...target,
-        worktreeId: "wt-b",
+        checkout: { worktreeId: "wt-b" },
         before: "zero\none\ntwo\nthree",
         after: "ONE\ntwo\nTHREE",
         headSha256: "sha-wt-1",

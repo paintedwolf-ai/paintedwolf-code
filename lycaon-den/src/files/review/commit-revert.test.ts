@@ -5,6 +5,7 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { planFileRevert } from "../history/file-revert.ts";
 
 const target = {
+  checkout: { checkoutTarget: "project" as const },
   fileId: "", rootId: "r", path: "file.ts", baseline: "commit",
   comparisonTarget: { rootId: "r", path: "file.ts", baseline: "commit" as const, expectedHead: "head" },
 };

@@ -65,6 +65,7 @@ function makeBuffer(rootId: string, path: string, content: string, docId: string
   return {
     key,
     kind: "file",
+    branchId: "",
     rootId,
     rootLabel: "root",
     fileId: `file-${path}`,
@@ -147,6 +148,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       client: clientTracked,
       projectId: "proj-1",
       sessionId: "sess-1",
+      checkoutTarget: "project",
       rootId: "root-1",
       path: "src/alpha.ts",
       bufferKey: fileBufferKey("root-1", "src/alpha.ts"),
@@ -429,6 +431,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       client,
       projectId: "proj-1",
       sessionId: "sess-1",
+      checkoutTarget: "project",
       rootId: "root-1",
       path,
       bufferKey: fileBufferKey("root-1", path),
@@ -659,6 +662,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       client,
       projectId: "proj-1",
       sessionId: "sess-1",
+      checkoutTarget: "project",
       rootId: "root-1",
       path: "src/alpha.ts",
       bufferKey: bufA.key,
@@ -765,13 +769,13 @@ describe("inline edit and rename ownership and cancellation", () => {
       await submitInlineEditPanel(actions.buildEditorActionContext()!, "edit the selected file");
       expect(invoke).toHaveBeenCalledOnce();
       expect(invoke.mock.calls[0]?.[2]?.context).toMatchObject({ root_id: rootId, path, document_revision: revision });
-      const checkoutTarget = worktreeId ? { worktreeId } : { checkoutTarget: "project" };
-      expect(invoke.mock.calls[0]?.slice(3)).toEqual([checkoutTarget]);
-      const target = { rootId, sessionId: "sess-1", ...checkoutTarget };
+      const selectedCheckout = worktreeId ? { worktreeId } : { checkoutTarget: "project" };
+      expect(invoke.mock.calls[0]?.slice(3)).toEqual([selectedCheckout]);
+      const target = { rootId, sessionId: "sess-1", ...selectedCheckout };
       expect(read).toHaveBeenCalledTimes(2);
       expect(read).toHaveBeenNthCalledWith(1, projectId, path, target);
       expect(read).toHaveBeenNthCalledWith(2, projectId, path, target);
-      expect(actions.hunkReview()).toMatchObject({ path, rootId, worktreeId, before: content, after: "edited\n" });
+      expect(actions.hunkReview()).toMatchObject({ path, rootId, checkout: selectedCheckout, before: content, after: "edited\n" });
     } finally {
       dispose();
       view.destroy();

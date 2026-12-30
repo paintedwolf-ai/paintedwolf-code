@@ -1,5 +1,8 @@
 import { stubClient } from "../test/client-fixture.ts";
-import { describe, expect, it, vi } from "vitest";
+import { applyFileUndo } from "../files/commands/file-mutations.ts";
+import { resetProjectFilesForTests } from "../files/documents/project-files-buffer-lifecycle.ts";
+import { publishLinkedFolder } from "../files/source/project-checkout-test-fixture.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../api/http.ts";
 import { revertReplaceBatch } from "./replace-revert.ts";
 
@@ -45,6 +48,24 @@ function fixture(sha256 = "after") {
 const targets = [{ root_id: "r", path: "a.txt" }];
 
 describe("revertReplaceBatch", () => {
+  afterEach(resetProjectFilesForTests);
+
+  it("reverts the project-only replacement and undoes it while linked folders are displayed", async () => {
+    const { client, methods } = fixture();
+    publishLinkedFolder("p", "r", "wt-b");
+    const report = await revertReplaceBatch(client, "p", "batch", targets);
+    expect(report.ok).toBe(1);
+    publishLinkedFolder("p", "r", "wt-c");
+    expect((await applyFileUndo(client, "p", report.undos[0]!)).ok).toBe(true);
+    expect(methods.getProjectSource).toHaveBeenCalledExactlyOnceWith("p", "a.txt", { rootId: "r", checkoutTarget: "project" });
+    expect(methods.replaceProjectSource).toHaveBeenNthCalledWith(
+      1, "p", expect.objectContaining({ content: "original", base_sha256: "after" }), undefined, { checkoutTarget: "project" },
+    );
+    expect(methods.replaceProjectSource).toHaveBeenNthCalledWith(
+      2, "p", expect.objectContaining({ content: "replacement", base_sha256: "before" }), undefined, { checkoutTarget: "project" },
+    );
+  });
+
   it("restores the before-image guarded by the immutable batch after-image", async () => {
     const { client, methods } = fixture();
     const report = await revertReplaceBatch(client, "p", "batch", targets);
@@ -52,7 +73,7 @@ describe("revertReplaceBatch", () => {
     expect(methods.getProjectSourceComparison).toHaveBeenCalledExactlyOnceWith("p", { effectId: "effect-a" });
     expect(methods.replaceProjectSource).toHaveBeenCalledWith("p", expect.objectContaining({
       content: "original", base_sha256: "after", path: "a.txt", root_id: "r",
-    }), undefined);
+    }), undefined, { checkoutTarget: "project" });
     expect(report.undos[0]).toMatchObject({ content: "replacement", baseSha256: "before" });
   });
 

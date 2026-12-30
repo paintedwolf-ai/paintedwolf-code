@@ -21,7 +21,7 @@ import {
   restoreFileVersion,
 } from "../commands/file-mutations.ts";
 import { fileBasename } from "../review/review-model.ts";
-import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
+import { resolveBufferWriteTarget, UNKNOWN_CHECKOUT_WRITE_ERROR, type CheckoutWriteTarget } from "../source/files-checkout-scope.ts";
 import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
@@ -182,7 +182,7 @@ export async function restoreRetainedVersion(args: {
         base: restored,
         checkout,
       }
-    : restoreUndoWithoutVersion(args.buffer, base, restored);
+    : restoreUndoWithoutVersion(args.buffer, base, restored, checkout);
   return {
     ok: true,
     undo,
@@ -242,7 +242,7 @@ export async function restoreListedCommit(args: {
         base: restored,
         checkout,
       }
-    : restoreUndoWithoutVersion(args.buffer, base, restored);
+    : restoreUndoWithoutVersion(args.buffer, base, restored, checkout);
   return {
     ok: true,
     undo,
@@ -254,6 +254,7 @@ function restoreUndoWithoutVersion(
   buffer: FileBuffer,
   base: SourceTip,
   restored: SourceTip,
+  checkout: CheckoutWriteTarget,
 ): FileUndo | undefined {
   if (base.state === SOURCE_TIP_STATE.ABSENT) {
     const sha = restored.state === SOURCE_TIP_STATE.CONTENT ? restored.sha256?.trim() : "";
@@ -263,7 +264,7 @@ function restoreUndoWithoutVersion(
       rootId: buffer.rootId,
       path: buffer.path,
       baseSha256: sha,
-      worktreeId: buffer.worktreeId,
+      checkout,
     };
   }
   if (!buffer.encoding) {
@@ -276,7 +277,7 @@ function restoreUndoWithoutVersion(
       path: buffer.path,
       content: filesBufferBase(buffer),
       encoding: buffer.encoding,
-      worktreeId: buffer.worktreeId,
+      checkout,
     };
   }
   return {
@@ -286,6 +287,6 @@ function restoreUndoWithoutVersion(
     content: filesBufferBase(buffer),
     encoding: buffer.encoding,
     baseSha256: restored.sha256 ?? "",
-    worktreeId: buffer.worktreeId,
+    checkout,
   };
 }

@@ -78,6 +78,7 @@ describe("file actions", () => {
     );
     const client = stubClient({ restoreProjectSourceVersion });
     const res = await restoreFileVersion(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       versionId: "version-1",
       fileId: "file-a",
       rootId: "r1",
@@ -101,7 +102,7 @@ describe("file actions", () => {
         encoding: "utf-8",
         baseSha256: "1",
         undoContent: "A\n",
-        worktreeId: undefined,
+        checkout: { checkoutTarget: "project" },
       },
       {
         rootId: "r",
@@ -110,7 +111,7 @@ describe("file actions", () => {
         encoding: "utf-8",
         baseSha256: "2",
         undoContent: "B\n",
-        worktreeId: undefined,
+        checkout: { checkoutTarget: "project" },
       },
     ]);
     expect(report.ok).toBe(1);
@@ -123,7 +124,7 @@ describe("file actions", () => {
         content: "A\n",
         encoding: "utf-8",
         baseSha256: "ok",
-        worktreeId: undefined,
+        checkout: { checkoutTarget: "project" },
       },
     ]);
   });
@@ -162,6 +163,7 @@ describe("file actions", () => {
       ),
     });
     const plan = await planFileRevert(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-gone",
       rootId: "r1",
       path: "gone.ts",
@@ -181,6 +183,7 @@ describe("file actions", () => {
       ),
     });
     const plan = await planFileRevert(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-new",
       rootId: "r1",
       path: "new.ts",
@@ -206,6 +209,7 @@ describe("file actions", () => {
       replaceProjectSource: vi.fn(),
     });
     const res = await revertFileToBaseline(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-gone",
       rootId: "r1",
       path: "gone.ts",
@@ -244,6 +248,7 @@ describe("file actions", () => {
       deleteProjectSource: vi.fn().mockResolvedValue(undefined),
     });
     const res = await revertFileToBaseline(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-gone",
       rootId: "r1",
       path: "gone.ts",
@@ -263,6 +268,7 @@ describe("file actions", () => {
       deleteProjectSource: vi.fn().mockResolvedValue(undefined),
     });
     const res = await revertFileToBaseline(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-gone",
       rootId: "r1",
       path: "gone.ts",
@@ -304,6 +310,7 @@ describe("file actions", () => {
     });
 
     const res = await revertFileToBaseline(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-untracked",
       rootId: "r1",
       path: "untracked.ts",
@@ -338,6 +345,7 @@ describe("file actions", () => {
     });
 
     const res = await revertFileToBaseline(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       fileId: "file-untracked",
       rootId: "r1",
       path: "untracked.ts",
@@ -366,7 +374,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "a.ts",
       baseSha256: "",
-      worktreeId: undefined,
+      checkout: { checkoutTarget: "project" },
     });
     expect(missingBase.ok).toBe(false);
     expect(deleteProjectSource).not.toHaveBeenCalled();
@@ -376,7 +384,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "a.ts",
       baseSha256: "sha-original",
-      worktreeId: undefined,
+      checkout: { checkoutTarget: "project" },
     });
     expect(diverged).toEqual({ ok: false, conflict: true });
     expect(deleteProjectSource).not.toHaveBeenCalled();
@@ -390,6 +398,7 @@ describe("file actions", () => {
       replaceProjectSource: vi.fn().mockResolvedValue({ sha256: "next", size_bytes: 4 }),
     });
     const res = await rejectHunkInFile(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       rootId: "r1",
       path: "a.ts",
       hunk,
@@ -419,7 +428,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "gone.ts",
       baseSha256: "full",
-      worktreeId: undefined,
+      checkout: { checkoutTarget: "project" },
     });
     expect(res).toMatchObject({
       ok: true,
@@ -438,7 +447,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "gone.ts",
       baseSha256: "full",
-      worktreeId: undefined,
+      checkout: { checkoutTarget: "project" },
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "read failed" });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -457,7 +466,7 @@ describe("file actions", () => {
       rootId: "r1",
       path: "gone.ts",
       baseSha256: "full",
-      worktreeId: undefined,
+      checkout: { checkoutTarget: "project" },
     });
     expect(res).toEqual({ ok: false, conflict: false, error: "Could not determine the file encoding." });
     expect(client.deleteProjectSource).not.toHaveBeenCalled();
@@ -471,6 +480,7 @@ describe("file actions", () => {
       createProjectSourceEntry: vi.fn(),
     });
     const res = await rejectHunkInFile(client, "p1", {
+      checkout: { checkoutTarget: "project" },
       rootId: "r1",
       path: "a.ts",
       hunk,
@@ -496,6 +506,7 @@ describe("file actions", () => {
     const client = stubClient({ restoreProjectSourceVersion });
     const res = await applyFileUndo(client, "p1", {
       kind: "version",
+      checkout: { checkoutTarget: "project" },
       versionId: "version-before",
       fileId: "file-a",
       rootId: "r1",
@@ -516,6 +527,7 @@ describe("file actions", () => {
       ok: true,
       undo: {
         kind: "version",
+        checkout: { checkoutTarget: "project" },
         versionId: "version-after",
         base: { state: "content", sha256: "before-sha" },
       },
@@ -609,13 +621,13 @@ describe("file actions", () => {
       rootId: "r1",
       path: "app.ts",
       baseline: "presentation",
-      worktreeId: "wt-2",
+      checkout: { worktreeId: "wt-2" },
     });
     expect(reverted.ok).toBe(true);
     expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
     expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
     if (!reverted.ok || !reverted.undo) throw new Error("expected revert undo");
-    expect(reverted.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
+    expect(reverted.undo).toMatchObject({ kind: "put", checkout: { worktreeId: "wt-2" } });
 
     const undoneRevert = await applyFileUndo(client, "p1", reverted.undo);
     expect(undoneRevert.ok).toBe(true);
@@ -629,13 +641,13 @@ describe("file actions", () => {
       hunk: { kind: "change", beforeStart: 0, beforeEnd: 1, afterStart: 0, afterEnd: 1 },
       before: "wt2-before\n",
       after: "wt2-after\n",
-      worktreeId: "wt-2",
+      checkout: { worktreeId: "wt-2" },
     });
     expect(rejected.ok).toBe(true);
     expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
     expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
     if (!rejected.ok || rejected.undo?.kind !== "put") throw new Error("expected reject undo");
-    expect(rejected.undo).toMatchObject({ kind: "put", worktreeId: "wt-2" });
+    expect(rejected.undo).toMatchObject({ kind: "put", checkout: { worktreeId: "wt-2" } });
 
     // 3. Delete in wt-2 without undoCreate (forces getProjectSource to prepare undo), then undo recreate.
     const deleted = await applyFileUndo(client, "p1", {
@@ -643,20 +655,20 @@ describe("file actions", () => {
       rootId: "r1",
       path: "app.ts",
       baseSha256: rejected.undo.baseSha256,
-      worktreeId: "wt-2",
+      checkout: { worktreeId: "wt-2" },
     });
     expect(deleted.ok).toBe(true);
     expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
     expect(checkouts["wt-2"]).toBeNull();
     if (!deleted.ok || !deleted.undo) throw new Error("expected delete undo");
-    expect(deleted.undo).toMatchObject({ kind: "create", worktreeId: "wt-2", content: "wt2-before\n" });
+    expect(deleted.undo).toMatchObject({ kind: "create", checkout: { worktreeId: "wt-2" }, content: "wt2-before\n" });
 
     const recreated = await applyFileUndo(client, "p1", deleted.undo);
     expect(recreated.ok).toBe(true);
     expect(checkouts.default).toEqual({ content: "main-line-1\n", sha256: "sha-main" });
     expect(checkouts["wt-2"]?.content).toBe("wt2-before\n");
     if (!recreated.ok || !recreated.undo) throw new Error("expected recreate undo");
-    expect(recreated.undo).toMatchObject({ kind: "delete", worktreeId: "wt-2" });
+    expect(recreated.undo).toMatchObject({ kind: "delete", checkout: { worktreeId: "wt-2" } });
   });
 
 });
