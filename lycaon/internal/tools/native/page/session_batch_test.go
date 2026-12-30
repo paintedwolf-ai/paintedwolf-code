@@ -1,10 +1,12 @@
 package page
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browser"
@@ -64,5 +66,65 @@ func TestActHandlerRetainsOriginalIndexAndCompletedEffects(t *testing.T) {
 	}
 	if len(details.Controls) != 1 || details.Controls[0].Text != "Saved" {
 		t.Fatalf("completed effect missing from current state: %s", raw)
+	}
+}
+
+func TestActHandlerWithRecordingScreensActionResults(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser capture")
+	}
+	browsertest.SkipIfNoBrowser(t)
+	const (
+		ordinary = "ordinary-recorded-title"
+		secret   = "recorded-action-secret-value"
+	)
+	root := t.TempDir()
+	html := `<!doctype html><html><head><title>` + ordinary + ` ` + secret + `</title></head>` +
+		`<body><button id="save" onclick="this.textContent='Saved'">Save</button></body></html>`
+	testutil.FailErr(t, "write page fixture", os.WriteFile(filepath.Join(root, "index.html"), []byte(html), 0o600))
+
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
+		}}
+	})
+	pool := browser.NewPool("")
+	pool.SetCaptureProjector(captureprojection.New(matcher, nil))
+	t.Cleanup(pool.Close)
+	pages := pagesession.NewRegistry(pagesession.DefaultConfig())
+	t.Cleanup(func() { pages.Close(t.Context()) })
+	held, err := browser.OpenHeld(t.Context(), pool, browser.OpenOpts{ProjectDir: root})
+	testutil.FailErr(t, "open test page", err)
+	entry, err := pages.Open(t.Context(), "recorded-screen", held)
+	testutil.FailErr(t, "register test page", err)
+
+	raw, err := ActHandler(pages, nil)(t.Context(), map[string]any{
+		"id": entry.ID,
+		"actions": []any{
+			map[string]any{"type": "click", "selector": "#save"},
+		},
+		"record": map[string]any{
+			"tail_ms": 0,
+		},
+	}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "recorded-screen"},
+	})
+	testutil.FailErr(t, "page_act with record", err)
+
+	var out struct {
+		ActionResults []json.RawMessage `json:"action_results"`
+	}
+	testutil.FailErr(t, "decode page_act result", json.Unmarshal([]byte(raw), &out))
+	if len(out.ActionResults) != 1 {
+		t.Fatalf("action_results = %s, want 1 entry", raw)
+	}
+	actionText := string(out.ActionResults[0])
+	if strings.Contains(actionText, secret) {
+		t.Fatalf("unscreened secret leaked in recorded action_results: %s", actionText)
+	}
+	if !strings.Contains(actionText, ordinary) {
+		t.Fatalf("ordinary text missing from recorded action_results: %s", actionText)
 	}
 }
