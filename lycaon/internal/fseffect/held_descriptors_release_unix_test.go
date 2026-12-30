@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -119,6 +120,23 @@ func TestReplacementVerifiesBytesWithoutDirectoryReadPermission(t *testing.T) {
 	folder := filepath.Join(root, "traversable")
 	testutil.FailErr(t, "mkdir parent", os.Mkdir(folder, 0o311))
 	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	// Some systems permit syncing the search descriptor itself. Check the
+	// filesystem directly, independently of replacement and its sync fallback.
+	fd, err := unix.Open(folder, metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	testutil.FailErr(t, "open for traversal", err)
+	syncErr := fssync.FD(fd)
+	testutil.FailErr(t, "close traversal descriptor", unix.Close(fd))
+	want := PublicationDurable
+	if errors.Is(syncErr, unix.EBADF) {
+		if _, err := os.ReadDir(folder); errors.Is(err, os.ErrPermission) {
+			want = PublicationReplaced
+		} else {
+			testutil.FailErr(t, "read directory", err)
+		}
+	} else {
+		testutil.FailErr(t, "sync traversal descriptor", syncErr)
+	}
+	t.Logf("directory sync with traversal descriptor = %v, expected publication %v", syncErr, want)
 	target := filepath.Join(folder, "written")
 	for _, corrupt := range []bool{false, true} {
 		result, err := replace(ReplaceRequest{
@@ -143,8 +161,8 @@ func TestReplacementVerifiesBytesWithoutDirectoryReadPermission(t *testing.T) {
 				t.Fatalf("replacement gave %+v and %q", result, got)
 			}
 		}
-		if result.Publication != PublicationReplaced {
-			t.Fatalf("publication in unreadable parent = %v", result.Publication)
+		if result.Publication != want {
+			t.Fatalf("publication in search-only parent = %v, want %v", result.Publication, want)
 		}
 	}
 }

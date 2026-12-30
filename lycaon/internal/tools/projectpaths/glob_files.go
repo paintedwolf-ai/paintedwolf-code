@@ -87,10 +87,8 @@ func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]comm
 	return entries, nil
 }
 
-// Entry reports a literal component without following a final link. A
-// component outside read authority, such as an ancestor of an admitted root,
-// is not observed: it continues the walk, and only an admitted directory
-// beneath it can list or match.
+// Entry reports a literal component without following a final link.
+// Ancestors of an attached root allow traversal without observation.
 func (g GlobFiles) Entry(ctx context.Context, path string) (commandsurface.GlobEntry, bool, error) {
 	if e, ok, err := g.databaseEntry(ctx, path); ok {
 		return e, err == nil, err

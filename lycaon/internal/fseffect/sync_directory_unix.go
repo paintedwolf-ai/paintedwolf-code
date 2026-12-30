@@ -22,10 +22,9 @@ func fsyncFD(fd int) (synced bool, err error) {
 	if !errors.Is(err, unix.EBADF) {
 		return err == nil, err
 	}
-	// Traversal descriptors (O_PATH / O_SEARCH) cannot be fsynced directly;
-	// reopen "." read-only when the directory allows reading. If the directory
-	// cannot be opened for reading, skip fsync; the new name can be missing
-	// after a power cut.
+	// When a traversal descriptor cannot be synced directly, reopen "."
+	// read-only. Without read access the new name can be missing after
+	// a power cut.
 	rfd, openErr := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if openErr != nil {
 		if errors.Is(openErr, unix.EACCES) || errors.Is(openErr, unix.EPERM) {
