@@ -45,7 +45,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			data["database_limit_seconds"] = int64(limit.Time / time.Second)
 			data["database_limit_instructions"] = limit.Instructions
 		}
-		var large relation.TooLarge
+		var large *relation.TooLarge
 		if errors.As(err, &large) {
 			data["database_calls_needed"] = large.Calls
 			data["database_calls_limit"] = large.Limit
@@ -55,7 +55,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		}
 	}
 	if reason == shell.Filling {
-		var filling relation.Filling
+		var filling *relation.Filling
 		if errors.As(err, &filling) {
 			data["database_files_read"] = filling.Read
 			data["database_files_total"] = filling.Total

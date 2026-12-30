@@ -708,7 +708,7 @@ func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
 	}
 	testutil.FailErr(t, "age project B file", os.Chtimes(storeB.File(), old, old))
 
-	removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+	removed, err := catalog.Trees.ReconcileTreeStores(ctx, []string{sharedDir})
 	testutil.FailErr(t, "reconcile aged stores", err)
 	if removed != len(detachedFiles) {
 		t.Fatalf("reconcile removed = %d, want %d detached leftovers", removed, len(detachedFiles))
@@ -741,7 +741,7 @@ func TestWarmDeclarationsHeldDuringDetachDoesNotReRegister(t *testing.T) {
 	// Start an in-flight warm-up on the binding and hold it open until canceled.
 	started, stopped := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { _ = catalog.Trees.Drain(context.Background()) })
-	catalog.Trees.declManager().Warm(ctx, rootKey("project-a", root), "project-a", root.ID, root.Path, ext, func(runCtx context.Context) {
+	catalog.Trees.declManager().Warm(ctx, declindex.Tree{Key: rootKey("project-a", root), ProjectID: "project-a", RootID: root.ID, RootPath: root.Path}, ext, func(runCtx context.Context) {
 		close(started)
 		<-runCtx.Done()
 		close(stopped)
@@ -800,7 +800,7 @@ func TestFailedDetachLeavesDeclarationStoreUsable(t *testing.T) {
 	if len(first.Rows) != 1 || first.Rows[0].Name != "Gamma" {
 		t.Fatalf("initial rows = %+v, want [Gamma]", first.Rows)
 	}
-	store, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	store, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 	testutil.FailErr(t, "store before failed detach", err)
 	dbFile := store.File()
 
@@ -861,7 +861,7 @@ func TestFenceLastReleaseResumeRemovesBothTreeAndDeclarationFiles(t *testing.T) 
 	if len(res.Rows) != 1 || res.Rows[0].Name != "Last" {
 		t.Fatalf("rows = %+v, want [Last]", res.Rows)
 	}
-	declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	declStore, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 	testutil.FailErr(t, "decl store", err)
 	declFile := declStore.File()
 
@@ -969,7 +969,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 				runtime.Gosched()
 			}
 
-			removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx, []string{sharedDir})
 			testutil.FailErr(t, "reconcile while tree writer held", err)
 			if removed != 0 {
 				t.Fatalf("ReconcileTreeStores removed %d files while tree writer was held, want 0", removed)
@@ -1012,7 +1012,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
 			})
 			testutil.FailErr(t, "seed declarations", err)
-			declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+			declStore, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 			testutil.FailErr(t, "decl store", err)
 			declFile := declStore.File()
 			testutil.FailErr(t, "modify source for re-scan", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
@@ -1055,7 +1055,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 				runtime.Gosched()
 			}
 
-			removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx, []string{sharedDir})
 			testutil.FailErr(t, "reconcile while decl lease held", err)
 			if removed != 0 {
 				t.Fatalf("ReconcileTreeStores removed %d files while declaration store was draining, want 0", removed)
@@ -1185,7 +1185,7 @@ func TestRetiredDeclarationWaitsOnSuspension(t *testing.T) {
 		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
 	})
 	testutil.FailErr(t, "seed declarations", err)
-	declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	declStore, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 	testutil.FailErr(t, "decl store", err)
 
 	testutil.FailErr(t, "modify source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))

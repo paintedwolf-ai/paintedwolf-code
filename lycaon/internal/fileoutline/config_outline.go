@@ -1,6 +1,7 @@
 package fileoutline
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -179,7 +180,9 @@ func appendConfigSymbols(primary, extra []Symbol) []Symbol {
 			out = append(out, s)
 		}
 	}
-	sortSymbols(out)
+	slices.SortFunc(out, func(a, b Symbol) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Name, b.Name))
+	})
 	return out
 }
 

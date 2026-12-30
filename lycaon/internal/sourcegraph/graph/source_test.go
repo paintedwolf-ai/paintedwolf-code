@@ -274,8 +274,13 @@ func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
 
 type unreadablePath struct{ *lease }
 
-func (unreadablePath) FilesAt(context.Context, string) ([]File, error) {
+func (unreadablePath) FilesAt(context.Context, Reads, ...string) ([]File, error) {
 	return nil, ErrInventoryPartial
+}
+
+func (u unreadablePath) Lists(path string) bool {
+	_, ok := u.data[path]
+	return ok
 }
 
 func TestPathDemandAfterAFullerInventory(t *testing.T) {

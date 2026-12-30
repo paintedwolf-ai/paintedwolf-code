@@ -27,15 +27,15 @@ type nearView struct {
 func newNearView(w workspace) nearView { return nearView{w, &sync.Mutex{}, map[string]bool{}} }
 
 func (v nearView) Paths(ctx context.Context) ([]graph.File, error) {
-	files, err := v.Files(ctx)
+	files, err := v.Files(ctx, nil)
 	for i := range files {
 		files[i].Digest, files[i].Size = "", 0
 	}
 	return files, err
 }
 
-func (v nearView) FilesAt(ctx context.Context, paths ...string) ([]graph.File, error) {
-	all, err := v.Files(ctx)
+func (v nearView) FilesAt(ctx context.Context, reads graph.Reads, paths ...string) ([]graph.File, error) {
+	all, err := v.Files(ctx, reads)
 	return graph.SelectFiles(all, paths), err
 }
 

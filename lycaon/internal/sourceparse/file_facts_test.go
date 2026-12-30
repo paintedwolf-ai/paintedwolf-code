@@ -74,7 +74,7 @@ func answer(t *testing.T, stored *graph.Stored, q relation.Question, tables ...s
 // openStored opens the facts of a workspace for one question.
 func openStored(t *testing.T, files workspace) *graph.Stored {
 	t.Helper()
-	listed, err := files.Files(t.Context(), graph.Reads{})
+	listed, err := files.Files(t.Context(), nil)
 	testutil.FailErr(t, "list files", err)
 	r := filefacts.NewReader(t.Context(), factStore(t, files))
 	t.Cleanup(func() { testutil.FailErr(t, "close reader", r.Close()) })
@@ -97,12 +97,12 @@ func storedView(t *testing.T, view prefixView) factView {
 // ReadFacts leaves a question to the other ways when the listing is cut short
 // and lacks files that the question means.
 func (v factView) ReadFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
-	files, err := v.Files(ctx, graph.Reads{})
+	files, err := v.Files(ctx, nil)
 	if err != nil && !errors.Is(err, graph.ErrInventoryPartial) {
 		return false, err
 	}
 	if err != nil {
-		whole, err := v.workspace.Files(ctx, graph.Reads{})
+		whole, err := v.workspace.Files(ctx, nil)
 		if err != nil {
 			return false, err
 		}
@@ -387,7 +387,7 @@ func answerReading(t *testing.T, tx *sql.Tx, files workspace, q relation.Questio
 		putFacts(t, tx, path, files[paths[(i+1)%len(paths)]])
 	}
 	for ; ; rounds++ {
-		listed, err := files.Files(t.Context(), graph.Reads{})
+		listed, err := files.Files(t.Context(), nil)
 		testutil.FailErr(t, "list files", err)
 		r := filefacts.NewReader(t.Context(), tx)
 		r.Unread = unread

@@ -39,6 +39,10 @@ func (w workspace) Header(_ context.Context, f graph.File) ([]byte, error) {
 	return []byte(text), nil
 }
 func (w workspace) Validate(context.Context) error { return nil }
+func (w workspace) Lists(path string) bool {
+	_, ok := w[path]
+	return ok
+}
 func (w workspace) PythonPackageMarker(_ context.Context, dir string) (graph.PackageMarker, error) {
 	if _, ok := w[dir+"/__init__.py"]; ok {
 		return graph.PackageMarkerPresent, nil

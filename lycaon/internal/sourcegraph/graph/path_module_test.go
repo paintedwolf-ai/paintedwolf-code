@@ -68,15 +68,28 @@ func (f *langFixture) PythonPackageMarker(_ context.Context, dir string) (Packag
 	return PackageMarkerAbsent, nil
 }
 
-func (f *langFixture) FilesAt(_ context.Context, target string) ([]File, error) {
-	f.opened = append(f.opened, target)
-	if f.partialAt[target] {
-		return nil, ErrInventoryPartial
+func (f *langFixture) FilesAt(_ context.Context, _ Reads, targets ...string) ([]File, error) {
+	var out []File
+	var partial bool
+	for _, target := range targets {
+		f.opened = append(f.opened, target)
+		if f.partialAt[target] {
+			partial = true
+			continue
+		}
+		if file, ok := f.files[target]; ok {
+			out = append(out, file)
+		}
 	}
-	if file, ok := f.files[target]; ok {
-		return []File{file}, nil
+	if partial {
+		return out, ErrInventoryPartial
 	}
-	return nil, nil
+	return out, nil
+}
+
+func (f *langFixture) Lists(path string) bool {
+	_, ok := f.files[path]
+	return ok
 }
 
 func (f *langFixture) Read(_ context.Context, file File) ([]byte, error) {

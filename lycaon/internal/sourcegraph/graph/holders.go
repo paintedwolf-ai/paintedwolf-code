@@ -61,6 +61,7 @@ var holdings = map[string]holding{
 	"solidity":   {open: "contract_declaration interface_declaration library_declaration", bases: "inheritance_specifier"},
 	"swift":      {open: "class_declaration protocol_declaration", bases: "inheritance_specifier"},
 	"typescript": typescriptHolding,
+	"tsx":        typescriptHolding,
 	"vue":        typescriptHolding,
 }
 

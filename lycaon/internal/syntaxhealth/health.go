@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -136,6 +137,11 @@ func Read(ctx context.Context, entry grammars.LangEntry, src []byte, purpose tsp
 	root := read.Tree.RootNode()
 	faults := treeFaults(ctx, root, lang, src)
 	read.FaultLine = faults.line
+	if entry.Name == "json" && json.Valid(src) {
+		read.Report = Report{Language: entry.Name, Status: StatusClean}
+		read.FaultLine = 0
+		return read
+	}
 	if supported(entry.Name) {
 		faults.found = append(faults.found, structuralFaults(ctx, entry.Name, root, lang, src)...)
 		read.Report = judge(entry.Name, src, lang, faults.found)

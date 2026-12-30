@@ -34,6 +34,20 @@ func (l *multiLangLease) Files(context.Context, Reads) ([]File, error) {
 	return files, nil
 }
 
+func (l *multiLangLease) FilesUnder(ctx context.Context, reads Reads, prefix string) ([]File, error) {
+	all, err := l.Files(ctx, reads)
+	if err != nil {
+		return nil, err
+	}
+	var out []File
+	for _, f := range all {
+		if relation.MatchesPrefix(f.Path, prefix) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 type preparingParser struct {
 	countedParser
 	mu             sync.Mutex

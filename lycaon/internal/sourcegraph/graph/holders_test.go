@@ -67,6 +67,8 @@ var without = map[string]string{
 		protocol_property_declaration protocol_property_requirements`,
 	"typescript": `class_body class_heritage class_static_block enum_assignment enum_body enum_declaration interface_body interface_declaration
 		namespace_export namespace_import object_assignment_pattern object_pattern object_type union_type`,
+	"tsx": `class_body class_heritage class_static_block enum_assignment enum_body enum_declaration interface_body interface_declaration
+		jsx_namespace_name namespace_export namespace_import object_assignment_pattern object_pattern object_type union_type`,
 }
 
 // Every node of a grammar that sounds as if it held declarations is either a
