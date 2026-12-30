@@ -781,4 +781,309 @@ describe("WorkerHistorySection", () => {
     expect(await screen.findByText("Session 2 older message.")).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
   });
+
+  it("offers Load earlier and fetches the gap when more than one page of new messages or rounds arrives after exhaustion", async () => {
+    const makeMsg = (seq: number) => ({
+      seq,
+      sender_role: "coordinator" as const,
+      round_ordinal: 1,
+      body: `Gap Msg #${seq}`,
+      delivered: true,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+    const makeRound = (ordinal: number) => ({
+      ordinal,
+      worker_id: `gap-job-${ordinal}`,
+      status: "complete" as const,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+    const createHost = (initialMsgs: number, initialRounds: number) => {
+      const allMsgs = Array.from({ length: initialMsgs }, (_, i) => makeMsg(i + 1));
+      const allRounds = Array.from({ length: initialRounds }, (_, i) => makeRound(i + 1));
+      const calls: Array<{ before?: number; beforeRound?: number }> = [];
+      const getWorkerHistory = vi.fn(
+        async (_pid: string, opts: { before?: number; beforeRound?: number; limit?: number }) => {
+          calls.push({ before: opts.before, beforeRound: opts.beforeRound });
+          const limit = opts.limit ?? 20;
+          const eligibleMsgs = opts.before ? allMsgs.filter((m) => m.seq < opts.before!) : allMsgs;
+          const msgSlice = eligibleMsgs.slice(-limit);
+          const nextBefore = eligibleMsgs.length > limit ? msgSlice[0]!.seq : undefined;
+
+          const eligibleRounds = opts.beforeRound
+            ? allRounds.filter((r) => r.ordinal < opts.beforeRound!)
+            : allRounds;
+          const roundSlice = eligibleRounds.slice(-limit);
+          const nextBeforeRound = eligibleRounds.length > limit ? roundSlice[0]!.ordinal : undefined;
+
+          return {
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: nextBefore,
+            before_round: nextBeforeRound,
+            messages: msgSlice,
+            rounds: roundSlice,
+          } satisfies WorkerHistoryResponse;
+        },
+      );
+      return { allMsgs, allRounds, calls, getWorkerHistory };
+    };
+
+    // Messages: 1 row (exhausted), then 21 new messages arrive -> gap at seq 2.
+    const msgHost = createHost(1, 1);
+    setLycaonClientForTest({ getWorkerHistory: msgHost.getWorkerHistory } as never);
+    const [msgWorker, setMsgWorker] = createSignal<WorkerTask>(activeWorker);
+    const { unmount: unmountMsg } = render(() => <WorkerHistorySection worker={msgWorker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    for (let seq = 2; seq <= 22; seq++) msgHost.allMsgs.push(makeMsg(seq));
+    flush(() => setMsgWorker({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+
+    const msgLoadMore = await screen.findByRole("button", { name: /load earlier/i });
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(21);
+    expect(screen.queryByText("Gap Msg #2")).toBeNull();
+
+    flush(() => fireEvent.click(msgLoadMore));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(22));
+    expect(screen.getByText("Gap Msg #2")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+    expect(msgHost.calls).toEqual([
+      { before: undefined, beforeRound: undefined },
+      { before: undefined, beforeRound: undefined },
+      { before: 3, beforeRound: undefined },
+    ]);
+    unmountMsg();
+
+    // Rounds: 1 row (exhausted), then 21 new rounds arrive -> gap at ordinal 2.
+    const roundHost = createHost(1, 1);
+    setLycaonClientForTest({ getWorkerHistory: roundHost.getWorkerHistory } as never);
+    const [roundWorker, setRoundWorker] = createSignal<WorkerTask>(activeWorker);
+    const { unmount: unmountRound } = render(() => <WorkerHistorySection worker={roundWorker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    for (let ordinal = 2; ordinal <= 22; ordinal++) roundHost.allRounds.push(makeRound(ordinal));
+    flush(() => setRoundWorker({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+
+    const roundLoadMore = await screen.findByRole("button", { name: /load earlier/i });
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(21);
+    expect(
+      screen.getAllByTestId("worker-history-round").some((el) => el.getAttribute("data-round-job-id") === "gap-job-2"),
+    ).toBe(false);
+
+    flush(() => fireEvent.click(roundLoadMore));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(22));
+    expect(
+      screen.getAllByTestId("worker-history-round").some((el) => el.getAttribute("data-round-job-id") === "gap-job-2"),
+    ).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+    expect(roundHost.calls).toEqual([
+      { before: undefined, beforeRound: undefined },
+      { before: undefined, beforeRound: undefined },
+      { before: undefined, beforeRound: 3 },
+    ]);
+    unmountRound();
+
+    // Multi-page exhausted tail (21 rows), then 25 new rows arrive -> stops once loadEarlier touches existing rows.
+    const tailHost = createHost(21, 21);
+    setLycaonClientForTest({ getWorkerHistory: tailHost.getWorkerHistory } as never);
+    const [tailWorker, setTailWorker] = createSignal<WorkerTask>(activeWorker);
+    render(() => <WorkerHistorySection worker={tailWorker} onSelect={vi.fn()} />);
+
+    const initialBtn = await screen.findByRole("button", { name: /load earlier/i });
+    flush(() => fireEvent.click(initialBtn));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(21));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(21));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+
+    for (let i = 22; i <= 46; i++) {
+      tailHost.allMsgs.push(makeMsg(i));
+      tailHost.allRounds.push(makeRound(i));
+    }
+    flush(() => setTailWorker({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+
+    const gapBtn = await screen.findByRole("button", { name: /load earlier/i });
+    flush(() => fireEvent.click(gapBtn));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(46));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-round")).toHaveLength(46));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+    expect(tailHost.calls).toEqual([
+      { before: undefined, beforeRound: undefined },
+      { before: 2, beforeRound: 2 },
+      { before: undefined, beforeRound: undefined },
+      { before: 27, beforeRound: 27 },
+    ]);
+  });
+
+  it("offers Load earlier and fetches the gap when a refresh page is shortened by size before touching existing rows", async () => {
+    const makeMsg = (seq: number) => ({
+      seq,
+      sender_role: "coordinator" as const,
+      round_ordinal: 1,
+      body: `Sized Msg #${seq}`,
+      delivered: true,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+    const makeRound = (ordinal: number) => ({
+      ordinal,
+      worker_id: `sized-job-${ordinal}`,
+      status: "complete" as const,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+
+    const calls: Array<{ before?: number; beforeRound?: number }> = [];
+    let callIndex = 0;
+    const getWorkerHistory = vi.fn(
+      async (_pid: string, opts: { before?: number; beforeRound?: number }) => {
+        calls.push({ before: opts.before, beforeRound: opts.beforeRound });
+        callIndex += 1;
+        if (callIndex === 1) {
+          // Initial exhausted load: 1 message and 1 round.
+          return {
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            messages: [makeMsg(1)],
+            rounds: [makeRound(1)],
+          } satisfies WorkerHistoryResponse;
+        }
+        if (callIndex === 2) {
+          // Refresh returns a size-capped page of only 2 items (< limit=20) with cursors,
+          // leaving rows 2..4 missing between the new page (5..6) and loaded row 1.
+          return {
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: 5,
+            before_round: 5,
+            messages: [makeMsg(5), makeMsg(6)],
+            rounds: [makeRound(5), makeRound(6)],
+          } satisfies WorkerHistoryResponse;
+        }
+        // Load earlier fills the gap (2..4) and touches existing row 1.
+        return {
+          worker_id: "rec-1",
+          name: "reviewer-alpha",
+          agent_type: "reviewer",
+          state: "delivered",
+          messages: [makeMsg(1), makeMsg(2), makeMsg(3), makeMsg(4)],
+          rounds: [makeRound(1), makeRound(2), makeRound(3), makeRound(4)],
+        } satisfies WorkerHistoryResponse;
+      },
+    );
+
+    setLycaonClientForTest({ getWorkerHistory } as never);
+    const [worker, setWorker] = createSignal<WorkerTask>(activeWorker);
+    render(() => <WorkerHistorySection worker={worker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1));
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    flush(() => setWorker({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+
+    const loadMore = await screen.findByRole("button", { name: /load earlier/i });
+    expect(screen.getAllByTestId("worker-history-message")).toHaveLength(3);
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(3);
+    expect(screen.queryByText("Sized Msg #3")).toBeNull();
+
+    flush(() => fireEvent.click(loadMore));
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(6));
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(6);
+    expect(screen.getByText("Sized Msg #3")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull());
+    expect(calls).toEqual([
+      { before: undefined, beforeRound: undefined },
+      { before: undefined, beforeRound: undefined },
+      { before: 5, beforeRound: 5 },
+    ]);
+  });
+
+  it("keeps Load earlier hidden when 1 new message or round arrives after exhaustion and touches existing rows", async () => {
+    const makeMsg = (seq: number) => ({
+      seq,
+      sender_role: "coordinator" as const,
+      round_ordinal: 1,
+      body: `Control Msg #${seq}`,
+      delivered: true,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+    const makeRound = (ordinal: number) => ({
+      ordinal,
+      worker_id: `control-job-${ordinal}`,
+      status: "complete" as const,
+      created_at: "2026-11-15T01:00:00Z",
+    });
+    const createHost = (initialCount: number) => {
+      const allMsgs = Array.from({ length: initialCount }, (_, i) => makeMsg(i + 1));
+      const allRounds = Array.from({ length: initialCount }, (_, i) => makeRound(i + 1));
+      const getWorkerHistory = vi.fn(
+        async (_pid: string, opts: { before?: number; beforeRound?: number; limit?: number }) => {
+          const limit = opts.limit ?? 20;
+          const eligibleMsgs = opts.before ? allMsgs.filter((m) => m.seq < opts.before!) : allMsgs;
+          const msgSlice = eligibleMsgs.slice(-limit);
+          const nextBefore = eligibleMsgs.length > limit ? msgSlice[0]!.seq : undefined;
+
+          const eligibleRounds = opts.beforeRound
+            ? allRounds.filter((r) => r.ordinal < opts.beforeRound!)
+            : allRounds;
+          const roundSlice = eligibleRounds.slice(-limit);
+          const nextBeforeRound = eligibleRounds.length > limit ? roundSlice[0]!.ordinal : undefined;
+
+          return {
+            worker_id: "rec-1",
+            name: "reviewer-alpha",
+            agent_type: "reviewer",
+            state: "delivered",
+            before: nextBefore,
+            before_round: nextBeforeRound,
+            messages: msgSlice,
+            rounds: roundSlice,
+          } satisfies WorkerHistoryResponse;
+        },
+      );
+      return { allMsgs, allRounds, getWorkerHistory };
+    };
+
+    // 1 existing row -> 1 new row arrives (no cursor returned, touches existing).
+    const smallHost = createHost(1);
+    setLycaonClientForTest({ getWorkerHistory: smallHost.getWorkerHistory } as never);
+    const [smallWorker, setSmallWorker] = createSignal<WorkerTask>(activeWorker);
+    const { unmount } = render(() => <WorkerHistorySection worker={smallWorker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    smallHost.allMsgs.push(makeMsg(2));
+    smallHost.allRounds.push(makeRound(2));
+    flush(() => setSmallWorker({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(2));
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+    unmount();
+
+    // 20 existing rows (exhausted) -> 1 new row arrives (server returns before=2/before_round=2, page touches 2..20).
+    const boundaryHost = createHost(20);
+    setLycaonClientForTest({ getWorkerHistory: boundaryHost.getWorkerHistory } as never);
+    const [boundaryWorker, setBoundaryWorker] = createSignal<WorkerTask>(activeWorker);
+    render(() => <WorkerHistorySection worker={boundaryWorker} onSelect={vi.fn()} />);
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(20));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    boundaryHost.allMsgs.push(makeMsg(21));
+    boundaryHost.allRounds.push(makeRound(21));
+    flush(() => setBoundaryWorker({ ...activeWorker, round: (activeWorker.round ?? 1) + 1 }));
+
+    await waitFor(() => expect(screen.getAllByTestId("worker-history-message")).toHaveLength(21));
+    expect(screen.getAllByTestId("worker-history-round")).toHaveLength(21);
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+  });
 });

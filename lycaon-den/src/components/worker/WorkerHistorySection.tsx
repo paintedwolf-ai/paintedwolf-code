@@ -36,6 +36,16 @@ import { WORKER_MESSAGE_SENDER_ROLE } from "../../api/vocab.generated.ts";
 
 export type { WorkerHistoryFocusTarget };
 
+function pageTouchesExisting<T>(
+  existing: readonly T[],
+  incoming: readonly T[],
+  key: (row: T) => number,
+): boolean {
+  if (existing.length === 0 || incoming.length === 0) return false;
+  const seen = new Set(existing.map(key));
+  return incoming.some((row) => seen.has(key(row)));
+}
+
 export function WorkerHistorySection(props: {
   worker: Accessor<WorkerTask>;
   board?: Accessor<BoardView | undefined>;
@@ -62,6 +72,8 @@ export function WorkerHistorySection(props: {
   let sectionBodyEl: HTMLElement | undefined;
   let highlightTimer: number | undefined;
   let earlierController: AbortController | null = null;
+  let messagesExhaustedThrough: number | undefined;
+  let roundsExhaustedThrough: number | undefined;
   const abortEarlier = () => {
     earlierController?.abort();
     earlierController = null;
@@ -116,6 +128,8 @@ export function WorkerHistorySection(props: {
       setBeforeRound(undefined);
       setMessagesExhausted(false);
       setRoundsExhausted(false);
+      messagesExhaustedThrough = undefined;
+      roundsExhaustedThrough = undefined;
       setExpandedSummaries({});
     }
     const controller = new AbortController();
@@ -129,13 +143,17 @@ export function WorkerHistorySection(props: {
       .then((page) => {
         if (controller.signal.aborted) return;
         props.onBriefChange?.(page.brief);
+        const incomingRounds = page.rounds ?? [];
+        const incomingMessages = page.messages ?? [];
+        const prevRounds = switchedWorker ? [] : rounds();
+        const prevMessages = switchedWorker ? [] : messages();
         setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
+          const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, incomingRounds);
           props.onRoundsChange?.(next);
           return next;
         });
         setMessages((prev) =>
-          mergeWorkerHistoryMessages(switchedWorker ? [] : prev, page.messages ?? []),
+          mergeWorkerHistoryMessages(switchedWorker ? [] : prev, incomingMessages),
         );
         const nextBefore = (page.before ?? 0) > 0 ? page.before : undefined;
         const nextBeforeRound = (page.before_round ?? 0) > 0 ? page.before_round : undefined;
@@ -145,11 +163,29 @@ export function WorkerHistorySection(props: {
           setBeforeRound(nextBeforeRound);
           setRoundsExhausted(nextBeforeRound === undefined);
         } else {
-          if (!messagesExhausted() && before() === undefined) {
+          if (messagesExhausted()) {
+            if (
+              nextBefore !== undefined &&
+              !pageTouchesExisting(prevMessages, incomingMessages, (m) => m.seq)
+            ) {
+              messagesExhaustedThrough = prevMessages[prevMessages.length - 1]?.seq;
+              setBefore(nextBefore);
+              setMessagesExhausted(false);
+            }
+          } else if (before() === undefined) {
             setBefore(nextBefore);
             setMessagesExhausted(nextBefore === undefined);
           }
-          if (!roundsExhausted() && beforeRound() === undefined) {
+          if (roundsExhausted()) {
+            if (
+              nextBeforeRound !== undefined &&
+              !pageTouchesExisting(prevRounds, incomingRounds, (r) => r.ordinal)
+            ) {
+              roundsExhaustedThrough = prevRounds[prevRounds.length - 1]?.ordinal;
+              setBeforeRound(nextBeforeRound);
+              setRoundsExhausted(false);
+            }
+          } else if (beforeRound() === undefined) {
             setBeforeRound(nextBeforeRound);
             setRoundsExhausted(nextBeforeRound === undefined);
           }
@@ -199,20 +235,42 @@ export function WorkerHistorySection(props: {
       );
       if (controller.signal.aborted) return;
       if (wantRounds) {
+        const incomingRounds = page.rounds ?? [];
         setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
+          const next = mergeWorkerHistoryRounds(prev, incomingRounds);
           props.onRoundsChange?.(next);
           return next;
         });
         const nextBeforeRound = (page.before_round ?? 0) > 0 ? page.before_round : undefined;
-        setBeforeRound(nextBeforeRound);
-        setRoundsExhausted(nextBeforeRound === undefined);
+        const exhaustedRoundsThrough = roundsExhaustedThrough;
+        const reachedExhaustedRounds =
+          exhaustedRoundsThrough !== undefined &&
+          incomingRounds.some((r) => r.ordinal <= exhaustedRoundsThrough);
+        if (nextBeforeRound === undefined || reachedExhaustedRounds) {
+          roundsExhaustedThrough = undefined;
+          setBeforeRound(undefined);
+          setRoundsExhausted(true);
+        } else {
+          setBeforeRound(nextBeforeRound);
+          setRoundsExhausted(false);
+        }
       }
       if (wantMessages) {
-        setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
+        const incomingMessages = page.messages ?? [];
+        setMessages((prev) => mergeWorkerHistoryMessages(prev, incomingMessages));
         const nextBefore = (page.before ?? 0) > 0 ? page.before : undefined;
-        setBefore(nextBefore);
-        setMessagesExhausted(nextBefore === undefined);
+        const exhaustedMessagesThrough = messagesExhaustedThrough;
+        const reachedExhaustedMessages =
+          exhaustedMessagesThrough !== undefined &&
+          incomingMessages.some((m) => m.seq <= exhaustedMessagesThrough);
+        if (nextBefore === undefined || reachedExhaustedMessages) {
+          messagesExhaustedThrough = undefined;
+          setBefore(undefined);
+          setMessagesExhausted(true);
+        } else {
+          setBefore(nextBefore);
+          setMessagesExhausted(false);
+        }
       }
     } catch {
       // Keep previously loaded rows and cursors visible so the user can retry.
