@@ -22,6 +22,11 @@ export function normalizeLineRange(
   return s <= e ? { startLine: s, endLine: e } : { startLine: e, endLine: s };
 }
 
+export function referenceBasename(path: string, external = false): string {
+  const parts = path.split(external ? /[/\\]/ : "/").filter(Boolean);
+  return parts[parts.length - 1] || path || "file";
+}
+
 /** Chip label: `basename:12–34` or `@root/basename:12–34` when multi-root. */
 export function pathFileChipLabel(args: {
   path: string;
@@ -31,11 +36,7 @@ export function pathFileChipLabel(args: {
   startLine?: number | null;
   endLine?: number | null;
 }): string {
-  const base =
-    (args.name ?? "").trim() ||
-    args.path.replace(/\\/g, "/").split("/").filter(Boolean).pop() ||
-    args.path ||
-    "file";
+  const base = args.name || referenceBasename(args.path);
   const range = normalizeLineRange(args.startLine, args.endLine);
   let label = base;
   if (range) {

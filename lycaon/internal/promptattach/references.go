@@ -181,7 +181,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel, partPath := referencePaths(rel, location.Path)
+	rel, partPath := referencePaths(rel)
 	access := ForwardedAttachment{Kind: ForwardedPathFile, Path: partPath, StartLine: ref.StartLine, EndLine: ref.EndLine}
 	name := path.Base(rel)
 	if name == "." || name == "/" || name == "" {
@@ -416,7 +416,7 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel, partPath := referencePaths(rel, location.Path)
+	rel, partPath := referencePaths(rel)
 	name := path.Base(rel)
 	if name == "." || name == "/" || name == "" {
 		name = rel
@@ -433,14 +433,11 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 	}, nil
 }
 
-// Keep the unadorned source name separate from the locator shared by
-// the model, the transcript and replay. Only a literal leading @ needs ./.
-func referencePaths(display, location string) (string, string) {
-	source := path.Clean(filepath.ToSlash(display))
-	if strings.HasPrefix(source, "@") && source == path.Clean(filepath.ToSlash(location)) {
-		return source, "./" + source
-	}
-	return source, source
+// ResolvePath already escaped literal @ names for replay. Only the source
+// label omits the relative prefix.
+func referencePaths(display string) (string, string) {
+	locator := filepath.ToSlash(display)
+	return strings.TrimPrefix(locator, "./"), locator
 }
 
 func ingestArtifactRef(deps ReferenceDeps, i int, ref api.PromptReferenceArtifactPart) (string, error) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { wireProject } from "../../../api/mocks/project-fixture.ts";
 import type { MessageContentPart } from "../../../api/types.ts";
+import { attachmentChipLabel } from "../../composer/composer-attachments.ts";
 import { retainedComposerAttachment } from "../../composer/composer-attachment-persistence.ts";
 import { promptPartsFromPendingAttachments } from "../../composer/prompt-parts.ts";
 import { restorePendingAttachments } from "./restore-attachments.ts";
@@ -26,6 +27,8 @@ describe("restoring a recorded request", () => {
     const restored = restorePendingAttachments({ projectId, sessionId: "chat", project, contentParts: parts });
     expect(restored.droppedCount).toBe(0);
     const drafts = restored.pending.map((item) => retainedComposerAttachment(item, projectId)!);
+    expect(drafts.map(attachmentChipLabel)).toEqual(chips.map((chip) => chip.label));
+    expect(drafts[0]?.name).toBe("a\\b ");
     expect(promptPartsFromPendingAttachments(drafts).references).toEqual([
       { kind: "path-file", project_id: projectId, root_id: rootId, path: parts[0]!.path, start_line: 2, end_line: 4 },
       { kind: "path-file", project_id: projectId, root_id: rootId, path: parts[1]!.path },
