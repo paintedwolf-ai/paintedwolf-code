@@ -49,6 +49,7 @@ type DatabaseView struct {
 	loaded        bool
 	narrow        map[string]error
 	prefixes      map[string]prefixListing
+	markers       map[string]graph.PackageMarker
 	draftsAtPin   map[string]tools.EditorDocumentState
 	readingFacts  bool
 	pinned        pinnedRoot
@@ -244,6 +245,7 @@ func (v *DatabaseView) resetScan() {
 	v.pinned.forget()
 	v.narrow = nil
 	v.prefixes = nil
+	v.markers = nil
 	v.draftsAtPin = nil
 	v.index = nil
 	v.indexErr = nil
@@ -306,6 +308,7 @@ func (v *DatabaseView) pinGeneration(ctx context.Context) error {
 	v.files = map[string]*databaseCapture{}
 	v.narrow = map[string]error{}
 	v.prefixes = map[string]prefixListing{}
+	v.markers = map[string]graph.PackageMarker{}
 	v.draftsAtPin = drafts
 	return nil
 }
@@ -333,6 +336,9 @@ func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (gra
 		}
 		return graph.PackageMarkerAbsent, nil
 	}
+	if state, ok := v.markers[dir]; ok {
+		return state, nil
+	}
 	if !v.admitsPath(scanSelection{}, marker) {
 		return graph.PackageMarkerAbsent, nil
 	}
@@ -344,17 +350,68 @@ func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (gra
 		return graph.PackageMarkerUnknown, nil
 	}
 	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(marker)
+	state := v.probeMarker(root, dir)
+	if v.markers != nil {
+		v.markers[dir] = state
+	}
+	return state, nil
+}
+
+// probeMarker checks for an exact-case regular __init__.py entry inside dir so
+// case-insensitive filesystems do not treat __INIT__.py as a package marker.
+func (v *DatabaseView) probeMarker(root *os.Root, dir string) graph.PackageMarker {
+	f, err := root.Open(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return graph.PackageMarkerAbsent, nil
+			return graph.PackageMarkerAbsent
 		}
-		return graph.PackageMarkerUnknown, nil
+		return graph.PackageMarkerUnknown
 	}
-	if info.Mode().IsRegular() {
-		return graph.PackageMarkerPresent, nil
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return graph.PackageMarkerUnknown
 	}
-	return graph.PackageMarkerAbsent, nil
+	for _, entry := range entries {
+		if entry.Name() != "__init__.py" {
+			continue
+		}
+		if entry.Type().IsRegular() {
+			return graph.PackageMarkerPresent
+		}
+		return graph.PackageMarkerAbsent
+	}
+	return graph.PackageMarkerAbsent
+}
+
+func (v *DatabaseView) recordAncestorMarkers(root *os.Root, rel string) {
+	if v.markers == nil {
+		return
+	}
+	for dir := rel; ; {
+		slash := strings.LastIndexByte(dir, '/')
+		if slash <= 0 {
+			return
+		}
+		dir = dir[:slash]
+		if _, seen := v.markers[dir]; seen {
+			continue
+		}
+		marker := dir + "/__init__.py"
+		if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
+			v.markers[dir] = graph.PackageMarkerUnknown
+			continue
+		}
+		if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+			v.markers[dir] = graph.PackageMarkerPresent
+			continue
+		}
+		if !v.admitsPath(scanSelection{}, marker) {
+			v.markers[dir] = graph.PackageMarkerAbsent
+			continue
+		}
+		v.markers[dir] = v.probeMarker(root, dir)
+	}
 }
 
 func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files []graph.File, partial bool) ([]graph.File, error) {
@@ -426,6 +483,9 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 		}
 		if isNew {
 			res.added[e.Path] = item
+		}
+		if len(sel.exact) != 0 && item.file.Lang == "python" {
+			v.recordAncestorMarkers(root, e.Path)
 		}
 		res.files = append(res.files, item.file)
 		return sourcecatalog.WalkContinue

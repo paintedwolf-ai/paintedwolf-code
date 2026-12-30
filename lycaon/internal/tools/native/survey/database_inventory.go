@@ -59,6 +59,9 @@ func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databas
 	if err := v.verifyAbsentPaths(root); err != nil {
 		return err
 	}
+	if err := v.verifyMarkers(root); err != nil {
+		return err
+	}
 	if err := v.verifyListings(ctx); err != nil {
 		return err
 	}
@@ -152,6 +155,25 @@ func (v *DatabaseView) verifyAbsentPaths(root *os.Root) error {
 		}
 		if err := v.pinned.absent(root, name); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (v *DatabaseView) verifyMarkers(root *os.Root) error {
+	for dir, want := range v.markers {
+		if want == graph.PackageMarkerUnknown {
+			continue
+		}
+		marker := dir + "/__init__.py"
+		if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+			continue
+		}
+		if _, pinned := v.files[marker]; pinned {
+			continue
+		}
+		if v.probeMarker(root, dir) != want {
+			return graph.ErrRevoked
 		}
 	}
 	return nil
