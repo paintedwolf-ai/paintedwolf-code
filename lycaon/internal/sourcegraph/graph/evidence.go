@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"maps"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // syntactic relations have rows from the syntax of source files.
@@ -22,6 +24,7 @@ type tally struct {
 }
 
 type analysis struct {
+	prefix string
 	// room is what its statement had to leave free.
 	room        int64
 	writes      pythonMutations
@@ -90,7 +93,9 @@ func (a *analysis) unread(f File, gaps []SyntaxGap) {
 }
 
 func (a *analysis) gap(f File, rel, reason, stage string, line, col, id any) {
-	if !a.request[rel] {
+	// Project manifests can decide an import without being part of the
+	// requested prefix. Their own diagnostics belong to their own paths.
+	if !a.request[rel] || f.Path != "" && a.prefix != "" && !relation.MatchesPrefix(f.Path, a.prefix) {
 		return
 	}
 	k := scope{f.Path, rel}

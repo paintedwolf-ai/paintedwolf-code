@@ -104,13 +104,14 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	if !known && slices.Contains(tables, "definitions") {
 		files = nil
 	}
-	return s.loadSubset(ctx, key, tables, files, partial || !known, naming, nil)
+	return s.loadSubset(ctx, key, "", tables, files, partial || !known, naming, nil)
 }
 
 // overlay pins a subset of files over an existing View.
 type overlay struct {
 	View
 	files   []File
+	prefix  string
 	partial bool
 }
 
@@ -123,8 +124,8 @@ func (o overlay) Files(_ context.Context, _ Reads) ([]File, error) {
 
 // loadSubset answers from a source over files alone and keeps it under key.
 // The naming files decide what its modules and imports are called.
-func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, naming []File, bind *Stored) (relation.Snapshot, error) {
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+func (s *Source) loadSubset(ctx context.Context, key, prefix string, tables []string, files []File, partial bool, naming []File, bind *Stored) (relation.Snapshot, error) {
+	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, prefix: prefix, partial: partial}, s.parser, s.transient)
 	defer func() {
 		if s.subset != subset {
 			_ = subset.Close()
@@ -191,13 +192,13 @@ func (s *Source) loadUnder(ctx context.Context, view PrefixInventory, key string
 		return relation.Snapshot{}, err
 	}
 	if bind != nil {
-		return s.loadSubset(ctx, key, tables, sources(files), partial, nil, bind)
+		return s.loadSubset(ctx, key, prefix, tables, sources(files), partial, nil, bind)
 	}
 	naming, known, err := s.namingFiles(ctx, files, closure(tables).bindings())
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadSubset(ctx, key, tables, sources(files), partial || !known, naming, nil)
+	return s.loadSubset(ctx, key, prefix, tables, sources(files), partial || !known, naming, nil)
 }
 
 func (s *Source) filesUnder(ctx context.Context, view PrefixInventory, prefix string) ([]File, bool, error) {
@@ -272,7 +273,7 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 	needed := slices.DeleteFunc(sources(all), func(f File) bool {
 		return !languages[moduleKey(f.Lang, "").lang]
 	})
-	return s.loadSubset(ctx, key, tables, needed, s.partial || partial, all, nil)
+	return s.loadSubset(ctx, key, prefix, tables, needed, s.partial || partial, all, nil)
 }
 
 // namingFiles lists files together with the markers and manifests outside them

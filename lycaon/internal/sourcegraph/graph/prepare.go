@@ -79,6 +79,9 @@ func (s *Source) analyze(ctx context.Context, want demand) error {
 			return err
 		}
 	}
+	if selected, ok := s.view.(overlay); ok {
+		a.prefix = selected.prefix
+	}
 	a.unreadManifests()
 	for rel := range request {
 		a.rows[rel] = nil

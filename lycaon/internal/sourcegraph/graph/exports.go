@@ -154,7 +154,9 @@ func (a *analysis) crateExports(r packageRow, lang string) {
 		passed[m.origin.id] = true
 		for _, dec := range a.moduleExports(r, lang, m.name, m.origin) {
 			d := a.docByPath[dec.file]
-			if d.unit.nodes[dec.index].Kind != "mod_item" {
+			// A reexport can resolve through stored facts outside the prefix.
+			// Only a document in this analysis has module syntax to follow.
+			if d == nil || dec.node.Kind != "mod_item" {
 				continue
 			}
 			if !declaresFile(d.unit, dec.index) {
