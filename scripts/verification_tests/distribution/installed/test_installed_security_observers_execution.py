@@ -79,34 +79,22 @@ class VaultCase:
 
 class SecurityObserverTests(unittest.TestCase):
     def test_native_observer_runs_in_the_c_locale_and_bounds_its_evidence(self):
-        import io
-        def fake_proc(stdout_bytes, returncode=0):
-            class _Proc:
-                def __init__(self):
-                    self.stdout = io.BytesIO(stdout_bytes)
-                    self.killed = False
-                def kill(self):
-                    self.killed = True
-                def wait(self, timeout=None):
-                    return returncode
-                def __enter__(self):
-                    return self
-                def __exit__(self, *args):
-                    self.stdout.close()
-            return _Proc()
-
-        with patch.object(security.subprocess, 'Popen', return_value=fake_proc(b'{"type": "u"}')) as popen:
+        with patch.object(security, 'run_bounded', return_value=b'{"type": "u"}') as run:
             self.assertEqual(security.observe(['busctl', 'status']), b'{"type": "u"}')
-        self.assertEqual(popen.call_args.args[0], ['busctl', 'status'])
-        self.assertEqual(popen.call_args.kwargs['env']['LC_ALL'], 'C')
-        self.assertIs(popen.call_args.kwargs['stdin'], subprocess.DEVNULL)
-        oversized = fake_proc(b'x' * ((1 << 20) + 1024), returncode=0)
-        with patch.object(security.subprocess, 'Popen', return_value=oversized), self.assertRaises(OSError):
-            security.observe(['busctl', 'status'])
-        self.assertTrue(oversized.killed)
-        with patch.object(security.subprocess, 'Popen', return_value=fake_proc(b'', returncode=1)), \
-                self.assertRaises(OSError):
-            security.observe(['busctl', 'status'])
+        self.assertEqual(run.call_args.args, (['busctl', 'status'],))
+        self.assertEqual(run.call_args.kwargs['limit'], 1 << 20)
+        self.assertEqual(run.call_args.kwargs['timeout'], 10)
+        self.assertEqual(run.call_args.kwargs['env'], {**os.environ, 'LC_ALL': 'C'})
+        for error in (
+            TimeoutError('command timed out after 10s'),
+            ValueError('command output exceeded 1048576 bytes'),
+            subprocess.CalledProcessError(1, ['busctl', 'status']),
+            OSError('busctl unavailable'),
+        ):
+            with self.subTest(error=type(error).__name__), \
+                    patch.object(security, 'run_bounded', side_effect=error), \
+                    self.assertRaisesRegex(OSError, 'evidence bound'):
+                security.observe(['busctl', 'status'])
 
     def test_bus_values_must_carry_the_expected_type_and_an_array_payload(self):
         with patch.object(security, 'observe', return_value=json.dumps({'type': 'o', 'data': ['/unit']}).encode()) as observe:
