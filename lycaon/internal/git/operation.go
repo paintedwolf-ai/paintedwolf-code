@@ -179,16 +179,21 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		return result, err
 	}
 	defer prepared.close()
-	result = prepared.result
-	if result.Status == OperationFailed {
-		return result, nil
+	if prepared.result.Status == OperationFailed {
+		return prepared.result, nil
+	}
+	// The rehearsal describes the proposed change. Only a live observation
+	// can report a completed operation or conflicts in this checkout.
+	result = OperationResult{
+		Available: prepared.result.Available, Before: prepared.result.Before, Paths: prepared.result.Paths,
+		Status: OperationFailed, ExitCode: -1,
 	}
 	if req.Review != nil {
 		if err := req.Review(ctx, prepared.files); err != nil {
 			return result, err
 		}
 	}
-	return prepared.apply(ctx, repo)
+	return prepared.apply(ctx, repo, result)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {
@@ -221,8 +226,7 @@ func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req Operatio
 	return prepareOperation(ctx, repo, plan)
 }
 
-func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (OperationResult, error) {
-	result := p.result
+func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result OperationResult) (OperationResult, error) {
 	release, err := gitlease.Repository(ctx, repo.Root)
 	if err != nil {
 		return result, err
@@ -258,7 +262,6 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (Opera
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
-	result.AfterObserved = false
 	result.After, err = readRepositoryState(effect, repo.Root)
 	notifyRepoChange(effect, repo.Root, repochange.HeadMoved)
 	if err != nil {

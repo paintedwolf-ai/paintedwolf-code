@@ -1,7 +1,6 @@
 package gitadmin
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"net/http"
@@ -344,21 +343,9 @@ func (s *Handler) HandleGitCommit(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
-type stashOperator interface {
-	Stash(ctx context.Context, dir, message string) error
-	Operate(ctx context.Context, dir string, req git.OperationRequest) (git.OperationResult, error)
-}
-
-func (s *Handler) stashManager() stashOperator {
-	if s.stashOps != nil {
-		return s.stashOps
-	}
-	return s.git
-}
-
 // HandleGitStash saves, applies, pops, or drops stash entries in the target checkout.
 func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
-	mgr := s.stashManager()
+	mgr := s.git
 	var req wire.GitStashRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -396,8 +383,7 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 			ReinstateIndex: req.ReinstateIndex,
 		})
 		if err != nil || !res.Status.Succeeded() {
-			details := stashOperationFailure(action, res)
-			s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, "Git could not finish the stash operation.", err)
+			s.writeStashFailure(w, r, action, res, err)
 			return
 		}
 	default:
@@ -407,14 +393,14 @@ func (s *Handler) HandleGitStash(w http.ResponseWriter, r *http.Request) {
 	httpio.WriteJSON(w, http.StatusOK, s.gitMutationResult(r.Context(), target.Repo, target.Checkout.ID))
 }
 
-func stashOperationFailure(action string, res git.OperationResult) map[string]any {
+func (s *Handler) writeStashFailure(w http.ResponseWriter, r *http.Request, action string, res git.OperationResult, err error) {
 	stash := res.Stash
 	details := map[string]any{
-		"action":          action,
-		"stash_step":      string(stash.Step),
-		"put_back":        stash.PutBack != "",
-		"not_put_back":    stash.NotPutBack,
-		"missing_entries": len(stash.Lost),
+		"action":       action,
+		"stash_step":   string(stash.Step),
+		"put_back":     stash.PutBack,
+		"not_put_back": stash.NotPutBack,
+		"restore":      stash.StoreCommands(),
 	}
 	if res.Status == git.OperationConflicts {
 		details["status"] = string(res.Status)
@@ -425,5 +411,5 @@ func stashOperationFailure(action string, res git.OperationResult) map[string]an
 	if action == "pop" && stash.Applied(action) {
 		details["completed_step"] = "apply"
 	}
-	return details
+	s.writeMutationGuardOrCommandErrorDetails(w, r, wire.ApiErrorCodeGitStashFailed, details, "Git could not finish the stash operation.", err)
 }
