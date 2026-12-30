@@ -68,9 +68,6 @@ func NewDurableStore(cfg DurableConfig) *DurableStore {
 		records = &Records{}
 	}
 	records.r = records
-	records.onHandleBound = func(ctx context.Context, artifactID, handle string) {
-		_ = hot.BindEvidenceHandle(ctx, artifactID, handle)
-	}
 	s := &DurableStore{
 		lifecycle:    bloblifecycle.ForDevice(cfg.DataDir),
 		hot:          hot,
@@ -80,6 +77,12 @@ func NewDurableStore(cfg DurableConfig) *DurableStore {
 		records:      records,
 	}
 	s.s = s
+	records.onHandleBound = func(ctx context.Context, artifactID, handle string) {
+		s.hotPublishMu.Lock()
+		s.hotGen++
+		_ = hot.BindEvidenceHandle(ctx, artifactID, handle)
+		s.hotPublishMu.Unlock()
+	}
 	return s
 }
 
@@ -167,6 +170,46 @@ func (s *DurableStore) forgetHotOnMutation(artifactIDs ...string) {
 	}
 }
 
+// ForgetTree drops all cached hot entries for a deleted chat tree and raises
+// the hot generation so an in-flight Resolve cannot repopulate them.
+func (s *DurableStore) ForgetTree(rootSessionID string) {
+	if s == nil {
+		return
+	}
+	key := normalizeKey(rootSessionID)
+	if key == "" {
+		return
+	}
+	s.hotPublishMu.Lock()
+	s.hotGen++
+	s.rootProj.Delete(key)
+	s.hot.forgetTree(key)
+	s.hotPublishMu.Unlock()
+}
+
+// ForgetProject drops all cached hot entries for every tree belonging to a
+// deleted project and raises the hot generation so an in-flight Resolve cannot
+// repopulate them.
+func (s *DurableStore) ForgetProject(projectID string) {
+	if s == nil {
+		return
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return
+	}
+	s.hotPublishMu.Lock()
+	s.hotGen++
+	for root, pid := range s.rootProj.Snapshot() {
+		if pid == projectID {
+			s.rootProj.Delete(root)
+			s.hot.forgetTree(root)
+		}
+	}
+	s.reconciled.Delete(projectID)
+	s.hotPublishMu.Unlock()
+}
+
 func (s *DurableStore) publishHotIfCurrent(ctx context.Context, rootSessionID string, gen uint64, entry Entry) {
 	s.hotPublishMu.Lock()
 	defer s.hotPublishMu.Unlock()
@@ -182,8 +225,16 @@ func (s *DurableStore) Resolve(ctx context.Context, rootSessionID, artifactID st
 		return Absent(AbsenceUnknown)
 	}
 	hot := s.hot.Resolve(ctx, rootSessionID, artifactID)
-	projectID, err := s.resolveProject(ctx, rootSessionID)
 	if hot.IsPresent() {
+		if s.lookup != nil {
+			if prevProj, hadCached := s.rootProj.Load(normalizeKey(rootSessionID)); hadCached && prevProj != "" {
+				if liveProj, lerr := s.lookup(ctx, rootSessionID); lerr == nil && strings.TrimSpace(liveProj) == "" {
+					s.ForgetTree(rootSessionID)
+					return Absent(AbsenceUnknown)
+				}
+			}
+		}
+		projectID, err := s.resolveProject(ctx, rootSessionID)
 		if err == nil && projectID != "" {
 			if dir, dirErr := s.artifactsDir(projectID); dirErr == nil {
 				_ = s.reconcileProjectStorage(ctx, projectID, dir)
@@ -191,6 +242,7 @@ func (s *DurableStore) Resolve(ctx context.Context, rootSessionID, artifactID st
 		}
 		return hot
 	}
+	projectID, err := s.resolveProject(ctx, rootSessionID)
 	if err != nil {
 		return Absent(AbsenceUnavailable)
 	}

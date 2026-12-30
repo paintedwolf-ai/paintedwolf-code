@@ -365,6 +365,31 @@ func TestDurableStorePutOversizedRecordingKeepsHotCacheIntact(t *testing.T) {
 	if bigRes := f.store.Resolve(t.Context(), "root-1", big.ID); !bigRes.IsPresent() || len(bigRes.Bytes()) != len(oversized) {
 		t.Fatalf("oversized durable recording resolve = present:%v bytes:%d, want %d", bigRes.IsPresent(), len(bigRes.Bytes()), len(oversized))
 	}
+
+	// Oversized replacement on an existing hot artifact must drop the stale hot
+	// copy without evicting other hot entries, and resolve the new oversized bytes.
+	replaceable, err := f.store.Put(t.Context(), "root-1", Entry{
+		Meta:       api.VisualArtifact{Mime: "video/mp4", Source: api.VisualArtifactSourceCapture},
+		Bytes:      onePixelPNG(t),
+		NaturalKey: "slot-oversized-replace",
+	})
+	testutil.FailErr(t, "put initial replaceable", err)
+	if _, err := f.store.Put(t.Context(), "root-1", Entry{
+		Meta:       api.VisualArtifact{ID: replaceable.ID, Mime: "video/mp4", Source: api.VisualArtifactSourceCapture},
+		Bytes:      oversized,
+		NaturalKey: "slot-oversized-replace",
+	}); err != nil {
+		t.Fatalf("oversized replacement Put failed: %v", err)
+	}
+	if hotRes := f.store.hot.Resolve(t.Context(), "root-1", replaceable.ID); hotRes.IsPresent() {
+		t.Fatal("stale small hot copy survived oversized replacement")
+	}
+	if hotRes := f.store.hot.Resolve(t.Context(), "root-1", kept.ID); !hotRes.IsPresent() {
+		t.Fatalf("sibling hot entry evicted by oversized replacement: %s", hotRes.Note())
+	}
+	if got := f.store.Resolve(t.Context(), "root-1", replaceable.ID); !got.IsPresent() || len(got.Bytes()) != len(oversized) {
+		t.Fatalf("oversized replacement resolve = present:%v bytes:%d, want %d", got.IsPresent(), len(got.Bytes()), len(oversized))
+	}
 }
 
 func TestDurableStoreResolvePausedBeforePublishNeverRestoresDeletedOrReplaced(t *testing.T) {
@@ -438,6 +463,102 @@ func TestDurableStoreResolvePausedBeforePublishNeverRestoresDeletedOrReplaced(t 
 		after := f.store.Resolve(t.Context(), "root-1", wire.ID)
 		if !after.IsPresent() || len(after.Bytes()) != len(replaced) {
 			t.Fatalf("Resolve after concurrent replacement = present:%v len=%d, want len=%d", after.IsPresent(), len(after.Bytes()), len(replaced))
+		}
+	})
+
+	t.Run("discard during resolve", func(t *testing.T) {
+		f := newDurableFixture(t, []string{"root-1"})
+		wire, err := f.store.Put(t.Context(), "root-1", Entry{
+			Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+			Bytes: onePixelPNG(t),
+		})
+		testutil.FailErr(t, "Put failed", err)
+		f.store.hot.forget(wire.ID)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		f.store.beforeHotPublish = func() {
+			close(paused)
+			<-release
+		}
+		done := make(chan Resolution, 1)
+		go func() {
+			done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
+		}()
+		<-paused
+		testutil.FailErr(t, "Discard failed", f.store.Discard(t.Context(), f.project, wire.ID))
+		close(release)
+		<-done
+		f.store.beforeHotPublish = nil
+
+		after := f.store.Resolve(t.Context(), "root-1", wire.ID)
+		if after.IsPresent() {
+			t.Fatalf("Resolve after concurrent Discard unexpectedly returned present")
+		}
+	})
+
+	t.Run("delete group during resolve", func(t *testing.T) {
+		f := newDurableFixture(t, []string{"root-1"})
+		wire, err := f.store.Put(t.Context(), "root-1", Entry{
+			Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+			Bytes: onePixelPNG(t),
+		})
+		testutil.FailErr(t, "Put failed", err)
+		f.store.hot.forget(wire.ID)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		f.store.beforeHotPublish = func() {
+			close(paused)
+			<-release
+		}
+		done := make(chan Resolution, 1)
+		go func() {
+			done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
+		}()
+		<-paused
+		n, err := f.store.DeleteGroup(t.Context(), f.project, []string{wire.ID}, "group_removed")
+		testutil.FailErr(t, "DeleteGroup failed", err)
+		if n != 1 {
+			t.Fatalf("DeleteGroup count = %d, want 1", n)
+		}
+		close(release)
+		<-done
+		f.store.beforeHotPublish = nil
+
+		after := f.store.Resolve(t.Context(), "root-1", wire.ID)
+		if after.IsPresent() || after.Reason() != AbsenceDeleted {
+			t.Fatalf("Resolve after concurrent DeleteGroup = present:%v reason:%q, want deleted", after.IsPresent(), after.Reason())
+		}
+	})
+
+	t.Run("forget project and handle bind raise generation", func(t *testing.T) {
+		f := newDurableFixture(t, []string{"root-1"})
+		wire, err := f.store.Put(t.Context(), "root-1", Entry{
+			Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+			Bytes: onePixelPNG(t),
+		})
+		testutil.FailErr(t, "Put failed", err)
+		f.store.hot.forget(wire.ID)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		f.store.beforeHotPublish = func() {
+			close(paused)
+			<-release
+		}
+		done := make(chan Resolution, 1)
+		go func() {
+			done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
+		}()
+		<-paused
+		f.store.ForgetProject(f.project)
+		close(release)
+		<-done
+		f.store.beforeHotPublish = nil
+
+		if hotRes := f.store.hot.Resolve(t.Context(), "root-1", wire.ID); hotRes.IsPresent() {
+			t.Fatal("stale Resolve repopulated hot cache after ForgetProject")
 		}
 	})
 }
