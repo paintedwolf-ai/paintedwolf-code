@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -197,11 +198,12 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err := checkNewNames(p); err != nil {
 		return err
 	}
+	stmt := StatementResult{Index: s.statements, Read: api.CommandDatabaseStatement{Index: s.statements}}
 	if err := s.transact(ctx, func(own bool) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if err := s.executeReporting(ctx, p, deps); err != nil {
+		if err := s.executeReporting(ctx, p, deps, &stmt.Read); err != nil {
 			return err
 		}
 		if p.Persistent() {
@@ -219,7 +221,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return err
 	}
 	s.store.retainViews()
-	stmt := StatementResult{Index: s.statements}
+	stmt.Read.Missing = missingEvidence(s.records.StatementCoverage(), deps)
 	if reason := s.result.recordSources(deps); reason != "" {
 		stmt.Status = 3
 		stmt.IncompleteEvidence = true
@@ -237,8 +239,8 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 
 // executeReporting runs p and adds what its record reads reported to deps and
 // to the result.
-func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof) error {
-	err := s.execute(ctx, p, deps)
+func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof, read *api.CommandDatabaseStatement) error {
+	err := s.execute(ctx, p, deps, read)
 	if s.records.Untrusted() {
 		s.result.Untrusted = true
 		s.copyState.MarkUntrusted()
@@ -325,7 +327,7 @@ func persistentTarget(p *admit.Plan) string {
 	return strings.Join(names, ", ")
 }
 
-func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
+func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *api.CommandDatabaseStatement) (err error) {
 	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
 		return err
 	}
@@ -357,7 +359,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases)
+	credit := planRowCredit(p, colInfo, s.records.BoundTableAliases, read)
 	root := s.leaseRoot(credit.servedBy)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, rowSources{root, mappings})
@@ -373,6 +375,8 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		return streamErr
 	}
 	s.countRows(out.rows)
+	read.Rows = out.rows
+	read.Totals = credit.tally.totals()
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
@@ -380,10 +384,17 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		}
 		credit.noteCut()
 		s.result.OutputTruncated = true
+		read.OutputCut = true
 		s.records.RecordDeliveryTruncation("output_truncated")
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
 	}
 	s.noteUncredited(credit.uncredited)
+	for _, u := range credit.uncredited {
+		// OutputCut states a cut; the rows before it kept their credit.
+		if u.Reason != UncreditedCut {
+			read.Uncredited = append(read.Uncredited, api.CommandRelationGap{Relation: u.Relation, Reason: u.Reason})
+		}
+	}
 	return nil
 }
 

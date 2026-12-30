@@ -356,3 +356,23 @@ func TestForActivityCopiesProcessTargetToRowTarget(t *testing.T) {
 		t.Fatalf("non-process row_target = %q, want empty", readDesc.RowTarget)
 	}
 }
+
+// A stated number takes the second row slot, and an activity without one says
+// nothing about it.
+func TestActivityStatesOnlyTheNumberItWasGiven(t *testing.T) {
+	start := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	settled := start.Add(time.Second)
+	activity := api.CommandActivity{ID: "a", Label: "Recall", State: "completed", ExecutionIDs: []string{"e"}}
+	for _, found := range []*api.ActionFact{nil, {Kind: api.ActionFactFound, Noun: "results"}} {
+		activity.Found = found
+		d := ForActivity(program(start, &settled, activity), activity, commandCall("sqlite3 records.db"), nil)
+		want := []api.ActionFactKind{api.ActionFactResult, api.ActionFactTook}
+		if found != nil {
+			want[1] = api.ActionFactFound
+		}
+		got, stated := fact(d.Facts, api.ActionFactFound)
+		if !reflect.DeepEqual(d.Row, want) || stated != (found != nil) || (stated && !reflect.DeepEqual(got, *found)) {
+			t.Errorf("found %+v: row %v facts %+v", found, d.Row, d.Facts)
+		}
+	}
+}

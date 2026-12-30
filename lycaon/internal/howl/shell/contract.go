@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -126,6 +127,7 @@ type StatementResult struct {
 	UnresolvedCalls    int64
 	LimitedFiles       int64
 	LimitedUnscoped    bool
+	Read               api.CommandDatabaseStatement
 }
 
 // PrefixNarrows reports files left out at the resource limit only by reads
@@ -149,6 +151,15 @@ func (r Result) CoverageGaps() []recordrelations.CoverageEntry {
 // Partial describes delivery completeness independently of exit status. A
 // later failure can follow partial evidence, committed data or clipped rows.
 func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
+
+// Reads is what the completed statements read; it is empty when none completed.
+func (r Result) Reads() *api.CommandDatabaseReads {
+	out := &api.CommandDatabaseReads{Statements: []api.CommandDatabaseStatement{}}
+	for _, stmt := range r.Statements {
+		out.Statements = append(out.Statements, stmt.Read)
+	}
+	return out
+}
 
 type Commit struct {
 	// Ordinal distinguishes independent commits within a retried operation.

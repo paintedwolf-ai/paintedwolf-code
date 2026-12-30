@@ -38,6 +38,8 @@ A group's headline comes from catalog-authored tiers and weights with hysteresis
 
 Every call draws one action card from a host-composed `ActionDescriptor`, so every tool family's card has the same shape. A command row describes structural operations over the execution ledger, counted over the whole program, so thousands of repetitions produce counts, not thousands of rows. Its outcome comes from typed receipt facts, never command text or output, and exit zero never proves a program's purpose succeeded.
 
+A `sqlite3` read of host records gets the card its relations name in [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml). The receipt states per statement what was read and what was missing. A statement that also reads other tables, reshapes the rows or earns no credit where it could stays a command. Only one complete statement states a number, so an incomplete zero never reads as an absence.
+
 ### Worker calls
 
 Every coordinator worker call (`task`, `instruct_worker`, `worker_cancel`, `answer_decision`, `shelve_overlay`, `wait`, `worker_history`) is an ordinary tool row inside an ordinary activity group at its call position. It shows its own call and the outcome the host projected onto that call. Rows never bind to the live roster, because a roster lookup would rewrite history when a worker later moves on.

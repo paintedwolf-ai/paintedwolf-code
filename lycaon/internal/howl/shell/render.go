@@ -314,6 +314,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 		}
 		left -= len(chunk)
 		out.rows++
+		credit.count(values)
 	}
 	if out.rows == 0 && !out.truncated && f.headerAlone() && rows.Err() == nil {
 		if out.truncated = len(names) > left; !out.truncated {
@@ -457,6 +458,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 			}
 		}
 		if i < len(rawRows) {
+			credit.count(rawRows[i])
 			rowBytes := out.Bytes()[rowStart:out.Len()]
 			if pin, ok := credit.rowPin(f.mode, rawRows[i], rowBytes); ok {
 				mappings = append(mappings, toolcontract.StreamSourceMapping{

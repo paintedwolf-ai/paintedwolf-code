@@ -16,6 +16,9 @@ type activityInput struct {
 	arguments        map[string]any
 	span             api.CommandActivitySpan
 	pipeline         bool
+	// reader and found present an operation that only read records.
+	reader string
+	found  *api.ActionFact
 }
 
 func activityOutcome(state api.CommandActivityState, status *int) string {

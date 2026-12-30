@@ -78,9 +78,10 @@ export function mergeActions(actions: readonly ActionDescriptor[]): CardAction |
   const observations = actions.flatMap((action) => action.facts.filter((fact) => fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION));
   const facts = [
     steps,
-    ...last.facts.filter((fact) => fact.kind !== ACTION_FACT_KIND.STEPS && fact.kind !== ACTION_FACT_KIND.SOURCE_OBSERVATION),
+    // What one read found is not what the folded reads found.
+    ...last.facts.filter((fact) => fact.kind !== ACTION_FACT_KIND.STEPS && fact.kind !== ACTION_FACT_KIND.SOURCE_OBSERVATION && fact.kind !== ACTION_FACT_KIND.FOUND),
   ];
-  const lastRow = last.row.filter((kind) => kind !== "source_observation");
+  const lastRow = last.row.filter((kind) => kind !== "source_observation" && kind !== "found");
   const row = lastRow.includes("steps") ? lastRow : [...lastRow.slice(0, 1), "steps" as const];
   const texts = new Set(actions.map((action) => action.ran.text));
   const scopes = receipts(actions, (action) => action.links.find((link) => link.kind === "receipt")?.receipts);

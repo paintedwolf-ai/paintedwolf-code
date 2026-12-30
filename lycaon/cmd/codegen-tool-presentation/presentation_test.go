@@ -456,6 +456,27 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 
+	t.Run("a retired tool's own entry wins over its successor", func(t *testing.T) {
+		cfg, schemas, retirements := loadBundled(t)
+		const name = "delegate_dispatch"
+		if cfg.RetiredSuccessors(retirements)[name] == "" {
+			t.Fatalf("control: %q is not presented as a successor", name)
+		}
+		cfg.RetiredTools[name] = cfg.RetiredTools["surface_note"]
+		if err := cfg.Validate(schemas, retirements); err != nil {
+			t.Fatal(err)
+		}
+		if successor, mapped := cfg.RetiredSuccessors(retirements)[name]; mapped {
+			t.Errorf("%q keeps its own entry but is presented as %q", name, successor)
+		}
+		entry := cfg.RetiredTools[name]
+		entry.Label = ""
+		cfg.RetiredTools[name] = entry
+		if err := cfg.Validate(schemas, retirements); err == nil {
+			t.Error("an entry without a label was accepted")
+		}
+	})
+
 	t.Run("rejects missing retired_tools entry for successor-less retired tool", func(t *testing.T) {
 		cfg, schemas, retirements := loadBundled(t)
 		delete(cfg.RetiredTools, "surface_note")
@@ -464,11 +485,10 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects retired_tools entry for live or successor-backed or unknown tool", func(t *testing.T) {
+	t.Run("rejects retired_tools entry for live or unknown tool", func(t *testing.T) {
 		for name, key := range map[string]string{
-			"live tool":        "read",
-			"successor-backed": "delegate_dispatch",
-			"not retired":      "not_a_retired_tool",
+			"live tool":   "read",
+			"not retired": "not_a_retired_tool",
 		} {
 			t.Run(name, func(t *testing.T) {
 				cfg, schemas, retirements := loadBundled(t)

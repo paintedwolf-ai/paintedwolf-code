@@ -104,13 +104,15 @@ func decodeUniqueToolRetirements(raw json.RawMessage) (map[string]toolRetirement
 	return out, nil
 }
 
-// RetiredSuccessors maps each retired tool absent from live tools that declares
-// a successor tool to its first successor. Live tools that also appear in the
-// retirement catalog keep their own entries and are excluded.
+// RetiredSuccessors maps each retired tool without an entry of its own, live or
+// under retired_tools, to its first successor.
 func (c Config) RetiredSuccessors(retirements map[string]toolRetirement) map[string]string {
 	out := map[string]string{}
 	for name, retirement := range retirements {
 		if _, live := c.Tools[name]; live {
+			continue
+		}
+		if _, declared := c.RetiredTools[name]; declared {
 			continue
 		}
 		if len(retirement.Successors) == 0 {
@@ -134,10 +136,6 @@ func (c Config) validateRetirements(retirements map[string]toolRetirement) []str
 				problems = append(problems, fmt.Sprintf(
 					"retired tool %q: first successor %q has no tools entry", name, first))
 			}
-			if _, declared := c.RetiredTools[name]; declared {
-				problems = append(problems, fmt.Sprintf(
-					"retired_tools: %q has successor %q and must resolve through retirements, not declare its own entry", name, first))
-			}
 			continue
 		}
 		if _, declared := c.RetiredTools[name]; !declared {
@@ -150,13 +148,9 @@ func (c Config) validateRetirements(retirements map[string]toolRetirement) []str
 			problems = append(problems, fmt.Sprintf("retired_tools: %q is a live tool", name))
 			continue
 		}
-		retirement, retired := retirements[name]
-		if !retired {
+		if _, retired := retirements[name]; !retired {
 			problems = append(problems, fmt.Sprintf(
 				"retired_tools: %q is not listed in schemas/agent-public-retirements.json", name))
-			continue
-		}
-		if len(retirement.Successors) > 0 {
 			continue
 		}
 		entry := c.RetiredTools[name]

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -44,6 +45,7 @@ type rowCreditPlan struct {
 	uncredited        []UncreditedRecordRead
 	notedNullIdentity bool
 	notedTransformed  bool
+	tally             *recordTally
 }
 
 type dbTableKey struct {
@@ -54,12 +56,13 @@ type dbTableKey struct {
 // planRowCredit decides which delivered columns identify and carry one record.
 // servedBy names the schemas whose table of that name is a bound relation, so a
 // table the statement's author made under a relation's name never earns credit.
-func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string) rowCreditPlan {
-	if p == nil {
+func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string, statement *api.CommandDatabaseStatement) rowCreditPlan {
+	if p == nil || p.Explain != 0 {
 		return rowCreditPlan{}
 	}
 	shape := admit.ClassifySelect(p)
-	readEvidence := evidenceRelationsRead(p, servedBy)
+	statement.Reshaped = !shape.PlainSelect
+	readEvidence := readRelations(p, servedBy, statement)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}
 	}
@@ -161,6 +164,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		servedBy:     cand.db,
 		identityCols: idCols,
 		contentCols:  cand.contentCols,
+		tally:        planTally(rel, byCol),
 	}
 }
 
@@ -181,21 +185,6 @@ func addEvidenceRead(reads []evidenceRead, rel recordrelations.Relation, db stri
 		}
 	}
 	return append(reads, evidenceRead{relation: rel, servedBy: db})
-}
-
-func evidenceRelationsRead(p *admit.Plan, servedBy func(name string) []string) []evidenceRead {
-	var out []evidenceRead
-	for obj := range p.Reads {
-		db := admit.Fold(obj.DB)
-		rel, ok := recordrelations.Lookup(obj.Name)
-		if ok && rel.Evidence.Kind != "" && rel.Evidence.Kind != "none" && slices.Contains(servedBy(obj.Name), db) {
-			out = addEvidenceRead(out, rel, db)
-		}
-	}
-	slices.SortFunc(out, func(a, b evidenceRead) int {
-		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
-	})
-	return out
 }
 
 // DirectRecordQuery returns an executable read-only sqlite3 query for rel's

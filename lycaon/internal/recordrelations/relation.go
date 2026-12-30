@@ -88,6 +88,7 @@ type Relation struct {
 	Completeness        Completeness
 	Requires            []Require
 	Disambiguates       []Require
+	Presentation        Presentation
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string

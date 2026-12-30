@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	_ "modernc.org/sqlite"
 )
 
@@ -87,7 +88,7 @@ func vocabulary() (recordrelations.Vocabulary, error) {
 	if err != nil {
 		return recordrelations.Vocabulary{}, err
 	}
-	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, EvidenceKinds: map[string]bool{}}
+	v := recordrelations.Vocabulary{Owners: map[string]bool{}, Tools: map[string]bool{}, HasCard: func(tool string) bool { return toolpresentation.Label(tool) != "" }, EvidenceKinds: map[string]bool{}}
 	for tool, owner := range tools.Owner {
 		v.Owners[owner] = true
 		v.Tools[tool] = true
@@ -186,9 +187,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	}
 	b.WriteString(")\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Requires: %s, Disambiguates: %s,%s Columns: %s, Arguments: %s},\n",
 			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
-			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
+			strs(r.Untrusted), r.Persistable, r.Completeness, requires(r.Requires), requires(r.Disambiguates), presentation(r.Presentation), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")
 	for _, r := range relations {
@@ -264,6 +265,18 @@ func strs(list []string) string {
 		q[i] = fmt.Sprintf("%q", s)
 	}
 	return "[]string{" + strings.Join(q, ", ") + "}"
+}
+
+// presentation is empty for a relation that reads as a command.
+func presentation(p recordrelations.Presentation) string {
+	if p == (recordrelations.Presentation{}) {
+		return ""
+	}
+	total := "nil"
+	if p.Total != nil {
+		total = fmt.Sprintf("&Total{Sum: %q, Level: %q, Whole: %q}", p.Total.Sum, p.Total.Level, p.Total.Whole)
+	}
+	return fmt.Sprintf(" Presentation: Presentation{Tool: %q, Noun: %q, Total: %s},", p.Tool, p.Noun, total)
 }
 
 func requires(list []recordrelations.Require) string {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // metadataQuery accepts a single standalone metadata source. Keep SQLite in
@@ -99,7 +100,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		if err != nil {
 			return err
 		}
-		return s.execute(ctx, p, deps)
+		return s.execute(ctx, p, deps, &api.CommandDatabaseStatement{})
 	})
 }
 
