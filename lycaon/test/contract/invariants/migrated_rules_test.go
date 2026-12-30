@@ -404,7 +404,7 @@ func TestPrivateGitEffects(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files := map[string]string{
-				"lycaon/internal/gitexec/git.go": "package gitexec; func WithHostPurpose() {}",
+				"lycaon/internal/gitexec/git.go":    "package gitexec; func WithHostPurpose() {}",
 				"lycaon/internal/layeredfs/core.go": "package layeredfs; type Core struct{}; func (*Core) RegisterSeedBase() {}; func (*Core) WriteFile() {}; func (*Core) Apply() {}",
 				"lycaon/" + file: `package privategit
 import git "github.com/lycaon/lycaon/internal/gitexec"

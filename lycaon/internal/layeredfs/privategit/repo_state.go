@@ -296,7 +296,6 @@ func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
 	return false
 }
 
-
 func verifyEstablishedPrivateRepo(
 	ctx context.Context,
 	mgr *Manager,

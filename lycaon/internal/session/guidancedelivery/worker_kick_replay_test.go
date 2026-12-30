@@ -110,10 +110,9 @@ func newWorkerKickReplayHarness(t *testing.T, decisionPending bool) *workerKickR
 
 	decisions := &mutableDecisions{pending: decisionPending}
 	results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{
-		Tasks:        &workerGeneration{generation: 1},
-		Digests:      workeroutcomes.NewDigests(),
-		Decisions:    decisions,
-		Presentation: st.WorkerPresentation,
+		Tasks:     &workerGeneration{generation: 1},
+		Digests:   workeroutcomes.NewDigests(),
+		Decisions: decisions,
 	})
 	results.SetResultNotices(roster.ResultNotice)
 
@@ -213,10 +212,10 @@ func (h *workerKickReplayHarness) seedSettledRound(spec settledWorkerRoundSpec) 
 		if spec.resultID == "" {
 			h.t.Fatal("markPresented requires a non-empty resultID")
 		}
-		_, err = h.db.ExecContext(ctx, `INSERT INTO worker_result_presentations (result_id, notice_id, lease_id)
-			VALUES (?, 'prior-notice', '')`,
-			spec.resultID)
-		testutil.FailErr(h.t, "insert committed worker presentation", err)
+		_, err = h.db.ExecContext(ctx, `INSERT INTO owed_results (session_id, kind, source_id, attempt, worker_id, round, starts_turn, opened_at, closed_at, closed_by, message_id)
+			VALUES (?, 'worker_result', ?, ?, ?, 1, 1, ?, ?, 'opening', 'prior-notice')`,
+			h.sess.ID, spec.jobID, resultAttempt, spec.name, now, now)
+		testutil.FailErr(h.t, "insert closed owed result", err)
 	}
 
 	jobAttempt := spec.jobAttempt
@@ -271,19 +270,11 @@ func (h *workerKickReplayHarness) seedSettledRound(spec settledWorkerRoundSpec) 
 	testutil.FailErr(h.t, "seed transcript", h.st.Transcript.AppendMessages(ctx, h.sess.ID, seedMsgs...))
 }
 
-func (h *workerKickReplayHarness) countWorkerResultNotices(messageID string) int {
+func (h *workerKickReplayHarness) countClosedOwedResults(jobID string) int {
 	h.t.Helper()
 	var n int
-	err := h.db.QueryRowContext(h.t.Context(), `SELECT COUNT(*) FROM worker_result_notices WHERE message_id = ?`, messageID).Scan(&n)
-	testutil.FailErr(h.t, "count worker_result_notices", err)
-	return n
-}
-
-func (h *workerKickReplayHarness) countWorkerPresentations(resultID string) int {
-	h.t.Helper()
-	var n int
-	err := h.db.QueryRowContext(h.t.Context(), `SELECT COUNT(*) FROM worker_result_presentations WHERE result_id = ?`, resultID).Scan(&n)
-	testutil.FailErr(h.t, "count worker_result_presentations", err)
+	err := h.db.QueryRowContext(h.t.Context(), `SELECT COUNT(*) FROM owed_results WHERE session_id = ? AND kind = 'worker_result' AND source_id = ? AND closed_at IS NOT NULL`, h.sess.ID, jobID).Scan(&n)
+	testutil.FailErr(h.t, "count closed owed_results", err)
 	return n
 }
 
@@ -307,7 +298,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 		name               string
 		spec               settledWorkerRoundSpec
 		decisionPending    bool
-		wantNoticeRows     int
 		wantHistDataParts  int
 		wantPresentations  int
 		wantTailNoticeSelf bool
@@ -323,7 +313,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 				priorRecordJobID: "job-normal",
 				priorStatus:      api.WorkerSummaryStatusComplete,
 			},
-			wantNoticeRows:     1,
 			wantHistDataParts:  0,
 			wantPresentations:  0,
 			wantTailNoticeSelf: true,
@@ -341,7 +330,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 				priorRecordJobID: "job-overlay",
 				priorStatus:      api.WorkerSummaryStatusComplete,
 			},
-			wantNoticeRows:     0,
 			wantHistDataParts:  0,
 			wantPresentations:  1,
 			wantTailNoticeSelf: true,
@@ -357,7 +345,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 				priorRecordJobID: "job-no-handle",
 				priorStatus:      api.WorkerSummaryStatusComplete,
 			},
-			wantNoticeRows:     0,
 			wantHistDataParts:  0,
 			wantPresentations:  0,
 			wantTailNoticeSelf: true,
@@ -374,7 +361,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 				priorStatus:      api.WorkerSummaryStatusNeedsDecision,
 			},
 			decisionPending:    true,
-			wantNoticeRows:     0,
 			wantHistDataParts:  1,
 			wantPresentations:  0,
 			wantTailNoticeSelf: true,
@@ -390,7 +376,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 				priorRecordJobID: "job-unrelated",
 				priorStatus:      api.WorkerSummaryStatusComplete,
 			},
-			wantNoticeRows:     0,
 			wantHistDataParts:  1,
 			wantPresentations:  0,
 			wantTailNoticeSelf: true,
@@ -431,9 +416,6 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 			if storedKick.WorkerID != tc.spec.jobID {
 				t.Fatalf("stored kick WorkerID = %q, want %q", storedKick.WorkerID, tc.spec.jobID)
 			}
-			if gotNotices := h.countWorkerResultNotices(storedKick.ID); gotNotices != tc.wantNoticeRows {
-				t.Fatalf("worker_result_notices rows for %s = %d, want %d", storedKick.ID, gotNotices, tc.wantNoticeRows)
-			}
 
 			history := api.FilterProviderPromptHistory(reloaded)
 			if gotData := countHistoryKickDataParts(history); gotData != tc.wantHistDataParts {
@@ -463,8 +445,8 @@ func TestWorkerFinishedKickReplayThroughSQLiteAndProductionAdapters(t *testing.T
 			}
 
 			if tc.spec.resultID != "" {
-				if gotPres := h.countWorkerPresentations(tc.spec.resultID); gotPres != tc.wantPresentations {
-					t.Fatalf("worker_result_presentations for %s = %d, want %d", tc.spec.resultID, gotPres, tc.wantPresentations)
+				if gotPres := h.countClosedOwedResults(tc.spec.jobID); gotPres != tc.wantPresentations {
+					t.Fatalf("closed owed_results for %s = %d, want %d", tc.spec.jobID, gotPres, tc.wantPresentations)
 				}
 			}
 

@@ -27,6 +27,7 @@ var turnContinuationHandoffSQL []byte
 
 //go:embed full_pass_workflow_entry.sql
 var fullPassWorkflowEntrySQL []byte
+
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
 func Revision5() Step {

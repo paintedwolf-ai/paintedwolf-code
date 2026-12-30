@@ -519,7 +519,7 @@ func TestListRunnablePromptSubmissionsUsesSequenceNotWallClock(t *testing.T) {
 		testutil.FailErr(t, "put submission", putErr)
 	}
 
-	queued, err := sessions.Submissions.ListRunnablePromptSubmissions(ctx, sess.ID)
+	queued, err := sessions.Submissions.ListQueuedUserPromptSubmissions(ctx, sess.ID)
 	testutil.FailErr(t, "list queued submissions", err)
 	if len(queued) != 2 || queued[0].ID != firstAcceptedID || queued[1].ID != secondAcceptedID {
 		t.Fatalf("queued order = %+v, want insertion sequence despite reversed timestamps", queued)

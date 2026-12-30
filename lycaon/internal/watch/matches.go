@@ -26,7 +26,7 @@ type MatchInput struct {
 	RetainedRef  string
 	Restricted   bool
 	// SourceLost ends the watch with this match, which says why.
-	SourceLost bool
+	SourceLost            bool
 	ParentGenerationGuard *awaitstore.ParentGenerationGuard
 }
 

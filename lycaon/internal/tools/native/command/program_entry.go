@@ -152,10 +152,10 @@ type programRun struct {
 	parentReceipt string
 	source        string
 	sourcesMu     sync.RWMutex
-	sources        map[string]string
-	catalog        toolcontract.LanguageCatalog
-	commands       map[string]toolcontract.CommandSpecification
-	launch         programLaunch
+	sources       map[string]string
+	catalog       toolcontract.LanguageCatalog
+	commands      map[string]toolcontract.CommandSpecification
+	launch        programLaunch
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.

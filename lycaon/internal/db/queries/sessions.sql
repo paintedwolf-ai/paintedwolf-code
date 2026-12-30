@@ -616,21 +616,6 @@ SELECT CAST(EXISTS(
       AND message_attachment_refs.blob_id = sqlc.arg(target_blob_id)
 ) AS INTEGER) AS retained;
 
--- What the session's queue runs next: person prompts and host wakes.
--- name: ListRunnablePromptSubmissionsBySession :many
-SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
-       COALESCE(claim_token, '') AS claim_token,
-       COALESCE(result_json, '') AS result_json,
-       error, error_code, created_at, started_at, completed_at, origin,
-       COALESCE(submitted_by, '') AS submitted_by
-FROM prompt_submissions
-WHERE session_id = ? AND status = 'queued' AND origin IN (
-    -- codegen:TurnOrigin.resumable:start
-    'user', 'loop_wake', 'worker'
-    -- codegen:TurnOrigin.resumable:end
-)
-ORDER BY admission_seq;
-
 -- name: ListQueuedUserPromptSubmissionsBySession :many
 SELECT id, session_id, admission_seq, project_id, input_digest, input_json, status,
        COALESCE(claim_token, '') AS claim_token,

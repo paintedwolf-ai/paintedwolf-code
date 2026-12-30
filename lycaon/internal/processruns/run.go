@@ -58,7 +58,7 @@ const (
 type Start struct {
 	Handle                              string
 	SessionID, RootSessionID, ProjectID string
-	Mode string
+	Mode                                string
 	// Backgrounded marks a run whose starting call can return before its end.
 	Backgrounded bool
 	// Command is screened by the recorder before it is stored.

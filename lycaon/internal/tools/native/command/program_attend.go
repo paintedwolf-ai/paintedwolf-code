@@ -244,7 +244,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		claim = func() bool { return e.park.claim(blocked) }
 	}
 	planCtx := context.WithoutCancel(callCtx)
-	e.park.planWith(func(state commandprogram.WaitState) json.RawMessage { return recordStoredResume(planCtx, r, run, state) })
+	e.park.planWith(func(state commandprogram.WaitState) json.RawMessage {
+		return recordStoredResume(planCtx, r, run, state)
+	})
 	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: reason,
@@ -641,11 +643,11 @@ type delayedVerificationHook struct {
 	verification        *programVerificationSource
 	binding             *invocation.ProgramObjectiveBinding
 	hasAdmittedActivity bool
-	settler      objective.Settler
-	sourceRuns   SourceRunRecorder
-	sessions     SessionOwners
-	outcome      *ProgramOutcome
-	settled      *toolcontract.ProgramSettlement
+	settler             objective.Settler
+	sourceRuns          SourceRunRecorder
+	sessions            SessionOwners
+	outcome             *ProgramOutcome
+	settled             *toolcontract.ProgramSettlement
 }
 
 func newDelayedVerificationHook(

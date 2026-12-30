@@ -28,11 +28,11 @@ type Workers struct {
 	// RoundProvenance resolves a job's worker name, round ordinal, workflow
 	// work ID, and latest sent message seq in one lookup when set.
 	RoundProvenance func(ctx context.Context, jobID string) (worker string, ordinal int64, workID string, latestSent int64, ok bool, err error)
-	EventsDB interface {
+	EventsDB        interface {
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}
 	// Owed starts the turn a terminal job's open row asks for.
-	Owed *Owed
+	Owed            *Owed
 	OnWatchTerminal func(ctx context.Context, parentID, completingJobID string)
 	OnWatchRunning  func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string)
 }

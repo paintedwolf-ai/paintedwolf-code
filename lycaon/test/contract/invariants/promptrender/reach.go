@@ -206,6 +206,7 @@ func workerKickIDs(reg *anchor.Registry) []string {
 	slices.Sort(ids)
 	return ids
 }
+
 // canonicalKickEnvelope is the one fixture the reach invariants render for
 // every recipient; the host-state matrix renders the anchor and occurrence
 // variants.
@@ -269,7 +270,6 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 		Declared:  true,
 	})
 }
-
 
 func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 	askChild := ws.ParentSessionMode == api.SessionModeAsk

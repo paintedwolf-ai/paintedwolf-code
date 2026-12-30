@@ -378,7 +378,6 @@ func (b *BranchService) EnsureWorkerBranch(ctx context.Context, jobID string) (*
 	return task, lease, report, nil
 }
 
-
 // ListBranchJobs reports every job that still names a branch tree.
 func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error) {
 	rows, err := b.store.queries.ListWorkerJobsForBranchRetention(ctx)

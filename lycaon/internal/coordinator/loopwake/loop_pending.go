@@ -44,8 +44,8 @@ type pendingLoopWake struct {
 	leaseID                string
 	postTurnDrain          bool
 	settlementContinuation bool
-	workflowRelease    bool
-	recoverOwedOnRetry bool
+	workflowRelease        bool
+	recoverOwedOnRetry     bool
 	// owed marks a wake for the session's open result rows. One turn shows them
 	// all, so a session has at most one.
 	owed bool
