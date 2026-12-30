@@ -383,6 +383,14 @@ func (l *WaitSubscriptions) matchInput(ctx context.Context, sessionID string, pe
 		Wake: pending.wake, CompletingJobID: pending.completingJobID, Subject: pending.legID,
 		NeedsDecision: pending.env.HasWorkerDecision(),
 	}
+	if pending.wake == anchor.WorkerRoundNotice || pending.wake == anchor.WorkerMessageReceived || pending.wake == anchor.WorkerPrerequisiteBlocked {
+		if strings.TrimSpace(pending.legID) != "" {
+			worker, nameErr := l.workerName(ctx, pending.legID)
+			in.Worker = worker
+			in.unread = errors.Join(in.unread, nameErr)
+		}
+		return in
+	}
 	if !isOwedParentWorkerWake(pending.wake, pending.completingJobID) {
 		return in
 	}
@@ -398,6 +406,7 @@ func (l *WaitSubscriptions) matchInput(ctx context.Context, sessionID string, pe
 // activeMatchInput is matchInput for the wait that holds the session now.
 func (l *WaitSubscriptions) activeMatchInput(ctx context.Context, sessionID string, pending pendingLoopWake) waitMatchInput {
 	in := l.matchInput(ctx, sessionID, pending)
+	in.Conditions = l.Waits.sleep.activeConditions(sessionID)
 	in.ProcessHandles, in.WorkerHandles = l.Waits.ActiveProcessHandles(sessionID), l.Waits.activeWorkerHandles(sessionID)
 	in.RefusalHandles = l.Waits.activeRefusalHandles(sessionID)
 	owed, err := l.checkWorkerCompletion(ctx, sessionID, pending.wake, pending.completingJobID)
