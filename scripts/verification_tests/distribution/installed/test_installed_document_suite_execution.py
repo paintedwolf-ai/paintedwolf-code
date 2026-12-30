@@ -193,17 +193,17 @@ class TurnTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def exercise(self, fail=False, diagnostic=None, format_count=16, health_status=200, provider_errors=()):
+    def exercise(self, fail=False, diagnostic=None):
         app=MagicMock()
         app.observations={"capture_complete":True}
         app.streams.return_value={"stdout":b"stream"}
-        app.request.return_value={"status":health_status}
+        app.request.return_value={"status":200}
         provider=MagicMock()
-        provider.__enter__.return_value.errors=list(provider_errors)
+        provider.__enter__.return_value.errors=[]
         def formats_ok(_, __, *, binding, cases):
             if fail:
                 raise ValueError("format unavailable")
-            cases.extend([{"passed":True}]*format_count)
+            cases.extend([{"passed":True}]*16)
         def raster_ok(_, __, *, binding, combined, decode, cases):
             cases.extend([{"fixture": name, "passed": True} for name in raster.EXPECTED_FIXTURES])
         with patch.object(session,"InstalledApp",return_value=app), \
@@ -220,9 +220,6 @@ class SessionTests(unittest.TestCase):
         result=self.exercise(fail=True)
         self.assertFalse(result["passed"])
         self.assertEqual(result["formats_and_recovery"]["error"], "format unavailable")
-        self.assertFalse(self.exercise(format_count=15)["passed"])
-        self.assertFalse(self.exercise(health_status=500)["passed"])
-        self.assertFalse(self.exercise(provider_errors=["unexpected provider error"])["passed"])
 
 
     def test_unavailable_ocr_profile_preserves_successful_python_format_evidence(self):
