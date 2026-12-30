@@ -740,3 +740,63 @@ func TestReaperAccountsForChildrenStartedDuringShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestReaperSeparatesMovedMemberFromReusedSession(t *testing.T) {
+	table := &fakeProcessTable{}
+	leader := table.add(fakeSession, fakeSession)
+	member := table.add(101, fakeSession)
+	var replacement, child *fakeProcess
+	ops := table.ops()
+	send := ops.signalProcess
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		err := send(inc, sig)
+		if inc == leader.inc && sig == syscall.SIGTERM {
+			member.sid = member.inc.PID
+			leader.state = osprocess.StateExited
+			replacement = table.add(fakeSession, fakeSession)
+			replacement.inc.Start++
+			child = table.add(102, fakeSession)
+		}
+		return err
+	}
+	reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n", fakeSession)), reaperOps{
+		processTable: ops.processTable,
+		stopPoll:     ops.stopPoll,
+		ended:        table.ended,
+	})
+	if member.state != osprocess.StateExited || child == nil || len(child.signals)+len(replacement.signals) != 0 {
+		t.Fatalf("moved member %+v, replacement %+v, unrelated child %+v", member, replacement, child)
+	}
+}
+
+func TestReaperDrainsMarkedChildStartedDuringEscalation(t *testing.T) {
+	table := &fakeProcessTable{}
+	parent := table.add(101, fakeSession)
+	dir := filepath.Join(t.TempDir(), "mark")
+	testutil.FailErr(t, "create mark", os.Mkdir(dir, 0o700))
+	var child *fakeProcess
+	ops := table.ops()
+	send := ops.signalProcess
+	ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		if inc == parent.inc && sig == syscall.SIGKILL {
+			child = table.add(102, otherSession)
+		}
+		return send(inc, sig)
+	}
+	reapWithOps(strings.NewReader("+b"+dir+"\n"), reaperOps{
+		processTable: ops.processTable,
+		ended:        table.ended,
+		markedProcesses: func(string) ([]osprocess.Incarnation, error) {
+			if child == nil {
+				return []osprocess.Incarnation{parent.inc}, nil
+			}
+			if child.state != osprocess.StateExited {
+				return []osprocess.Incarnation{child.inc}, nil
+			}
+			return nil, nil
+		},
+	})
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) || child == nil || !slices.Equal(child.signals, []syscall.Signal{syscall.SIGKILL}) {
+		t.Fatalf("mark stat %v, child %+v", err, child)
+	}
+}

@@ -229,16 +229,23 @@ func TestReaperKillsWhatRunsUnderTheSandboxMarkAndRemovesIt(t *testing.T) {
 	for _, name := range []string{"own", "foreign"} {
 		testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(mark, name), nil, 0o400))
 	}
-	var asked []string
+	var surveyed, drained bool
 	ops := defaultReaperOps()
 	ops.markedProcesses = func(dir string) ([]osprocess.Incarnation, error) {
-		asked = append(asked, dir)
+		if dir != mark {
+			t.Fatalf("unexpected mark %q", dir)
+		}
+		if !marked.Alive() {
+			drained = true
+			return nil, nil
+		}
+		surveyed = true
 		return []osprocess.Incarnation{marked}, nil
 	}
 	reapWithOps(strings.NewReader("+b"+mark+"\n+b"+mark+"\n+brelative/mark\n"), ops)
 	waitForProcessGone(t, descendant)
-	if len(asked) != 1 || asked[0] != mark {
-		t.Fatalf("reaper asked for marked processes under %q, want only %q", asked, mark)
+	if !surveyed || !drained {
+		t.Fatalf("surveyed marked process %t, observed drain %t", surveyed, drained)
 	}
 	if !osprocess.Alive(leader) {
 		t.Fatal("the sandbox sweep killed a process the mark did not name")

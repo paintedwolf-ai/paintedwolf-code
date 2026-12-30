@@ -200,13 +200,25 @@ func reapWithOps(in io.Reader, ops reaperOps) {
 	if len(targets.processes) > 0 && ops.grace > 0 {
 		awaitSignalledGone(targets.processes, ops.incarnationAlive, ops.grace)
 	}
-	// A termination handler may have started another program.
+	// A child can appear between discovery and signal delivery. Follow new
+	// identities within the same drain budget, even when no directory is held.
+	deadline := time.Now().Add(reaperDrainTimeout)
 	complete = targets.discover(ops) && complete
-	targets.end(ops, true)
-	if !complete || (len(targets.dirs) == 0 && len(targets.marks) == 0) {
-		return
+	for {
+		known := len(targets.processes)
+		targets.end(ops, true)
+		if !awaitSignalledGone(targets.processes, ops.incarnationAlive, time.Until(deadline)) {
+			return
+		}
+		complete = targets.discover(ops) && complete
+		if len(targets.processes) == known {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return
+		}
 	}
-	if !awaitSignalledGone(targets.processes, ops.incarnationAlive, reaperDrainTimeout) || !targets.discover(ops) {
+	if !complete {
 		return
 	}
 	for _, inc := range targets.processes {
@@ -281,7 +293,7 @@ func sessionEnded(leader osprocess.Incarnation, table processTable) bool {
 func groupSurvivors(entry *reaperEntry, ops reaperOps) ([]osprocess.Incarnation, bool) {
 	survivors := append([]osprocess.Incarnation(nil), entry.members...)
 	for range reapedStopMaxPasses {
-		witness, alive := aliveWitness(append([]osprocess.Incarnation{entry.leader}, survivors...), ops.incarnationAlive)
+		witness, alive := ops.sessionWitness(entry.leader.PID, append([]osprocess.Incarnation{entry.leader}, survivors...))
 		if !alive {
 			if sessionEnded(entry.leader, ops.processTable) {
 				return survivors, true

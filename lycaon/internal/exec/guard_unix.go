@@ -507,7 +507,7 @@ func (g *unixGuard) signalLocked(cmd *exec.Cmd, sig syscall.Signal) signalDelive
 		}
 		return signalDelivery{any: anyOK, leader: leaderOK}
 	}
-	if witness, ok := g.aliveSnapshotMemberLocked(); ok {
+	if witness, ok := g.ops.sessionWitness(g.leader.PID, g.snapshot); ok {
 		discovered := g.scanSessionLocked(witness)
 		if len(discovered) > 0 {
 			trackReaperMembers(g.leader.PID, discovered)
