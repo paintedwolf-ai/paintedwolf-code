@@ -211,6 +211,40 @@ func TestStreamSpillOpenRejectsShortenedReadback(t *testing.T) {
 	if mismatch.ReceivedBytes != int64(len(want)/2) || mismatch.ExpectedBytes != int64(len(want)) {
 		t.Fatalf("unexpected mismatch accounting: %+v", mismatch)
 	}
+
+	// Replace the stored body with a valid compressed frame of the exact same
+	// length but different bytes: read-back must reject by digest, and rereading
+	// the failed reader must persist the mismatch error rather than returning EOF.
+	altered := append([]byte(nil), want...)
+	altered[len(altered)/2] ^= 0xff
+	alteredSum := sha256.Sum256(altered)
+	var sameLen bytes.Buffer
+	testutil.FailErr(t, "compress same-length altered body", zstdcodec.CompressTo(&sameLen, bytes.NewReader(altered)))
+	testutil.FailErr(t, "overwrite stored body with same-length altered frame", os.WriteFile(filepath.Join(root, out.Blob.Rel), sameLen.Bytes(), 0o600))
+
+	reader, err = out.Open(t.Context())
+	testutil.FailErr(t, "open same-length altered stream", err)
+	_, err = io.ReadAll(reader)
+	var sameLenMismatch *StreamReadbackMismatchError
+	if err == nil || !errors.As(err, &sameLenMismatch) {
+		_ = reader.Close()
+		t.Fatalf("same-length altered read-back delivered as complete: err=%v", err)
+	}
+	if sameLenMismatch.ReceivedBytes != int64(len(want)) || sameLenMismatch.ExpectedBytes != int64(len(want)) {
+		_ = reader.Close()
+		t.Fatalf("same-length mismatch lengths = (%d, %d), want (%d, %d)", sameLenMismatch.ReceivedBytes, sameLenMismatch.ExpectedBytes, len(want), len(want))
+	}
+	if sameLenMismatch.ExpectedSHA256 != out.EmittedSHA256 || sameLenMismatch.ReceivedSHA256 != hex.EncodeToString(alteredSum[:]) {
+		_ = reader.Close()
+		t.Fatalf("same-length mismatch digests = %+v, want expected=%s received=%s", sameLenMismatch, out.EmittedSHA256, hex.EncodeToString(alteredSum[:]))
+	}
+	var rereadBuf [1]byte
+	_, rereadErr := reader.Read(rereadBuf[:])
+	testutil.FailErr(t, "close same-length altered stream", reader.Close())
+	var rereadMismatch *StreamReadbackMismatchError
+	if rereadErr == nil || !errors.As(rereadErr, &rereadMismatch) {
+		t.Fatalf("reread after mismatch did not persist error: %v", rereadErr)
+	}
 }
 
 func TestFailedScreenedProducerRetainsPrefixAsIncomplete(t *testing.T) {
