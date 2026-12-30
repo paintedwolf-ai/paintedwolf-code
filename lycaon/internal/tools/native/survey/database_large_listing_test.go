@@ -364,9 +364,9 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	testutil.FailErr(t, "mkdir small", os.MkdirAll(filepath.Join(root, "small"), 0o700))
 	testutil.FailErr(t, "mkdir bulk", os.MkdirAll(filepath.Join(root, "bulk"), 0o700))
 	testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(root, "small", "a.go"), []byte("package small\n\nfunc KeepMe() {}\n"), 0o600))
-	for i := range 400 {
-		name := fmt.Sprintf("m%03d.py", i)
-		body := fmt.Sprintf("def fn_%03d():\n    return %d\n", i, i)
+	for i := range 1200 {
+		name := fmt.Sprintf("m%04d.py", i)
+		body := fmt.Sprintf("def fn_%04d():\n    return %d\n", i, i)
 		testutil.FailErr(t, "write py", os.WriteFile(filepath.Join(root, "bulk", name), []byte(body), 0o600))
 	}
 
@@ -384,11 +384,11 @@ func TestDatabaseViewProjectOverLimitReturnsIncompleteAndSingleFolderStaysComple
 	boundary := testfixture.Boundary(t)
 	scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
 	testutil.FailErr(t, "scope", err)
-	// Working budget = shell sessionBytes (7 MiB + 32 KiB) + 518 KiB headroom:
-	// enough for listing 401 files (~240 KiB) plus one small folder (~130 KiB),
-	// but smaller than listing plus moduleInventory over 400 Python files (~640 KiB).
+	// Working budget = shell sessionBytes (7 MiB + 32 KiB) + 1.47 MiB headroom:
+	// enough for listing 1201 files (~713 KiB) plus parsing one small folder (~260 KiB),
+	// but smaller than listing plus moduleInventory over 1200 Python files (~1.9 MiB).
 	// Retained syntax uses its own account, matching production command_database.
-	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: (7 << 20) + (550 << 10), State: 64 << 20})
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: (8 << 20) + (512 << 10), State: 64 << 20})
 	testutil.FailErr(t, "program memory", err)
 	retainedMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "retained memory", err)
