@@ -316,10 +316,20 @@ func TestDottedEventTopicRendering(t *testing.T) {
 
 func TestRenderToolSchemaEnumRewritesOnlyMarkedSequences(t *testing.T) {
 	e := EnumDef{Name: "Answer", Values: []EnumValue{{ID: "b"}, {ID: "a"}, {ID: "c"}}}
-	source := "x:\n  enum: [a]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [z]}  # codegen:Answer\n"
+	source := "x:\n" +
+		"  enum: [a]  # codegen:Answer\n" +
+		"  other: [a, b]\n" +
+		"  y: {enum: [z]}  # codegen:Answer\n" +
+		"  before: {required: [foo], enum: [z]}  # codegen:Answer\n" +
+		"  after: {enum: [z], tags: [one, two]}  # codegen:Answer\n"
 	got, err := renderToolSchemaEnum(e, []byte(source))
 	testutil.FailErr(t, "render marked schema", err)
-	want := "x:\n  enum: [b, a, c]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [b, a, c]}  # codegen:Answer\n"
+	want := "x:\n" +
+		"  enum: [b, a, c]  # codegen:Answer\n" +
+		"  other: [a, b]\n" +
+		"  y: {enum: [b, a, c]}  # codegen:Answer\n" +
+		"  before: {required: [foo], enum: [b, a, c]}  # codegen:Answer\n" +
+		"  after: {enum: [b, a, c], tags: [one, two]}  # codegen:Answer\n"
 	if string(got) != want {
 		t.Fatalf("rendered\n%s\nwant\n%s", got, want)
 	}
@@ -328,9 +338,15 @@ func TestRenderToolSchemaEnumRewritesOnlyMarkedSequences(t *testing.T) {
 	if string(again) != string(got) {
 		t.Fatal("rendering is not stable")
 	}
-	for _, refused := range []string{"enum: [a]\n", "enum: a  # codegen:Answer\n", "enum: [a]  # codegen:Answers\n"} {
+	for _, refused := range []string{
+		"enum: [a]\n",
+		"enum: a  # codegen:Answer\n",
+		"enum: [a]  # codegen:Answers\n",
+		"ambiguous: {a: [x], b: [y]}  # codegen:Answer\n",
+		"dup: {enum: [x], enum: [y]}  # codegen:Answer\n",
+	} {
 		if _, err := renderToolSchemaEnum(e, []byte(refused)); err == nil {
-			t.Errorf("rendered %q without a marked flow sequence", refused)
+			t.Errorf("rendered %q without an unambiguous marked flow sequence", refused)
 		}
 	}
 }
