@@ -232,25 +232,40 @@ func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) 
 	}
 }
 
-// MarkOutcomeDelivered records that a settled round's outcome reached its
-// coordinator.
+// MarkOutcomeDelivered records the current outcome for a fixture.
 func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+	pending, ok, err := q.reads.GetPendingOutcome(ctx, jobID)
+	if err != nil || !ok {
 		return err
 	}
-	q.NotifyRunnable()
-	return nil
+	_, err = q.MarkOutcomeDeliveredFor(ctx, jobID, pending.Kind, pending.ID)
+	return err
 }
 
-// MarkOutcomeDeliveredFor records that one specific outcome reached its
-// coordinator, returning false if the outcome was already delivered or replaced.
+// MarkOutcomeDeliveredFor acknowledges one specific outcome row if it is still
+// the undelivered outcome for jobID. Zero rows affected returns (false, nil).
 func (q *SQLQueue) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error) {
-	marked, err := q.store.MarkOutcomeDeliveredFor(ctx, jobID, kind, outcomeID)
-	if err != nil {
-		return false, err
+	now := sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true}
+	var n int64
+	var err error
+	switch kind {
+	case OutcomeKindResult:
+		n, err = q.store.queries.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+	case OutcomeKindDecision:
+		n, err = q.store.queries.MarkWorkerDecisionDelivered(ctx, db.MarkWorkerDecisionDeliveredParams{
+			WorkerJobID: jobID,
+			OutcomeID:   outcomeID,
+			DeliveredAt: now,
+		})
+	default:
+		return false, fmt.Errorf("mark outcome delivered for %s: unknown outcome kind %q", jobID, kind)
 	}
-	if marked {
+	if err == nil && n > 0 {
 		q.NotifyRunnable()
 	}
-	return marked, nil
+	return n > 0, err
 }

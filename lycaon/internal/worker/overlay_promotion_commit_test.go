@@ -766,11 +766,11 @@ type overlayFailAckQueue struct {
 	failAck atomic.Bool
 }
 
-func (q *overlayFailAckQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *overlayFailAckQueue) MarkOutcomeDeliveredFor(ctx context.Context, id string, kind OutcomeKind, outcomeID string) (bool, error) {
 	if q.failAck.Load() {
-		return errors.New("crash before outcome acknowledgement")
+		return false, errors.New("crash before outcome acknowledgement")
 	}
-	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
+	return q.SQLQueue.MarkOutcomeDeliveredFor(ctx, id, kind, outcomeID)
 }
 
 type overlayPoisonReportHost struct{}

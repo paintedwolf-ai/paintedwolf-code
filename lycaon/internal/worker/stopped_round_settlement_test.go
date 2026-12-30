@@ -585,7 +585,7 @@ func (f *settlementFixture) claimContinuation(t *testing.T) (*api.WorkerTask, *a
 	claimedA := f.seedAndClaim(t, api.WorkerTask{
 		ID: "job-a", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	}, nil)
-	compA, err := f.q.store.CompleteJob(t.Context(), claimedA.ID, partialDeliveredResult("part 1"), claimedA.ClaimToken, "", false, "", "", "")
+	compA, err := f.q.store.CompleteJob(t.Context(), claimedA.ID, partialDeliveredResult("part 1"), claimedA.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-a", err)
 	if !compA.Committed || compA.NextJobID == "" || compA.NextRound != 2 {
 		t.Fatalf("job-a completion = %+v, want continuation round 2", compA)
@@ -605,7 +605,7 @@ func (f *settlementFixture) openUnrelatedRound(t *testing.T, claimedB *api.Worke
 		Status:           string(api.WorkerSummaryStatusComplete),
 		Provenance:       api.WorkerResultProvenanceCompleteLeg,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusComplete, Brief: "done"},
-	}, claimedB.ClaimToken, "", false, "", "", "")
+	}, claimedB.ClaimToken, "", "", "", "")
 	testutil.FailErr(t, "complete job-b", err)
 	if !compB.Committed || compB.NextRound != 0 {
 		t.Fatalf("job-b completion = %+v, want terminal round with no successor", compB)

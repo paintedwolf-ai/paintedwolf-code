@@ -2,15 +2,11 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -91,12 +87,6 @@ func (s *SQLStore) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, e
 	return out, nil
 }
 
-// HasOutcomeDelivery reports whether post-terminal side effects for jobID have been acknowledged.
-func (s *SQLStore) HasOutcomeDelivery(ctx context.Context, jobID string) (bool, error) {
-	n, err := s.queries.HasWorkerOutcomeDelivery(ctx, jobID)
-	return n != 0, err
-}
-
 // unreadOutcomesError names the jobs whose outcome is pending and could not be read.
 type unreadOutcomesError []unreadOutcome
 
@@ -134,62 +124,6 @@ type PendingOutcome struct {
 	Task api.WorkerTask
 	Kind OutcomeKind
 	ID   string
-}
-
-// GetPendingOutcome reads the job's current undelivered outcome row and task.
-func (s *SQLStore) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
-	row, err := s.queries.GetPendingWorkerOutcome(ctx, jobID)
-	if db.IsNoRows(err) {
-		return PendingOutcome{}, false, nil
-	}
-	if err != nil {
-		return PendingOutcome{}, false, err
-	}
-	if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
-		return PendingOutcome{}, false, fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
-	}
-	task, ok, err := s.readTask(ctx, jobID)
-	if err != nil || !ok {
-		return PendingOutcome{}, false, err
-	}
-	return PendingOutcome{
-		Task: *task,
-		Kind: OutcomeKind(row.OutcomeKind),
-		ID:   row.OutcomeID.String,
-	}, true, nil
-}
-
-// MarkOutcomeDelivered acknowledges the current terminal result for a job.
-func (s *SQLStore) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	_, err := s.queries.MarkWorkerCurrentOutcomeDelivered(ctx, db.MarkWorkerCurrentOutcomeDeliveredParams{
-		WorkerJobID: jobID,
-		DeliveredAt: sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true},
-	})
-	return err
-}
-
-// MarkOutcomeDeliveredFor acknowledges one specific outcome row if it is still
-// the undelivered outcome for jobID. Zero rows affected returns (false, nil).
-func (s *SQLStore) MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error) {
-	now := sql.NullString{String: timelayout.Format(time.Now().UTC()), Valid: true}
-	switch kind {
-	case OutcomeKindResult:
-		n, err := s.queries.MarkWorkerResultDelivered(ctx, db.MarkWorkerResultDeliveredParams{
-			WorkerJobID: jobID,
-			OutcomeID:   outcomeID,
-			DeliveredAt: now,
-		})
-		return n > 0, err
-	case OutcomeKindDecision:
-		n, err := s.queries.MarkWorkerDecisionDelivered(ctx, db.MarkWorkerDecisionDeliveredParams{
-			WorkerJobID: jobID,
-			OutcomeID:   outcomeID,
-			DeliveredAt: now,
-		})
-		return n > 0, err
-	default:
-		return false, fmt.Errorf("mark outcome delivered for %s: unknown outcome kind %q", jobID, kind)
-	}
 }
 
 // readTaskForStop reads a task for stopping or finishing as a StoppableTask
