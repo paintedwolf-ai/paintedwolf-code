@@ -1,3 +1,4 @@
+import { deferred } from "../chat/session/session-lifecycle-test-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import type { LycaonClient } from "../api/client.ts";
 import type { Project } from "../api/types.ts";
@@ -818,5 +819,108 @@ describe("projects-store shared-read freshness", () => {
     expect(storeResult?.name).toBe("SharedAnswer");
     expect(store.byId("p1")?.name).toBe("SharedAnswer");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe.each(["project", "registry"])("%s reads across project changes", (target) => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function fixture() {
+    const { bus, emit } = createBus();
+    const initial = wireProject("/a", "p1", "Initial");
+    const latest = { ...initial, name: "Latest" };
+    const response = (row: Project) => jsonResponse(target === "project" ? row : { projects: [row] });
+    const fetchMock = vi.fn(async () => response(latest));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://fixture.invalid", apiToken: "fixture" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([initial]);
+    const refresh = () => target === "project" ? store.refreshProject(initial.id) : store.refresh(client);
+    function holdExternalRead() {
+      const held = deferred<Response>();
+      fetchMock.mockReturnValueOnce(held.promise);
+      const external = target === "project" ? client.getProject(initial.id) : client.listProjects();
+      return (row: Project) => {
+        held.resolve(response(row));
+        return external;
+      };
+    }
+    return { store, emit, initial, latest, fetchMock, refresh, holdExternalRead, response };
+  }
+
+  it("does not restore an older row from a shared read started before upsert", async () => {
+    const { store, initial, latest, refresh, holdExternalRead } = fixture();
+    const finish = holdExternalRead();
+    store.upsert({ ...initial, name: "Local" });
+    const reading = refresh();
+    await finish(initial);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(latest);
+  });
+
+  it("requires a new answer when a patch settles after an interim refresh", async () => {
+    const { store, initial, latest, refresh, holdExternalRead, fetchMock, response } = fixture();
+    fetchMock.mockResolvedValueOnce(response(initial));
+    const update = deferred<Project>();
+    const editing = store.applyPatch(initial.id, { name: "Editing" }, () => update.promise);
+    await refresh();
+    expect(store.byId(initial.id)?.name).toBe("Editing");
+    const finish = holdExternalRead();
+    update.resolve({ ...initial, name: "Committed" });
+    await editing;
+    expect(store.byId(initial.id)?.name).toBe("Committed");
+    const reading = refresh();
+    await finish(initial);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(latest);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("retries a pending read after an update event without a row", async () => {
+    const { store, initial, latest, emit, refresh, holdExternalRead, fetchMock } = fixture();
+    const finish = holdExternalRead();
+    const reading = refresh();
+    emit({ action: "updated", id: initial.id });
+    await finish(initial);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(latest);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("still shares the next external read after a refresh without changes", async () => {
+    const { store, initial, latest, refresh, holdExternalRead, fetchMock, response } = fixture();
+    fetchMock.mockResolvedValueOnce(response(initial));
+    await refresh();
+    const finish = holdExternalRead();
+    const reading = refresh();
+    const next = { ...latest, starred: true };
+    await finish(next);
+    await reading;
+    expect(store.byId(initial.id)).toEqual(next);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("registry removal", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("does not resurrect a dropped row from an external list already in flight", async () => {
+    const { bus } = createBus();
+    const before = wireProject("/a", "p1");
+    const remaining = wireProject("/b", "p2");
+    const held = deferred<Response>();
+    const fetchMock = vi.fn(async () => jsonResponse({ projects: [remaining] }))
+      .mockReturnValueOnce(held.promise);
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://fixture.invalid", apiToken: "fixture" });
+    const store = createProjectsStore(() => client, bus);
+    store.load([before, remaining]);
+    const prior = client.listProjects();
+    store.drop(before.id);
+    const reading = store.refresh(client);
+    held.resolve(jsonResponse({ projects: [before, remaining] }));
+    expect(await prior).toEqual([before, remaining]);
+    expect(await reading).toEqual([remaining]);
+    expect(store.state.projects).toEqual([remaining]);
   });
 });
