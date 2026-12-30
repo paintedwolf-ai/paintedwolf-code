@@ -134,7 +134,7 @@ func (p *Publisher) hashWorkingNode(ce layeredfs.ChangeEntry) (string, error) {
 // reverted or deleted since parentID are emitted with parentID's final state as
 // their LayerParent base.
 func (p *Publisher) rebaseEntriesAgainstParent(parentID string, current []ManifestEntry, persistBlobs bool) ([]ManifestEntry, []string, error) {
-	laneChain, err := p.loadLaneCheckpointChain(parentID)
+	laneChain, err := p.cfg.Store.loadLaneCheckpointChain(parentID, p.cfg.WorkerID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -300,17 +300,20 @@ func (p *Publisher) readLiveManifestEntry(qp layeredfs.QualifiedPath, prev Manif
 // loadLaneCheckpointChain walks parentID back through checkpoints published on
 // this lane (same WorkerID), stopping at the lane's initial external parent
 // checkpoints, and returns them oldest to newest.
-func (p *Publisher) loadLaneCheckpointChain(parentID string) ([]Manifest, error) {
+func (s *Store) loadLaneCheckpointChain(parentID, workerID string) ([]Manifest, error) {
 	seen := make(map[string]bool)
 	var newestToOldest []Manifest
 	cur := parentID
-	for cur != "" && !seen[cur] {
+	for cur != "" {
+		if seen[cur] {
+			return nil, ErrInvalidManifest
+		}
 		seen[cur] = true
-		m, err := p.cfg.Store.LoadManifest(cur)
+		m, err := s.LoadManifest(cur)
 		if err != nil {
 			return nil, err
 		}
-		if m.WorkerID != p.cfg.WorkerID {
+		if m.WorkerID != workerID {
 			break
 		}
 		newestToOldest = append(newestToOldest, m)
