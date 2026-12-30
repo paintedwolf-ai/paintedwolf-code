@@ -2,7 +2,6 @@ package browser
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -75,9 +74,11 @@ type MeasuredElement struct {
 
 // Pointer reach states, from the element's own hit test.
 const (
-	ReachReceives = "receives"
-	ReachCovered  = "covered"
-	ReachClipped  = "clipped"
+	ReachReceives        = "receives"
+	ReachCovered         = "covered"
+	ReachClipped         = "clipped"
+	ReachNotRendered     = "not_rendered"
+	ReachOutsideViewport = "outside_viewport"
 )
 
 // ElementBrief identifies an element in a pointer report.
@@ -229,11 +230,8 @@ func normalizeMeasureRequest(req MeasureRequest) ([]string, []string, error) {
 }
 
 func measureOpenPage(page *rod.Page, selectors, styleKeys []string, width, height int, finalURL string, req MeasureRequest) (MeasureResult, error) {
-	elements, err := probeElements(page, selectors, styleKeys)
+	elements, err := probeElementsWithReach(page, selectors, styleKeys)
 	if err != nil {
-		return MeasureResult{}, err
-	}
-	if err := probeReach(page, elements); err != nil {
 		return MeasureResult{}, err
 	}
 	out := MeasureResult{
@@ -260,31 +258,91 @@ func measureOpenPage(page *rod.Page, selectors, styleKeys []string, width, heigh
 	return out, nil
 }
 
-// probeReach hit-tests each element with the same sampling pointer actions use.
-func probeReach(page *rod.Page, elements []MeasuredElement) error {
-	selectors := make([]string, len(elements))
-	for i, el := range elements {
-		selectors[i] = el.Selector
-	}
-	raw, err := driverCall(page, "reach", map[string]any{"selectors": selectors})
-	if err != nil {
-		return fmt.Errorf("probe pointer reach: %w", err)
-	}
-	var out struct {
-		Elements []struct {
-			Selector string       `json:"selector"`
-			Reach    PointerReach `json:"reach"`
-		} `json:"elements"`
-	}
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return fmt.Errorf("decode pointer reach: %w", err)
+type reachEntry struct {
+	Selector string       `json:"selector"`
+	Reach    PointerReach `json:"reach"`
+}
+
+// applyPointerReach binds driver hit-test replies to measured elements and
+// rejects short, permuted, or empty-state replies.
+func applyPointerReach(elements []MeasuredElement, replies []reachEntry) error {
+	if len(replies) != len(elements) {
+		return fmt.Errorf("pointer reach length mismatch: got %d want %d", len(replies), len(elements))
 	}
 	for i := range elements {
-		if i < len(out.Elements) && out.Elements[i].Selector == elements[i].Selector {
-			elements[i].Reach = out.Elements[i].Reach
+		if replies[i].Selector != elements[i].Selector {
+			return fmt.Errorf("pointer reach selector mismatch at %d: got %q want %q", i, replies[i].Selector, elements[i].Selector)
 		}
+		if strings.TrimSpace(replies[i].Reach.State) == "" {
+			return fmt.Errorf("pointer reach missing state for %q", elements[i].Selector)
+		}
+		elements[i].Reach = replies[i].Reach
 	}
 	return nil
+}
+
+// probeElementsWithReach collects geometry, styles, and pointer reach in one
+// synchronous evaluation so element identity cannot drift between them.
+func probeElementsWithReach(page *rod.Page, selectors, styleKeys []string) ([]MeasuredElement, error) {
+	ctx, cancel := pageOperationContext(page.GetContext(), page, ActionTimeout)
+	defer cancel()
+	page = page.Context(ctx)
+	if err := page.WaitLoad(); err != nil {
+		return nil, fmt.Errorf("probe elements wait load: %w", err)
+	}
+	raw, err := page.Eval(`(sels, props) => {
+      const nodes = [];
+      for (const sel of sels) {
+        let matched;
+        try { matched = document.querySelectorAll(sel); }
+        catch (e) { nodes.push({ count: 0, rect: {}, styles: {}, error: String(e && e.message || e) }); continue; }
+        const count = matched.length;
+        if (count !== 1) {
+          nodes.push({ count, rect: {}, styles: {} });
+          continue;
+        }
+        const el = matched[0];
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const rendered = r.width > 0 && r.height > 0 && cs.display !== "none" && cs.visibility !== "hidden" && cs.visibility !== "collapse" && Number.parseFloat(cs.opacity || "1") > 0;
+        const styles = {};
+        for (const p of props) {
+          styles[p] = cs.getPropertyValue(p) || cs[p] || "";
+        }
+        nodes.push({
+          count,
+          rendered,
+          rect: {
+            x: r.x, y: r.y, width: r.width, height: r.height,
+            top: r.top, right: r.right, bottom: r.bottom, left: r.left,
+          },
+          styles,
+        });
+      }
+      if (!window.__lycaonDriver || typeof window.__lycaonDriver.reach !== "function") {
+        throw new Error("semantic driver reach unavailable");
+      }
+      const reachOut = window.__lycaonDriver.reach({ selectors: sels });
+      return { nodes, reach: (reachOut && reachOut.elements) || [] };
+    }`, selectors, styleKeys)
+	if err != nil {
+		return nil, fmt.Errorf("probe elements and reach: %w", err)
+	}
+	var payload struct {
+		Nodes []probeNode  `json:"nodes"`
+		Reach []reachEntry `json:"reach"`
+	}
+	if err := raw.Value.Unmarshal(&payload); err != nil {
+		return nil, fmt.Errorf("decode probe and reach: %w", err)
+	}
+	elements, err := measuredProbeNodes(selectors, payload.Nodes)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyPointerReach(elements, payload.Reach); err != nil {
+		return nil, err
+	}
+	return elements, nil
 }
 
 func normalizeSelectors(in []string) []string {
