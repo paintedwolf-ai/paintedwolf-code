@@ -761,7 +761,9 @@ describe("ReviewLens", () => {
       ));
 
       expect((await screen.findByTestId("review-lens-seen-heading")).textContent).toContain("Seen");
-      expect(screen.getByTestId("review-lens-seen-count").textContent).toBe("1+");
+      expect(listProjectSourceSeen).toHaveBeenCalledWith("p1", expect.objectContaining({ cursor: "cursor-1" }));
+      expect(screen.getByTestId("review-lens-seen-count").textContent).toBe("1");
+      expect(screen.queryByTestId("review-lens-seen-more")).toBeNull();
       expect(screen.getByTestId("review-lens-empty").textContent).toContain(
         "Nothing new since you last looked",
       );
@@ -798,20 +800,26 @@ describe("ReviewLens", () => {
     });
 
     it("ask the host for another page", async () => {
-      const listProjectSourceSeen = vi.fn().mockResolvedValue({ files: [seenFile], next_cursor: "cursor-1" });
+      const files = Array.from({ length: 26 }, (_, i) => {
+        const path = `src/seen-${i}.ts`;
+        return { ...seenFile, path, file_id: `file-${path}`, effects: [walkEffect(`seen-${i}`, path, 4)] };
+      });
+      const listProjectSourceSeen = vi.fn(async (_projectId: string, { limit, cursor }: { limit: number; cursor?: string }) => {
+        const offset = Number(cursor ?? 0);
+        const end = offset + limit;
+        return { files: files.slice(offset, end), next_cursor: end < files.length ? String(end) : undefined };
+      });
       const client = mockClient({ listProjectSourceSeen });
       render(() => (
         <ReviewLens projectId="p1" appStore={mockAppStore()} client={client} onOpenFile={vi.fn()} />
       ));
 
-      fireEvent.click(await screen.findByTestId("review-lens-seen-more"));
+      const more = await screen.findByTestId("review-lens-seen-more");
+      expect(screen.getByTestId("review-lens-seen-count").textContent).toBe("25+");
+      fireEvent.click(more);
 
-      await waitFor(() =>
-        expect(listProjectSourceSeen).toHaveBeenLastCalledWith(
-          "p1",
-          expect.objectContaining({ limit: 50 }),
-        ),
-      );
+      await waitFor(() => expect(screen.getByTestId("review-lens-seen-count").textContent).toBe("26"));
+      expect(screen.queryByTestId("review-lens-seen-more")).toBeNull();
     });
   });
 });
