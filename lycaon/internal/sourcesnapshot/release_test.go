@@ -1,10 +1,13 @@
 package sourcesnapshot
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func countRows(t *testing.T, store *Store, query string) int {
@@ -21,7 +24,7 @@ func TestReleaseRootsGivesUpSnapshotsAndTheirManifests(t *testing.T) {
 	writeSource(t, root, "a.txt", "hello\n")
 	writeSource(t, root, "b.txt", "world\n")
 
-	_, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+	snapshot, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
 	testutil.FailErr(t, "publish snapshot", err)
 
 	if countRows(t, store, `SELECT COUNT(*) FROM source_snapshots`) == 0 {
@@ -30,6 +33,11 @@ func TestReleaseRootsGivesUpSnapshotsAndTheirManifests(t *testing.T) {
 	if countRows(t, store, `SELECT COUNT(*) FROM source_manifest_entries`) == 0 {
 		t.Fatal("publish recorded no manifest entries")
 	}
+
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	_, err = store.Get(ctx, snapshot.ID)
+	testutil.FailErr(t, "read snapshot before release", err)
 
 	testutil.FailErr(t, "release roots", store.ReleaseRoots(t.Context(), []Root{{Path: root}}))
 	if got := countRows(t, store, `SELECT COUNT(*) FROM source_snapshot_heads`); got != 0 {
@@ -52,6 +60,23 @@ func TestReleaseRootsGivesUpSnapshotsAndTheirManifests(t *testing.T) {
 		if got := countRows(t, store, check.query); got != 0 {
 			t.Fatalf("%s after release = %d want 0", check.what, got)
 		}
+	}
+	// A statement that already saw the snapshot can still resolve its files.
+	for path, content := range map[string]string{"a.txt": "hello\n", "b.txt": "world\n"} {
+		entry, found, err := store.Lookup(ctx, snapshot.ID, root, path)
+		testutil.FailErr(t, "look up file after sweep", err)
+		if !found {
+			t.Fatalf("pinned manifest lost %s", path)
+		}
+		digest, err := store.Digest(ctx, entry)
+		testutil.FailErr(t, "read digest after sweep", err)
+		if digest != textfile.StringSHA256(content) {
+			t.Fatalf("%s has unexpected digest %s", path, digest)
+		}
+	}
+	scope.Close()
+	if _, err := store.Get(t.Context(), snapshot.ID); !errors.Is(err, ErrSnapshotNotFound) {
+		t.Fatalf("new read after sweep returned %v", err)
 	}
 }
 
