@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
 	llmtranscript "github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/persondecisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -20,6 +22,7 @@ import (
 
 // decisionCall is one command call that asks a person for several decisions.
 type decisionCall struct {
+	db        db.ReadHandle
 	ctx       context.Context
 	mgr       *hitl.Checkpoints
 	repos     *sessionstore.Repositories
@@ -34,6 +37,7 @@ func newDecisionCall(t *testing.T) *decisionCall {
 	insertSession(t, sqlDB, sessionID)
 	mgr.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
 	return &decisionCall{
+		db: sqlDB,
 		ctx: testdbseed.OwnerCaller(t, t.Context(), sqlDB), mgr: mgr,
 		repos: sessionstore.NewSQL(sqlDB), sessionID: sessionID, sent: map[string][32]byte{},
 	}
@@ -218,6 +222,14 @@ func TestRescreenPreservesDecisionsMadeAfterTheRead(t *testing.T) {
 			stale, err := call.repos.Transcript.GetMessage(call.ctx, call.sessionID, "result")
 			testutil.FailErr(t, "read for screening", err)
 			call.decide(t)
+			var count int
+			var indexed string
+			err = call.db.QueryRowContext(call.ctx, `SELECT count(*), coalesce(max(id), '') FROM evidence_index
+				WHERE session_id = ? AND message_id = ? AND kind = 'checkpoint_decision'`, call.sessionID, stale.ID).Scan(&count, &indexed)
+			testutil.FailErr(t, "read decision index before rescreen", err)
+			if count != 1 || indexed != search.RowID(search.SourceMessage, stale.ID, "checkpoint:"+call.decided[len(call.decided)-1]) {
+				t.Errorf("search has %d decisions, latest indexed as %q", count, indexed)
+			}
 			stale.Content = "screened"
 			updated, err := call.repos.Transcript.ReplaceScreenedMessage(call.ctx, call.sessionID, stale.ID, stale)
 			testutil.FailErr(t, "replace screened row", err)

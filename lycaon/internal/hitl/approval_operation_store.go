@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -85,7 +85,7 @@ func (s *SQLStore) commitApprovalOperation(
 	committed.Result = result
 	committed.ResolvedAt = &resolvedAt
 	committed.Resolution = &resolution
-	if err := recordCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved); err != nil {
+	if err := s.recordCheckpointDecisionTx(ctx, tx, committed, api.CheckpointStatusApproved); err != nil {
 		return false, err
 	}
 	if seal != nil {
@@ -109,14 +109,17 @@ func (s *SQLStore) commitApprovalOperation(
 // recordCheckpointDecisionTx stages a decision for the model. The first one
 // made before the call's result is recorded goes with that result; every other
 // one gets its own message.
-func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) error {
+func (s *SQLStore) recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheckpoint, status api.CheckpointStatus) error {
 	toolCallID := checkpointToolCallID(row)
 	if toolCallID == "" {
 		return nil
 	}
 	decision := checkpointDecisionMeta(row, status)
-	afterResult, err := sessionstore.ShowFurtherDecisionTx(ctx, tx, row.SessionID, toolCallID, &decision)
-	if err != nil {
+	q := db.New(tx)
+	id, err := q.GetToolResultMessageID(ctx, db.GetToolResultMessageIDParams{
+		SessionID: row.SessionID, ToolCallID: db.NullString(toolCallID),
+	})
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	raw, err := json.Marshal(decision)
@@ -124,10 +127,16 @@ func recordCheckpointDecisionTx(ctx context.Context, tx *sql.Tx, row StoredCheck
 		return err
 	}
 	var late int64
-	if afterResult {
+	if id != "" {
+		if s.ShowFurtherDecisionTx == nil {
+			return errors.New("checkpoint result projection is not configured")
+		}
+		if err := s.ShowFurtherDecisionTx(ctx, tx, row.SessionID, id, &decision); err != nil {
+			return err
+		}
 		late = 1
 	}
-	return db.New(tx).InsertCheckpointDecisionStamp(ctx, db.InsertCheckpointDecisionStampParams{
+	return q.InsertCheckpointDecisionStamp(ctx, db.InsertCheckpointDecisionStampParams{
 		SessionID: row.SessionID, CheckpointID: row.ID, ToolCallID: toolCallID, DecisionJson: string(raw),
 		AfterResult: late, CreatedAt: timelayout.Format(time.Now().UTC()),
 	})

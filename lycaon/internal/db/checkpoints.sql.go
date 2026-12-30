@@ -692,41 +692,6 @@ func (q *Queries) ListSessionCheckpoints(ctx context.Context, arg ListSessionChe
 	return items, nil
 }
 
-const listSessionToolResults = `-- name: ListSessionToolResults :many
-SELECT id, tool_result_json
-FROM messages
-WHERE session_id = ? AND role = 'tool' AND tool_result_json IS NOT NULL
-ORDER BY ord, ts
-`
-
-type ListSessionToolResultsRow struct {
-	ID             string         `json:"id"`
-	ToolResultJson sql.NullString `json:"tool_result_json"`
-}
-
-func (q *Queries) ListSessionToolResults(ctx context.Context, sessionID string) ([]ListSessionToolResultsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionToolResults, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListSessionToolResultsRow
-	for rows.Next() {
-		var i ListSessionToolResultsRow
-		if err := rows.Scan(&i.ID, &i.ToolResultJson); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const markCallCheckpointDecisionsLate = `-- name: MarkCallCheckpointDecisionsLate :exec
 UPDATE checkpoint_decision_stamps SET after_result = 1
 WHERE session_id = ? AND tool_call_id = ?
