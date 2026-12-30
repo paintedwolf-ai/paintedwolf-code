@@ -10,6 +10,8 @@ type MessageRow = { kind: "pending" | "bound"; pane: Box; covered: string | null
 type Frame = {
   phase: string;
   split: boolean;
+  mirrored: boolean;
+  navColumn: Box | null;
   chatColumn: Box | null;
   stageColumn: Box | null;
   divider: Box | null;
@@ -96,6 +98,8 @@ export async function observeFrames(page: Page, message: string): Promise<void> 
       return {
         phase,
         split: host?.classList.contains("den-shell-stage-host--split") ?? false,
+        mirrored: shell?.classList.contains("den-shell--orientation-mirrored") ?? false,
+        navColumn: visibleBox(document.querySelector(".den-shell-aside")),
         chatColumn: visibleBox(one("split-col-chat")),
         stageColumn: visibleBox(one("split-col-stage")),
         divider: visibleBox(one("split-divider")),
@@ -161,6 +165,8 @@ export type StableWorkspaceOptions = {
   split?: boolean;
   /** Expected horizontal column order in split mode. */
   chatOrder?: "left-of-stage" | "right-of-stage";
+  /** Expected settled navigation sidebar side. */
+  navSide?: "left" | "right";
   /** Expected settled chat column width (within tolerance). */
   chatWidth?: number;
 };
@@ -201,6 +207,21 @@ export function expectStableWorkspace(runs: FrameRun[], options: StableWorkspace
       }
     }
   }
+  if (options.navSide) {
+    expect(settled.mirrored, "settled mirrored orientation matches expected nav side").toBe(options.navSide === "right");
+    expect(settled.navColumn, "settled navigation sidebar is visible").not.toBeNull();
+    if (settled.navColumn && settled.chatColumn && settled.stageColumn) {
+      if (options.navSide === "left") {
+        expect(settled.navColumn.right).toBeLessThanOrEqual(
+          Math.min(settled.chatColumn.left, settled.stageColumn.left) + TOLERANCE_PX,
+        );
+      } else {
+        expect(Math.max(settled.chatColumn.right, settled.stageColumn.right)).toBeLessThanOrEqual(
+          settled.navColumn.left + TOLERANCE_PX,
+        );
+      }
+    }
+  }
   if (options.chatWidth !== undefined) {
     expect(settled.chatColumn, "settled chat column is visible for custom width check").not.toBeNull();
     if (settled.chatColumn) {
@@ -221,6 +242,8 @@ export function expectStableWorkspace(runs: FrameRun[], options: StableWorkspace
       run.messages.some((row) => !sameEdges(row.pane, settledMessage.pane)) && "conversation pane moved",
       !sameEdges(run.stageColumn, settled.stageColumn) && "companion moved",
       !sameEdges(run.divider, settled.divider) && "divider moved",
+      options.navSide != null && run.mirrored !== settled.mirrored && "orientation flipped",
+      options.navSide != null && !sameEdges(run.navColumn, settled.navColumn) && "navigation sidebar moved",
       run.veil && "veil shown",
       run.home && "Home shown",
       run.focus === "body" && (focused < 0 || start + offset >= focused) && "focus dropped",
