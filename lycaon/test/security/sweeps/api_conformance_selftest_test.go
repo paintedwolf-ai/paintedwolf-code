@@ -84,8 +84,6 @@ func TestConformanceSweepDetectsEachBrokenInvariant(t *testing.T) {
 			"renameWidget: changed body: no change answered 409 idempotency_conflict (label: 200)"},
 		{"limit ignored", widgetFaults{ignoresLimit: true}, rulePagination,
 			"listWidgets: walk: limit 1 answered 2 rows"},
-		{"walk visits different row identity", widgetFaults{wrongPageRow: true}, rulePagination,
-			"listWidgets: walk: visited row identities differ (missing [" + fixtureSecondWidgetID + "], unexpected [00000000-0000-4000-8000-000000000099])"},
 		{"mutation never succeeds", widgetFaults{refusesCreate: true}, ruleOperationsSucceed,
 			"createPart: success: never answered a success; last answer success answered 400 invalid_request map[field:name]"},
 		{"route without the bearer check", widgetFaults{unguardedRoute: true}, ruleRequestsNeedTheBearer,
@@ -108,31 +106,60 @@ func TestConformanceSweepDetectsEachBrokenInvariant(t *testing.T) {
 	}
 }
 
-// TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess proves that when
-// a prerequisite request succeeds for a keyed operation and the main success
-// request then answers 409, the sweep still fails because replay and concurrent
-// first-use checks never ran.
+func TestConformanceSweepChecksPageIdentitiesAtEqualCount(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		swap bool
+		want int
+	}{
+		{"same rows", false, 0},
+		{"second page substitutes a different row", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sweep := newWidgetSweep(t, widgetFaults{wrongPageRow: tc.swap})
+			sweep.walkPages(t.Context())
+			success := sweep.outcomes.succeeded["listWidgets"]
+			if sweep.outcomes.paged != 1 || !success {
+				t.Fatalf("lists walked = %d, listWidgets succeeded = %t, want 1 and true", sweep.outcomes.paged, success)
+			}
+			if found := sweep.findings.list(rulePagination); len(found) != tc.want {
+				t.Fatalf("pagination findings = %v, want %d", found, tc.want)
+			}
+		})
+	}
+}
+
 func TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess(t *testing.T) {
 	t.Parallel()
-	sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: true})
-	if _, err := sweep.prerequisite(t.Context(), "renameWidget", successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
-		t.Fatalf("prerequisite renameWidget failed: %v", err)
-	}
-	sweep.runAll(t.Context())
-	found := sweep.findings.list(ruleKeyedOperationsAreIdempotent)
-	wantReplay := "renameWidget: replay: keyed operation was never replayed"
-	wantFirstUse := "renameWidget: concurrent first use: concurrent first-use check never ran"
-	var sawReplay, sawFirstUse bool
-	for _, v := range found {
-		if strings.HasPrefix(v, wantReplay) {
-			sawReplay = true
-		}
-		if strings.HasPrefix(v, wantFirstUse) {
-			sawFirstUse = true
-		}
-	}
-	if !sawReplay || !sawFirstUse {
-		t.Fatalf("idempotency findings = %v; want prefixes %q and %q", found, wantReplay, wantFirstUse)
+	const op = "renameWidget"
+	for _, tc := range []struct {
+		name     string
+		conflict bool
+		want     int
+	}{
+		{"rename succeeds again", false, 0},
+		{"only prerequisite succeeds", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: tc.conflict})
+			if _, err := sweep.prerequisite(t.Context(), op, successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
+				t.Fatalf("prerequisite renameWidget failed: %v", err)
+			}
+			if !sweep.outcomes.succeeded[op] {
+				t.Fatal("prerequisite did not establish a validated success")
+			}
+			sweep.runAll(t.Context())
+			replayed := sweep.outcomes.replayedOps[op]
+			concurrent := sweep.outcomes.concurrentFirstUseOps[op]
+			wantRan := !tc.conflict
+			if replayed != wantRan || concurrent != wantRan {
+				t.Fatalf("rename replayed = %t, concurrent first use = %t, want both %t", replayed, concurrent, wantRan)
+			}
+			if found := sweep.findings.list(ruleKeyedOperationsAreIdempotent); len(found) != tc.want {
+				t.Fatalf("idempotency findings = %v, want %d", found, tc.want)
+			}
+		})
 	}
 }
 
