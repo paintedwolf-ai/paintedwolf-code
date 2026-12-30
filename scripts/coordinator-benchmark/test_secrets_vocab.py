@@ -53,41 +53,42 @@ class SecretsVocabTests(unittest.TestCase):
     def test_receipt_screening_scrubs_nested_and_encoded_canaries_from_all_artifacts(self) -> None:
         canary = "PW-SYNTHETIC-CANARY-987654321"
         b64_canary = base64.b64encode(canary.encode("utf-8")).decode("ascii")
-        raw_receipt = {
-            "run_id": "run-1",
-            "selector": "H01/control-pass/Linux",
-            "attempt": 1,
-            "expected": {"representation": "redacted"},
-            "actual": {"verdict": "pass", "reason": "expected_delivery"},
-            "observation": {
-                "nested": [
-                    {"deep": f"prefix-{canary}-suffix"},
-                    {f"key-{canary}": b64_canary},
-                ]
-            },
-            "verdict": "pass",
-            "reason": "expected_delivery",
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            out = pathlib.Path(tmp)
-            path, final_grade = driver._write_checked_receipt(
-                out,
-                "H01/control-pass/Linux",
-                1,
-                raw_receipt,
-                {canary},
-                checker.Grade("pass", "expected_delivery"),
-            )
-            self.assertEqual(final_grade, checker.Grade("fail", "raw_in_receipt"))
-            individual = path.read_text(encoding="utf-8")
-            ledger = (out / "results.jsonl").read_text(encoding="utf-8")
-            for artifact in (individual, ledger):
-                self.assertNotIn(canary, artifact)
-                self.assertNotIn(b64_canary, artifact)
-                parsed = json.loads(artifact)
-                self.assertEqual(parsed["verdict"], "fail")
-                self.assertEqual(parsed["reason"], "raw_in_receipt")
-                self.assertEqual(parsed["observation"], {})
+        cases = (
+            ("nested_plain_value", {"nested": [{"deep": f"prefix-{canary}-suffix"}]}),
+            ("plain_key_only", {"nested": [{f"key-{canary}": "benign-value"}]}),
+            ("base64_encoded_only", {"nested": [{"encoded": b64_canary}]}),
+        )
+        for label, observation in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                raw_receipt = {
+                    "run_id": "run-1",
+                    "selector": "H01/control-pass/Linux",
+                    "attempt": 1,
+                    "expected": {"representation": "redacted"},
+                    "actual": {"verdict": "pass", "reason": "expected_delivery"},
+                    "observation": observation,
+                    "verdict": "pass",
+                    "reason": "expected_delivery",
+                }
+                out = pathlib.Path(tmp)
+                path, final_grade = driver._write_checked_receipt(
+                    out,
+                    "H01/control-pass/Linux",
+                    1,
+                    raw_receipt,
+                    {canary},
+                    checker.Grade("pass", "expected_delivery"),
+                )
+                self.assertEqual(final_grade, checker.Grade("fail", "raw_in_receipt"))
+                individual = path.read_text(encoding="utf-8")
+                ledger = (out / "results.jsonl").read_text(encoding="utf-8")
+                for artifact in (individual, ledger):
+                    self.assertNotIn(canary, artifact)
+                    self.assertNotIn(b64_canary, artifact)
+                    parsed = json.loads(artifact)
+                    self.assertEqual(parsed["verdict"], "fail")
+                    self.assertEqual(parsed["reason"], "raw_in_receipt")
+                    self.assertEqual(parsed["observation"], {})
 
     def test_driver_failure_path_scrubs_canary_from_exception_message(self) -> None:
         target = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
