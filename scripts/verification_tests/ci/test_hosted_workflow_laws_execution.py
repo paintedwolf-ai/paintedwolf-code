@@ -365,8 +365,21 @@ def _commands(step, context):
             yield step, argv
 
 
+_SUDO_VALUE_FLAGS = frozenset({"-u", "-g", "-C", "-h", "-p", "-r", "-t", "--user", "--group", "--host", "--prompt", "--role", "--type"})
+_ENV_VALUE_FLAGS = frozenset({"-u", "-C", "-S", "--unset", "--chdir", "--split-string"})
+_TIMEOUT_VALUE_FLAGS = frozenset({"-k", "-s", "--kill-after", "--signal"})
+_EXEC_VALUE_FLAGS = frozenset({"-a"})
+
+
 def _task_arguments(argv):
-    """Return arguments passed to `./task` or `task` at command position, ignoring wrappers."""
+    """Return arguments passed to `./task` or `task` at command position.
+
+    `echo` and `printf` never launch a task. Known wrappers (`env`, `sudo`, `timeout`, `exec`,
+    and leading `VAR=val` assignments) are peeled before checking for `./task` / `task`. If
+    `./task` appears after an unrecognized wrapper, raise ValueError naming the command line.
+    """
+    if not argv or argv[0] in {"echo", "printf"}:
+        return None
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -375,17 +388,72 @@ def _task_arguments(argv):
             continue
         if token == "env":
             index += 1
-            while index < len(argv) and (argv[index].startswith("-") or "=" in argv[index]):
-                index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _ENV_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-") or ("=" in cur and not cur.startswith(("./", "/"))):
+                    index += 1
+                    continue
+                break
             continue
         if token == "sudo":
             index += 1
-            while index < len(argv) and argv[index].startswith("-"):
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _SUDO_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-") or ("=" in cur and not cur.startswith(("./", "/"))):
+                    index += 1
+                    continue
+                break
+            continue
+        if token == "timeout":
+            index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _TIMEOUT_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-"):
+                    index += 1
+                    continue
+                break
+            # Skip mandatory duration positional argument.
+            if index < len(argv):
                 index += 1
+            continue
+        if token == "exec":
+            index += 1
+            while index < len(argv):
+                cur = argv[index]
+                if cur == "--":
+                    index += 1
+                    break
+                if cur in _EXEC_VALUE_FLAGS:
+                    index += 2
+                    continue
+                if cur.startswith("-"):
+                    index += 1
+                    continue
+                break
             continue
         break
     if index < len(argv) and argv[index] in {"./task", "task"}:
         return argv[index + 1:]
+    if "./task" in argv:
+        raise ValueError(f"unrecognized wrapper before ./task: {' '.join(argv)}")
     return None
 
 
@@ -398,9 +466,11 @@ class WorktreeInputLaws(unittest.TestCase):
         cls.plan = verification_plan.catalog()
         cls.task_names = staticmethod(runpy.run_path(str(ROOT / "scripts/test-execution.py"))["task_names"])
 
-    def check_inputs(self, job, label, context, runs=()):
+    def missing_inputs(self, job, label, context, runs=()):
+        """Return list of (tasks, missing_item) pairs for any task missing a staged worktree input."""
         provided = {}
         dispatched = False
+        missing = []
         for step in job.steps:
             if step.action() == "actions/checkout" and not step.inputs.get("path"):
                 provided.clear()
@@ -418,7 +488,7 @@ class WorktreeInputLaws(unittest.TestCase):
                 if runs and invocation(argv)[0] in {"ci_policy.offline", "scripts/ci_verification.py"}:
                     dispatched = True
                     for names, cli in runs:
-                        self.require_inputs(label, provided, guard, names, cli)
+                        missing.extend(self._check_needed(provided, guard, names, cli))
                     continue
                 args = _task_arguments(argv)
                 if args is None:
@@ -430,7 +500,7 @@ class WorktreeInputLaws(unittest.TestCase):
                 if not names:
                     continue
                 cli = args[args.index("--") + 1:] if "--" in args else []
-                self.require_inputs(label, provided, guard, names, cli)
+                missing.extend(self._check_needed(provided, guard, names, cli))
                 if "gitengine:fetch" in names:
                     provided.setdefault("gitengine", set()).add(guard)
                 if "setup-dev" in names:
@@ -440,13 +510,20 @@ class WorktreeInputLaws(unittest.TestCase):
                         provided.setdefault("shell_resources", set()).add(guard)
         if runs:
             self.assertTrue(dispatched, label)
+        return missing
 
-    def require_inputs(self, label, provided, guard, names, cli):
+    def _check_needed(self, provided, guard, names, cli):
         needed, _ = required_worktree_inputs(names, cli, data=self.plan)
-        for item in needed:
+        return [
+            (names, item)
+            for item in needed
+            if not {"", guard}.intersection(provided.get(item, ()))
+        ]
+
+    def check_inputs(self, job, label, context, runs=()):
+        for names, item in self.missing_inputs(job, label, context, runs):
             with self.subTest(job=label, tasks=names, missing=item):
-                self.assertTrue({"", guard}.intersection(provided.get(item, ())),
-                                f"{label}: ./task {' '.join(names)} missing earlier {item}")
+                self.fail(f"{label}: ./task {' '.join(names)} missing earlier {item}")
 
     def test_every_workflow_job_stages_declared_worktree_inputs_before_calling_task(self):
         for spec in workflows():
@@ -475,6 +552,21 @@ class WorktreeInputLaws(unittest.TestCase):
     def test_non_executing_and_echoed_task_commands_do_not_credit_staging(self):
         from types import SimpleNamespace
 
+        # Known sudo -u wrapper is recognized as a real task launch.
+        self.assertEqual(
+            _task_arguments(["sudo", "-H", "--preserve-env=PATH", "-u", "pw-repository",
+                             "./task", "release:rehearse:pacman-repositories-r2"]),
+            ["release:rehearse:pacman-repositories-r2"],
+        )
+        self.assertEqual(_task_arguments(["env", "-u", "FOO", "./task", "test:short"]), ["test:short"])
+        self.assertEqual(_task_arguments(["timeout", "30m", "./task", "test:short"]), ["test:short"])
+        self.assertEqual(_task_arguments(["exec", "./task", "test:short"]), ["test:short"])
+
+        # An unrecognized wrapper before ./task fails naming the command line.
+        with self.assertRaisesRegex(ValueError, "unknown-wrapper ./task test:short"):
+            _task_arguments(["unknown-wrapper", "./task", "test:short"])
+
+        # echo and --dry never earn staging credit for gitengine.
         for fake_cmd in (["echo", "./task", "gitengine:fetch"], ["./task", "--dry", "gitengine:fetch"]):
             with self.subTest(cmd=fake_cmd):
                 fake_step = SimpleNamespace(
@@ -485,8 +577,8 @@ class WorktreeInputLaws(unittest.TestCase):
                     commands=lambda cmd=fake_cmd: [cmd, ["./task", "test:short"]],
                 )
                 fake_job = SimpleNamespace(steps=[fake_step])
-                with self.assertRaises(AssertionError):
-                    self.check_inputs(fake_job, "synthetic::job", {"runner": {"os": "Linux"}})
+                missing = self.missing_inputs(fake_job, "synthetic::job", {"runner": {"os": "Linux"}})
+                self.assertTrue(any(item == "gitengine" for _, item in missing), missing)
 
 
 if __name__ == "__main__":
