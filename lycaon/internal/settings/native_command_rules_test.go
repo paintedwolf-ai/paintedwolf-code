@@ -97,3 +97,35 @@ func TestToolRulesReachEveryNameOfAnOperation(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
+	for _, exact := range []string{"kill", "command_stop", "process_signal", "command"} {
+		for _, first := range []bool{false, true} {
+			rules := []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: exact, Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: "*", Effect: settings.ApprovalEffectAsk},
+			}
+			if !first {
+				rules[0], rules[1] = rules[1], rules[0]
+			}
+			stageBundledApprovals(t, rules)
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create approval store", err)
+			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			for _, form := range []string{"kill", "pkill"} {
+				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+					Tool: "process_signal", NativeCommand: form, EntryTool: "command",
+				}}
+				result, err := approval.Evaluate(t.Context(), action)
+				testutil.FailErr(t, "evaluate process rule", err)
+				want := exact
+				if exact == "kill" && form == "pkill" {
+					want = "*"
+				}
+				if !result.Required() || len(result.MatchedRules) != 1 || result.MatchedRules[0].Pattern != want {
+					t.Errorf("%s under %+v matched %+v, want %s", form, rules, result.MatchedRules, want)
+				}
+			}
+		}
+	}
+}
