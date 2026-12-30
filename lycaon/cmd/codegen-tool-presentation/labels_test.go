@@ -64,7 +64,7 @@ func TestRenderedGoCarriesEveryLabel(t *testing.T) {
 
 func TestRenderedTSCarriesActionLabelsAndActivities(t *testing.T) {
 	cfg, _, retirements := loadBundled(t)
-	rendered := string(renderTS(cfg, retirements))
+	rendered := string(renderTS(cfg, retirements, []string{"task"}))
 	if !strings.Contains(rendered, "export const TOOL_ACTION_LABELS") || !strings.Contains(rendered, "export const TOOL_ACTIVITY_PRESENTATION") {
 		t.Fatalf("rendered TS missing expected exports")
 	}
