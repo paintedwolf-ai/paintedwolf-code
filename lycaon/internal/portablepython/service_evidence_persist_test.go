@@ -18,13 +18,18 @@ import (
 
 type failingReceiptSink struct {
 	execCalls       int
+	failStart       bool
 	failCompletion  bool
 	failAdmission   bool
+	failHTTP        bool
 	failPublication bool
 }
 
 func (s *failingReceiptSink) PersistExecution(_ context.Context, _ pythonevidence.ExecutionRecord) error {
 	s.execCalls++
+	if s.failStart && s.execCalls == 1 {
+		return errors.New("start sink error secret=TOPSECRET")
+	}
 	if s.failCompletion && s.execCalls >= 2 {
 		return errors.New("completion sink error secret=TOPSECRET")
 	}
@@ -39,6 +44,9 @@ func (s *failingReceiptSink) PersistAdmission(_ context.Context, _ pythonevidenc
 }
 
 func (s *failingReceiptSink) PersistHTTP(_ context.Context, _ pythonevidence.LedgerHTTP) error {
+	if s.failHTTP {
+		return errors.New("http sink error secret=TOPSECRET")
+	}
 	return nil
 }
 
@@ -98,11 +106,18 @@ func (h *capturingLogHandler) snapshot() []capturedWarnRecord {
 
 func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalReopen(t *testing.T) {
 	cases := []struct {
-		name     string
-		sink     *failingReceiptSink
-		wantStep string
-		wantText string
+		name         string
+		sink         *failingReceiptSink
+		receiptStore pythonevidence.ReceiptStore
+		wantStep     string
+		wantText     string
 	}{
+		{
+			name:     "execution start save failure",
+			sink:     &failingReceiptSink{failStart: true},
+			wantStep: "execution_start",
+			wantText: "start sink error secret=[REDACTED]",
+		},
 		{
 			name:     "finished run save failure",
 			sink:     &failingReceiptSink{failCompletion: true},
@@ -116,10 +131,23 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 			wantText: "admission sink error secret=[REDACTED]",
 		},
 		{
+			name:     "http save failure",
+			sink:     &failingReceiptSink{failHTTP: true},
+			wantStep: "http",
+			wantText: "http sink error secret=[REDACTED]",
+		},
+		{
 			name:     "publication save failure",
 			sink:     &failingReceiptSink{failPublication: true},
 			wantStep: "publication",
 			wantText: "publication sink error secret=[REDACTED]",
+		},
+		{
+			name:         "receipt save failure",
+			sink:         &failingReceiptSink{},
+			receiptStore: &captureReceiptStore{saveErr: errors.New("receipt store error secret=TOPSECRET")},
+			wantStep:     "receipt",
+			wantText:     "receipt store error secret=[REDACTED]",
 		},
 	}
 
@@ -132,6 +160,7 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 
 			svc := &Service{
 				receiptSink:     tc.sink,
+				receiptStore:    tc.receiptStore,
 				screener:        redactingScreener{},
 				clock:           pythonruntime.NewSystemClock(),
 				runtimeManifest: &pythonruntime.ImageManifest{ImageID: "img-test"},
@@ -140,6 +169,12 @@ func TestFinalizeResponseKeepsRunResultAndLogsWarningOnEachFailedSaveAndNormalRe
 			memAdm.RecordAdmission(pythonadmission.AdmissionRecord{
 				ExecutionID: "exec-1",
 				OperationID: "op-adm-1",
+			})
+			memAdm.RecordHTTP(pythonadmission.HTTPRecord{
+				ExecutionID: "exec-1",
+				OperationID: "op-http-1",
+				Method:      "GET",
+				URL:         "https://example.invalid/data",
 			})
 			memDoc := pythondocuments.NewEvidenceLog()
 			memDoc.RecordPublication(pythondocuments.PublicationRecord{
