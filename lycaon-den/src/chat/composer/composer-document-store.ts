@@ -41,6 +41,12 @@ import {
 import { windowViewId } from "../../platform/windows/window-subject.ts";
 import { composerAttachmentCapabilities, isByteAttachment } from "./composer-attachments.ts";
 import { INLINE_TEXT_TOO_LARGE_MESSAGE, inlineTextWithinLimit } from "./large-text-paste.ts";
+import {
+  matchesSubmittedOrigin,
+  noteOwnRevision,
+  snapshotSubmittedOrigin,
+  type SubmittedComposerOrigin,
+} from "./submitted-composer-origin.ts";
 
 type StageResult = { ok: true; draftPrefillApplied?: boolean } | { ok: false; reason: string };
 
@@ -65,15 +71,6 @@ const inFlightOps = new Map<string, number>();
 const retirementEpochs = new Map<string, number>();
 const activeOwnMutationWrites = new Set<string>();
 let stopMirror: (() => void) | undefined;
-
-type SubmittedComposerOrigin = {
-  destination: ChatDestination;
-  revision: number | undefined;
-  draft: string;
-  attachmentIds: readonly string[];
-  ready: Promise<void>;
-  cancelled?: boolean;
-};
 
 /** Marks a submitted origin cancelled (e.g. on failed send restore) so late cleanup never removes restored content. */
 export function cancelSubmittedComposerConsume(
@@ -537,18 +534,7 @@ export function captureSubmittedComposerOrigin(
   destination: ChatDestination,
 ): SubmittedComposerOrigin {
   const documentKey = key(destination);
-  const origin: SubmittedComposerOrigin = {
-    destination: {
-      projectId: destination.projectId,
-      sessionId: destination.sessionId,
-    },
-    revision: sharedComposerDocument(destination)?.revision,
-    draft: composerDraftForSession(destination.sessionId),
-    attachmentIds: pendingAttachmentsForSession(destination.sessionId).map(
-      (attachment) => attachment.id,
-    ),
-    ready: Promise.resolve(),
-  };
+  const origin = snapshotSubmittedOrigin(destination);
 
   const submittedToken = pendingDraftTokens.get(documentKey);
   const pending = submittedToken !== undefined ? pendingDrafts.get(documentKey) : undefined;
@@ -560,28 +546,20 @@ export function captureSubmittedComposerOrigin(
   const priorAttachmentDoc = attachmentWriteDocs.get(documentKey);
   const priorPublish = draftPublishes.get(documentKey);
 
-  const noteOwnRevision = (doc: SharedComposerDocument | undefined) => {
-    const ackRevision = acknowledgedComposerRevision(doc);
-    if (ackRevision === undefined) return;
-    if (origin.revision === undefined || ackRevision > origin.revision) {
-      origin.revision = ackRevision;
-    }
-  };
-
   origin.ready = (async () => {
     const claimed = await priorClaim?.catch(() => undefined);
-    noteOwnRevision(claimed);
+    noteOwnRevision(origin, claimed);
     const attached = await priorAttachmentDoc?.catch(() => undefined);
-    noteOwnRevision(attached);
+    noteOwnRevision(origin, attached);
     const publishedPrior = await priorPublish?.catch(() => undefined);
-    noteOwnRevision(publishedPrior);
+    noteOwnRevision(origin, publishedPrior);
     if (
       submittedToken !== undefined &&
       pending !== undefined &&
       pendingDraftTokens.get(documentKey) === submittedToken
     ) {
       const published = await publishPendingDraft(destination, pending, submittedToken);
-      noteOwnRevision(published);
+      noteOwnRevision(origin, published);
     }
   })();
 
@@ -712,35 +690,6 @@ export async function clearComposerDocumentAttachments(
   } finally {
     endDocOp(documentKey);
   }
-}
-
-function matchesSubmittedOrigin(
-  destination: ChatDestination,
-  expected: SubmittedComposerOrigin,
-): boolean {
-  if (
-    expected.destination.projectId !== destination.projectId ||
-    expected.destination.sessionId !== destination.sessionId
-  ) {
-    return false;
-  }
-  if (composerDraftForSession(destination.sessionId) !== expected.draft) {
-    return false;
-  }
-  const currentAttachmentIds = pendingAttachmentsForSession(
-    destination.sessionId,
-  ).map((attachment) => attachment.id);
-  if (currentAttachmentIds.length !== expected.attachmentIds.length) {
-    return false;
-  }
-  for (let i = 0; i < currentAttachmentIds.length; i += 1) {
-    if (currentAttachmentIds[i] !== expected.attachmentIds[i]) return false;
-  }
-  const currentDoc = sharedComposerDocument(destination);
-  if (currentDoc && currentDoc.revision !== expected.revision) {
-    return false;
-  }
-  return true;
 }
 
 export async function consumeComposerDocument(
