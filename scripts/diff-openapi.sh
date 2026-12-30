@@ -17,9 +17,11 @@ while [[ $# -gt 0 ]]; do
     *) echo "error: unknown OpenAPI review argument: $1" >&2; exit 2 ;;
   esac
 done
+mkdir -p "${REPORT_DIR}"
+rm -f "${REPORT_DIR}/openapi-inputs.json" "${REPORT_DIR}/openapi-changelog.txt"
 if [[ -n "${BASELINE_REF}" ]]; then
-  mkdir -p "${REPORT_DIR}"
   BASELINE="${REPORT_DIR}/openapi-baseline.yaml"
+  rm -f "${BASELINE}"
   git show "${BASELINE_REF}:docs/openapi.yaml" >"${BASELINE}"
 fi
 BIN_DIR="${PW_BIN_DIR}"

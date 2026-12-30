@@ -322,7 +322,7 @@ def file_findings(repo, artifact_dir, *, remote=DEFAULT_REMOTE, branch=DEFAULT_B
         for rel_path, data, entry in items:
             if (wt / rel_path).exists():
                 continue
-            if _blob_on_ref(repo_path, main_ref, rel_path) is not None:
+            if _blob_on_ref(repo_path, main_ref, rel_path) == data:
                 continue
             dest = wt / rel_path
             dest.parent.mkdir(parents=True, exist_ok=True)
