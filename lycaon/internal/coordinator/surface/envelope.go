@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
@@ -97,6 +98,8 @@ type ImplementSessionState struct {
 	// WorkersNeedingCoordinatorNames lists the names of workers that currently
 	// need the coordinator (derived from worker records, decision 064).
 	WorkersNeedingCoordinatorNames []string
+	// FinishedWorkerJobs lists the workers that delivered a result and stopped.
+	FinishedWorkerJobs []FinishedWorkerJob
 	// VerifyUnverified marks an exhausted verification budget without a pass.
 	VerifyUnverified bool
 	// VerifyCommand is the project's declared test command.
@@ -134,6 +137,29 @@ func WorkerTaskFinishedTurn(history []api.Message) bool {
 // HostCycleTurn reports loop-wake or worker-task-finished host turns.
 func HostCycleTurn(history []api.Message) bool {
 	return HostLoopWakeTurn(history) || WorkerTaskFinishedTurn(history)
+}
+
+// FinishedWorkerJob is the latest job of a worker that delivered a result and
+// has no round running or queued, as the worker records say.
+type FinishedWorkerJob struct {
+	JobID     string
+	AgentType string
+}
+
+// finishedWorkerSince returns the newest finished job the transcript reports at
+// or after sinceIdx.
+func finishedWorkerSince(history []api.Message, sinceIdx int, finished []FinishedWorkerJob) (FinishedWorkerJob, bool) {
+	for i := len(history) - 1; i >= max(sinceIdx, 0); i-- {
+		if history[i].WorkerSummary == nil {
+			continue
+		}
+		jobID := strings.TrimSpace(history[i].WorkerSummary.WorkerID)
+		at := slices.IndexFunc(finished, func(job FinishedWorkerJob) bool { return job.JobID == jobID })
+		if at >= 0 {
+			return finished[at], true
+		}
+	}
+	return FinishedWorkerJob{}, false
 }
 
 // settledNonContinuingSummary reports whether msg is the finished summary of a

@@ -68,7 +68,7 @@ func TestHandleDetachProjectRootDigestGuardPaths(t *testing.T) {
 			Status:          wire.WorkerStatusRunning,
 		}},
 	}
-	pc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	pc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
 	pc.SetProjects(registry)
 	pc.SetWorkers(workers)
 
