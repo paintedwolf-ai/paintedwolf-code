@@ -76,12 +76,12 @@ describe("mergeActions", () => {
     const a = action();
     const b = action({
       facts: [
-        { kind: "loaded_by", text: "turn" },
-        { kind: "budget", text: "10ms" },
-        { kind: "took", text: "2s" },
-        { kind: "found", text: "3 hits" },
-        { kind: "changed", text: "1 file" },
-        { kind: "result", text: "ok" },
+        { kind: "loaded_by" },
+        { kind: "budget" },
+        { kind: "took" },
+        { kind: "found" },
+        { kind: "changed" },
+        { kind: "result" },
       ],
     });
     const merged = mergeActions([a, b])!;
