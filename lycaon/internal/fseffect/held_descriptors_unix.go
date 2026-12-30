@@ -240,7 +240,7 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 			return nil, &fs.PathError{Op: "open effect directory", Path: component, Err: openErr}
 		}
 		if created {
-			if syncErr := fsyncFD(currentFD); syncErr != nil {
+			if syncErr := syncParentFD(currentFD); syncErr != nil {
 				_ = unix.Close(nextFD)
 				closeCurrent()
 				root.close()

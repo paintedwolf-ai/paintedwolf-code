@@ -82,7 +82,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		}
 		if created {
 			anyCreated = true
-			if err := fsyncFD(currentFD); err != nil {
+			if err := syncParentFD(currentFD); err != nil {
 				_ = unix.Close(next)
 				return createdCount, err
 			}
@@ -96,10 +96,10 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	if !anyCreated {
 		return createdCount, nil
 	}
-	return createdCount, fsyncFD(currentFD)
+	return createdCount, syncParentFD(currentFD)
 }
 
-func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, fsyncFD) }
+func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, syncParentFD) }
 
 func hardLinkWithSync(req HardLinkRequest, sync func(int) error) error {
 	src, err := cleanLocation(req.Source)

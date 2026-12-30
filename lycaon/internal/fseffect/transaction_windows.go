@@ -350,7 +350,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err := verifyWindowsTarget(windowsTarget{parent: parent, name: parent.name}, result, req.CopyBuffer); err != nil {
 			return result, err
 		}
-		result.Publication = PublicationVerified
+		result.Verified = true
 		return result, injectAt(inject, stageVerified)
 	}
 	return staged, result, nil
