@@ -242,3 +242,21 @@ func TestIncludeGlobReadmitsTargetedExclude(t *testing.T) {
 		t.Fatalf("line excludes = %v", plan.Code.LineExcludeDirs)
 	}
 }
+
+func TestCompileAllowsCompatibleKindFindingAndScan(t *testing.T) {
+	for _, query := range []string{"kind:finding kind:scan needle", "kind:scan kind:finding needle"} {
+		plan, err := CompileQuery(query, testCompileContext())
+		if err != nil {
+			t.Fatalf("CompileQuery(%q): unexpected error: %v", query, err)
+		}
+		if plan.Store == nil {
+			t.Fatalf("CompileQuery(%q): expected store leg", query)
+		}
+	}
+	for _, bad := range []string{"kind:scan kind:message needle", "kind:scan kind:web needle", "kind:finding kind:code needle"} {
+		pe := compileErr(t, bad)
+		if pe.Kind != wire.SearchParseErrorKindInvalidValue || pe.Field != "kind" {
+			t.Fatalf("CompileQuery(%q): error = %+v, want invalid kind contradiction", bad, pe)
+		}
+	}
+}

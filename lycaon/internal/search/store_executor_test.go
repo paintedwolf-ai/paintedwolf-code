@@ -499,3 +499,46 @@ func TestStoreExecutorFiltersAndProjectsWorkerName(t *testing.T) {
 		t.Fatalf("worker:other hits = %+v, want empty", none)
 	}
 }
+
+func TestStoreQueryCompatibleKindCanonicalCaseAndNegatedPath(t *testing.T) {
+	sqlDB := seedStoreRows(t, "sess-filters", []IndexRow{
+		{ID: "r-scan", Source: SourceFinding, HitKind: HitKindFinding, Kind: scanKind, Snippet: "sharedtok scan finding"},
+		{ID: "r-note", Source: SourceFinding, HitKind: HitKindFinding, Kind: "note", Snippet: "sharedtok plain finding"},
+		{ID: "r-web", Source: SourceTool, HitKind: HitKindWeb, Snippet: "sharedtok web page"},
+		{ID: "r-msg", Source: SourceMessage, HitKind: HitKindMessage, Snippet: "sharedtok chat msg"},
+		{ID: "r-vendor", Source: SourceTool, HitKind: HitKindEvidence, Path: "vendor/lib.go", Snippet: "sharedtok vendor file"},
+		{ID: "r-src", Source: SourceTool, HitKind: HitKindEvidence, Path: "src/app.go", Snippet: "sharedtok src file"},
+	})
+
+	for _, q := range []string{"kind:finding kind:scan sharedtok", "kind:scan kind:finding sharedtok"} {
+		hits := runStoreQuery(t, sqlDB, q, MatchFlags{})
+		if len(hits) != 1 || !containsSnippet(hits, "sharedtok scan finding") {
+			t.Fatalf("%q hits = %+v, want only scan finding", q, storeSnippets(hits))
+		}
+	}
+
+	webHits := runStoreQuery(t, sqlDB, "kind:WEB sharedtok", MatchFlags{})
+	if len(webHits) != 1 || !containsSnippet(webHits, "sharedtok web page") {
+		t.Fatalf("kind:WEB hits = %+v, want web page", storeSnippets(webHits))
+	}
+
+	for _, tc := range []struct {
+		name  string
+		flags MatchFlags
+	}{
+		{name: "plain", flags: MatchFlags{}},
+		{name: "post_filtered", flags: MatchFlags{CaseSensitive: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hits := runStoreQuery(t, sqlDB, "-path:vendor sharedtok", tc.flags)
+			if containsSnippet(hits, "sharedtok vendor file") {
+				t.Fatalf("-path:vendor returned vendor row: %v", storeSnippets(hits))
+			}
+			for _, want := range []string{"sharedtok web page", "sharedtok chat msg", "sharedtok src file"} {
+				if !containsSnippet(hits, want) {
+					t.Fatalf("-path:vendor dropped %q; got %v", want, storeSnippets(hits))
+				}
+			}
+		})
+	}
+}

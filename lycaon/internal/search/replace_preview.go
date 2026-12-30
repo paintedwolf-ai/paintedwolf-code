@@ -10,10 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
+const replacePreviewMaxBytes = 2 << 20
+
 type replaceFileOutcome struct {
-	seq     int
-	preview *ReplaceFilePreview
-	skipped bool
+	seq       int
+	preview   *ReplaceFilePreview
+	skipped   bool
+	truncated bool
 }
 
 // PreviewReplace builds guarded hunks and skips binary or oversized files.
@@ -44,17 +47,18 @@ func previewReplaceUntil(ctx context.Context, catalog *sourcecatalog.Catalog, re
 	result := ReplacePreviewResult{State: ReplacePreviewReady, Files: []ReplaceFilePreview{}, Issues: []Issue{}}
 	report := ExecutorReport{}
 	totalHunk := 0
+	totalBytes := 0
 roots:
 	for _, root := range req.Roots {
 		if strings.TrimSpace(root.Path) == "" {
 			continue
 		}
-		if len(result.Files) >= ReplaceMaxFiles || totalHunk >= ReplaceMaxHunks {
+		if len(result.Files) >= ReplaceMaxFiles || totalHunk >= ReplaceMaxHunks || totalBytes >= replacePreviewMaxBytes {
 			result.Truncated = true
 			break
 		}
 		for _, selection := range codeIndexSelections(ctx, catalog, root, req.Query, req.Flags, req.IncludeDependencies) {
-			if len(result.Files) >= ReplaceMaxFiles || totalHunk >= ReplaceMaxHunks {
+			if len(result.Files) >= ReplaceMaxFiles || totalHunk >= ReplaceMaxHunks || totalBytes >= replacePreviewMaxBytes {
 				result.Truncated = true
 				break roots
 			}
@@ -80,13 +84,16 @@ roots:
 				_ = gen.reader.Close()
 				continue
 			}
-			part, previewErr := previewReplaceGeneration(ctx, gen, req, paths.withDependencies(ctx, catalog, root.Path, req.IncludeDependencies), excludes, matcher, prefilter, ReplaceMaxFiles-len(result.Files), ReplaceMaxHunks-totalHunk)
+			part, previewErr := previewReplaceGeneration(ctx, gen, req, paths.withDependencies(ctx, catalog, root.Path, req.IncludeDependencies), excludes, matcher, prefilter, ReplaceMaxFiles-len(result.Files), ReplaceMaxHunks-totalHunk, replacePreviewMaxBytes-totalBytes)
 			if previewErr != nil {
 				return ReplacePreviewResult{}, previewErr
 			}
 			result.Files = append(result.Files, part.files...)
 			for _, file := range part.files {
 				totalHunk += len(file.Hunks)
+				for _, hunk := range file.Hunks {
+					totalBytes += len(hunk.Before) + len(hunk.After)
+				}
 			}
 			report.SkippedFiles += part.skipped
 			result.Truncated = result.Truncated || part.truncated
@@ -116,7 +123,7 @@ type replacePreviewPage struct {
 	skipped   int
 }
 
-func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req ReplacePreviewRequest, paths pathGlobFilter, excludes dependencyDirs, matcher replaceMatcher, prefilter codePrefilter, fileRoom, hunkRoom int) (replacePreviewPage, error) {
+func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req ReplacePreviewRequest, paths pathGlobFilter, excludes dependencyDirs, matcher replaceMatcher, prefilter codePrefilter, fileRoom, hunkRoom, byteRoom int) (replacePreviewPage, error) {
 	defer func() { _ = gen.reader.Close() }()
 	result := replacePreviewPage{}
 	err := visitCodePages(ctx, gen, paths, excludes, func(_ []sourcecatalog.Entry, page []codeFile) bool {
@@ -126,14 +133,17 @@ func previewReplaceGeneration(ctx context.Context, gen codeGeneration, req Repla
 				jobs = append(jobs, file)
 			}
 		}
-		part := previewReplaceFiles(ctx, jobs, matcher, prefilter, req.Replacement, fileRoom, hunkRoom)
+		part := previewReplaceFilesBounded(ctx, jobs, matcher, prefilter, req.Replacement, fileRoom, hunkRoom, byteRoom)
 		result.files = append(result.files, part.files...)
 		result.skipped += part.skipped
 		fileRoom -= len(part.files)
 		for _, file := range part.files {
 			hunkRoom -= len(file.Hunks)
+			for _, hunk := range file.Hunks {
+				byteRoom -= len(hunk.Before) + len(hunk.After)
+			}
 		}
-		result.truncated = part.truncated || fileRoom <= 0 || hunkRoom <= 0
+		result.truncated = part.truncated || fileRoom <= 0 || hunkRoom <= 0 || byteRoom <= 0
 		return !result.truncated
 	})
 	return result, err
@@ -147,7 +157,18 @@ func previewReplaceFiles(
 	replacement string,
 	fileRoom, hunkRoom int,
 ) replacePreviewPage {
-	if fileRoom <= 0 || hunkRoom <= 0 {
+	return previewReplaceFilesBounded(ctx, files, matcher, prefilter, replacement, fileRoom, hunkRoom, replacePreviewMaxBytes)
+}
+
+func previewReplaceFilesBounded(
+	ctx context.Context,
+	files []codeFile,
+	matcher replaceMatcher,
+	prefilter codePrefilter,
+	replacement string,
+	fileRoom, hunkRoom, byteRoom int,
+) replacePreviewPage {
+	if fileRoom <= 0 || hunkRoom <= 0 || byteRoom <= 0 {
 		return replacePreviewPage{truncated: true}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -167,7 +188,7 @@ func previewReplaceFiles(
 					outcomes <- replaceFileOutcome{seq: i}
 					continue
 				}
-				outcomes <- previewOneReplaceFile(ctx, files[i], i, matcher, prefilter, replacement)
+				outcomes <- previewOneReplaceFile(ctx, files[i], i, matcher, prefilter, replacement, hunkRoom, byteRoom)
 			}
 		}()
 	}
@@ -193,6 +214,7 @@ func previewReplaceFiles(
 
 	result := replacePreviewPage{}
 	totalHunk := 0
+	totalBytes := 0
 	next := 0
 	pending := map[int]replaceFileOutcome{}
 	for oc := range outcomes {
@@ -215,12 +237,25 @@ func previewReplaceFiles(
 			room := hunkRoom - totalHunk
 			if len(hunks) > room {
 				hunks = hunks[:room]
-				o.preview.Hunks = hunks
+				result.truncated = true
+			}
+			kept := hunks[:0]
+			for _, h := range hunks {
+				hb := len(h.Before) + len(h.After)
+				if len(kept) > 0 && totalBytes+hb > byteRoom {
+					result.truncated = true
+					break
+				}
+				kept = append(kept, h)
+				totalBytes += hb
+			}
+			o.preview.Hunks = kept
+			if o.truncated {
 				result.truncated = true
 			}
 			result.files = append(result.files, *o.preview)
-			totalHunk += len(hunks)
-			if len(result.files) >= fileRoom || totalHunk >= hunkRoom {
+			totalHunk += len(kept)
+			if len(result.files) >= fileRoom || totalHunk >= hunkRoom || totalBytes >= byteRoom || result.truncated {
 				cancel()
 				for range outcomes {
 				}
@@ -238,6 +273,7 @@ func previewOneReplaceFile(ctx context.Context,
 	matcher replaceMatcher,
 	prefilter codePrefilter,
 	replacement string,
+	maxHunks, maxBytes int,
 ) replaceFileOutcome {
 	out := replaceFileOutcome{seq: seq}
 	doc, status := openCodeDocument(file.abs, replaceReadMaxBytes)
@@ -249,10 +285,11 @@ func previewOneReplaceFile(ctx context.Context,
 	if prefilter.active() && !prefilter.matches([]byte(text)) {
 		return out
 	}
-	hunks := collectReplaceHunks(text, matcher, replacement)
+	hunks, truncated := collectReplaceHunksBounded(text, matcher, replacement, maxHunks, maxBytes)
 	if len(hunks) == 0 {
 		return out
 	}
+	out.truncated = truncated
 	classifyReplaceContexts(ctx, file.rel, text, hunks)
 	out.preview = &ReplaceFilePreview{
 		RootID: file.rootID,
