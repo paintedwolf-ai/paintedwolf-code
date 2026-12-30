@@ -133,6 +133,19 @@ func (b *Boundary) AssertNamedWriteScope(ctx context.Context, projectDir, relPat
 	if err := b.AssertPathAllowed(ctx, projectDir, relPath, PathOpWrite); err != nil {
 		return err
 	}
+	return b.AssertNamedWriteGlobs(relPath, scopeName)
+}
+
+// AssertNamedWriteGlobs enforces a named path scope's globs alone, for a path
+// whose parent containment the caller already verified without following the
+// final component.
+func (b *Boundary) AssertNamedWriteGlobs(relPath, scopeName string) error {
+	if strings.ContainsRune(relPath, 0) {
+		return fmt.Errorf("path contains NUL byte")
+	}
+	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
+		return fmt.Errorf("%w: %q", ErrPathEscape, relPath)
+	}
 	if b.pathScopes == nil {
 		return fmt.Errorf("path scopes not configured")
 	}
@@ -229,6 +242,19 @@ func (b *Boundary) WriteScopeForProfile(ctx context.Context, profileID string) (
 func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, profileID string) error {
 	if err := b.AssertPathAllowed(ctx, projectDir, relPath, PathOpWrite); err != nil {
 		return err
+	}
+	return b.AssertWriteGlobs(ctx, projectDir, relPath, profileID)
+}
+
+// AssertWriteGlobs enforces the profile's write globs and turn write pin alone,
+// for a path whose parent containment the caller already verified without
+// following the final component.
+func (b *Boundary) AssertWriteGlobs(ctx context.Context, projectDir, relPath, profileID string) error {
+	if strings.ContainsRune(relPath, 0) {
+		return fmt.Errorf("path contains NUL byte")
+	}
+	if settingsoverlay.IsRecoveryRelPath(relPath) || settingsoverlay.HasRecoverySegment(relPath) {
+		return newOutsideWriteScope(relPath, profileID)
 	}
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {

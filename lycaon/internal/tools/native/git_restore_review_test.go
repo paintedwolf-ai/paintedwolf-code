@@ -99,3 +99,115 @@ func TestGitRestoreReviewMultiRootWorkerSecondFolder(t *testing.T) {
 		t.Fatalf("restored body = %q, want %q", string(gotBody), "package second\n")
 	}
 }
+
+func TestGitRestoreReviewSymlinksAndEscapingParent(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	branch := filepath.Join(base, "branch")
+	outside := t.TempDir()
+	for _, dir := range []string{project, branch} {
+		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o755))
+	}
+
+	gittest.Init(t, branch)
+	gittest.Run(t, branch, "config", "user.name", "Test")
+	gittest.Run(t, branch, "config", "user.email", "test@example.com")
+
+	testutil.FailErr(t, "write target", os.WriteFile(filepath.Join(branch, "target.txt"), []byte("target\n"), 0o644))
+	testutil.FailErr(t, "write other", os.WriteFile(filepath.Join(branch, "other.txt"), []byte("other\n"), 0o644))
+	testutil.FailErr(t, "create in-project link", os.Symlink("target.txt", filepath.Join(branch, "in-project-link")))
+	testutil.FailErr(t, "create dangling link", os.Symlink("missing-initial.txt", filepath.Join(branch, "dangling-link")))
+	gittest.Run(t, branch, "add", "--", "target.txt", "other.txt", "in-project-link", "dangling-link")
+	gittest.Run(t, branch, "commit", "-m", "initial")
+
+	canonBranch := branch
+	if resolved, err := filepath.EvalSymlinks(branch); err == nil {
+		canonBranch = resolved
+	}
+
+	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}
+	makeTC := func(profile string, review func(context.Context, []tools.FileChange) error) tools.ToolContext {
+		return tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:            roots,
+				ActiveRootID:     "primary",
+				WorkerBranchRoot: branch,
+				BranchWorkspace:  testutil.CompleteBranchWorkspace{},
+			},
+			Identity: tools.InvocationIdentity{
+				WorkerJobID: "worker-1",
+				Agent:       profile,
+			},
+			Files: tools.InvocationFiles{
+				FileChangeReview: review,
+			},
+		}
+	}
+
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "only-links", Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"in-project-link", "dangling-link"}},
+		{ID: "only-target", Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"target.txt", "other.txt"}},
+		{ID: "all", Tools: map[string]bool{"git_restore": true}, WriteGlobs: []string{"**"}},
+	})
+	mutations := GitMutations{Git: git.NewManager(), Boundary: boundary}
+
+	// 1. A link inside the project: review shows the link itself, not its target,
+	// and profile scope is checked on the link path.
+	testutil.FailErr(t, "remove in-project link", os.Remove(filepath.Join(branch, "in-project-link")))
+	testutil.FailErr(t, "repoint in-project link", os.Symlink("other.txt", filepath.Join(branch, "in-project-link")))
+
+	if _, err := mutations.Restore(t.Context(), makeTC("only-target", func(context.Context, []tools.FileChange) error {
+		return nil
+	}), git.GitRestoreOpts{Paths: []string{"."}, Worktree: true}); err == nil {
+		t.Fatal("restore of in-project-link succeeded under target-only profile; expected denial")
+	}
+
+	var reviewed []tools.FileChange
+	_, err := mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
+		reviewed = append(reviewed, changes...)
+		return nil
+	}), git.GitRestoreOpts{Paths: []string{"."}, Worktree: true})
+	testutil.FailErr(t, "restore in-project link", err)
+	wantInProjectLink := filepath.Join(canonBranch, "in-project-link")
+	if len(reviewed) != 1 || reviewed[0].Path != wantInProjectLink || reviewed[0].Preview.Path != wantInProjectLink {
+		t.Fatalf("in-project link review = %+v, want single change at %q", reviewed, wantInProjectLink)
+	}
+	gotTarget, err := os.Readlink(filepath.Join(branch, "in-project-link"))
+	testutil.FailErr(t, "read restored in-project link", err)
+	if gotTarget != "target.txt" {
+		t.Fatalf("restored in-project link target = %q, want %q", gotTarget, "target.txt")
+	}
+
+	// 2. A link with a missing target is admitted and reviewed at the link path.
+	testutil.FailErr(t, "remove dangling link", os.Remove(filepath.Join(branch, "dangling-link")))
+	testutil.FailErr(t, "repoint dangling link", os.Symlink("missing-updated.txt", filepath.Join(branch, "dangling-link")))
+
+	reviewed = nil
+	_, err = mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
+		reviewed = append(reviewed, changes...)
+		return nil
+	}), git.GitRestoreOpts{Paths: []string{"."}, Worktree: true})
+	testutil.FailErr(t, "restore dangling link", err)
+	wantDanglingLink := filepath.Join(canonBranch, "dangling-link")
+	if len(reviewed) != 1 || reviewed[0].Path != wantDanglingLink || reviewed[0].Preview.Path != wantDanglingLink {
+		t.Fatalf("dangling link review = %+v, want single change at %q", reviewed, wantDanglingLink)
+	}
+	gotTarget, err = os.Readlink(filepath.Join(branch, "dangling-link"))
+	testutil.FailErr(t, "read restored dangling link", err)
+	if gotTarget != "missing-initial.txt" {
+		t.Fatalf("restored dangling link target = %q, want %q", gotTarget, "missing-initial.txt")
+	}
+
+	// 3. A linked parent folder that leads outside the project is still refused.
+	testutil.FailErr(t, "create escaping parent link", os.Symlink(outside, filepath.Join(branch, "escape-dir")))
+	err = reviewGitFiles(t.Context(), makeTC("all", func(context.Context, []tools.FileChange) error {
+		return nil
+	}), boundary, "git_restore", []git.RestoreFile{{
+		Path:   "escape-dir/file.txt",
+		Before: git.RestoreContent{Exists: true, Bytes: []byte("before\n")},
+		After:  git.RestoreContent{Exists: true, Bytes: []byte("after\n")},
+	}})
+	if err == nil {
+		t.Fatal("reviewGitFiles succeeded through a symlinked parent leading outside the project; expected refusal")
+	}
+}
