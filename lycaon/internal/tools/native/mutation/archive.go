@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -219,7 +220,7 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 		if out[i].dir {
 			continue
 		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, out[i].source.Resolved.Abs, false); err != nil {
+		if err := native.SaveResolvedDrafts(inv.ctx, inv.tc, out[i].source.Resolved, false); err != nil {
 			return nil, err
 		}
 		data, _, err := readOpened(out[i].source, budget.maxBytes-budget.bytes, budget.limitBytes)

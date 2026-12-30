@@ -168,8 +168,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 		return commandprogram.Produced(ownerFailure(err), err)
 	}
 	definition := definitions[spec.Name]
-	mode := selectEffectMode(spec, request.EffectMode)
-	bound, err := d.bindOperation(ctx, definition, spec, mode, request)
+	bound, err := d.bindHostStage(ctx, definition, spec, request)
 	if err != nil {
 		return commandprogram.Produced(ownerFailure(err), err)
 	}

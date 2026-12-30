@@ -51,7 +51,7 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 		for i, path := range operands {
 			add(path, argv.Command == "mv" || i == len(operands)-1)
 		}
-		for _, path := range replacedIn(paths.Cwd().Abs, operands.Values()) {
+		for _, path := range destinationsIn(paths.Cwd().Abs, operands.Values()) {
 			add(commandprogram.Field{Value: path}, true)
 		}
 	case "chmod", "chown":
@@ -154,8 +154,8 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 	return targets
 }
 
-// replacedIn returns the entries a copy or move into a folder replaces there.
-func replacedIn(cwd string, operands []string) []string {
+// destinationsIn returns the entries a copy or move into a folder writes there.
+func destinationsIn(cwd string, operands []string) []string {
 	if len(operands) < 2 {
 		return nil
 	}
@@ -169,12 +169,9 @@ func replacedIn(cwd string, operands []string) []string {
 	if info, err := os.Stat(at(folder)); err != nil || !info.IsDir() {
 		return nil
 	}
-	var replaced []string
+	destinations := make([]string, 0, len(operands)-1)
 	for _, source := range operands[:len(operands)-1] {
-		entry := filepath.Join(folder, filepath.Base(at(source)))
-		if _, err := os.Lstat(at(entry)); err == nil {
-			replaced = append(replaced, entry)
-		}
+		destinations = append(destinations, filepath.Join(folder, filepath.Base(at(source))))
 	}
-	return replaced
+	return destinations
 }

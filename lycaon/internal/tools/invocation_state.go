@@ -203,7 +203,7 @@ func (r *ProgramReads) Rewritten(path string) {
 // such command.
 func (tc *ToolContext) AdoptProgramReads(at string, use toolcontract.ReadUse) bool {
 	r := tc.Files.ProgramReads
-	if r == nil || use.MaySend {
+	if r == nil {
 		return false
 	}
 	r.mu.Lock()
@@ -211,6 +211,9 @@ func (tc *ToolContext) AdoptProgramReads(at string, use toolcontract.ReadUse) bo
 	access := slices.Clone(tc.Files.ApprovedFileAccess)
 	for _, place := range r.opened {
 		if place.at != "" && place.at != at || slices.Contains(access, place.Place) {
+			continue
+		}
+		if use.MaySend && (place.at == "" || place.at != at) {
 			continue
 		}
 		if place.Sensitive && place.at == "" && !use.OnlyReads || !place.Unchanged() {

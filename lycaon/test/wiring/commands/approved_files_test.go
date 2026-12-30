@@ -463,9 +463,8 @@ func TestAnAnswerAboutASensitiveFileOpensThatFileForReading(t *testing.T) {
 		"a redirect into a file":    {[]string{"cat FILE; tee kept < FILE"}, 2},
 		"a redirect of a group":     {[]string{"cat FILE; { wc -l; } < FILE"}, 2},
 		"a redirect of a loop":               {[]string{"cat FILE; while read -r line; do echo x; done < FILE"}, 2},
-		"a redirect of a function":           {[]string{"show() { wc -l; }; cat FILE; show < FILE"}, 2},
-		"a redirect of a shadowing function": {[]string{"cat() { wc -l; }; head -n 1 FILE; cat < FILE"}, 2},
-		"a group in a loop":                  {[]string{"for i in 1 2 3; do { wc -l; } < FILE; done"}, 1},
+		"a redirect of a function": {[]string{"show() { wc -l; }; cat FILE; show < FILE"}, 2},
+		"a group in a loop":        {[]string{"for i in 1 2 3; do { wc -l; } < FILE; done"}, 1},
 		"another file in its place":          {[]string{"cat FILE; mv DIR/other FILE; cat FILE"}, 3},
 		"new content in its place":           {[]string{"cat FILE; sed -i s/alpha/beta/ FILE; cat FILE"}, 2},
 		"another sensitive file":    {[]string{"cat FILE; cat DIR/server.pem"}, 2},
@@ -489,6 +488,16 @@ func TestAnAnswerAboutASensitiveFileOpensThatFileForReading(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a redirect of a shadowing function is refused at parse time", func(t *testing.T) {
+		s := programCalls(t, p, strings.NewReplacer("FILE", "sub/.env", "DIR", "sub"), []string{"cat() { wc -l; }; head -n 1 FILE; cat < FILE"})
+		seedSensitive(t, s.dir)
+		if plans := allowEveryCard(t, s); len(plans) != 0 {
+			t.Errorf("%d approvals, want 0: %v", len(plans), asked(plans))
+		}
+		if body := s.result(t); !strings.Contains(body, "COMMAND_SYNTAX_UNSUPPORTED") {
+			t.Errorf("result = %q, want COMMAND_SYNTAX_UNSUPPORTED", body)
+		}
+	})
 }
 
 // An approved command that sends a file sends what the card showed.

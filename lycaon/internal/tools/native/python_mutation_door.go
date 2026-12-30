@@ -242,7 +242,17 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	from := d.mutationTargetFor(srcRoot, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
+	var summary deleteTreeSummary
+	if plan.SourceIsDir {
+		if info, statErr := os.Lstat(to.Abs); statErr == nil && info.IsDir() {
+			id, idErr := selectedFolder(to.Abs)
+			if idErr != nil {
+				return pythondocuments.PublishResult{}, idErr
+			}
+			summary = deleteTreeSummary{identity: id}
+		}
+	}
+	if err := renameAgentEntry(ctx, d.tctx, from, to, summary, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	if plan.SourceIsDir {
