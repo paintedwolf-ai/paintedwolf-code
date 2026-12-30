@@ -1213,6 +1213,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 							Name: "wait",
 							Args: map[string]any{
 								"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+								"timeout_ms": 1800000,
 							},
 						},
 					}, "")
