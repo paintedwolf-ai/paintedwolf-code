@@ -30,22 +30,15 @@ func newQuestionReadersBinder(database db.Handle) func(*recordrelations.Reach, *
 		HasPendingUserInput: pendingUserInput,
 	}
 	return func(reach *recordrelations.Reach, readers *recordrelations.Readers) {
-		questionrelations.BindReaders(readers, func(ctx context.Context) (questionrelations.ReaderContext, error) {
-			tx, owned, err := db.PinReadSnapshot(ctx, database)
-			if err != nil {
-				return questionrelations.ReaderContext{}, err
-			}
-			var release func()
-			if owned {
-				release = func() { _ = tx.Rollback() }
-			}
-			return questionrelations.ReaderContext{
-				Tx:      tx,
-				Reach:   *reach,
-				Guards:  guards,
-				Clock:   questionrelations.ClockFrom(ctx),
-				Release: release,
-			}, nil
+		questionrelations.BindReaders(readers, func(ctx context.Context, read func(questionrelations.ReaderContext) error) error {
+			return db.InReadSnapshot(ctx, database, func(tx *sql.Tx) error {
+				return read(questionrelations.ReaderContext{
+					Tx:     tx,
+					Reach:  *reach,
+					Guards: guards,
+					Clock:  questionrelations.ClockFrom(ctx),
+				})
+			})
 		})
 	}
 }

@@ -45,7 +45,9 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 	readers := questionReaders(store, reach)
 
-	reqs, _, err := readers.Requirements(ctx, recordrelations.Request{})
+	statement, scope := db.WithReadScope(ctx)
+	defer scope.Close()
+	reqs, _, err := readers.Requirements(statement, recordrelations.Request{})
 	testutil.FailErr(t, "read initial requirements", err)
 	got := map[string]string{}
 	for _, r := range reqs {
@@ -56,7 +58,14 @@ func TestHostRecordReadersAssemblyAndGuardFacts(t *testing.T) {
 	}
 
 	setPendingFeedback(t, store, "coord-1", true)
-	reqs, _, err = readers.Requirements(ctx, recordrelations.Request{Equal: map[string]any{"kind": "user_input"}})
+	userInput := recordrelations.Request{Equal: map[string]any{"kind": "user_input"}}
+	reqs, _, err = readers.Requirements(statement, userInput)
+	testutil.FailErr(t, "reread user input in the original statement", err)
+	if len(reqs) != 1 || reqs[0].State != "met" {
+		t.Fatalf("statement saw feedback committed after it began: %+v", reqs)
+	}
+	scope.Close()
+	reqs, _, err = readers.Requirements(ctx, userInput)
 	testutil.FailErr(t, "read user_input open", err)
 	if len(reqs) != 1 || reqs[0].State != "open" {
 		t.Fatalf("user_input with pending feedback = %+v, want open", reqs)

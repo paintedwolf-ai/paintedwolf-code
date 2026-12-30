@@ -48,15 +48,6 @@ type ReaderContext struct {
 	Reach  recordrelations.Reach
 	Guards GuardFacts
 	Clock  Clock
-	// Release, when non-nil, is invoked by BindReaders after the relation read.
-	// It does nothing while Tx belongs to the statement.
-	Release func()
-}
-
-func (rc ReaderContext) release() {
-	if rc.Release != nil {
-		rc.Release()
-	}
 }
 
 func (rc ReaderContext) nowUTC() time.Time {
@@ -74,31 +65,32 @@ func (rc ReaderContext) isWorker() bool {
 	return rc.Reach.Topology.IsWorker
 }
 
-// BindReaders attaches all computed question, detail, and time relation
-// readers to readers using the provided factory that returns the active
-// ReaderContext for the statement.
-func BindReaders(readers *recordrelations.Readers, getCtx func(context.Context) (ReaderContext, error)) {
-	if readers == nil || getCtx == nil {
+type readScope func(context.Context, func(ReaderContext) error) error
+
+// BindReaders runs each relation inside the statement's read scope.
+func BindReaders(readers *recordrelations.Readers, within readScope) {
+	if readers == nil || within == nil {
 		return
 	}
-	readers.Tasks = bindReader(getCtx, ReadTasks)
-	readers.Events = bindReader(getCtx, ReadEvents)
+	readers.Tasks = bindReader(within, ReadTasks)
+	readers.Events = bindReader(within, ReadEvents)
 	readers.EventsBounds = func(ctx context.Context) (recordrelations.Bounds, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return recordrelations.Bounds{}, err
-		}
-		defer rc.release()
-		return ReadEventBounds(ctx, rc)
+		var bounds recordrelations.Bounds
+		err := within(ctx, func(rc ReaderContext) error {
+			var err error
+			bounds, err = ReadEventBounds(ctx, rc)
+			return err
+		})
+		return bounds, err
 	}
-	readers.Requirements = bindReader(getCtx, ReadRequirements)
-	readers.WorkerDetails = bindReader(getCtx, complete(ReadWorkerDetails))
-	readers.ScanDetails = bindReader(getCtx, complete(ReadScanDetails))
-	readers.DecisionDetails = bindReader(getCtx, complete(ReadDecisionDetails))
-	readers.Elapsed = bindReader(getCtx, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
+	readers.Requirements = bindReader(within, ReadRequirements)
+	readers.WorkerDetails = bindReader(within, complete(ReadWorkerDetails))
+	readers.ScanDetails = bindReader(within, complete(ReadScanDetails))
+	readers.DecisionDetails = bindReader(within, complete(ReadDecisionDetails))
+	readers.Elapsed = bindReader(within, complete(func(_ context.Context, rc ReaderContext, _ recordrelations.Request) ([]recordrelations.ElapsedRow, error) {
 		return ReadElapsed(rc), nil
 	}))
-	readers.Calendar = bindReader(getCtx, complete(func(_ context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
+	readers.Calendar = bindReader(within, complete(func(_ context.Context, rc ReaderContext, req recordrelations.Request) ([]recordrelations.CalendarRow, error) {
 		return ReadCalendar(rc, req)
 	}))
 }
@@ -114,15 +106,17 @@ func complete[R any](read func(context.Context, ReaderContext, recordrelations.R
 }
 
 func bindReader[R any](
-	getCtx func(context.Context) (ReaderContext, error), read relationReader[R],
+	within readScope, read relationReader[R],
 ) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
-		rc, err := getCtx(ctx)
-		if err != nil {
-			return nil, nil, err
-		}
-		defer rc.release()
-		return read(ctx, rc, req)
+		var rows []R
+		var gaps []recordrelations.Incomplete
+		err := within(ctx, func(rc ReaderContext) error {
+			var err error
+			rows, gaps, err = read(ctx, rc, req)
+			return err
+		})
+		return rows, gaps, err
 	}
 }
 
