@@ -7850,6 +7850,8 @@ export interface components {
              * @description Historical result bodies were removed by an explicit retention policy at this time.
              */
             detail_pruned_at?: string;
+            /** @description True when finding details or counts for this scan are unavailable to the caller, so zero counts do not mean zero findings. */
+            details_unavailable?: boolean;
             canonical_path?: string;
             categories: components["schemas"]["ScanCategory"][];
             scanner_id?: string;
@@ -8093,6 +8095,8 @@ export interface components {
             total_match: number;
             truncated?: boolean;
             next_cursor?: string;
+            /** @description True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings. */
+            details_unavailable?: boolean;
             /** @description Findings fixed since the requested time, as they were last observed. */
             fixed_findings?: components["schemas"]["SecurityFinding"][];
         };

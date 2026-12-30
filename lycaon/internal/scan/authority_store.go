@@ -486,18 +486,36 @@ func (s *RunStore) FinalizeFailure(ctx context.Context, claimed *api.CodeScan, s
 	return won && err == nil, err
 }
 
+// PendingFailureCommit records the exact terminal fields committed by
+// FinalizePendingFailure so callers falling back after a reread error publish
+// the same values that were persisted.
+type PendingFailureCommit struct {
+	Won            bool
+	Status         api.CodeScanStatus
+	FailureCode    string
+	Error          string
+	CoverageStatus api.ScanCoverageStatus
+	CompletedAt    time.Time
+}
+
 // FinalizePendingFailure records a typed failure before a job is claimed.
-func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message string) (bool, error) {
+func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message string) (PendingFailureCommit, error) {
 	id = strings.TrimSpace(id)
 	code = strings.TrimSpace(code)
 	if id == "" || code == "" {
-		return false, fmt.Errorf("scan id and failure code required")
+		return PendingFailureCommit{}, fmt.Errorf("scan id and failure code required")
 	}
-	won := false
+	trimmedMessage := strings.TrimSpace(message)
+	var committed PendingFailureCommit
 	err := s.tx.inTx(ctx, func(qtx *db.Queries, tx *sql.Tx) error {
+		completedAt := time.Now().UTC()
+		formatted := timelayout.Format(completedAt)
+		if parsed, parseErr := time.Parse(timelayout.Layout, formatted); parseErr == nil {
+			completedAt = parsed
+		}
 		changed, err := qtx.MarkPendingScanFailed(ctx, db.MarkPendingScanFailedParams{
-			Error:       db.NullString(strings.TrimSpace(message)),
-			CompletedAt: db.NullString(timelayout.Format(time.Now().UTC())), ID: id,
+			Error:       db.NullString(trimmedMessage),
+			CompletedAt: db.NullString(formatted), ID: id,
 		})
 		if err != nil || changed != 1 {
 			return err
@@ -507,10 +525,20 @@ func (s *RunStore) FinalizePendingFailure(ctx context.Context, id, code, message
 		}); err != nil {
 			return err
 		}
-		won = true
+		committed = PendingFailureCommit{
+			Won:            true,
+			Status:         api.CodeScanStatusFailed,
+			FailureCode:    code,
+			Error:          trimmedMessage,
+			CoverageStatus: api.ScanCoverageUnavailable,
+			CompletedAt:    completedAt,
+		}
 		return s.tx.emitScanTx(ctx, tx, id)
 	})
-	return won && err == nil, err
+	if err != nil {
+		return PendingFailureCommit{}, err
+	}
+	return committed, nil
 }
 
 func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, findings []api.SecurityFinding, warnings []api.ScanWarning, coverage api.ScanCoverageStatus) (string, []api.SecurityFinding, api.ScanCoverageStatus, error) {

@@ -146,9 +146,6 @@ func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
 	if scan.FindingsStored != nil {
 		return *scan.FindingsStored, true
 	}
-	if scan.FindingsCount > 0 {
-		return scan.FindingsCount, true
-	}
 	return 0, false
 }
 

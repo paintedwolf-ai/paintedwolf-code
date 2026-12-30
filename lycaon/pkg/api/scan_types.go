@@ -128,18 +128,19 @@ const (
 )
 
 type CodeScan struct {
-	DetailPrunedAt string             `json:"detail_pruned_at,omitempty"`
-	ID             string             `json:"id"`
-	CanonicalPath  string             `json:"canonical_path,omitempty"`
-	Categories     []ScanCategory     `json:"categories"`
-	ScannerID      string             `json:"scanner_id,omitempty"`
-	ClaimedBy      string             `json:"-"`
-	ClaimToken     string             `json:"-"`
-	Attempt        int                `json:"-"`
-	HeartbeatAt    *time.Time         `json:"-"`
-	LeaseExpiresAt *time.Time         `json:"-"`
-	Runtime        *ScanRuntimePolicy `json:"runtime,omitempty"`
-	Progress       *ScanProgress      `json:"progress,omitempty"`
+	DetailPrunedAt     string             `json:"detail_pruned_at,omitempty"`
+	DetailsUnavailable bool               `json:"details_unavailable,omitempty"`
+	ID                 string             `json:"id"`
+	CanonicalPath      string             `json:"canonical_path,omitempty"`
+	Categories         []ScanCategory     `json:"categories"`
+	ScannerID          string             `json:"scanner_id,omitempty"`
+	ClaimedBy          string             `json:"-"`
+	ClaimToken         string             `json:"-"`
+	Attempt            int                `json:"-"`
+	HeartbeatAt        *time.Time         `json:"-"`
+	LeaseExpiresAt     *time.Time         `json:"-"`
+	Runtime            *ScanRuntimePolicy `json:"runtime,omitempty"`
+	Progress           *ScanProgress      `json:"progress,omitempty"`
 	// Delta is present on a path-scoped scan that compared each changed file
 	// with the version its scanner last covered.
 	Delta         *ScanDelta     `json:"delta,omitempty"`

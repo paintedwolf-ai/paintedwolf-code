@@ -8663,6 +8663,8 @@ type ScanQueryResponse struct {
 	TotalMatch int                   `json:"total_match"`
 	Truncated  bool                  `json:"truncated,omitempty"`
 	NextCursor string                `json:"next_cursor,omitempty"`
+	// True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings.
+	DetailsUnavailable bool `json:"details_unavailable,omitempty"`
 	// Findings fixed since the requested time, as they were last observed.
 	FixedFindings []SecurityFinding `json:"fixed_findings,omitempty"`
 }

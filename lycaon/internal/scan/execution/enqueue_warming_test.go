@@ -145,6 +145,7 @@ func TestWarmingPublishFailureFallsBackWhenSecondReadFails(t *testing.T) {
 	runner.getScanForNotify = func(ctx context.Context, id string) (*api.CodeScan, error) {
 		reads++
 		if reads == 2 {
+			time.Sleep(2 * time.Millisecond)
 			return nil, errors.New("simulated post-finalize read failure")
 		}
 		return store.Reads.Get(ctx, id)
@@ -158,16 +159,27 @@ func TestWarmingPublishFailureFallsBackWhenSecondReadFails(t *testing.T) {
 	if reads != 2 {
 		t.Fatalf("read count = %d, want 2 (pre-finalize + post-finalize)", reads)
 	}
+	stored, err := store.Reads.Get(t.Context(), rec.ID)
+	testutil.FailErr(t, "load persisted failed scan", err)
+	if stored == nil || stored.CompletedAt == nil {
+		t.Fatalf("persisted scan = %+v, want failed with completed_at", stored)
+	}
 	select {
 	case notified := <-terminal:
 		if notified.ID != rec.ID || notified.Status != api.CodeScanStatusFailed {
 			t.Fatalf("terminal notification = %+v, want failed", notified)
 		}
-		if notified.FailureCode != scanbase.FailureSourceUnavailable {
-			t.Fatalf("fallback notification failure code = %q, want %q", notified.FailureCode, scanbase.FailureSourceUnavailable)
+		if notified.FailureCode != scanbase.FailureSourceUnavailable || notified.FailureCode != stored.FailureCode {
+			t.Fatalf("fallback notification failure code = %q, stored = %q, want %q", notified.FailureCode, stored.FailureCode, scanbase.FailureSourceUnavailable)
 		}
-		if notified.Error == "" || notified.CompletedAt == nil {
-			t.Fatalf("fallback notification missing error or completed_at: %+v", notified)
+		if notified.CoverageStatus != api.ScanCoverageUnavailable || notified.CoverageStatus != stored.CoverageStatus {
+			t.Fatalf("fallback notification coverage_status = %q, stored = %q, want %q", notified.CoverageStatus, stored.CoverageStatus, api.ScanCoverageUnavailable)
+		}
+		if notified.Error != stored.Error {
+			t.Fatalf("fallback notification error = %q, stored = %q", notified.Error, stored.Error)
+		}
+		if notified.CompletedAt == nil || !notified.CompletedAt.Equal(*stored.CompletedAt) {
+			t.Fatalf("fallback notification completed_at = %v, stored = %v", notified.CompletedAt, stored.CompletedAt)
 		}
 	default:
 		t.Fatal("fallback notification was not sent when second read failed")

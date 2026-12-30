@@ -159,13 +159,51 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		withheld = withheld || dropped
 	}
 
+	if scoped.Delta != nil {
+		deltaCopy := *scoped.Delta
+		if len(deltaCopy.UnavailablePaths) > 0 {
+			kept := folder.Inventory.PathsReadable(deltaCopy.UnavailablePaths)
+			if len(kept) < len(deltaCopy.UnavailablePaths) {
+				withheld = true
+			}
+			deltaCopy.UnavailablePaths = kept
+		}
+		scoped.Delta = &deltaCopy
+	}
+
 	if !counts.Known {
 		scoped.Findings = nil
 		scoped.FindingsCount = 0
 		scoped.FindingsStored = nil
 		scoped.FindingsByLevel = nil
+		scoped.FindingsByKind = nil
+		scoped.UnmappedCount = 0
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
+	} else if withheld || folder.Inventory.Limited() {
+		if len(scoped.Findings) > 0 {
+			scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+			scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		} else {
+			scoped.FindingsByKind = nil
+			scoped.UnmappedCount = 0
+		}
+	} else if len(scoped.Findings) > 0 {
+		if len(scoped.FindingsByKind) == 0 {
+			scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+		}
+		if scoped.UnmappedCount == 0 {
+			scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		}
+	}
+	if withheld || folder.Inventory.Limited() || !counts.Known {
+		scoped.FindingsMerged = 0
+		if scoped.Delta != nil {
+			scoped.Delta.Counts = nil
+		}
+	}
+	if counts.Unchecked || (scoped.Status == api.CodeScanStatusComplete && !counts.Known) {
+		scoped.DetailsUnavailable = true
 	}
 	if withheld || !counts.Known {
 		// Never expose raw unscoped result JSON alongside narrowed or unverified data.
