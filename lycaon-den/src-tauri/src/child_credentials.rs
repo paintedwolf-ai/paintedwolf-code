@@ -20,16 +20,31 @@ pub(crate) fn prepare(command: &mut Command) {
 // No allocator, locks, environment lookup or arbitrary callback runs there.
 #[cfg(target_os = "linux")]
 unsafe fn drop_groups() -> libc::c_int {
-    let gid = libc::getgid();
-    if libc::syscall(libc::SYS_setresgid, gid, gid, gid) != 0 {
+    drop_groups_with(
+        || libc::getgid(),
+        |r, e, s| libc::syscall(libc::SYS_setresgid, r, e, s) as libc::c_int,
+        |r, e, s| libc::syscall(libc::SYS_getresgid, r, e, s) as libc::c_int,
+        || *libc::__errno_location() = libc::EPERM,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn drop_groups_with(
+    getgid: impl FnOnce() -> libc::gid_t,
+    setresgid: impl FnOnce(libc::gid_t, libc::gid_t, libc::gid_t) -> libc::c_int,
+    getresgid: impl FnOnce(&mut libc::gid_t, &mut libc::gid_t, &mut libc::gid_t) -> libc::c_int,
+    set_eperm: impl FnOnce(),
+) -> libc::c_int {
+    let gid = getgid();
+    if setresgid(gid, gid, gid) != 0 {
         return -1;
     }
     let (mut real, mut effective, mut saved): (libc::gid_t, libc::gid_t, libc::gid_t) = (0, 0, 0);
-    if libc::syscall(libc::SYS_getresgid, &mut real, &mut effective, &mut saved) != 0 {
+    if getresgid(&mut real, &mut effective, &mut saved) != 0 {
         return -1;
     }
     if (real, effective, saved) != (gid, gid, gid) {
-        *libc::__errno_location() = libc::EPERM;
+        set_eperm();
         return -1;
     }
     0
@@ -66,6 +81,52 @@ mod tests {
         assert!(result.status.success(), "child failed: {}\n{stdout}\n{stderr}", result.status);
         assert!(stdout.lines().any(|line| line == format!("observed-groups={gid},{gid},{gid}")),
             "child of gid {gid} reported:\n{stdout}\n{stderr}");
+    }
+
+    #[test]
+    fn drop_groups_normalizes_differing_effective_and_saved_gids_and_fails_closed() {
+        let cur = std::cell::Cell::new((1000u32, 2000u32, 2000u32));
+        let mut eperm_set = false;
+        let rc = drop_groups_with(
+            || cur.get().0,
+            |r, e, s| {
+                cur.set((r, e, s));
+                0
+            },
+            |r, e, s| {
+                let (cr, ce, cs) = cur.get();
+                *r = cr;
+                *e = ce;
+                *s = cs;
+                0
+            },
+            || eperm_set = true,
+        );
+        assert_eq!(rc, 0);
+        assert_eq!(cur.get(), (1000, 1000, 1000));
+        assert!(!eperm_set);
+
+        // If setresgid leaves a differing effective group, readback refuses with EPERM.
+        let mut eperm_set = false;
+        let rc = drop_groups_with(
+            || 1000,
+            |_, _, _| 0,
+            |r, e, s| {
+                *r = 1000;
+                *e = 2000;
+                *s = 1000;
+                0
+            },
+            || eperm_set = true,
+        );
+        assert_eq!(rc, -1);
+        assert!(eperm_set);
+
+        // If setresgid itself fails, drop_groups refuses.
+        assert_eq!(
+            drop_groups_with(|| 1000, |_, _, _| -1, |_, _, _| 0, || {}),
+            -1
+        );
     }
 
     #[test]
