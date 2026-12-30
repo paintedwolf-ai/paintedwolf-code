@@ -75,7 +75,11 @@ func requireWellFormed(t *testing.T, files workspace) {
 	t.Helper()
 	p := New()
 	for path, code := range files {
-		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: filekind.LanguageForPath(path)}, []byte(code))
+		lang := filekind.LanguageForPath(path)
+		if lang == "" {
+			continue
+		}
+		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: lang}, []byte(code))
 		if err != nil || syn.Malformed {
 			t.Fatalf("invalid source %s: %v", path, err)
 		}

@@ -18,14 +18,20 @@ type document struct {
 	py            pythonModule
 	directProof   bool
 	directImports bool
+	// goImports holds the paths of the imports that are written without a name.
+	goImports []string
+	// goImportNodes holds the node of each of them.
+	goImportNodes []int
 	reexports     map[symbol]imported
-	packageName   string
-	aliases       map[string]string
-	unit          *unit
-	circuit       circuit
-	analysis      *analysis
-	provider      descriptor
-	module        string
+	// stars holds the modules this one exports with export *.
+	stars       []string
+	packageName string
+	aliases     map[string]string
+	unit        *unit
+	circuit     circuit
+	analysis    *analysis
+	provider    descriptor
+	module      string
 	// bound lists the imports of a file that is analyzed alone, and those of
 	// a Protocol Buffers file.
 	bound []boundImport
@@ -126,12 +132,14 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	if !a.alone {
 		names := a.layout.moduleNames(u.file)
 		d.module = names[0]
-		for _, name := range names {
-			key := moduleKey(u.file.Lang, name)
-			a.modules[key] = append(a.modules[key], d)
+		if d.provider.module != goDirectory {
+			for _, name := range a.layout.moduleKeys(u.file) {
+				key := moduleKey(u.file.Lang, name)
+				a.modules[key] = append(a.modules[key], d)
+			}
 		}
 	}
-	for _, rel := range semantic {
+	for _, rel := range syntactic {
 		if !a.request[rel] {
 			continue
 		}

@@ -119,9 +119,9 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 		}
 		return origCapture(ctx, path)
 	}
-	filesA, err := viewA.Files(t.Context())
+	filesA, err := viewA.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list A", err)
-	filesA2, err := viewA.Files(t.Context())
+	filesA2, err := viewA.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list A repeat", err)
 	if diskReads != 1 || len(filesA) != 3 || len(filesA2) != 3 {
 		t.Fatalf("unexpected reads=%d len=%d/%d", diskReads, len(filesA), len(filesA2))
@@ -156,7 +156,7 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	}
 
 	narrowView, _, _ := scopedSource(t, root, tc)
-	narrowFiles, err := narrowView.FilesAt(t.Context(), "big/huge.go")
+	narrowFiles, err := narrowView.FilesAt(t.Context(), graph.ReadsPath, "big/huge.go")
 	testutil.FailErr(t, "FilesAt oversized", err)
 	if len(narrowFiles) != 1 || narrowFiles[0] != bigFileA {
 		t.Fatalf("FilesAt mismatch: %+v", narrowFiles)
@@ -166,7 +166,7 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	testutil.FailErr(t, "chtimes B", os.Chtimes(bigPath, fixedTime, fixedTime))
 
 	viewB, srcB, _ := scopedSource(t, root, tc)
-	filesB, err := viewB.Files(t.Context())
+	filesB, err := viewB.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list B", err)
 	var bigFileB graph.File
 	for _, f := range filesB {
@@ -235,7 +235,7 @@ func TestOversizedUnsavedDraftAndTailChange(t *testing.T) {
 	tc.Source.EditorDocuments = docs
 
 	viewA, srcA, _ := scopedSource(t, root, tc)
-	filesA, err := viewA.Files(t.Context())
+	filesA, err := viewA.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list draft A", err)
 	var hugeA graph.File
 	for _, f := range filesA {
@@ -279,7 +279,7 @@ func TestOversizedUnsavedDraftAndTailChange(t *testing.T) {
 	if snapB.ContentDigest == snapA.ContentDigest {
 		t.Fatalf("draft tail change did not change ContentDigest: %s", snapB.ContentDigest)
 	}
-	filesB, err := viewB.Files(t.Context())
+	filesB, err := viewB.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list draft B", err)
 	var hugeB graph.File
 	for _, f := range filesB {
@@ -314,7 +314,7 @@ func TestOversizedCrossingSizeLimitBothDirections(t *testing.T) {
 	for _, step := range steps {
 		testutil.FailErr(t, "write "+step.name, os.WriteFile(target, step.data, 0o600))
 		view, src, _ := scopedSource(t, root, tc)
-		files, err := view.Files(t.Context())
+		files, err := view.Files(t.Context(), graph.ReadsPath)
 		testutil.FailErr(t, "list "+step.name, err)
 		if len(files) != 1 || files[0].Size != int64(len(step.data)) || files[0].Digest != sha256Hex(step.data) {
 			t.Fatalf("%s: unexpected file=%+v", step.name, files)
@@ -360,7 +360,7 @@ func TestOversizedUnreadableFileRemainsPartial(t *testing.T) {
 		}
 		return orig(ctx, path)
 	}
-	files, err := view.Files(t.Context())
+	files, err := view.Files(t.Context(), graph.ReadsPath)
 	if !errors.Is(err, graph.ErrInventoryPartial) {
 		t.Fatalf("expected ErrInventoryPartial for unreadable file, got files=%v err=%v", files, err)
 	}
@@ -381,7 +381,7 @@ func TestOversizedClosedViewAndNormalHeader(t *testing.T) {
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
 	view, _, _ := scopedSource(t, root, tc)
-	files, err := view.Files(t.Context())
+	files, err := view.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list", err)
 	hdr, err := view.Header(t.Context(), files[0])
 	testutil.FailErr(t, "header normal", err)
@@ -488,7 +488,7 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 		defer src.Close()
 		snap, err := src.Load(ctx, []string{"files", "calls"})
 		testutil.FailErr(t, "load "+snapshotID, err)
-		files, err := v.Files(ctx)
+		files, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "files "+snapshotID, err)
 		var big graph.File
 		for _, f := range files {
@@ -524,7 +524,7 @@ func TestOversizedWarmedDigestConsumerInvalidatedOnTailChange(t *testing.T) {
 	defer srcB.Close()
 	snapB, err := srcB.Load(ctx, []string{"files", "calls"})
 	testutil.FailErr(t, "load s3", err)
-	filesB, err := vB.Files(ctx)
+	filesB, err := vB.Files(ctx, graph.ReadsPath)
 	testutil.FailErr(t, "files s3", err)
 	var bigB graph.File
 	for _, f := range filesB {
@@ -566,7 +566,7 @@ func TestOversizedHeaderExactBoundary(t *testing.T) {
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
 	view, _, _ := scopedSource(t, root, tc)
-	files, err := view.Files(t.Context())
+	files, err := view.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list boundary files", err)
 	if len(files) != 2 {
 		t.Fatalf("expected 2 boundary files, got %d", len(files))

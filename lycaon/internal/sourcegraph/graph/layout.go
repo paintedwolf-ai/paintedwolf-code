@@ -2,6 +2,7 @@ package graph
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -11,47 +12,83 @@ var layoutMarkers = map[string][]string{
 	"python": {"__init__.py"},
 	"rust":   {"lib.rs", "main.rs"},
 	"cairo":  {"lib.cairo"},
+	"swift":  {"Package.swift"},
 }
 
 type layoutRoot struct{ lang, dir string }
 
-// sourceLayout holds the marked directories of an inventory. Module names and
-// crate roots depend on files other than the one being named, so every
-// analysis of an inventory takes them from the same layout.
-type sourceLayout map[layoutRoot]bool
+// sourceLayout holds what an inventory's files say about the names of its
+// modules: the marked directories and the manifests. Names depend on files
+// other than the one being named, so every analysis of an inventory takes
+// them from the same layout.
+type sourceLayout struct {
+	marks  map[layoutRoot]bool
+	golang goModules
+	web    webLayout
+	crates crateLayout
+	dart   dartLayout
+	// entries holds the file a crate starts from, for the marked directories.
+	entries map[layoutRoot]string
+	rows    *packageRows
+	// stubs holds the Python stub files. Those with a source file beside them
+	// are true.
+	stubs map[string]bool
+	// unread gives the reason why a manifest could not be used.
+	unread map[string]string
+}
 
 func layoutOf(files []File) sourceLayout {
-	l := sourceLayout{}
+	unread := map[string]string{}
+	rows := &packageRows{}
+	l := sourceLayout{marks: map[layoutRoot]bool{}, golang: newGoModules(rows, unread), web: newWebLayout(rows, unread), crates: newCrateLayout(rows, unread), dart: dartLayout{map[string]*dartPackage{}, unread}, entries: map[layoutRoot]string{}, rows: rows, stubs: map[string]bool{}, unread: unread}
 	for _, f := range files {
 		l.mark(f)
+		if isStub(f) {
+			l.stubs[f.Path] = false
+		}
+	}
+	for _, f := range files {
+		if _, described := l.stubs[f.Path+"i"]; described {
+			l.stubs[f.Path+"i"] = true
+		}
 	}
 	return l
 }
+
+func isStub(f File) bool { return f.Lang == "python" && path.Ext(f.Path) == ".pyi" }
 
 func (l sourceLayout) mark(f File) {
 	dir := path.Dir(f.Path)
 	base := path.Base(f.Path)
 	for _, marker := range layoutMarkers[f.Lang] {
 		if base == marker {
-			l[layoutRoot{f.Lang, dir}] = true
+			at := layoutRoot{f.Lang, dir}
+			l.marks[at] = true
+			// Modules beside both belong to the library.
+			if l.entries[at] == "" || base == "lib.rs" {
+				l.entries[at] = f.Path
+			}
 		}
 	}
-	// Every file directly in src/bin is the root of its own binary crate,
-	// whose modules are named from that directory.
-	if f.Lang == "rust" && path.Base(dir) == "bin" && path.Base(path.Dir(dir)) == "src" {
-		l[layoutRoot{f.Lang, dir}] = true
+	if path.Join(path.Base(dir), base) == goVendored {
+		l.golang.vendors[path.Dir(dir)] = true
 	}
+	l.web.mark(f)
 }
 
-// markersAbove lists the paths outside f that can decide its names. A Python
-// package at the attached root has no name of its own.
-func markersAbove(f File) []string {
+// markersAbove lists the paths outside f that can decide its names and, with
+// bindings, those of its imports. A Python package at the attached root has no
+// name of its own.
+func markersAbove(f File, bindings bool) []string {
 	var out []string
+	if isStub(f) {
+		out = append(out, strings.TrimSuffix(f.Path, "i"))
+	}
 	for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
 		if dir == "." && f.Lang == "python" {
 			return out
 		}
-		for _, marker := range layoutMarkers[f.Lang] {
+		for _, marker := range slices.Concat(layoutMarkers[f.Lang], manifestsOf(f.Lang, bindings)) {
 			if p := path.Join(dir, marker); p != f.Path {
 				out = append(out, p)
 			}
@@ -70,7 +107,7 @@ func (l sourceLayout) pythonRoot(f File) string {
 	}
 	top := ""
 	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if l[layoutRoot{f.Lang, dir}] {
+		if l.marks[layoutRoot{f.Lang, dir}] {
 			top = dir
 		}
 	}
@@ -78,6 +115,24 @@ func (l sourceLayout) pythonRoot(f File) string {
 		return ""
 	}
 	return path.Dir(top)
+}
+
+// swiftTarget is the module that a Swift file belongs to: the target of a
+// package whose files are in the directory that Swift Package Manager gives it.
+// It is empty where a manifest or an Xcode project says it in code.
+func (l sourceLayout) swiftTarget(file string) string {
+	root, ok := nearest(path.Dir(file), func(d string) bool { return l.marks[layoutRoot{"swift", d}] })
+	if !ok {
+		return ""
+	}
+	if root != "." {
+		file = strings.TrimPrefix(file, root+"/")
+	}
+	parts := strings.Split(file, "/")
+	if len(parts) < 3 || !has("Sources Source src srcs Tests", parts[0]) {
+		return ""
+	}
+	return parts[1]
 }
 
 // moduleNames lists the names a file is importable under, the name it is
@@ -93,12 +148,24 @@ func (l sourceLayout) moduleNames(f File) []string {
 	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
 }
 
+// moduleKeys lists the names that imports find a file by. A program that runs
+// loads the source and never the stub beside it.
+func (l sourceLayout) moduleKeys(f File) []string {
+	if has(webLanguages, f.Lang) {
+		return []string{webModule(f)}
+	}
+	if l.stubs[f.Path] {
+		return nil
+	}
+	return l.moduleNames(f)
+}
+
 // crateRoot is the directory, as path segments, that crate:: names for a Rust
 // or Cairo file. Without a crate entry file it is the nearest src directory.
 func (l sourceLayout) crateRoot(f File) []string {
 	dir := path.Dir(f.Path)
 	for cur := dir; ; cur = path.Dir(cur) {
-		if l[layoutRoot{f.Lang, cur}] {
+		if l.marks[layoutRoot{f.Lang, cur}] || f.Lang == "rust" && l.crateDirectory(cur) {
 			if cur == "." {
 				return nil
 			}

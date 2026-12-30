@@ -61,7 +61,7 @@ func TestNamedFilesHaveTheLanguageOfTheirOutline(t *testing.T) {
 			defer v.Close()
 			list := func() {
 				t.Helper()
-				files, err := v.Files(t.Context())
+				files, err := v.Files(t.Context(), graph.ReadsPath)
 				testutil.FailErr(t, "list", err)
 				if got := sortedFilePaths(files); !slices.Equal(got, listed) {
 					t.Fatalf("listing = %v, want %v", got, listed)
@@ -74,12 +74,12 @@ func TestNamedFilesHaveTheLanguageOfTheirOutline(t *testing.T) {
 						list()
 					}
 					want := fileoutline.AnalyzeText(t.Context(), f.path, []byte(f.text)).Language
-					exact, err := v.FilesAt(t.Context(), f.path)
+					exact, err := v.FilesAt(t.Context(), graph.ReadsPath, f.path)
 					testutil.FailErr(t, "name "+f.path, err)
 					if len(exact) != 1 || exact[0].Path != f.path || exact[0].Lang != want {
 						t.Errorf("after %s: %s = %+v, want language %q", earlier, f.path, exact, want)
 					}
-					under, err := v.FilesUnder(t.Context(), f.path)
+					under, err := v.FilesUnder(t.Context(), graph.ReadsPath, f.path)
 					testutil.FailErr(t, "prefix "+f.path, err)
 					if !slices.Equal(under, exact) {
 						t.Errorf("after %s: prefix %s = %+v, want %+v", earlier, f.path, under, exact)
@@ -93,7 +93,7 @@ func TestNamedFilesHaveTheLanguageOfTheirOutline(t *testing.T) {
 				"src/":     {"src/app.py"},
 				"bin/":     {"bin/deploy", "bin/tool.in"},
 			} {
-				files, err := v.FilesUnder(t.Context(), prefix)
+				files, err := v.FilesUnder(t.Context(), graph.ReadsPath, prefix)
 				testutil.FailErr(t, "prefix "+prefix, err)
 				if got := sortedFilePaths(files); !slices.Equal(got, want) {
 					t.Errorf("under %s = %v, want %v", prefix, got, want)
@@ -140,11 +140,11 @@ func TestHistoryListsWhatTheProjectLists(t *testing.T) {
 	tc.Identity.ProjectID = "p"
 	v, _, _ := scopedSource(t, root, tc)
 	defer v.Close()
-	live, err := v.Files(t.Context())
+	live, err := v.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list", err)
-	base, err := v.Base(t.Context())
+	base, err := v.Base(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "open base", err)
-	committed, err := base.Files(t.Context())
+	committed, err := base.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list base", err)
 	if !slices.Equal(sortGraphFiles(committed), sortGraphFiles(live)) || len(live) == 0 {
 		t.Errorf("base lists %+v\nproject lists %+v", committed, live)
@@ -161,8 +161,8 @@ func TestRefusedPathsDoNotTellWhetherTheyExist(t *testing.T) {
 	defer v.Close()
 	v.Scope.Filter = func(name string, _ bool) bool { return name != "private" && !strings.HasPrefix(name, "private/") }
 	answer := func(name string) string {
-		exact, exactErr := v.FilesAt(t.Context(), name)
-		under, underErr := v.FilesUnder(t.Context(), name)
+		exact, exactErr := v.FilesAt(t.Context(), graph.ReadsPath, name)
+		under, underErr := v.FilesUnder(t.Context(), graph.ReadsPath, name)
 		return fmt.Sprint(exact, errors.Is(exactErr, graph.ErrInventoryPartial), under, errors.Is(underErr, graph.ErrInventoryPartial))
 	}
 	if there, absent := answer("private/there.py"), answer("private/absent.py"); there != absent || there != "[] true [] true" {

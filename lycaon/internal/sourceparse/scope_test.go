@@ -79,7 +79,7 @@ func TestPathPrefixResolvesCallsOutOfScope(t *testing.T) {
 			continue
 		}
 		t.Run(m.Lang, func(t *testing.T) {
-			w := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
+			w := workspace(m.Files())
 			stem := strings.TrimSuffix(m.Caller, path.Ext(m.Caller))
 			if strings.HasPrefix(strings.ToLower(m.Provider), strings.ToLower(stem)) {
 				t.Fatalf("provider %s shares the caller's stem %s", m.Provider, stem)

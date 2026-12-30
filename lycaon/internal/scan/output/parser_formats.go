@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/advisory"
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/owenrumney/go-sarif/v2/sarif"
@@ -265,7 +266,7 @@ func sarifAdvisory(res *sarif.Result) *api.AdvisoryRef {
 		adv.Package = &api.AdvisoryPackageRef{
 			Name:      stringProperty(pkg["name"]),
 			Version:   stringProperty(pkg["version"]),
-			Ecosystem: scanfindings.NormalizePackageEcosystem(stringProperty(pkg["ecosystem"])),
+			Ecosystem: ecosystem.Normalize(stringProperty(pkg["ecosystem"])),
 		}
 		if adv.Package.Name == "" && adv.Package.Version == "" && adv.Package.Ecosystem == "" {
 			adv.Package = nil

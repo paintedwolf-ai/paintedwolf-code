@@ -7,7 +7,7 @@ import (
 	"github.com/google/osv-scalibr/inventory"
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
-	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/ecosystem"
 	"github.com/lycaon/lycaon/pkg/api"
 	osv "github.com/ossf/osv-schema/bindings/go/osvschema"
 )
@@ -29,10 +29,10 @@ func packageAdvisory(pv *inventory.PackageVuln) (*api.AdvisoryRef, api.FindingLe
 	ref.Kind = api.AdvisoryKindVulnerability
 	severities := append([]*osv.Severity(nil), v.Severity...)
 	if p := pv.Package; p != nil {
-		ref.Package = &api.AdvisoryPackageRef{Name: strings.TrimSpace(p.Name), Version: strings.TrimSpace(p.Version), Ecosystem: scanfindings.NormalizePackageEcosystem(p.Ecosystem().String())}
+		ref.Package = &api.AdvisoryPackageRef{Name: strings.TrimSpace(p.Name), Version: strings.TrimSpace(p.Version), Ecosystem: ecosystem.Normalize(p.Ecosystem().String())}
 		for _, affected := range v.Affected {
 			pkg := affected.GetPackage()
-			if pkg.GetName() != ref.Package.Name || scanfindings.NormalizePackageEcosystem(pkg.GetEcosystem()) != ref.Package.Ecosystem {
+			if pkg.GetName() != ref.Package.Name || ecosystem.Normalize(pkg.GetEcosystem()) != ref.Package.Ecosystem {
 				continue
 			}
 			severities = append(severities, affected.Severity...)

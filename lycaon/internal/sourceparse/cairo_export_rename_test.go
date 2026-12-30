@@ -122,7 +122,7 @@ func TestCairoNamedImportRenamePathsAndDecoys(t *testing.T) {
 			}
 			importOK := false
 			for _, imp := range after.Tables["imports"] {
-				if imp[1] == tc.caller && imp[4] == wantAlias && imp[5] == tc.provider && imp[6] == "resolved" {
+				if imp[1] == tc.caller && imp[5] == wantAlias && imp[6] == tc.provider && imp[8] == "resolved" {
 					importOK = true
 				}
 			}

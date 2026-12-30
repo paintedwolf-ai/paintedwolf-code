@@ -25,7 +25,6 @@ import (
 // DatabaseView reuses the same project inventory, access filters and revision
 // owners as source queries. It pins only admitted editor and disk revisions.
 type DatabaseView struct {
-	module        moduleRequest
 	IdentityValue graph.Identity
 	Root          projectroot.RootRef
 	Tools         tools.ToolContext
@@ -40,6 +39,8 @@ type DatabaseView struct {
 	MaxFiles int
 	PinnedAt time.Time
 	files    map[string]*databaseCapture
+	// reads is the filter that the graph lists with.
+	reads graph.Reads
 	// stored holds the digests of the files that stored facts answered for.
 	stored        map[string]string
 	held          *heldText
@@ -120,15 +121,16 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	// Revalidate at the graph's delivery barriers, never once per file.
 	// A new draft must invalidate a previously disk-only pin as well.
 	if v.draftsAtPin != nil {
-		current, blocked, err := v.drafts(ctx)
-		if err != nil || blocked != v.blockedAtPin || !maps.Equal(current, v.draftsAtPin) {
+		current, err := v.drafts(ctx)
+		if err != nil || !maps.Equal(current, v.draftsAtPin) {
 			return graph.ErrRevoked
 		}
 	}
 	return ctx.Err()
 }
 
-func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
+func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	v.reads = reads
 	if v.loaded {
 		return v.inventory(ctx)
 	}
@@ -139,7 +141,8 @@ func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
 // capture and retain the same draft revisions for later statements. A file it
 // names is returned even if a listing leaves it out, and without a language
 // when it has none. One that cannot be read makes the answer partial.
-func (v *DatabaseView) FilesAt(ctx context.Context, names ...string) ([]graph.File, error) {
+func (v *DatabaseView) FilesAt(ctx context.Context, reads graph.Reads, names ...string) ([]graph.File, error) {
+	v.reads = reads
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -172,15 +175,23 @@ func (v *DatabaseView) FilesAt(ctx context.Context, names ...string) ([]graph.Fi
 	return files, partial
 }
 
+// Lists reports whether the ordinary listing has a file at the path, if it
+// exists.
+func (v *DatabaseView) Lists(name string) bool {
+	v.ensureScope()
+	return v.admitsPath(scanSelection{}, name)
+}
+
 // FilesUnder lists files matching an ASCII case-insensitive path prefix,
 // pruning directories that cannot hold a match, up to the file cap. It treats
 // what the prefix spells out as FilesAt does.
-func (v *DatabaseView) FilesUnder(ctx context.Context, prefix string) ([]graph.File, error) {
+func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix string) ([]graph.File, error) {
+	v.reads = reads
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if prefix == "" {
-		return v.Files(ctx)
+		return v.Files(ctx, reads)
 	}
 	v.ensureScope()
 	sel := v.resolve(scanSelection{prefix: prefix})
@@ -226,7 +237,6 @@ func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.Fil
 func (v *DatabaseView) resetScan() {
 	h := v.heldText()
 	h.drop(v.files)
-	v.module.close(h)
 	v.files = nil
 	v.stored = nil
 	v.loaded = false
@@ -258,12 +268,7 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 	}
 	sel = v.resolve(sel)
 	drafts := v.selectDrafts(sel)
-	var moduleDraft tools.EditorDocumentState
-	if sel.full() {
-		moduleDraft = drafts["go.mod"]
-		delete(drafts, "go.mod")
-	}
-	res := v.collectScan(ctx, sel, drafts, moduleDraft)
+	res := v.collectScan(ctx, sel, drafts)
 	if res.revoked {
 		res.closeAdded(v.heldText())
 		return nil, false, graph.ErrRevoked
@@ -280,15 +285,6 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 		return nil, false, err
 	}
 	maps.Copy(v.files, res.added)
-	v.module.blocked = res.moduleBlocked
-	if sel.full() && res.pinModule && !res.partial && res.walkErr == nil {
-		for _, file := range res.files {
-			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
-				v.module.capture(ctx, v, moduleDraft)
-				break
-			}
-		}
-	}
 	out, outErr := v.finishScan(ctx, sel, res.files, res.walkErr != nil || res.partial)
 	return out, false, outErr
 }
@@ -341,42 +337,25 @@ func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files 
 }
 
 type scanCollection struct {
-	files         []graph.File
-	added         map[string]*databaseCapture
-	pinModule     bool
-	moduleBlocked bool
-	partial       bool
-	revoked       bool
-	walkErr       error
+	files   []graph.File
+	added   map[string]*databaseCapture
+	partial bool
+	revoked bool
+	walkErr error
 }
 
 func (c *scanCollection) closeAdded(h *heldText) { h.drop(c.added) }
 
-func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
-	res := scanCollection{
-		added:         map[string]*databaseCapture{},
-		pinModule:     moduleDraft.Absent,
-		moduleBlocked: v.module.blocked,
-		partial:       sel.refused,
-	}
+func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, drafts map[string]tools.EditorDocumentState) scanCollection {
+	res := scanCollection{added: map[string]*databaseCapture{}, partial: sel.refused}
 	capFiles := v.fileCap()
 	res.walkErr = v.walkSources(ctx, sel.unlisted, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if !sel.acceptsEntry(e) {
 			return sourcecatalog.WalkSkip
 		}
-		if sel.full() && (e.Path == "go.work" || e.Path == "vendor") {
-			res.moduleBlocked = true
-		}
-		if e.Path == "go.mod" && moduleDraft.Absent {
-			res.moduleBlocked = true
-		}
 		if step := v.admitEntry(sel, e); step != sourcecatalog.WalkContinue || e.IsDir {
 			res.partial = res.partial || step != sourcecatalog.WalkContinue && sel.spells(e.Path)
 			return step
-		}
-		if sel.full() && e.Path == "go.mod" {
-			res.pinModule = e.Size <= moduleLimit
-			return sourcecatalog.WalkContinue
 		}
 		delete(drafts, e.Path)
 		if taken := v.collectTaken(ctx, sel, e.Path, &res); !taken {

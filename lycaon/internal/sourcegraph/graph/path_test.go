@@ -16,8 +16,8 @@ type cappedPathLease struct {
 	atCalls  []string
 }
 
-func (l *cappedPathLease) Files(ctx context.Context) ([]File, error) {
-	all, err := l.lease.Files(ctx)
+func (l *cappedPathLease) Files(ctx context.Context, reads Reads) ([]File, error) {
+	all, err := l.lease.Files(ctx, reads)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return nil, err
 	}
@@ -36,9 +36,11 @@ func (l *cappedPathLease) Files(ctx context.Context) ([]File, error) {
 	return all, err
 }
 
-func (l *cappedPathLease) FilesAt(ctx context.Context, paths ...string) ([]File, error) {
+func (l *cappedPathLease) Lists(string) bool { return true }
+
+func (l *cappedPathLease) FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error) {
 	l.atCalls = append(l.atCalls, paths...)
-	all, err := l.lease.Files(ctx)
+	all, err := l.lease.Files(ctx, reads)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return nil, err
 	}
@@ -131,9 +133,9 @@ type cappedPrefixLease struct {
 	underCalls []string
 }
 
-func (l *cappedPrefixLease) FilesUnder(ctx context.Context, prefix string) ([]File, error) {
+func (l *cappedPrefixLease) FilesUnder(ctx context.Context, reads Reads, prefix string) ([]File, error) {
 	l.underCalls = append(l.underCalls, prefix)
-	all, err := l.lease.Files(ctx)
+	all, err := l.lease.Files(ctx, reads)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return nil, err
 	}

@@ -25,7 +25,7 @@ func (denyBudget) Reserve(context.Context, string, int64) (func(), error) {
 
 func TestHeaderPackageNeverCallsReadWithoutHeaderView(t *testing.T) {
 	base := fixture(map[string]string{"Big.java": "package demo;\n" + strings.Repeat(" ", MaxFileBytes)})
-	files, err := base.Files(t.Context())
+	files, err := base.Files(t.Context(), ReadsPath)
 	if err != nil {
 		t.Fatalf("files: %v", err)
 	}
@@ -48,7 +48,7 @@ func TestHeaderPackageNeverCallsReadWithoutHeaderView(t *testing.T) {
 func TestHeaderPackageChargeFailureReturnsUnknown(t *testing.T) {
 	text := "package demo;\n" + strings.Repeat(" ", MaxFileBytes)
 	base := fixture(map[string]string{"Big.java": text})
-	files, err := base.Files(t.Context())
+	files, err := base.Files(t.Context(), ReadsPath)
 	if err != nil {
 		t.Fatalf("files: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestHeaderPackageChargeFailureReturnsUnknown(t *testing.T) {
 func TestHeaderPackageCanceledContextPropagates(t *testing.T) {
 	text := "package demo;\n" + strings.Repeat(" ", MaxFileBytes)
 	base := fixture(map[string]string{"Big.java": text})
-	files, err := base.Files(t.Context())
+	files, err := base.Files(t.Context(), ReadsPath)
 	if err != nil {
 		t.Fatalf("files: %v", err)
 	}

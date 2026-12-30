@@ -55,10 +55,7 @@ func TestValidateGraphRows(t *testing.T) {
 			keyed = keyed || c.Key != 0
 			row[i] = int64(1)
 			if c.Type == "TEXT" {
-				row[i] = "fixture"
-				if c.Name == "support" {
-					row[i] = "supported"
-				}
+				row[i], _ = texts(c)
 			}
 		}
 		ctx := context.Background()

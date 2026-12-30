@@ -131,6 +131,9 @@ func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
 			return nil
 		}
 	}
+	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
+		return graph.ErrRevoked
+	}
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked

@@ -159,10 +159,11 @@ func (v *DatabaseView) admitEntry(sel scanSelection, e sourcecatalog.Entry) sour
 }
 
 // takes reports whether the selection includes an admitted file: one it names,
-// or one whose name or first line states a supported language. Recognizing a
+// one that the graph reads by its name, or one whose first line states a
+// supported language. Recognizing a
 // language from the rest of the text is left to files asked for by name.
 func (v *DatabaseView) takes(ctx context.Context, sel scanSelection, name string) (bool, error) {
-	if sel.names(name) {
+	if sel.names(name) || v.reads(name) {
 		return true, nil
 	}
 	return filekind.StatesLanguage(ctx, name, func() ([]byte, error) { return v.head(ctx, name) })

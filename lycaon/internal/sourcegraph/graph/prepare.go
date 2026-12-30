@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,7 @@ func (s *Source) prepareParsers(ctx context.Context, tables []string, want deman
 	if len(want) == 0 && !slices.Contains(tables, "comparison") {
 		return nil
 	}
-	if s.live != nil && s.live.answers(want, prefix, nil, relation.Room(ctx)) {
+	if s.live != nil && s.live.answers(want, relation.Room(ctx)) {
 		return nil
 	}
 	var pending []File
@@ -69,20 +68,24 @@ func (s *Source) analyze(ctx context.Context, want demand) error {
 	a := newAnalysis(make(rows), request)
 	a.room = relation.Room(ctx)
 	a.files(s.inventory, s.partial)
-	if s.bind != nil {
+	switch {
+	case s.bind != nil:
 		a.layout = s.bind.layout
-	} else {
-		maps.Copy(a.layout, s.outer)
+	case s.named != nil:
+		a.layout = *s.named
+	default:
+		var err error
+		if a.layout, err = s.layoutFrom(ctx, s.listed, want.bindings() || want["packages"], &s.liveReleases); err != nil {
+			return err
+		}
 	}
+	a.unreadManifests()
 	for rel := range request {
 		a.rows[rel] = nil
 	}
-	if err := s.cold(ctx, a); err != nil {
-		return err
-	}
-	if request[packageRelation] {
-		a.requirements = s.requirements
-		if err := a.packageEvidence(ctx); err != nil {
+	a.emitPackages()
+	if request.syntax() {
+		if err := s.cold(ctx, a); err != nil {
 			return err
 		}
 	}

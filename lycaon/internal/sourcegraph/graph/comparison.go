@@ -20,7 +20,7 @@ func (s *Source) compare(ctx context.Context, out rows) (bool, error) {
 		comparisonDiagnostic(out, "history_unavailable")
 		return true, nil
 	}
-	view, err := h.Base(ctx)
+	view, err := h.Base(ctx, ReadsPath)
 	if err != nil {
 		return classifyBaseError(ctx, out, err)
 	}

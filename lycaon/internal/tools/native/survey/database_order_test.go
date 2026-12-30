@@ -68,7 +68,7 @@ func TestDatabaseAnswersIgnoreEarlierQueries(t *testing.T) {
 	}
 	queries := map[string]query{
 		"files": whole("files"), "definitions": whole("definitions"), "calls": whole("calls"),
-		"changes": whole("changes"), "package evidence": whole("package_evidence"),
+		"changes": whole("changes"), "imports": whole("imports"),
 		"first path": at("m00.py"), "last path": at("m19.py"),
 		"first line": at("bin/deploy"), "no language": at("bin/notes"), "hidden path": at(".ci/release.py"), "ignored path": at("gen/api.py"),
 		"prefix": func(ctx context.Context, s *graph.Source) (relation.Snapshot, error) {

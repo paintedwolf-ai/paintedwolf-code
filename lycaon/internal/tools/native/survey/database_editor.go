@@ -18,23 +18,19 @@ import (
 // Route every draft through the same attached-root and branch checks as an
 // explicit read. Capture metadata before opening text so enumeration never
 // holds an editor lock across a second document operation.
-func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocumentState, bool, error) {
-	blocked := false
+func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocumentState, error) {
 	drafts := map[string]tools.EditorDocumentState{}
 	docs, ok := tools.ProjectDocuments(v.Tools)
 	if !ok {
-		return drafts, false, nil
+		return drafts, nil
 	}
 	branch, err := v.Tools.SourceBranch(v.Root.ID)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	err = docs.VisitUnsavedDocuments(ctx, v.Tools.Identity.ProjectID, branch, v.Root.ID, "", true, func(state tools.EditorDocumentState) error {
 		if state.RootID != v.Root.ID || state.ID == "" || !fs.ValidPath(state.Path) || strings.Contains(state.Path, "\\") {
 			return graph.ErrRevoked
-		}
-		if state.Path == "go.work" || strings.HasPrefix(state.Path, "vendor/") {
-			blocked = true
 		}
 		if !v.mayHoldSource(state.Path) {
 			return nil
@@ -48,12 +44,12 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 		drafts[state.Path] = state
 		return ctx.Err()
 	})
-	return drafts, blocked, err
+	return drafts, err
 }
 
 // mayHoldSource keeps unsaved text whose language only the text can tell.
 func (v *DatabaseView) mayHoldSource(name string) bool {
-	return v.readable(name, false) && (name == "go.mod" || filekind.GrammarForPath(name) == nil || filekind.LanguageForPath(name) != "")
+	return v.readable(name, false) && (v.reads(name) || filekind.GrammarForPath(name) == nil)
 }
 
 func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.EditorDocumentState) (databaseCapture, error) {
@@ -145,6 +141,14 @@ func (v *DatabaseView) captureOversizedDraft(ctx context.Context, name string, d
 	}, nil
 }
 
+// databaseLanguage recognizes a file's language as an outline does.
+func databaseLanguage(ctx context.Context, name string, head []byte) string {
+	if graph.ReadsPath(name) {
+		// A manifest without a grammar has no language to look for in its text.
+		return filekind.LanguageForPath(name)
+	}
+	return filekind.Language(ctx, filekind.DetectReq{Filename: name, HeadSample: head, Mode: filekind.DepthDeep})
+}
 func databaseFile(ctx context.Context, name, text string) graph.File {
 	head := []byte(text[:min(len(text), filekind.HeadBytes)])
 	return graph.File{Path: name, Lang: sourceparse.Language(ctx, name, head), Digest: textfile.StringSHA256(text), Size: int64(len(text))}

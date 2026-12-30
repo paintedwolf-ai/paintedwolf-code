@@ -6,7 +6,9 @@ import (
 	"slices"
 )
 
-var semantic = []string{"nodes", "definitions", "refs", "imports", packageRelation, "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges"}
+// syntactic relations have rows from the syntax of source files.
+var syntactic = []string{"nodes", "definitions", "refs", "imports", "calls", "unresolved_calls", "call_candidates", "parameters", "arguments", "returns", "edges", "exports"}
+var semantic = append(slices.Clone(syntactic), "packages")
 var historical = []string{"comparison", "changes", "base_calls", "definition_pairs", "changed_values"}
 
 // diagnosticSites is the column that says how many call sites a diagnostic
@@ -21,13 +23,14 @@ type tally struct {
 
 type analysis struct {
 	// room is what its statement had to leave free.
-	room         int64
-	writes       pythonMutations
-	requirements GoRequirements
-	origins      origins
-	leftOut      leftOutIndex
-	goFunctions  map[goFunction][]decl
-	incomplete   bool
+	room        int64
+	navigation  *callIndex
+	writes      pythonMutations
+	origins     origins
+	leftOut     leftOutIndex
+	goFunctions map[goFunction][]decl
+	goFiles     map[string][]goFile
+	incomplete  bool
 	// alone marks the analysis of one file for its summary, which leaves every
 	// name that other files decide as it is written.
 	alone     bool
@@ -55,7 +58,6 @@ func (a *analysis) files(files []File, partial bool) {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.layout = layoutOf(files)
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)
@@ -70,7 +72,11 @@ func (a *analysis) files(files []File, partial bool) {
 
 func (a *analysis) omit(f File, reason string) {
 	a.omissions = append(a.omissions, omission{file: f, reason: reason})
-	for _, r := range semantic {
+	relations := syntactic
+	if f.Path == "" {
+		relations = semantic
+	}
+	for _, r := range relations {
 		a.gap(f, r, reason, "parse", nil, nil, nil)
 	}
 }
@@ -78,7 +84,7 @@ func (a *analysis) omit(f File, reason string) {
 // unread records the embedded regions of a file that have no facts.
 func (a *analysis) unread(f File, gaps []SyntaxGap) {
 	for _, g := range gaps {
-		for _, rel := range semantic {
+		for _, rel := range syntactic {
 			a.gap(f, rel, g.Reason, "parse", int64(g.Line), int64(g.Column), nil)
 		}
 	}

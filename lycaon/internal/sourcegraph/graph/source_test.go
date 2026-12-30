@@ -104,12 +104,13 @@ type limitedLease struct {
 	opened []string
 }
 
-func (l *limitedLease) Files(context.Context) ([]File, error) {
+func (l *limitedLease) Files(_ context.Context, _ Reads) ([]File, error) {
 	return nil, errors.New("unexpected full enumeration")
 }
-func (l *limitedLease) FilesAt(ctx context.Context, paths ...string) ([]File, error) {
+func (l *limitedLease) Lists(string) bool { return true }
+func (l *limitedLease) FilesAt(ctx context.Context, reads Reads, paths ...string) ([]File, error) {
 	l.opened = append(l.opened, paths...)
-	files, err := l.lease.Files(ctx)
+	files, err := l.lease.Files(ctx, reads)
 	return SelectFiles(files, paths), err
 }
 func TestPathDemandPreservesPinnedScope(t *testing.T) {

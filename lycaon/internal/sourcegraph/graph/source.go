@@ -19,12 +19,11 @@ type Source struct {
 	// MaxFiles overrides the default MaxFiles cap when positive.
 	MaxFiles                    int
 	attach                      func(context.Context, Identity) (context.Context, error)
-	requirements                GoRequirements
-	moduleRead                  bool
 	inventoryDigest, baseDigest string
 	// bind leads out of the listed files when they are a part of a project.
-	bind              *Stored
-	outer             sourceLayout
+	bind *Stored
+	// named is the layout of a subset, taken from the whole inventory.
+	named *sourceLayout
 	subset            *Source
 	subsetKey         string
 	mu                sync.Mutex
@@ -38,7 +37,8 @@ type Source struct {
 	liveReleases      []func()
 	inventoryReleases []func()
 	historyReleases   []func()
-	inventory         []File
+	// listed is the whole listing, and inventory its files with a grammar.
+	listed, inventory []File
 	packages          pythonPackages
 	partial           bool
 	loaded            bool
@@ -116,7 +116,6 @@ func (s *Source) Close() error {
 	s.dropLive()
 	s.dropInventory()
 	s.packages = nil
-	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
 }
@@ -203,7 +202,7 @@ func (s *Source) dropLive() {
 
 // dropInventory releases the listing.
 func (s *Source) dropInventory() {
-	s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, "", false, false
+	s.listed, s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, nil, "", false, false
 	rollbackSlice(&s.inventoryReleases, 0)
 }
 
@@ -238,20 +237,10 @@ func (s *Source) load(ctx context.Context, tables []string) (relation.Snapshot, 
 			if !body {
 				return nil
 			}
-			return s.prepareParsers(prepCtx, tables, want, prefix)
+			return s.prepareParsers(prepCtx, tables, want, "")
 		}); err != nil {
 			return relation.Snapshot{}, err
 		}
-	}
-	if want[packageRelation] && !s.moduleRead {
-		if m, ok := s.view.(GoModuleView); ok {
-			req, err := m.GoRequirements(ctx)
-			if err != nil {
-				return relation.Snapshot{}, err
-			}
-			s.requirements = req
-		}
-		s.moduleRead = true
 	}
 	if body {
 		s.dropSubset()
@@ -313,7 +302,7 @@ func (s *Source) load(ctx context.Context, tables []string) (relation.Snapshot, 
 	} else {
 		a := newAnalysis(rows, want)
 		if inventory {
-			a.files(s.inventory, s.partial, s.modules)
+			a.files(s.inventory, s.partial)
 		}
 		a.finish()
 	}
@@ -359,7 +348,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
-	a.files(s.inventory, s.partial, s.modules)
+	a.files(s.inventory, s.partial)
 	for _, rel := range semantic {
 		if want[rel] {
 			rows[rel] = nil
@@ -374,6 +363,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		}
 		a.omit(f, reason)
 	}
+	a.gap(File{}, "packages", "resource_limit", "parse", nil, nil, nil)
 	a.finish()
 	if err := s.valid(ctx); err != nil {
 		return relation.Snapshot{}, err
@@ -388,13 +378,19 @@ func (s *Source) fileCap() int {
 	return MaxFiles
 }
 
+// sources leaves out the manifests that are in no supported language. Only a
+// query that names one gets an answer about it.
+func sources(files []File) []File {
+	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && isManifest(f.Path) })
+}
+
 func (s *Source) list(ctx context.Context) error {
 	if s.loaded {
 		return nil
 	}
 	s.dropSubset()
 	s.dropLive()
-	files, err := s.view.Files(ctx)
+	files, err := s.view.Files(ctx, ReadsPath)
 	if err != nil && !errors.Is(err, ErrInventoryPartial) {
 		return err
 	}
@@ -410,12 +406,16 @@ func (s *Source) list(ctx context.Context) error {
 			s.dropInventory()
 		}
 	}()
-	s.inventory = slices.Clone(files)
-	slices.SortFunc(s.inventory, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
-	for i, f := range s.inventory {
-		if i > 0 && f.Path == s.inventory[i-1].Path {
+	s.listed = slices.Clone(files)
+	slices.SortFunc(s.listed, func(a, b File) int { return cmp.Compare(a.Path, b.Path) })
+	for i, f := range s.listed {
+		if i > 0 && f.Path == s.listed[i-1].Path {
 			return ErrRevoked
 		}
+	}
+	s.inventory = s.listed
+	if s.named == nil {
+		s.inventory = sources(s.listed)
 	}
 	digest, err := digestOf(ctx, s.inventory, s.partial)
 	if err != nil {
