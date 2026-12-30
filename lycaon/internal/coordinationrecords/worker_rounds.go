@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A round without messages and a message between rounds each have their own row.
@@ -78,7 +79,7 @@ func compareOrdinal(a, b *int64) int {
 }
 
 func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message) ([]recordrelations.WorkerRoundsRow, error) {
-	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(w.ScopeMode)}
+	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(api.TaskScopeMode(w.ScopeMode))}
 	byRound := make(map[int64][]workerrecords.Message)
 	for _, m := range messages {
 		if m.RoundOrdinal == 0 {
