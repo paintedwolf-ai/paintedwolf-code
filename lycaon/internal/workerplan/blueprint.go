@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -72,7 +73,7 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 		return SeedResult{}, err
 	}
 	legs, err := ParseBlueprintLegsApproved(planDoc)
-	var graph *GraphError
+	var graph *plantasks.GraphError
 	if errors.As(err, &graph) {
 		reject := blueprintReject(tool, graph.Reason, path)
 		if graph.Task != "" {
@@ -106,7 +107,7 @@ func (s *Service) reconcileBlueprintLegs(
 	ctx context.Context,
 	req SeedRequest,
 	blueprintPath, revision, baseSHA, runID, phase string,
-	legs []LegSpec,
+	legs []plantasks.LegSpec,
 	existing []workerrecords.Worker,
 ) (SeedResult, error) {
 	sessionWorkers, err := s.records.Workers(ctx, req.Actor)
@@ -117,7 +118,7 @@ func (s *Service) reconcileBlueprintLegs(
 	for _, w := range sessionWorkers {
 		takenNames[w.Name] = true
 	}
-	wantByWorkID := make(map[string]LegSpec, len(legs))
+	wantByWorkID := make(map[string]plantasks.LegSpec, len(legs))
 	for _, leg := range legs {
 		wantByWorkID[leg.WorkID] = leg
 	}
@@ -225,7 +226,7 @@ func (s *Service) reconcileBlueprintLegs(
 	}, nil
 }
 
-func legWorkerSpec(leg LegSpec, blueprintPath, revision, baseSHA, runID, phase string) workerrecords.WorkerSpec {
+func legWorkerSpec(leg plantasks.LegSpec, blueprintPath, revision, baseSHA, runID, phase string) workerrecords.WorkerSpec {
 	return workerrecords.WorkerSpec{
 		AgentType:         leg.AgentType,
 		ScopeMode:         leg.ScopeMode,

@@ -8,10 +8,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
-	"github.com/lycaon/lycaon/internal/workerplan"
 	workflowblueprintfiles "github.com/lycaon/lycaon/internal/workflow/blueprintfiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -135,9 +135,9 @@ func TestApprovePlanRefusesInvalidTasksWithGraphReason(t *testing.T) {
 	if errors.Is(err, runstate.ErrHumanApprovalNotReady) {
 		t.Fatalf("ApprovePlan err = %v, must return tasks reason rather than ErrHumanApprovalNotReady", err)
 	}
-	var graphErr *workerplan.GraphError
+	var graphErr *plantasks.GraphError
 	if !errors.As(err, &graphErr) {
-		t.Fatalf("ApprovePlan err = %T (%v), want *workerplan.GraphError", err, err)
+		t.Fatalf("ApprovePlan err = %T (%v), want *plantasks.GraphError", err, err)
 	}
 	if graphErr.Reason != "dependency_cycle" {
 		t.Fatalf("graphErr.Reason = %q, want dependency_cycle", graphErr.Reason)
