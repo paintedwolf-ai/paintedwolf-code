@@ -38,7 +38,8 @@ class ReleaseControlTests(unittest.TestCase):
         raw = b'{"version":"1.0.0"}'
         found = {"success": True, "result": [{"key": "release", "etag": hashlib.md5(raw).hexdigest()}]}
         missing = urllib.error.HTTPError("https://example.test", 404, "missing", {}, None)
-        env = {"CLOUDFLARE_ACCOUNT_ID": "account", "R2_BUCKET": "bucket", "CLOUDFLARE_API_TOKEN": "secret"}
+        env = {"CLOUDFLARE_ACCOUNT_ID": "account", "R2_BUCKET": "bucket", "CLOUDFLARE_API_TOKEN": "secret",
+               "RELEASE_R2_TRANSPORT": ""}
         with patch.dict(distribution.os.environ, env), patch.object(distribution, "storage_json", return_value=(b"", found)), patch.object(distribution, "storage_bytes", side_effect=[missing, raw]), patch.object(distribution.time, "sleep"):
             self.assertEqual(distribution.read_storage("release"), {"version": "1.0.0"})
         with patch.dict(distribution.os.environ, env), patch.object(distribution, "storage_json", return_value=(b"", {"success": True, "result": []})):
@@ -114,7 +115,8 @@ class ReleaseControlTests(unittest.TestCase):
     def test_authenticated_storage_preserves_the_signed_bytes(self):
         import hashlib
         raw = b'{ "version": "1.0.0" }\n'
-        env = {"CLOUDFLARE_ACCOUNT_ID": "account", "R2_BUCKET": "bucket", "CLOUDFLARE_API_TOKEN": "token"}
+        env = {"CLOUDFLARE_ACCOUNT_ID": "account", "R2_BUCKET": "bucket", "CLOUDFLARE_API_TOKEN": "token",
+               "RELEASE_R2_TRANSPORT": ""}
         found = {"success": True, "result": [{"key": "release", "etag": hashlib.md5(raw).hexdigest()}]}
         with patch.dict(distribution.os.environ, env), patch.object(distribution, "storage_json", return_value=(b"", found)), patch.object(distribution, "storage_bytes", return_value=raw):
             self.assertEqual(distribution.read_storage_bytes("release"), raw)
