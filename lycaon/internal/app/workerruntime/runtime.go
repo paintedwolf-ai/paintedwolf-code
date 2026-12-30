@@ -26,6 +26,7 @@ type Runtime struct {
 	Queue           *worker.SQLQueue
 	Tasks           *worker.TaskReads
 	Promotions      *worker.PromotionStore
+	Outcomes        *worker.OutcomeDelivery
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
 	Workspace       *workspace.Manager
