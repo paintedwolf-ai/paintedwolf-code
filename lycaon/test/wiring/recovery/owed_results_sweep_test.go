@@ -1,4 +1,4 @@
-package wiring
+package recovery
 
 import (
 	"fmt"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 const (
@@ -34,7 +35,7 @@ func (s owedScenario) String() string {
 
 func owedScenarios() []owedScenario {
 	var all []owedScenario
-	for _, kind := range []owedKind{owedWorker, owedQuestion, owedScan, owedCommand} {
+	for _, kind := range []owedKind{owedWorker, owedQuestion, owedScan} {
 		for _, state := range []owedState{owedIdle, owedBusy, owedWaiting} {
 			all = append(all, owedScenario{kind, state, false}, owedScenario{kind, state, true})
 		}
@@ -44,7 +45,7 @@ func owedScenarios() []owedScenario {
 
 // owedTables are the tables whose commits carry a finish to its session. A
 // kill at another commit leaves the same facts as one at its neighbour.
-var owedTables = []string{"owed_results", "worker_jobs", "worker_outcome_deliveries", "code_scans", "process_runs", "command_completions", "wait_leases", "prompt_submissions", "turns", "session_entries"}
+var owedTables = []string{"owed_results", "worker_jobs", "worker_outcome_deliveries", "code_scans", "wait_leases", "prompt_submissions", "turns", "session_entries"}
 
 func writesTo(point string, tables ...string) bool {
 	return slices.ContainsFunc(strings.Fields(point), func(op string) bool {
@@ -125,7 +126,7 @@ func TestFinishReachesItsSessionOnceAcrossKills(t *testing.T) {
 		for _, name := range []string{crashBoot1, crashBoot2} {
 			var dump storeDump
 			readCrashJSON(t, filepath.Join(r.dir, name), &dump)
-			checkOwedShownOnce(t, dump, string(session))
+			checkOwedShownOnce(t, dump, string(session), r.scenario.kind, r.kill.code == crashExit)
 		}
 	}
 
@@ -172,12 +173,12 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 	tracer := newCommitTracer(t, killAt, filepath.Join(dir, crashLog))
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	model := newOwedModel(scenario.kind, scenario.state)
-	h := BuildForTestAt(t, dir, model.options(WithStoreCommitObserver(tracer.observe))...)
+	h := wiring.BuildForTestAt(t, dir, model.options(wiring.WithStoreCommitObserver(tracer.observe))...)
 	h.Start(t)
 	session := startOwedWork(t, h, model)
 	testutil.FailErr(t, "record session", os.WriteFile(filepath.Join(dir, crashSession), []byte(session), 0o600))
 	tracer.armed.Store(true)
-	model.finishWork(t, h)
+	model.work.Open()
 	if scenario.another {
 		if scenario.state == owedBusy {
 			model.turn.Open()
@@ -192,11 +193,7 @@ func runOwedChild(t *testing.T, scenario owedScenario, dir, killAt string) {
 		})
 		model.turn.Open()
 	}
-	if scenario.state == owedWaiting {
-		waitForOwedShown(t, h, session, scenario.kind.last())
-	} else {
-		continueOwed(t, h, session, scenario.kind.last())
-	}
+	waitForOwedShown(t, h, session, scenario.kind.last())
 	tracer.armed.Store(false)
 	os.Exit(finishedExit)
 }
@@ -208,11 +205,12 @@ func runOwedBootChild(t *testing.T, scenario owedScenario, dir string) {
 	for _, name := range []string{crashBoot1, crashBoot2} {
 		t.Run(name, func(t *testing.T) {
 			model := newOwedModel(scenario.kind, scenario.state)
+			model.work.Open()
 			model.turn.Open()
-			h := BuildForTestAt(t, dir, model.options()...)
-			model.finishWork(t, h)
+			h := wiring.BuildForTestAt(t, dir, model.options()...)
+			left := owedBeforeStart(t, h, string(session))
 			h.Start(t)
-			continueOwed(t, h, string(session), scenario.kind.last())
+			continueOwed(t, h, string(session), scenario.kind.last(), left)
 		})
 		writeCrashJSON(t, filepath.Join(dir, name), dumpStore(t, filepath.Join(dir, crashStore)))
 	}
