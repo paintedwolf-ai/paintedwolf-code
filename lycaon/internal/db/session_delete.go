@@ -200,23 +200,6 @@ func ReclaimDeletedSessionsStep(ctx context.Context, database Handle) (int64, er
 	return 1, nil
 }
 
-// ReleaseOutsideFiles deletes the history of outside files nothing holds any
-// longer, together with operations left without effects or versions, in bounded
-// batches within the caller's DBTX.
-func ReleaseOutsideFiles(ctx context.Context, q *Queries, projectID string) error {
-	for {
-		deleted, err := releaseOutsideFilesPass(ctx, func(fn func(DBTX) error) error {
-			return fn(q.db)
-		}, projectID)
-		if err != nil {
-			return err
-		}
-		if deleted == 0 {
-			return nil
-		}
-	}
-}
-
 // ReleaseOutsideFilesBatched deletes the history of outside files nothing holds
 // any longer, committing each bounded batch in its own transaction so deleting
 // a large outside-file set stays within per-transaction row limits and resumes
