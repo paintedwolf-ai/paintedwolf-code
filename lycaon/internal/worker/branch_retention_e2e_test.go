@@ -125,7 +125,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable
 	} else {
 		testutil.FailErr(t, "evict", q.Branches.EvictBranch(ctx, root))
 	}
-	if workspace.BranchTreePresent(root) {
+	if present, readErr := workspace.BranchTreePresent(root); readErr != nil || present {
 		t.Fatal("tree should be gone")
 	}
 	if roots := TaskRootRefs(ctx, task, nil); len(roots) != 1 || roots[0].Path != project {
@@ -180,7 +180,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable
 		if retained.Mode()&0o111 == 0 {
 			t.Fatalf("worker executable lost its mode: %v", retained.Mode())
 		}
-	} else if workspace.BranchTreePresent(root) {
+	} else if present, readErr := workspace.BranchTreePresent(root); readErr != nil || present {
 		t.Fatal("merged overlay must release its tree")
 	}
 }
@@ -364,7 +364,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if evictBeforeBackup {
 		testbaseline.StageCopyEviction(t, initialManager, task.WorkspaceRoot)
 		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot, nil))
-		if workspace.BranchTreePresent(task.WorkspaceRoot) {
+		if present, readErr := workspace.BranchTreePresent(task.WorkspaceRoot); readErr != nil || present {
 			t.Fatal("evicted branch tree still present before backup")
 		}
 	}
