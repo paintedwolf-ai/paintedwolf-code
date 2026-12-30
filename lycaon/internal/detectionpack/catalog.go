@@ -137,14 +137,12 @@ func DeviceStatePath(configDir string) string {
 	return filepath.Join(configDir, "detection-packs.yaml")
 }
 
-// LoadCatalog merges the packs the extension catalog contributed with the device
-// folder under ConfigDir, applies the disabled-pack state file and then the
-// project's enable-only overlay, and never returns an error for bad content —
-// unreadable packs become Warnings.
-//
-// ProjectDir is non-empty only when project scan configuration applies.
-func LoadCatalog(in Input) (*Catalog, error) {
-	cat := &Catalog{}
+// mergePacksInPrecedenceOrder collects contributed packs in arrival order
+// followed by device packs in directory (ID) order, optionally inserting or
+// replacing one candidate device pack so import preview and catalog load share
+// one precedence ordering.
+func mergePacksInPrecedenceOrder(in Input, extraDevice *Pack) ([]Pack, []string) {
+	var warnings []string
 	claimed := map[string]Pack{}
 	var packs []Pack
 
@@ -153,14 +151,15 @@ func LoadCatalog(in Input) (*Catalog, error) {
 	// replace a shipped one.
 	for _, p := range in.Contributed {
 		if incumbent, clash := claimed[p.ID]; clash {
-			cat.Warnings = append(cat.Warnings, collisionWarning(p, incumbent))
+			warnings = append(warnings, collisionWarning(p, incumbent))
 			continue
 		}
 		claimed[p.ID] = p
 		packs = append(packs, p)
-		cat.Warnings = append(cat.Warnings, p.LoadWarnings...)
+		warnings = append(warnings, p.LoadWarnings...)
 	}
 
+	var devicePacks []Pack
 	if in.ConfigDir != "" {
 		deviceRoot := DevicePacksDir(in.ConfigDir)
 		if deviceEnts, err := os.ReadDir(deviceRoot); err == nil {
@@ -168,22 +167,47 @@ func LoadCatalog(in Input) (*Catalog, error) {
 				if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
 					continue
 				}
-				p, warnings := ParsePack(devicePackFiles(filepath.Join(deviceRoot, ent.Name())))
-				cat.Warnings = append(cat.Warnings, warnings...)
+				if extraDevice != nil && ent.Name() == extraDevice.ID {
+					continue
+				}
+				p, packWarnings := ParsePack(devicePackFiles(filepath.Join(deviceRoot, ent.Name())))
+				warnings = append(warnings, packWarnings...)
 				if p == nil {
 					continue
 				}
-				if incumbent, clash := claimed[p.ID]; clash {
-					cat.Warnings = append(cat.Warnings, collisionWarning(*p, incumbent))
+				if extraDevice != nil && p.ID == extraDevice.ID {
 					continue
 				}
-				claimed[p.ID] = *p
-				packs = append(packs, *p)
+				devicePacks = append(devicePacks, *p)
 			}
 		} else if !os.IsNotExist(err) {
-			cat.Warnings = append(cat.Warnings, fmt.Sprintf("read device packs: %v", err))
+			warnings = append(warnings, fmt.Sprintf("read device packs: %v", err))
 		}
 	}
+	if extraDevice != nil {
+		devicePacks = append(devicePacks, *extraDevice)
+	}
+	sort.Slice(devicePacks, func(i, j int) bool { return devicePacks[i].ID < devicePacks[j].ID })
+	for _, p := range devicePacks {
+		if incumbent, clash := claimed[p.ID]; clash {
+			warnings = append(warnings, collisionWarning(p, incumbent))
+			continue
+		}
+		claimed[p.ID] = p
+		packs = append(packs, p)
+	}
+	return packs, warnings
+}
+
+// LoadCatalog merges the packs the extension catalog contributed with the device
+// folder under ConfigDir, applies the disabled-pack state file and then the
+// project's enable-only overlay, and never returns an error for bad content —
+// unreadable packs become Warnings.
+//
+// ProjectDir is non-empty only when project scan configuration applies.
+func LoadCatalog(in Input) (*Catalog, error) {
+	packs, warnings := mergePacksInPrecedenceOrder(in, nil)
+	cat := &Catalog{Warnings: warnings}
 
 	disabled, err := loadDisabledIDs(in.ConfigDir)
 	if err != nil {
@@ -470,46 +494,51 @@ func markDuplicateRuleIDs(packs []Pack) []string {
 		var packIDs []string
 		for ri := range pack.Rules {
 			rule := &pack.Rules[ri]
-			if _, seen := perPack[rule.ID]; !seen {
-				packIDs = append(packIDs, rule.ID)
+			key := strings.ToLower(strings.TrimSpace(rule.ID))
+			if _, seen := perPack[key]; !seen {
+				packIDs = append(packIDs, key)
 			}
-			perPack[rule.ID] = append(perPack[rule.ID], rule)
+			perPack[key] = append(perPack[key], rule)
 		}
 		sort.Strings(packIDs)
-		for _, id := range packIDs {
-			rules := perPack[id]
+		for _, key := range packIDs {
+			rules := perPack[key]
 			if len(rules) >= 2 {
 				for _, rule := range rules {
-					rule.Supported = false
-					rule.UnsupportedReason = "duplicate rule id inside this pack; every definition is inactive"
+					if rule.Supported {
+						rule.Supported = false
+						rule.UnsupportedReason = "duplicate rule id inside this pack; every definition is inactive"
+					}
 					warnings = append(warnings, fmt.Sprintf(
 						"pack %s rule %s: duplicate rule id %s inside this pack; every definition is inactive",
-						pack.ID, rule.Slug, id))
+						pack.ID, rule.Slug, rule.ID))
 				}
 				continue
 			}
-			if _, seen := groups[id]; !seen {
-				crossIDs = append(crossIDs, id)
+			if _, seen := groups[key]; !seen {
+				crossIDs = append(crossIDs, key)
 			}
-			groups[id] = append(groups[id], claim{packID: pack.ID, rule: rules[0]})
+			groups[key] = append(groups[key], claim{packID: pack.ID, rule: rules[0]})
 		}
 	}
 
 	// Pass 2: compare surviving claims across packs in arrival order.
 	sort.Strings(crossIDs)
-	for _, id := range crossIDs {
-		claims := groups[id]
+	for _, key := range crossIDs {
+		claims := groups[key]
 		if len(claims) < 2 {
 			continue
 		}
 		incumbent := claims[0]
 		for _, later := range claims[1:] {
-			later.rule.Supported = false
-			later.rule.UnsupportedReason = fmt.Sprintf(
-				"rule id already used by %s in %s, which keeps it", incumbent.rule.Slug, incumbent.packID)
+			if later.rule.Supported {
+				later.rule.Supported = false
+				later.rule.UnsupportedReason = fmt.Sprintf(
+					"rule id already used by %s in %s, which keeps it", incumbent.rule.Slug, incumbent.packID)
+			}
 			warnings = append(warnings, fmt.Sprintf(
 				"pack %s rule %s: rule id %s is already used by %s/%s, which keeps it",
-				later.packID, later.rule.Slug, id, incumbent.packID, incumbent.rule.Slug))
+				later.packID, later.rule.Slug, later.rule.ID, incumbent.packID, incumbent.rule.Slug))
 		}
 	}
 	return warnings
