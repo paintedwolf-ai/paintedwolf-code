@@ -236,8 +236,14 @@ func TestPrunedScanMarksDetailsUnavailableAcrossAllQueryAndSummaryPaths(t *testi
 			if !wPruned.DetailsUnavailable {
 				t.Fatalf("pruned scan_summary (%s) = %s, want details_unavailable=true", prof.name, rawPruned)
 			}
-			if len(outPruned.CardFacts) != 0 {
-				t.Fatalf("pruned scan_summary (%s) emitted card facts %+v, want none when details are unavailable", prof.name, outPruned.CardFacts)
+			if prof.name == "limited" {
+				if len(outPruned.CardFacts) != 0 {
+					t.Fatalf("pruned scan_summary (%s) emitted card facts %+v, want none when counts are unknown", prof.name, outPruned.CardFacts)
+				}
+			} else {
+				if len(outPruned.CardFacts) != 1 || outPruned.CardFacts[0].Count != 1 || outPruned.CardFacts[0].High != 1 {
+					t.Fatalf("pruned scan_summary (%s) card facts = %+v, want stored count=1 high=1", prof.name, outPruned.CardFacts)
+				}
 			}
 
 			tctxZero, outZero := callCtx()
