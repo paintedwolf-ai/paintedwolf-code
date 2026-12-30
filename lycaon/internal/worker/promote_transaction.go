@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -170,6 +171,26 @@ func verifyPromoteOriginal(promote PromoteRoots, task *api.WorkerTask, plan prom
 	return nil
 }
 
+func (in promoteFinishInput) verifyLanding(ctx context.Context, roots []projectroot.RootRef) error {
+	id, err := promotionCheckpointID(ctx, in.task, nil)
+	if err != nil {
+		return err
+	}
+	if id != in.checkpointID {
+		return checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	var preview *checkpoint.PromotionPreview
+	if in.bound != nil {
+		preview = in.bound.preview
+	}
+	if id == "" {
+		if err := verifyPromoteWorker(ctx, PromoteRootsForTask(in.task, roots), in.task, in.plans); err != nil {
+			return err
+		}
+	}
+	return checkpoint.FinishLanding(ctx, in.tx.txn, preview)
+}
+
 // verifyPromoteWorker re-checks the worker side of every live path right before settlement.
 func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) error {
 	for _, plan := range plans {
@@ -177,6 +198,12 @@ func verifyPromoteWorker(ctx context.Context, promote PromoteRoots, task *api.Wo
 			return err
 		}
 		if plan.live == nil {
+			continue
+		}
+		if plan.noop {
+			if err := verifyPromoteOriginal(promote, task, plan); err != nil {
+				return err
+			}
 			continue
 		}
 		identity, err := promote.locateIdentity(task, plan.path)

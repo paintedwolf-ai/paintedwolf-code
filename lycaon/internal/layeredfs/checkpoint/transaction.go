@@ -61,6 +61,9 @@ type TransactionConfig struct {
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
 	// ReadLanded observes the written contents before the final permissions can block reads.
 	ReadLanded func(map[string]LandedChange) error
+	// DeferPermissions keeps targets accessible through the caller's last checks.
+	// FinishLanding must succeed before recording a successful promotion.
+	DeferPermissions bool
 	Reached    func(step TransactionStep, path string) error
 	RetainLink func(fseffect.HardLinkRequest) error
 }
@@ -69,7 +72,8 @@ type TransactionConfig struct {
 // happens, a failed promotion restores the original target before it returns, and a crash leaves a
 // record that recovery rolls back. Nothing waits on a retry to complete a partial promotion.
 type Transaction struct {
-	requested     map[layeredfs.QualifiedPath]string
+	requested     map[layeredfs.QualifiedPath]placedChange
+	permissionsPending bool
 	cfg           TransactionConfig
 	dir           string
 	targets       *promotionTargets
@@ -332,8 +336,12 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
-	if err := txn.observeLanding(); err != nil {
+	if err := observeLanding(ctx, txn, txn.cfg.ReadLanded, true); err != nil {
 		return err
+	}
+	if txn.cfg.DeferPermissions {
+		txn.permissionsPending = true
+		return nil
 	}
 	return txn.finishPermissions()
 }
@@ -384,6 +392,9 @@ func (txn *Transaction) JoinRecords(paths ...string) error {
 
 // Commit settles a promotion whose commit fact is durable, leaving its effects in place.
 func (txn *Transaction) Commit() error {
+	if txn.permissionsPending && !txn.closed {
+		return ErrTransactionUnfinished
+	}
 	if txn.closed {
 		return nil
 	}
@@ -552,10 +563,9 @@ func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChan
 	for _, path := range respelled {
 		txn.respelled[path] = true
 	}
-	txn.requested = make(map[layeredfs.QualifiedPath]string, len(plan.placed))
+	txn.requested = make(map[layeredfs.QualifiedPath]placedChange, len(plan.placed))
 	for _, placement := range plan.placed {
-		asked := placement.asked
-		txn.requested[placement.change.Path] = filepath.Join(txn.targets.roots[asked.RootID], asked.Rel)
+		txn.requested[placement.change.Path] = placement
 	}
 	return placed, plan.names, nil
 }

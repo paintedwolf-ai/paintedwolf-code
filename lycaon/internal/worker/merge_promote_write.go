@@ -148,6 +148,8 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 }
 
 type promoteFinishInput struct {
+	tx *promoteTransaction
+	bound *boundCheckpointPlan
 	sessionID     string
 	task          *api.WorkerTask
 	checkpointID  string
@@ -175,13 +177,8 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 			return err
 		}
 	}
-	if in.checkpointID == "" && len(in.plans) > 0 {
-		if err := verifyPromoteWorker(ctx, PromoteRootsForTask(in.task, roots), in.task, in.plans); err != nil {
-			return err
-		}
-	}
 	settled := unionPromotePaths(in.resolved, in.dropped)
-	if len(settled) == 0 && len(fullPaths) > 0 {
+	if in.checkpointID == "" && len(settled) == 0 && len(fullPaths) > 0 && len(in.expectedPaths) == 0 {
 		// An empty result gained changes while it was being settled.
 		pending, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
 		if err != nil {
@@ -191,9 +188,6 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 			return err
 		}
 		s.registerReconcilePaths(in.sessionID, in.task, roots, pending)
-		if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
-			return fmt.Errorf("persist pending overlay: %w", err)
-		}
 		in.out.Status = api.WorkerMergeStatusPending
 		return nil
 	}
@@ -228,6 +222,9 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	}
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
+	}
+	if err := in.verifyLanding(ctx, s.taskRootRefs(ctx, in.task)); err != nil {
+		return err
 	}
 	in.facts.stageDocuments(ctx)
 	in.claim.stop()

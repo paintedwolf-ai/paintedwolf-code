@@ -444,6 +444,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	facts := promotionSourceFacts{documents: documents}
 	tx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, direct, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
+		DeferPermissions: true,
 		ReadLanded: func(landed map[string]checkpoint.LandedChange) error {
 			var readErr error
 			facts, readErr = s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents, landed)
@@ -473,7 +474,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	attachOverlayChangedEntries(&out, work.entries, work.paths)
-	finishIn := promoteFinishInput{siblings: plans.siblings, sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), plans: plans.all, expectedPaths: work.paths, detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{tx: tx, bound: plans.bound, siblings: plans.siblings, sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), plans: plans.all, expectedPaths: work.paths, detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -597,6 +598,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	zeroTx, err := beginPromoteTransactionWith(work.hostDir, work.overlayID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
+		DeferPermissions: true,
 	})
 	if err != nil {
 		return out, s.failedTransactionStart(ctx, claim, err)
@@ -609,9 +611,12 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	}
 	if err := s.finishPromoteState(claimCtx, promoteFinishInput{
 		sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out,
-		expectedPaths: work.paths, detail: detail, claim: claim, childStatuses: childStatuses,
+		tx: zeroTx, bound: bound, expectedPaths: work.paths, detail: detail, claim: claim, childStatuses: childStatuses,
 	}); err != nil {
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
+	}
+	if out.Status == api.WorkerMergeStatusPending {
+		return out, failPromoteTransaction(ctx, zeroTx, revertPending, nil)
 	}
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
 	s.reviews.replace(work.overlayID, nil, nil)
