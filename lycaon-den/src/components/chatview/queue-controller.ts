@@ -69,7 +69,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   const [arranging, setArranging] = createSignal(false);
   let arrangeDepth = 0;
   let activeArrange: ArrangeCycle | undefined;
-  const sessionChains = new Map<string, Promise<void>>();
+  const sessionChains = new Map<string, Promise<unknown>>();
   const sessionRevisions = new Map<string, number>();
   const pendingReleases = new Map<string, number>();
 
