@@ -210,8 +210,6 @@ func (f *Fixture) awaitErr(t testing.TB, settleFn func(context.Context, testing.
 				if ctx.Err() == nil {
 					continue
 				}
-			case repochange.SettleInterrupted:
-				return &fixtureAwaitError{cause: errFixtureStreamInterrupted, root: f.d.root, missing: missing}
 			case repochange.SettleUnproven:
 			}
 		}
@@ -253,12 +251,5 @@ func (f *Fixture) missing() ([]string, <-chan struct{}) {
 // publishing returns the completion of a publication begun after Begin that
 // is still reaching observers, or nil when none remains.
 func (f *Fixture) publishing() <-chan struct{} {
-	key := repochange.PhysicalKey(f.d.root)
-	current := repochange.CurrentEpochByKey(key)
-	for value := f.epoch.Value; value < current.Value; value++ {
-		if done := repochange.PublicationAfterByKey(key, repochange.Epoch{BootID: current.BootID, Value: value}); done != nil {
-			return done
-		}
-	}
-	return nil
+	return repochange.Delivery(f.d.root, f.d.root)
 }
