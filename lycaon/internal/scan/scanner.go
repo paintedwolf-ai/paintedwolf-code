@@ -61,7 +61,7 @@ func SelectedScannerIDs(ctx context.Context, registry CodeScannerRegistry, proje
 	if err != nil {
 		return nil, err
 	}
-	if selection.Unread() != nil {
+	if selection.unread != nil {
 		return nil, ErrSelectionUnread
 	}
 	scanners := selection.Scanners(LogUnreadSelection(ctx, projectDir))
