@@ -32,6 +32,8 @@ func folderReads(t *testing.T) []pathTemplate {
 		// Mutating templates run on their own copies in coveredCall.run.
 		// A commit or a stash here would change later reads.
 		switch template.covers {
+		case "code_rewrite":
+			template.args["dry_run"] = true
 		case "mkdir", "extract_archive", "git_commit", "git_checkout", "git_merge", "git_restore", "git_stash":
 			continue
 		}
@@ -66,6 +68,7 @@ var mustShow = []string{
 	"ls -R '{d}'", "tree '{d}'", "du -a '{d}'", "find '{d}' -type f", "grep -r canary '{d}'", "grep -rl canary .", "rg canary '{d}'", "rg --files '{d}'",
 	"diff -r '{d}' sub", "cp -r '{d}' copy; ls -R copy; rm -r copy", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
+	"code-rewrite --path '{d}' --recursive --pattern 'package $A' --rewrite 'package rewritten' --dry-run",
 	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
 	"git show HEAD:data", "git show folder-tag", "git show nested-folder-tag", "git ls-tree -r folder-tag", "git grep canary folder-tag", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
@@ -132,7 +135,10 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 				promptDeciding(t, s, declineCard)
 				return resultText(t, s, id), approvalCards(t, s) - before
 			}
-			initial := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD"))
+			state := func() string {
+				return gittest.Run(t, project.project, "rev-parse", "HEAD") + gittest.Run(t, project.project, "diff", "HEAD", "--", "data")
+			}
+			initial := state()
 			shown := map[string]bool{}
 			var searches []pathTemplate
 			for _, read := range reads {
@@ -141,8 +147,8 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 					searches = append(searches, read)
 				}
 			}
-			if after := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD")); after != initial {
-				t.Fatalf("folder reads changed HEAD from %s to %s", initial, after)
+			if after := state(); after != initial {
+				t.Fatalf("folder reads changed the fixture from %s to %s", initial, after)
 			}
 			for _, program := range must {
 				if !shown[program] {
