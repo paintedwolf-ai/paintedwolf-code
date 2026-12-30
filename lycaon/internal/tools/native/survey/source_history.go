@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -173,6 +175,14 @@ func (t *SourceHistoryTool) resolveHistoryPath(
 	resolved, err := projectpaths.ResolveRead(ctx, t.Boundary, tctx, path)
 	if err != nil {
 		return "", "", "", "", err
+	}
+	if root, source, stored := sourcerelations.VersionSource(tctx, resolved.Abs); stored {
+		// The history of a stored version is that of its source file.
+		branch, err := tctx.SourceBranch(root.ID)
+		if err != nil {
+			return "", "", "", "", err
+		}
+		return projectpaths.QualifyAbs(tctx, root, filepath.Join(root.Path, filepath.FromSlash(source))), branch, root.ID, source, nil
 	}
 	branch, rootID, rel, ok := sourceview.LedgerLocation(tctx, resolved.Abs)
 	if !ok {

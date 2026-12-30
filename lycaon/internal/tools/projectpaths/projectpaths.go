@@ -561,7 +561,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 			}
 		}
 		// A version is authorized as the source file it holds, not as a file
-		// under @output/versions/, so project read rules apply to its real path.
+		// in the output folder, so project read rules apply to its real path.
 		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
 		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, cleanVersionRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
@@ -569,7 +569,7 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 				return Resolved{}, true, vnr.ToolReject("read")
 			}
 			if errors.Is(mErr, os.ErrNotExist) {
-				// Reserve @output/versions/ against generic @output/ fallback so a
+				// Reserve the versions folder against generic @output/ fallback so a
 				// newly ineligible reader never reads a previously materialized file.
 				return Resolved{}, true, &toolrejection.ToolReject{
 					Code: policycode.ReadPathNotFound,
