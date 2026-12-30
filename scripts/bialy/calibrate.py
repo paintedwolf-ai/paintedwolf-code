@@ -40,7 +40,26 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 import rows as rowfile  # noqa: E402
 from corpus import Corpus  # noqa: E402
-from replay_eval import Engine, decide_request, ece, option_answer, rank_request  # noqa: E402
+from replay_eval import Engine, decide_request, ece, option_answer, rank_request, select_skill_preload  # noqa: E402
+
+
+def choose_skill_preload_at(roster, skill_rows, margin, min_precision):
+    """Choose the lowest preload_at in [1.00, 4.00] meeting min_precision under the host's
+    margin and score-ceiling rules."""
+    chosen = None
+    for step in range(100, 401):
+        thr = step / 100
+        preloads = []
+        for scores, relevant in skill_rows:
+            picked = select_skill_preload(roster, scores, thr, margin)
+            if picked is not None:
+                preloads.append(picked in relevant)
+        if not preloads:
+            continue
+        precision = sum(preloads) / len(preloads)
+        if precision >= min_precision and (chosen is None or len(preloads) > chosen[0]):
+            chosen = (len(preloads), thr, precision)
+    return chosen
 
 
 def fbeta(tp, fp, fn, beta):
@@ -102,8 +121,7 @@ def main():
                 scores = engine.call(rank_request(ex["state"]["user"], roster, cards))["scores"]
                 if len(scores) != len(roster):
                     raise ValueError(f"skill score count {len(scores)} != roster size {len(roster)}")
-                best = max(range(len(scores)), key=lambda i: scores[i])
-                skill_tops.append((scores[best], roster[best] in rowfile.relevant(judged)))
+                skill_tops.append((scores, rowfile.relevant(judged)))
     finally:
         engine.close()
 
@@ -127,15 +145,8 @@ def main():
         score, thr = best_load_at(pairs)
         print("    # %s alone: load_at %.2f, F%g=%.3f, support=%d" % (host, thr, args.tool_beta, score, sum(1 for _, y, _ in pairs if y)))
 
-    chosen = None
-    for step in range(100, 401):
-        thr = step / 100
-        preloads = [ok for top, ok in skill_tops if top >= thr]
-        if not preloads:
-            continue
-        precision = sum(preloads) / len(preloads)
-        if precision >= args.preload_precision and (chosen is None or len(preloads) > chosen[0]):
-            chosen = (len(preloads), thr, precision)
+    preload_margin = float(corpus.spec.get("skills", {}).get("margin", 0.0))
+    chosen = choose_skill_preload_at(roster, skill_tops, preload_margin, args.preload_precision)
     if not skill_tops:
         print("  skills:\n    # no judged skill_scores in the examples; preload_at unchanged")
     elif chosen is None:

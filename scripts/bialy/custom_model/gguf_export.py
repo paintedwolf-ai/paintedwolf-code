@@ -104,6 +104,24 @@ def qualify(server, artifact, precision, template, expected, log, revision):
                 "behavior": compare(expected, observe(url, expected), precision) if expected else None}
 
 
+UNQUANTIZED_TENSOR_TYPES = frozenset({"F32", "F16", "BF16", "F64"})
+
+
+def verify_quantized_tensors(before, after):
+    if before["metadata"] != after["metadata"] or {k: v["shape"] for k, v in before["tensors"].items()} != {k: v["shape"] for k, v in after["tensors"].items()}:
+        raise ValueError("quantization changed tensor names, shapes, or tokenizer metadata")
+    quantized_any = False
+    for name, tensor in before["tensors"].items():
+        other = after["tensors"][name]
+        if tensor["type"] == other["type"]:
+            if tensor["sha256"] != other["sha256"]:
+                raise ValueError("quantizer changed an unquantized tensor")
+        elif other["type"].rsplit(".", 1)[-1].upper() not in UNQUANTIZED_TENSOR_TYPES:
+            quantized_any = True
+    if not quantized_any or after["sha256"] == before["sha256"]:
+        raise ValueError("quantizer left GGUF unquantized")
+
+
 def convert(args):
     with exclusive_run(args.out, args.resume):
         return convert_owned(args)
@@ -151,18 +169,7 @@ def convert_owned(args):
     before = stage(raw, "conversion.json", lambda dest: [sys.executable,
         str(args.llama_cpp / "convert_hf_to_gguf.py"), str(args.merge / "model"), "--outfile", str(dest), "--outtype", "f16"])
     after = stage(quantized, "quantization.json", lambda dest: [str(args.quantizer), str(raw), str(dest), args.quantization])
-    if before["metadata"] != after["metadata"] or {k:v["shape"] for k,v in before["tensors"].items()} != {k:v["shape"] for k,v in after["tensors"].items()}:
-        raise ValueError("quantization changed tensor names, shapes, or tokenizer metadata")
-    quantized_any = False
-    for name, tensor in before["tensors"].items():
-        other = after["tensors"][name]
-        if tensor["type"] == other["type"]:
-            if tensor["sha256"] != other["sha256"]:
-                raise ValueError("quantizer changed an unquantized tensor")
-        else:
-            quantized_any = True
-    if not quantized_any or after["sha256"] == before["sha256"]:
-        raise ValueError("quantizer left GGUF unquantized")
+    verify_quantized_tensors(before, after)
     template = manifest["template_sha256"]
     if template_sha256(after["metadata"]["tokenizer.chat_template"]) != template:
         raise ValueError("GGUF does not embed the template its rows were rendered with")
