@@ -168,6 +168,14 @@ func (m *Service) StopProjectBackgroundProcess(
 	return m.processes.Lifecycle.StopProjectProcess(projectID, handle, bgprocess.TerminationStoppedByUser)
 }
 
+// FenceProjectBackground blocks new background command starts in projectID until the returned release function runs.
+func (m *Service) FenceProjectBackground(projectID string) func() {
+	if m == nil || m.processes == nil {
+		return func() {}
+	}
+	return m.processes.Lifecycle.FenceProject(strings.TrimSpace(projectID))
+}
+
 // StopProjectBackground stops and removes all background processes in projectID for project deletion.
 func (m *Service) StopProjectBackground(ctx context.Context, projectID string) error {
 	if m == nil || m.processes == nil {

@@ -10,6 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -24,12 +28,14 @@ type removalDigestReq struct {
 }
 
 type removalDigestResp struct {
-	OperationID      string         `json:"operation_id"`
-	ProjectID        string         `json:"project_id"`
-	ProjectState     string         `json:"project_state"`
-	FailureCode      string         `json:"failure_code"`
-	DependentsDigest string         `json:"dependents_digest"`
-	Progress         map[string]any `json:"progress"`
+	OperationID         string                          `json:"operation_id"`
+	ProjectID           string                          `json:"project_id"`
+	ProjectState        string                          `json:"project_state"`
+	FailureCode         string                          `json:"failure_code"`
+	DependentsDigest    string                          `json:"dependents_digest"`
+	Workers             int                             `json:"workers"`
+	BackgroundProcesses []wire.ProjectBackgroundProcess `json:"background_processes"`
+	Progress            map[string]any                  `json:"progress"`
 }
 
 func postProjectRemovalAndWait(t *testing.T, h *wiring.Harness, projectID string, req removalDigestReq) removalDigestResp {
@@ -57,9 +63,21 @@ func postProjectRemovalAndWait(t *testing.T, h *wiring.Harness, projectID string
 		if getW.Code != http.StatusOK {
 			t.Fatalf("GET removal status = %d want 200; body=%s", getW.Code, getW.Body.String())
 		}
-		testutil.FailErr(t, "decode polled removal", json.Unmarshal(getW.Body.Bytes(), &res))
+		var next removalDigestResp
+		testutil.FailErr(t, "decode polled removal", json.Unmarshal(getW.Body.Bytes(), &next))
+		res = next
 	}
 	return res
+}
+
+func assertWorkerRowsDeleted(t *testing.T, h *wiring.Harness, projectID string) {
+	t.Helper()
+	var count int
+	err := h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM worker_jobs WHERE project_id = ?`, projectID).Scan(&count)
+	testutil.FailErr(t, "count remaining worker_jobs rows", err)
+	if count != 0 {
+		t.Fatalf("remaining worker_jobs rows for deleted project %s = %d, want 0", projectID, count)
+	}
 }
 
 func TestProjectDeleteDigestBindingRejectsChangedDependentsBeforeSideEffects(t *testing.T) {
@@ -146,7 +164,11 @@ func TestProjectDeleteDigestBindingRejectsChangedDependentsBeforeSideEffects(t *
 	}
 	_ = OpenAPIGetJSON[wire.Project](t, base, "/v1/projects/{id}", map[string]string{"id": proj.ID}, http.StatusOK)
 
-	// 4. Repeating with the new digest cancels both workers and deletes the project.
+	// 4. Repeating with the new digest cancels both workers before deleting the project and its worker rows.
+	stream, unsub, err := h.Events.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
+	testutil.FailErr(t, "subscribe events", err)
+	defer unsub()
+
 	resFresh := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
 		OperationID:      uuid.NewString(),
 		RemoveExtensions: []string{},
@@ -156,11 +178,33 @@ func TestProjectDeleteDigestBindingRejectsChangedDependentsBeforeSideEffects(t *
 	if resFresh.ProjectState != "deleted" || resFresh.FailureCode != "" {
 		t.Fatalf("fresh forced delete = %+v, want deleted with no failure", resFresh)
 	}
-	for _, id := range []string{"job-del-reviewed-1", "job-del-added-2"} {
-		if got, ok := h.Workers.Tasks.Get(id); !ok || got.Status != wire.WorkerStatusCanceled {
-			t.Fatalf("worker %s = %+v (ok=%v), want canceled after fresh digest delete", id, got, ok)
+	canceledBeforeDelete := map[string]bool{}
+	sawDeleted := false
+	for !sawDeleted {
+		select {
+		case env := <-stream:
+			if env.Topic == wire.EventTopicWorker {
+				var ev wire.WorkerEvent
+				if json.Unmarshal(env.Data, &ev) == nil && ev.Status == wire.WorkerStatusCanceled {
+					canceledBeforeDelete[ev.WorkerID] = true
+				}
+			}
+			if env.Topic == wire.EventTopicProject {
+				var ev wire.ProjectEvent
+				if json.Unmarshal(env.Data, &ev) == nil && ev.ID == proj.ID && ev.Action == wire.ProjectEventDeleted {
+					sawDeleted = true
+				}
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for project deleted event; canceled before delete=%v", canceledBeforeDelete)
 		}
 	}
+	for _, id := range []string{"job-del-reviewed-1", "job-del-added-2"} {
+		if !canceledBeforeDelete[id] {
+			t.Fatalf("worker %s was not canceled before project_deleted event (canceled=%v)", id, canceledBeforeDelete)
+		}
+	}
+	assertWorkerRowsDeleted(t, h, proj.ID)
 }
 
 func TestProjectDeleteDigestBindingSurvivesRestartBetweenReviewAndExecution(t *testing.T) {
@@ -277,9 +321,130 @@ func TestProjectDeleteDigestBindingSurvivesRestartBetweenReviewAndExecution(t *t
 	if resFresh.ProjectState != "deleted" || resFresh.FailureCode != "" {
 		t.Fatalf("post-restart fresh forced delete = %+v, want deleted", resFresh)
 	}
-	for _, id := range []string{"job-restart-1", "job-restart-2"} {
-		if got, ok := h.Workers.Tasks.Get(id); !ok || got.Status != wire.WorkerStatusCanceled {
-			t.Fatalf("worker %s = %+v (ok=%v), want canceled after post-restart fresh delete", id, got, ok)
-		}
+	assertWorkerRowsDeleted(t, h, proj.ID)
+}
+
+func TestProjectDeleteDigestCoversWaitingWorkerAloneAndAddedAfterReview(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	base := httpSrv.URL
+	ctx := t.Context()
+
+	dir := t.TempDir()
+	proj := CreateAPIProjectAtPath(t, base, dir)
+	rootID := proj.Roots[0].ID
+
+	sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+		`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+	// 1. A waiting worker alone must block guarded delete and produce a dependents_digest.
+	_, err := h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+		Prompt:          "waiting-1",
+		Brief:           "waiting-1",
+		ID:              "job-del-waiting-1",
+		ParentSessionID: sess.ID,
+		ProjectID:       proj.ID,
+		WorkspaceRootID: rootID,
+		WorkspacePath:   dir,
+		AgentType:       "implementer",
+		Status:          wire.WorkerStatusWaiting,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue waiting worker 1", err)
+
+	res1 := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            false,
+	})
+	if res1.FailureCode != string(wire.ApiErrorCodeRootBusy) || res1.DependentsDigest == "" || res1.Workers != 1 || res1.ProjectState != "retained" {
+		t.Fatalf("guarded delete with waiting worker = %+v, want root_busy + workers=1 + non-empty digest", res1)
+	}
+	digest1 := res1.DependentsDigest
+
+	// 2. A second waiting worker added after review changes the digest and blocks stale forced delete.
+	_, err = h.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+		Prompt:          "waiting-2",
+		Brief:           "waiting-2",
+		ID:              "job-del-waiting-2",
+		ParentSessionID: sess.ID,
+		ProjectID:       proj.ID,
+		WorkspaceRootID: rootID,
+		WorkspacePath:   dir,
+		AgentType:       "implementer",
+		Status:          wire.WorkerStatusWaiting,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeRead},
+	})
+	testutil.FailErr(t, "enqueue waiting worker 2", err)
+
+	resStale := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            true,
+		DependentsDigest: digest1,
+	})
+	if resStale.FailureCode != string(wire.ApiErrorCodeRootBusy) || resStale.DependentsDigest == "" || resStale.DependentsDigest == digest1 || resStale.Workers != 2 {
+		t.Fatalf("stale forced delete after waiting worker added = %+v, want root_busy + workers=2 + new digest != %q", resStale, digest1)
+	}
+
+	// 3. Forced delete with the refreshed digest cancels both waiting workers and deletes the project.
+	resFresh := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            true,
+		DependentsDigest: resStale.DependentsDigest,
+	})
+	if resFresh.ProjectState != "deleted" || resFresh.FailureCode != "" {
+		t.Fatalf("fresh forced delete with waiting workers = %+v, want deleted", resFresh)
+	}
+	assertWorkerRowsDeleted(t, h, proj.ID)
+}
+
+func TestProjectDeleteDigestCoversBackgroundCommandOutsideProjectFolders(t *testing.T) {
+	h := wiring.BuildForTest(t)
+	httpSrv := httptest.NewServer(h.Server)
+	t.Cleanup(httpSrv.Close)
+	base := httpSrv.URL
+	ctx := t.Context()
+
+	projectDir := t.TempDir()
+	outsideDir := t.TempDir()
+	proj := CreateAPIProjectAtPath(t, base, projectDir)
+
+	sess := OpenAPIPostJSON[wire.Session](t, base, "/v1/sessions", nil,
+		`{"project_id":"`+proj.ID+`","posture":"build"}`, http.StatusAccepted)
+
+	runner := hostcmd.NewRunner()
+	bg := h.Sessions.Manager.Processes.Background
+	outsideHandle, err := bg.StartPipeline(ctx, bgprocess.PipelineSpec{
+		SessionID: sess.ID, ProjectID: proj.ID, Runner: runner, Mode: bgprocess.JobModeBackground,
+		Request: hostcmd.Request{
+			Launch:     exec.HostLaunch("outside-folder command"),
+			ProjectDir: outsideDir,
+			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
+		},
+	})
+	testutil.FailErr(t, "start outside-folder background command", err)
+
+	// Guarded delete must see and count the command running outside the project's folders.
+	res1 := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            false,
+	})
+	if res1.FailureCode != string(wire.ApiErrorCodeRootBusy) || res1.DependentsDigest == "" || len(res1.BackgroundProcesses) != 1 || res1.BackgroundProcesses[0].ProcessID != outsideHandle {
+		t.Fatalf("guarded delete with outside-folder command = %+v, want root_busy + digest + process %s", res1, outsideHandle)
+	}
+
+	// Forced delete with the reviewed digest stops the outside-folder command and deletes the project.
+	resFresh := postProjectRemovalAndWait(t, h, proj.ID, removalDigestReq{
+		OperationID:      uuid.NewString(),
+		RemoveExtensions: []string{},
+		Force:            true,
+		DependentsDigest: res1.DependentsDigest,
+	})
+	if resFresh.ProjectState != "deleted" || resFresh.FailureCode != "" {
+		t.Fatalf("forced delete with outside-folder command = %+v, want deleted", resFresh)
 	}
 }

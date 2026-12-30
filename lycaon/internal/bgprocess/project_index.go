@@ -112,7 +112,7 @@ type ProjectProcess struct {
 }
 
 func (r *processTable) checkAdmissionLocked(projectID, sessionID, rootSessionID, workDir string) (TerminationReason, bool) {
-	if projectID != "" && r.deletingProjects[projectID] {
+	if projectID != "" && (r.deletingProjects[projectID] || r.fencedProjects[projectID] > 0) {
 		return TerminationProjectDeleted, false
 	}
 	if sessionID != "" && r.deletingSessions[sessionID] {
@@ -602,6 +602,32 @@ func (r *ProcessLifecycle) StopProjectProcess(
 		out.ExitCode = &exitCode
 	}
 	return out, nil
+}
+
+// FenceProject blocks new background command starts in projectID until the returned release function runs.
+func (r *ProcessLifecycle) FenceProject(projectID string) func() {
+	if r == nil || r.jobs == nil {
+		return func() {}
+	}
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return func() {}
+	}
+	r.jobs.mu.Lock()
+	r.jobs.fencedProjects[projectID]++
+	r.jobs.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			r.jobs.mu.Lock()
+			if r.jobs.fencedProjects[projectID] <= 1 {
+				delete(r.jobs.fencedProjects, projectID)
+			} else {
+				r.jobs.fencedProjects[projectID]--
+			}
+			r.jobs.mu.Unlock()
+		})
+	}
 }
 
 // DisposeProject stops and removes every process in projectID and prevents new admissions during teardown.

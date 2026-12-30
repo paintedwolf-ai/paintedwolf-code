@@ -338,14 +338,37 @@ func (m *Service) ProjectDependents(ctx context.Context, projectID string) (Root
 		}
 		all = all.merge(dep)
 	}
+	if m.processes != nil {
+		rows, _ := m.processes.ListProjectBackground(ctx, projectID)
+		sessionCache := make(map[string]hydratedSessionMeta, len(rows))
+		var projProcs RootDependents
+		for _, row := range rows {
+			if !row.Running {
+				continue
+			}
+			hydrated := m.hydrateProjectProcess(ctx, row, roots, sessionCache)
+			projProcs.BackgroundProcesses = append(projProcs.BackgroundProcesses, RootDependentBackgroundProcess{
+				Handle:          row.Handle,
+				ProcessID:       row.Handle,
+				SessionID:       hydrated.SessionID,
+				SessionTitle:    hydrated.SessionTitle,
+				SessionArchived: hydrated.SessionArchived,
+				Command:         hydrated.Command,
+				RootID:          hydrated.RootID,
+				WorkingDir:      hydrated.WorkingDir,
+				Cwd:             row.Cwd,
+				Ports:           hydrated.Ports,
+			})
+		}
+		all = all.merge(projProcs)
+	}
 	return all, nil
 }
 
 func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detached projectroot.RootRef, projectRoots []projectroot.RootRef) (RootDependents, error) {
 	var out RootDependents
 	if lister := m.workers; lister != nil {
-		inFlight, err := lister.List(ctx, projectID,
-			api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusHeld)
+		inFlight, err := lister.List(ctx, projectID, api.WorkerStatusUnsettledValues()...)
 		if err != nil {
 			return RootDependents{}, err
 		}

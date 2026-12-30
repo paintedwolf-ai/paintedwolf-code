@@ -32,6 +32,8 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	if err != nil {
 		return err
 	}
+	unfenceBg := s.Sessions.ProjectControl.FenceProjectBackground(id)
+	defer unfenceBg()
 	removedRootPaths := rootPathsOf(p)
 	dependents, err := s.Sessions.ProjectControl.ProjectDependents(ctx, id)
 	if err != nil {
@@ -49,7 +51,10 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		if !force || strings.TrimSpace(expectedDigest) == "" || strings.TrimSpace(expectedDigest) != liveDigest {
 			var bgProcs []wire.ProjectBackgroundProcess
 			if s.Sessions != nil && s.Sessions.ProjectControl != nil {
-				bgProcs, _ = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
+				bgProcs, err = s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
+				if err != nil {
+					return err
+				}
 			}
 			return &projectremoval.Failure{
 				Code:                wire.ApiErrorCodeRootBusy,
