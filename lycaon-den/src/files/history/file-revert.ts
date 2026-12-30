@@ -54,6 +54,7 @@ type FileRevertTarget = {
   baseline: string;
   tip?: SourceTip | null;
   sessionId?: string;
+  worktreeId?: string | readonly string[];
 };
 
 export async function planFileRevert(
@@ -109,6 +110,7 @@ export async function planFileRevert(
         path: target.path,
         content: endpoints.before.content,
         encoding: "utf-8",
+        worktreeId: target.worktreeId,
       },
       undoContent: "",
       label: `Reverted ${name}`,
@@ -133,6 +135,7 @@ export async function planFileRevert(
         rootId: target.rootId,
         path: target.path,
         baseSha256: baseSha,
+        worktreeId: target.worktreeId,
       },
       undoContent: endpoints.after.content,
       label: `Reverted ${name}`,
@@ -143,6 +146,7 @@ export async function planFileRevert(
     live = await client.getProjectSource(projectId, target.path, {
       rootId: target.rootId || undefined,
       sessionId: target.sessionId,
+      worktreeId: target.worktreeId,
     });
   } catch (err) {
     return fileMutationError(err, "Could not read the file.");
@@ -161,6 +165,7 @@ export async function planFileRevert(
       content: endpoints.before.content,
       encoding: live.encoding,
       baseSha256: baseSha,
+      worktreeId: target.worktreeId,
     },
     undoContent: live.content ?? endpoints.after.content,
     label: `Reverted ${name}`,
@@ -182,6 +187,7 @@ export async function revertFileToBaseline(
         path: plan.member.path,
         content: plan.undoContent,
         encoding: "utf-8",
+        worktreeId: target.worktreeId,
       },
       label: plan.label,
     });
@@ -202,6 +208,7 @@ type HunkRejectTarget = {
   path: string;
   hunk: DiffLineHunk;
   sessionId?: string;
+  worktreeId?: string | readonly string[];
   before: string;
   after: string;
   encoding?: SourceEncoding;
@@ -230,6 +237,7 @@ export async function rejectHunkInFile(
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
         encoding: target.encoding,
+        worktreeId: target.worktreeId,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },
@@ -243,6 +251,7 @@ export async function rejectHunkInFile(
       const live = await client.getProjectSource(projectId, target.path, {
         rootId: target.rootId || undefined,
         sessionId: target.sessionId,
+        worktreeId: target.worktreeId,
       });
       encoding = live.encoding;
       baseSha = live.sha256?.trim() || "";
@@ -264,6 +273,7 @@ export async function rejectHunkInFile(
         rootId: target.rootId,
         path: target.path,
         baseSha256: baseSha,
+        worktreeId: target.worktreeId,
       },
       target.sessionId,
       {
@@ -273,6 +283,7 @@ export async function rejectHunkInFile(
           path: target.path,
           content: disk,
           encoding,
+          worktreeId: target.worktreeId,
         },
         label: `Rejected hunk in ${name}`,
       },
@@ -288,6 +299,7 @@ export async function rejectHunkInFile(
       content: next,
       encoding,
       baseSha256: baseSha,
+      worktreeId: target.worktreeId,
     },
     target.sessionId,
     { undoContent: disk, label: `Rejected hunk in ${name}` },
