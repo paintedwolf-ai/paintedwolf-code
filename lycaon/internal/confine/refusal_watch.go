@@ -423,7 +423,7 @@ func (f *refusalFeed) record(k kernelRefusal) {
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation
 	f.mu.Lock()
-	if f.ledger.repeat(refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}, k.Count) != nil {
+	if !k.Truncated && f.ledger.repeat(refusalIdentity{operation: k.Operation, target: k.Target, createsDirectory: createsDirectory}, k.Count) != nil {
 		f.mu.Unlock()
 		return
 	}
