@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -154,7 +155,14 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 			ID: "job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work",
 			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
+		testdbseed.InsertSession(t, queue.store.db, "child", testdbseed.DefaultProjectID)
+		task.ChildSessionID = "child"
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
+		if reason == workerstate.HeldForDecision {
+			testutil.FailErr(t, "ask", queue.store.queries.UpsertWorkerDecision(t.Context(), db.UpsertWorkerDecisionParams{
+				ChildSessionID: "child", JobID: task.ID, DecisionJson: `{"question":"Continue?"}`, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), ID: "question",
+			}))
+		}
 		testutil.FailErr(t, "deliver", poller.Outcomes.deliver(t.Context(), task))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)

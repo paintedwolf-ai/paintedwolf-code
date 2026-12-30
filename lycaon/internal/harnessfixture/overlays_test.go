@@ -119,8 +119,8 @@ type fixtureQueue struct {
 	pendingOutcomes int
 }
 
-func (q *fixtureQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
-	completed, err := q.SQLQueue.Complete(ctx, claimed, result)
+func (q *fixtureQueue) CompleteDelivered(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
+	completed, err := q.SQLQueue.CompleteDelivered(ctx, claimed, result)
 	if err != nil {
 		return completed, err
 	}
