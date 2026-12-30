@@ -5,16 +5,20 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { Message, Project, RewindSessionResponse } from "../../api/types.ts";
 import {
   clearUnfinishedRewind,
+  reconcileUnfinishedRewindsFromSnapshot,
   resetUnfinishedRewindsForTests,
+  setUnfinishedRewind,
   syncUnfinishedRewindsFromSnapshot,
   unfinishedRewindForSession,
 } from "../../chat/recovery/session-recovery.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import {
+  flushAppState,
   getAppStateSnapshot,
   resetAppStateSnapshotForTests,
   setAppStateSnapshot,
 } from "../../store/app-state-snapshot.ts";
+import { appStateStorageSliceKey } from "../../../shared/app-state-storage.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -1857,6 +1861,345 @@ describe("createChatViewRecovery end-to-end recovery contracts", () => {
       await run;
       flush();
 
+      expect(recoveryApi.bannerKind()).toBe("none");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("two windows: window B never resurrects a rewind finished in window A and never deletes a rewind added by window A", async () => {
+    localStorage.clear();
+    const sliceKey = appStateStorageSliceKey("unfinishedRewinds");
+    const entryX = {
+      projectId: PROJECT.id,
+      sessionId: "sess-win-x",
+      action: "rewind" as const,
+      messageId: "m-x",
+      operationId: "op-x",
+      planDigest: "dg-x",
+      savedAt: 1_800_000_000_000,
+    };
+    const entryY = {
+      projectId: PROJECT.id,
+      sessionId: "sess-win-y",
+      action: "rewind" as const,
+      messageId: "m-y",
+      operationId: "op-y",
+      planDigest: "dg-y",
+      savedAt: 1_800_000_001_000,
+    };
+    const entryZ = {
+      projectId: PROJECT.id,
+      sessionId: "sess-win-z",
+      action: "rewind" as const,
+      messageId: "m-z",
+      operationId: "op-z",
+      planDigest: "dg-z",
+      savedAt: 1_800_000_002_000,
+    };
+
+    // Order 1: Window B boots with X on disk; Window A finishes X (removes X from disk);
+    // Window B then records Y. Disk must contain ONLY Y (never resurrect X).
+    localStorage.setItem(sliceKey, JSON.stringify({ "sess-win-x": entryX }));
+    setAppStateSnapshot({ ...getAppStateSnapshot(), unfinishedRewinds: { "sess-win-x": entryX } });
+    syncUnfinishedRewindsFromSnapshot(1_800_000_005_000);
+
+    // Simulate Window A clearing X on disk while Window B is still open.
+    localStorage.removeItem(sliceKey);
+
+    setUnfinishedRewind({
+      phase: "pending_host",
+      projectId: PROJECT.id,
+      sessionId: "sess-win-y",
+      target: { action: "rewind", messageId: "m-y", text: "", operationId: "op-y" },
+      planDigest: "dg-y",
+      savedAt: entryY.savedAt,
+      running: true,
+      dialogOpen: false,
+      error: null,
+    });
+    await flushAppState();
+
+    const afterOrder1 = JSON.parse(localStorage.getItem(sliceKey) ?? "{}") as Record<string, unknown>;
+    expect(afterOrder1["sess-win-x"]).toBeUndefined();
+    expect(afterOrder1["sess-win-y"]).toMatchObject({ operationId: "op-y" });
+
+    // Order 2: Window A adds Z on disk while Window B only knows about Y;
+    // Window B then clears Y. Disk must keep Z (never delete A's new record).
+    localStorage.setItem(sliceKey, JSON.stringify({ "sess-win-y": entryY, "sess-win-z": entryZ }));
+    clearUnfinishedRewind("sess-win-y");
+    await flushAppState();
+
+    const afterOrder2 = JSON.parse(localStorage.getItem(sliceKey) ?? "{}") as Record<string, unknown>;
+    expect(afterOrder2["sess-win-y"]).toBeUndefined();
+    expect(afterOrder2["sess-win-z"]).toMatchObject({ operationId: "op-z" });
+
+    // Cross-window sync: peer adds Z (becomes banner), peer removes Y (gone means gone),
+    // but a rewind currently running in THIS window is not clobbered.
+    setUnfinishedRewind({
+      phase: "pending_host",
+      projectId: PROJECT.id,
+      sessionId: "sess-win-running",
+      target: { action: "rewind", messageId: "m-run", text: "", operationId: "op-run" },
+      planDigest: "dg-run",
+      savedAt: 1_800_000_003_000,
+      running: true,
+      dialogOpen: false,
+      error: null,
+    });
+    setUnfinishedRewind({
+      phase: "pending_host",
+      projectId: PROJECT.id,
+      sessionId: "sess-win-stale",
+      target: { action: "rewind", messageId: "m-stale", text: "", operationId: "op-stale" },
+      planDigest: "dg-stale",
+      savedAt: 1_800_000_003_000,
+      running: false,
+      dialogOpen: false,
+      error: null,
+    });
+    setAppStateSnapshot({
+      ...getAppStateSnapshot(),
+      unfinishedRewinds: { "sess-win-z": entryZ },
+    });
+    reconcileUnfinishedRewindsFromSnapshot(1_800_000_005_000);
+    expect(unfinishedRewindForSession("sess-win-stale")).toBeNull();
+    expect(unfinishedRewindForSession("sess-win-z")).toMatchObject({
+      phase: "pending_host",
+      running: false,
+      dialogOpen: false,
+    });
+    expect(unfinishedRewindForSession("sess-win-running")?.running).toBe(true);
+    localStorage.clear();
+  });
+
+  it("expires a pending rewind at confirm time after 24 hours without an app restart", async () => {
+    vi.useFakeTimers();
+    const t0 = 1_800_000_000_000;
+    vi.setSystemTime(t0);
+
+    const sessionId = "sess-confirm-expire";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-ce", "Old ask")], 0);
+    flush();
+
+    const rewindSession = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-ce", files: [], issues: [], truncated_message_count: 1 } as never)),
+        rewindSession,
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      recoveryApi.recovery.onRewind("m-ce", "Old ask");
+      await vi.waitFor(() => expect(recoveryApi.recoverPreview()?.plan_digest).toBe("digest-ce"));
+      await recoveryApi.confirmRecovery();
+      flush();
+
+      expect(rewindSession).toHaveBeenCalledTimes(1);
+      expect(unfinishedRewindForSession(sessionId)?.phase).toBe("pending_host");
+
+      // Advance 25 hours without any reload, then confirm again.
+      vi.setSystemTime(t0 + 25 * 60 * 60 * 1000);
+      await recoveryApi.confirmRecovery();
+      flush();
+
+      expect(rewindSession).toHaveBeenCalledTimes(1);
+      expect(unfinishedRewindForSession(sessionId)?.phase).toBe("expired_after_reload");
+      expect(recoveryApi.expiredRecovery()).toBe(true);
+      expect(recoveryApi.recoverError()).toContain("message text cannot be brought back");
+    } finally {
+      dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("treats a future savedAt timestamp as expired", () => {
+    const now = 1_800_000_000_000;
+    const sessionId = "sess-future-ts";
+    setAppStateSnapshot({
+      ...getAppStateSnapshot(),
+      unfinishedRewinds: {
+        [sessionId]: {
+          projectId: PROJECT.id,
+          sessionId,
+          action: "rewind",
+          messageId: "m-fut",
+          operationId: "op-fut",
+          planDigest: "digest-fut",
+          savedAt: now + 60_000,
+        },
+      },
+    });
+    syncUnfinishedRewindsFromSnapshot(now);
+    const rec = unfinishedRewindForSession(sessionId);
+    expect(rec?.phase).toBe("expired_after_reload");
+    expect(rec?.error).toContain("message text cannot be brought back");
+  });
+
+  it("restores text without auto-sending and reports an error when persisting record removal fails", async () => {
+    localStorage.clear();
+    const sessionId = "sess-remove-fail";
+    const appStore = createAppStore();
+    appStore.actions.installTranscriptBaseline(sessionId, [userMsg("m-rf", "Retry this prompt")], 0);
+    flush();
+
+    const sendWithStreamFollow = vi.fn(async () => true);
+    let failStorageWrites = false;
+    const origRemoveItem = localStorage.removeItem.bind(localStorage);
+    const removeSpy = vi.spyOn(localStorage, "removeItem").mockImplementation((key: string) => {
+      if (failStorageWrites && key === appStateStorageSliceKey("unfinishedRewinds")) {
+        throw new Error("disk full");
+      }
+      return origRemoveItem(key);
+    });
+
+    setLycaonClientForTest(
+      stubClient({
+        previewSessionRewind: vi.fn(async () => ({ plan_digest: "digest-rf", files: [], issues: [], truncated_message_count: 1 } as never)),
+        rewindSession: vi.fn(async () => {
+          // Make the removal flush fail after the host rewind commits.
+          failStorageWrites = true;
+          return rewindResponse([], "Retry this prompt");
+        }),
+        listSessionMessages: vi.fn(async () => []),
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow,
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      await recoveryApi.rewindAndRetryLastAsk()!();
+      flush();
+
+      expect(sendWithStreamFollow).not.toHaveBeenCalled();
+      expect(composerDraftForSession(sessionId)).toBe("Retry this prompt");
+      expect(recoveryApi.recoverTarget()).not.toBeNull();
+      expect(recoveryApi.recoverError()).toContain("disk full");
+    } finally {
+      removeSpy.mockRestore();
+      dispose();
+      localStorage.clear();
+    }
+  });
+
+  it("uses clear reloaded/expired copy and does not report running bannerKind while an expired record reloads the chat", async () => {
+    const now = 1_800_000_000_000;
+    const freshId = "sess-copy-fresh";
+    const expiredId = "sess-copy-expired";
+    setAppStateSnapshot({
+      ...getAppStateSnapshot(),
+      unfinishedRewinds: {
+        [freshId]: {
+          projectId: PROJECT.id,
+          sessionId: freshId,
+          action: "rewind",
+          messageId: "m-cf",
+          operationId: "op-cf",
+          planDigest: "dg-cf",
+          savedAt: now - 60_000,
+        },
+        [expiredId]: {
+          projectId: PROJECT.id,
+          sessionId: expiredId,
+          action: "rewind",
+          messageId: "m-ce2",
+          operationId: "op-ce2",
+          planDigest: "dg-ce2",
+          savedAt: now - 25 * 60 * 60 * 1000,
+        },
+      },
+    });
+    syncUnfinishedRewindsFromSnapshot(now);
+    expect(unfinishedRewindForSession(freshId)?.error).toContain("if it has not happened yet");
+    expect(unfinishedRewindForSession(expiredId)?.error).toContain("message text cannot be brought back");
+
+    let resolveReload!: (value: unknown) => void;
+    const appStore = createAppStore();
+    setLycaonClientForTest(
+      stubClient({
+        listSessionMessages: vi.fn(() => new Promise((resolve) => { resolveReload = resolve; })) as never,
+      }),
+    );
+
+    let dispose!: () => void;
+    let recoveryApi!: ReturnType<typeof createChatViewRecovery>;
+    createRoot((d) => {
+      dispose = d;
+      recoveryApi = createChatViewRecovery(
+        {
+          appStore,
+          projectId: PROJECT.id,
+          sessionId: expiredId,
+          projectDir: PROJECT_DIR,
+          projects: { state: { projects: [PROJECT] } },
+        } as never,
+        {
+          chatLive: () => false,
+          sendWithStreamFollow: vi.fn(async () => true),
+          setComposerRehydrate: () => 0,
+          setComposerRefocus: () => 0,
+        },
+      );
+    });
+
+    try {
+      recoveryApi.reopenRecovery();
+      flush();
+      const reloading = recoveryApi.confirmRecovery();
+      await vi.waitFor(() => expect(resolveReload).toBeDefined());
+      recoveryApi.cancelRecovery();
+      flush();
+
+      expect(recoveryApi.bannerKind()).toBe("reloading");
+
+      resolveReload([]);
+      await reloading;
+      flush();
       expect(recoveryApi.bannerKind()).toBe("none");
     } finally {
       dispose();

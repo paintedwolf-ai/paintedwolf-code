@@ -5,11 +5,14 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type { MessageRecoveryHandlers } from "../transcript/UserBubble.tsx";
 import {
+  clearPersistedUnfinishedRewind,
   clearUnfinishedRewind,
   completeCommittedRewind,
+  EXPIRED_REWIND_MESSAGE,
   hasIntendedAttachmentSet,
   hasRetryableRewindWork,
   isActiveUnfinishedRewind,
+  isRewindExpired,
   isRewindRestorationComplete,
   isSameUnfinishedRecord,
   isSentOrCommittedRewind,
@@ -112,10 +115,12 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     const active = unfinished();
     return isSentOrCommittedRewind(active) && !active.running;
   });
-  const bannerKind = createMemo((): "none" | "running" | "unfinished" | "expired" => {
+  const bannerKind = createMemo((): "none" | "running" | "reloading" | "unfinished" | "expired" => {
     const active = unfinished();
     if (!active || active.dialogOpen) return "none";
-    if (active.running) return "running";
+    if (active.running) {
+      return active.phase === "expired_after_reload" ? "reloading" : "running";
+    }
     if (active.phase === "expired_after_reload") return "expired";
     if (isSentOrCommittedRewind(active)) return "unfinished";
     return "none";
@@ -489,6 +494,29 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
         });
         return;
       }
+      try {
+        await clearPersistedUnfinishedRewind(destination.sessionId);
+      } catch (err) {
+        if (!isSameUnfinishedRecord(destination.sessionId, target.operationId)) return;
+        const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+        setUnfinishedRewind({
+          phase: "committed_local",
+          projectId: destination.projectId,
+          sessionId: destination.sessionId,
+          target: { ...target, text: outcome.restoredPrompt ?? target.text },
+          state: outcome,
+          autoSendAfterRewind: false,
+          running: false,
+          dialogOpen: true,
+          error: `The message was restored to the composer, but rewind completion could not be saved${detail}. Review and send it manually.`,
+        });
+        if (!disposed && props.sessionId === destination.sessionId && props.projectId === destination.projectId) {
+          setComposerRehydrate((n) => n + 1);
+          setComposerRefocus((n) => n + 1);
+        }
+        return;
+      }
+      if (!isSameUnfinishedRecord(destination.sessionId, target.operationId)) return;
       clearUnfinishedRewind(destination.sessionId);
       if (!disposed && props.sessionId === destination.sessionId && props.projectId === destination.projectId) {
         setComposerRefocus((n) => n + 1);
@@ -762,8 +790,21 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
 
     if (!client) return;
 
-    // 2. Sent without answer: replay the exact operation id, even without a preview.
+    // 2. Sent without answer: replay the exact operation id unless 24h retention expired.
     if (active.phase === "pending_host") {
+      if (isRewindExpired(active.savedAt)) {
+        setUnfinishedRewind({
+          phase: "expired_after_reload",
+          projectId: active.projectId,
+          sessionId: active.sessionId,
+          target: active.target,
+          savedAt: active.savedAt ?? Date.now(),
+          running: false,
+          dialogOpen: true,
+          error: EXPIRED_REWIND_MESSAGE,
+        });
+        return;
+      }
       await executeHostRewind(
         client,
         { projectId, sessionId },

@@ -136,7 +136,7 @@ export function ChatView(props: ChatViewProps) {
   const { recoverTarget, recoverBusy, recoverPreview, recoverPreviewLoading, setRecoverPreviewRevision, canReplayRecovery, expiredRecovery, committedContinueOnly, replacesUnsentComposer, confirmWillSend, hasUnfinishedRewind, canDiscardRecovery, bannerKind, showUnfinishedBanner, recoverError, committedRecovery, confirmRecovery, cancelRecovery, discardRecovery, reopenRecovery } = recoveryState;
   createEffect(bannerKind, (kind) => {
     if (kind === "unfinished") announce("A rewind in this chat is unfinished.");
-    else if (kind === "expired") announce("A previous rewind may have been done.");
+    else if (kind === "expired") announce("A previous rewind may have been done; the message text cannot be brought back.");
   });
 
   const gitBinding = createChatGitBinding({
@@ -233,15 +233,23 @@ export function ChatView(props: ChatViewProps) {
             <div
               class="den-chat-unfinished-rewind"
               role="region"
-              aria-label={bannerKind() === "running" ? "Rewind in progress" : "Unfinished rewind"}
+              aria-label={
+                bannerKind() === "running"
+                  ? "Rewind in progress"
+                  : bannerKind() === "reloading"
+                    ? "Reloading chat"
+                    : "Unfinished rewind"
+              }
               data-testid="chat-unfinished-rewind-banner"
             >
               <span>
                 {bannerKind() === "running"
                   ? "Rewinding this chat…"
-                  : bannerKind() === "expired"
-                    ? "A previous rewind may have been done."
-                    : "A rewind in this chat is unfinished."}
+                  : bannerKind() === "reloading"
+                    ? "Reloading this chat…"
+                    : bannerKind() === "expired"
+                      ? "A previous rewind may have been done; the message text cannot be brought back."
+                      : "A rewind in this chat is unfinished."}
               </span>
               <button
                 type="button"

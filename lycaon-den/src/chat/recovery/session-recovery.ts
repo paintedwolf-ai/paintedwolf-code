@@ -1,11 +1,15 @@
 import { createSignal } from "solid-js";
-import type { PersistedUnfinishedRewind } from "../../../shared/app-state-types.ts";
+import type {
+  PersistedUnfinishedRewind,
+  UnfinishedRewindsPatch,
+} from "../../../shared/app-state-types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Message, Project, RewindSessionResponse } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
+  flushAppState,
   getAppStateSnapshot,
-  persistAppState,
+  patchUnfinishedRewinds,
 } from "../../store/app-state-snapshot.ts";
 import {
   sameComposerAttachment,
@@ -144,6 +148,63 @@ export function hasRetryableRewindWork(
 /** Committed rewind receipts stay replayable on the host for 24 hours. */
 export const REWIND_HOST_RETENTION_MS = 24 * 60 * 60 * 1000;
 
+/** Message shown when an unfinished rewind is older than 24h or has an invalid/future timestamp. */
+export const EXPIRED_REWIND_MESSAGE =
+  "This rewind is older than 24 hours and may have already completed on the host. The original message text cannot be brought back. Reload the chat to see its current state.";
+
+function reloadedPendingRewindMessage(autoSendAfterRewind?: boolean): string {
+  return autoSendAfterRewind
+    ? "A rewind was started before the app reloaded. Confirming will run the rewind if it has not happened yet, restore the message, and send it again."
+    : "A rewind was started before the app reloaded. Confirming will run the rewind if it has not happened yet and restore the message.";
+}
+
+/** True when a persisted rewind timestamp is missing, in the future, or at least 24 hours old. */
+export function isRewindExpired(
+  savedAt: number | undefined,
+  now = Date.now(),
+): boolean {
+  if (typeof savedAt !== "number" || !Number.isFinite(savedAt) || savedAt <= 0) {
+    return true;
+  }
+  return savedAt > now || now - savedAt >= REWIND_HOST_RETENTION_MS;
+}
+
+function hydratePersistedRewind(
+  entry: PersistedUnfinishedRewind,
+  now: number,
+): UnfinishedRewind {
+  const target: RecoveryTarget = {
+    action: entry.action,
+    messageId: entry.messageId,
+    operationId: entry.operationId,
+    text: "",
+  };
+  if (!isRewindExpired(entry.savedAt, now)) {
+    return {
+      phase: "pending_host",
+      projectId: entry.projectId,
+      sessionId: entry.sessionId,
+      target,
+      planDigest: entry.planDigest,
+      autoSendAfterRewind: entry.autoSendAfterRewind,
+      savedAt: entry.savedAt,
+      running: false,
+      dialogOpen: false,
+      error: reloadedPendingRewindMessage(entry.autoSendAfterRewind),
+    };
+  }
+  return {
+    phase: "expired_after_reload",
+    projectId: entry.projectId,
+    sessionId: entry.sessionId,
+    target,
+    savedAt: entry.savedAt,
+    running: false,
+    dialogOpen: false,
+    error: EXPIRED_REWIND_MESSAGE,
+  };
+}
+
 /** Per-chat state for a rewind from draft confirmation through host commit and local restore. */
 export type UnfinishedRewind =
   | {
@@ -217,17 +278,6 @@ export function isActiveUnfinishedRewind(
 
 const [unfinishedTick, setUnfinishedTick] = createSignal(0);
 const unfinishedBySession = new Map<string, UnfinishedRewind>();
-const persistedRewinds = new Map<string, PersistedUnfinishedRewind>();
-
-function persistUnfinishedRewindsSnapshot(): void {
-  const next: Record<string, PersistedUnfinishedRewind> = {};
-  for (const [sessionId, entry] of persistedRewinds) {
-    next[sessionId] = entry;
-  }
-  void persistAppState({
-    unfinishedRewinds: Object.keys(next).length > 0 ? next : undefined,
-  }).catch(() => undefined);
-}
 
 export function unfinishedRewindForSession(
   sessionId: string,
@@ -246,7 +296,7 @@ export function isSameUnfinishedRecord(
 
 export function setUnfinishedRewind(record: UnfinishedRewind): void {
   const prior = unfinishedBySession.get(record.sessionId);
-  const priorPersisted = persistedRewinds.get(record.sessionId);
+  const priorPersisted = getAppStateSnapshot().unfinishedRewinds?.[record.sessionId];
   const savedAt =
     record.phase === "draft"
       ? undefined
@@ -262,34 +312,36 @@ export function setUnfinishedRewind(record: UnfinishedRewind): void {
   unfinishedBySession.set(record.sessionId, stored);
 
   if (stored.phase === "pending_host") {
-    persistedRewinds.set(stored.sessionId, {
-      projectId: stored.projectId,
-      sessionId: stored.sessionId,
-      action: stored.target.action,
-      messageId: stored.target.messageId,
-      operationId: stored.target.operationId,
-      planDigest: stored.planDigest,
-      ...(stored.autoSendAfterRewind ? { autoSendAfterRewind: true } : {}),
-      savedAt: savedAt!,
-    });
-    persistUnfinishedRewindsSnapshot();
-  } else if (stored.phase === "committed_local") {
-    const planDigest = stored.planDigest ?? priorPersisted?.planDigest;
-    if (planDigest) {
-      persistedRewinds.set(stored.sessionId, {
+    void patchUnfinishedRewinds({
+      [stored.sessionId]: {
         projectId: stored.projectId,
         sessionId: stored.sessionId,
         action: stored.target.action,
         messageId: stored.target.messageId,
         operationId: stored.target.operationId,
-        planDigest,
+        planDigest: stored.planDigest,
         ...(stored.autoSendAfterRewind ? { autoSendAfterRewind: true } : {}),
         savedAt: savedAt!,
-      });
-      persistUnfinishedRewindsSnapshot();
+      },
+    }).catch(() => undefined);
+  } else if (stored.phase === "committed_local") {
+    const planDigest = stored.planDigest ?? priorPersisted?.planDigest;
+    if (planDigest) {
+      void patchUnfinishedRewinds({
+        [stored.sessionId]: {
+          projectId: stored.projectId,
+          sessionId: stored.sessionId,
+          action: stored.target.action,
+          messageId: stored.target.messageId,
+          operationId: stored.target.operationId,
+          planDigest,
+          ...(stored.autoSendAfterRewind ? { autoSendAfterRewind: true } : {}),
+          savedAt: savedAt!,
+        },
+      }).catch(() => undefined);
     }
-  } else if (stored.phase === "draft" && persistedRewinds.delete(stored.sessionId)) {
-    persistUnfinishedRewindsSnapshot();
+  } else if (stored.phase === "draft" && priorPersisted) {
+    void patchUnfinishedRewinds({ [stored.sessionId]: null }).catch(() => undefined);
   }
   setUnfinishedTick((n) => n + 1);
 }
@@ -305,85 +357,93 @@ export function reopenUnfinishedRewindIfActive(sessionId: string): boolean {
   return true;
 }
 
+/** Persists removal of a single session's rewind record and flushes it to disk before returning. */
+export async function clearPersistedUnfinishedRewind(sessionId: string): Promise<void> {
+  const persisted = patchUnfinishedRewinds({ [sessionId]: null });
+  await Promise.all([persisted, flushAppState()]);
+}
+
 export function clearUnfinishedRewind(sessionId: string): void {
   const deletedMem = unfinishedBySession.delete(sessionId);
-  const deletedDisk = persistedRewinds.delete(sessionId);
-  if (deletedDisk) persistUnfinishedRewindsSnapshot();
-  if (deletedMem || deletedDisk) setUnfinishedTick((n) => n + 1);
+  const hadPersisted = Boolean(getAppStateSnapshot().unfinishedRewinds?.[sessionId]);
+  if (hadPersisted) {
+    void patchUnfinishedRewinds({ [sessionId]: null }).catch(() => undefined);
+  }
+  if (deletedMem || hadPersisted) setUnfinishedTick((n) => n + 1);
 }
 
 export function clearUnfinishedRewindsForProject(projectId: string): void {
   const id = projectId.trim();
   if (!id) return;
   let changed = false;
-  let diskChanged = false;
+  const diskDeletes: UnfinishedRewindsPatch = {};
   for (const [sessionId, record] of unfinishedBySession) {
     if (record.projectId === id) {
       unfinishedBySession.delete(sessionId);
       changed = true;
     }
   }
-  for (const [sessionId, entry] of persistedRewinds) {
-    if (entry.projectId === id) {
-      persistedRewinds.delete(sessionId);
-      diskChanged = true;
-      changed = true;
+  const saved = getAppStateSnapshot().unfinishedRewinds;
+  if (saved) {
+    for (const [sessionId, entry] of Object.entries(saved)) {
+      if (entry.projectId === id) {
+        diskDeletes[sessionId] = null;
+        changed = true;
+      }
     }
   }
-  if (diskChanged) persistUnfinishedRewindsSnapshot();
+  if (Object.keys(diskDeletes).length > 0) {
+    void patchUnfinishedRewinds(diskDeletes).catch(() => undefined);
+  }
   if (changed) setUnfinishedTick((n) => n + 1);
 }
 
 /** Hydrate persisted unfinished rewinds on boot; reloaded records are never running. */
 export function syncUnfinishedRewindsFromSnapshot(now = Date.now()): void {
   unfinishedBySession.clear();
-  persistedRewinds.clear();
   const saved = getAppStateSnapshot().unfinishedRewinds;
   if (saved) {
     for (const [sessionId, entry] of Object.entries(saved)) {
       if (!sessionId || !entry) continue;
-      persistedRewinds.set(sessionId, entry);
-      const target: RecoveryTarget = {
-        action: entry.action,
-        messageId: entry.messageId,
-        operationId: entry.operationId,
-        text: "",
-      };
-      if (now - entry.savedAt < REWIND_HOST_RETENTION_MS) {
-        unfinishedBySession.set(sessionId, {
-          phase: "pending_host",
-          projectId: entry.projectId,
-          sessionId: entry.sessionId,
-          target,
-          planDigest: entry.planDigest,
-          autoSendAfterRewind: entry.autoSendAfterRewind,
-          savedAt: entry.savedAt,
-          running: false,
-          dialogOpen: false,
-          error:
-            "A rewind was started before the app reloaded. Confirm to check its status and restore the message.",
-        });
-      } else {
-        unfinishedBySession.set(sessionId, {
-          phase: "expired_after_reload",
-          projectId: entry.projectId,
-          sessionId: entry.sessionId,
-          target,
-          savedAt: entry.savedAt,
-          running: false,
-          dialogOpen: false,
-          error:
-            "This rewind is older than 24 hours and may have already completed on the host. Reload the chat to see its current state.",
-        });
-      }
+      unfinishedBySession.set(sessionId, hydratePersistedRewind(entry, now));
     }
   }
   setUnfinishedTick((n) => n + 1);
 }
 
+/** Reconcile peer-window app-state updates without clobbering any rewind running in this window. */
+export function reconcileUnfinishedRewindsFromSnapshot(now = Date.now()): void {
+  const saved = getAppStateSnapshot().unfinishedRewinds ?? {};
+  let changed = false;
+
+  for (const [sessionId, local] of unfinishedBySession) {
+    if (local.running || local.phase === "draft") continue;
+    if (!(sessionId in saved)) {
+      unfinishedBySession.delete(sessionId);
+      changed = true;
+    }
+  }
+
+  for (const [sessionId, entry] of Object.entries(saved)) {
+    if (!sessionId || !entry) continue;
+    const local = unfinishedBySession.get(sessionId);
+    if (local?.running) continue;
+    if (local && local.target.operationId === entry.operationId) {
+      if (isRewindExpired(entry.savedAt, now) && local.phase !== "expired_after_reload") {
+        unfinishedBySession.set(sessionId, hydratePersistedRewind(entry, now));
+        changed = true;
+      }
+      continue;
+    }
+    unfinishedBySession.set(sessionId, hydratePersistedRewind(entry, now));
+    changed = true;
+  }
+
+  if (changed) setUnfinishedTick((n) => n + 1);
+}
+
 export function resetUnfinishedRewindsForTests(): void {
   unfinishedBySession.clear();
-  persistedRewinds.clear();
   setUnfinishedTick((n) => n + 1);
 }
 

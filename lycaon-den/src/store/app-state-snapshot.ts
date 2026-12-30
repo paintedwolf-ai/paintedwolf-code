@@ -3,6 +3,8 @@ import {
   type AppStatePatch,
   type DenAppStateV1,
   type DenDisplayPrefs,
+  type PersistedUnfinishedRewind,
+  type UnfinishedRewindsPatch,
 } from "../../shared/app-state-types.ts";
 import { loadAppState, patchAppState } from "../platform/persistence/app-state.ts";
 
@@ -34,6 +36,12 @@ function mergePendingPatches(
   const merged: AppStatePatch = { ...older, ...newer };
   if (isRecord(older.display) && isRecord(newer.display)) {
     merged.display = { ...older.display, ...newer.display } as DenDisplayPrefs;
+  }
+  if (isRecord(older.unfinishedRewinds) && isRecord(newer.unfinishedRewinds)) {
+    merged.unfinishedRewinds = {
+      ...older.unfinishedRewinds,
+      ...newer.unfinishedRewinds,
+    } as UnfinishedRewindsPatch;
   }
   return merged;
 }
@@ -73,6 +81,32 @@ export function mergePeerDisplayPatch(
     }
   }
   return merged;
+}
+
+/**
+ * Merges a peer window's `unfinishedRewinds` broadcast onto the local snapshot,
+ * adopting peer additions and deletions while preserving unwritten local per-chat edits.
+ */
+export function mergePeerUnfinishedRewindsPatch(
+  peer: Record<string, unknown> | null,
+): Record<string, unknown> | undefined {
+  const merged: Record<string, unknown> = {};
+  if (peer) {
+    for (const [k, v] of Object.entries(peer)) {
+      if (v !== null) merged[k] = v;
+    }
+  }
+  const overlay = (patch: AppStatePatch | null) => {
+    const slice = patch && isRecord(patch.unfinishedRewinds) ? patch.unfinishedRewinds : null;
+    if (!slice) return;
+    for (const [k, v] of Object.entries(slice)) {
+      if (v === null) delete merged[k];
+      else merged[k] = v;
+    }
+  };
+  overlay(inFlightPatch);
+  overlay(pendingPatch);
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 export function setAppStateSnapshot(next: DenAppStateV1): void {
@@ -132,6 +166,41 @@ export function persistAppState(
   snapshotRevision++;
 
   pendingPatch = mergePendingPatches(pendingPatch, patch);
+  if (flushing !== null) {
+    queuedDuringFlush = true;
+  }
+  const persisted = new Promise<void>((resolve, reject) => {
+    waiters.push({ resolve, reject });
+  });
+  scheduleFlush();
+  return persisted;
+}
+
+/** Updates only the named chat entries in `unfinishedRewinds` without touching other chats. */
+export function patchUnfinishedRewinds(
+  changes: UnfinishedRewindsPatch,
+): Promise<void> {
+  const entries = Object.entries(changes);
+  if (entries.length === 0) return Promise.resolve();
+
+  const nextRewinds: Record<string, PersistedUnfinishedRewind> = {
+    ...(snapshot.unfinishedRewinds ?? {}),
+  };
+  for (const [sessionId, entry] of entries) {
+    if (entry === null) delete nextRewinds[sessionId];
+    else nextRewinds[sessionId] = entry;
+  }
+
+  const next: DenAppStateV1 = { ...snapshot };
+  if (Object.keys(nextRewinds).length > 0) next.unfinishedRewinds = nextRewinds;
+  else delete next.unfinishedRewinds;
+
+  snapshot = next;
+  snapshotRevision++;
+
+  pendingPatch = mergePendingPatches(pendingPatch, {
+    unfinishedRewinds: { ...changes },
+  });
   if (flushing !== null) {
     queuedDuringFlush = true;
   }
