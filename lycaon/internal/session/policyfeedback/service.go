@@ -101,7 +101,8 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 	if err != nil || banner == nil || strings.TrimSpace(banner.Body) == "" {
 		return output, facts
 	}
-	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithRendered(decision.Code)
+	facts.HostNote = "\n" + banner.Body
+	return output, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithRendered(decision.Code)
 }
 
 func (m *Service) Renderer() *oar.Renderer { return m.renderer }

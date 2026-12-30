@@ -17,11 +17,12 @@ func TestEnricher_WebSearchPeriodHintRendersRegistryCopy(t *testing.T) {
 		},
 	}, nil, nil)
 	body := `{"ok":true,"query":"design trends 2025","period":"current","results":[]}`
-	out := e.Enrich(t.Context(), EnrichInput{
+	result := e.Enrich(t.Context(), EnrichInput{
 		Session: &api.Session{},
 		Tool:    "web_search",
 		Output:  body + FormatPeriodHintMarker("2025"),
-	}).Output
+	})
+	out := result.Body + result.Facts.HostNote
 
 	if strings.Contains(out, MarkerPeriodHint) {
 		t.Fatalf("raw marker leaked to the agent: %q", out)
@@ -42,11 +43,12 @@ func TestEnricher_NoPeriodHintWithoutMarker(t *testing.T) {
 	e := NewToolOutputEnricher(&HintConfig{
 		HintCodes: map[string]HintEntry{"WEB_SEARCH_YEAR_IN_QUERY": {What: "x", Fix: "y"}},
 	}, nil, nil)
-	out := e.Enrich(t.Context(), EnrichInput{
+	result := e.Enrich(t.Context(), EnrichInput{
 		Session: &api.Session{},
 		Tool:    "web_search",
 		Output:  `{"ok":true,"query":"CVE-2025-1234","period":"current","results":[]}`,
-	}).Output
+	})
+	out := result.Body + result.Facts.HostNote
 	if strings.Contains(out, "WEB_SEARCH_YEAR_IN_QUERY") {
 		t.Fatalf("hint fired without a marker: %q", out)
 	}

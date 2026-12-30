@@ -157,8 +157,8 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) guidance.EnrichResult {
-				return enricher.Enrich(t.Context(), guidance.EnrichInput{
+			EnrichToolOutput: func(_ context.Context, sess *api.Session, tool string, args map[string]any, output string, _ guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
+				enriched := enricher.Enrich(t.Context(), guidance.EnrichInput{
 					SessionID: sess.ID,
 					Session:   sess,
 					Tool:      tool,
@@ -172,6 +172,7 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 						ChecklistHash:     "h1",
 					},
 				})
+				return enriched.Body, enriched.Facts
 			},
 		},
 		Projection: ProjectionDeps{
@@ -229,14 +230,9 @@ func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
 		},
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, raised guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) guidance.EnrichResult {
-				const fb = ">>> Tool feedback\nGate blocked\nCode: WORKFLOW_GATE_BLOCKED"
-				return guidance.EnrichResult{
-					Output:   guidance.JoinBodyAndFeedback(output, fb),
-					Body:     output,
-					Feedback: fb,
-					Facts:    raised.WithCode(policycode.WorkflowGateBlocked).WithOutcome(api.ToolResultOutcomeRejected),
-				}
+			EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, raised guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
+				return output + "\n\n>>> Tool feedback\nGate blocked\nCode: WORKFLOW_GATE_BLOCKED",
+					raised.WithCode(policycode.WorkflowGateBlocked).WithOutcome(api.ToolResultOutcomeRejected)
 			},
 		},
 	})

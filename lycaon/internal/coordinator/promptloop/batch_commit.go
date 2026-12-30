@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -32,7 +31,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	bindReviewResult(&out.toolMsg, st)
 	stored, transient := l.Projection.storageSafeMessage(ctx, out.toolMsg)
 	st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.layout, out.outputBanner, st); err != nil {
+	if err := l.enrichToolRow(ctx, sessionID, sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, st); err != nil {
 		return history, err
 	}
 	history, err := l.Projection.appendStorageSafeMessages(ctx, sessionID, history, []api.Message{stored}, []*api.Message{transient}, st)
@@ -54,23 +53,23 @@ func (l *toolBatch) enrichToolRow(
 	stored *api.Message,
 	transient **api.Message,
 	handleEligible bool,
-	layout evidenceLayout,
-	outputBanner string,
+	view toolPresentation,
 	st *promptLoopTurnState,
 ) error {
 	if transient != nil && *transient != nil {
-		layout.mcp = nil
+		view.mcp = nil
 	}
-	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, layout); err != nil {
+	if err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view); err != nil {
 		return err
 	}
 	st.stateDeliveryCoverage(stored)
 	l.compactToolWireOnCommit(ctx, sess, toolName, stored)
-	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, outputBanner); err != nil {
+	if err := l.enforceCommittedToolWireCap(ctx, sess, toolName, stored, view.note); err != nil {
 		return err
 	}
 	if transient != nil && *transient != nil {
-		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, outputBanner); err != nil {
+		view.frame(*transient)
+		if err := l.enforceTransientToolWireCap(ctx, sess, toolName, stored, transient, view.note); err != nil {
 			return err
 		}
 	}
@@ -165,7 +164,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	// Handles mint as calls finish, so a parallel batch numbers them in
 	// completion order; the result is never stored untagged.
 	commit.st.noteDeliveryCoverage(out.deliveries)
-	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.layout, out.outputBanner, commit.st); err != nil {
+	if err := l.enrichToolRow(ctx, commit.sessionID, commit.sess, out.toolName, out.toolArgs, &stored, &transient, out.handleEligible, out.presentation, commit.st); err != nil {
 		return err
 	}
 	rows, transients := []api.Message{stored}, []*api.Message{transient}
@@ -226,46 +225,8 @@ func stampCommitOrderTS(msg *api.Message, last *time.Time) {
 	msg.CreatedAt = now
 }
 
-// evidenceLayout carries the boundary and protocol offsets without retaining
-// a second copy of the unscreened result.
-type evidenceLayout struct {
-	note     string
-	endsLine bool
-	mcp      *evidence.MCPContent
-}
-
-func (run *toolInvocation) evidenceLayout() evidenceLayout {
-	if run.outputBanner != "" {
-		return evidenceLayout{note: run.outputBanner}
-	}
-	return evidenceLayout{
-		note:     run.feedback,
-		endsLine: strings.HasSuffix(run.content, "\n"),
-		mcp:      run.captures.mcpEvidence,
-	}
-}
-
-func (layout evidenceLayout) body(content string, origin api.MessageOrigin) (string, bool) {
-	if origin.IsExternallyAuthored() {
-		if body, ok := datamark.Unwrap(content); ok {
-			content = body
-			if !layout.endsLine {
-				content = strings.TrimSuffix(content, "\n")
-			}
-		}
-	}
-	if layout.note == "" {
-		return content, true
-	}
-	if content == layout.note {
-		return "", true
-	}
-	// A change to the note itself invalidates the boundary.
-	return strings.CutSuffix(content, "\n\n"+layout.note)
-}
-
 // tagToolHandleOnCommit persists the evidence record and stamps the host handle on the tool result.
-func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, layout evidenceLayout) error {
+func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, msg *api.Message, eligible bool, view toolPresentation) error {
 	if msg == nil {
 		return nil
 	}
@@ -273,45 +234,40 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 		return l.tagProgramObservation(ctx, sessionID, toolName, msg)
 	}
 	if !eligible {
+		view.frame(msg)
 		return nil
 	}
 	content := msg.Content
 	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
 		content = msg.ToolResult.Content
 	}
-	evBody, ok := layout.body(content, msg.Origin)
-	if !ok {
-		return nil
-	}
 	handle := ""
-	patchedBody := evBody
+	patchedContent := content
 	if l.Tools.Deps.CommitEvidenceToolResult != nil && sess != nil {
 		artifactID := ""
 		if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
 			artifactID = msg.ToolResult.Visual.ID
 		}
 		var err error
-		handle, patchedBody, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, evidence.ToolOutput{
-			Body: evBody,
-			MCP:  layout.mcp,
-		}, artifactID)
+		handle, patchedContent, err = l.Tools.Deps.CommitEvidenceToolResult(ctx, sessionID, sess, toolName, args, evidence.ToolOutput{Body: content, MCP: view.mcp}, artifactID)
 		if err != nil {
 			return fmt.Errorf("record %s evidence: %w", toolName, err)
 		}
 	}
-	if patchedBody != evBody {
-		content = guidance.JoinBodyAndFeedback(patchedBody, layout.note)
-	}
+	content = patchedContent
 	if handle == "" {
+		view.frame(msg)
 		return nil
 	}
 	// Re-stamp artifact_id after evidence rewrites the JSON.
 	if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
 		content = visual.StampArtifactID(content, msg.ToolResult.Visual.ID)
 	}
-	msg.Content = guidance.PrependHandleTag(content, handle)
+	msg.Content = content
+	view.frame(msg)
+	msg.Content = guidance.PrependHandleTag(msg.Content, handle)
 	if msg.ToolResult != nil {
-		msg.ToolResult.Content = guidance.PrependHandleTag(content, handle)
+		msg.ToolResult.Content = msg.Content
 		if msg.ToolResult.Visual != nil {
 			msg.ToolResult.Visual.EvidenceHandle = handle
 		}

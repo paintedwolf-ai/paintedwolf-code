@@ -53,6 +53,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 						obs.FailedStages = []string{"fixture"}
 					}
 					out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tool})), &api.Session{ID: t.Name()}, tool, map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+					out += facts.HostNote
 					if state == "succeeded" {
 						if facts.HasCode(tc.code) {
 							t.Fatalf("absorbed refusal acquired retry guidance: %s", out)
@@ -142,6 +143,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			}}
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+			out += facts.HostNote
 			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("running refusal lost its dependency: %s", out)
 			}
@@ -168,6 +170,7 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 	}}
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
 	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", nil, original, 1, raised)
+	out += facts.HostNote
 	if !facts.Succeeded() || !slices.Equal(facts.Codes, []policycode.Code{code}) || invocation.SettlementIsolation(nil, facts.Codes) != nil {
 		t.Fatalf("successful command became an isolation stop: %+v", facts)
 	}
@@ -176,6 +179,7 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 		t.Fatalf("notice lost the command result or its observed path: paths=%v output=%s", paths, out)
 	}
 	out, facts = mgr.ToolPolicy.AfterTool(ctx, sess, "command", nil, original, 1, raised)
+	out += facts.HostNote
 	if !facts.Succeeded() || len(facts.Codes) != 0 || out != original {
 		t.Fatalf("optional read notice repeated: %+v", facts)
 	}
@@ -366,6 +370,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	sess := &api.Session{ID: f.context.Identity.SessionID}
 	for _, obs := range []confine.Observation{stamped.Observation, review.Observation} {
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+		out += facts.HostNote
 		if len(facts.Codes) != 0 {
 			t.Fatalf("benign SysV IPC produced recovery guidance codes %v (output=%q), want none", facts.Codes, out)
 		}
@@ -435,6 +440,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		1,
 		guidance.ToolResultFacts{Confine: ownObs},
 	)
+	out += facts.HostNote
 	if !facts.HasCode(policycode.SandboxTrySocketPath) {
 		t.Fatalf("expected SANDBOX_TRY_SOCKET_PATH, got codes=%v out=%s", facts.Codes, out)
 	}
@@ -474,6 +480,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		1,
 		guidance.ToolResultFacts{Confine: otherObs},
 	)
+	otherOut += otherFacts.HostNote
 	if !otherFacts.HasCode(policycode.SandboxTrySocketPath) {
 		t.Fatalf("other-chat socket refusal lost SANDBOX_TRY_SOCKET_PATH: codes=%v out=%s", otherFacts.Codes, otherOut)
 	}
