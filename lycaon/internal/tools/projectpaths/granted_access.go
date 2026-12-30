@@ -80,8 +80,6 @@ func relativeUnderAnchor(anchor, abs string) (string, bool) {
 	return filepath.ToSlash(filepath.Join(absParts[len(anchorParts):]...)), true
 }
 
-// grantedAccessEntries is the single source of granted path entries for both
-// lookupGrantedAccess and wildcard parent-chain discovery.
 func grantedAccessEntries(tctx tools.ToolContext, write bool) []pathgrant.Path {
 	entries := append([]pathgrant.Path(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
@@ -100,18 +98,6 @@ func grantedAccessEntries(tctx tools.ToolContext, write bool) []pathgrant.Path {
 		}
 	}
 	return entries
-}
-
-// grantedReadRootPaths returns the paths of all read-capable grants for tctx.
-func grantedReadRootPaths(tctx tools.ToolContext) []string {
-	entries := grantedAccessEntries(tctx, false)
-	out := make([]string, 0, len(entries))
-	for _, g := range entries {
-		if p := strings.TrimSpace(g.Path); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func lookupGrantedAccess(tctx tools.ToolContext, abs string, write bool) (Access, bool) {

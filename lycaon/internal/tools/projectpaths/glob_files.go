@@ -6,16 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // GlobFiles is pathname expansion's view of one invocation's logical paths.
@@ -144,7 +141,7 @@ func (g GlobFiles) Admit(ctx context.Context, path string) (bool, error) {
 		_, err = bound.Stat(false)
 	}
 	if err != nil {
-		return false, globRefusal(err)
+		return false, globDirRefusal(err)
 	}
 	return true, nil
 }
@@ -159,21 +156,6 @@ func (g GlobFiles) rootParent(path string) bool {
 	}
 	_, ok := g.Paths.rootParents[filepath.Clean(filepath.FromSlash(path))]
 	return ok
-}
-
-// readableRootPaths derives wildcard ancestor-chain roots from the same
-// admission sources as ResolveRead (action roots, host data, native filesystem
-// read roots, and granted access entries).
-func readableRootPaths(tc tools.ToolContext) []string {
-	out := append([]string(nil), actionRootPaths(tc)...)
-	if host := strings.TrimSpace(tc.Host.HostDataDir); host != "" {
-		out = append(out, host)
-	}
-	if nativeRoots, err := confine.NativeFilesystemReadRoots(workspaceRoots(tc), tc.Files.GrantedWriteRoots, tc.Host.SessionScratchDir); err == nil {
-		out = append(out, nativeRoots...)
-	}
-	out = append(out, grantedReadRootPaths(tc)...)
-	return out
 }
 
 // rootParentChains resolves each root's parent chain once per invocation.
@@ -203,7 +185,7 @@ type globRefusalError struct{ err error }
 
 func (e globRefusalError) Error() string    { return e.err.Error() }
 func (e globRefusalError) Unwrap() error    { return e.err }
-func (globRefusalError) GlobRefusal() bool  { return true }
+func (globRefusalError) GlobRefusal() bool { return true }
 
 // globDirRefusal also keeps structured read refusals on the directory being
 // walked so a refused folder surfaces its refusal when written before the

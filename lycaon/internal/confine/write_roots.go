@@ -217,12 +217,6 @@ func NativeFilesystemRootForPath(roots, granted []string, sessionScratch, path s
 	return best, nil
 }
 
-// NativeFilesystemReadRoots returns the filesystem roots admitted for reads by
-// NativeFilesystemRootForPath.
-func NativeFilesystemReadRoots(roots, granted []string, sessionScratch string) ([]string, error) {
-	return filesystemRoots(roots, granted, sessionScratch, osDefaultWriteRoots(), platformRealization.pathAliases)
-}
-
 // UnrecordedRoots are the host folders whose changes source history never
 // records outside a project: caches, tool data and the host's own state.
 func UnrecordedRoots() []string {
