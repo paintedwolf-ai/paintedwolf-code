@@ -62,7 +62,11 @@ func (m *Service) exhaustedSettlement() deferredTurnSettlement {
 // The session goes idle with the notice and stays open to its next wake.
 func (m *Service) Hold(ctx context.Context, sessionID string) *promptresult.CloseoutBlocked {
 	blocked := m.blockedNotice(WorkflowUnreadCode)
-	if !m.gate.InProgress(ctx, sessionID) {
+	stopping, err := m.gate.InProgress(ctx, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "read whether the chat of a held turn is stopping", "session_id", sessionID, "error", err)
+	}
+	if err != nil || !stopping {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:     api.SessionIdleDispositionCompleted,
 			closeoutBlocked: blocked,
