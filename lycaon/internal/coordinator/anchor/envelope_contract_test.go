@@ -183,7 +183,11 @@ func TestKickTemplateReceivesStructuredContext(t *testing.T) {
 	}
 }
 
-var pongoVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)`)
+var (
+	pongoVarRe = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)`)
+	pongoForRe = regexp.MustCompile(`\{%\s*for\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s+in\b`)
+	pongoSetRe = regexp.MustCompile(`\{%\s*with\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=`)
+)
 
 func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 	rawCatalog, err := config.Read(config.AnchorCatalog)
@@ -205,8 +209,9 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 	}
 	// Live render-context keys supplied outside catalog.yaml envelope.vars.
 	for _, k := range []string{
-		"active_root", "after_omitted_count", "allowed_top_level_keys", "changes_omitted",
-		"command_completion", "command_refusal", "current_phase", "label", "leg_id",
+		"active_root", "after_omitted_count", "allowed_top_level_keys", "attempt",
+		"changes_omitted", "command_completion", "command_refusal", "current_phase",
+		"drafted_synthesis", "label", "leg_id", "max_attempts", "new_primary",
 		"observed_handles_omitted", "observed_handles_sample",
 		"observed_paths_omitted", "observed_paths_sample",
 		"observed_urls_omitted", "observed_urls_sample",
@@ -216,8 +221,13 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 	} {
 		allowed[k] = true
 	}
+
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	reader := declaredRequestReader(t)
+
 	entries, err := config.List(config.PlatformGuidance)
 	testutil.FailErr(t, "readdir kicks", err)
+	compiled := 0
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
 			continue
@@ -226,19 +236,116 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 		if !strings.HasPrefix(name, "coordinator-") && !strings.HasPrefix(name, "worker-") && !strings.HasPrefix(name, "survey-") {
 			continue
 		}
+		if _, err := engine.RenderKick(t.Context(), reader, strings.TrimSuffix(name, ".md"), map[string]any{}); err != nil {
+			t.Errorf("%s failed product RenderKick compile: %v", name, err)
+		}
+		compiled++
+
 		raw, err := config.Read(config.PlatformGuidance.Join(name))
 		testutil.FailErr(t, "read "+name, err)
-		for _, m := range pongoVarRe.FindAllStringSubmatch(string(raw), -1) {
+		src := string(raw)
+		locals := map[string]bool{"forloop": true}
+		for _, m := range pongoForRe.FindAllStringSubmatch(src, -1) {
+			locals[m[1]] = true
+			if m[2] != "" {
+				locals[m[2]] = true
+			}
+		}
+		for _, m := range pongoSetRe.FindAllStringSubmatch(src, -1) {
+			locals[m[1]] = true
+		}
+		for _, m := range pongoVarRe.FindAllStringSubmatch(src, -1) {
 			v := m[1]
-			// Skip syntax names and local loop bindings.
-			if len(v) <= 2 || v == "forloop" || v == "after" || v == "new_primary" ||
-				v == "attempt" || v == "max_attempts" || v == "drafted_synthesis" || v == "reason_text" ||
-				v == "issue" || v == "offender" || v == "target" || v == "id" || v == "include" || v == "endif" || v == "endfor" || v == "elif" || v == "else" {
+			if locals[v] {
 				continue
 			}
 			if !allowed[v] {
 				t.Errorf("%s references {{ %s }} not in Envelope/live allowlist", name, v)
 			}
 		}
+	}
+	if compiled == 0 {
+		t.Fatal("expected platform kick templates")
+	}
+}
+
+func TestPhaseAdvancedBranchControls(t *testing.T) {
+	reg := loadTestRegistry(t)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	kicks := &kick.KickEngine{}
+	kicks.SetPromptEngine(engine)
+	bus := anchor.NewBus(kicks)
+	bus.SetRegistry(reg)
+
+	cases := []struct {
+		name         string
+		session      string
+		env          anchor.Envelope
+		currentPhase string
+		want         []string
+		forbid       []string
+	}{
+		{
+			name:    "held-with-phase",
+			session: "sess-held-phase",
+			env: anchor.Envelope{
+				AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 3},
+				Vars: map[string]any{
+					"advance_held":       true,
+					"advance_held_phase": "hunt",
+				},
+			},
+			want:   []string{"could not advance phase `hunt`", "wf-alpha"},
+			forbid: []string{"Phase advanced to", "could not advance the current phase"},
+		},
+		{
+			name:    "held-without-phase",
+			session: "sess-held-generic",
+			env: anchor.Envelope{
+				AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", EntryID: 4},
+				Vars: map[string]any{
+					"advance_held": true,
+				},
+			},
+			want:   []string{"could not advance the current phase", "wf-alpha"},
+			forbid: []string{"Phase advanced to"},
+		},
+		{
+			name:         "committed-advanced",
+			session:      "sess-committed",
+			currentPhase: "verify",
+			env:          anchor.Envelope{},
+			want:         []string{"Phase advanced to `verify`", "wf-alpha"},
+			forbid:       []string{"could not advance"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bus.Emit(t.Context(), tc.session, anchor.PhaseAdvanced, tc.env)
+			gotID := kicks.TakePendingKickIDUnless(tc.session, nil)
+			if gotID != anchor.InformRender(anchor.PhaseAdvanced) {
+				t.Fatalf("pending id = %q, want %q", gotID, anchor.InformRender(anchor.PhaseAdvanced))
+			}
+			// Supply workflow_id and current_phase as live facts so the product's own assignment is exercised.
+			text, lease, ok, _ := kicks.RenderPendingNudge(t.Context(), tc.session, kick.CoordinatorKickRenderContext{
+				Reader:       declaredRequestReader(t),
+				WorkflowID:   "wf-alpha",
+				CurrentPhase: tc.currentPhase,
+			})
+			if !ok {
+				t.Fatal("expected pending PhaseAdvanced nudge to render")
+			}
+			kicks.AckPendingNudge(tc.session, lease)
+			for _, w := range tc.want {
+				if !strings.Contains(text, w) {
+					t.Errorf("%s: rendered %q missing %q", tc.name, text, w)
+				}
+			}
+			for _, f := range tc.forbid {
+				if strings.Contains(text, f) {
+					t.Errorf("%s: rendered %q unexpectedly contains %q", tc.name, text, f)
+				}
+			}
+		})
 	}
 }
