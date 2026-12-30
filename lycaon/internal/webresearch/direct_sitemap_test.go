@@ -442,3 +442,65 @@ func TestSiteIndexCacheLoadsEleventhChildSitemapAcrossQueriesInBothOrders(t *tes
 		runOrder(t, "beta target", "/docs/beta-target", "alpha topic", "/docs/alpha-topic-01")
 	})
 }
+
+func TestDiscoverSiteIndexesFetchesSitemapConcurrentlyWithHangingHomepage(t *testing.T) {
+	crawler := newTestCrawler()
+	sitemapFetched := make(chan struct{})
+	var once sync.Once
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	mux.HandleFunc("/sitemap.xml", func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { close(sitemapFetched) })
+		fmt.Fprintf(w, `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>%s/docs/concurrent-target</loc></url></urlset>`, srv.URL)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			// Block homepage until /sitemap.xml has already been requested; if /sitemap.xml
+			// waited for the homepage to finish, this would never unblock.
+			select {
+			case <-sitemapFetched:
+			case <-r.Context().Done():
+				return
+			}
+			http.NotFound(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
+
+	cands := crawler.discoverSiteIndexes(context.Background(), srv.URL, []string{"concurrent target"})
+	found := false
+	for _, c := range cands {
+		if c.URL == srv.URL+"/docs/concurrent-target" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("sitemap target missing when homepage blocked on concurrent sitemap fetch: %+v", cands)
+	}
+}
+
+func TestSitemapCacheBoundsTotalStoredLinks(t *testing.T) {
+	cache := newSitemapCache(siteIndexCacheTTL, 100, 10)
+	makeEntry := func(n int) cachedSitemap {
+		links := make([]siteIndexLink, n)
+		for i := range n {
+			links[i] = siteIndexLink{URL: fmt.Sprintf("https://example.invalid/%d", i)}
+		}
+		return cachedSitemap{links: links}
+	}
+	cache.put("a", makeEntry(6))
+	cache.put("b", makeEntry(6))
+	if _, ok := cache.get("a"); ok {
+		t.Fatal("expected oldest entry evicted to stay within total link bound")
+	}
+	if _, ok := cache.get("b"); !ok {
+		t.Fatal("expected newest entry retained within total link bound")
+	}
+	if cache.totalLinks > 10 {
+		t.Fatalf("totalLinks = %d, want <= 10", cache.totalLinks)
+	}
+}
