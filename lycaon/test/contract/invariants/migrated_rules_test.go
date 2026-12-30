@@ -223,7 +223,7 @@ func main() {
 
 func TestGitConfigArgvRule(t *testing.T) {
 	t.Parallel()
-	check := invariantstest.Rule(t, forbiddencalls.Family, "git-one-door")
+	check := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "git-one-door"))
 	for _, tc := range []struct {
 		name string
 		body string
