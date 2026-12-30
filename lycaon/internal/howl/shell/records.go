@@ -317,7 +317,7 @@ type rowQuerier interface {
 // question. Anything else means this is not the history the commit was made in.
 func rootVerdict(ctx context.Context, q rowQuerier, operationID string, generation int64) (recordcommits.RootVerdict, error) {
 	var current int64
-	if err := q.QueryRowContext(ctx, "SELECT generation FROM main.howl_owner WHERE id=1").Scan(&current); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT generation FROM main.howl_identity WHERE id=1").Scan(&current); err != nil {
 		return recordcommits.RootUnknown, err
 	}
 	var operation string
@@ -347,7 +347,7 @@ func ReadRootVerdict(ctx context.Context, path, rootID, operationID string, gene
 	}
 	defer func() { err = errors.Join(err, c.Close(), db.Close()) }()
 	var root string
-	if err := c.QueryRowContext(ctx, "SELECT root FROM main.howl_owner WHERE id=1").Scan(&root); err != nil {
+	if err := c.QueryRowContext(ctx, "SELECT root FROM main.howl_identity WHERE id=1").Scan(&root); err != nil {
 		return recordcommits.RootUnknown, err
 	}
 	if root != rootID {

@@ -52,7 +52,6 @@ func (h *writableRecordsHost) Open(ctx context.Context, op string, ro bool) (*Le
 		Records:       true,
 		RecordReaders: h.bench.Readers(),
 		Reach:         h.reach,
-		Authorize:     valid,
 		Validate:      func(ctx context.Context) error { return valid(ctx, "records") },
 		Close:         func() error { h.holds--; return nil },
 	}, nil

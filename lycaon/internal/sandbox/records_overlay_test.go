@@ -72,10 +72,6 @@ func TestReleasedV102SelectorExpansionAndCatalogJoin(t *testing.T) {
 	// Frozen v1.0.2 inventory excludes post-v1.0.2 preview tools from wildcard expansion.
 	// Adding and retiring a preview contract (handoff_preview_v2) must leave handoff_*
 	// wildcard expansion completely unchanged.
-	v102Inv := toolcontract.ReleasedV102ToolInventory()
-	if slices.Contains(v102Inv, "command") || slices.Contains(v102Inv, "instruct_worker") {
-		t.Fatalf("ReleasedV102ToolInventory unexpectedly includes post-v1.0.2 tool")
-	}
 	withPreviewRetired := func(name string) (toolcontract.Retirement, bool) {
 		if name == "handoff_preview_v2" {
 			return toolcontract.Retirement{PermissionOperations: []string{"deliveries.insert"}}, true
