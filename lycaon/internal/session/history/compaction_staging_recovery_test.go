@@ -248,8 +248,10 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 
 	// Verify both the production Load->ApplyView path and Project emit ordered
 	// canonical rows represented once with one summary and matching tails.
-	tailIDs, tailOrds, appliedSummary := assertOrderedPromptProjection(t, "Load->ApplyView", applied)
-	projIDs, projOrds, projectedSummary := assertOrderedPromptProjection(t, "Project", projected)
+	tailIDs, tailOrds := assertOrderedPromptProjection(t, "Load->ApplyView", applied)
+	projIDs, projOrds := assertOrderedPromptProjection(t, "Project", projected)
+	appliedSummary := compactionSummaryContent(applied)
+	projectedSummary := compactionSummaryContent(projected)
 	if !slices.Equal(tailIDs, projIDs) || !slices.Equal(tailOrds, projOrds) {
 		t.Fatalf("Load->ApplyView vs Project canonical tail mismatch:\n Load->ApplyView ids=%v ords=%v\n Project         ids=%v ords=%v",
 			tailIDs, tailOrds, projIDs, projOrds)
@@ -286,18 +288,25 @@ func capturePublicOutcome(t *testing.T, h *durableHistoryHarness, sessionID stri
 	}
 }
 
-func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Message) ([]string, []int64, string) {
+func compactionSummaryContent(msgs []api.Message) string {
+	for _, msg := range msgs {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
+			return msg.Content
+		}
+	}
+	return ""
+}
+
+func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Message) ([]string, []int64) {
 	t.Helper()
 	seenIDs := make(map[string]bool, len(msgs))
 	summaryCount := 0
-	var summaryContent string
 	var tailIDs []string
 	var tailOrds []int64
 	var lastOrd int64
 	for _, msg := range msgs {
 		if messageview.IsCompactionSummary(msg.ContentParts) {
 			summaryCount++
-			summaryContent = msg.Content
 			continue
 		}
 		if msg.ID != "" {
@@ -318,7 +327,7 @@ func assertOrderedPromptProjection(t *testing.T, label string, msgs []api.Messag
 	if summaryCount != 1 {
 		t.Fatalf("%s: compaction summary count = %d, want 1", label, summaryCount)
 	}
-	return tailIDs, tailOrds, summaryContent
+	return tailIDs, tailOrds
 }
 
 func assertEquivalentPublicOutcome(t *testing.T, label string, got, want stagingPublicOutcome) {
