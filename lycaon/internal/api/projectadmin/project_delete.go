@@ -157,7 +157,6 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		}
 		return busyFailure(finalDependents, refreshedDigest, "The project has in-flight dependents.")
 	}
-	dependents = finalDependents
 	// Point of no return: atomically lock out user cancel and persist before retiring any chat.
 	commitCtx, err := gate.EnterPointOfNoReturn(ctx)
 	if err != nil {
@@ -166,12 +165,26 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		}
 		return err
 	}
+	removeSecretValues, err := s.deleteProjectData(commitCtx, id, force, report)
+	if err != nil {
+		return err
+	}
+	deleted = true
+	s.removeProjectCredentials(commitCtx, id, removeSecretValues)
+	report(wire.ProjectRemovalProgress{Phase: "files"})
+	s.finishProjectDeletion(commitCtx, p, finalDependents, removedRootPaths)
+	return nil
+}
+
+// Capture secret references before deleting their rows. The values are
+// removed only after the project has been deleted.
+func (s *Removal) deleteProjectData(commitCtx context.Context, id string, force bool, report func(wire.ProjectRemovalProgress)) (func() error, error) {
 	// Retiring a chat takes its lock, which a turn waiting for this project holds.
 	s.MutationGate.RefuseTurns(id)
 	if err := s.Sessions.Chats.RetireForProjectDelete(commitCtx, id, func(completed, total int) {
 		report(wire.ProjectRemovalProgress{Phase: "chats", Completed: completed, Total: total})
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	mutationCtx := commitCtx
 	if force {
@@ -179,13 +192,16 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	}
 	removeSecretValues, err := s.ManagedSecrets.ProjectRemoval(commitCtx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	report(wire.ProjectRemovalProgress{Phase: "project_data"})
 	if err := s.Registry.Delete(mutationCtx, id); err != nil {
-		return err
+		return nil, err
 	}
-	deleted = true
+	return removeSecretValues, nil
+}
+
+func (s *Removal) removeProjectCredentials(commitCtx context.Context, id string, removeSecretValues func() error) {
 	if files := s.Sessions.ToolContext.CredentialFiles; files != nil {
 		if err := files.ForgetProject(context.WithoutCancel(commitCtx), id); err != nil {
 			slog.WarnContext(commitCtx, "remove credential-file evidence after project delete", "project_id", id, "error", err)
@@ -196,9 +212,6 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 			slog.WarnContext(commitCtx, "remove managed secrets after project delete", "project_id", id, "err", err)
 		}
 	}
-	report(wire.ProjectRemovalProgress{Phase: "files"})
-	s.finishProjectDeletion(commitCtx, p, dependents, removedRootPaths)
-	return nil
 }
 
 func projectRemovalBusyFailure(
