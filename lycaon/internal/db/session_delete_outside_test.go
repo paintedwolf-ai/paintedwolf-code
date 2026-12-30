@@ -527,10 +527,10 @@ func TestReclaimDeletedSessionsStepCountsOnlyDeletedFiles(t *testing.T) {
 	testutil.FailErr(t, "delete empty session", err)
 	testutil.FailErr(t, "commit empty delete", tx.Commit())
 
-	reclaimed, err := ReclaimDeletedSessionsStep(ctx, store)
+	reclaimed, progressed, err := reclaimDeletedSessionsStep(ctx, store)
 	testutil.FailErr(t, "reclaim empty step", err)
-	if reclaimed != 0 {
-		t.Fatalf("reclaim empty step = %d, want 0", reclaimed)
+	if reclaimed != 0 || !progressed {
+		t.Fatalf("reclaim empty step = (%d, %v), want (0, true)", reclaimed, progressed)
 	}
 	var pending int
 	testutil.FailErr(t, "count pending after empty", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
@@ -549,15 +549,15 @@ func TestReclaimDeletedSessionsStepCountsOnlyDeletedFiles(t *testing.T) {
 	testutil.FailErr(t, "delete three session", err)
 	testutil.FailErr(t, "commit three delete", tx.Commit())
 
-	reclaimed, err = ReclaimDeletedSessionsStep(ctx, store)
+	reclaimed, progressed, err = reclaimDeletedSessionsStep(ctx, store)
 	testutil.FailErr(t, "reclaim outside files step", err)
-	if reclaimed != int64(len(files)) {
-		t.Fatalf("reclaim outside files step = %d, want %d", reclaimed, len(files))
+	if reclaimed != int64(len(files)) || !progressed {
+		t.Fatalf("reclaim outside files step = (%d, %v), want (%d, true)", reclaimed, progressed, len(files))
 	}
-	reclaimed, err = ReclaimDeletedSessionsStep(ctx, store)
+	reclaimed, progressed, err = reclaimDeletedSessionsStep(ctx, store)
 	testutil.FailErr(t, "complete marker step", err)
-	if reclaimed != 0 {
-		t.Fatalf("complete marker step = %d, want 0", reclaimed)
+	if reclaimed != 0 || !progressed {
+		t.Fatalf("complete marker step = (%d, %v), want (0, true)", reclaimed, progressed)
 	}
 }
 
