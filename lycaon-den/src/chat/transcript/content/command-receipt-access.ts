@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import { LatestOperation } from "../../../shared/latest-operation.ts";
+import { KeyedLatestOperation, LatestOperation } from "../../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { CommandReceiptDocumentPage } from "../../../api/types.ts";
 import { isApiErrorCode } from "../../../api/http.ts";
@@ -101,9 +101,11 @@ export async function openCommandReceiptAccess(options: {
   const rows = () => segments().reduce((sum, segment) => sum + segment.total, 0);
   const revision = () => segments().map(segment => segment.revision).join(":");
   const refreshOp = new LatestOperation();
+  const adoptOp = new KeyedLatestOperation<number>();
   const refresh = async (signal: AbortSignal) => {
     const startedAt = ++updateOrder;
     const token = refreshOp.begin();
+    adoptOp.invalidateAll();
     try {
       const next = await bootstrap(signal);
       if (token.isCurrent()) {
@@ -164,7 +166,7 @@ export async function openCommandReceiptAccess(options: {
       if (!changed(cause)) throw cause;
       // An unpinned read cannot be refused and carries the revision it read.
       const askedAt = ++updateOrder;
-      const token = refreshOp.begin();
+      const token = adoptOp.begin(at);
       try {
         page = await fetchPage(segment.scopes, window, signal);
         if (token.isCurrent()) adopt(at, page, askedAt);

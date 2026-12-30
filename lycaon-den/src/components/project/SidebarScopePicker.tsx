@@ -312,13 +312,14 @@ export function SidebarScopePicker(props: Props) {
   };
 
   const pinCreateOp = new LatestOperation();
-  createEffect(() => {
-    void props.projectId;
-    void props.client;
-    pinCreateOp.invalidate();
-    setPinError(null);
-    setPinCreating(false);
-  });
+  createEffect(
+    () => ({ c: props.client, pid: props.projectId }),
+    () => {
+      pinCreateOp.invalidate();
+      setPinError(null);
+      setPinCreating(false);
+    },
+  );
 
   const createPin = async () => {
     const c = props.client;
@@ -347,10 +348,11 @@ export function SidebarScopePicker(props: Props) {
           : "Couldn’t save this pin. Try again.",
       );
     } finally {
-      token.finish();
-      if (token.isCurrent() && currentPinsTarget.client === c && currentPinsTarget.projectId === projectId) {
-        setPinCreating(false);
-      }
+      token.finish(() => {
+        if (currentPinsTarget.client === c && currentPinsTarget.projectId === projectId) {
+          setPinCreating(false);
+        }
+      });
     }
   };
 

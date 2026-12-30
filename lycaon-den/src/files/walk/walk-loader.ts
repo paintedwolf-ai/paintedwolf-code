@@ -22,7 +22,6 @@ async function fetchWalk(
   client: LycaonClient,
   projectId: string,
   sessionId: string,
-  bypassSharedRead = false,
 ): Promise<Walk> {
   const baseline = `session:${sessionId}`;
   const files: SourceWalkFile[] = [];
@@ -38,7 +37,6 @@ async function fetchWalk(
       cursor,
       sessionId,
       includeOutsideChanges: true,
-      ...(bypassSharedRead ? { bypassSharedRead: true } : {}),
     });
     files.push(...page.files);
     gitChanges.push(...page.git_changes);
@@ -69,8 +67,6 @@ const MAX_WALK_BYTES = 16 * 1024 * 1024;
 type WalkEntry = { client: LycaonClient; projectId: string; sessionId: string; value?: Walk; bytes: number; pending?: Promise<Walk> };
 const walks: WalkEntry[] = [];
 const walkScopes = new KeyedOperationScope<string>();
-const freshWalkProjects = new Set<string>();
-let freshWalkAll = false;
 let liveProject: string | null = null;
 
 /** Settled reuse requires a continuously observed source event stream. */
@@ -83,11 +79,8 @@ export function setWalkLoadSubscription(projectId: string | null): void {
 export function invalidateWalkLoads(projectId?: string): void {
   if (projectId === undefined) {
     walkScopes.invalidateAll();
-    freshWalkAll = true;
   } else {
-    const id = projectId.trim();
-    walkScopes.invalidate(id);
-    freshWalkProjects.add(id);
+    walkScopes.invalidate(projectId.trim());
   }
   for (const entry of walks) if (projectId === undefined || entry.projectId === projectId.trim()) {
     entry.value = undefined;
@@ -116,9 +109,7 @@ export function loadWalk(client: LycaonClient, projectId: string, sessionId: str
   if (entry.pending) return entry.pending;
   const held = entry;
   const token = walkScopes.capture(projectId);
-  const bypass = freshWalkAll || freshWalkProjects.delete(projectId);
-  if (freshWalkAll) freshWalkAll = false;
-  const pending = fetchWalk(client, projectId, sessionId, bypass).then(value => {
+  const pending = fetchWalk(client, projectId, sessionId).then(value => {
     if (liveProject === projectId && token.isCurrent() && walks.includes(held)) {
       // Running command windows change without requiring a file effect.
       if (!value.steps.some(step => step.kind === "command" && step.command.state === SOURCE_COMMAND_WINDOW_STATE.RUNNING)) {
