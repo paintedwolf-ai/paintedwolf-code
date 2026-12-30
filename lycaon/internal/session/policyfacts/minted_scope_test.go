@@ -40,7 +40,7 @@ func TestMintedWorkerOutputIsRememberedInItsParentChat(t *testing.T) {
 		}
 	})
 	for _, id := range []string{"other", "worker"} {
-		sess, err := sessions.Get(t.Context(), id)
+		sess, err := sessions.Sessions.Get(t.Context(), id)
 		testutil.FailErr(t, "read session", err)
 		host.ToolPolicy.ObserveMintedCredential(t.Context(), sess, "command", nil, "Access token was successfully created: "+value)
 	}
