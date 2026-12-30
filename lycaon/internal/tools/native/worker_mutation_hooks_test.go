@@ -19,12 +19,22 @@ import (
 )
 
 type workerCoordSpy struct {
-	before     int
-	path       string
-	after      int
-	writeFacts []tools.WorkerFileObservationFacts
-	pending    bool
-	untracked  bool
+	before         int
+	path           string
+	after          int
+	writeFacts     []tools.WorkerFileObservationFacts
+	pending        bool
+	untracked      bool
+	pendingByJob   map[string]int
+	untrackedByJob map[string]bool
+}
+
+func (s *workerCoordSpy) isPending(job string) bool {
+	return s.pendingByJob[job] > 0
+}
+
+func (s *workerCoordSpy) isUntracked(job string) bool {
+	return s.untrackedByJob[job]
 }
 
 func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, path string) error {
@@ -33,11 +43,25 @@ func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContex
 	return nil
 }
 
-func (s *workerCoordSpy) BeginWorkerEffect(string) func(bool) {
+func (s *workerCoordSpy) BeginWorkerEffect(job string) func(bool) {
+	if s.pendingByJob == nil {
+		s.pendingByJob = map[string]int{}
+	}
+	if s.untrackedByJob == nil {
+		s.untrackedByJob = map[string]bool{}
+	}
+	s.pendingByJob[job]++
 	s.pending = true
 	return func(untracked bool) {
-		s.pending = false
-		s.untracked = s.untracked || untracked
+		s.pendingByJob[job]--
+		if s.pendingByJob[job] <= 0 {
+			delete(s.pendingByJob, job)
+		}
+		s.pending = len(s.pendingByJob) > 0
+		if untracked {
+			s.untrackedByJob[job] = true
+			s.untracked = true
+		}
 	}
 }
 
@@ -151,8 +175,8 @@ type observingWorker struct {
 }
 
 func (s *observingWorker) AfterWorkerWrite(ctx context.Context, tc tools.ToolContext, facts tools.WorkerFileObservationFacts) {
-	if _, err := os.Stat(facts.AbsPath); err != nil || !s.pending {
-		s.t.Errorf("observing %q after publication: pending=%v stat=%v", facts.AbsPath, s.pending, err)
+	if _, err := os.Stat(facts.AbsPath); err != nil || !s.isPending(tc.Identity.WorkerJobID) {
+		s.t.Errorf("observing %q after publication: job=%q pendingForJob=%v stat=%v", facts.AbsPath, tc.Identity.WorkerJobID, s.isPending(tc.Identity.WorkerJobID), err)
 	}
 	s.workerCoordSpy.AfterWorkerWrite(ctx, tc, facts)
 }
@@ -206,20 +230,52 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	delivered := false
 	_, err = publishReplacement(t.Context(), tc, late.Abs, func() (fseffect.Result, error) {
 		testutil.FailErr(t, "publish before sync failure", os.WriteFile(late.Abs, []byte("changed"), 0o600))
-		if !spy.pending || len(spy.writeFacts) != 0 {
-			t.Fatal("missing pending interval after publication")
+		if !spy.isPending("worker") || spy.isPending("") || len(spy.writeFacts) != 0 {
+			t.Fatal("missing job-scoped pending interval after publication")
 		}
 		return fseffect.Result{Publication: fseffect.PublicationReplaced}, syncErr
 	}, func() {
 		delivered = true
-		if !spy.pending {
-			t.Fatal("coverage restored during delivery")
+		if !spy.isPending("worker") || spy.isPending("") {
+			t.Fatal("coverage restored for originating job during delivery")
 		}
 	})
 	if !errors.Is(err, syncErr) || !delivered {
 		t.Fatalf("committed publication error=%v delivered=%v", err, delivered)
 	}
 	check("late")
+
+	// Pending effects and unconfirmed uncertainty stay scoped to the originating job.
+	tcA := tc
+	tcA.Identity.WorkerJobID = "worker-a"
+	tcB := tc
+	tcB.Identity.WorkerJobID = "worker-b"
+	fileA := target("job-a")
+	_, err = publishReplacement(t.Context(), tcA, fileA.Abs, func() (fseffect.Result, error) {
+		testutil.FailErr(t, "publish job-a", os.WriteFile(fileA.Abs, []byte("a"), 0o600))
+		if !spy.isPending("worker-a") || spy.isPending("worker-b") || spy.isPending("") {
+			t.Fatalf("pending during worker-a publish: %v", spy.pendingByJob)
+		}
+		return fseffect.Result{Publication: fseffect.PublicationReplaced}, nil
+	}, func() {})
+	testutil.FailErr(t, "worker-a committed publication", err)
+	if spy.isPending("worker-a") || spy.isUntracked("worker-a") || spy.isUntracked("worker-b") || spy.isUntracked("") {
+		t.Fatalf("unexpected post-commit job state: pending=%v untracked=%v", spy.pendingByJob, spy.untrackedByJob)
+	}
+
+	unconfirmedErr := errors.New("unconfirmed write")
+	_, err = applyWorkerEffect(t.Context(), tcB, agentMutation{AbsPath: target("job-b").Abs}, func() (writeOutcome, error) {
+		if !spy.isPending("worker-b") || spy.isPending("worker-a") || spy.isPending("") {
+			t.Fatalf("pending during worker-b unconfirmed write: %v", spy.pendingByJob)
+		}
+		return writeUnconfirmed, unconfirmedErr
+	})
+	if !errors.Is(err, unconfirmedErr) {
+		t.Fatalf("worker-b unconfirmed error = %v, want %v", err, unconfirmedErr)
+	}
+	if spy.isPending("worker-b") || !spy.isUntracked("worker-b") || spy.isUntracked("worker-a") || spy.isUntracked("") {
+		t.Fatalf("unconfirmed uncertainty misattributed: pending=%v untracked=%v", spy.pendingByJob, spy.untrackedByJob)
+	}
 }
 
 type checkoutUsageSpy struct {
