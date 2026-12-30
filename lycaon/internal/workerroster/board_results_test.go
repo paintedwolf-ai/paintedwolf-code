@@ -21,8 +21,8 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t)
 	id := f.worker(t, "builder", "implementer")
-	q := worker.NewSQLServices(f.db, 1).Queue
-	f.source.Reader.Jobs = q
+	reader := worker.NewSQLServices(f.db, 1).Tasks
+	f.source.Reader.Jobs = reader
 	digests := workeroutcomes.NewDigests()
 	f.source.ChangedSummary = digests.ChangedSummary
 	f.admit(t, id, "first", api.WorkerStatusRunning)
@@ -49,13 +49,13 @@ func TestBoardSummaryCoversOnlyTheSelectedChanges(t *testing.T) {
 	_, err = f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: "start-second"}, id, workerrecords.RoundStart{JobID: "second", ExecutionTarget: "local", Instruction: "more"})
 	testutil.FailErr(t, "start second", err)
 	settle("second", workercompletion.ChangedEntry{Kind: workercompletion.ChangedEntryKindFile, Path: "edit.go"})
-	builder := &board.SnapshotBuilder{Workers: q, Repo: repotest.NewProvider(t), NamedWorkers: f.source.Board, OverlayMergePlan: f.source.MergePlan}
+	builder := &board.SnapshotBuilder{Tasks: reader, Repo: repotest.NewProvider(t), NamedWorkers: f.source.Board, OverlayMergePlan: f.source.MergePlan}
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", board.RegisterBoardTools(reg, board.ToolDeps{Builder: builder, ChangedSummary: digests.ChangedSummary}))
 	dir := t.TempDir()
 	read := func(want string, n int) *api.ChangedPathSummary {
 		t.Helper()
-		tasks, err := q.ListBySession(ctx, "", "coord")
+		tasks, err := reader.ListBySession(ctx, "", "coord")
 		testutil.FailErr(t, "load jobs", err)
 		plan, err := f.source.MergePlan(ctx, "coord", tasks)
 		testutil.FailErr(t, "select open result", err)

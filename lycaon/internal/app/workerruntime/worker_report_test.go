@@ -275,7 +275,7 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				if dirty {
 					testutil.FailErr(t, "edit project", os.WriteFile(filepath.Join(primary, "other.txt"), []byte("outside"), 0644))
 				}
-				task, ok := runtime.Queue.Lookup(ctx, id)
+				task, ok := runtime.Tasks.Lookup(ctx, id)
 				if !ok {
 					t.Fatal("worker not found")
 				}
