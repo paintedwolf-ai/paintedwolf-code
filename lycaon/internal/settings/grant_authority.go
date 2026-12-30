@@ -801,11 +801,13 @@ func durableWitnessMatches(grant ApprovalGrant, witness hitl.ApprovalGrantWitnes
 	if hitl.WitnessEqual(grant.Witness, witness) {
 		return true
 	}
-	// A device-scoped grant created without a project (for example from global
-	// Settings) has no project roots to bind; it still requires the same
-	// filesystem jail and egress confinement.
-	return grant.Scope == hitl.ApprovalGrantScopeDevice &&
-		strings.TrimSpace(grant.ProjectID) == "" &&
+	// Durable grants minted without an active sandbox (from Settings or
+	// project-less device scope) have no project roots to bind; they still
+	// require the same filesystem jail and egress confinement, while
+	// AppliesInProject enforces project scope.
+	withoutRoots := strings.TrimSpace(grant.Source) == "settings" ||
+		(grant.Scope == hitl.ApprovalGrantScopeDevice && strings.TrimSpace(grant.ProjectID) == "")
+	return withoutRoots &&
 		grant.Witness.RootsDigest == "" &&
 		grant.Witness.FSJailed == witness.FSJailed &&
 		grant.Witness.Egress == witness.Egress

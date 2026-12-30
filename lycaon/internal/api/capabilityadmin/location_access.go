@@ -19,8 +19,11 @@ func (s *Inventory) SourceLocationAccess(chat, project, anchor string, exact boo
 		if grant.Unavailable || grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeProject && grant.ProjectID != project ||
-			grant.Scope == hitl.ApprovalGrantScopeChat && grant.ChatSessionID != chat {
+		if grant.Scope == hitl.ApprovalGrantScopeChat {
+			if grant.ChatSessionID != chat {
+				continue
+			}
+		} else if !grant.AppliesInProject(project) {
 			continue
 		}
 		path := grant.Predicate.Path

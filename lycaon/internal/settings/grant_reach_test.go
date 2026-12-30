@@ -1,21 +1,26 @@
 package settings
 
 import (
+	"net"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestDeviceGrantReachMatchesRealGateEnforcementAcrossEveryCategory checks every
-// category in hitl.AllApprovalGrantCategorySpecs against the real gate matcher
+// category of hitl.ApprovalGrantCategory against the real gate matcher
 // and Reach() for device grants both with and without an originating project.
 // Adding a new category to the registry without adding a row here fails the test.
 func TestDeviceGrantReachMatchesRealGateEnforcementAcrossEveryCategory(t *testing.T) {
@@ -51,9 +56,14 @@ func TestDeviceGrantReachMatchesRealGateEnforcementAcrossEveryCategory(t *testin
 		hitl.ApprovalGrantCategoryTrustDestination:    {reusable: false},
 	}
 
-	specs := hitl.AllApprovalGrantCategorySpecs()
-	seen := make(map[hitl.ApprovalGrantCategory]bool, len(specs))
-	for _, spec := range specs {
+	categories, err := enumvalues.Of[hitl.ApprovalGrantCategory]()
+	testutil.FailErr(t, "enumvalues.Of[ApprovalGrantCategory]", err)
+	seen := make(map[hitl.ApprovalGrantCategory]bool, len(categories))
+	for _, cat := range categories {
+		spec, ok := hitl.ApprovalGrantCategorySpecFor(cat)
+		if !ok {
+			t.Fatalf("category %q is missing from hitl approvalGrantCategoryRegistry", cat)
+		}
 		seen[spec.Category] = true
 		want, ok := table[spec.Category]
 		if !ok {
@@ -75,6 +85,51 @@ func TestDeviceGrantReachMatchesRealGateEnforcementAcrossEveryCategory(t *testin
 		if !seen[cat] {
 			t.Fatalf("stale category %q in test table not present in hitl registry", cat)
 		}
+	}
+}
+
+func genericGrantCovered(grant hitl.ApprovalGrant, actionProjectID string) (bool, bool) {
+	switch grant.Predicate.Category {
+	case hitl.ApprovalGrantCategoryHost:
+		grant.Predicate.Pattern = "example.org"
+		action := hitl.ProposedAction{
+			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
+			Invocation: hitl.ActionInvocation{Tool: hitl.NetworkEgressTool, Args: map[string]any{"host": "example.org"}},
+			Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
+		}
+		return grantMatchesAction(grant, action), true
+	case hitl.ApprovalGrantCategoryMCP:
+		grant.Predicate.Pattern = "srv/tool"
+		action := hitl.ProposedAction{
+			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
+			Invocation: hitl.ActionInvocation{Tool: "mcp__srv__tool"},
+			Resources:  hitl.ActionResources{ApprovalCategory: string(ApprovalCategoryMCP), ApprovalSubject: "srv/tool"},
+		}
+		return grantMatchesAction(grant, action), true
+	case hitl.ApprovalGrantCategoryTool:
+		grant.Predicate.Pattern = "read"
+		action := hitl.ProposedAction{
+			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
+			Invocation: hitl.ActionInvocation{Tool: "read"},
+		}
+		return grantMatchesAction(grant, action), true
+	case hitl.ApprovalGrantCategoryActionSet:
+		action := hitl.ProposedAction{
+			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
+			Invocation: hitl.ActionInvocation{Tool: "read", Args: map[string]any{"path": "/tmp/a"}},
+		}
+		grant.ExactActionSet = []string{hitl.GrantKey(action).String()}
+		return grantMatchesAction(grant, action), true
+	case hitl.ApprovalGrantCategoryEgressCommand:
+		grant.Predicate.Pattern = "curl https://example.org"
+		action := hitl.ProposedAction{
+			Scope:        hitl.ActionScope{ProjectID: actionProjectID},
+			Invocation:   hitl.ActionInvocation{Tool: hitl.NetworkEgressTool},
+			Presentation: hitl.ActionPresentation{Command: "curl https://example.org"},
+		}
+		return grantMatchesAction(grant, action), true
+	default:
+		return false, false
 	}
 }
 
@@ -105,46 +160,12 @@ func checkCategoryReach(
 	}
 
 	// Verify the real gate matcher agrees with Reach() and AppliesInProject().
+	if gotCovered, handled := genericGrantCovered(grant, actionProjectID); handled {
+		assertCategoryReach(t, category, grantProjectID, actionProjectID, grant, gotCovered, wantCovered, wantReach)
+		return
+	}
 	var gotCovered bool
 	switch category {
-	case hitl.ApprovalGrantCategoryHost:
-		grant.Predicate.Pattern = "example.org"
-		action := hitl.ProposedAction{
-			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
-			Invocation: hitl.ActionInvocation{Tool: hitl.NetworkEgressTool, Args: map[string]any{"host": "example.org"}},
-			Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy}},
-		}
-		gotCovered = grantMatchesAction(grant, action)
-	case hitl.ApprovalGrantCategoryMCP:
-		grant.Predicate.Pattern = "srv/tool"
-		action := hitl.ProposedAction{
-			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
-			Invocation: hitl.ActionInvocation{Tool: "mcp__srv__tool"},
-			Resources:  hitl.ActionResources{ApprovalCategory: string(ApprovalCategoryMCP), ApprovalSubject: "srv/tool"},
-		}
-		gotCovered = grantMatchesAction(grant, action)
-	case hitl.ApprovalGrantCategoryTool:
-		grant.Predicate.Pattern = "read"
-		action := hitl.ProposedAction{
-			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
-			Invocation: hitl.ActionInvocation{Tool: "read"},
-		}
-		gotCovered = grantMatchesAction(grant, action)
-	case hitl.ApprovalGrantCategoryActionSet:
-		action := hitl.ProposedAction{
-			Scope:      hitl.ActionScope{ProjectID: actionProjectID},
-			Invocation: hitl.ActionInvocation{Tool: "read", Args: map[string]any{"path": "/tmp/a"}},
-		}
-		grant.ExactActionSet = []string{hitl.GrantKey(action).String()}
-		gotCovered = grantMatchesAction(grant, action)
-	case hitl.ApprovalGrantCategoryEgressCommand:
-		grant.Predicate.Pattern = "curl https://example.org"
-		action := hitl.ProposedAction{
-			Scope:        hitl.ActionScope{ProjectID: actionProjectID},
-			Invocation:   hitl.ActionInvocation{Tool: hitl.NetworkEgressTool},
-			Presentation: hitl.ActionPresentation{Command: "curl https://example.org"},
-		}
-		gotCovered = grantMatchesAction(grant, action)
 	case hitl.ApprovalGrantCategoryHostResource:
 		grant.Predicate.Pattern = "audio.input"
 		durable := []ApprovalGrant{{
@@ -248,6 +269,18 @@ func checkCategoryReach(
 		gotCovered = GrantScopeApplies(grant, action)
 	}
 
+	assertCategoryReach(t, category, grantProjectID, actionProjectID, grant, gotCovered, wantCovered, wantReach)
+}
+
+func assertCategoryReach(
+	t *testing.T,
+	category hitl.ApprovalGrantCategory,
+	grantProjectID, actionProjectID string,
+	grant hitl.ApprovalGrant,
+	gotCovered, wantCovered bool,
+	wantReach api.ApprovalGrantReach,
+) {
+	t.Helper()
 	if gotCovered != wantCovered {
 		t.Fatalf("%s (grantProj=%q, actionProj=%q): real gate covered = %v, want %v (Reach=%q)",
 			category, grantProjectID, actionProjectID, gotCovered, wantCovered, wantReach)
@@ -275,5 +308,146 @@ func TestDurableSlotOfferDisablesDeviceGrantWithoutProject(t *testing.T) {
 	if !got.Disabled || got.Note != hitl.NoteNoProjectOpen {
 		t.Fatalf("durableSlotOffer without project = disabled:%v note:%q, want disabled:true note:%q",
 			got.Disabled, got.Note, hitl.NoteNoProjectOpen)
+	}
+}
+
+func TestSettingsHostGrantCoversOwnProjectOnly(t *testing.T) {
+	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	defer store.Close()
+
+	future := time.Now().UTC().Add(24 * time.Hour)
+	settingsWitness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
+	for _, grant := range []ApprovalGrant{
+		{
+			ID:                "settings-project-host",
+			Scope:             hitl.ApprovalGrantScopeProject,
+			Category:          ApprovalCategoryHost,
+			Pattern:           "proj.example.org",
+			ProjectID:         "proj-a",
+			Title:             hitl.TitleAllowForThisProject,
+			GrantedAt:         time.Now().UTC(),
+			ExpiresAt:         &future,
+			Witness:           settingsWitness,
+			Source:            "settings",
+			GrantedByPersonID: testutil.HostOwner().ID,
+		},
+		{
+			ID:                "settings-device-bound-host",
+			Scope:             hitl.ApprovalGrantScopeDevice,
+			Category:          ApprovalCategoryHost,
+			Pattern:           "bound.example.org",
+			ProjectID:         "proj-a",
+			Title:             hitl.TitleAllowOnThisDevice,
+			GrantedAt:         time.Now().UTC(),
+			ExpiresAt:         &future,
+			Witness:           settingsWitness,
+			Source:            "settings",
+			GrantedByPersonID: testutil.HostOwner().ID,
+		},
+		{
+			ID:                "card-host-empty-roots",
+			Scope:             hitl.ApprovalGrantScopeProject,
+			Category:          ApprovalCategoryHost,
+			Pattern:           "card.example.org",
+			ProjectID:         "proj-a",
+			Title:             hitl.TitleAllowForThisProject,
+			GrantedAt:         time.Now().UTC(),
+			ExpiresAt:         &future,
+			Witness:           settingsWitness,
+			GrantedByPersonID: testutil.HostOwner().ID,
+		},
+	} {
+		_, err = store.UpsertGlobalGrant(grant)
+		testutil.FailErr(t, "UpsertGlobalGrant "+grant.ID, err)
+	}
+
+	g := &RuleApprovalGate{store: store}
+	projectDir := t.TempDir()
+	egress := func(projectID, host string, fsJailed bool, egressMode string) hitl.ProposedAction {
+		return hitl.ProposedAction{
+			Scope:      hitl.ActionScope{ProjectID: projectID, ProjectDir: projectDir},
+			Invocation: hitl.ActionInvocation{Tool: hitl.NetworkEgressTool, Args: map[string]any{"host": host, "port": 443}},
+			Execution: hitl.ActionExecution{
+				Contained: hitl.Contained{FSJailed: fsJailed, Egress: egressMode, Roots: []string{projectDir}},
+			},
+		}
+	}
+
+	if !g.GrantCovers(egress("proj-a", "proj.example.org", true, hitl.ContainedEgressProxy)) {
+		t.Fatal("settings project host grant did not cover its own project")
+	}
+	if g.GrantCovers(egress("proj-b", "proj.example.org", true, hitl.ContainedEgressProxy)) {
+		t.Fatal("settings project host grant leaked into proj-b")
+	}
+	if g.GrantCovers(egress("proj-a", "proj.example.org", false, hitl.ContainedEgressProxy)) {
+		t.Fatal("settings project host grant ignored FSJailed mismatch")
+	}
+
+	if !g.GrantCovers(egress("proj-a", "bound.example.org", true, hitl.ContainedEgressProxy)) {
+		t.Fatal("settings project-bound device host grant did not cover its own project")
+	}
+	if g.GrantCovers(egress("proj-b", "bound.example.org", true, hitl.ContainedEgressProxy)) {
+		t.Fatal("settings project-bound device host grant leaked into proj-b")
+	}
+	if g.GrantCovers(egress("proj-a", "bound.example.org", true, "direct")) {
+		t.Fatal("settings project-bound device host grant ignored egress confinement mismatch")
+	}
+
+	// Non-settings grant without RootsDigest must still require exact witness match.
+	if g.GrantCovers(egress("proj-a", "card.example.org", true, hitl.ContainedEgressProxy)) {
+		t.Fatal("non-settings grant with empty RootsDigest matched runtime action with roots")
+	}
+
+	// EffectiveConfig filters durable grants through AppliesInProject, excluding proj-a bound device grants from proj-b.
+	for _, grant := range store.EffectiveConfig(ProjectRef{ID: "proj-b"}).Grants {
+		if grant.ID == "settings-device-bound-host" || grant.ID == "settings-project-host" {
+			t.Fatalf("EffectiveConfig(proj-b) included proj-a-bound grant %q", grant.ID)
+		}
+	}
+}
+
+func TestSocketDeviceGrantWithProjectIDAppliesAcrossProjects(t *testing.T) {
+	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	defer store.Close()
+
+	dir, err := os.MkdirTemp("", "skd") //nolint:usetesting // Short socket path.
+	testutil.FailErr(t, "MkdirTemp", err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockPath := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sockPath)
+	testutil.FailErr(t, "listen", err)
+	t.Cleanup(func() { _ = ln.Close() })
+	resolved, err := filepath.EvalSymlinks(sockPath)
+	testutil.FailErr(t, "eval", err)
+
+	ctx, scope := socketref.WithScope(t.Context())
+	defer scope.Close()
+	target, err := confine.CaptureSocketGrant(ctx, confine.SocketGrant{ApprovedPath: sockPath, ResolvedPath: resolved})
+	testutil.FailErr(t, "capture socket", err)
+
+	future := time.Now().UTC().Add(24 * time.Hour)
+	witness := hitl.ApprovalGrantWitness{FSJailed: true, Egress: hitl.ContainedEgressProxy}
+	grant := ApprovalGrant{
+		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice, hitl.ApprovalGrantCategorySocketPath,
+			sockPath+"\x00"+resolved+"\x00"+target.Binding.Key(), "", "proj-a", witness, nil),
+		Scope: hitl.ApprovalGrantScopeDevice, Category: ApprovalCategorySocketPath,
+		Pattern: sockPath, ProjectID: "proj-a", Title: "Allow local service on this device",
+		Coverage: sockPath, GrantedAt: time.Now().UTC(), ExpiresAt: &future,
+		Witness: witness, ApprovedPath: sockPath, ResolvedPath: resolved, Binding: target.Binding,
+		Source: "settings", GrantedByPersonID: testutil.HostOwner().ID,
+	}
+	_, err = store.UpsertGlobalGrant(grant)
+	testutil.FailErr(t, "UpsertGlobalGrant", err)
+
+	if got := grant.ToDomain().Reach(); got != api.ApprovalGrantReachAllProjects {
+		t.Fatalf("device socket grant with project_id Reach() = %q, want %q", got, api.ApprovalGrantReachAllProjects)
+	}
+	for _, pid := range []string{"proj-a", "proj-b"} {
+		got := store.SocketPathsForProject(pid)
+		if len(got) != 1 || got[0].ApprovedPath != sockPath {
+			t.Fatalf("SocketPathsForProject(%q) = %+v, want socket %q", pid, got, sockPath)
+		}
 	}
 }
