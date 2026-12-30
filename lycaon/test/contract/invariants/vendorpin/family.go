@@ -117,23 +117,38 @@ func scanRulePatchesArePinned(r *invariants.Run) {
 	}
 }
 
-// A vendored catalog holds rule YAML, or the gate runs without it.
+// A vendored catalog holds rule YAML with actual rules, or the gate runs without it.
 func scanRuleVendorsCarryRuleFiles(r *invariants.Run) {
 	for _, v := range vendors(r) {
-		// paths entries are relative to rules/, so a catalog lives at
-		// rules/<id> or rules/vendor/<id>.
-		dir := rulesDir + "/" + v.ID
-		if _, err := os.Stat(r.Path(dir)); err != nil {
-			dir = rulesDir + "/vendor/" + v.ID
-		}
-		count := 0
-		for _, e := range r.Entries(dir) {
-			if e.Mode.IsRegular() && (strings.HasSuffix(e.Rel, ".yaml") || strings.HasSuffix(e.Rel, ".yml")) {
-				count++
+		for _, relPath := range v.Paths {
+			target := rulesDir + "/" + strings.TrimPrefix(filepath.ToSlash(relPath), "/")
+			info, err := os.Stat(r.Path(target))
+			if err != nil {
+				r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key + ":" + relPath}, "%s: paths entry %q is missing", v.ID, relPath)
+				continue
 			}
-		}
-		if count == 0 {
-			r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key}, "%s: the vendored catalog holds no rule YAML", v.ID)
+			var yamlFiles []string
+			if info.IsDir() {
+				for _, e := range r.Entries(target) {
+					if e.Mode.IsRegular() && (strings.HasSuffix(e.Rel, ".yaml") || strings.HasSuffix(e.Rel, ".yml")) {
+						yamlFiles = append(yamlFiles, target+"/"+e.Rel)
+					}
+				}
+			} else if info.Mode().IsRegular() && (strings.HasSuffix(target, ".yaml") || strings.HasSuffix(target, ".yml")) {
+				yamlFiles = append(yamlFiles, target)
+			}
+			ruleCount := 0
+			for _, f := range yamlFiles {
+				var doc struct {
+					Rules []any `yaml:"rules"`
+				}
+				if err := yaml.Unmarshal(r.Bytes(f), &doc); err == nil && len(doc.Rules) > 0 {
+					ruleCount += len(doc.Rules)
+				}
+			}
+			if ruleCount == 0 {
+				r.ReportInput(v.site, invariants.ID{Call: "check", Finding: "violation", Key: v.site.Key + ":" + relPath}, "%s: paths entry %q holds no rule YAML with rules", v.ID, relPath)
+			}
 		}
 	}
 }
