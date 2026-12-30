@@ -39,6 +39,7 @@ var watchCoverage = []invariants.Invariant{{
 type epochFunc struct {
 	key     string
 	id      invariants.Identity
+	unbuilt bool
 	trusts  token.Pos
 	covered bool
 	calls   []invariants.Identity
@@ -91,19 +92,47 @@ func (fn *epochFunc) visitCall(callee invariants.Identity, pos token.Pos) {
 func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFile, fn *ast.FuncDecl, flow *epochFlow) *epochFunc {
 	id, _, _ := invariants.IdentityOf(info.Defs[fn.Name])
 	out := &epochFunc{key: file.Rel + ":" + invariants.FuncName(fn), id: id}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		for _, pair := range equalityPairs(n, isEqualityCall(info)) {
-			if flow.compares(r, info, file, pair) {
-				out.trusts = n.Pos()
-			}
+	// Do not credit coverage checks inside deferred/spawned goroutines or stored
+	// function literals to the enclosing caller, while still flagging epoch trust.
+	var walk func(node ast.Node, inClosure bool)
+	walk = func(node ast.Node, inClosure bool) {
+		if node == nil {
+			return
 		}
-		if node, ok := n.(*ast.CallExpr); ok {
-			if res := r.ResolveCall(file, node); res.IsResolved() {
-				out.visitCall(res.Object, node.Pos())
+		ast.Inspect(node, func(n ast.Node) bool {
+			if n == nil {
+				return false
 			}
-		}
-		return true
-	})
+			if n != node {
+				switch inner := n.(type) {
+				case *ast.FuncLit:
+					walk(inner.Body, true)
+					return false
+				case *ast.GoStmt:
+					walk(inner.Call, true)
+					return false
+				}
+			}
+			for _, pair := range equalityPairs(n, isEqualityCall(info)) {
+				if flow.compares(r, info, file, pair) {
+					out.trusts = n.Pos()
+				}
+			}
+			if call, ok := n.(*ast.CallExpr); ok {
+				if res := r.ResolveCall(file, call); res.IsResolved() {
+					if inClosure {
+						if res.Object.Pkg == repochangePath && res.Object.Recv == "" && res.Object.Name == "EpochCurrent" {
+							out.trusts = call.Pos()
+						}
+					} else {
+						out.visitCall(res.Object, call.Pos())
+					}
+				}
+			}
+			return true
+		})
+	}
+	walk(fn.Body, false)
 	return out
 }
 
@@ -113,8 +142,9 @@ func inspectEpochFunc(r *invariants.Run, info *types.Info, file *invariants.GoFi
 func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.FuncDecl) *epochFunc {
 	recv := invariants.ReceiverType(fn)
 	out := &epochFunc{
-		key: f.Rel + ":" + invariants.FuncName(fn),
-		id:  invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fn.Name.Name},
+		key:     f.Rel + ":" + invariants.FuncName(fn),
+		id:      invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fn.Name.Name},
+		unbuilt: true,
 	}
 	recvName := ""
 	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
@@ -128,26 +158,57 @@ func inspectUnbuiltEpochFunc(r *invariants.Run, f *invariants.GoFile, fn *ast.Fu
 		pkg, ok := qualifier(r, f, sel)
 		return ok && equalityCalls[pkg+"."+sel.Sel.Name]
 	}
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		for _, pair := range equalityPairs(n, isEqual) {
-			if !constantSyntax(pair[0]) && !constantSyntax(pair[1]) && (namesEpoch(pair[0]) || namesEpoch(pair[1])) {
-				out.trusts = n.Pos()
-			}
+	var walk func(node ast.Node, inClosure bool)
+	walk = func(node ast.Node, inClosure bool) {
+		if node == nil {
+			return
 		}
-		if node, ok := n.(*ast.CallExpr); ok {
-			switch fun := ast.Unparen(node.Fun).(type) {
-			case *ast.Ident:
-				out.visitCall(invariants.Identity{Pkg: f.Pkg, Name: fun.Name}, node.Pos())
-			case *ast.SelectorExpr:
-				if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && recv != "" && x.Name == recvName {
-					out.visitCall(invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fun.Sel.Name}, node.Pos())
-				} else if pkg, ok := qualifier(r, f, fun); ok {
-					out.visitCall(invariants.Identity{Pkg: pkg, Name: fun.Sel.Name}, node.Pos())
+		ast.Inspect(node, func(n ast.Node) bool {
+			if n == nil {
+				return false
+			}
+			if n != node {
+				switch inner := n.(type) {
+				case *ast.FuncLit:
+					walk(inner.Body, true)
+					return false
+				case *ast.GoStmt:
+					walk(inner.Call, true)
+					return false
 				}
 			}
-		}
-		return true
-	})
+			for _, pair := range equalityPairs(n, isEqual) {
+				if !constantSyntax(pair[0]) && !constantSyntax(pair[1]) && (namesEpoch(pair[0]) || namesEpoch(pair[1])) {
+					out.trusts = n.Pos()
+				}
+			}
+			if call, ok := n.(*ast.CallExpr); ok {
+				var callee invariants.Identity
+				var resolved bool
+				switch fun := ast.Unparen(call.Fun).(type) {
+				case *ast.Ident:
+					callee, resolved = invariants.Identity{Pkg: f.Pkg, Name: fun.Name}, true
+				case *ast.SelectorExpr:
+					if x, ok := ast.Unparen(fun.X).(*ast.Ident); ok && recv != "" && x.Name == recvName {
+						callee, resolved = invariants.Identity{Pkg: f.Pkg, Recv: recv, Name: fun.Sel.Name}, true
+					} else if pkg, ok := qualifier(r, f, fun); ok {
+						callee, resolved = invariants.Identity{Pkg: pkg, Name: fun.Sel.Name}, true
+					}
+				}
+				if resolved {
+					if inClosure {
+						if callee.Pkg == repochangePath && callee.Recv == "" && callee.Name == "EpochCurrent" {
+							out.trusts = call.Pos()
+						}
+					} else {
+						out.visitCall(callee, call.Pos())
+					}
+				}
+			}
+			return true
+		})
+	}
+	walk(fn.Body, false)
 	return out
 }
 
@@ -194,22 +255,27 @@ func pointee(t types.Type) types.Type {
 }
 
 // Follow declared call edges backwards. Receiver identity matters even when
-// two methods in the same package have the same name and signature.
+// two methods in the same package have the same name and signature, and
+// platform-specific variants (built vs unbuilt files) do not share coverage.
 func propagateWatchCoverage(funcs []*epochFunc) {
-	callers := map[invariants.Identity][]*epochFunc{}
+	type variantKey struct {
+		id      invariants.Identity
+		unbuilt bool
+	}
+	callers := map[variantKey][]*epochFunc{}
 	var queue []*epochFunc
 	for _, fn := range funcs {
 		if fn.covered {
 			queue = append(queue, fn)
 		}
 		for _, target := range fn.calls {
-			callers[target] = append(callers[target], fn)
+			callers[variantKey{id: target, unbuilt: fn.unbuilt}] = append(callers[variantKey{id: target, unbuilt: fn.unbuilt}], fn)
 		}
 	}
 	for len(queue) > 0 {
 		next := queue[0]
 		queue = queue[1:]
-		for _, caller := range callers[next.id] {
+		for _, caller := range callers[variantKey{id: next.id, unbuilt: next.unbuilt}] {
 			if !caller.covered {
 				caller.covered = true
 				queue = append(queue, caller)
