@@ -2,6 +2,8 @@ package editordoc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -254,5 +256,49 @@ func TestHistoryCapacityStartsANewEpochWithTheDraftIntact(t *testing.T) {
 	testutil.FailErr(t, "import after rebase", err)
 	if imported.Draft != "new BASE\ndraft\n" || imported.BaseContent != "BASE\n" {
 		t.Fatalf("import after rebase = %+v", imported)
+	}
+}
+
+func TestSubmitReplicaReplaysFixedLegacyTurnReceipt(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"a.txt": "base\n"})
+	d := f.open(t, "a.txt")
+	const opID = "11111111-1111-4111-8111-111111111111"
+	// Fixed JSON bytes produced by the pre-fix ReplicaSubmission digest (non-zero Turn, nil Vector).
+	const fixedLegacyReplicaJSON = `{"SessionID":"sess-legacy","Turn":1,"ClientID":"win-legacy","ReplicaID":7,"OperationID":"11111111-1111-4111-8111-111111111111","Epoch":1,"Update":"bGVnYWN5LXVwZGF0ZQ==","Vector":null}`
+	sum := sha256.Sum256([]byte(fixedLegacyReplicaJSON))
+	legacyDigest := hex.EncodeToString(sum[:])
+	_, err := f.store.db.ExecContext(t.Context(),
+		`INSERT INTO editor_replica_receipts (document_id,operation_id,input_digest,accepted_revision,epoch,created_at,command_history)
+		 VALUES (?,?,?,?,?,?,?)`,
+		d.ID, opID, legacyDigest, d.Revision, d.Epoch, time.Now().UTC().Format(time.RFC3339Nano), nil)
+	testutil.FailErr(t, "seed fixed legacy replica receipt", err)
+
+	sub := ReplicaSubmission{
+		SessionID:   "sess-legacy",
+		Turn:        1,
+		ClientID:    "win-legacy",
+		ReplicaID:   7,
+		OperationID: opID,
+		Epoch:       1,
+		Update:      []byte("legacy-update"),
+	}
+	replayed, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, sub)
+	testutil.FailErr(t, "exact same-turn legacy retry", err)
+	if replayed.AcceptedRevision != d.Revision || replayed.Document.Revision != d.Revision {
+		t.Fatalf("legacy replay = (%d, %d), want (%d, %d)", replayed.AcceptedRevision, replayed.Document.Revision, d.Revision, d.Revision)
+	}
+
+	for _, crossTurn := range []int{0, 2} {
+		retry := sub
+		retry.Turn = crossTurn
+		if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, retry); !errors.Is(err, ErrOperationConflict) {
+			t.Fatalf("cross-turn legacy retry (turn=%d) = %v, want ErrOperationConflict", crossTurn, err)
+		}
+	}
+
+	changedPayload := sub
+	changedPayload.Update = []byte("other-update")
+	if _, err := f.service.SubmitReplica(t.Context(), f.project.ID, d.ID, changedPayload); !errors.Is(err, ErrOperationConflict) {
+		t.Fatalf("changed payload legacy retry = %v, want ErrOperationConflict", err)
 	}
 }
