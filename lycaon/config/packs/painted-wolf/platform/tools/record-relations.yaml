@@ -462,7 +462,7 @@ relations:
         - { store: main, table: workers, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
       keys:
-        - { columns: [worker_id, round], stability: stable, disclosure: retained }
+        - { columns: [worker_id, round, seq], stability: stable, disclosure: retained }
   worker_reports:
     database: records
     kind: coordination

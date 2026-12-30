@@ -515,3 +515,27 @@ func (*feedbackCatalog) LookupRelation(_, name string) (RelationSpec, bool) {
 func (*feedbackCatalog) DeliveryEffects(string) []DeliveryEffect {
 	return []DeliveryEffect{{Relation: "messages"}}
 }
+
+func TestChangeKeyIdentifiesEveryTableOccurrence(t *testing.T) {
+	for _, tc := range []struct {
+		statement string
+		proven    bool
+	}{
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state", false},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.id = b.id", true},
+		{"SELECT b.id FROM scan_findings a LEFT JOIN scan_findings b ON a.id = b.id", false},
+		{"SELECT a.id FROM scan_findings a LEFT JOIN scan_findings b ON a.id = b.id", true},
+		{"SELECT c.id FROM scan_findings a JOIN scan_findings b ON a.id = b.id JOIN scan_findings c ON c.id = b.id", true},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state GROUP BY b.id", false},
+		{"SELECT a.id FROM scan_findings a JOIN scan_findings b ON a.state = b.state GROUP BY a.id", true},
+	} {
+		req := AnalyzeRequest{SQL: tc.statement, Mode: ModeChange, Keys: []string{"id"}, On: []Transition{TransitionUpdated}}
+		_, refusal := Analyze(req, testCatalog(), AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{
+			{Schema: "main", Relation: "scan_findings", Column: "id"},
+			{Schema: "main", Relation: "scan_findings", Column: "state"},
+		}})
+		if (refusal == nil) != tc.proven || refusal != nil && refusal.Reason != RefusalTransitionKey {
+			t.Errorf("%s: refused with %v, want key proven %t", tc.statement, refusal, tc.proven)
+		}
+	}
+}

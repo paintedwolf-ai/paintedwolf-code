@@ -24,15 +24,21 @@ type endedError struct{ reason TerminalReason }
 func (e *endedError) Error() string { return ErrSubscriptionTerminal.Error() + ": " + string(e.reason) }
 func (e *endedError) Unwrap() error { return ErrSubscriptionTerminal }
 
+var errSubscriptionPaused = errors.New("subscription paused before evaluation was stored")
+
 // notLiveError says why a write that needs a live subscription changed no row.
 func notLiveError(ctx context.Context, q rowReader, watchID string) error {
 	var reason string
-	err := q.QueryRowContext(ctx, `SELECT terminal_reason FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&reason)
+	var paused bool
+	err := q.QueryRowContext(ctx, `SELECT terminal_reason, paused AND state != 'terminal' FROM watch_query_subscriptions WHERE watch_id = ?1`, watchID).Scan(&reason, &paused)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrSubscriptionGone
 	}
 	if err != nil {
 		return err
+	}
+	if paused {
+		return errSubscriptionPaused
 	}
 	return &endedError{reason: TerminalReason(reason)}
 }
@@ -64,7 +70,7 @@ type DurableStore interface {
 	// MaxLiveSubscriptions already.
 	RegisterAtomic(ctx context.Context, sub *Subscription, owed []DeliveryEnvelope) error
 	// CommitEvaluationAtomic persists the updated cursor, baseline and pending
-	// delivery envelopes in one transaction, guarded by WHERE state != 'terminal'.
+	// delivery envelopes in one transaction, unless the watch ended or paused.
 	// It deletes the taken-back fires with them, and returns ErrFireShown when a
 	// message has shown one of them meanwhile.
 	// Returns ErrSubscriptionTerminal if the row has ended, and
@@ -615,7 +621,7 @@ UPDATE watch_query_subscriptions SET
     last_eval_id = ?19,
     last_boot_id = ?20,
     updated_at = ?21
-WHERE watch_id = ?22 AND state != 'terminal'`,
+WHERE watch_id = ?22 AND state != 'terminal' AND paused = 0`,
 		sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON, string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
 		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,

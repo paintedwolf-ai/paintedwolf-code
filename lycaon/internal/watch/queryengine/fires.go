@@ -118,8 +118,7 @@ func (b fireBuilder) changed(sub *Subscription, snap EvalSnapshot, key []byte) *
 	var deliveredRows []Row
 
 	if len(sub.Analysis.KeyColumns) > 0 {
-		indices := resolveKeyIndices(snap.Columns, sub.Analysis.KeyColumns)
-		curr, currRows := BuildKeyedMap(key, snap.Rows, indices, sub.Analysis.KeyDisclosure)
+		curr, currRows := snap.keyed, snap.byKey
 		desc, deliveredRows = DiffKeyed(sub.Baseline.Keyed, curr, currRows, sub.Analysis.KeyDisclosure, sub.Analysis.KeyStability, sub.Analysis.Transitions)
 		sub.Baseline.Keyed = curr
 	} else {
@@ -283,20 +282,6 @@ func hasUnexaminedOccRows(rows []Row, examinedThrough int64) bool {
 		}
 	}
 	return false
-}
-
-func resolveKeyIndices(columns, keyCols []string) []int {
-	indices := make([]int, len(keyCols))
-	for i, k := range keyCols {
-		indices[i] = -1
-		for ci, c := range columns {
-			if strings.EqualFold(c, k) {
-				indices[i] = ci
-				break
-			}
-		}
-	}
-	return indices
 }
 
 // fittingRows returns how many of the first rows one fire may hold, at least

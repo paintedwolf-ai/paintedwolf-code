@@ -149,8 +149,7 @@ func (s *Subscription) leaveUndecided(snap EvalSnapshot) {
 
 func (s *Subscription) takeBaseline(key []byte, snap EvalSnapshot) {
 	if len(s.Analysis.KeyColumns) > 0 {
-		indices := resolveKeyIndices(snap.Columns, s.Analysis.KeyColumns)
-		s.Baseline.Keyed, _ = BuildKeyedMap(key, snap.Rows, indices, s.Analysis.KeyDisclosure)
+		s.Baseline.Keyed = snap.keyed
 		return
 	}
 	s.Baseline.Rows = BuildRowMultiset(key, snap.Rows)

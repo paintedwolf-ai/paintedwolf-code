@@ -709,3 +709,37 @@ func TestAWakeReadsOnlyNewEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchKeySeparatesRoundMessagesAndRejectsDuplicateRows(t *testing.T) {
+	rows := []recordrelations.WorkerRoundsRow{
+		{WorkerId: "w", Round: 1, Seq: 1},
+		{WorkerId: "w", Round: 1, Seq: 2},
+		{WorkerId: "w", Round: 2},
+		{WorkerId: "w", Round: 3},
+	}
+	f := newWatchReadFixture(t, func(rowIdentity) *recordrelations.Readers {
+		return &recordrelations.Readers{WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
+			return rows, nil, nil
+		}}
+	}, recordrelations.Kinds()...)
+	engine := queryengine.NewEngine(queryengine.Config{
+		Clock: f.clock, Catalog: f.catalog, Evaluator: f.evaluator, KeyProvider: &watchKeys{directory: t.TempDir()},
+	})
+	req := sqlshape.AnalyzeRequest{
+		Database: "$db/records.db", Mode: sqlshape.ModeChange, On: []sqlshape.Transition{sqlshape.TransitionUpdated},
+		SQL: "SELECT worker_id, round, seq, settled FROM worker_rounds", Keys: []string{"worker_id", "round", "seq"},
+	}
+	view, err := engine.Preview(t.Context(), f.route, req)
+	testutil.FailErr(t, "preview worker history", err)
+	if !view.Admitted || view.KeyCount != len(rows) {
+		t.Fatalf("worker history preview %+v", view)
+	}
+	rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: "w", Round: 1, Seq: 2, Settled: 1})
+	view, err = engine.Preview(t.Context(), f.route, req)
+	testutil.FailErr(t, "preview duplicate worker message", err)
+	_, refusal, err := engine.Register(t.Context(), queryengine.RegisterInput{Request: req, Route: f.route, WatchID: "rounds", Handle: "w_rounds"})
+	testutil.FailErr(t, "register duplicate worker message", err)
+	if view.Refusal == nil || view.Refusal.Reason != sqlshape.RefusalTransitionKey || refusal == nil || refusal.Reason != view.Refusal.Reason {
+		t.Fatalf("duplicate key preview %+v, registration %v", view, refusal)
+	}
+}

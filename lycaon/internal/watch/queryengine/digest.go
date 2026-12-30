@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/sqlshape"
 )
@@ -198,29 +199,47 @@ type KeyedEntry struct {
 // KeyedMap maps key hash -> KeyedEntry.
 type KeyedMap map[[32]byte]KeyedEntry
 
-// BuildKeyedMap builds a KeyedMap from rows given the 0-based indices of key columns.
-func BuildKeyedMap(watchKey []byte, rows []Row, keyIndices []int, disclosure sqlshape.KeyDisclosure) (KeyedMap, map[[32]byte]Row) {
-	km := make(KeyedMap, len(rows))
-	rowByKey := make(map[[32]byte]Row, len(rows))
-	for _, r := range rows {
-		keyVals := make([]sqlshape.ParamValue, len(keyIndices))
-		for i, idx := range keyIndices {
-			if idx >= 0 && idx < len(r.Values) {
-				keyVals[i] = r.Values[idx]
-			} else {
-				keyVals[i] = sqlshape.NullParam()
+// indexRows checks the actual result before either a baseline or a change
+// can consume it. A duplicate cannot be represented by a keyed watch.
+func (snap *EvalSnapshot) indexRows(watchKey []byte, analysis *sqlshape.Analysis) *sqlshape.Refusal {
+	if len(analysis.KeyColumns) == 0 {
+		return nil
+	}
+	refusal := &sqlshape.Refusal{Reason: sqlshape.RefusalTransitionKey}
+	indices := make([]int, len(analysis.KeyColumns))
+	for i, key := range analysis.KeyColumns {
+		indices[i] = -1
+		for column, name := range snap.Columns {
+			if strings.EqualFold(name, key) {
+				if indices[i] >= 0 {
+					return refusal
+				}
+				indices[i] = column
 			}
 		}
-		kh := RowHash(watchKey, keyVals)
-		rh := RowHash(watchKey, r.Values)
-		entry := KeyedEntry{RowHash: rh}
-		if disclosure == sqlshape.KeyDisclosureRetained {
-			entry.KeyValues = keyVals
-		}
-		km[kh] = entry
-		rowByKey[kh] = r
 	}
-	return km, rowByKey
+	index := make(KeyedMap, len(snap.Rows))
+	rows := make(map[[32]byte]Row, len(snap.Rows))
+	for _, row := range snap.Rows {
+		values := make([]sqlshape.ParamValue, len(indices))
+		for i, column := range indices {
+			if column < 0 || column >= len(row.Values) {
+				return refusal
+			}
+			values[i] = row.Values[column]
+		}
+		key := RowHash(watchKey, values)
+		if _, duplicate := index[key]; duplicate {
+			return refusal
+		}
+		entry := KeyedEntry{RowHash: RowHash(watchKey, row.Values)}
+		if analysis.KeyDisclosure == sqlshape.KeyDisclosureRetained {
+			entry.KeyValues = values
+		}
+		index[key], rows[key] = entry, row
+	}
+	snap.keyed, snap.byKey = index, rows
+	return nil
 }
 
 // DiffKeyed computes added, removed, updated, became_empty, and became_non_empty

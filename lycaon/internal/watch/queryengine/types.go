@@ -213,6 +213,8 @@ type Undecided struct {
 
 // EvalSnapshot is the result of evaluating a subscription at one read basis.
 type EvalSnapshot struct {
+	keyed    KeyedMap
+	byKey    map[[32]byte]Row
 	Columns  []string
 	Rows     []Row
 	Complete bool

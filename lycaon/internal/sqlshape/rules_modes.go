@@ -415,54 +415,6 @@ func checkChangeMode(req AnalyzeRequest, ast *QueryAST, specs map[string]Relatio
 	}
 }
 
-func proveKeyUniqueness(br *SelectBranch, keyCols []string, specs map[string]RelationSpec) (bool, KeyStability, KeyDisclosure) {
-	keySet := map[string]bool{}
-	for _, k := range keyCols {
-		keySet[k] = true
-	}
-	if len(br.GroupBy) > 0 && len(br.GroupBy) == len(keyCols) {
-		allMatch := true
-		for _, g := range br.GroupBy {
-			if !keySet[strings.ToLower(g.Column)] {
-				allMatch = false
-				break
-			}
-		}
-		if allMatch {
-			return true, KeyStable, KeyDisclosureHashed
-		}
-	}
-	tables := branchTables(br)
-	if len(tables) == 0 {
-		return false, "", ""
-	}
-	stability := KeyStable
-	disclosure := KeyDisclosureRetained
-	for _, tr := range tables {
-		spec, ok := specs[qualifiedReadKey(tr.Schema, tr.Name)]
-		if !ok {
-			return false, "", ""
-		}
-		matched := false
-		for _, k := range spec.Keys {
-			if len(k.Columns) > 0 && allColsInSet(k.Columns, keySet) {
-				matched = true
-				if k.Stability == KeyPositional {
-					stability = KeyPositional
-				}
-				if k.Disclosure == KeyDisclosureHashed || k.Disclosure == "" {
-					disclosure = KeyDisclosureHashed
-				}
-				break
-			}
-		}
-		if !matched {
-			return false, "", ""
-		}
-	}
-	return true, stability, disclosure
-}
-
 func orderIsTotal(orderCols, projectedCols, keyCols []string) bool {
 	if len(orderCols) == 0 {
 		return false

@@ -273,3 +273,46 @@ func TestARestartEndsTheWatchOfAWait(t *testing.T) {
 		}
 	}
 }
+
+func TestPauseBeforeTheReadOrCommitKeepsTheChangeForResume(t *testing.T) {
+	for _, step := range []string{"read the revision", "save the evaluation"} {
+		for _, repeat := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/repeat=%t", step, repeat), func(t *testing.T) {
+				j := newJourney(t, sqlshape.ModeSatisfied)
+				j.repeats = repeat
+				j.register()
+				base, _ := j.engine.Subscription(journeyWatch)
+				before := base.Position.Clone()
+				j.onStep = func(name string) {
+					if name == step {
+						j.onStep = nil
+						testutil.FailErr(t, "pause", j.engine.PauseForRoute(t.Context(), j.route(), "w_journey"))
+						if step == "read the revision" {
+							j.write()
+						}
+					}
+				}
+				if step == "read the revision" {
+					j.advance()
+				} else {
+					j.write()
+				}
+				j.settle()
+				if j.onStep != nil {
+					t.Fatalf("did not reach %s", step)
+				}
+				j.boot()
+				j.settle()
+				sub, ok := j.engine.Subscription(journeyWatch)
+				if !ok || !sub.Paused || sub.Position.AnyAdvanced(before) || len(j.told) != 0 {
+					t.Fatalf("paused subscription %+v delivered %v", sub, j.told)
+				}
+				testutil.FailErr(t, "resume", j.engine.ResumeForRoute(t.Context(), j.route(), "w_journey"))
+				j.settle()
+				if !slices.Equal(j.told, []int{1}) {
+					t.Fatalf("resume delivered %v", j.told)
+				}
+			})
+		}
+	}
+}

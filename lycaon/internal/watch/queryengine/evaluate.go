@@ -85,6 +85,9 @@ func (v *evaluations) initial(ctx context.Context, sub *Subscription) ([]Deliver
 			return nil, nil, err
 		}
 	}
+	if refusal := snap.indexRows(key, sub.Analysis); refusal != nil {
+		return nil, refusal, nil
+	}
 	v.live.mu.Lock()
 	defer v.live.mu.Unlock()
 	if snap.Complete {
@@ -147,7 +150,7 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 			v.live.mu.Lock()
 			if sub.State != StateTerminal {
 				sub.Pending.giveBack(taken)
-				if now := v.live.clock.Now(); !owed && !sub.Retry.At.After(now) {
+				if now := v.live.clock.Now(); !sub.Paused && !owed && !sub.Retry.At.After(now) {
 					sub.Retry.At = now.Add(retryDelays[0])
 				}
 			}
@@ -288,10 +291,19 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 		}
 	}
 
+	if snap.indexRows(key, cand.Analysis) != nil {
+		committed = v.deliveries.end(ctx, sub, TerminalSQLError)
+		return
+	}
+
 	// Commit rule checks on isolated candidate (live sub untouched).
 	v.live.mu.Lock()
 	if sub.State == StateTerminal {
 		committed = true
+		v.live.mu.Unlock()
+		return
+	}
+	if sub.Paused {
 		v.live.mu.Unlock()
 		return
 	}
@@ -333,6 +345,10 @@ func (v *evaluations) run(ctx context.Context, watchID string) {
 	// Persist the isolated candidate and its pending fires before publishing.
 	if v.store != nil {
 		if err := v.store.CommitEvaluationAtomic(ctx, cand, envelopes, EvaluationSettles{TakenBack: takenBack, Held: goesOn}); err != nil {
+			if errors.Is(err, errSubscriptionPaused) {
+				owed = true
+				return
+			}
 			if errors.Is(err, ErrSubscriptionGone) {
 				committed = true
 				v.live.forget(sub)

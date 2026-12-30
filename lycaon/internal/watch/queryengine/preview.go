@@ -71,6 +71,9 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		return PreviewResult{Refusal: refusal}, nil
 	}
 
+	if refusal := snap.indexRows(nil, analysis); refusal != nil {
+		return PreviewResult{Refusal: refusal}, nil
+	}
 	if refusal := neverDue(snap); refusal != nil {
 		return PreviewResult{Refusal: refusal}, nil
 	}
