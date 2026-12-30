@@ -1,7 +1,6 @@
 package settingsoverlay
 
 import (
-	"io"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -9,17 +8,10 @@ import (
 
 // ReadProjectFile reads a regular settings file from within the project's overlay.
 func ReadProjectFile(root, name string) ([]byte, error) {
-	file, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: Rel(filepath.Base(name))})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fseffect.ErrInvalidPath
-	}
-	return io.ReadAll(file)
+	return fseffect.ReadRegular(ProjectFile(root, name))
+}
+
+// ProjectFile anchors overlay access at the project, including the overlay folder itself.
+func ProjectFile(root, name string) fseffect.Location {
+	return fseffect.Location{Root: root, Rel: Rel(filepath.Base(name))}
 }
