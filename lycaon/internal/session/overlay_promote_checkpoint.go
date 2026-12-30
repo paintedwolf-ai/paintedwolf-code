@@ -54,7 +54,7 @@ func taskPrimaryRoot(task *api.WorkerTask, roots []projectroot.RootRef) (id, dir
 		}
 	}
 	if task != nil {
-		return strings.TrimSpace(task.WorkspaceRootID), strings.TrimSpace(task.WorkspacePath)
+		return task.WorkspaceRootID, task.WorkspacePath
 	}
 	return "", ""
 }

@@ -30,7 +30,7 @@ type GitRefImportRecord struct {
 // ResolveGitDirs resolves the worktree gitDir and shared commonGitDir for repoRoot,
 // rejecting symlinks and requiring external gitdir/commondir paths to reside under authorizedDirs.
 func ResolveGitDirs(repoRoot string, authorizedDirs ...string) (gitDir, commonGitDir string, err error) {
-	if repoRoot = filepath.Clean(strings.TrimSpace(repoRoot)); repoRoot == "" || repoRoot == "." {
+	if repoRoot = filepath.Clean(repoRoot); repoRoot == "" || repoRoot == "." {
 		return "", "", fmt.Errorf("checkpoint: repository root is required")
 	}
 	if err := validateResolvedGitDir(repoRoot); err != nil {
@@ -121,7 +121,7 @@ func isPathWithinAuthorized(target string, allowed []string) bool {
 		return false
 	}
 	for _, root := range allowed {
-		absRoot, aErr := filepath.Abs(strings.TrimSpace(root))
+		absRoot, aErr := filepath.Abs(root)
 		realRoot, eErr := filepath.EvalSymlinks(absRoot)
 		if strings.TrimSpace(root) != "" && aErr == nil && eErr == nil && (realTarget == realRoot || strings.HasPrefix(realTarget, realRoot+string(filepath.Separator))) {
 			return true
@@ -232,7 +232,7 @@ func (g PrivateGitSnapshot) refTargets(ctx context.Context, roots map[string]str
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		dir := strings.TrimSpace(roots[id])
+		dir := roots[id]
 		if dir == "" {
 			return fmt.Errorf("checkpoint: git refs name unknown root %q", id)
 		}

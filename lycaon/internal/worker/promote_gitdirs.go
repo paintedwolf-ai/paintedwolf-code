@@ -33,15 +33,15 @@ func authorizedPromoteGitDirs(task *api.WorkerTask, roots []projectroot.RootRef)
 		if r.IsPrimary {
 			hasPrimary = true
 		}
-		id := strings.TrimSpace(r.ID)
-		p := strings.TrimSpace(r.Path)
+		id := r.ID
+		p := r.Path
 		if id != "" && p != "" {
 			targets = append(targets, rootTarget{id: id, path: p})
 		}
 	}
 	if !hasPrimary && task != nil {
-		id := strings.TrimSpace(task.WorkspaceRootID)
-		p := strings.TrimSpace(task.WorkspacePath)
+		id := task.WorkspaceRootID
+		p := task.WorkspacePath
 		if id != "" && p != "" {
 			targets = append(targets, rootTarget{id: id, path: p})
 		}
@@ -62,7 +62,7 @@ func authorizedPromoteGitDirs(task *api.WorkerTask, roots []projectroot.RootRef)
 }
 
 func verifiedLinkedWorktreeGitDirs(rootDir string) (gitDir, commonDir string, ok bool) {
-	rootDir = filepath.Clean(strings.TrimSpace(rootDir))
+	rootDir = filepath.Clean(rootDir)
 	if rootDir == "" || rootDir == "." {
 		return "", "", false
 	}

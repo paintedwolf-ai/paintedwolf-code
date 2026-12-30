@@ -283,9 +283,7 @@ func NormalizeTargetRoots(roots map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(roots))
 	for id, dir := range roots {
-		id = strings.TrimSpace(id)
-		dir = strings.TrimSpace(dir)
-		if id == "" || dir == "" {
+		if id == "" || id != strings.TrimSpace(id) || strings.TrimSpace(dir) == "" {
 			continue
 		}
 		if abs, err := filepath.Abs(dir); err == nil {
