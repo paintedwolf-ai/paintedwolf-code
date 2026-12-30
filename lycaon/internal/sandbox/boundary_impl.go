@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,14 +102,7 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
 		return ctx, nil
 	}
-	prof.Tools = maps.Clone(prof.Tools)
-	prof.StickyTools = maps.Clone(prof.StickyTools)
-	prof.DeferredTools = maps.Clone(prof.DeferredTools)
-	prof.DenyTools = append([]string(nil), prof.DenyTools...)
-	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
-	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
-	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
-	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof}), nil
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof.clone()}), nil
 }
 
 // WithListingProfile pins both successful and missing profile lookups for one tool list.
