@@ -16,6 +16,10 @@ import (
 // ScanResultSpillDir is the path-keyed host-data subdirectory for oversized result_json.
 const ScanResultSpillDir = "scan-results"
 
+// ScanChunkSpillDir is the per-scan subdirectory where completed chunks are
+// retained for resumption after a restart.
+const ScanChunkSpillDir = "chunks-v2"
+
 // SpillResultJSON stores oversized bodies and returns a host-only result stub.
 func SpillResultJSON(result *scanoutput.Result, capBytes int, spillDir, scanID string) ([]byte, error) {
 	if result == nil {

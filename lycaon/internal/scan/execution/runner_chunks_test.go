@@ -166,3 +166,83 @@ func TestChunkResumeRechecksInputsWhenBatchSizeChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileSpillsCleansInterruptedChunkWriterAndPreservesActiveScan(t *testing.T) {
+	ctx := t.Context()
+	store := scanbase.NewSQLStore(testdbfixture.Open(t, "chunks-reconcile.db"))
+	dataDir := t.TempDir()
+	projectDir := t.TempDir()
+
+	// Interrupt a real chunked scan after the first chunk is written, then drop its scan record.
+	orphanEngine := &chunkRecorder{failOn: 2}
+	orphanRunner := NewRunner(store, &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{orphanEngine}}, nil, scancfg.DefaultRunnerConfig(), nil)
+	orphanRunner.ChunkFiles = 4
+	orphanRunner.DataDir = dataDir
+	orphanJob := &api.CodeScan{
+		ID:            "scan-interrupted-orphan",
+		CanonicalPath: projectDir,
+		ScannerID:     orphanEngine.ID(),
+		Categories:    orphanEngine.Categories(),
+		ClaimToken:    "token-orphan",
+		Status:        api.CodeScanStatusRunning,
+	}
+	testutil.FailErr(t, "insert orphan scan", store.Runs.Insert(ctx, *orphanJob, nil, ""))
+	if _, err := orphanRunner.runInChunks(ctx, orphanJob, scanbase.ScanRequest{
+		ProjectDir: projectDir,
+		ScannerID:  orphanEngine.ID(),
+		Paths:      paths(10),
+	}); err == nil {
+		t.Fatal("expected orphan chunk run to stop mid-scan")
+	}
+	orphanChunkDir := orphanRunner.chunkDir(ctx, orphanJob)
+	if _, err := os.Stat(filepath.Join(orphanChunkDir, "0.json")); err != nil {
+		t.Fatalf("expected kept chunk for orphan scan before reconcile: %v", err)
+	}
+
+	// Control: a second interrupted scan whose record still exists must NOT be deleted.
+	activeEngine := &chunkRecorder{failOn: 2}
+	activeRunner := NewRunner(store, &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{activeEngine}}, nil, scancfg.DefaultRunnerConfig(), nil)
+	activeRunner.ChunkFiles = 4
+	activeRunner.DataDir = dataDir
+	activeJob := &api.CodeScan{
+		ID:            "scan-interrupted-active",
+		CanonicalPath: projectDir,
+		ScannerID:     activeEngine.ID(),
+		Categories:    activeEngine.Categories(),
+		ClaimToken:    "token-active",
+		Status:        api.CodeScanStatusRunning,
+	}
+	testutil.FailErr(t, "insert active scan", store.Runs.Insert(ctx, *activeJob, nil, ""))
+	if _, err := activeRunner.runInChunks(ctx, activeJob, scanbase.ScanRequest{
+		ProjectDir: projectDir,
+		ScannerID:  activeEngine.ID(),
+		Paths:      paths(10),
+	}); err == nil {
+		t.Fatal("expected active chunk run to stop mid-scan")
+	}
+	activeChunkFile := filepath.Join(activeRunner.chunkDir(ctx, activeJob), "0.json")
+	if _, err := os.Stat(activeChunkFile); err != nil {
+		t.Fatalf("expected kept chunk for active scan before reconcile: %v", err)
+	}
+
+	// Remove only the orphan scan record so its kept chunks become orphaned.
+	_, err := store.DB().ExecContext(ctx, "DELETE FROM code_scans WHERE id = ?", orphanJob.ID)
+	testutil.FailErr(t, "delete orphan scan record", err)
+	got, err := store.Reads.Get(ctx, orphanJob.ID)
+	testutil.FailErr(t, "verify orphan scan deleted", err)
+	if got != nil {
+		t.Fatalf("expected orphan scan record deleted, got %+v", got)
+	}
+
+	removed, err := scanbase.ReconcileSpills(ctx, dataDir, store)
+	testutil.FailErr(t, "ReconcileSpills", err)
+	if removed != 1 {
+		t.Fatalf("ReconcileSpills removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(filepath.Dir(orphanChunkDir)); !os.IsNotExist(err) {
+		t.Fatalf("expected orphan scan spill dir removed, stat err = %v", err)
+	}
+	if _, err := os.Stat(activeChunkFile); err != nil {
+		t.Fatalf("expected active scan kept chunk preserved, stat err = %v", err)
+	}
+}

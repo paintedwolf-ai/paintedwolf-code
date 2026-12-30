@@ -43,7 +43,11 @@ func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T
 	unrelatedFile := filepath.Join(unrelatedDir, "notes.txt")
 	testutil.FailErr(t, "write unrelated file", os.WriteFile(unrelatedFile, []byte("keep"), 0o600))
 
-	_, _ = ReconcileSpills(ctx, dataDir, store)
+	removed, err := ReconcileSpills(ctx, dataDir, store)
+	testutil.FailErr(t, "ReconcileSpills", err)
+	if removed != 3 {
+		t.Fatalf("ReconcileSpills removed = %d, want 3", removed)
+	}
 
 	// Unrelated folder behind symlinked scan-results must NEVER be deleted.
 	if _, err := os.Stat(outsideFile); err != nil {
@@ -57,6 +61,60 @@ func TestReconcileSpillsRefusesSymlinkedSpillDirAndUnrelatedEntries(t *testing.T
 	for _, gone := range []string{orphanJSON, emptyOrphanDir, filepath.Dir(chunksOrphanDir)} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Fatalf("expected %s removed, stat err = %v", filepath.Base(gone), err)
+		}
+	}
+}
+
+func TestReconcileSpillsAcceptsCurrentAndLegacyChunkDirsAndRejectsPlainFiles(t *testing.T) {
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "spill-reconcile-dirs.db")
+	store := NewSQLStore(rawDB)
+
+	dataDir := t.TempDir()
+	projReal := filepath.Join(dataDir, project.HostProjectsDirName, "proj-real", ScanResultSpillDir)
+	testutil.FailErr(t, "mkdir proj-real", os.MkdirAll(projReal, 0o755))
+
+	// Orphan scan dirs containing known spill subdirectories should be removed.
+	chunksV2Orphan := filepath.Join(projReal, "orphan-chunks-v2", "chunks-v2")
+	testutil.FailErr(t, "mkdir chunks-v2 orphan", os.MkdirAll(chunksV2Orphan, 0o755))
+	testutil.FailErr(t, "write chunks-v2 file", os.WriteFile(filepath.Join(chunksV2Orphan, "0.json"), []byte(`{}`), 0o600))
+
+	legacyChunksOrphan := filepath.Join(projReal, "orphan-legacy-chunks", "chunks")
+	testutil.FailErr(t, "mkdir legacy chunks orphan", os.MkdirAll(legacyChunksOrphan, 0o755))
+
+	baseDirOrphan := filepath.Join(projReal, "orphan-base-dir", "base-12345")
+	testutil.FailErr(t, "mkdir base-* orphan", os.MkdirAll(baseDirOrphan, 0o755))
+
+	// Folders containing plain files that share spill names/prefixes must NOT be deleted.
+	baseFileDir := filepath.Join(projReal, "foreign-base-file")
+	testutil.FailErr(t, "mkdir foreign-base-file", os.MkdirAll(baseFileDir, 0o755))
+	baseNotesFile := filepath.Join(baseFileDir, "base-notes.txt")
+	testutil.FailErr(t, "write base-notes.txt", os.WriteFile(baseNotesFile, []byte("keep"), 0o600))
+
+	chunksFileDir := filepath.Join(projReal, "foreign-chunks-file")
+	testutil.FailErr(t, "mkdir foreign-chunks-file", os.MkdirAll(chunksFileDir, 0o755))
+	chunksV2File := filepath.Join(chunksFileDir, "chunks-v2")
+	testutil.FailErr(t, "write chunks-v2 plain file", os.WriteFile(chunksV2File, []byte("keep"), 0o600))
+
+	mixedDir := filepath.Join(projReal, "mixed-foreign-file")
+	testutil.FailErr(t, "mkdir mixed-foreign-file", os.MkdirAll(filepath.Join(mixedDir, "chunks-v2"), 0o755))
+	mixedForeignFile := filepath.Join(mixedDir, "base-notes.txt")
+	testutil.FailErr(t, "write mixed base-notes.txt", os.WriteFile(mixedForeignFile, []byte("keep"), 0o600))
+
+	removed, err := ReconcileSpills(ctx, dataDir, store)
+	testutil.FailErr(t, "ReconcileSpills", err)
+	if removed != 3 {
+		t.Fatalf("ReconcileSpills removed = %d, want 3", removed)
+	}
+
+	for _, gone := range []string{filepath.Dir(chunksV2Orphan), filepath.Dir(legacyChunksOrphan), filepath.Dir(baseDirOrphan)} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed, stat err = %v", filepath.Base(gone), err)
+		}
+	}
+	for _, kept := range []string{baseNotesFile, chunksV2File, mixedForeignFile} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("ReconcileSpills deleted folder with plain file %s: %v", filepath.Base(kept), err)
 		}
 	}
 }
