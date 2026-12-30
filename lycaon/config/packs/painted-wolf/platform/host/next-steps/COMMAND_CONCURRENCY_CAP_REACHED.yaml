@@ -1,5 +1,7 @@
 steps:
   - tool: "command_output"
+    args:
+      cursor: 0
     complete: true
     pick:
       handle: "paintedwolf.live_command_handles"

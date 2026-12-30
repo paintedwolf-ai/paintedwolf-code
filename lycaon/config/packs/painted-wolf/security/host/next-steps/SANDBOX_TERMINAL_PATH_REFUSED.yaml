@@ -7,6 +7,8 @@ steps:
     otherwise: "If this job cannot continue, report the need to stop it."
   - when: "paintedwolf.process_running"
     tool: "command_output"
+    args:
+      cursor: 0
     complete: true
     pick:
       handle: "paintedwolf.live_command_handles"
