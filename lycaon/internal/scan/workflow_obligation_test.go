@@ -268,7 +268,7 @@ func TestWorkflowWorkerScanDigestSeparatesBoundAndQueryableScans(t *testing.T) {
 		}
 		for i, row := range data.Scans {
 			input := ledger.scans[i]
-			if row.ID != input.ID || row.Status != input.Status || row.Coverage != input.Coverage ||
+			if row.ID != input.ID || row.Status != input.Status || row.Coverage != input.CoverageStatus ||
 				row.Available != slices.Contains(queryable, row.ID) || row.Count != input.FindingsCount {
 				t.Fatalf("scan facts = %+v for %+v", row, input)
 			}

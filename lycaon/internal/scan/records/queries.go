@@ -395,7 +395,7 @@ func (p *Provider) readScanFindings(ctx context.Context, scope RootScope, req re
 				AdvisoryId:       stringPtr(advisoryID),
 				Level:            string(f.Level),
 				Severity:         sev,
-				SeverityRank:     severityRank(sev),
+				SeverityRank:     int64(api.FindingLevelRank(api.FindingLevel(sev))),
 				State:            state,
 				RootId:           stringPtr(scope.RootID),
 				Path:             stringPtr(path),

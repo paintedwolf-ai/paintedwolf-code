@@ -37,7 +37,7 @@ func (f scannerFile) stamp() string {
 	case errors.Is(f.err, os.ErrNotExist):
 		return "absent"
 	case f.err != nil:
-		return fmt.Sprintf("unread:%x", sha256.Sum256([]byte(f.err.Error())))
+		return "unread"
 	default:
 		return fmt.Sprintf("read:%x", sha256.Sum256(f.data))
 	}

@@ -18,8 +18,8 @@ type failedListCoordinator struct {
 	failure error
 }
 
-func (c *failedListCoordinator) List(context.Context, []string, int) ([]wire.CodeScan, error) {
-	return nil, c.failure
+func (c *failedListCoordinator) ListPage(context.Context, []string, scan.PageQuery) (wire.CodeScanPage, error) {
+	return wire.CodeScanPage{}, c.failure
 }
 func TestScanListPropagatesCoordinatorFailureWithoutInventingEmptyInventory(t *testing.T) {
 	failure := errors.New("inventory unavailable")

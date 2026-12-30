@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -323,7 +324,8 @@ func TestScanListMarksTruncatedWhenMoreScansExist(t *testing.T) {
 	canonical, err := scanbase.CanonicalPath(projectDir)
 	testutil.FailErr(t, "canonical", err)
 	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	for i, id := range []string{"scan-1", "scan-2", "scan-3"} {
+	for i := range 101 {
+		id := fmt.Sprintf("scan-%03d", i)
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), wire.CodeScan{
 			ID: id, CanonicalPath: canonical, ScannerID: "lycaon-sca",
 			Categories: []wire.ScanCategory{wire.ScanCategorySCA},
@@ -331,20 +333,15 @@ func TestScanListMarksTruncatedWhenMoreScansExist(t *testing.T) {
 		}, nil, ""))
 	}
 	tctx := scanToolContext("sess-1", projectDir)
-	out, err := reg.Run(t.Context(), "scan_list", map[string]any{"limit": 2}, tctx)
-	testutil.FailErr(t, "scan_list limit 2", err)
-	var resp scantoolapi.ListScansResponse
-	testutil.FailErr(t, "decode list", json.Unmarshal([]byte(out), &resp))
-	if resp.Count != 2 || len(resp.Scans) != 2 || !resp.Truncated {
-		t.Fatalf("limit=2 list = count:%d len:%d truncated:%v, want 2/2/true", resp.Count, len(resp.Scans), resp.Truncated)
-	}
-
-	outAll, err := reg.Run(t.Context(), "scan_list", map[string]any{"limit": 5}, tctx)
-	testutil.FailErr(t, "scan_list limit 5", err)
-	var respAll scantoolapi.ListScansResponse
-	testutil.FailErr(t, "decode list all", json.Unmarshal([]byte(outAll), &respAll))
-	if respAll.Count != 3 || respAll.Truncated {
-		t.Fatalf("limit=5 list = count:%d truncated:%v, want 3/false", respAll.Count, respAll.Truncated)
+	for _, limit := range []int{2, 100} {
+		out, err := reg.Run(t.Context(), "scan_list", map[string]any{"limit": limit}, tctx)
+		testutil.FailErr(t, "list scans", err)
+		var resp scantoolapi.ListScansResponse
+		testutil.FailErr(t, "decode list", json.Unmarshal([]byte(out), &resp))
+		if resp.Count != limit || len(resp.Scans) != limit || !resp.Truncated ||
+			resp.Scans[0].ID != "scan-100" || resp.Scans[limit-1].ID != fmt.Sprintf("scan-%03d", 101-limit) {
+			t.Fatalf("limit=%d list = %+v", limit, resp)
+		}
 	}
 }
 

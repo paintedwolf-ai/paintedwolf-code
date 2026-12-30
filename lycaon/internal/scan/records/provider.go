@@ -342,10 +342,6 @@ func normalizeSeverity(level api.FindingLevel) string {
 	return string(scanfindings.NormalizeVendorSeverity(string(level)))
 }
 
-func severityRank(sev string) int64 {
-	return int64(api.FindingLevelRank(api.FindingLevel(sev)))
-}
-
 func reqString(req recordrelations.Request, key string) string {
 	v, ok := req.Equal[key]
 	if !ok || v == nil {

@@ -53,19 +53,20 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 	if err != nil {
 		return "", err
 	}
-	limit := drilldownIntArg(args, "limit", 20)
-	if limit <= 0 {
-		limit = 20
-	}
-	scans, err := coord.List(ctx, []string{projectDir}, limit+1)
-	if err != nil {
-		return "", err
-	}
-	truncated := false
-	if scope.Enforced {
-		rawHasMore := len(scans) > limit
-		visible := make([]api.CodeScan, 0, min(len(scans), limit))
-		for _, sc := range scans {
+	limit := scanbase.BoundedScanPageLimit(drilldownIntArg(args, "limit", 20))
+	query := scanbase.PageQuery{Limit: limit}
+	var scans []api.CodeScan
+	for {
+		page, err := coord.ListPage(ctx, []string{projectDir}, query)
+		if err != nil {
+			return "", err
+		}
+		if !scope.Enforced {
+			resp := NewListScansResponse(ctx, page.Scans)
+			resp.Truncated = page.NextCursor != ""
+			return marshalDrilldownJSON(resp)
+		}
+		for _, sc := range page.Scans {
 			folder, allowed, err := scope.AuthorizeScan(ctx, v.FullPasses, &sc)
 			if err != nil {
 				return "", err
@@ -73,31 +74,25 @@ func (v ResultViews) runScanList(ctx context.Context, args map[string]any, tctx 
 			if !allowed {
 				continue
 			}
-			if len(visible) == limit {
-				truncated = true
-				break
+			if len(scans) == limit {
+				resp := NewListScansResponse(ctx, scans)
+				resp.Truncated = true
+				return marshalDrilldownJSON(resp)
 			}
-			fullRec, err := coord.Get(ctx, sc.ID)
+			full, err := coord.Get(ctx, sc.ID)
 			if err != nil {
 				return "", err
 			}
-			if fullRec != nil {
-				sc = *fullRec
+			if full != nil {
+				narrowed, _, _ := scope.NarrowScan(*full, folder)
+				scans = append(scans, narrowed)
 			}
-			narrowed, _, _ := scope.NarrowScan(sc, folder)
-			visible = append(visible, narrowed)
 		}
-		if rawHasMore && !truncated {
-			truncated = true
+		if page.NextCursor == "" {
+			return marshalDrilldownJSON(NewListScansResponse(ctx, scans))
 		}
-		scans = visible
-	} else if len(scans) > limit {
-		truncated = true
-		scans = scans[:limit]
+		query.Cursor = page.NextCursor
 	}
-	resp := NewListScansResponse(ctx, scans)
-	resp.Truncated = truncated
-	return marshalDrilldownJSON(resp)
 }
 
 func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tctx tools.ToolContext, coord scanbase.ScanCoordinator, rejectFmt *guidance.StaticRejectFormatter) (string, error) {

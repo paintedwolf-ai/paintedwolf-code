@@ -86,9 +86,7 @@ func TestAPIUnreadableScannerSelection(t *testing.T) {
 	}
 }
 
-// When a project has multiple folders and the second folder's scanner settings
-// cannot be read, HandleStartFullScan reports the unread reason on that pass
-// without affecting the primary folder's pass.
+// One pass covers both folders. The overview describes the primary folder.
 func TestAPIStartFullScanReportsUnreadSelectionForSecondFolder(t *testing.T) {
 	h := wiring.BuildForTest(t, wiring.WithBundledScanners())
 	firstDir := t.TempDir()
@@ -120,14 +118,8 @@ func TestAPIStartFullScanReportsUnreadSelectionForSecondFolder(t *testing.T) {
 	}
 	var resp wire.FullScanResponse
 	testutil.FailErr(t, "decode FullScanResponse", json.Unmarshal(w.Body.Bytes(), &resp))
-	if len(resp.Passes) != 2 {
-		t.Fatalf("passes len = %d, want 2", len(resp.Passes))
-	}
-	if resp.Passes[0].SelectionUnread != "" {
-		t.Errorf("primary pass SelectionUnread = %q, want empty", resp.Passes[0].SelectionUnread)
-	}
-	if !strings.Contains(resp.Passes[1].SelectionUnread, "scanners.yaml") {
-		t.Errorf("second pass SelectionUnread = %q, want mention of scanners.yaml", resp.Passes[1].SelectionUnread)
+	if len(resp.Passes) != 1 || !strings.Contains(resp.Passes[0].SelectionUnread, "scanners.yaml") {
+		t.Fatalf("expected a joint pass reporting the unread scanner file, got %+v", resp.Passes)
 	}
 	if resp.Overview.SelectionUnread != "" {
 		t.Errorf("primary overview SelectionUnread = %q, want empty", resp.Overview.SelectionUnread)

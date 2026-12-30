@@ -71,6 +71,9 @@ func (b *serveBuilder) wireScan() error {
 		ScannedDigest: func(ctx context.Context, revision, rootPath, path string) (string, error) {
 			snapshots := b.storage.SourceLedger.Snapshots
 			entry, found, err := snapshots.Lookup(ctx, revision, rootPath, path)
+			if errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
+				return "", nil
+			}
 			if err != nil {
 				return "", err
 			}
