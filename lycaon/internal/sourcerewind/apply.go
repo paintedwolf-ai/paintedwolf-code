@@ -114,6 +114,15 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 			}
 			o.Applied++
 		case sourceeffect.EffectReceiptUnapplied:
+			// A stop between writing a rename target and removing its source
+			// leaves both endpoints with their exact expected content; remove
+			// the target after verifying both and continue rolling back.
+			if f.Expected.Path != f.Target.Path && matchState(f.RootPath, f.Expected) == nil && matchState(f.RootPath, f.Target) == nil {
+				if _, err := removeState(f.RootPath, f.Target); err != nil {
+					return err
+				}
+				break
+			}
 			// An uncommitted row does not abort rollback when disk proves the
 			// interrupted step changed nothing; skip it and restore the rest.
 			if err := matchEffectBefore(f, f.Expected, f.Target); err != nil {
@@ -290,7 +299,16 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 		return err
 	}
 	pub, applyErr := transition(f, before, after)
-	return errors.Join(applyErr, pending.Finish(ctx, pub, applyErr))
+	finishErr := pending.Finish(ctx, pub, applyErr)
+	if !reverse && pub != nil && *pub == fseffect.PublicationNotCommitted {
+		var applied *sourceeffect.AppliedError
+		if !errors.As(finishErr, &applied) {
+			o.Pending = false
+			o.StepAttempt = 0
+			finishErr = errors.Join(finishErr, save())
+		}
+	}
+	return errors.Join(applyErr, finishErr)
 }
 
 func (o *Operation) Verify() error {

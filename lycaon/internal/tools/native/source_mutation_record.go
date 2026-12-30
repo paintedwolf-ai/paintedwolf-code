@@ -89,7 +89,15 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 		}
 		return finishAgentMutation(ctx, tc, mutation, journal, &notCommitted, err)
 	}
-	return finishAgentMutation(ctx, tc, mutation, journal, nil, err)
+	var pub *fseffect.PublicationState
+	if outcome == writeCommitted {
+		state := fseffect.PublicationDurable
+		if err != nil {
+			state = fseffect.PublicationReplaced
+		}
+		pub = &state
+	}
+	return finishAgentMutation(ctx, tc, mutation, journal, pub, err)
 }
 
 func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, publication *fseffect.PublicationState, effectErr error) error {
