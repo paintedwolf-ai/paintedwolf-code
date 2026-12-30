@@ -2,12 +2,16 @@ package repochange
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -32,9 +36,34 @@ type repositoryWatches struct {
 	byFolder map[string]*repositoryRefs
 }
 
+// maxHashedRefFile bounds what one event reads; a larger index counts as
+// changed when its size or time does.
+const maxHashedRefFile = 256 << 20
+
+func readRefFile(path string) ([]byte, error) {
+	file, err := gitrepo.File(path).Open()
+	if err != nil {
+		if errors.Is(err, gitrepo.ErrNotAFile) {
+			if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
+				return nil, syscall.EISDIR
+			}
+		}
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxHashedRefFile {
+		return fmt.Appendf(nil, "%d %d", info.Size(), info.ModTime().UnixNano()), nil
+	}
+	return io.ReadAll(io.LimitReader(file, maxHashedRefFile))
+}
+
 func newRepositoryWatches(maxDirs int, budget *descriptors.WatchRegistrations, work *workscope.Group) *repositoryWatches {
 	return &repositoryWatches{
-		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, readFile: os.ReadFile, readDir: os.ReadDir,
+		maxDirs: maxDirs, budget: budget, work: work, open: openPlatformWatcher, readFile: readRefFile, readDir: os.ReadDir,
 		discover:  gitrepo.Discover,
 		recursive: descriptors.RecursiveWatch, byFolder: map[string]*repositoryRefs{},
 	}
