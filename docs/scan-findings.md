@@ -56,6 +56,8 @@ A full pass can cover several folders. Each scan and its links to the requesting
 
 Deltas never block anyone: no tool waits on one, no edit is held, and no turn is gated. A delta compares each changed file as the base held it and as it is now, and records what the change introduced or fixed as history. History needs a base: without one, or under incomplete coverage, comparison is unavailable rather than inventing fixes. When the execution identity moves (rules, engine bytes), deltas keep running but report that the full pass behind them is stale until the next one completes.
 
+The board and workflow show scan summaries and freshness. Workers see only the folders, paths and counts their scan tools can read. Workflow evidence separates visible bound scan IDs from completed scans a worker can query. The scan list reports when more results are visible.
+
 ## The project ledger
 
 A run answers what one engine saw in one input. The ledger answers what the project has open and what has left, across every scanner it selects: one row per fingerprint per scanner, written in the same transaction as the finding history it projects, so the two cannot disagree.
