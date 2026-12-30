@@ -316,14 +316,52 @@ func TestCompactionSummaryNormalizesBlankEntriesBeforeCountAndLengthChecks(t *te
 
 type rawSummaryFixture struct {
 	reply string
+	calls int
 }
 
-func (f rawSummaryFixture) Summarize(_ context.Context, _, _ string, _ int) (string, error) {
+func (f *rawSummaryFixture) Summarize(_ context.Context, _, _ string, _ int) (string, error) {
+	f.calls++
 	return f.reply, nil
 }
 
 func TestRefusedCompactionSummaryLeavesHistoryUnchanged(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(nil) })
+
+	makeFixture := func() (CompactionConfig, []ContextMessage) {
+		cfg := testCompactionConfig()
+		cfg.KeepRecentMessages = 2
+		cfg.HardCeilingTokens = 100
+		cfg.TargetTokens = 50
+		oldContent := strings.Repeat("old observation ", 200)
+		msgs := []ContextMessage{
+			{ID: "1", Ord: 1, Role: string(api.MessageRoleUser), Content: oldContent},
+			{ID: "2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: strings.Repeat("b", 200)},
+			{ID: "3", Ord: 3, Role: string(api.MessageRoleUser), Content: "recent"},
+		}
+		return cfg, msgs
+	}
+
+	// Control: a valid summary on the exact same prefix is accepted and produces a continuation summary.
+	t.Run("valid summary control", func(t *testing.T) {
+		cfg, msgs := makeFixture()
+		sum := &rawSummaryFixture{reply: validSummaryBody}
+		c := NewSimpleCompactor(cfg, sum)
+		out, report, err := c.Compact(context.Background(), SessionInfo{ID: "s1"}, msgs, cfg.TargetTokens)
+		if err != nil {
+			t.Fatalf("Compact control returned error: %v", err)
+		}
+		if sum.calls == 0 {
+			t.Fatal("valid summary control never invoked summarizer")
+		}
+		if report.Continuation == nil || len(report.Continuation.Summary.Facts) == 0 {
+			t.Fatalf("valid summary control produced no summary continuation: %+v", report.Continuation)
+		}
+		if len(out) == 0 {
+			t.Fatal("valid summary control returned empty history")
+		}
+	})
+
 	cases := map[string]string{
 		"two fenced blocks": "```json\n" + validSummaryBody + "\n```\n```json\n" + validSummaryBody + "\n```",
 		"mixed case repeat": `{"facts":["first"],"FACTS":["second"],"completed":[],"reacquire":[]}`,
@@ -331,21 +369,16 @@ func TestRefusedCompactionSummaryLeavesHistoryUnchanged(t *testing.T) {
 	}
 	for name, reply := range cases {
 		t.Run(name, func(t *testing.T) {
-			cfg := testCompactionConfig()
-			cfg.KeepRecentMessages = 2
-			cfg.HardCeilingTokens = 100
-			cfg.TargetTokens = 50
-			oldContent := strings.Repeat("old observation ", 200)
-			msgs := []ContextMessage{
-				{ID: "1", Ord: 1, Role: string(api.MessageRoleUser), Content: oldContent},
-				{ID: "2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: strings.Repeat("b", 200)},
-				{ID: "3", Ord: 3, Role: string(api.MessageRoleUser), Content: "recent"},
-			}
+			cfg, msgs := makeFixture()
 			before := slices.Clone(msgs)
-			c := NewSimpleCompactor(cfg, rawSummaryFixture{reply: reply})
-			_, report, err := c.Compact(context.Background(), SessionInfo{ID: "s1"}, msgs, cfg.TargetTokens)
+			sum := &rawSummaryFixture{reply: reply}
+			c := NewSimpleCompactor(cfg, sum)
+			out, report, err := c.Compact(context.Background(), SessionInfo{ID: "s1"}, msgs, cfg.TargetTokens)
 			if err != nil {
 				t.Fatalf("Compact returned unexpected error: %v", err)
+			}
+			if sum.calls == 0 {
+				t.Fatalf("%s: summarizer was never called", name)
 			}
 			if report.Continuation != nil {
 				if report.Continuation.Reason != "references_only" {
@@ -354,6 +387,9 @@ func TestRefusedCompactionSummaryLeavesHistoryUnchanged(t *testing.T) {
 				if len(report.Continuation.Summary.Facts) != 0 || len(report.Continuation.Summary.Completed) != 0 || len(report.Continuation.Summary.Reacquire) != 0 {
 					t.Fatalf("refused summary leaked into saved continuation: %+v", report.Continuation.Summary)
 				}
+			}
+			if len(out) == 0 || out[len(out)-1].ID != "3" || out[len(out)-1].Content != "recent" {
+				t.Fatalf("returned history lost recent usable message: %+v", out)
 			}
 			for i := range before {
 				if msgs[i].ID != before[i].ID || msgs[i].Content != before[i].Content {
