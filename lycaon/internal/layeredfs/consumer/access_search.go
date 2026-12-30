@@ -82,6 +82,11 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 	if _, err := e.ResolveMountedPath(nq); err != nil {
 		return EvidenceReadResult{}, err
 	}
+	var startEpochBoot string
+	var startEpochVal uint64
+	if e.tracker != nil {
+		startEpochBoot, startEpochVal = e.tracker.WatchEpochForRoot(nq.RootID)
+	}
 	data, layer, mode, modTime, ino, dev, err := e.readMountedOrCore(nq)
 	if err != nil {
 		if e.tracker != nil && errors.Is(err, fs.ErrNotExist) {
@@ -97,6 +102,7 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 		obs = e.tracker.RecordServerFSObservation(layeredfs.ObservationEvent{
 			ViewID: e.viewID, Path: nq, Layer: layer, Kind: layeredfs.ObserveRead,
 			Size: int64(len(data)), ModTimeNS: modTime, SHA256: digest, Ino: ino, Dev: dev,
+			WatchEpochBootID: startEpochBoot, WatchEpochValue: startEpochVal,
 		})
 	}
 	return EvidenceReadResult{
