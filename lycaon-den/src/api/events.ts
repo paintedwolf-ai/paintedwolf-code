@@ -392,6 +392,7 @@ export function subscribeEvents(
   let handshakeLive = false;
   let hasOpened = false;
   let applyFailurePending = false;
+  let applyFailureWithoutCursor = false;
   let applyRecoveryOpenAttempted = false;
   let applyRecoveryOpenPending = false;
   let resolveReady!: () => void;
@@ -452,7 +453,7 @@ export function subscribeEvents(
     }
     if (stale()) return;
     const cursor = await runReconcile(reason);
-    if (!closed && typeof cursor === "string" && cursor.trim() && !afterCursor) {
+    if (!closed && typeof cursor === "string" && cursor.trim()) {
       afterCursor = cursor.trim();
     }
   };
@@ -567,6 +568,7 @@ export function subscribeEvents(
       }
       if (applyFailurePending && !closed) {
         applyFailurePending = false;
+        applyFailureWithoutCursor = false;
         applyRecoveryOpenAttempted = false;
         const notifyOpen = applyRecoveryOpenPending;
         applyRecoveryOpenPending = false;
@@ -693,6 +695,7 @@ export function subscribeEvents(
             seenEventOrder.length = 0;
             afterCursor = boundary;
             applyFailurePending = false;
+            applyFailureWithoutCursor = false;
             applyRecoveryOpenAttempted = false;
             applyRecoveryOpenPending = false;
             attempt = 0;
@@ -730,6 +733,7 @@ export function subscribeEvents(
     streamConnected = false;
     if (!applyFailurePending) {
       applyFailurePending = true;
+      applyFailureWithoutCursor = !afterCursor;
       applyRecoveryOpenAttempted = false;
     }
     armFallback();
@@ -742,9 +746,9 @@ export function subscribeEvents(
     void trackStream((async () => {
       await backoffBeforeReconnect();
       if (closed || version !== runVersion) return;
-      // Without a committed cursor, reconnecting cannot replay the failed first event.
-      // Reconcile authoritative state before reopening so the stream recovers cleanly.
-      if (!afterCursor && options.onReconcile) {
+      // Without a committed cursor at failure time, reconnecting cannot replay the failed first event.
+      // Reconcile authoritative state before reopening even if a timed fallback set a cursor meanwhile.
+      if (applyFailureWithoutCursor && options.onReconcile) {
         try {
           await reconcile("replay_unavailable", { version, signal });
           if (closed || version !== runVersion || signal.aborted) return;
@@ -755,6 +759,7 @@ export function subscribeEvents(
           seenEventIds.clear();
           seenEventOrder.length = 0;
           applyFailurePending = false;
+          applyFailureWithoutCursor = false;
           applyRecoveryOpenAttempted = false;
           applyRecoveryOpenPending = false;
           attempt = 0;
@@ -780,6 +785,7 @@ export function subscribeEvents(
     seenEventIds.clear();
     seenEventOrder.length = 0;
     applyFailurePending = false;
+    applyFailureWithoutCursor = false;
     applyRecoveryOpenAttempted = false;
     applyRecoveryOpenPending = false;
     attempt = 0;

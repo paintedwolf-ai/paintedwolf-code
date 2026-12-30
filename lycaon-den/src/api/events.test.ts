@@ -719,6 +719,65 @@ describe("subscribeEvents", () => {
     vi.useRealTimers();
   });
 
+  it("recovers connected status when fallback sets a cursor while first-event reopen snapshots fail", async () => {
+    vi.useFakeTimers();
+    const after: string[] = [];
+    const statuses: string[] = [];
+    let fallbackSucceeded = false;
+    const reconcile = vi.fn(async (reason: "disconnected" | "replay_unavailable") => {
+      if (reason === "disconnected") {
+        fallbackSucceeded = true;
+        return "cur-fallback";
+      }
+      if (!fallbackSucceeded) {
+        throw new Error("reopen snapshot failed");
+      }
+      return "cur-reopen-after-fallback";
+    });
+    let pass = 0;
+
+    async function* mockConnect(cursor = "") {
+      after.push(cursor);
+      pass += 1;
+      yield { comment: "connected" };
+      if (pass === 1) {
+        yield {
+          data: eventEnvelope({
+            v: 1,
+            topic: "settings",
+            cursor: "cursor-1",
+            published_at: "2025-01-01T00:00:00Z",
+            scope: { kind: "project", project_id: "proj-1" },
+            data: { area: "appearance" },
+          }),
+        };
+      }
+      // Stream stays quiet on reconnect.
+      await new Promise(() => {});
+    }
+
+    const sub = subscribeEvents(
+      { baseUrl: "http://127.0.0.1:1", apiToken: "tok" },
+      "proj-1",
+      { settings: vi.fn().mockImplementationOnce(() => { throw new Error("apply failed"); }) },
+      {
+        connect: (_connection, _projectId, _signal, cursor) => mockConnect(cursor),
+        onReconcile: reconcile,
+        storeActions: {
+          setSidecarStatus: (status) => statuses.push(status),
+        } as Parameters<typeof subscribeEvents>[3] extends { storeActions?: infer S } ? S : never,
+      },
+    );
+
+    // Advance past 2+4+8+16+32+60s so timed fallback (120s) succeeds with a cursor before the next reopen.
+    await vi.advanceTimersByTimeAsync(185_000);
+    await vi.waitFor(() => expect(after).toHaveLength(2));
+    expect(fallbackSucceeded).toBe(true);
+    expect(statuses[statuses.length - 1]).toBe("connected");
+    await sub.close();
+    vi.useRealTimers();
+  });
+
   it.each(["coalesced", "sorted", "retried"] as const)(
     "replays a failed middle event after a fast reconnect with %s messages",
     async (mode) => {
