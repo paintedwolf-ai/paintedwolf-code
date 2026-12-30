@@ -17,7 +17,7 @@ from harness.seed_project import ensure_project
 from harness.test_harness_project_id import HarnessProjectIDTests
 from harness.test_sidecar_stop import DevelopmentStopTests
 from harness.test_supervise import HarnessSignalTest, HarnessSupervisorTest
-from harness.test_webkit_atspi_text_attributes import WebKitAtspiScannerTests
+from harness.test_webkit_atspi_text_attributes import WebKitAtspiTextAttributesTests
 
 
 class HarnessProjectTest(unittest.TestCase):
