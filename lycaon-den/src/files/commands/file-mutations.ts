@@ -27,6 +27,7 @@ export type FileUndo =
       content: string;
       encoding: SourceEncoding;
       baseSha256: string;
+      worktreeId: string | readonly string[] | undefined;
     }
   | {
       kind: "create";
@@ -34,18 +35,21 @@ export type FileUndo =
       path: string;
       content: string;
       encoding: SourceEncoding;
+      worktreeId: string | readonly string[] | undefined;
     }
   | {
       kind: "delete";
       rootId: string;
       path: string;
       baseSha256: string;
+      worktreeId: string | readonly string[] | undefined;
       undoCreate?: {
         kind: "create";
         rootId: string;
         path: string;
         content: string;
         encoding: SourceEncoding;
+        worktreeId: string | readonly string[] | undefined;
       };
     };
 
@@ -107,6 +111,7 @@ export type FilePut = {
   encoding: SourceEncoding;
   baseSha256: string;
   undoContent: string;
+  worktreeId: string | readonly string[] | undefined;
 };
 
 export async function applyFilePutBatch(
@@ -132,6 +137,7 @@ export async function applyFilePutBatch(
         content: m.undoContent,
         encoding: m.encoding,
         baseSha256: res.sha256,
+        worktreeId: m.worktreeId,
       });
     } else if (res.conflict) {
       report.skipped.push({ path: m.path, reason: "changed since" });
@@ -247,6 +253,7 @@ async function applyCreate(
         encoding: member.encoding,
       },
       sessionId,
+      ...(member.worktreeId !== undefined ? [member.worktreeId] : []),
     );
   } catch (err) {
     return fileMutationError(err, "Could not recreate the file.");
@@ -268,6 +275,7 @@ async function applyCreate(
             rootId: member.rootId,
             path: member.path,
             baseSha256: createdSha,
+            worktreeId: member.worktreeId,
             undoCreate: member,
           },
         }
@@ -275,6 +283,7 @@ async function applyCreate(
     label: label ?? `Created ${name}`,
   };
 }
+
 
 async function applyDelete(
   client: LycaonClient,
@@ -299,6 +308,7 @@ async function applyDelete(
       const live = await client.getProjectSource(projectId, member.path, {
         rootId: member.rootId || undefined,
         sessionId,
+        ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
       });
       const liveSha = live.sha256?.trim() || "";
       if (!liveSha || liveSha !== expectedSha) {
@@ -313,6 +323,7 @@ async function applyDelete(
         path: member.path,
         content: live.content ?? "",
         encoding: live.encoding,
+        worktreeId: member.worktreeId,
       };
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
@@ -324,6 +335,7 @@ async function applyDelete(
       rootId: member.rootId || undefined,
       baseSha256: expectedSha,
       sessionId,
+      ...(member.worktreeId !== undefined ? { worktreeId: member.worktreeId } : {}),
     });
   } catch (err) {
     return fileMutationError(err, "Could not delete the file.");
@@ -354,6 +366,7 @@ async function applyPut(
       content: undoContent,
       encoding: member.encoding,
       baseSha256: put.sha256,
+      worktreeId: member.worktreeId,
     },
     label,
   };

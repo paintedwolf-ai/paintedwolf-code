@@ -9,6 +9,7 @@ import {
   versionRestoreDisabledReason,
   versionRestoreOffered,
 } from "./file-version-restore.ts";
+import { applyFileUndo } from "../commands/file-mutations.ts";
 import {
   loadedBuffer,
   resetProjectFilesViewTest,
@@ -302,5 +303,140 @@ describe("file version restore", () => {
       },
     });
     expect(commitResult).toMatchObject({ ok: true, undo: undefined });
+  });
+
+  it("scopes fallback put, create, and delete undos to the buffer checkout when two checkouts share a path", async () => {
+    const baseHistory = {
+      status: "ready" as const,
+      gitStatus: "ready" as const,
+      current: { state: "content" as const, sha256: "sha-wt-before" },
+      versions: [],
+      commits: [],
+      arrivals: [],
+      gitHistoryState: "available" as const,
+      trackedSince: null,
+      nextVersionsCursor: null,
+      nextGitCursor: null,
+      loadingMore: false,
+    };
+
+    const files = new Map<string, { content: string; sha256: string } | null>([
+      ["main", { content: "main-bytes\n", sha256: "sha-restored" }],
+      ["wt-b", { content: "restored-bytes\n", sha256: "sha-restored" }],
+    ]);
+
+    const client = stubClient({
+      restoreProjectSourceVersion: vi.fn(),
+      getProjectSource: vi.fn(async (_projectId, _path, opts) => {
+        const key = typeof opts?.worktreeId === "string" ? opts.worktreeId : "main";
+        const entry = files.get(key);
+        if (!entry) throw new Error(`missing in ${key}`);
+        return { content: entry.content, sha256: entry.sha256, encoding: "utf-8" as const };
+      }),
+      replaceProjectSource: vi.fn(async (_projectId, body, _sessionId, worktreeId) => {
+        const key = typeof worktreeId === "string" ? worktreeId : "main";
+        files.set(key, { content: body.content, sha256: `sha-put-${key}` });
+        return { sha256: `sha-put-${key}`, size_bytes: body.content.length };
+      }),
+      createProjectSourceEntry: vi.fn(async (_projectId, body, _sessionId, worktreeId) => {
+        const key = typeof worktreeId === "string" ? worktreeId : "main";
+        files.set(key, { content: body.content ?? "", sha256: `sha-created-${key}` });
+        return { path: body.path, kind: "file" as const, sha256: `sha-created-${key}` };
+      }),
+      deleteProjectSource: vi.fn(async (_projectId, _path, opts) => {
+        const key = typeof opts?.worktreeId === "string" ? opts.worktreeId : "main";
+        files.set(key, null);
+        return undefined;
+      }),
+    });
+
+    // 1. put fallback undo
+    const wtPutBuffer = {
+      ...loadedBuffer({ content: "wt-original\n", sha256: "sha-wt-before" }),
+      fileId: "file-wt-b",
+      worktreeId: "wt-b",
+      encoding: "utf-8" as const,
+    };
+    vi.mocked(client.restoreProjectSourceVersion).mockResolvedValueOnce({
+      version_id: "v-old",
+      file_id: wtPutBuffer.fileId,
+      root_id: wtPutBuffer.rootId,
+      path: wtPutBuffer.path,
+      state: "content",
+      sha256: "sha-restored",
+      changed: true,
+    });
+    const putRestore = await restoreRetainedVersion({
+      client,
+      projectId: "project-1",
+      buffer: wtPutBuffer,
+      history: baseHistory,
+      versionId: "v-old",
+    });
+    expect(putRestore.ok).toBe(true);
+    if (!putRestore.ok || !putRestore.undo) throw new Error("expected put undo");
+    expect(putRestore.undo).toMatchObject({ kind: "put", worktreeId: "wt-b" });
+    const putUndone = await applyFileUndo(client, "project-1", putRestore.undo);
+    expect(putUndone.ok).toBe(true);
+    expect(files.get("wt-b")?.content).toBe("wt-original\n");
+    expect(files.get("main")?.content).toBe("main-bytes\n");
+
+    // 2. create fallback undo (restored state is absent)
+    files.set("wt-b", null);
+    vi.mocked(client.restoreProjectSourceVersion).mockResolvedValueOnce({
+      version_id: "v-absent",
+      file_id: wtPutBuffer.fileId,
+      root_id: wtPutBuffer.rootId,
+      path: wtPutBuffer.path,
+      state: "absent",
+      changed: true,
+    });
+    const createRestore = await restoreRetainedVersion({
+      client,
+      projectId: "project-1",
+      buffer: wtPutBuffer,
+      history: baseHistory,
+      versionId: "v-absent",
+    });
+    expect(createRestore.ok).toBe(true);
+    if (!createRestore.ok || !createRestore.undo) throw new Error("expected create undo");
+    expect(createRestore.undo).toMatchObject({ kind: "create", worktreeId: "wt-b" });
+    const createUndone = await applyFileUndo(client, "project-1", createRestore.undo);
+    expect(createUndone.ok).toBe(true);
+    expect(files.get("wt-b")?.content).toBe("wt-original\n");
+    expect(files.get("main")?.content).toBe("main-bytes\n");
+
+    // 3. delete fallback undo (base state is absent, restored state is content)
+    files.set("wt-b", { content: "restored-over-absent\n", sha256: "sha-restored-3" });
+    const wtAbsentBuffer = {
+      ...loadedBuffer(),
+      fileId: "file-wt-b",
+      worktreeId: "wt-b",
+      baseSha256: null,
+      loadError: "Source file not found",
+    };
+    vi.mocked(client.restoreProjectSourceVersion).mockResolvedValueOnce({
+      version_id: "v-recreated",
+      file_id: wtAbsentBuffer.fileId,
+      root_id: wtAbsentBuffer.rootId,
+      path: wtAbsentBuffer.path,
+      state: "content",
+      sha256: "sha-restored-3",
+      changed: true,
+    });
+    const deleteRestore = await restoreRetainedVersion({
+      client,
+      projectId: "project-1",
+      buffer: wtAbsentBuffer,
+      history: { ...baseHistory, current: { state: "absent" } },
+      versionId: "v-recreated",
+    });
+    expect(deleteRestore.ok).toBe(true);
+    if (!deleteRestore.ok || !deleteRestore.undo) throw new Error("expected delete undo");
+    expect(deleteRestore.undo).toMatchObject({ kind: "delete", worktreeId: "wt-b" });
+    const deleteUndone = await applyFileUndo(client, "project-1", deleteRestore.undo);
+    expect(deleteUndone.ok).toBe(true);
+    expect(files.get("wt-b")).toBeNull();
+    expect(files.get("main")?.content).toBe("main-bytes\n");
   });
 });

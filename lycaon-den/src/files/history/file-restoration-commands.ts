@@ -11,6 +11,7 @@ import { getFilesEditorView } from "../editor/files-editor-host.ts";
 import type { DiffLineHunk } from "../review/line-diff.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
+import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import { scopeBaseline, scopeComparisonTarget, scopeEffectFor } from "../tree/scope-resolution.ts";
 import type { FileVersionHistory } from "./file-version.ts";
@@ -42,6 +43,11 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
     }
     // Revert uses the file’s selected comparison baseline.
     const change = scopeEffectFor(projectId(), rootId, path);
+    const active = activeBuffer();
+    const fallbackWorktrees = activeProjectWorktreeIds(projectId());
+    const worktreeId = active && active.rootId === rootId && active.path === path
+      ? bufferCheckoutWorktreeId(projectId(), active, fallbackWorktrees)
+      : fallbackWorktrees;
     const res = await revertFileToBaseline(c, projectId(), {
       fileId: change?.fileId ?? "",
       rootId,
@@ -50,6 +56,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       comparisonTarget: scopeComparisonTarget(projectId(), rootId, path),
       tip: change?.tip ?? null,
       sessionId: sourceSessionId(),
+      worktreeId,
     });
     if (!res.ok) {
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
@@ -192,6 +199,7 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       path: buf.path,
       hunk,
       sessionId: sourceSessionId(),
+      worktreeId: bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId())),
       before,
       after: view.state.doc.toString(),
       encoding: buf.encoding ?? undefined,
