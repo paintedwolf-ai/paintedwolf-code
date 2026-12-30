@@ -27,11 +27,17 @@ const (
 	fakeDockerFail     = "PW_REFERENCE_FAKE_FAIL"
 )
 
+var closeSharedRunner func()
+
 func TestMain(m *testing.M) {
 	if state := os.Getenv(fakeDockerState); state != "" {
 		os.Exit(fakeDocker(state, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if closeSharedRunner != nil {
+		closeSharedRunner()
+	}
+	os.Exit(code)
 }
 
 type fakeImage struct {

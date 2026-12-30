@@ -139,9 +139,12 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		lim.CoordinatorLoop = &loop
 		cfg.TestSessionLimits = &lim
 	}
-	if o.useBundledScanners {
+	switch {
+	case o.scanRegistry != nil:
+		cfg.TestScanRegistry = o.scanRegistry
+	case o.useBundledScanners:
 		cfg.TestAdvisoryDatabase = scantest.OSVExport(t)
-	} else {
+	default:
 		cfg.TestScanRegistry = &scannerfixture.MockRegistry{Scanner: &scannerfixture.MockScanner{
 			// Match the bundled secret scanner categories.
 			CategoryList: []wire.ScanCategory{wire.ScanCategorySecret, wire.ScanCategorySecurity, wire.ScanCategorySCA},

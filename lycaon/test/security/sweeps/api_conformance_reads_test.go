@@ -800,12 +800,20 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 		version int64
 		err     error
 	}
+	waitingOnSettle := make(chan struct{})
+	var settleOnce sync.Once
+	baseSettle := effects.settle
+	effects.settle = func(qctx context.Context) error {
+		settleOnce.Do(func() { close(waitingOnSettle) })
+		return baseSettle(qctx)
+	}
 	marked := make(chan markResult, 1)
 	go func() {
 		v, err := effects.mark(ctx)
 		marked <- markResult{version: v, err: err}
 	}()
 
+	<-waitingOnSettle
 	select {
 	case res := <-marked:
 		t.Fatalf("mark returned (%+v) while background file operation commit was still held", res)

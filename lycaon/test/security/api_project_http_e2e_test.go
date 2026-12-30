@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -21,7 +22,18 @@ func TestProjectRemovalCascadeAndSSE(t *testing.T) {
 	dir := t.TempDir()
 	projectRow := CreateTestProjectHTTP(t, srv, dir)
 
-	_ = CreateSessionForProjectHTTP(t, srv, projectRow.ID, wire.SessionPostureBuild)
+	sess := CreateSessionForProjectHTTP(t, srv, projectRow.ID, wire.SessionPostureBuild)
+
+	hub := h.MemoryHub()
+	if hub == nil {
+		t.Fatal("in-memory event hub missing")
+	}
+	evCh, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{
+		Project: projectRow.ID,
+		Viewer:  testutil.HostOwner(),
+	})
+	testutil.FailErr(t, "subscribe before project removal", err)
+	defer unsubscribe()
 
 	assessReq := AuthedRequest(t, http.MethodGet, "/v1/projects/"+projectRow.ID+"/removal-assessment", nil)
 	assessW := httptest.NewRecorder()
@@ -66,6 +78,33 @@ func TestProjectRemovalCascadeAndSSE(t *testing.T) {
 	srv.ServeHTTP(getW, getReq)
 	if getW.Code != http.StatusNotFound {
 		t.Fatalf("get after removal status = %d want 404", getW.Code)
+	}
+
+	sessReq := AuthedRequest(t, http.MethodGet, "/v1/sessions/"+sess.ID, nil)
+	sessW := httptest.NewRecorder()
+	srv.ServeHTTP(sessW, sessReq)
+	if sessW.Code != http.StatusNotFound {
+		t.Fatalf("get session after project removal status = %d want 404 (body=%s)", sessW.Code, sessW.Body.String())
+	}
+
+	hub.FlushDebounced()
+	var sawProjectRemovalEvent bool
+	for {
+		select {
+		case env, ok := <-evCh:
+			if !ok {
+				t.Fatal("event subscription closed unexpectedly")
+			}
+			if env.Topic == wire.EventTopicProject && strings.Contains(string(env.Data), projectRow.ID) {
+				sawProjectRemovalEvent = true
+			}
+		default:
+			goto checkedEvents
+		}
+	}
+checkedEvents:
+	if !sawProjectRemovalEvent {
+		t.Fatalf("expected project removal SSE event for %s on subscribed hub", projectRow.ID)
 	}
 }
 

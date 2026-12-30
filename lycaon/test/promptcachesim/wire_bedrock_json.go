@@ -47,6 +47,7 @@ type bedrockHTTPMessage struct {
 
 type bedrockHTTPContentBlk struct {
 	Text       *string             `json:"text,omitempty"`
+	Image      json.RawMessage     `json:"image,omitempty"`
 	ToolUse    *bedrockHTTPToolUse `json:"toolUse,omitempty"`
 	ToolResult *bedrockHTTPToolRes `json:"toolResult,omitempty"`
 	CachePoint *bedrockHTTPCachePt `json:"cachePoint,omitempty"`
@@ -61,7 +62,9 @@ type bedrockHTTPToolUse struct {
 type bedrockHTTPToolRes struct {
 	ToolUseID string `json:"toolUseId"`
 	Content   []struct {
-		Text *string `json:"text,omitempty"`
+		Text  *string         `json:"text,omitempty"`
+		Image json.RawMessage `json:"image,omitempty"`
+		JSON  json.RawMessage `json:"json,omitempty"`
 	} `json:"content,omitempty"`
 }
 
@@ -151,6 +154,19 @@ func ParseBedrockConverseJSON(rawJSON []byte, profile ResolvedProfile, counter U
 					Tokens:         toks,
 					LegalForMarker: profile.AllowsLocation(LocationMessages),
 				})
+			case blk.Image != nil:
+				toks, err := counter.Count(string(blk.Image))
+				if err != nil {
+					return nil, fmt.Errorf("count bedrock wire message image: %w", err)
+				}
+				parsed.TotalTokens += toks
+				parsed.Positions = append(parsed.Positions, WirePosition{
+					Section:        LocationMessages,
+					BlockType:      "image",
+					ContentHash:    sha256Hex([]byte(msg.Role + ":image:" + string(blk.Image))),
+					Tokens:         toks,
+					LegalForMarker: profile.AllowsLocation(LocationMessages),
+				})
 			case blk.ToolUse != nil:
 				canonical, _ := json.Marshal(blk.ToolUse)
 				toks, err := counter.Count(string(canonical))
@@ -169,8 +185,17 @@ func ParseBedrockConverseJSON(rawJSON []byte, profile ResolvedProfile, counter U
 			case blk.ToolResult != nil:
 				var sb strings.Builder
 				for _, p := range blk.ToolResult.Content {
-					if p.Text != nil {
+					switch {
+					case p.Text != nil:
 						sb.WriteString(*p.Text)
+					case p.Image != nil:
+						sb.WriteString("\x00image:")
+						sb.Write(p.Image)
+					case p.JSON != nil:
+						sb.WriteString("\x00json:")
+						sb.Write(p.JSON)
+					default:
+						return nil, fmt.Errorf("unsupported bedrock wire toolResult content block")
 					}
 				}
 				toks, err := counter.Count(sb.String())
@@ -188,6 +213,8 @@ func ParseBedrockConverseJSON(rawJSON []byte, profile ResolvedProfile, counter U
 				})
 			case blk.CachePoint != nil:
 				attachBedrockHTTPCachePoint(parsed, profile, LocationMessages, blk.CachePoint)
+			default:
+				return nil, fmt.Errorf("unsupported bedrock wire message content block")
 			}
 		}
 	}

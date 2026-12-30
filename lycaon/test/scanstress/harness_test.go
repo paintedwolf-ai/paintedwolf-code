@@ -24,17 +24,18 @@ import (
 
 // procRow is one line of the host process table.
 type procRow struct {
-	PID     int
-	PPID    int
-	PGID    int
-	RSSKiB  int
-	Command string
+	PID       int
+	PPID      int
+	PGID      int
+	RSSKiB    int
+	StartTime string
+	Command   string
 }
 
 // processTable snapshots every process visible to this user.
 func processTable(t *testing.T) map[int]procRow {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,rss=,command=").Output()
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,rss=,lstart=,command=").Output()
 	if err != nil {
 		t.Fatalf("ps: %v", err)
 	}
@@ -43,7 +44,7 @@ func processTable(t *testing.T) map[int]procRow {
 	scanner.Buffer(make([]byte, 1<<20), 1<<20)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
-		if len(fields) < 5 {
+		if len(fields) < 10 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(fields[0])
@@ -53,9 +54,45 @@ func processTable(t *testing.T) map[int]procRow {
 		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 			continue
 		}
-		rows[pid] = procRow{PID: pid, PPID: ppid, PGID: pgid, RSSKiB: rss, Command: strings.Join(fields[4:], " ")}
+		rows[pid] = procRow{
+			PID:       pid,
+			PPID:      ppid,
+			PGID:      pgid,
+			RSSKiB:    rss,
+			StartTime: strings.Join(fields[4:9], " "),
+			Command:   strings.Join(fields[9:], " "),
+		}
 	}
 	return rows
+}
+
+var (
+	seenEnginesMu sync.Mutex
+	seenEngines   = map[int]string{}
+)
+
+func recordEngineProcesses(rows []procRow) {
+	seenEnginesMu.Lock()
+	defer seenEnginesMu.Unlock()
+	for _, row := range rows {
+		if row.StartTime != "" {
+			seenEngines[row.PID] = row.StartTime
+		}
+	}
+}
+
+func survivingSeenEngines(table map[int]procRow) []procRow {
+	seenEnginesMu.Lock()
+	defer seenEnginesMu.Unlock()
+	var alive []procRow
+	for pid, startTime := range seenEngines {
+		if row, ok := table[pid]; ok && row.StartTime == startTime {
+			alive = append(alive, row)
+		} else {
+			delete(seenEngines, pid)
+		}
+	}
+	return alive
 }
 
 // descendants returns every process reachable from root through parent links.
@@ -137,7 +174,9 @@ func startObserver(t *testing.T, interval time.Duration) *observer {
 			}
 			dirs := runDirsFromRows(kids)
 			sample.Runs = len(dirs)
-			sample.EngineProcs = len(engineProcesses(kids))
+			engines := engineProcesses(kids)
+			recordEngineProcesses(engines)
+			sample.EngineProcs = len(engines)
 			sample.DistinctPGIDs = len(pgids)
 			o.mu.Lock()
 			o.samples = append(o.samples, sample)
@@ -203,7 +242,10 @@ func awaitNoEngineProcesses(t *testing.T) time.Duration {
 	t.Helper()
 	start := time.Now()
 	testutil.WaitFor(t, "every engine process below the test exits", func() bool {
-		return len(engineProcesses(descendants(processTable(t), os.Getpid()))) == 0
+		table := processTable(t)
+		current := engineProcesses(descendants(table, os.Getpid()))
+		recordEngineProcesses(current)
+		return len(current) == 0 && len(survivingSeenEngines(table)) == 0
 	})
 	return time.Since(start)
 }
