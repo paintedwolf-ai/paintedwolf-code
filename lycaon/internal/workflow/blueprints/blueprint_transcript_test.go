@@ -24,6 +24,25 @@ func TestSyncBlueprintTranscriptPreservesOrdOnPatch(t *testing.T) {
 	run, err = completePlanResearchAtDepthNone(ctx, mgr, run)
 	testutil.FailErr(t, "completePlanResearchAtDepthNone", err)
 	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	// Before the approval phase (when CanApprove is false), patching the card
+	// must NOT mark it revised.
+	testutil.FailErr(t, "SyncBlueprintTranscript pre-approval append", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, run.BlueprintPath, false))
+	preBody := conditionstest.PlanWithTasks + "\nDraft edit.\n"
+	preCur, err := blueprintMgr.Get(ctx, run.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "Get before pre-approval patch", err)
+	_, err = blueprintMgr.Store.UpdateContent(ctx, run.ProjectID, run.BlueprintPath, preBody, blueprint.ContentDigest(preCur.Content))
+	testutil.FailErr(t, "Update pre-approval blueprint", err)
+	testutil.FailErr(t, "SyncBlueprintTranscript pre-approval patch", mgr.Blueprints.SyncBlueprintTranscript(ctx, run.ProjectID, run.BlueprintPath, true))
+	preMsgs, err := sessStore.Transcript.GetMessages(ctx, run.SessionID)
+	testutil.FailErr(t, "GetMessages after pre-approval patch", err)
+	prePatched, ok := findBlueprintTranscriptMessage(preMsgs, run.BlueprintPath)
+	if !ok || prePatched.Blueprint == nil {
+		t.Fatal("expected blueprint transcript row after pre-approval patch")
+	}
+	if prePatched.Blueprint.CanApprove || prePatched.Blueprint.Status == api.BlueprintTranscriptStatusRevised {
+		t.Fatalf("pre-approval patch marked card revised or approvable: %+v", prePatched.Blueprint)
+	}
+
 	run, err = advancePlanThroughExpand(ctx, mgr, run)
 	testutil.FailErr(t, "advancePlanThroughExpand", err)
 	run, err = completePlanReviewAtDepthNone(ctx, mgr, run)
