@@ -46,8 +46,15 @@ func (r Repo) WorktreesDir() string {
 //
 // Lstat, so a .git symlink counts by name; a dangling one still marks a boundary.
 func IsRoot(dir string) bool {
+	return checkRoot(dir) == nil
+}
+
+func checkRoot(dir string) error {
 	_, err := os.Lstat(WorktreeEntry(dir))
-	return err == nil
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return ErrNotRepository
+	}
+	return err
 }
 
 // WorktreeEntry names the .git directory or pointer for a worktree.
@@ -76,11 +83,11 @@ func MayHold(dir string) bool {
 func findRoot(dir string) (string, error) {
 	cur := CanonicalDir(dir)
 	for cur != "" {
-		_, err := os.Lstat(WorktreeEntry(cur))
+		err := checkRoot(cur)
 		if err == nil {
 			return cur, nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+		if !errors.Is(err, ErrNotRepository) {
 			return "", fmt.Errorf("look for a repository: %w", err)
 		}
 		parent := filepath.Dir(cur)
@@ -125,6 +132,10 @@ func repoAt(root string) (Repo, error) {
 	if err != nil {
 		return Repo{Root: root}, fmt.Errorf("resolve the repository at %s: %w", root, err)
 	}
+	return layoutAt(root, gitDir)
+}
+
+func layoutAt(root, gitDir string) (Repo, error) {
 	registryDir, err := readRegistryDir(gitDir)
 	if err != nil {
 		return Repo{Root: root}, fmt.Errorf("resolve the repository at %s: %w", root, err)

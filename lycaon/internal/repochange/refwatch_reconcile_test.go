@@ -150,6 +150,9 @@ func TestARootLooksForItsRepositoryAfterADroppedEventWindow(t *testing.T) {
 		testutil.FailErr(t, "write pointer", os.WriteFile(entry, []byte("gitdir: "+gitDir+"\n"), 0o644))
 		gap.end()
 		f.settle()
+		if !f.watcher.watchesDir(f.root) {
+			t.Fatalf("%s: replacing the repository lost worktree coverage", gap.name)
+		}
 		if got := f.watcher.refs.surfaces.gitDir; got != gitDir || !f.watcher.refs.complete() {
 			t.Errorf("%s: the root follows %s, complete %t; want %s", gap.name, got, f.watcher.refs.complete(), gitDir)
 		}

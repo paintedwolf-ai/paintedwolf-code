@@ -209,19 +209,20 @@ func (r *repositoryRefs) drop(reader *refObserver) {
 	defer r.unlock()
 	delete(r.readers, reader)
 	delete(r.moved, reader)
-	for other := range r.readers {
-		if other.surfaces == reader.surfaces {
-			return
+	r.releaseFolders(func(folder string) bool {
+		if !reader.surfaces.needsFolder(folder) {
+			return false
 		}
-	}
-	if pathWithin(r.surfaces.commonDir, reader.surfaces.gitDir) {
-		r.forget(reader.surfaces.logs())
-	} else {
-		r.forget(reader.surfaces.gitDir)
-	}
-	if reader.surfaces.ownCheckouts() && !pathWithin(reader.surfaces.gitDir, reader.surfaces.checkouts()) {
-		r.forget(reader.surfaces.checkouts())
-	}
+		if folder == r.surfaces.commonDir || r.surfaces.holdsFiles(folder) {
+			return false
+		}
+		for other := range r.readers {
+			if other.surfaces.needsFolder(folder) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // reopenLost replaces a stream that failed or whose folder was replaced.
@@ -349,6 +350,9 @@ func (r *repositoryRefs) compareOwn(reader *refObserver) []refChange {
 	r.dropGoneFolders(reader.surfaces.logs())
 	paths := reader.files.known(reader.surfaces.gitDir)
 	paths[reader.surfaces.index()] = struct{}{}
+	if head := reader.surfaces.privateHead(); head != "" {
+		paths[head] = struct{}{}
+	}
 	for _, path := range reader.surfaces.logsBelow(reader.surfaces.logs(), r.follow, reader.files.list) {
 		paths[path] = struct{}{}
 	}
@@ -378,7 +382,7 @@ func (r *repositoryRefs) compare(path string) []refChange {
 	}
 	var changes []refChange
 	for reader := range r.readers {
-		if pathWithin(path, reader.surfaces.gitDir) {
+		if path == r.surfaces.commonDir || pathWithin(path, reader.surfaces.gitDir) {
 			r.confirm(reader)
 			r.followOwn(reader)
 			changes = append(changes, r.compareOwn(reader)...)

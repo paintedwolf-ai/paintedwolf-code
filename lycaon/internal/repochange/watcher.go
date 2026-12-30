@@ -46,7 +46,6 @@ type worktreeWatcher struct {
 	mu sync.Mutex
 	// Registered costs prevent double-charging during reseeding.
 	watched         map[string]int
-	watchOwners     map[string]watchConsumers
 	spent           int
 	truncated       int
 	policyUnwatched int
@@ -100,7 +99,6 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		recursive:   descriptors.RecursiveWatch,
 		done:        make(chan struct{}),
 		watched:     map[string]int{},
-		watchOwners: map[string]watchConsumers{},
 		rootInfo:    rootInfo,
 		refs:        refObserver{root: root, repositories: repositories, work: repositories.work},
 		syncCh:      make(chan chan SettleStatus),
@@ -114,12 +112,8 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 
 // Live entry counts bound descriptor cost before a catalog is available.
 func (w *worktreeWatcher) addMeasuredDir(path string) addOutcome {
-	return w.addMeasuredDirFor(path, watchConsumerCatalog)
-}
-
-func (w *worktreeWatcher) addMeasuredDirFor(path string, consumer watchConsumers) addOutcome {
 	if !descriptors.WatchEntryDescriptors {
-		return w.addDirFor(path, descriptors.DirectoryCost(0), consumer)
+		return w.addDir(path, descriptors.DirectoryCost(0))
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
@@ -129,7 +123,7 @@ func (w *worktreeWatcher) addMeasuredDirFor(path string, consumer watchConsumers
 	if cost > descriptors.DirectoryCostCeiling() {
 		return addExhausted
 	}
-	return w.addDirFor(path, cost, consumer)
+	return w.addDir(path, cost)
 }
 
 // addOutcome distinguishes a rejected directory from exhausted capacity.
@@ -148,17 +142,9 @@ const (
 // a recursive stream the registration carries no cost and no cap: the root
 // already observes the directory.
 func (w *worktreeWatcher) addDir(path string, cost int) addOutcome {
-	return w.addDirFor(path, cost, watchConsumerCatalog)
-}
-
-func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsumers) addOutcome {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if _, ok := w.watched[path]; ok {
-		if w.watchOwners == nil {
-			w.watchOwners = map[string]watchConsumers{}
-		}
-		w.watchOwners[path] = w.consumersOfLocked(path) | consumer
 		return addRegistered
 	}
 	if w.recursive {
@@ -173,10 +159,6 @@ func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsume
 	}
 	w.watchLimit.reached = false
 	w.watched[path] = cost
-	if w.watchOwners == nil {
-		w.watchOwners = map[string]watchConsumers{}
-	}
-	w.watchOwners[path] = consumer
 	w.spent += cost
 	return addRegistered
 }
@@ -214,7 +196,6 @@ func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	if cost > descriptors.DirectoryCostCeiling() || (delta > 0 && !w.budget.Take(delta)) {
 		_ = w.watcher.Remove(path)
 		delete(w.watched, path)
-		delete(w.watchOwners, path)
 		w.spent -= previous
 		w.budget.Give(previous)
 		return false
@@ -227,8 +208,7 @@ func (w *worktreeWatcher) repriceDir(path string, cost int) bool {
 	return true
 }
 
-// forgetRemovedTree returns accounting for watches the kernel discarded when
-// a directory was removed or renamed out of the tree.
+// A directory that disappears or becomes a nested checkout leaves the watched tree.
 func (w *worktreeWatcher) forgetRemovedTree(path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -245,7 +225,6 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
 	_ = w.watcher.Remove(watched)
 	delete(w.watched, watched)
-	delete(w.watchOwners, watched)
 	w.spent -= cost
 	w.budget.Give(cost)
 	if watched == w.root {
@@ -439,7 +418,7 @@ func (w *worktreeWatcher) watchesDir(path string) bool {
 		return w.coveredByRootLocked(path)
 	}
 	_, ok := w.watched[path]
-	return ok && w.consumersOfLocked(path)&watchConsumerCatalog != 0
+	return ok
 }
 
 // coveredByRootLocked reports whether path lies under the recursive stream.
@@ -616,7 +595,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 	relSlash := filepath.ToSlash(rel)
 	if filepath.Base(relSlash) == ".git" && filepath.Dir(relSlash) != "." && ev.Op&(fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 		checkout := filepath.ToSlash(filepath.Dir(relSlash))
-		w.releaseSubtreeFor(filepath.Join(w.root, filepath.FromSlash(checkout)), watchConsumerCatalog)
+		w.forgetRemovedTree(filepath.Join(w.root, filepath.FromSlash(checkout)))
 		w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: checkout, Kind: WorktreeChangeStructural}}, SourceWatcher)
 		return
 	}
@@ -631,7 +610,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		w.refs.arm(ctx)
 	}
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive {
-		if w.scope.BoundaryDir(relSlash) == "" && !w.isWatchedBy(ev.Name, watchConsumerCatalog) {
+		if w.scope.BoundaryDir(relSlash) == "" && !w.watchesDir(ev.Name) {
 			w.debounce.NotifyWorktreeChanges(ctx, w.root, w.adoptCreatedTree(ev.Name, relSlash), SourceWatcher)
 			return
 		}
@@ -695,7 +674,6 @@ func (w *worktreeWatcher) close() {
 		spent := w.spent
 		w.spent = 0
 		w.watched = map[string]int{}
-		w.watchOwners = map[string]watchConsumers{}
 		w.mu.Unlock()
 		if w.budget != nil {
 			w.budget.Give(spent)

@@ -41,21 +41,35 @@ func (s refSurfaces) ownCheckouts() bool {
 	return s.worktreesDir != "" && !pathWithin(s.commonDir, s.worktreesDir)
 }
 
-// own reports whether path is the checkout's own index, one of its logs, or a
-// linked-storage worktree file under its own worktrees directory.
-func (s refSurfaces) own(path string) bool {
-	if path == s.index() || pathBeneath(s.logs(), path) {
-		return true
+// A checkout with linked storage keeps its own HEAD outside the shared
+// directory. A registered worktree's HEAD is already in its registry.
+func (s refSurfaces) privateHead() string {
+	if s.ownCheckouts() && filepath.Dir(s.gitDir) != s.checkouts() {
+		return filepath.Join(s.gitDir, "HEAD")
 	}
-	return s.ownCheckouts() && filepath.Dir(filepath.Dir(path)) == s.checkouts() &&
-		slices.Contains(linkedCheckoutFiles, filepath.Base(path))
+	return ""
 }
 
-func (s refSurfaces) refs() string    { return filepath.Join(s.commonDir, "refs") }
-func (s refSurfaces) heads() string   { return filepath.Join(s.refs(), "heads") }
-func (s refSurfaces) tags() string    { return filepath.Join(s.refs(), "tags") }
-func (s refSurfaces) remotes() string { return filepath.Join(s.refs(), "remotes") }
-func (s refSurfaces) logs() string    { return filepath.Join(s.gitDir, "logs") }
+func (s refSurfaces) own(path string) bool {
+	if path == s.index() || pathBeneath(s.logs(), path) || path != "" && path == s.privateHead() {
+		return true
+	}
+	return s.ownCheckouts() && s.checkoutFile(path)
+}
+
+func (s refSurfaces) checkoutFile(path string) bool {
+	return filepath.Dir(filepath.Dir(path)) == s.checkouts() && slices.Contains(linkedCheckoutFiles, filepath.Base(path))
+}
+
+// A reader needs the registry and each administrative folder, but only
+// its own log tree. Other checkouts may share this same registry.
+func (s refSurfaces) needsFolder(folder string) bool {
+	return folder == s.gitDir || pathWithin(s.logs(), folder) ||
+		s.ownCheckouts() && (folder == s.checkouts() || filepath.Dir(folder) == s.checkouts())
+}
+
+func (s refSurfaces) refs() string { return filepath.Join(s.commonDir, "refs") }
+func (s refSurfaces) logs() string { return filepath.Join(s.gitDir, "logs") }
 func (s refSurfaces) checkouts() string {
 	if s.worktreesDir != "" {
 		return s.worktreesDir
@@ -63,13 +77,34 @@ func (s refSurfaces) checkouts() string {
 	return filepath.Join(s.commonDir, "worktrees")
 }
 
-// refFolders hold one file for each ref that is not packed.
-func (s refSurfaces) refFolders() []string { return []string{s.heads(), s.tags(), s.remotes()} }
+// namespaceKind takes a slash-separated path relative to refs. Loose
+// refs, packed refs and reflogs give each namespace the same meaning.
+func namespaceKind(name string) Kind {
+	namespace, _, _ := strings.Cut(name, "/")
+	switch namespace {
+	case "tags", "remotes":
+		return RefsChanged
+	case "heads":
+		return HeadMoved
+	}
+	return 0
+}
 
-// repeatsRefs reports a log that only repeats what its tag or remote branch says.
+func refKindBelow(root, path string, folders bool) Kind {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return 0
+	}
+	name := filepath.ToSlash(rel)
+	if !folders && !strings.Contains(name, "/") {
+		return 0
+	}
+	return namespaceKind(name)
+}
+
+// A log for a tag or remote branch only repeats the ref.
 func (s refSurfaces) repeatsRefs(path string) bool {
-	logs := filepath.Join(s.logs(), "refs")
-	return pathWithin(filepath.Join(logs, "tags"), path) || pathWithin(filepath.Join(logs, "remotes"), path)
+	return refKindBelow(filepath.Join(s.logs(), "refs"), path, true) == RefsChanged
 }
 
 // decides returns what a change of path, once it exists as a file, means, or
@@ -79,22 +114,17 @@ func (s refSurfaces) decides(path string) Kind {
 	switch {
 	case path == s.index():
 		return IndexChanged
-	case pathBeneath(s.tags(), path), pathBeneath(s.remotes(), path):
-		return RefsChanged
 	case s.repeatsRefs(path):
 		return 0
-	case slices.Contains(s.single(), path), pathBeneath(s.heads(), path), pathBeneath(s.logs(), path):
-		return HeadMoved
-	case filepath.Dir(filepath.Dir(path)) == s.checkouts() && slices.Contains(linkedCheckoutFiles, filepath.Base(path)):
+	case slices.Contains(s.single(), path), s.own(path), s.checkoutFile(path):
 		return HeadMoved
 	}
-	return 0
+	return refKindBelow(s.refs(), path, false)
 }
 
 // holdsRefs reports whether path is a folder of refs, or the one above them.
 func (s refSurfaces) holdsRefs(path string) bool {
-	return path == s.refs() ||
-		slices.ContainsFunc(s.refFolders(), func(folder string) bool { return pathWithin(folder, path) })
+	return path == s.refs() || refKindBelow(s.refs(), path, true) != 0
 }
 
 // holdsFiles reports whether path is or may be a folder of shared files.
@@ -115,7 +145,7 @@ func (s refSurfaces) read(path string, readFile func(string) ([]byte, error)) (r
 	switch {
 	case err != nil:
 		return refFileState{}, err
-	case filepath.Base(path) == "packed-refs":
+	case path == filepath.Join(s.commonDir, "packed-refs"):
 		return readPackedRefs(raw), nil
 	case s.decides(path) == RefsChanged:
 		return refFileState{refs: digestOf(raw)}, nil
@@ -151,7 +181,7 @@ func readPackedRefs(raw []byte) refFileState {
 		if !bytes.HasPrefix(line, []byte("^")) {
 			target = &own
 			_, name, _ := strings.Cut(string(line), " ")
-			if strings.HasPrefix(name, "refs/tags/") || strings.HasPrefix(name, "refs/remotes/") {
+			if ref, ok := strings.CutPrefix(name, "refs/"); ok && namespaceKind(ref) == RefsChanged {
 				target = &refs
 			}
 		}

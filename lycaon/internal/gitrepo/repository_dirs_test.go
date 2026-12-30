@@ -180,3 +180,18 @@ func TestLinkedStorageMissingAndPartsNotLinkedWith(t *testing.T) {
 		t.Fatalf("deep link PartsNotLinkedWith = %v, want empty", got)
 	}
 }
+
+func TestRepositoryDirsRejectsAPartialStoreList(t *testing.T) {
+	for _, name := range []string{"objects", "objects/info/alternates"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			broken := filepath.Join(root, ".git", name)
+			mkdirs(t, filepath.Dir(broken))
+			testutil.FailErr(t, "link store", os.Symlink(broken, broken))
+			own, shared, err := RepositoryDirs(root)
+			if err == nil || errors.Is(err, ErrNotRepository) || len(own)+len(shared) != 0 {
+				t.Fatalf("incomplete layout returned %v, %v, %v", own, shared, err)
+			}
+		})
+	}
+}

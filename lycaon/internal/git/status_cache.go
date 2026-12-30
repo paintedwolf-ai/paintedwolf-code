@@ -91,9 +91,6 @@ func (c *StatusCache) RegisterRepochangeObserver() (release func()) {
 		return func() {}
 	}
 	return repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if ev.Kind != repochange.HeadMoved && ev.Kind != repochange.RefsChanged && ev.Kind != repochange.WorktreeChanged && ev.Kind != repochange.IndexChanged {
-			return
-		}
 		c.invalidate(ev.ProjectDir, ev.Sources())
 	})
 }

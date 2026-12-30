@@ -252,14 +252,18 @@ func (r *repositoryRefs) reprice(folder string) {
 
 // forget returns the watches of a folder that is gone and of all below it.
 func (r *repositoryRefs) forget(path string) {
+	r.releaseFolders(func(folder string) bool { return pathWithin(path, folder) })
+}
+
+func (r *repositoryRefs) releaseFolders(release func(string) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for folder, cost := range r.folders {
-		if pathWithin(path, folder) {
+		if release(folder) {
 			r.releaseFolderLocked(folder, cost)
 		}
 	}
-	maps.DeleteFunc(r.refused, func(folder string, _ struct{}) bool { return pathWithin(path, folder) })
+	maps.DeleteFunc(r.refused, func(folder string, _ struct{}) bool { return release(folder) })
 }
 
 func (r *repositoryRefs) releaseFolderLocked(folder string, cost int) {
@@ -274,16 +278,7 @@ func (r *repositoryRefs) releaseFolderLocked(folder string, cost int) {
 // confirmed gone, before new folders are taken. Folders that cannot be read
 // stay registered.
 func (r *repositoryRefs) dropGoneFolders(root string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for folder, cost := range r.folders {
-		if pathWithin(root, folder) && !isFolder(folder) {
-			r.releaseFolderLocked(folder, cost)
-		}
-	}
-	maps.DeleteFunc(r.refused, func(folder string, _ struct{}) bool {
-		return pathWithin(root, folder) && !isFolder(folder)
-	})
+	r.releaseFolders(func(folder string) bool { return pathWithin(root, folder) && !isFolder(folder) })
 }
 
 func (r *repositoryRefs) dropGoneRefusals() {

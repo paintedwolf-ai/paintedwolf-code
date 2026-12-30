@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -25,45 +24,55 @@ const maxAlternateDepth = 5
 // bare repository.
 func RepositoryDirs(path string) (own, shared []string, err error) {
 	path = filepath.Clean(path)
-	// Git follows a .git symlink, to a directory or to a gitfile.
-	gitDir, err := gitDirAt(path)
-	if err != nil {
-		if _, statErr := os.Stat(WorktreeEntry(path)); !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, syscall.ENOTDIR) {
-			return nil, nil, err
-		}
-		bare, bareErr := checkBareRepository(path)
-		if bareErr != nil {
-			return nil, nil, bareErr
-		}
-		if !bare {
-			return nil, nil, ErrNotRepository
-		}
-		gitDir = path
-	}
-	registryDir, err := readRegistryDir(gitDir)
+	repo, err := repositoryAtPath(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	commonDir, err := SharedGitDir(registryDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	add := func(list *[]string, dir string) {
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil && !slices.Contains(own, resolved) && !slices.Contains(shared, resolved) {
+	add := func(list *[]string, dir string) error {
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(own, resolved) && !slices.Contains(shared, resolved) {
 			*list = append(*list, resolved)
 		}
+		return nil
 	}
-	objects := filepath.Join(commonDir, "objects")
-	for _, dir := range []string{gitDir, registryDir, commonDir, objects} {
-		add(&own, dir)
+	for _, dir := range []string{repo.GitDir, repo.RegistryDir, repo.CommonDir} {
+		if err := add(&own, dir); err != nil {
+			return nil, nil, err
+		}
 	}
-	for _, alternate := range alternates(objects, 0) {
-		add(&shared, alternate)
+	objects := filepath.Join(repo.CommonDir, "objects")
+	if err := add(&own, objects); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, err
 	}
-	if len(own) == 0 {
-		return nil, nil, fmt.Errorf("resolve the directories of %s", path)
+	stores, err := alternates(objects, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, alternate := range stores {
+		if err := add(&shared, alternate); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
 	}
 	return own, shared, nil
+}
+
+func repositoryAtPath(path string) (Repo, error) {
+	if err := checkRoot(path); err == nil {
+		return repoAt(path)
+	} else if !errors.Is(err, ErrNotRepository) {
+		return Repo{}, err
+	}
+	bare, err := checkBareRepository(path)
+	if err != nil {
+		return Repo{}, err
+	}
+	if !bare {
+		return Repo{}, ErrNotRepository
+	}
+	return layoutAt(path, path)
 }
 
 func isBareRepository(path string) bool {
@@ -92,13 +101,16 @@ func checkBareRepository(path string) (bool, error) {
 
 // alternates lists the object stores objects/info/alternates names, each
 // relative to the object store that names it, and theirs in turn.
-func alternates(objects string, depth int) []string {
+func alternates(objects string, depth int) ([]string, error) {
 	if depth >= maxAlternateDepth {
-		return nil
+		return nil, nil
 	}
 	raw, err := File(filepath.Join(objects, "info", "alternates")).Read(MaxConfigBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
@@ -117,7 +129,11 @@ func alternates(objects string, depth int) []string {
 		}
 		alternate := resolveAgainst(objects, line)
 		out = append(out, alternate)
-		out = append(out, alternates(alternate, depth+1)...)
+		next, err := alternates(alternate, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, next...)
 	}
-	return out
+	return out, scanner.Err()
 }
