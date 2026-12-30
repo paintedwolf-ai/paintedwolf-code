@@ -31,9 +31,7 @@ import {
   SCANNERS_SETTINGS_COPY as C,
   scannerSlotLabel,
 } from "../../../settings/extensions/scanners-settings-copy.ts";
-import { BrowseSegmented } from "../../browse/BrowseSegmented.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
-import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { DenNumberInput } from "../../primitives/DenNumberInput.tsx";
@@ -42,7 +40,7 @@ import { SecurityScannersIcon, SettingsEditorTitle } from "../SettingsEditorTitl
 import { SettingsListChrome } from "../SettingsListChrome.tsx";
 import { SettingsListPanel } from "../SettingsListPanel.tsx";
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
-import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
+import { renderDeviceScannerPreferences } from "./DeviceScannerPreferences.tsx";
 import { ProjectSettingsOverrideControl } from "../ProjectSettingsOverrideControl.tsx";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../../settings/security/project-settings-overlay-copy.ts";
 
@@ -854,103 +852,7 @@ export function ScannersSettingsPanel(props: Props) {
         </Show>
 
         <ShowLatest when={!projectLocal() && product()}>
-          {(cfg) => (
-            <>
-              <div
-                class="den-settings-pref-row"
-                data-testid="scanners-main-row"
-                {...settingAnchor("security-scanners")}
-              >
-                <div class="den-settings-pref-copy">
-                  <span class="den-settings-pref-label">{settingLabel("security-scanners")}</span>
-                  <p class="den-settings-hint">{C.mainHint}</p>
-                </div>
-                <DenCheckbox
-                  checked={cfg().enabled}
-                  disabled={saving()}
-                  data-testid="scanners-main"
-                  onChange={(e) => {
-                    void persistProduct({
-                      enabled: e.currentTarget.checked,
-                      landed_change_scope: cfg().landed_change_scope,
-                      source_verify: cfg().source_verify,
-                    });
-                  }}
-                >
-                  <span class="sr-only">{settingLabel("security-scanners")}</span>
-                </DenCheckbox>
-              </div>
-              <SettingsGovernedGroup
-                label="Scanner options"
-                active={cfg().enabled}
-              >
-                <div
-                  class="den-settings-pref-row"
-                  data-testid="scanners-landed-change-row"
-                  {...settingAnchor("scan-after-changes")}
-                >
-                  <div class="den-settings-pref-copy">
-                    <span class="den-settings-pref-label">
-                      {settingLabel("scan-after-changes")}
-                    </span>
-                    <p class="den-settings-hint">{C.landedChangeHint}</p>
-                  </div>
-                  <BrowseSegmented
-                    class="den-settings-segmented"
-                    ariaLabel={settingLabel("scan-after-changes")}
-                    testId="scanners-landed-change-scope"
-                    value={cfg().landed_change_scope}
-                    disabled={saving()}
-                    onChange={(id) => {
-                      if (id === "path_scoped" || id === "full_root") {
-                        void persistProduct({
-                          enabled: cfg().enabled,
-                          landed_change_scope: id,
-                          source_verify: cfg().source_verify,
-                        });
-                      }
-                    }}
-                    options={[
-                      { id: "path_scoped", label: C.landedChangePathScoped },
-                      { id: "full_root", label: C.landedChangeFullRoot },
-                    ]}
-                  />
-                </div>
-                <div
-                  class="den-settings-pref-row"
-                  data-testid="scanners-source-verify-row"
-                  {...settingAnchor("scan-source-reading")}
-                >
-                  <div class="den-settings-pref-copy">
-                    <span class="den-settings-pref-label">
-                      {settingLabel("scan-source-reading")}
-                    </span>
-                    <p class="den-settings-hint">{C.sourceVerifyHint}</p>
-                  </div>
-                  <BrowseSegmented
-                    class="den-settings-segmented"
-                    ariaLabel={settingLabel("scan-source-reading")}
-                    testId="scanners-source-verify"
-                    value={cfg().source_verify}
-                    disabled={saving()}
-                    onChange={(id) => {
-                      if (id === "stat" || id === "content") {
-                        void persistProduct({
-                          enabled: cfg().enabled,
-                          landed_change_scope: cfg().landed_change_scope,
-                          source_verify: id,
-                        });
-                      }
-                    }}
-                    options={[
-                      { id: "stat", label: C.sourceVerifyStat },
-                      { id: "content", label: C.sourceVerifyContent },
-                    ]}
-                  />
-                </div>
-              </SettingsGovernedGroup>
-            </>
-          )}
+          {(cfg) => renderDeviceScannerPreferences(cfg, saving, persistProduct)}
         </ShowLatest>
 
         <p
