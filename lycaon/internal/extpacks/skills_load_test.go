@@ -661,9 +661,7 @@ func TestLoadEffectiveSkillsPackEnforcesSingleOpenTimeRule(t *testing.T) {
 	outsideDir := t.TempDir()
 	outsideFile := filepath.Join(outsideDir, "secret.txt")
 	testutil.FailErr(t, "write outside", os.WriteFile(outsideFile, []byte("secret"), 0o600))
-	if err := os.Symlink(outsideFile, filepath.Join(assetsDir, "z_file_link.md")); err != nil {
-		t.Skip("symlink not available")
-	}
+	testutil.FailErr(t, "write file symlink", os.Symlink(outsideFile, filepath.Join(assetsDir, "z_file_link.md")))
 	testutil.FailErr(t, "write dir symlink", os.Symlink(outsideDir, filepath.Join(assetsDir, "z_dir_link")))
 
 	pc, err := InventoryPack(Pack{ID: "test/big-pack", Root: OnDisk(packRoot)}, Manifest{

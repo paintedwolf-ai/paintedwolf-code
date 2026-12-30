@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -77,5 +78,10 @@ func TestHeldPageCurrentURLFallbackAndRedirectAndNavigation(t *testing.T) {
 	}
 	if got := held.CurrentURL(); !strings.EqualFold(got, wantNext) {
 		t.Fatalf("CurrentURL after click navigation = %q, want %q", got, wantNext)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := held.Reload(ctx, 0, 0, "", nil); err == nil || held.CurrentURL() != "" {
+		t.Fatalf("canceled reload left URL %q, error %v", held.CurrentURL(), err)
 	}
 }

@@ -160,12 +160,9 @@ func (d hostDirFS) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	file, _, directory, err := root.OpenCanonicalEntry(name)
+	file, _, _, err := root.OpenCanonicalEntry(name)
 	if err != nil {
 		return nil, err
-	}
-	if directory {
-		return root.Open(name)
 	}
 	return file, nil
 }

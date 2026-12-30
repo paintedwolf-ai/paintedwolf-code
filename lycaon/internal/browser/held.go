@@ -252,6 +252,7 @@ func (h *HeldPage) Reload(ctx context.Context, width, height int, wait string, r
 		})
 	}
 	if err := navigateInject(ctx, page, h.TargetURL, h.Origin); err != nil {
+		h.syncLiveURL(page)
 		return err
 	}
 	waitMode := strings.TrimSpace(wait)
@@ -260,6 +261,7 @@ func (h *HeldPage) Reload(ctx context.Context, width, height int, wait string, r
 	}
 	waitIdleQuiet(page, h.Evidence, waitMode == "idle")
 	if err := page.GetContext().Err(); err != nil {
+		h.syncLiveURL(page)
 		return err
 	}
 	_, err := h.captureURL(page)
