@@ -483,4 +483,25 @@ func TestEmptyCheckpointPromoteReusesBoundPreview(t *testing.T) {
 			assertFileHolds(t, filepath.Join(f.source, "child.go"), converged)
 		})
 	}
+
+	t.Run("truly_empty_manifest", func(t *testing.T) {
+		ctx := t.Context()
+		selector := fixtureMountedSelector()
+		f := layeredWorkerAt(t, selector, t.TempDir(), workspace.Filesystem{})
+		testutil.FailErr(t, "seed unchanged file", os.WriteFile(filepath.Join(f.source, "same.go"), []byte("package main\n"), 0o644))
+		svc := newMergeServiceForFixture(t, f)
+
+		task := f.claim(t)
+		task = f.completeWithChange(t, task, func() {
+			// Touch and revert so the checkpoint manifest has zero changed entries.
+			writeThroughClaimedView(t, selector, task, "same.go", "package main\n// temp\n")
+			writeThroughClaimedView(t, selector, task, "same.go", "package main\n")
+		})
+		res, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote truly empty manifest", err)
+		if res.Status != api.WorkerMergeStatusMerged || len(res.Paths) != 0 {
+			t.Fatalf("empty manifest promote = %+v, want merged with 0 paths", res)
+		}
+		assertFileHolds(t, filepath.Join(f.source, "same.go"), "package main\n")
+	})
 }

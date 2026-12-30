@@ -123,11 +123,14 @@ func TestKeepBothEmptyContentDoesNotEmptyFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(primary, rel), original, 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
+	branch := filepath.Join(base, "branch")
+	testutil.FailErr(t, "create branch dir", os.MkdirAll(branch, 0o755))
+	testutil.FailErr(t, "write branch file", os.WriteFile(filepath.Join(branch, rel), []byte("package main\nfunc funcB(){}\n"), 0o644))
 	roots := []projectroot.RootRef{{ID: "p", Label: "a", Path: primary, IsPrimary: true}}
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: filepath.Join(base, "branch")},
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: branch},
 		WorkspaceRootID: "p",
 	}
 
@@ -135,8 +138,8 @@ func TestKeepBothEmptyContentDoesNotEmptyFile(t *testing.T) {
 		Path:   rel,
 		Action: api.WorkerPromoteResolutionActionKeepBoth,
 	})
-	if err == nil {
-		t.Fatal("keep_both with empty content must return an error, not silently apply")
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "keep_both") {
+		t.Fatalf("keep_both with empty content err = %v, want keep_both content refusal", err)
 	}
 	data, readErr := os.ReadFile(filepath.Join(primary, rel))
 	testutil.FailErr(t, "read primary file", readErr)

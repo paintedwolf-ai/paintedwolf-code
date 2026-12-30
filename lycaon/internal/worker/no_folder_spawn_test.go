@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
@@ -50,14 +51,31 @@ func TestApplyEnqueueDefaultsRequiresAgentType(t *testing.T) {
 }
 
 func TestApplyEnqueueDefaultsRequiresInstructions(t *testing.T) {
-	scope := project.ProjectScope{ProjectID: "proj-1"}
-	for name, task := range map[string]api.WorkerTask{
-		"prompt": {Brief: "Inspect the project"},
-		"brief":  {Prompt: "Inspect the project"},
+	scope := project.ProjectScope{ProjectID: "proj-1", HasRoots: false}
+	valid := api.WorkerTask{
+		AgentType: "repo-researcher",
+		Prompt:    "Inspect the project",
+		Brief:     "Inspect the project",
+		Scope:     &api.TaskScope{Mode: api.TaskScopeModeRead},
+		ProjectID: "proj-1",
+	}
+	accepted := valid
+	if err := worker.ApplyEnqueueDefaults(&accepted, scope, worker.DefaultWorkersConfig()); err != nil {
+		t.Fatalf("valid task unexpectedly rejected: %v", err)
+	}
+	for name, mutate := range map[string]func(*api.WorkerTask){
+		"prompt": func(task *api.WorkerTask) { task.Prompt = "" },
+		"brief":  func(task *api.WorkerTask) { task.Brief = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := worker.ApplyEnqueueDefaults(&task, scope, worker.DefaultWorkersConfig()); err == nil {
+			task := valid
+			mutate(&task)
+			err := worker.ApplyEnqueueDefaults(&task, scope, worker.DefaultWorkersConfig())
+			if err == nil {
 				t.Fatalf("expected missing %s to fail", name)
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), name) {
+				t.Fatalf("missing %s failed for unexpected reason: %v", name, err)
 			}
 		})
 	}
