@@ -19,16 +19,16 @@ import (
 )
 
 func operateEffectCertainty(res git.OperationResult) toolcontract.EffectCertainty {
-	if !res.Attempted {
+	switch res.ObservedEffect() {
+	case git.ObservedEffectNone:
 		return toolcontract.EffectNone
-	}
-	if !res.AfterObserved {
+	case git.ObservedEffectAttempted:
+		return toolcontract.EffectAttempted
+	case git.ObservedEffectCompleted:
+		return toolcontract.EffectCompleted
+	default:
 		return toolcontract.EffectUnknown
 	}
-	if res.StateChanged() {
-		return toolcontract.EffectCompleted
-	}
-	return toolcontract.EffectNone
 }
 
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
