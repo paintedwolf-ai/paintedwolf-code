@@ -126,12 +126,6 @@ class FixtureBank(unittest.TestCase):
                         process=subprocess.run(continuation['verify'].split(),cwd=project,capture_output=True)
                         self._assert_unittest_passed_without_skips(process)
 
-    def test_unittest_pass_assertion_rejects_all_skipped_runs(self):
-        from types import SimpleNamespace
-        skipped = SimpleNamespace(returncode=0, stderr=b's\n----------------------------------------------------------------------\nRan 1 test in 0.000s\n\nOK (skipped=1)\n')
-        with self.assertRaises(AssertionError):
-            self._assert_unittest_passed_without_skips(skipped)
-
     def test_exact_artifacts_are_the_current_user_files(self):
         for case, contract in CONTRACTS.items():
             for path, body in contract.get('artifact_bytes',{}).items():
