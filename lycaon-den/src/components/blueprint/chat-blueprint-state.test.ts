@@ -826,4 +826,46 @@ describe("createChatBlueprintState", () => {
     expect(fireWorkflowTransition).not.toHaveBeenCalled();
     dispose();
   });
+
+  it("returns the last-finished version across three revisions even when an earlier key is re-read", async () => {
+    const listBlueprints = vi.fn().mockResolvedValue([{ id: "bp-1", path: BLUEPRINT_PATH }]);
+    const getBlueprint = vi.fn()
+      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan V1", content: "# V1\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] })
+      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan V2", content: "# V2\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] })
+      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan V3", content: "# V3\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] })
+      .mockResolvedValueOnce({ id: "bp-1", path: BLUEPRINT_PATH, title: "Plan V1 Refresh", content: "# V1 Refresh\n", tasks: [{ id: "t1", title: "Task 1", files: ["**/*"], default: true }] });
+    mocks.client = stubClient({ listBlueprints, getBlueprint } as never);
+
+    const [run, setRun] = createSignal<WorkflowRun | null>({
+      ...planRun,
+      id: "run-1",
+      ui: { ...planUi, plan_revision_at: "2026-12-30T01:00:00Z" },
+    } as WorkflowRun);
+    const { state, dispose } = createBlueprintState({
+      catalogRun: run,
+      appStore: minimalStore({
+        currentSession: {
+          id: "sess-1",
+          project_id: "project-1",
+        } as AppStore["state"]["currentSession"],
+      }),
+    });
+
+    // Read V1, V2, V3 in order (Map insertion order is V1, V2, V3).
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# V1\n"));
+    flush(() => setRun({ ...planRun, id: "run-1", ui: { ...planUi, plan_revision_at: "2026-12-30T02:00:00Z" } } as WorkflowRun));
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# V2\n"));
+    flush(() => setRun({ ...planRun, id: "run-1", ui: { ...planUi, plan_revision_at: "2026-12-30T03:00:00Z" } } as WorkflowRun));
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# V3\n"));
+
+    // Re-read V1 key (which stays first in Map insertion order, but finishes last).
+    flush(() => setRun({ ...planRun, id: "run-1", ui: { ...planUi, plan_revision_at: "2026-12-30T01:00:00Z" } } as WorkflowRun));
+    await vi.waitFor(() => expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# V1 Refresh\n"));
+
+    // After the run ends (catalogRun becomes null), displayValueFor falls back to latestReadValue,
+    // which must return the last-finished read ("# V1 Refresh\n"), not Map-last ("# V3\n").
+    flush(() => setRun(null));
+    expect(state.blueprintContentFor(BLUEPRINT_PATH)).toBe("# V1 Refresh\n");
+    dispose();
+  });
 });
