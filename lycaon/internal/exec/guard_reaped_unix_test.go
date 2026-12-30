@@ -384,6 +384,10 @@ func TestUnreadableProcessTableIsRetriedAndKeepsTheSessionTracked(t *testing.T) 
 	}
 }
 
+func (f *fakeProcessTable) ended(inc osprocess.Incarnation) bool {
+	return f.ops().incarnationState(inc) == osprocess.StateExited
+}
+
 // A directory goes only when every process that may use it is accounted for, and
 // what was found is killed either way.
 func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
@@ -405,7 +409,7 @@ func TestReaperKeepsDirectoriesWhileAProcessIsUnaccountedFor(t *testing.T) {
 				testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
 				ops := table.ops()
 				reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
-					processTable: ops.processTable, stopPoll: ops.stopPoll,
+					processTable: ops.processTable, stopPoll: ops.stopPoll, ended: table.ended,
 					markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
 				})
 				if leader.state != osprocess.StateExited {
@@ -454,7 +458,7 @@ func TestReaperAsksForTheSessionOfALeaderThatIsGone(t *testing.T) {
 			testutil.FailErr(t, "create scratch", os.Mkdir(scratch, 0o700))
 			ops := table.ops()
 			reapWithOps(strings.NewReader(fmt.Sprintf("+g%d:%d\n+d%s\n", fakeSession, fakeSession, scratch)), reaperOps{
-				processTable: ops.processTable, stopPoll: ops.stopPoll,
+				processTable: ops.processTable, stopPoll: ops.stopPoll, ended: table.ended,
 				markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
 			})
 			if _, err := os.Stat(scratch); errors.Is(err, os.ErrNotExist) != tc.removed {
@@ -649,6 +653,7 @@ func TestReaperEndsKnownMemberAfterSessionChangeBeforeRemovingDirs(t *testing.T)
 
 		reapWithOps(strings.NewReader(fmt.Sprintf("+g%d\n+d%s\n", fakeSession, scratch)), reaperOps{
 			processTable:    ops.processTable,
+			ended:           table.ended,
 			stopPoll:        ops.stopPoll,
 			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
 		})
@@ -682,6 +687,7 @@ func TestReaperEndsKnownMemberAfterSessionChangeBeforeRemovingDirs(t *testing.T)
 		}, "")
 		reapWithOps(strings.NewReader(input), reaperOps{
 			processTable:    ops.processTable,
+			ended:           table.ended,
 			stopPoll:        ops.stopPoll,
 			markedProcesses: func(string) ([]osprocess.Incarnation, error) { return nil, nil },
 		})
@@ -696,4 +702,41 @@ func TestReaperEndsKnownMemberAfterSessionChangeBeforeRemovingDirs(t *testing.T)
 			t.Fatalf("scratch directory stat = %v, want removed", err)
 		}
 	})
+}
+
+func TestReaperAccountsForChildrenStartedDuringShutdown(t *testing.T) {
+	for _, proven := range []bool{true, false} {
+		t.Run(fmt.Sprintf("exit proven %t", proven), func(t *testing.T) {
+			table := &fakeProcessTable{}
+			leader := table.add(fakeSession, fakeSession)
+			dir := filepath.Join(t.TempDir(), "work")
+			testutil.FailErr(t, "create work directory", os.Mkdir(dir, 0o700))
+			var late *fakeProcess
+			ops := table.ops()
+			send := ops.signalProcess
+			ops.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+				if inc == leader.inc && sig == syscall.SIGTERM {
+					late = table.add(101, fakeSession)
+				}
+				return send(inc, sig)
+			}
+			input := fmt.Sprintf("+g%d\n+p%d\n+d%s\n", fakeSession, fakeSession, dir)
+			reapWithOps(strings.NewReader(input), reaperOps{
+				processTable: ops.processTable,
+				stopPoll:     ops.stopPoll,
+				ended: func(inc osprocess.Incarnation) bool {
+					return table.ended(inc) && (inc != late.inc || proven)
+				},
+			})
+			if late == nil || late.state != osprocess.StateExited || leader.state != osprocess.StateExited {
+				t.Fatalf("unfinished shutdown: leader %+v, child %+v", leader, late)
+			}
+			if !slices.Equal(leader.signals, []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL}) {
+				t.Fatalf("overlapping registrations sent %v", leader.signals)
+			}
+			if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) != proven {
+				t.Fatalf("directory after shutdown: %v, exit proven %t", err, proven)
+			}
+		})
+	}
 }

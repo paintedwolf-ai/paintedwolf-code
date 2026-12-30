@@ -168,79 +168,100 @@ func reap(in io.Reader) {
 	reapWithOps(in, defaultReaperOps())
 }
 
-type trackedReaperGroup struct {
-	entry   *reaperEntry
-	members []osprocess.Incarnation
+// A process can appear under a mark, a session and its own registration.
+// Collect all identities before signalling so that a handler runs only once.
+type reaperTargets struct {
+	processes   []osprocess.Incarnation
+	supervisors []osprocess.Incarnation
+	groups      []*reaperEntry
+	dirs, marks []string
 }
 
 func reapWithOps(in io.Reader, ops reaperOps) {
-	entries := readReaperEntriesWithOps(in, ops)
-	var targets, supervisors []osprocess.Incarnation
-	var groups []trackedReaperGroup
-	var dirs, marks []string
-	unaccounted := false
-	for _, entry := range entries {
+	var targets reaperTargets
+	for _, entry := range readReaperEntriesWithOps(in, ops) {
 		switch entry.kind {
 		case reaperDir:
-			dirs = append(dirs, entry.path)
+			targets.dirs = append(targets.dirs, entry.path)
 		case reaperMark:
-			marks = append(marks, entry.path)
-			marked, err := ops.markedProcesses(entry.path)
-			unaccounted = unaccounted || err != nil
-			for _, inc := range marked {
-				if ops.signalProcess(inc, syscall.SIGTERM) == nil {
-					targets = appendIncarnation(targets, inc)
-				}
-			}
+			targets.marks = append(targets.marks, entry.path)
 		case reaperSupervisor:
-			if ops.incarnationAlive(entry.leader) && signalSupervisor(entry.leader.PID, entry.leader.Start, false) {
-				supervisors = appendIncarnation(supervisors, entry.leader)
-				targets = appendIncarnation(targets, entry.leader)
-			}
+			targets.supervisors = append(targets.supervisors, entry.leader)
+			targets.processes = appendIncarnation(targets.processes, entry.leader)
 		case reaperProcess:
-			if ops.signalProcess(entry.leader, syscall.SIGTERM) == nil {
-				targets = appendIncarnation(targets, entry.leader)
-			}
+			targets.processes = appendIncarnation(targets.processes, entry.leader)
 		case reaperGroup:
-			members, complete := groupSurvivors(entry, ops)
-			unaccounted = unaccounted || !complete
-			targets = signalGroupEntry(entry, members, ops, syscall.SIGTERM, targets)
-			groups = append(groups, trackedReaperGroup{entry: entry, members: members})
+			targets.groups = append(targets.groups, entry)
+			targets.processes = appendIncarnation(targets.processes, entry.leader)
 		}
 	}
-	if len(targets) > 0 && ops.grace > 0 {
-		awaitSignalledGone(targets, ops.incarnationAlive, ops.grace)
+	complete := targets.discover(ops)
+	targets.end(ops, false)
+	if len(targets.processes) > 0 && ops.grace > 0 {
+		awaitSignalledGone(targets.processes, ops.incarnationAlive, ops.grace)
 	}
-	var escalated []osprocess.Incarnation
-	for _, sup := range supervisors {
-		if ops.incarnationAlive(sup) && signalSupervisor(sup.PID, sup.Start, true) {
-			escalated = appendIncarnation(escalated, sup)
-		}
-	}
-	for _, g := range groups {
-		if groupAlive(g.entry, g.members, ops.incarnationAlive) {
-			escalated = signalGroupEntry(g.entry, g.members, ops, syscall.SIGKILL, escalated)
-		}
-	}
-	for _, inc := range targets {
-		if slices.Contains(supervisors, inc) || slices.Contains(escalated, inc) || !ops.incarnationAlive(inc) {
-			continue
-		}
-		if ops.signalProcess(inc, syscall.SIGKILL) == nil {
-			escalated = appendIncarnation(escalated, inc)
-		}
-	}
-	// A process nobody could identify may still use any of them. What stays is
-	// removed once this boot has ended (RemoveEndedWork).
-	if unaccounted || (len(dirs) == 0 && len(marks) == 0) {
+	// A termination handler may have started another program.
+	complete = targets.discover(ops) && complete
+	targets.end(ops, true)
+	if !complete || (len(targets.dirs) == 0 && len(targets.marks) == 0) {
 		return
 	}
-	awaitSignalledGone(escalated, ops.incarnationAlive, reaperDrainTimeout)
-	for _, dir := range dirs {
+	if !awaitSignalledGone(targets.processes, ops.incarnationAlive, reaperDrainTimeout) || !targets.discover(ops) {
+		return
+	}
+	for _, inc := range targets.processes {
+		if !ops.ended(inc) {
+			return
+		}
+	}
+	for _, dir := range targets.dirs {
 		_ = os.RemoveAll(dir)
 	}
-	for _, mark := range marks {
+	for _, mark := range targets.marks {
 		sandboxmark.Remove(mark)
+	}
+}
+
+func (r *reaperTargets) discover(ops reaperOps) bool {
+	complete := true
+	for _, path := range r.marks {
+		marked, err := ops.markedProcesses(path)
+		complete = complete && err == nil
+		for _, inc := range marked {
+			r.processes = appendIncarnation(r.processes, inc)
+		}
+	}
+	for _, entry := range r.groups {
+		members, accounted := groupSurvivors(entry, ops)
+		complete = complete && accounted
+		entry.members = members
+		for _, inc := range members {
+			r.processes = appendIncarnation(r.processes, inc)
+		}
+	}
+	return complete
+}
+
+func (r *reaperTargets) end(ops reaperOps, hard bool) {
+	sig := syscall.SIGTERM
+	if hard {
+		sig = syscall.SIGKILL
+		// A child can start between the last session scan and the kill.
+		for _, entry := range r.groups {
+			if ops.incarnationAlive(entry.leader) {
+				_ = ops.signalGroup(entry.leader, sig)
+			}
+		}
+	}
+	for _, inc := range r.processes {
+		if !ops.incarnationAlive(inc) {
+			continue
+		}
+		if slices.Contains(r.supervisors, inc) {
+			signalSupervisor(inc.PID, inc.Start, hard)
+			continue
+		}
+		_ = ops.signalProcess(inc, sig)
 	}
 }
 
@@ -280,45 +301,18 @@ func groupSurvivors(entry *reaperEntry, ops reaperOps) ([]osprocess.Incarnation,
 	return survivors, false
 }
 
-// signalGroupEntry delivers sig to a group's leader and known members,
-// returning the updated list of signalled incarnations.
-func signalGroupEntry(entry *reaperEntry, members []osprocess.Incarnation, ops reaperOps, sig syscall.Signal, signalled []osprocess.Incarnation) []osprocess.Incarnation {
-	if ops.incarnationAlive(entry.leader) {
-		if ops.signalGroup(entry.leader, sig) == nil {
-			signalled = appendIncarnation(signalled, entry.leader)
-		}
-		if ops.signalProcess(entry.leader, sig) == nil {
-			signalled = appendIncarnation(signalled, entry.leader)
-		}
-	}
-	for _, member := range members {
-		if ops.signalProcess(member, sig) == nil {
-			signalled = appendIncarnation(signalled, member)
-		}
-	}
-	return signalled
-}
-
-func groupAlive(entry *reaperEntry, members []osprocess.Incarnation, alive func(osprocess.Incarnation) bool) bool {
-	if alive(entry.leader) {
-		return true
-	}
-	for _, member := range members {
-		if alive(member) {
-			return true
-		}
-	}
-	return false
-}
-
 // awaitSignalledGone waits, within one shared bound, until no signalled process
 // incarnation remains alive.
-func awaitSignalledGone(targets []osprocess.Incarnation, alive func(osprocess.Incarnation) bool, within time.Duration) {
+func awaitSignalledGone(targets []osprocess.Incarnation, alive func(osprocess.Incarnation) bool, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for _, target := range targets {
-		for alive(target) && time.Now().Before(deadline) {
+		for alive(target) {
+			if !time.Now().Before(deadline) {
+				return false
+			}
 			workcount.Polled(context.Background(), "exec.awaitSignalledGone")
 			time.Sleep(20 * time.Millisecond)
 		}
 	}
+	return true
 }

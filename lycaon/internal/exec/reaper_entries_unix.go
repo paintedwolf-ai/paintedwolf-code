@@ -17,6 +17,7 @@ import (
 
 type reaperOps struct {
 	processTable
+	ended           func(osprocess.Incarnation) bool
 	markedProcesses func(string) ([]osprocess.Incarnation, error)
 	stopPoll        func(time.Duration)
 	grace           time.Duration
@@ -25,6 +26,7 @@ type reaperOps struct {
 func defaultReaperOps() reaperOps {
 	return reaperOps{
 		processTable:    hostProcessTable(),
+		ended:           osprocess.Incarnation.Ended,
 		markedProcesses: sandboxmark.Processes,
 		stopPoll:        time.Sleep,
 		grace:           TerminateGrace,

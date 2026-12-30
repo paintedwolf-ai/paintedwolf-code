@@ -40,7 +40,7 @@ func startGroup(t *testing.T) (leader, descendant int) {
 	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
 	cmd := exec.Command(self, "-test.run=^TestReaperHelperProcess$", "-test.v=false")
 	cmd.Env = append(os.Environ(), reaperRoleEnv+"=group-leader:"+pidFile)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	stdin, err := cmd.StdinPipe()
 	testutil.FailErr(t, "group leader stdin", err)
 	testutil.FailErr(t, "start group leader", cmd.Start())

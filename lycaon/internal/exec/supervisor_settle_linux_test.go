@@ -95,7 +95,7 @@ func TestCommandDescendantsFollowsTheWholeTreeOnly(t *testing.T) {
 	}
 	// SIGSTOP leaves the lineage intact: a killed intermediate would orphan its
 	// child out of this tree, since only the real supervisor is a subreaper.
-	if n := signalCommandDescendants(root.Process.Pid, syscall.SIGSTOP); n != 2 {
+	if n := signalCommandDescendants(root.Process.Pid, syscall.SIGSTOP, nil); n != 2 {
 		t.Fatalf("signalled %d descendants, want 2", n)
 	}
 	for _, pid := range direct {
