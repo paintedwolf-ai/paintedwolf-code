@@ -16,22 +16,20 @@ export function isAbsolutePath(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
 ): boolean {
-  const trimmed = path.trim();
-  if (!trimmed) return false;
+  if (!path.trim()) return false;
   if (platform === TAURI_PLATFORM.WINDOWS) {
-    return /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
+    return /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith("\\\\");
   }
-  return trimmed.startsWith("/");
+  return path.startsWith("/");
 }
 
 /** Normalize paths for root comparison without resolving symbolic links. */
 export function normalizePathForJail(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
-  preserveWhitespace = false,
 ): string {
   const windows = platform === TAURI_PLATFORM.WINDOWS;
-  let p = preserveWhitespace ? path : path.trim();
+  let p = path;
   if (windows) p = p.replace(/\//g, "\\");
   else p = p.replace(/\\/g, "/");
 
@@ -65,10 +63,9 @@ export function pathIsUnderProjectRoots(
   absolutePath: string,
   projectRoots: readonly string[],
   platform: TauriPlatform | null = tauriPlatform(),
-  preserveWhitespace = false,
 ): boolean {
   if (!isAbsolutePath(absolutePath, platform)) return false;
-  const path = normalizePathForJail(absolutePath, platform, preserveWhitespace);
+  const path = normalizePathForJail(absolutePath, platform);
   if (!path) return false;
   const windows = platform === TAURI_PLATFORM.WINDOWS;
   const cmp = (a: string, b: string) =>
@@ -120,17 +117,16 @@ export async function revealInFileManager(
   projectRoots: readonly string[],
   options?: RevealInFileManagerOptions,
 ): Promise<RevealInFileManagerResult> {
-  const trimmed = absolutePath.trim();
-  if (!trimmed) {
+  if (!absolutePath.trim()) {
     return { status: "rejected", reason: "empty_path" };
   }
 
   const platform =
     options?.platform !== undefined ? options.platform : tauriPlatform();
-  if (!isAbsolutePath(trimmed, platform)) {
+  if (!isAbsolutePath(absolutePath, platform)) {
     return { status: "rejected", reason: "not_absolute" };
   }
-  if (!pathIsUnderProjectRoots(trimmed, projectRoots, platform)) {
+  if (!pathIsUnderProjectRoots(absolutePath, projectRoots, platform)) {
     return { status: "rejected", reason: "outside_jail" };
   }
 
@@ -148,7 +144,7 @@ export async function revealInFileManager(
 
   const invokeReveal = options?.invokeReveal ?? defaultInvokeReveal;
   try {
-    await invokeReveal(trimmed, projectId, options?.worktreeId);
+    await invokeReveal(absolutePath, projectId, options?.worktreeId);
     return { status: "revealed" };
   } catch {
     return { status: "rejected", reason: "spawn_failed" };
@@ -165,10 +161,9 @@ export async function revealTypedPathInFileManager(
     invokeReveal?: (absolutePath: string) => Promise<void>;
   },
 ): Promise<RevealInFileManagerResult> {
-  const trimmed = absolutePath.trim();
-  if (!trimmed) return { status: "rejected", reason: "empty_path" };
+  if (!absolutePath.trim()) return { status: "rejected", reason: "empty_path" };
   const platform = options?.platform !== undefined ? options.platform : tauriPlatform();
-  if (!isAbsolutePath(trimmed, platform)) return { status: "rejected", reason: "not_absolute" };
+  if (!isAbsolutePath(absolutePath, platform)) return { status: "rejected", reason: "not_absolute" };
   const tauri = options?.isTauri !== undefined ? options.isTauri : isTauriRuntime();
   if (!tauri) return { status: "rejected", reason: "desktop_unavailable" };
   const invokeReveal = options?.invokeReveal ?? (async (path: string) => {
@@ -176,7 +171,7 @@ export async function revealTypedPathInFileManager(
     await invoke("reveal_typed_path_in_file_manager", { absolutePath: path });
   });
   try {
-    await invokeReveal(trimmed);
+    await invokeReveal(absolutePath);
     return { status: "revealed" };
   } catch {
     return { status: "rejected", reason: "spawn_failed" };

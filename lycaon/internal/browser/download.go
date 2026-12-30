@@ -458,7 +458,6 @@ func saveDownload(dir, folder, heldPath string, reviewed DownloadCandidate) (fse
 	})
 	return result.Publication, err
 }
-
 func safeDownloadName(name string) string {
 	name = filepath.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
 	name = strings.Map(func(r rune) rune {

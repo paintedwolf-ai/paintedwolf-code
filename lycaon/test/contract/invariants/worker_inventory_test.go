@@ -40,16 +40,16 @@ func Inventory() { workspace.MeasureJobTree() }
 	t.Run("startup calling MeasureJobTree violates", func(t *testing.T) {
 		result := evaluate(t, "", "package app\nimport \"github.com/lycaon/lycaon/internal/workspace\"\nfunc RecoverWorkerViews() { workspace.MeasureJobTree() }\n")
 		invariantstest.Expect(t, result, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, result.Violations, "internal/app/startup.go", 3, "internal/app/startup.go:RecoverWorkerViews")
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/app/startup.go", 3, 39, invariants.ID{Call: "check", Finding: "violation", Key: "internal/app/startup.go:RecoverWorkerViews"})
 	})
 	t.Run("ListJobTrees calling measureJobTree violates", func(t *testing.T) {
 		result := evaluate(t, "func listHelper() { measureJobTree() }\n", "")
 		invariantstest.Expect(t, result, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, result.Violations, "internal/workspace/inventory.go", 6, "internal/workspace/inventory.go:listHelper")
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workspace/inventory.go", 6, 21, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workspace/inventory.go:listHelper"})
 	})
 	t.Run("ListJobTrees calling measureDirAllocatedBytes violates", func(t *testing.T) {
 		result := evaluate(t, "func listHelper() { measureDirAllocatedBytes() }\n", "")
 		invariantstest.Expect(t, result, invariantstest.Violates, 1)
-		invariantstest.ExpectSite(t, result.Violations, "internal/workspace/inventory.go", 6, "internal/workspace/inventory.go:listHelper")
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/workspace/inventory.go", 6, 21, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workspace/inventory.go:listHelper"})
 	})
 }

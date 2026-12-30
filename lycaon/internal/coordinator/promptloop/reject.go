@@ -230,7 +230,7 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 	tr := &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, Data: data}
 	if code == policycode.ToolNotOffered && data["tool_loadable"] == false && data["tool_discovery_available"] == true && data["tool_retired_to_content"] == false {
 		tr = toolrejection.CompleteFailureMetadata(tr, tc.Name, "")
-		l.addToolDiscovery(ctx, sess.ID, toolCtx, data)
+		l.addToolDiscovery(ctx, sess.ID, toolCtx, tr.Data)
 	}
 	if code.String() == policycode.ToolOwnerFailed.String() {
 		tr.FailureClass = api.FailureClassOwnerError

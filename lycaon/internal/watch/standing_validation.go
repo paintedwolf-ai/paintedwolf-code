@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -257,7 +258,7 @@ func validateStandingConditionWithOptions(prefix string, c awaitstore.Condition,
 		return out, nil
 
 	case "git_ref":
-		root, ref := strings.TrimSpace(c.Root), strings.TrimSpace(c.Ref)
+		root, ref := strings.TrimSpace(c.Root), strings.Trim(c.Ref, " \t\r\n")
 		if root == "" {
 			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".root", Message: "git_ref requires root"}
 		}
@@ -266,7 +267,7 @@ func validateStandingConditionWithOptions(prefix string, c awaitstore.Condition,
 			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".root", Message: "unauthorized root label"}
 		}
 		root = grant.RootID
-		if !isValidFullGitRef(ref) {
+		if !git.FullReference(ref) {
 			return awaitstore.Condition{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: prefix + ".ref", Message: "git_ref requires a full ref beginning refs/"}
 		}
 		return awaitstore.Condition{Kind: "git_ref", Root: root, Ref: ref}, nil

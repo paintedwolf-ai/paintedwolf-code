@@ -375,7 +375,7 @@ func (r *preparedContentReview) requestApproval(ctx context.Context, title strin
 			Code: policycode.ContentApplyRejected,
 			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))},
 		}
-		toolrejection.AttachUserGuidance(reject, final.ContentResult.Guidance)
+		reject = toolrejection.WithUserGuidance(reject, final.ContentResult.Guidance)
 		return nil, reject
 	case api.ContentApplyApprove:
 		return final.ContentResult, nil

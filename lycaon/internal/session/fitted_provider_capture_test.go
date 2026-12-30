@@ -165,7 +165,8 @@ func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {
 
 var _ workeroutcomes.CycleLedger = (*fittedCycleLedger)(nil)
 
-func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any) wire.Message {
+func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any, startedAt, settledAt time.Time) wire.Message {
+	settled := settledAt
 	receipt := &wire.InvocationReceipt{
 		ID:               "receipt-" + call,
 		Tool:             tool,
@@ -173,6 +174,8 @@ func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root s
 		ArgsDigest:       digest,
 		Status:           wire.InvocationStatusCompleted,
 		Invoked:          true,
+		StartedAt:        startedAt,
+		SettledAt:        &settled,
 		SourceVerdict:    verdict,
 		SourceRevision:   revision,
 		SourceRootDigest: root,
@@ -276,7 +279,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, dir)
-	testutil.FailErr(t, "SetAgentType", mgr.Chats.SetAgentType(t.Context(), sess.ID, orchestration.ProfileCoordinator))
+	testutil.FailErr(t, "SetAgentType", st.Sessions.UpdateSession(t.Context(), sess.ID, func(s *wire.Session) { s.AgentType = orchestration.ProfileCoordinator }))
 	sess.AgentType = orchestration.ProfileCoordinator
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
 	return fittedSessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client, jobs: newSettledRounds(mgr)}
@@ -747,7 +750,10 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 	ctx := t.Context()
 	out := map[string]fittedMetrics{}
 
-	runCheck := func(name, passCall, passRev string) modelcall.CompletionRequest {
+	base := time.Date(2026, 12, 12, 20, 48, 0, 0, time.UTC)
+	at := func(sec int) time.Time { return base.Add(time.Duration(sec) * time.Second) }
+
+	runCheck := func(name, passCall string, passStarted, passSettled time.Time) modelcall.CompletionRequest {
 		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Checked verification state."},
 		}, true)
@@ -762,11 +768,11 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 				},
 			},
 			fittedExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
-				map[string]any{"command": "project-check", "cwd": "."}),
+				map[string]any{"command": "project-check", "cwd": "."}, at(1), at(2)),
 			fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
-				map[string]any{"path": "a.go"}),
-			fittedExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, passRev, "root",
-				map[string]any{"command": "project-check", "cwd": "."}),
+				map[string]any{"path": "a.go"}, at(3), at(6)),
+			fittedExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, "boot:2", "root",
+				map[string]any{"command": "project-check", "cwd": "."}, passStarted, passSettled),
 		)
 		testutil.FailErr(t, "append check receipts "+name, err)
 		req := runHostContinuation(t, h)
@@ -785,10 +791,17 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 		}
 		return parts
 	}
+	formatExecStateParts := func(parts []wire.MessageContentPart) string {
+		lines := make([]string, len(parts))
+		for i, p := range parts {
+			lines[i] = fmt.Sprintf("[%d authority=%s content=%q]", i, p.Authority, p.Content)
+		}
+		return strings.Join(lines, "; ")
+	}
 
-	curReq := runCheck("current_check", "pass-cur", "boot:2")
+	curReq := runCheck("current_check", "pass-cur", at(7), at(8))
 	if parts := execStateParts(curReq); len(parts) != 0 {
-		t.Fatalf("current_check should emit 0 execution_state reminder parts after boot:2 pass, got %d", len(parts))
+		t.Fatalf("current_check should emit 0 execution_state reminder parts after settled edit and pass, got %d: %s", len(parts), formatExecStateParts(parts))
 	}
 	hasPassCur := false
 	for _, msg := range curReq.Messages {
@@ -803,10 +816,10 @@ func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimit
 		t.Fatal("current_check missing retained typed boot:2 passing receipt in history")
 	}
 
-	staleReq := runCheck("stale_check", "pass-stale", "boot:1")
+	staleReq := runCheck("stale_check", "pass-stale", at(4), at(7))
 	staleParts := execStateParts(staleReq)
 	if len(staleParts) < 2 {
-		t.Fatalf("stale_check expected typed execution_state parts (system + none), got %d", len(staleParts))
+		t.Fatalf("stale_check expected typed execution_state parts (system + none), got %d: %s", len(staleParts), formatExecStateParts(staleParts))
 	}
 	staleObs := ""
 	for _, p := range staleParts {
@@ -954,7 +967,7 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 		"worker_result": map[string]any{"worker": "verifier", "leg_status": "complete", "result_handle": "result-late-1", "disposition": "none", "acknowledged": false},
 	})
 	testutil.FailErr(t, "ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
-	h.mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	req := runHostContinuation(t, h)
 	var kickRowID string
@@ -983,7 +996,7 @@ func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 
 	// Join post-reply background compaction before the follow-up turn.
 	testutil.FailErr(t, "post-reply ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
-	h.mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait for compaction", h.mgr.Runner.History.Runner.WaitContext(t.Context()))
 
 	beforeFollowup := h.llm.reqCount()
 	_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Follow up after late result.")

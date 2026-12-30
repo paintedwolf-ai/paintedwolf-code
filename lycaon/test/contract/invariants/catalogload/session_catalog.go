@@ -38,7 +38,7 @@ var sessionCatalog = []invariants.Invariant{{
 				if spill, _ := data["spill_path"].(string); spill != "" && !tooloutput.IsAgentWireSpillRel(spill) {
 					file := "lycaon/config/packs/" + f.Rel
 					node := invariants.YAML(r, file).Child(r, "scenarios", strconv.Itoa(i), "data", "spill_path")
-					r.ReportInput(snib.InputSite{File: file, Key: "spill_path", Line: node.Node.Line}, "lycaon/config/packs/%s: spill_path %s is not host-data-relative", f.Rel, spill)
+					r.ReportInput(snib.InputSite{File: file, Key: "spill_path", Line: node.Node.Line}, invariants.ID{Call: "check", Finding: "violation", Key: "spill_path"}, "lycaon/config/packs/%s: spill_path %s is not host-data-relative", f.Rel, spill)
 				}
 			}
 		}
@@ -65,10 +65,10 @@ var sessionCatalog = []invariants.Invariant{{
 			id := def.ID
 			site := snib.InputSite{File: file, Line: invariants.YAML(r, file).Node.Line, Key: id}
 			if len(def.SatisfyAuto) > 0 && !auto[id] {
-				r.ReportInput(site, "gate %s has satisfy_auto but no bundled phase advances it automatically", id)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "gate %s has satisfy_auto but no bundled phase advances it automatically", id)
 			}
 			if len(def.SatisfyCoordinator) > 0 && !coordinator[id] {
-				r.ReportInput(site, "gate %s has satisfy_coordinator but no bundled phase lets the coordinator advance it", id)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "gate %s has satisfy_coordinator but no bundled phase lets the coordinator advance it", id)
 			}
 		}
 	},
@@ -92,14 +92,14 @@ var sessionCatalog = []invariants.Invariant{{
 			site := snib.InputSite{File: sessionYAML, Line: doc.Node.Content[i].Line, Key: key}
 			switch {
 			case !fields[key]:
-				r.ReportInput(site, "session.yaml key %s has no SessionLimits field", key)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "session.yaml key %s has no SessionLimits field", key)
 			case contains(derivedSessionLimits, key):
-				r.ReportInput(site, "session.yaml sets the derived limit %s", key)
+				r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "session.yaml sets the derived limit %s", key)
 			}
 		}
 		for key := range fields {
 			if _, ok := raw[key]; !ok && !contains(derivedSessionLimits, key) {
-				r.ReportAt(r.Declaration("internal/settings", "SessionLimits").Node.Pos(), key, "SessionLimits field %s is missing from session.yaml", key)
+				r.ReportAt(r.Declaration("internal/settings", "SessionLimits").Node.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: key}, "SessionLimits field %s is missing from session.yaml", key)
 			}
 		}
 	},

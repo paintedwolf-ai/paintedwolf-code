@@ -207,14 +207,18 @@ func TestExactLookupBeforeAndAfterPartialWideScanOversizedInit(t *testing.T) {
 	after, err := src.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
 	testutil.FailErr(t, "exact LoadPath after wide", err)
 
-	widePartial := false
+	filesComplete := false
+	oversizedPartial := false
 	for _, row := range wide.Tables["coverage"] {
-		if row[0] == "" && row[1] == "files" && row[2] == int64(0) {
-			widePartial = true
+		if row[0] == "" && row[1] == "files" && row[2] == int64(1) {
+			filesComplete = true
+		}
+		if row[0] == "src/pkg/__init__.py" && row[1] == "definitions" && row[2] == int64(0) {
+			oversizedPartial = true
 		}
 	}
-	if !widePartial {
-		t.Fatalf("wide scan coverage = %v, want partial files coverage (0)", wide.Tables["coverage"])
+	if !filesComplete || !oversizedPartial {
+		t.Fatalf("wide scan coverage = %v, want complete files (1) and partial oversized init definitions (0)", wide.Tables["coverage"])
 	}
 	for label, rows := range map[string][][]any{
 		"before": before.Tables["definitions"],

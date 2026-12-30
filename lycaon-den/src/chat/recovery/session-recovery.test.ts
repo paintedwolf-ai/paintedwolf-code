@@ -10,8 +10,19 @@ import {
   resetComposerDraftsForTests,
 } from "../composer/composer-drafts.ts";
 import { resetComposerDocumentStoreForTests } from "../composer/composer-document-store.ts";
-import { isRewindAnchor, lastRewindAnchorId, runRewind } from "./session-recovery.ts";
-import { pendingAttachmentsFromRestore } from "../transcript/content/restore-attachments.ts";
+import { resetSharedComposerDocumentsForTests } from "../composer/shared-composer-document.ts";
+import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
+import {
+  completeCommittedRewind,
+  isRewindAnchor,
+  isRewindRestorationComplete,
+  lastRewindAnchorId,
+  rewindIncompleteMessage,
+  runRewind,
+} from "./session-recovery.ts";
+import { restorePendingAttachments } from "../transcript/content/restore-attachments.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { setPreflightReport } from "../../platform/persistence/preflight-report.ts";
 
 vi.mock("../session/session-transcript-hydrate.ts", () => ({
   applySessionTranscriptSnapshot: vi.fn(async () => undefined),
@@ -66,6 +77,8 @@ describe("runRewind", () => {
     resetComposerDraftsForTests();
     resetComposerAttachmentsForTests();
     resetComposerDocumentStoreForTests();
+    resetSharedComposerDocumentsForTests();
+    resetAppStateSnapshotForTests();
   });
 
   function fakeClient(
@@ -250,11 +263,244 @@ describe("runRewind", () => {
     expect(composerDraftForSession("s1")).toBe("");
     expect(refusing.listSessionMessages).not.toHaveBeenCalled();
   });
+
+  it("reports preflight staging refusal and retries locally without re-rewinding host", async () => {
+    setPreflightReport(undefined);
+    const fence =
+      '```attachment filename="secret-notes.txt" mime="text/plain" truncated="false"\n' +
+      "PRIVATE_BODY_DO_NOT_LEAK\n```";
+    const client = fakeClient("review this", {
+      restored_content_parts: [
+        { content: "review this", origin: "user", authority: "user", trust_tier: "trusted" },
+        {
+          content: fence,
+          origin: "retrieval",
+          authority: "none",
+          trust_tier: "untrusted",
+          source: "src/secret-notes.txt",
+          path: "src/secret-notes.txt",
+          root_id: "root-a",
+          media_type: "text/plain",
+          reference_kind: "path_file",
+        },
+      ],
+    });
+    const deps = {
+      client,
+      appStore,
+      projectId: "p1",
+      sessionId: "s1",
+      projectDir: "/proj",
+      projects: [{ id: "p1", name: "Proj", roots: [{ id: "root-a", path: "/proj", is_primary: true }] } as never],
+    };
+
+    const outcome = await runRewind(
+      deps,
+      { operationId: "op-stage", action: "edit", messageId: "u1", text: "stale" },
+      "reviewed-plan",
+    );
+
+    expect(isRewindRestorationComplete(outcome)).toBe(false);
+    expect(outcome.staging.ok).toBe(false);
+    expect(pendingAttachmentsForSession("s1")).toHaveLength(0);
+    const feedback = rewindIncompleteMessage(outcome);
+    expect(feedback).not.toContain("PRIVATE_BODY_DO_NOT_LEAK");
+
+    // Once capabilities are available, local completion succeeds without re-calling rewindSession.
+    setPreflightReport({
+      overall: "ok",
+      probes: [],
+      attachment_capabilities: {
+        auto_attach_paste_bytes: 16 * 1024,
+        max_inline_text_bytes: 64 * 1024,
+        max_attachments: 8,
+        max_references: 64,
+        max_images: 4,
+        max_upload_bytes: 16 * 1024 * 1024,
+        max_image_bytes: 4 * 1024 * 1024,
+        max_body_bytes: 16 * 1024 * 1024,
+        max_turn_bytes: 32 * 1024 * 1024,
+        max_body_preview_bytes: 16 * 1024,
+        max_large_text_preview_bytes: 8 * 1024,
+        max_turn_preview_bytes: 32 * 1024,
+        image_mime_types: ["image/png"],
+        video_mime_types: ["video/webm"],
+      },
+    } as never);
+    const retried = await completeCommittedRewind(deps, outcome);
+    expect(isRewindRestorationComplete(retried)).toBe(true);
+    expect(client.rewindSession).toHaveBeenCalledTimes(1);
+    expect(pendingAttachmentsForSession("s1")).toHaveLength(1);
+  });
+
+  it("distinguishes host commit from post-commit listSessionMessages failure", async () => {
+    const client = fakeClient("restored text");
+    client.listSessionMessages.mockRejectedValueOnce(new Error("transient read failure"));
+    const deps = {
+      client,
+      appStore,
+      projectId: "p1",
+      sessionId: "s1",
+      projectDir: "/p",
+      projects: [],
+    };
+
+    const outcome = await runRewind(
+      deps,
+      { operationId: "op-post", action: "rewind", messageId: "u1", text: "stale" },
+      "reviewed-plan",
+    );
+    expect(client.rewindSession).toHaveBeenCalledTimes(1);
+    expect(outcome.transcriptRefreshed).toBe(false);
+    expect(isRewindRestorationComplete(outcome)).toBe(false);
+
+    const retried = await completeCommittedRewind(deps, outcome);
+    expect(client.rewindSession).toHaveBeenCalledTimes(1);
+    expect(client.listSessionMessages).toHaveBeenCalledTimes(2);
+    expect(retried.transcriptRefreshed).toBe(true);
+    expect(isRewindRestorationComplete(retried)).toBe(true);
+  });
+
+  it("reports dropped chips when a project root is no longer present", () => {
+    const result = restorePendingAttachments({
+      projectId: "p1",
+      sessionId: "s1",
+      project: { id: "p1", name: "Proj", roots: [{ id: "root-a", path: "/proj", is_primary: true }] } as never,
+      contentParts: [
+        {
+          content: '```attachment filename="gone.ts" mime="text/plain" truncated="false"\nPRIVATE\n```',
+          origin: "retrieval",
+          authority: "none",
+          trust_tier: "untrusted",
+          source: "src/gone.ts",
+          path: "src/gone.ts",
+          root_id: "removed-root",
+          media_type: "text/plain",
+          reference_kind: "path_file",
+        },
+      ],
+    });
+    expect(result.pending).toHaveLength(0);
+    expect(result.droppedCount).toBe(1);
+  });
+
+  it("counts attachment/retrieval parts omitted at projection without penalizing host notices", () => {
+    const withIncomplete = restorePendingAttachments({
+      projectId: "p1",
+      sessionId: "s1",
+      project: undefined,
+      contentParts: [
+        {
+          content: "SYNTHETIC_INCOMPLETE",
+          origin: "attachment",
+          authority: "none",
+          trust_tier: "untrusted",
+          source: "broken.txt",
+          media_type: "text/plain",
+          blob_id: "b".repeat(64),
+          // size_bytes intentionally missing -> dropped at chipFromPart projection
+        },
+      ],
+    });
+    expect(withIncomplete.pending).toHaveLength(0);
+    expect(withIncomplete.droppedCount).toBe(1);
+
+    const withHostNotice = restorePendingAttachments({
+      projectId: "p1",
+      sessionId: "s1",
+      project: undefined,
+      contentParts: [
+        {
+          content: "Host advisory notice",
+          origin: "host",
+          authority: "system",
+          trust_tier: "trusted",
+        },
+      ],
+    });
+    expect(withHostNotice.pending).toHaveLength(0);
+    expect(withHostNotice.droppedCount).toBe(0);
+  });
+
+  it("preserves empty prose when host omits restored_prompt on attachment-only asks", async () => {
+    const fence =
+      '```attachment filename="notes.txt" mime="text/plain" truncated="false"\n' +
+      "SYNTHETIC_ATTACHMENT_PAYLOAD\n```";
+    const client = stubClient({
+      rewindSession: vi.fn(async () => ({
+        restored_paths: [],
+        truncated_message_count: 1,
+        // restored_prompt intentionally omitted (Go omitempty for empty authoritative prose)
+        restored_content_parts: [
+          {
+            content: fence,
+            origin: "retrieval",
+            authority: "none",
+            trust_tier: "untrusted",
+            source: "src/notes.txt",
+            path: "src/notes.txt",
+            root_id: "root-a",
+            media_type: "text/plain",
+            reference_kind: "path_file",
+          },
+        ],
+      })),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0 })),
+    });
+
+    const outcome = await runRewind(
+      {
+        client,
+        appStore,
+        projectId: "p1",
+        sessionId: "s1",
+        projectDir: "/proj",
+        projects: [{ id: "p1", name: "Proj", roots: [{ id: "root-a", path: "/proj", is_primary: true }] } as never],
+      },
+      { operationId: "op-att-only", action: "rewind", messageId: "u1", text: fence },
+      "reviewed-plan",
+    );
+
+    expect(outcome.restoredPrompt).toBe("");
+    expect(composerDraftForSession("s1")).toBe("");
+    expect(composerDraftForSession("s1")).not.toContain("SYNTHETIC_ATTACHMENT_PAYLOAD");
+    expect(pendingAttachmentsForSession("s1")).toHaveLength(1);
+    expect(isRewindRestorationComplete(outcome)).toBe(true);
+  });
+
+  it("treats failed attachment rebuild or prompt projection as incomplete", () => {
+    const failedRebuild = {
+      response: { restored_paths: [], truncated_message_count: 1 },
+      destination: { projectId: "p1", sessionId: "s1" },
+      restoredPrompt: "ok",
+      fallbackText: "ok",
+      preRewindDraft: "",
+      preRewindAttachmentIds: [],
+      pending: [],
+      rebuilt: false,
+      droppedCount: 0,
+      staging: { ok: true as const },
+      transcriptRefreshed: true,
+      draftRestored: true,
+      attachmentsCleared: true,
+      userEditedDuringRestore: false,
+    };
+    expect(isRewindRestorationComplete(failedRebuild)).toBe(false);
+    expect(rewindIncompleteMessage(failedRebuild)).toContain("restored attachments could not be read");
+
+    const failedPrompt = {
+      ...failedRebuild,
+      rebuilt: true,
+      restoredPrompt: null,
+    };
+    expect(isRewindRestorationComplete(failedPrompt)).toBe(false);
+    expect(rewindIncompleteMessage(failedPrompt)).toContain("restored prompt could not be read");
+  });
 });
 
 describe("restored attachment identity", () => {
   it("restages uploaded text and document blob IDs", () => {
-    const pending = pendingAttachmentsFromRestore({
+    const { pending } = restorePendingAttachments({
       projectId: "p1",
       sessionId: "destination",
       project: undefined,
@@ -278,7 +524,7 @@ describe("restored attachment identity", () => {
   });
 
   it("preserves a search hit's source session", () => {
-    const pending = pendingAttachmentsFromRestore({
+    const { pending } = restorePendingAttachments({
       projectId: "p1",
       sessionId: "destination",
       project: undefined,
@@ -302,7 +548,7 @@ describe("restored attachment identity", () => {
   });
 
   it("skips incomplete attachment identities", () => {
-    const pending = pendingAttachmentsFromRestore({
+    const { pending } = restorePendingAttachments({
       projectId: "p1",
       sessionId: "destination",
       project: undefined,

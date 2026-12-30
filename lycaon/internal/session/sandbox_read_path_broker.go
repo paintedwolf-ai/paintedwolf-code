@@ -220,7 +220,6 @@ func (b *WriteRootCheckpointBroker) hasCoveringReadGrant(rootSessionID, projectI
 	}
 	return false
 }
-
 // raiseReadPathCard builds and awaits a read-path checkpoint.
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	ctx context.Context, review sandboxPathReview,

@@ -100,8 +100,8 @@ func TestRecordReviewLoopVerdictPersistsAnchoredEvidence(t *testing.T) {
 		testutil.FailErr(t, "terminal", err)
 	}
 
-	recs, err := mgr.Verdicts.ListReviewLoopEvidenceForType(ctx, "sess-1", run.ID, "claims", evidence.GateTypeSurveyClaims)
-	testutil.FailErr(t, "ListReviewLoopEvidenceForType", err)
+	recs, err := mgr.Verdicts.ListReviewLoopEvidence(ctx, "sess-1", run.ID, "claims")
+	testutil.FailErr(t, "list review evidence", err)
 	if len(recs) != 1 {
 		t.Fatalf("records = %d want 1", len(recs))
 	}

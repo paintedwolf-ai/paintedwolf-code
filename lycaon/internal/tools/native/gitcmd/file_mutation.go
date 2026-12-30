@@ -174,13 +174,10 @@ func (r *fileMutation) stage(entries []git.IndexEntry, expected map[string]track
 	}
 	changed := result.Attempted && result.AfterObserved && result.Before.Index != result.After.Index
 	r.indexChanged = r.indexChanged || changed
-	if changed {
-		recordStaged(r.p.owners, r.tc.ChatSessionID(), r.repo.Root, paths)
-	}
 	if err != nil {
 		return err
 	}
-	if result.Status == git.OperationFailed {
+	if !result.Status.Succeeded() {
 		r.fail(max(result.ExitCode, 1), "%s", result.Diagnostics)
 		return nil
 	}

@@ -17,9 +17,13 @@ func beginProgramAttempt(ctx context.Context, ft *CommandFailureTracker, tc tool
 		return attempt, nil, nil
 	}
 	verification := &programVerificationSource{
-		identity: reader(),
+		identity:  reader(),
+		startSnap: captureVerificationStart(ctx, tc),
 		capture: func(ctx context.Context) commandSourceIdentity {
 			return captureVerificationSource(ctx, tc)
+		},
+		captureStartGen: func(ctx context.Context) tools.VerificationStartSnapshot {
+			return captureVerificationStart(ctx, tc)
 		},
 	}
 	return attempt, verification, nil

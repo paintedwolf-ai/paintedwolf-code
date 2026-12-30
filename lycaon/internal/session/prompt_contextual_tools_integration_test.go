@@ -187,8 +187,8 @@ func TestWorkerChildPromptUsesToolPolicy(t *testing.T) {
 		Prompt:    "implement feature",
 	})
 	testutil.FailErr(t, "fix.Mgr.SpawnChild failed", err)
-	profile, err := fix.Mgr.Profiles.ResolvePromptToolProfile(ctx, child.ID)
-	testutil.FailErr(t, "fix.Mgr.Profiles.ResolvePromptToolProfile failed", err)
+	profile, err := fix.Mgr.Profiles.PromptToolProfile(ctx, child)
+	testutil.FailErr(t, "fix.Mgr.Profiles.PromptToolProfile failed", err)
 	listed, err := fix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, child, profile)
 	testutil.FailErr(t, "list tools", err)
 	for _, meta := range listed {

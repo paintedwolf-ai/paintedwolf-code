@@ -46,7 +46,7 @@ func (s *Promotion) TryRunPromotion(ctx context.Context, projectID string) {
 		if p, err := s.Registry.Get(ctx, projectID); err == nil && p.Promotion == nil {
 			return
 		}
-		_, _, _ = s.runPromotion(ctx, projectID)
+		_, _, _ = s.runPromotion(ctx, projectID, nil)
 	})
 }
 
@@ -58,10 +58,19 @@ const (
 	draftPromoteCanceled
 )
 
+type promotionExpectation struct {
+	destPath string
+	initGit  bool
+}
+
+func (e *promotionExpectation) matches(p *project.Promotion) bool {
+	return p != nil && project.SamePath(p.DestinationPath, e.destPath) && p.InitGit == e.initGit
+}
+
 // runPromotion runs the project's save, reports where it is then, and returns the
 // project as it is then beside the typed outcome and error of a save that did not finish.
-func (s *Promotion) runPromotion(ctx context.Context, projectID string) (*project.Project, draftPromoteOutcome, error) {
-	p, outcome, err := s.executeDraftPromote(ctx, projectID)
+func (s *Promotion) runPromotion(ctx context.Context, projectID string, expected *promotionExpectation) (*project.Project, draftPromoteOutcome, error) {
+	p, outcome, err := s.executeDraftPromote(ctx, projectID, expected)
 	if err != nil {
 		logStoppedPromotion(ctx, projectID, err)
 		var readErr error
@@ -69,6 +78,10 @@ func (s *Promotion) runPromotion(ctx context.Context, projectID string) (*projec
 			slog.WarnContext(ctx, "project promotion ended without a report", "project_id", projectID, "err", readErr)
 			return nil, draftPromoteNone, err
 		}
+		if !errors.Is(err, project.ErrPromotionConflict) {
+			s.Projects.publishTransientProjectLifecycleEvent(context.WithoutCancel(ctx), wire.ProjectEventUpdated, p)
+		}
+		return p, outcome, err
 	}
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, p)
 	return p, outcome, err
@@ -90,7 +103,7 @@ func logStoppedPromotion(ctx context.Context, projectID string, err error) {
 // project is in use it records what the promotion waits for; whatever ends that
 // use calls TryRunPromotion. Once cancel is requested, no wait to save exists
 // and the cancellation runs without waiting for active work.
-func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *project.Project, _ draftPromoteOutcome, err error) {
+func (s *Promotion) executeDraftPromote(ctx context.Context, id string, expected *promotionExpectation) (_ *project.Project, _ draftPromoteOutcome, err error) {
 	before, err := s.Registry.Get(ctx, id)
 	if err != nil {
 		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
@@ -100,6 +113,9 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 	}
 	if before.Promotion == nil {
 		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
+	}
+	if expected != nil && !expected.matches(before.Promotion) {
+		return nil, draftPromoteNone, project.ErrPromotionConflict
 	}
 	if before.Promotion.CancelRequested {
 		p, err := s.cancelPromotion(ctx, id)
@@ -121,19 +137,25 @@ func (s *Promotion) executeDraftPromote(ctx context.Context, id string) (_ *proj
 		return nil, draftPromoteNone, gateErr
 	}
 	defer s.MutationGate.EndMutation(id)
+	before, err = s.Registry.Get(ctx, id)
+	if err != nil {
+		if _, confined := project.ClassifyPromotionRecoveryError(err); !confined {
+			s.Registry.SetPromotionOutcome(id, project.PromotionOutcome{StoreFailed: true})
+		}
+		return nil, draftPromoteNone, err
+	}
+	if before.Promotion == nil {
+		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
+	}
+	if expected != nil && !expected.matches(before.Promotion) {
+		return nil, draftPromoteNone, project.ErrPromotionConflict
+	}
 	var outcome project.PromotionOutcome
 	defer func() {
 		_, confined := project.ClassifyPromotionRecoveryError(err)
 		outcome.StoreFailed = err != nil && !confined
 		s.Registry.SetPromotionOutcome(id, outcome)
 	}()
-	before, err = s.Registry.Get(ctx, id)
-	if err != nil {
-		return nil, draftPromoteNone, err
-	}
-	if before.Promotion == nil {
-		return nil, draftPromoteNone, fmt.Errorf("%w: %s", project.ErrPromotionNotFound, id)
-	}
 	if before.Promotion.CancelRequested {
 		p, err := s.cancelPromotionLocked(ctx, id)
 		if err != nil {
@@ -205,7 +227,7 @@ func (s *Promotion) RecoverPromotions(ctx context.Context) error {
 	}
 	var recoveryErr error
 	for _, promotion := range promotions {
-		if _, _, runErr := s.runPromotion(ctx, promotion.ProjectID); runErr != nil {
+		if _, _, runErr := s.runPromotion(ctx, promotion.ProjectID, nil); runErr != nil {
 			if _, confined := project.ClassifyPromotionRecoveryError(runErr); !confined {
 				recoveryErr = errors.Join(recoveryErr, fmt.Errorf("project %s: %w", promotion.ProjectID, runErr))
 			}

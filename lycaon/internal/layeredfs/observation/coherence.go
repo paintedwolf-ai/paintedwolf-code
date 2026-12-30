@@ -125,7 +125,8 @@ func (c *CoherenceTracker) RecordWatcherOverflow(rootID string, reason string) [
 	}
 	for rID := range targetRoots {
 		t.store.rootGens[rID] = gen
-		t.coherence.overflowByRoot[rID] = append(t.coherence.overflowByRoot[rID], reason)
+		t.coherence.overflowGenByRoot[rID] = gen
+		t.coherence.pendingOverflowByRoot[rID] = append(t.coherence.pendingOverflowByRoot[rID], reason)
 	}
 	for i := range t.store.observations {
 		obs := &t.store.observations[i]
@@ -140,6 +141,7 @@ func (c *CoherenceTracker) RecordWatcherOverflow(rootID string, reason string) [
 		}
 		obs.Uncertain = true
 		obs.Provenance = ProvenanceUncertainOverflow
+		obs.Completeness = effectiveObservationCompleteness(t.facts.AttributionCompleteness, obs.Kind != layeredfs.ObserveRead || obs.SHA256 != "", true)
 		t.coherence.staleObsIDs[obs.ObservationID] = StaleReasonWatcherOverflowUncertain
 		t.coherence.pendingNotice[obs.Path] = struct{}{}
 		t.coherence.pendingObsRefs[obs.ObservationID] = struct{}{}
@@ -167,6 +169,88 @@ func (c *CoherenceTracker) RecordWatcherOverflow(rootID string, reason string) [
 	return events
 }
 
+// RecordWatchOpening processes a pure watcher opening resync at openingEpoch.
+// Observations and bindings taken before openingEpoch become uncertain;
+// observations and bindings taken at or after openingEpoch stay fresh.
+func (c *CoherenceTracker) RecordWatchOpening(rootID string, openingEpoch WatchEpoch, reason string) []InvalidationEvent {
+	if !openingEpoch.Valid() {
+		return c.RecordWatcherOverflow(rootID, reason)
+	}
+	t := c.tr
+	if reason == "" {
+		reason = "opening_bind"
+	}
+	t.mu.Lock()
+	targetRoots := map[string]struct{}{}
+	if rootID != "" {
+		targetRoots[rootID] = struct{}{}
+	} else {
+		for id := range t.rootsByID {
+			targetRoots[id] = struct{}{}
+		}
+		for _, obs := range t.store.observations {
+			targetRoots[obs.Path.RootID] = struct{}{}
+		}
+	}
+	for rID := range targetRoots {
+		if existing := t.coherence.openingEpochByRoot[rID]; !existing.Valid() || existing.Before(openingEpoch) {
+			t.coherence.openingEpochByRoot[rID] = openingEpoch
+		}
+	}
+	anyAffected := false
+	for i := range t.store.observations {
+		obs := &t.store.observations[i]
+		if obs.Layer != layeredfs.LayerTrunk {
+			continue
+		}
+		if _, match := targetRoots[obs.Path.RootID]; !match && rootID != "" {
+			continue
+		}
+		if isPrivateOrRetainedPathLocked(t, obs.Path) {
+			continue
+		}
+		if !obs.WatchEpoch.Before(openingEpoch) {
+			continue
+		}
+		obs.Uncertain = true
+		obs.Provenance = ProvenanceUncertainOverflow
+		obs.Completeness = effectiveObservationCompleteness(t.facts.AttributionCompleteness, obs.Kind != layeredfs.ObserveRead || obs.SHA256 != "", true)
+		t.coherence.staleObsIDs[obs.ObservationID] = StaleReasonWatcherOverflowUncertain
+		t.coherence.pendingNotice[obs.Path] = struct{}{}
+		t.coherence.pendingObsRefs[obs.ObservationID] = struct{}{}
+		anyAffected = true
+	}
+	var events []InvalidationEvent
+	if anyAffected {
+		advanceGenerationLocked(t, rootID, 0)
+		gen := t.store.sourceGen
+		for rID := range targetRoots {
+			t.store.rootGens[rID] = gen
+			t.coherence.pendingOverflowByRoot[rID] = append(t.coherence.pendingOverflowByRoot[rID], reason)
+		}
+		if t.facts.Live() && t.facts.SupportsInvalidation {
+			for rID := range targetRoots {
+				events = append(events, InvalidationEvent{
+					Kind:             InvalidateAllUncertain,
+					ViewID:           t.viewID,
+					Path:             layeredfs.QualifiedPath{RootID: rID, Rel: "."},
+					SourceGeneration: gen,
+					Reason:           reason,
+				})
+			}
+		}
+	}
+	sinks := append([]InvalidationSink(nil), t.invalidationSinks...)
+	t.mu.Unlock()
+
+	for _, inv := range events {
+		for _, sink := range sinks {
+			sink.Invalidate(inv)
+		}
+	}
+	return events
+}
+
 // ConsumeTrunkChangedNotice returns and clears the pending trunk.changed notification for the next model request.
 func (c *CoherenceTracker) ConsumeTrunkChangedNotice() (*TrunkChangedNotice, bool) {
 	t := c.tr
@@ -178,11 +262,12 @@ func (c *CoherenceTracker) ConsumeTrunkChangedNotice() (*TrunkChangedNotice, boo
 	}
 	t.coherence.pendingNotice = make(map[layeredfs.QualifiedPath]struct{})
 	t.coherence.pendingObsRefs = make(map[string]struct{})
+	t.coherence.pendingOverflowByRoot = make(map[string][]string)
 	return notice, true
 }
 
 func buildNoticeLocked(t *Tracker) (*TrunkChangedNotice, bool) {
-	if len(t.coherence.pendingNotice) == 0 && len(t.coherence.overflowByRoot) == 0 {
+	if len(t.coherence.pendingNotice) == 0 && len(t.coherence.pendingOverflowByRoot) == 0 {
 		return nil, false
 	}
 	paths := make([]layeredfs.QualifiedPath, 0, len(t.coherence.pendingNotice))
@@ -197,9 +282,14 @@ func buildNoticeLocked(t *Tracker) (*TrunkChangedNotice, bool) {
 	}
 	sort.Strings(refs)
 
+	rootIDs := make([]string, 0, len(t.coherence.pendingOverflowByRoot))
+	for rID := range t.coherence.pendingOverflowByRoot {
+		rootIDs = append(rootIDs, rID)
+	}
+	sort.Strings(rootIDs)
 	var reasons []string
-	for _, rList := range t.coherence.overflowByRoot {
-		reasons = append(reasons, rList...)
+	for _, rID := range rootIDs {
+		reasons = append(reasons, t.coherence.pendingOverflowByRoot[rID]...)
 	}
 	return &TrunkChangedNotice{
 		EventType:            TrunkChangedEventType,

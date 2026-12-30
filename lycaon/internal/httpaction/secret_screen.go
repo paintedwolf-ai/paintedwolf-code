@@ -156,7 +156,7 @@ func screenRequest(ctx context.Context, deps Deps, spec requestSpec, args map[st
 		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": match.RuleID, "host": destinationLabel, "shape": match.GenericShape,
 		}}
-		toolrejection.AttachUserGuidance(reject, resolution.Guidance)
+		reject = toolrejection.WithUserGuidance(reject, resolution.Guidance)
 		return outboundRequest{}, reject
 	}
 	if resolution.Decision != secretmatch.SendRedacted {

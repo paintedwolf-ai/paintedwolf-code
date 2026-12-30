@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/runstate/runstatetest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -208,8 +209,8 @@ func TestAnExitThatRunsAgainEndsOnlyItsOwnRun(t *testing.T) {
 					parent, err = mgr.Store.Runs.Get(ctx, parent.ID)
 					testutil.FailErr(t, "reload parent", err)
 					parent.Status = api.WorkflowRunStatusPausedOnChild
-					testutil.FailErr(t, "pause the parent", mgr.Store.State.Update(ctx, parent))
-					testutil.FailErr(t, "create the child", mgr.Store.State.CreateState(ctx, target, "", nil))
+					testutil.FailErr(t, "pause the parent", runstatetest.Save(ctx, mgr.Store, parent))
+					testutil.FailErr(t, "create the child", runstatetest.Start(ctx, mgr.Store, target, "", nil))
 				}
 
 				exitID := uuid.NewString()

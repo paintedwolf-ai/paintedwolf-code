@@ -50,10 +50,9 @@ type Workspace interface {
 	SettingsRoots(context.Context, *api.Session) []string
 }
 type WorkflowDomains struct {
-	Ambient    WorkflowAmbient
-	Blueprints WorkflowBlueprints
-	Policy     WorkflowPolicy
-	Runs       WorkflowRuns
+	Ambient WorkflowAmbient
+	Policy  WorkflowPolicy
+	Runs    WorkflowRuns
 }
 type WorkflowPolicy interface {
 	PolicySnapshot(context.Context, string) (toolpolicy.WorkflowSnapshot, error)
@@ -68,9 +67,6 @@ type WorkflowPolicy interface {
 }
 type WorkflowAmbient interface {
 	ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
-}
-type WorkflowBlueprints interface {
-	ActivePlan(ctx context.Context, sessionID string) (planID, content string, ok bool)
 }
 type WorkflowRuns interface {
 	ActiveBySession(context.Context, string) (*api.WorkflowRun, error)

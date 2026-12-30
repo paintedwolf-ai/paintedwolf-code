@@ -113,7 +113,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if err := walkMutationTree(ctx, root, base, ".", nil, leave, inspect, nil, memory); err != nil {
 		return err
 	}
-	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), 0o755)
+	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), nil)
 	result.Effects += created
 	if err != nil {
 		return err
@@ -130,7 +130,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 				toChild := projectpaths.ChildResolved(tc, destination, rel)
 				if !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
 					projectpaths.RecordResolvedMutation(ctx, tc, toChild)
-					created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(toChild), 0o755)
+					created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(toChild), nil)
 					result.Effects += created
 					return err
 				}
@@ -139,7 +139,7 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 			if err != nil {
 				return err
 			}
-			created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), 0o755)
+			created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), nil)
 			result.Effects += created
 			return err
 		}

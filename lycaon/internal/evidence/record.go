@@ -33,8 +33,8 @@ type Record struct {
 	Custody          FileCustody // workspace file custody state and cross-kind replacement sequence
 
 	recordPathIndex
-	urls              recordURLs                // addresses beyond the primary URL
-	sourceRowIndex    int                       // 0-based position in source highlights/anchors array when minted
+	urls              recordURLs // addresses beyond the primary URL
+	sourceRowIndex    int        // 0-based position in source highlights/anchors array when minted
 	hasSourceRowIndex bool
 
 	// Gate/inspector fields — populated when GateType != "" (scan verify/security rows).

@@ -2,7 +2,10 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
 // StashPopResult holds the resolved stash object and the results of the apply
@@ -14,10 +17,9 @@ type StashPopResult struct {
 	DropAttempted bool
 }
 
-// PopStashWith resolves ref once to its object ID, applies that object via
-// operate, and drops it only when apply returns a Succeeded() status. When
-// apply ends in conflicts or fails, PopStashWith stops without requesting a
-// drop and returns both step results.
+// PopStashWith resolves ref once to its object ID, verifies that commit does
+// not appear multiple times in the stash list, applies that object via
+// operate, and drops it only when apply returns a Succeeded() status.
 func PopStashWith(
 	ctx context.Context,
 	root, ref string,
@@ -35,6 +37,18 @@ func PopStashWith(
 	if oid == "" {
 		return StashPopResult{
 			Applied: OperationResult{Status: OperationFailed},
+		}, nil
+	}
+	if dup, err := stashOIDCount(ctx, root, oid); err != nil {
+		return StashPopResult{}, err
+	} else if dup > 1 {
+		return StashPopResult{
+			OID: oid,
+			Applied: OperationResult{
+				Status:      OperationFailed,
+				ExitCode:    1,
+				Diagnostics: fmt.Sprintf("stash commit %s appears %d times in refs/stash; refusing ambiguous pop before apply", oid, dup),
+			},
 		}, nil
 	}
 	out := StashPopResult{OID: oid}
@@ -56,4 +70,21 @@ func PopStashWith(
 	})
 	out.Dropped = dropped
 	return out, dropErr
+}
+
+func stashOIDCount(ctx context.Context, root, oid string) (int, error) {
+	out, code, err := gitexec.Run(ctx, root, []string{"rev-list", "-g", "--format=%H", "refs/stash"}, hermeticOpts(0))
+	if err != nil {
+		return 0, err
+	}
+	if code != 0 {
+		return 0, nil
+	}
+	count := 0
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if strings.TrimSpace(line) == oid {
+			count++
+		}
+	}
+	return count, nil
 }

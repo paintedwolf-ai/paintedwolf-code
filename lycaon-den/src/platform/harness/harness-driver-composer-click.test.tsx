@@ -55,12 +55,12 @@ describe("harness sendPrompt mounted Composer click correlation", () => {
           turn_clocks: {},
           turn_loads: {},
         }),
-      sendPrompt: vi.fn().mockResolvedValue({
+      sendPrompt: vi.fn(async (_sessionId: string, req: { operation_id: string }) => ({
         status: "queued" as const,
-        operation_id: "op-real-click",
+        operation_id: req.operation_id,
         message_id: "real-click-msg",
         session_revision: 3,
-      }),
+      })),
       getSession: vi.fn().mockResolvedValue(idle),
       getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
       listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),

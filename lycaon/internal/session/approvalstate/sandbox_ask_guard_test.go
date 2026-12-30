@@ -48,7 +48,7 @@ func TestAskGuardCoalescesAcrossBothRuntimes(t *testing.T) {
 				t.Fatalf("concurrent ask = %v/%q, want join on cp-1", begin, existing)
 			}
 
-			gate.Finish("root", tc.key)
+			gate.FinishCheckpoint("root", tc.key, "cp-1")
 			if begin, _ := gate.Begin("root", tc.key, "call-3"); begin != SandboxAskMint {
 				t.Fatalf("after settlement = %v, want mint", begin)
 			}
@@ -65,7 +65,8 @@ func TestAskGuardKeepsCapabilitiesApart(t *testing.T) {
 	portKey := mustAskKey(t, PortAskKey, "any")
 
 	paths.Begin("root", writeKey, "call-1")
-	paths.Finish("root", writeKey)
+	paths.RegisterPending("root", writeKey, "cp-1")
+	paths.FinishCheckpoint("root", writeKey, "cp-1")
 
 	if begin, _ := listens.Begin("root", portKey, "call-2"); begin != SandboxAskMint {
 		t.Fatalf("listen ask after a write-root denial = %v, want mint", begin)
@@ -153,7 +154,8 @@ func TestReleaseRunClearsPendingReviews(t *testing.T) {
 	runtime := NewSandboxPathGrantRuntime()
 	key := mustAskKey(t, WritePathAskKey, "/tmp/denied")
 	runtime.Begin("root", key, "call-1")
-	runtime.Finish("root", key)
+	runtime.RegisterPending("root", key, "cp-1")
+	runtime.FinishCheckpoint("root", key, "cp-1")
 
 	runtime.ReleaseRun("root")
 	if begin, _ := runtime.Begin("root", key, "call-2"); begin != SandboxAskMint {

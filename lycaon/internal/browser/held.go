@@ -239,6 +239,10 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
+	results, err = projectActionResults(ctx, h.Projector, h.CaptureScope, results)
+	if err != nil {
+		return ActReport{}, err
+	}
 	evidence, err := projectEvidence(ctx, h.Projector, h.CaptureScope, h.Evidence.since(mark))
 	if err != nil {
 		return ActReport{}, err
@@ -272,6 +276,15 @@ func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResu
 
 // Filmstrip runs actions while collecting per-settle frames (keeps page open).
 func (h *HeldPage) Filmstrip(ctx context.Context, actions []CaptureAction, selector, caption string) (CaptureResult, error) {
+	return h.filmstripWithObserver(ctx, actions, selector, caption, nil)
+}
+
+func (h *HeldPage) filmstripWithObserver(
+	ctx context.Context,
+	actions []CaptureAction,
+	selector, caption string,
+	onAction func(CaptureAction, json.RawMessage),
+) (CaptureResult, error) {
 	if h == nil || h.Page == nil {
 		return CaptureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
@@ -288,7 +301,7 @@ func (h *HeldPage) Filmstrip(ctx context.Context, actions []CaptureAction, selec
 		CaptureScope: h.CaptureScope,
 	}
 	target := captureTarget{URL: h.TargetURL, Origin: h.Origin, RootDir: h.RootDir}
-	out, err := captureFilmstrip(ctx, page, req, target, h.Width, h.Height, h, h.WaitIdle, h.Projector)
+	out, err := captureFilmstrip(ctx, page, req, target, h.Width, h.Height, h, h.WaitIdle, h.Projector, onAction)
 	out.RoutesActive = h.drive.routes.len()
 	return out, err
 }
@@ -323,6 +336,17 @@ func (h *HeldPage) Close(ctx context.Context) error {
 		h.proxy = nil
 	}
 	return errors.Join(mountErr, pageErr, proxyErr)
+}
+
+func previewActionObserver(preview *CapturePreview, active bool) (func(CaptureAction, json.RawMessage), func()) {
+	if preview == nil || preview.Action == nil || !active {
+		return nil, func() {}
+	}
+	if preview.Driving != nil {
+		preview.Driving(true)
+		return preview.Action, func() { preview.Driving(false) }
+	}
+	return preview.Action, func() {}
 }
 
 // Capture opens, drives, snapshots, and closes one page.
@@ -386,19 +410,15 @@ func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (Captur
 	defer h.downloads.wait(ctx)
 
 	if req.Mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
-		return h.Filmstrip(ctx, req.Actions, req.Selector, req.Caption)
+		onAction, finishDriving := previewActionObserver(req.Preview, true)
+		defer finishDriving()
+		return h.filmstripWithObserver(ctx, req.Actions, req.Selector, req.Caption, onAction)
 	}
 	if req.Mode == CaptureModeTimeline {
 		return h.timelineCapture(ctx, req)
 	}
-	var onAction func(CaptureAction, json.RawMessage)
-	if req.Preview != nil && req.Preview.Action != nil && len(req.Actions) > 0 {
-		if req.Preview.Driving != nil {
-			req.Preview.Driving(true)
-			defer req.Preview.Driving(false)
-		}
-		onAction = req.Preview.Action
-	}
+	onAction, finishDriving := previewActionObserver(req.Preview, len(req.Actions) > 0)
+	defer finishDriving()
 	report, err := h.Act(ctx, req.Actions, onAction)
 	if err != nil {
 		return CaptureResult{
@@ -418,24 +438,23 @@ func (h *HeldPage) captureDrive(ctx context.Context, req CaptureRequest) (Captur
 // timelineCapture records the drive, then reads the settled page's state for the result.
 // A failed step returns the recording beside its rejection, as Record does.
 func (h *HeldPage) timelineCapture(ctx context.Context, req CaptureRequest) (CaptureResult, error) {
-	var onAction func(CaptureAction, json.RawMessage)
-	if req.Preview != nil && req.Preview.Action != nil {
-		if req.Preview.Driving != nil {
-			req.Preview.Driving(true)
-			defer req.Preview.Driving(false)
-		}
-		onAction = req.Preview.Action
-	}
+	onAction, finishDriving := previewActionObserver(req.Preview, true)
+	defer finishDriving()
 	rec, err := h.Record(ctx, req.Actions, req.Record, onAction)
 	if err != nil {
 		if !rec.Recorded() {
 			return CaptureResult{}, err
 		}
-		return CaptureResult{
+		partial := CaptureResult{
 			PageEvidence: rec.Evidence, RoutesActive: rec.RoutesActive,
 			Mime: timelinearchive.Mime, Bytes: rec.Archive, Width: h.Width, Height: h.Height,
 			ActionLog: rec.Results, Coverage: rec.Coverage, Timeline: rec.Report(),
-		}, err
+		}
+		projected, perr := projectCaptureResult(ctx, h.Projector, h.CaptureScope, partial)
+		if perr != nil {
+			return CaptureResult{}, errors.Join(err, perr)
+		}
+		return projected, err
 	}
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
 	defer cancel()

@@ -23,7 +23,6 @@ type WorkflowDomains struct {
 	Runs       WorkflowRuns
 	Policy     WorkflowPolicy
 	Ambient    WorkflowAmbient
-	Blueprints WorkflowBlueprints
 	Batch      WorkflowBatch
 	Slash      WorkflowSlash
 	Requests   WorkflowRequests
@@ -65,10 +64,6 @@ type WorkflowPolicy interface {
 type WorkflowAmbient interface {
 	ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error)
 	PhaseTouchPaths(ctx context.Context, sessionID string) ([]string, error)
-}
-
-type WorkflowBlueprints interface {
-	ActivePlan(ctx context.Context, sessionID string) (planID, content string, ok bool)
 }
 
 type WorkflowBatch interface {
@@ -200,7 +195,7 @@ func (m *Host) SetWorkflowDomains(v *WorkflowDomains) {
 	m.Coordinator.Closeout.SetWorkflow(&closeoutassembly.WorkflowDomains{Policy: v.Policy, Runs: v.Runs})
 	m.Verification.Evidence.SetWorkflow(v.Runs)
 	m.Runner.Settlement.SetWorkflow(&turnsettlement.WorkflowDomains{Phases: v.Phases, Policy: v.Policy, Reports: v.Reports})
-	m.Coordinator.Guards.SetWorkflow(&turnguards.WorkflowDomains{Ambient: v.Ambient, Blueprints: v.Blueprints, Policy: v.Policy, Runs: v.Runs})
+	m.Coordinator.Guards.SetWorkflow(&turnguards.WorkflowDomains{Ambient: v.Ambient, Policy: v.Policy, Runs: v.Runs})
 	m.Runner.Transcript.SetWorkflow(&transcript.WorkflowDomains{Feedback: v.Feedback, Transcript: v.Transcript})
 	m.Verification.SetWorkflow(v.Policy)
 	m.Coordinator.Batch.SetWorkflow(v.Batch)

@@ -104,7 +104,7 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
                 // Attachment was genuinely removed while putBlob was in flight; clear only
                 // the stored composition if still at or below savedRevision without touching
                 // any newer draft waiting to save, then sweep unreferenced bytes.
-                void clearCompositionIfUnchanged(savedId, savedRevision)
+                void clearCompositionIfUnchanged(savedId, savedRevision, snapshotRecord ?? undefined)
                   .then(() => sweepHomeOutbox())
                   .catch(() => undefined);
               }
