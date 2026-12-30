@@ -337,3 +337,19 @@ describe("receipt scopes", () => {
   expect(parts(createCommandActivityProjection()([entry("plain")])).map(row => row.commandActivity?.receiptScopes)).toEqual([undefined]);
  });
 });
+
+it("does not attach an output read without a host handle to an earlier launch", () => {
+ const project = createCommandActivityProjection();
+ const launch = entry("launch", [fact("job", { label: "Run process", job_handle: "job-1" })]);
+ const withHandle = entry("out-1", undefined, "read_process_output");
+ if (withHandle.kind === "tool") withHandle.part.args = { process_id: "job-1" };
+ const attached = parts(project([launch, withHandle]));
+ expect(attached).toHaveLength(1);
+ expect(attached[0]!.commandActivity?.outputReads).toBe(1);
+
+ const withoutHandle = entry("out-1", undefined, "read_process_output");
+ if (withoutHandle.kind === "tool") withoutHandle.part.args = {};
+ const rows = parts(project([launch, withoutHandle]));
+ expect(rows.map((row) => row.id)).toEqual(["launch", "out-1"]);
+ expect(rows[0]!.commandActivity?.outputReads).toBeUndefined();
+});
