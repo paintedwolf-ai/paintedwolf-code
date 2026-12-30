@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -210,101 +209,108 @@ func TestRecoverOpenRunsChildFailureReloadDistinguishesTransientFromMissing(t *t
 	})
 }
 
+type childReloadFixture struct {
+	mgr      *RunManager
+	store    *runstate.Repository
+	parentID string
+	childID  string
+	fault    *failNthGetRun
+}
+
+func newChildReloadFixture(t *testing.T, includeChildManifest bool, readErr error, failUntil int) childReloadFixture {
+	t.Helper()
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "reconcile_child_healthy.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	sessStore := store.NewSQL(sqlDB)
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	parentManifest := workflowdef.Manifest{
+		ID:       "parent-healthy-test",
+		Version:  "1.0.0",
+		Name:     "Parent Healthy Test",
+		Phases:   []string{"execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "execute",
+				ActivityLabel: "Execute",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-healthy-wf", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	childManifest := simpleChildManifest("child-healthy-wf")
+	regMap := map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): workflowdef.FinalizeManifest(parentManifest),
+	}
+	if includeChildManifest {
+		regMap[workflowdef.ManifestKey(childManifest.ID, childManifest.Version)] = workflowdef.FinalizeManifest(childManifest)
+	}
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, workflowdef.NewRegistry(regMap), nil)
+	setTestRegistry(t, mgr, nil, conditionstest.Dependencies())
+
+	parentID := "parent-healthy-1"
+	childID := "child-healthy-1"
+	parent := &api.WorkflowRun{
+		ID:              parentID,
+		SessionID:       sess.ID,
+		WorkflowID:      parentManifest.ID,
+		WorkflowVersion: parentManifest.Version,
+		Status:          api.WorkflowRunStatusPausedOnChild,
+		CurrentPhase:    "execute",
+		Revision:        1,
+	}
+	child := &api.WorkflowRun{
+		ID:              childID,
+		SessionID:       sess.ID,
+		ParentRunID:     &parentID,
+		WorkflowID:      childManifest.ID,
+		WorkflowVersion: childManifest.Version,
+		Status:          api.WorkflowRunStatusRunning,
+		CurrentPhase:    "work",
+		Revision:        1,
+	}
+	testutil.FailErr(t, "create parent", wfStore.State.CreateState(ctx, parent, sess.WorkspacePath, SetChildRunIDVar(nil, childID)))
+	testutil.FailErr(t, "create child", wfStore.State.CreateState(ctx, child, sess.WorkspacePath, nil))
+
+	// Allow the parent to load its child, then fail the read in reconcileRun(child).
+	fault := &failNthGetRun{
+		RunsRepository: mgr.Children.Runs,
+		targetID:       childID,
+		failFrom:       2,
+		failUntil:      failUntil,
+		err:            readErr,
+	}
+	mgr.Children.Runs = fault
+	return childReloadFixture{mgr: mgr, store: wfStore, parentID: parentID, childID: childID, fault: fault}
+}
+
 func TestRecoverOpenRunsReconcilesHealthyChildAfterTransientErrorAndRetriesInBackground(t *testing.T) {
 	t.Parallel()
 
-	setupHealthyParentChild := func(t *testing.T, childStatus api.WorkflowRunStatus, includeChildManifest bool) (context.Context, *db.Store, *RunManager, *runstate.Repository, string, string) {
-		t.Helper()
-		ctx := t.Context()
-		sqlDB := testdbfixture.Open(t, "reconcile_child_healthy.db")
-		testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
-		sessStore := store.NewSQL(sqlDB)
-		sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: testdbseed.DefaultProjectID}, testdbseed.DefaultProjectID)
-		testutil.FailErr(t, "create session", err)
-
-		parentManifest := workflowdef.Manifest{
-			ID:       "parent-healthy-test",
-			Version:  "1.0.0",
-			Name:     "Parent Healthy Test",
-			Phases:   []string{"execute", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-			PhaseDefs: []workflowdef.PhaseDef{
-				{
-					ID:            "execute",
-					ActivityLabel: "Execute",
-					InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
-						WorkflowID: "child-healthy-wf", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
-					},
-					InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
-					CompleteWhen:  "gates_satisfied",
-					Gates:         []string{"child_run_complete"},
-					Next:          "done",
-				},
-				{ID: "done", ActivityLabel: "Done", Terminal: true},
-			},
-		}
-		childManifest := simpleChildManifest("child-healthy-wf")
-		regMap := map[string]workflowdef.Manifest{
-			workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): workflowdef.FinalizeManifest(parentManifest),
-		}
-		if includeChildManifest {
-			regMap[workflowdef.ManifestKey(childManifest.ID, childManifest.Version)] = workflowdef.FinalizeManifest(childManifest)
-		}
-		wfStore := testRunStore(t, sqlDB)
-		mgr := NewManager(wfStore, sessStore, workflowdef.NewRegistry(regMap), nil)
-		setTestRegistry(t, mgr, nil, conditionstest.Dependencies())
-
-		parentID := "parent-healthy-1"
-		childID := "child-healthy-1"
-		parent := &api.WorkflowRun{
-			ID:              parentID,
-			SessionID:       sess.ID,
-			WorkflowID:      parentManifest.ID,
-			WorkflowVersion: parentManifest.Version,
-			Status:          api.WorkflowRunStatusPausedOnChild,
-			CurrentPhase:    "execute",
-			Revision:        1,
-		}
-		child := &api.WorkflowRun{
-			ID:              childID,
-			SessionID:       sess.ID,
-			ParentRunID:     &parentID,
-			WorkflowID:      childManifest.ID,
-			WorkflowVersion: childManifest.Version,
-			Status:          childStatus,
-			CurrentPhase:    "work",
-			Revision:        1,
-		}
-		if childStatus.IsTerminal() {
-			now := time.Now().UTC()
-			child.CompletedAt = &now
-		}
-		testutil.FailErr(t, "create parent", wfStore.State.CreateState(ctx, parent, sess.WorkspacePath, SetChildRunIDVar(nil, childID)))
-		testutil.FailErr(t, "create child", wfStore.State.CreateState(ctx, child, sess.WorkspacePath, nil))
-		return ctx, sqlDB, mgr, wfStore, parentID, childID
-	}
-
 	t.Run("storage error clearing after second try leaves nothing held", func(t *testing.T) {
 		t.Parallel()
-		ctx, _, mgr, wfStore, parentID, childID := setupHealthyParentChild(t, api.WorkflowRunStatusRunning, true)
+		ctx := t.Context()
+		// The first reload also fails. Storage recovers on the fourth read.
+		f := newChildReloadFixture(t, true, errors.New("transient sqlite busy"), 3)
 
-		// Call 1 loads child in reconcilePausedOnChild; calls 2 and 3 fail
-		// reconcileRun(child) and the first reload transiently before storage recovers.
-		mgr.Children.Runs = &failNthGetRun{
-			RunsRepository: mgr.Children.Runs,
-			targetID:       childID,
-			failFrom:       2,
-			failUntil:      3,
-			err:            errors.New("transient sqlite busy"),
-		}
-		testutil.FailErr(t, "RecoverOpenRuns with brief transient error", mgr.Children.RecoverOpenRuns(ctx))
+		testutil.FailErr(t, "RecoverOpenRuns with brief transient error", f.mgr.Children.RecoverOpenRuns(ctx))
 
-		parentAfter, err := wfStore.Runs.Get(ctx, parentID)
+		parentAfter, err := f.store.Runs.Get(ctx, f.parentID)
 		testutil.FailErr(t, "get parent", err)
 		if parentAfter.Status != api.WorkflowRunStatusPausedOnChild {
 			t.Fatalf("parent status = %q (pause_reason=%q), want paused_on_child", parentAfter.Status, parentAfter.PauseReason)
 		}
-		childAfter, err := wfStore.Runs.Get(ctx, childID)
+		childAfter, err := f.store.Runs.Get(ctx, f.childID)
 		testutil.FailErr(t, "get child", err)
 		if childAfter.Status != api.WorkflowRunStatusRunning {
 			t.Fatalf("child status = %q (pause_reason=%q), want running", childAfter.Status, childAfter.PauseReason)
@@ -313,25 +319,18 @@ func TestRecoverOpenRunsReconcilesHealthyChildAfterTransientErrorAndRetriesInBac
 
 	t.Run("storage error clearing after startup reconciles in background", func(t *testing.T) {
 		t.Parallel()
-		ctx, _, mgr, wfStore, parentID, childID := setupHealthyParentChild(t, api.WorkflowRunStatusRunning, false)
-
-		fault := &failNthGetRun{
-			RunsRepository: mgr.Children.Runs,
-			targetID:       childID,
-			failFrom:       2,
-			err:            errors.New("transient sqlite busy"),
-		}
-		mgr.Children.Runs = fault
+		ctx := t.Context()
+		f := newChildReloadFixture(t, false, errors.New("transient sqlite busy"), 0)
 
 		// Startup recovery returns without blocking on the persistent transient read error.
-		testutil.FailErr(t, "RecoverOpenRuns", mgr.Children.RecoverOpenRuns(ctx))
+		testutil.FailErr(t, "RecoverOpenRuns", f.mgr.Children.RecoverOpenRuns(ctx))
 
-		parentAtBoot, err := wfStore.Runs.Get(ctx, parentID)
+		parentAtBoot, err := f.store.Runs.Get(ctx, f.parentID)
 		testutil.FailErr(t, "get parent at boot", err)
 		if parentAtBoot.Status != api.WorkflowRunStatusPausedOnChild {
 			t.Fatalf("parent at boot = %q, want paused_on_child", parentAtBoot.Status)
 		}
-		childAtBoot, err := wfStore.Runs.Get(ctx, childID)
+		childAtBoot, err := f.store.Runs.Get(ctx, f.childID)
 		testutil.FailErr(t, "get child at boot", err)
 		if childAtBoot.Status != api.WorkflowRunStatusRunning {
 			t.Fatalf("child at boot = %q, want running", childAtBoot.Status)
@@ -340,21 +339,21 @@ func TestRecoverOpenRunsReconcilesHealthyChildAfterTransientErrorAndRetriesInBac
 		// Once storage recovers after startup, the background recovery runner settles the child.
 		runnerDone := make(chan error, 1)
 		go func() {
-			runnerDone <- mgr.Children.RunDeferredRecoveries(ctx)
+			runnerDone <- f.mgr.Children.RunDeferredRecoveries(ctx)
 		}()
-		fault.clear()
+		f.fault.clear()
 		select {
 		case err := <-runnerDone:
 			testutil.FailErr(t, "RunDeferredRecoveries", err)
 		case <-time.After(2 * time.Second):
 			t.Fatal("RunDeferredRecoveries did not finish after storage recovered")
 		}
-		childNow, err := wfStore.Runs.Get(ctx, childID)
+		childNow, err := f.store.Runs.Get(ctx, f.childID)
 		testutil.FailErr(t, "get child after background settle", err)
 		if childNow.Status != api.WorkflowRunStatusPaused || childNow.PauseReason != PauseReasonRecoveryHeld {
 			t.Fatalf("child status after background retry = (%q, %q), want (paused, %q)", childNow.Status, childNow.PauseReason, PauseReasonRecoveryHeld)
 		}
-		parentNow, pErr := wfStore.Runs.Get(ctx, parentID)
+		parentNow, pErr := f.store.Runs.Get(ctx, f.parentID)
 		testutil.FailErr(t, "get parent after background settle", pErr)
 		if parentNow.Status != api.WorkflowRunStatusPausedOnChild {
 			t.Fatalf("parent after background settle = %q, want paused_on_child", parentNow.Status)
@@ -363,25 +362,18 @@ func TestRecoverOpenRunsReconcilesHealthyChildAfterTransientErrorAndRetriesInBac
 
 	t.Run("undecodable child row is held immediately without retry", func(t *testing.T) {
 		t.Parallel()
-		ctx, _, mgr, wfStore, parentID, childID := setupHealthyParentChild(t, api.WorkflowRunStatusRunning, true)
-
+		ctx := t.Context()
 		decodeErr := json.Unmarshal([]byte("{not-json"), new(any))
-		counter := &failNthGetRun{
-			RunsRepository: mgr.Children.Runs,
-			targetID:       childID,
-			failFrom:       2,
-			err:            decodeErr,
-		}
-		mgr.Children.Runs = counter
+		f := newChildReloadFixture(t, true, decodeErr, 0)
 
-		testutil.FailErr(t, "RecoverOpenRuns with undecodable child row", mgr.Children.RecoverOpenRuns(ctx))
+		testutil.FailErr(t, "RecoverOpenRuns with undecodable child row", f.mgr.Children.RecoverOpenRuns(ctx))
 
-		parentAfter, err := wfStore.Runs.Get(ctx, parentID)
+		parentAfter, err := f.store.Runs.Get(ctx, f.parentID)
 		testutil.FailErr(t, "get parent after undecodable child", err)
 		if parentAfter.Status != api.WorkflowRunStatusPaused || parentAfter.PauseReason != PauseReasonRecoveryHeld {
 			t.Fatalf("parent after undecodable child = (%q, %q), want (paused, %q)", parentAfter.Status, parentAfter.PauseReason, PauseReasonRecoveryHeld)
 		}
-		if got := counter.callCount(); got > 3 {
+		if got := f.fault.callCount(); got > 3 {
 			t.Fatalf("undecodable child row read %d times, want <= 3 (no transient retries)", got)
 		}
 	})
