@@ -1,7 +1,7 @@
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { QueueItem } from "../../api/types.ts";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
@@ -42,6 +42,11 @@ export function QueuePopover(props: Props) {
   const [open, setOpen] = createSignal(true);
   const [editingId, setEditingId] = createSignal<string | null>(null);
   const [editDraft, setEditDraft] = createSignal("");
+  let draftText = "";
+  const setDraft = (next: string) => {
+    draftText = next;
+    setEditDraft(next);
+  };
   let editSeq = 0;
   let savingEditSeq: number | null = null;
   const [dragIndex, setDragIndex] = createSignal<number | null>(null);
@@ -95,7 +100,7 @@ export function QueuePopover(props: Props) {
     editSeq += 1;
     savingEditSeq = null;
     setEditingId(null);
-    setEditDraft("");
+    setDraft("");
     props.onEndArrange();
     if (restore) restoreRow(id);
   };
@@ -107,7 +112,7 @@ export function QueuePopover(props: Props) {
       return id != null && !props.items.some((item) => item.id === id);
     },
     (missing) => {
-      if (missing) closeEdit();
+      if (missing) untrack(closeEdit);
     },
   );
 
@@ -117,7 +122,7 @@ export function QueuePopover(props: Props) {
     closeEdit();
     editSeq += 1;
     savingEditSeq = null;
-    setEditDraft(item.text);
+    setDraft(item.text);
     setEditingId(item.id);
     props.onBeginArrange();
     queueMicrotask(() => {
@@ -138,7 +143,7 @@ export function QueuePopover(props: Props) {
         if (savingEditSeq === seq) savingEditSeq = null;
         if (ok === false) return;
         if (editingId() !== itemId || editSeq !== seq) return;
-        if (editDraft().trim() !== savedValue) return;
+        if (draftText.trim() !== savedValue) return;
         closeEdit();
       });
       return;
@@ -149,7 +154,7 @@ export function QueuePopover(props: Props) {
   const saveEdit = (item: QueueItem) => {
     if (editingId() !== item.id || savingEditSeq === editSeq) return;
     const seq = editSeq;
-    const value = editDraft().trim();
+    const value = draftText.trim();
     if (!value) {
       finishEditResult(item.id, seq, value, props.onRemove(item.id));
     } else if (value !== item.text) {
@@ -379,7 +384,7 @@ export function QueuePopover(props: Props) {
                             aria-label={`Queued message ${i() + 1}`}
                             rows={3}
                             value={editDraft()}
-                            onInput={(e) => setEditDraft(e.currentTarget.value)}
+                            onInput={(e) => setDraft(e.currentTarget.value)}
                             onKeyDown={(e) => {
                               if (isImeComposition(e)) return;
                               if (e.key === "Enter" && !e.shiftKey) {

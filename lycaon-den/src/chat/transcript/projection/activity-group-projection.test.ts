@@ -426,7 +426,22 @@ describe("projectActivityGroups", () => {
     const messages: Message[] = [
       userMsg("u1", 1),
       assistantCallsMsg("a-omit", 2, [{ id: "call-omit", name: "edit", args: { path: "a.ts" } }]),
-      noteMsg("n-mid", 3, "Working on updates", "a-omit"),
+      {
+        id: "p-mid",
+        ord: 3,
+        role: "system",
+        kind: "progress_update",
+        origin: "host",
+        authority: "system",
+        trust_tier: "trusted",
+        content: "",
+        progress_update: {
+          initial: true,
+          steps: [{ label: "Working on updates", state: "pending" }],
+          changes: [],
+        },
+        created_at: "2026-11-23T00:00:02Z",
+      },
       toolResultMsg("r-omit", 4, "a-omit", "call-omit", "edit", {
         file_edits_omitted: 2,
       }),

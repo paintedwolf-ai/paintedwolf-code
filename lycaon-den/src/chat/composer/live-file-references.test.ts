@@ -276,8 +276,8 @@ describe("live file references", () => {
       const body = upload.mock.calls[callIndex]![3];
       return body instanceof Uint8Array ? body : new Uint8Array(await (body as Blob).arrayBuffer());
     };
-    expect(await uploadedBytes(0)).toEqual(bytesA);
-    expect(await uploadedBytes(1)).toEqual(bytesB);
+    expect(Array.from(await uploadedBytes(0))).toEqual(Array.from(bytesA));
+    expect(Array.from(await uploadedBytes(1))).toEqual(Array.from(bytesB));
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "1".repeat(64) }, { blob_id: "2".repeat(64) }],
       references: [

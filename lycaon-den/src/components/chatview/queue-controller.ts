@@ -240,10 +240,12 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const cycle = activeArrange;
     const sid = deps.sessionId().trim();
     const targetCycle = cycle && cycle.sessionId === sid ? cycle : undefined;
+    const startedAfterHoldFailure = targetCycle?.holdFailed ?? false;
     return runQueueAction(action, {
       sessionId: sid,
-      // Do not silently replay an edit against competing changes if the cycle's initial hold failed.
-      shouldRun: () => !targetCycle || !targetCycle.holdFailed,
+      // Do not silently replay an edit queued before the cycle's initial hold failed;
+      // an explicit retry after the conflict settles runs against the refreshed revision.
+      shouldRun: () => !targetCycle || startedAfterHoldFailure || !targetCycle.holdFailed,
       onFailure: () => {
         if (targetCycle) targetCycle.mutationFailed = true;
       },

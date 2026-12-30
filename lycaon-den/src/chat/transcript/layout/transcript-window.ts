@@ -504,14 +504,15 @@ function selectEvictablePage(
   let bestKey: string | undefined;
   let bestRows: Message[] | undefined;
   let bestOrd = prefer === "newer" ? -Infinity : Infinity;
-  let fallbackKey: string | undefined;
-  let fallbackRows: Message[] | undefined;
-  let fallbackOrd = prefer === "newer" ? Infinity : -Infinity;
+  let outerFallbackKey: string | undefined;
+  let outerFallbackRows: Message[] | undefined;
   let outerFallbackOrd = prefer === "newer" ? Infinity : -Infinity;
   for (const [key, rows] of Object.entries(pages)) {
     const ord = rows[0]?.ord ?? 0;
     if (prefer === "newer" ? ord < outerFallbackOrd : ord > outerFallbackOrd) {
       outerFallbackOrd = ord;
+      outerFallbackKey = key;
+      outerFallbackRows = rows;
     }
     if (key === excludeKey) continue;
     if (prefer === "newer" ? ord > bestOrd : ord < bestOrd) {
@@ -519,24 +520,16 @@ function selectEvictablePage(
       bestKey = key;
       bestRows = rows;
     }
-    if (
-      !pageTouchesSpan(rows, policy?.keepOrds) &&
-      (prefer === "newer" ? ord < fallbackOrd : ord > fallbackOrd)
-    ) {
-      fallbackOrd = ord;
-      fallbackKey = key;
-      fallbackRows = rows;
-    }
   }
   if (bestRows && pageTouchesSpan(bestRows, policy?.keepOrds)) {
     if (residentPageOrds(pages) <= TRANSCRIPT_RESIDENT_ORD_HARD_CAP) {
       return undefined;
     }
-    // Only evict the opposite-side fallback if it is the true outer edge of all resident pages.
-    if (fallbackKey && fallbackRows && fallbackOrd === outerFallbackOrd) {
+    // Evict the true opposite outer edge (even if excluded) so no interior gap opens.
+    if (outerFallbackKey && outerFallbackRows && !pageTouchesSpan(outerFallbackRows, policy?.keepOrds)) {
       return {
-        key: fallbackKey,
-        rows: fallbackRows,
+        key: outerFallbackKey,
+        rows: outerFallbackRows,
         edge: prefer === "newer" ? "older" : "newer",
         deferredByReach: true,
       };
