@@ -279,6 +279,10 @@ func TestFindVisitsLinksAsEntries(t *testing.T) {
 	h.exec("", "find", "-L", "d", "-type", "l").expect(t, "-L type l is unreachable links only", "", "", 0)
 	h.exec("", "find", "-H", "d/ld").expect(t, "-H follows the command line", "d/ld\nd/ld/t\n", "", 0)
 	h.exec("", "find", "-P", "d/ld").expect(t, "-P keeps links", "d/ld\n", "", 0)
+	h.exec("", "find", "-L", "-P", "d").expect(t, "-L -P cancels follow all", "d\nd/f\nd/ld\n", "", 0)
+	h.exec("", "find", "-H", "-P", "d/ld").expect(t, "-H -P cancels follow args", "d/ld\n", "", 0)
+	h.exec("", "find", "-P", "-L", "d").expect(t, "-P -L follows all", "d\nd/f\nd/ld\nd/ld/t\n", "", 0)
+	h.exec("", "find", "-P", "-H", "d/ld").expect(t, "-P -H follows command line", "d/ld\nd/ld/t\n", "", 0)
 	symlink(t, "..", filepath.Join(h.root, "d", "up"))
 	h.exec("", "find", "-L", "d", "-name", "t").expect(t, "loop detected", "d/ld/t\nd/up/target/t\n", "find: File system loop detected; 'd/up/d' is part of the same file system loop as 'd'.\n", 1)
 }

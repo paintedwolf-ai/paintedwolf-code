@@ -116,7 +116,7 @@ func runFind(inv *invocation) error {
 var findLeadingOptions = map[string]func(*findRun){
 	"-E": func(*findRun) {},
 	"-s": func(*findRun) {},
-	"-P": func(*findRun) {},
+	"-P": func(r *findRun) { r.followAll, r.followArgs = false, false },
 	"-x": func(r *findRun) { r.sameDevice = true },
 	"-H": func(r *findRun) { r.followArgs, r.followAll = true, false },
 	"-L": func(r *findRun) { r.followAll, r.followArgs = true, false },
