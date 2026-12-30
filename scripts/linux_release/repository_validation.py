@@ -65,6 +65,7 @@ def apt(directory: Path, channel: str, catalog: Path, rehearsal: bool, packages:
     if fields.get("Acquire-By-Hash") != "yes" or fields.get("Suite") != channel or not checksums:
         raise ValueError("apt Release lacks its selected channel or content-addressed index contract")
     package_indexes = []
+    package_gz_indexes = []
     for digest, size, name in checksums:
         index = selected_object(distribution, name)
         check_bytes(index, digest, size)
@@ -76,8 +77,21 @@ def apt(directory: Path, channel: str, catalog: Path, rehearsal: bool, packages:
                 raise ValueError("apt SHA512 by-hash alias differs from its signed index")
             if index.name == "Packages":
                 package_indexes.append(index)
+            else:
+                package_gz_indexes.append(index)
     if not package_indexes:
         raise ValueError("signed apt generation has no package index")
+    packages_by_parent = {index.parent: index for index in package_indexes}
+    for gz_index in package_gz_indexes:
+        plain_index = packages_by_parent.get(gz_index.parent)
+        if plain_index is None:
+            raise ValueError("signed apt Packages.gz lacks a matching Packages index")
+        try:
+            decompressed = gzip.decompress(gz_index.read_bytes())
+        except OSError as error:
+            raise ValueError("signed apt Packages.gz is not valid gzip") from error
+        if decompressed != plain_index.read_bytes():
+            raise ValueError("signed apt Packages.gz differs from its Packages index")
     indexed = set()
     for index in package_indexes:
         for paragraph in index.read_text().strip().split("\n\n"):

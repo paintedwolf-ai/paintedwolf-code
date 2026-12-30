@@ -452,6 +452,46 @@ class PublishValidationAndIndexMatchingTests(unittest.TestCase):
         with patch.object(repository_validation, "verify"):
             repository_validation.admit(deb_w_empty, deb_w_dir, self.catalog, True)
 
+    def test_apt_admit_requires_packages_gz_to_decompress_to_packages(self):
+        deb_receipt, deb_dir = generation("deb-0.0.1", self.work / "deb-stale-gz")
+        packages_path = next(deb_dir.glob("dists/*/main/binary-*/Packages"))
+        gz_path = packages_path.with_name("Packages.gz")
+        stale_gz = gzip.compress(b"", mtime=0)
+        gz_path.write_bytes(stale_gz)
+        for algo in ("SHA256", "SHA512"):
+            by_hash = packages_path.parent / "by-hash" / algo
+            for stale in list(by_hash.iterdir()):
+                stale.unlink()
+        for path in (packages_path, gz_path):
+            raw = path.read_bytes()
+            for algo in ("SHA256", "SHA512"):
+                (packages_path.parent / "by-hash" / algo / hashlib.new(algo.lower(), raw).hexdigest()).write_bytes(raw)
+        release_path = next(deb_dir.glob("dists/*/Release"))
+        dist_dir = release_path.parent
+        lines = []
+        in_sha256 = False
+        for line in release_path.read_text().splitlines():
+            if line.startswith("SHA256:"):
+                in_sha256 = True
+                lines.append(line)
+                for rel in sorted(
+                    p.relative_to(dist_dir).as_posix()
+                    for p in dist_dir.rglob("*")
+                    if p.is_file() and p.name in {"Packages", "Packages.gz"}
+                ):
+                    raw = (dist_dir / rel).read_bytes()
+                    lines.append(f" {hashlib.sha256(raw).hexdigest()} {len(raw)} {rel}")
+                continue
+            if in_sha256 and line.startswith(" "):
+                continue
+            in_sha256 = False
+            lines.append(line)
+        release_path.write_text("\n".join(lines) + "\n")
+        tampered = rebind(deb_receipt, deb_dir)
+        with patch.object(repository_validation, "verify"):
+            with self.assertRaisesRegex(ValueError, "Packages\\.gz"):
+                repository_validation.admit(tampered, deb_dir, self.catalog, True)
+
     def test_rpm_admit_requires_indexed_packages_to_match_manifest_and_allows_empty_withdrawal(self):
         # Empty primary.xml.gz beside non-empty receipt["packages"] must be refused.
         rpm_receipt, rpm_dir = generation("rpm-0.0.1", self.work / "rpm-empty-primary")
