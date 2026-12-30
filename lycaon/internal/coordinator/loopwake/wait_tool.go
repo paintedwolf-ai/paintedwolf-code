@@ -10,7 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -38,6 +40,7 @@ type WaitToolResult struct {
 }
 
 type WaitToolDeps struct {
+	WaitReports       workeroutcomes.WaitReports
 	Store             *awaitstore.Store
 	Watches           *watch.Store
 	ProfileConditions map[string]map[string]bool
@@ -46,7 +49,7 @@ type WaitToolDeps struct {
 	Clock             commandprogram.Clock
 	// WorkerKnown reports whether handle names a worker of the session, or a
 	// job of it that runs no worker round.
-	WorkerKnown func(ctx context.Context, sessionID, handle string) bool
+	WorkerKnown func(ctx context.Context, sessionID, handle string) (bool, error)
 }
 
 type waitSubscription struct {
@@ -59,7 +62,32 @@ type waitSubscription struct {
 	UntilComplete      bool
 }
 
+// Phase and the pending question come from the same workflow observation.
+type waitWorkflow struct {
+	phase            string
+	pendingUserInput bool
+}
+
+func (l *SessionFacts) waitWorkflow(ctx context.Context, sessionID string) (waitWorkflow, error) {
+	_, vars, err := l.activeRunAndVarsStrict(ctx, sessionID)
+	if err != nil {
+		return waitWorkflow{}, fmt.Errorf("read workflow state for wait: %w", err)
+	}
+	return waitWorkflow{phase: batch.Read(vars).Phase, pendingUserInput: scaffoldvars.HasPendingUserInput(vars)}, nil
+}
+
+func (w waitWorkflow) mustPark() bool {
+	return w.pendingUserInput || w.phase == batch.PhaseClosed
+}
+
+// Before dispatch an idle set can satisfy an explicit all-workers wait.
+// It cannot stand in for an actual completion.
+func (w waitWorkflow) holdIdle(explicitAll bool) bool {
+	return w.phase == batch.PhasePreDispatch && !explicitAll
+}
+
 type waitRequest struct {
+	workflow waitWorkflow
 	waitSubscription
 	Resume         bool
 	TimeoutMS      int
@@ -73,6 +101,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 	if reg == nil || loop == nil || deps.WorkerKnown == nil {
 		return fmt.Errorf("registry, loop engine and worker lookup required")
 	}
+	loop.waitReports = deps.WaitReports
 	loop.SetWaitStore(deps.Store)
 	if deps.Watches != nil {
 		loop.SetWatchStore(deps.Watches)
@@ -124,9 +153,9 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 			}
 			return out, err
 		}
-		if len(request.ProcessHandles) > 0 {
+		if names := conditionTargets(request.Conditions, WaitTriggerProcessDone).named; len(names) > 0 {
 			winner, ready := loop.processConditionOutcome(ctx, tctx.Identity.SessionID, awaitstore.Condition{
-				Kind: string(WaitTriggerProcessDone), Handles: request.ProcessHandles,
+				Kind: string(WaitTriggerProcessDone), Handles: names,
 			})
 			if ready {
 				retStatus = "process_done"
@@ -146,16 +175,12 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		conditions := request.Conditions
 		triggers := ensureTimerBackstop(request.Triggers)
 		processHandles := request.ProcessHandles
-		explicitConditions := request.ExplicitConditions
 		triggerNames := make([]string, len(triggers))
 		for i, t := range triggers {
 			triggerNames[i] = string(t)
 		}
 		// These states require a real wait even when workers are already idle.
-		batchPhase := loop.Policy.coordinatorBatchState(ctx, tctx.Identity.SessionID).Phase
-		batchClosed := batchPhase == batch.PhaseClosed
-		pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, tctx.Identity.SessionID)
-		if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, tctx.Identity.SessionID) {
+		if !request.workflow.mustPark() && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, tctx.Identity.SessionID) {
 			retStatus = "scan_done"
 			return waitAlreadySatisfied(
 				"scan_done",
@@ -163,7 +188,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				triggerNames,
 			)
 		}
-		if (len(processHandles) == 0 || hasUnscopedProcessCondition(conditions)) && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(tctx.Identity.SessionID, nil) {
+		if (len(processHandles) == 0 || hasUnscopedProcessCondition(conditions)) && !request.workflow.mustPark() && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(tctx.Identity.SessionID, nil) {
 			retStatus = "process_done"
 			return waitAlreadySatisfied(
 				"process_done",
@@ -175,7 +200,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		var until time.Time
 		var resumed bool
 		for attempt := range maxGenerationCommitAttempts {
-			workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, tctx.Identity.SessionID, triggers, explicitConditions)
+			workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, tctx.Identity.SessionID, triggers, request)
 			if readErr != nil {
 				return "", readErr
 			}
@@ -188,7 +213,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				if request.ResumeDeadline.After(loop.clock().Now()) {
 					until, resumed = request.ResumeDeadline, true
 				}
-				if pendingUserInput && args["timeout_ms"] == nil {
+				if request.workflow.pendingUserInput && args["timeout_ms"] == nil {
 					if pendingUntil := loop.Facts.pendingUserInputWaitDeadline(ctx, tctx.Identity.SessionID); pendingUntil.After(until) {
 						until = pendingUntil
 					}
@@ -262,8 +287,12 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 	if err := validateProfileConditions(tctx.Identity.Agent, request.Conditions, deps.ProfileConditions); err != nil {
 		return waitRequest{}, err
 	}
-	for _, handle := range request.WorkerHandles {
-		if !deps.WorkerKnown(ctx, tctx.Identity.SessionID, handle) {
+	for _, handle := range conditionTargets(request.Conditions, WaitTriggerNextWorkerDone).named {
+		known, err := deps.WorkerKnown(ctx, tctx.Identity.SessionID, handle)
+		if err != nil {
+			return waitRequest{}, err
+		}
+		if !known {
 			return waitRequest{}, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "wait", "worker": handle}}
 		}
 	}
@@ -280,6 +309,10 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 		if deps.Store == nil {
 			return waitRequest{}, waitRequestReject(fmt.Errorf("completion waits require a durable wait store"))
 		}
+	}
+	request.workflow, err = loop.Facts.waitWorkflow(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return waitRequest{}, err
 	}
 	return request, nil
 }

@@ -12,11 +12,15 @@ func (m *Service) CheckMatchesCurrentSource(ctx context.Context, sess *api.Sessi
 	if m == nil || sess == nil {
 		return false
 	}
-	revision, root := m.Revision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	path, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return false
+	}
+	revision, root := m.Revision(ctx, path)
 	if sourceMatch(sourceRevision, sourceRootDigest, revision, root) != api.VerificationSourceMatchCurrent {
 		return false
 	}
-	return !checkStaleByObservation(m, ctx, sess, checkID)
+	return !m.checkStaleByObservation(ctx, sess, path, checkID)
 }
 
 func sourceMatch(recordedRevision, recordedRoot, currentRevision, currentRoot string) api.VerificationSourceMatch {

@@ -114,7 +114,7 @@ func TestPartialDispatchRepairsFailedPeerWhileAcceptedWorkerRuns(t *testing.T) {
 	wakes := loopwake.NewLoopEngine()
 	wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, ParentWorkerReading: deliveringWorkerReading})
 	t.Cleanup(func() { wakes.ForgetSession(context.Background(), sess.ID) })
-	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}))
+	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
 	backend, ui, repaired := taskCallArgs("implementer", "backend"), taskCallArgs("implementer", "ui"), taskCallArgs("implementer", "ui")
 	backend["goal"], ui["goal"], repaired["goal"] = "backend", "ui", "ui"
 	ui["invalid"] = true
@@ -202,7 +202,7 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: role}
 				return "accepted", nil
 			}))
-			testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}))
+			testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
 			calls := []api.ToolCall{
 				{ID: "comparison", Name: "task", Args: taskCallArgs("web-researcher", "Compare codebase sizes using current external sources")},
 				{ID: "composition", Name: "task", Args: taskCallArgs("repo-researcher", "Explain the local codebase composition and growth")},

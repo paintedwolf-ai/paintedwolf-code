@@ -19,6 +19,8 @@ type SQLStore struct {
 	outbox          jobstate.JobEventOutbox
 	records         *workerrecords.Store
 	settlementCheck SettlementAdmissionCheck
+	damaged db.DamagedRows
+	outcomePageLimit int
 }
 
 // NewSQLStore creates a worker job store.

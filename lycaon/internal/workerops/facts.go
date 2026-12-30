@@ -7,11 +7,11 @@ package workerops
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/workerops/observation"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,7 +19,6 @@ import (
 
 // Jobs reads worker jobs.
 type Jobs interface {
-	Get(jobID string) (*api.WorkerTask, bool)
 	ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
@@ -56,6 +55,8 @@ type Snapshot struct {
 	Rounds               []workerrecords.Round
 	Dispositions         map[string]workerrecords.Disposition
 	RoundChanges         map[string]workerstate.ResultChange
+	LatestJob            *api.WorkerTask
+	LatestResultJob      *api.WorkerTask
 	Facts                workerstate.Facts
 	View                 workerstate.View
 	LatestResultRound    *workerrecords.Round
@@ -164,36 +165,37 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
-	snap := Snapshot{
-		Worker:       w,
-		Dispositions: map[string]workerrecords.Disposition{},
-		RoundChanges: map[string]workerstate.ResultChange{},
-	}
-	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
+	snap, err := r.ReadBounded(ctx, actor, w, 0)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snap.Rounds = rounds
+	latest, ok := snap.Latest()
+	if !ok || latest.Ordinal <= 1 {
+		return snap, nil
+	}
+	// Keep the round used to choose the operation even if a newer round starts.
+	for before := latest.Ordinal; before > 1; {
+		older, err := r.Records.RoundsBefore(ctx, actor, w.ID, before, workerrecords.MaxPageRounds)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if len(older) == 0 {
+			break
+		}
+		snap.Rounds = append(snap.Rounds, older...)
+		before = older[len(older)-1].Ordinal
+	}
+	slices.Reverse(snap.Rounds)
 	dispositions, err := r.Records.Dispositions(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	for _, d := range dispositions {
-		snap.Dispositions[d.ResultID] = d
-	}
-	f := workerstate.Facts{
-		Closed:          w.ClosedAt != "",
-		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
-		Planned:         w.LegID != "" && len(rounds) == 0,
-		Role:            workerstate.RoleUnbound,
-	}
-	if w.LegID != "" || w.WorkflowWorkID != "" {
-		f.Role = workerstate.RolePlanned
-	}
-	for _, round := range rounds {
-		if round.ReviewSubject != "" {
-			f.Role = workerstate.RoleReviewer
+		if _, seen := snap.Dispositions[d.ResultID]; !seen {
+			snap.Dispositions[d.ResultID] = d
 		}
+	}
+	for _, round := range snap.Rounds {
 		if round.SettledAt == "" || round.ResultID == "" {
 			continue
 		}
@@ -201,33 +203,8 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if err != nil {
 			return Snapshot{}, err
 		}
-		d := snap.Dispositions[round.ResultID]
-		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
-			f.UnaccountedComplete = true
-		}
-		change := roundChange(round, job, d)
-		snap.RoundChanges[round.ResultID] = change
-		switch change {
-		case workerstate.ResultChangeOpen:
-			f.OpenChanges = true
-		case workerstate.ResultChangeShelved:
-			f.ShelvedChanges = true
-		case workerstate.ResultChangeNone, workerstate.ResultChangeLanded, workerstate.ResultChangeRejected:
-		}
+		snap.RoundChanges[round.ResultID] = RoundChangeForJob(round, job, snap.Dispositions[round.ResultID])
 	}
-	if latest, ok := snap.Latest(); ok {
-		f.Latest, err = r.round(ctx, w, latest, snap.Dispositions)
-		if err != nil {
-			return Snapshot{}, err
-		}
-	}
-	if r.Readiness != nil && !f.Closed {
-		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	snap.Facts = f
-	snap.View = workerstate.Derive(f)
 	return snap, nil
 }
 
@@ -236,6 +213,11 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 // independent of total round history.
 func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, recentLimit int) (Snapshot, error) {
 	summary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	reader := observation.Reader{CarriesOn: func(job *api.WorkerTask) bool { return workeroutcomes.TaskResultStanding(job).CarriesOn() }, Jobs: r.Jobs, Decisions: r.Decisions, ApprovalWait: r.ApprovalWait, Readiness: r.Readiness}
+	state, err := reader.Observe(ctx, actor, w, summary, nil)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -254,22 +236,18 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			snap.Dispositions[summary.LatestChangedSettled.ResultID] = summary.LatestChangedDisp
 		}
 	}
-	if recentLimit > 0 && summary.HasRounds {
-		recent, rErr := r.Records.RoundsBefore(ctx, actor, w.ID, 0, recentLimit)
-		if rErr != nil {
-			return Snapshot{}, rErr
+	snap.Facts, snap.View = state.Facts, state.View
+	snap.LatestJob, snap.LatestResultJob = state.LatestJob, state.LatestResultJob
+	if latest := summary.LatestRound; latest != nil {
+		if recentLimit > 1 && latest.Ordinal > 1 {
+			older, err := r.Records.RoundsBefore(ctx, actor, w.ID, latest.Ordinal, recentLimit-1)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			slices.Reverse(older)
+			snap.Rounds = older
 		}
-		slices.Reverse(recent)
-		snap.Rounds = recent
-		disps, dErr := r.Records.Dispositions(ctx, actor, w.ID)
-		if dErr != nil {
-			return Snapshot{}, dErr
-		}
-		for _, d := range disps {
-			snap.Dispositions[d.ResultID] = d
-		}
-	} else if summary.LatestRound != nil {
-		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
+		snap.Rounds = append(snap.Rounds, *latest)
 	}
 	fillRoundChange := func(round workerrecords.Round) error {
 		if round.SettledAt == "" || round.ResultID == "" {
@@ -300,43 +278,6 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			return Snapshot{}, err
 		}
 	}
-	f := workerstate.Facts{
-		Closed:          w.ClosedAt != "",
-		SessionUnusable: w.ClosedReason == workerrecords.CloseChatDeleted,
-		Planned:         w.LegID != "" && !summary.HasRounds,
-		Role:            workerstate.RoleUnbound,
-		OpenChanges:     summary.HasOpenChanges,
-		ShelvedChanges:  summary.HasShelvedChanges,
-	}
-	if w.LegID != "" || w.WorkflowWorkID != "" {
-		f.Role = workerstate.RolePlanned
-	}
-	if summary.HasReviewerRound {
-		f.Role = workerstate.RoleReviewer
-	}
-	for _, jobID := range summary.UnaccountedJobs {
-		job, _, err := r.readJob(ctx, jobID)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
-			f.UnaccountedComplete = true
-			break
-		}
-	}
-	if summary.LatestRound != nil {
-		f.Latest, err = r.round(ctx, w, *summary.LatestRound, snap.Dispositions)
-		if err != nil {
-			return Snapshot{}, err
-		}
-	}
-	if r.Readiness != nil && !f.Closed {
-		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	snap.Facts = f
-	snap.View = workerstate.Derive(f)
 	return snap, nil
 }
 
@@ -475,55 +416,6 @@ func PrerequisitePending(ctx context.Context, producerState func(context.Context
 		}
 	}
 	return false, nil
-}
-
-func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest workerrecords.Round, dispositions map[string]workerrecords.Disposition) (*workerstate.Round, error) {
-	job, found, err := r.readJob(ctx, latest.JobID)
-	if err != nil {
-		return nil, err
-	}
-	out := &workerstate.Round{Settled: latest.SettledAt != ""}
-	if out.Settled {
-		out.Reported = slices.Contains(api.AllCompletionLegStatusValues(), api.CompletionLegStatus(api.WorkerTaskLegStatus(job)))
-		if latest.ResultID != "" {
-			out.Unaccounted = dispositions[latest.ResultID].AccountedAt == ""
-		}
-		return out, nil
-	}
-	child := w.ChildSessionID
-	if child != "" && r.Decisions != nil {
-		dec, ok, err := r.Decisions.Get(ctx, child)
-		if err != nil {
-			return nil, err
-		}
-		out.DecisionPending = ok && dec.WorkerID == latest.JobID
-	}
-	if found {
-		switch job.Status {
-		case api.WorkerStatusHeld:
-			out.Hold(workerstate.HoldReason(job.HoldReason))
-		case api.WorkerStatusPending:
-			// A job waits on its prerequisites before it queues for a slot.
-			waiting, err := PrerequisitePending(ctx, r.Records.ProducerStateForJob, r.Jobs.ReadTask, job)
-			if err != nil {
-				return nil, err
-			}
-			out.Held, out.Queued = waiting, !waiting
-		case api.WorkerStatusWaiting:
-			out.Parked = true
-		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
-		default:
-			return nil, fmt.Errorf("workerops: unknown worker status %q", job.Status)
-		}
-	}
-	if child != "" && r.ApprovalWait != nil {
-		waiting, err := r.ApprovalWait(ctx, child)
-		if err != nil {
-			return nil, err
-		}
-		out.ApprovalWait = waiting
-	}
-	return out, nil
 }
 
 // ResultFacts gathers the host facts for one result of snap.

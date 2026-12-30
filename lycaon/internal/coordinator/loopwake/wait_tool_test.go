@@ -54,7 +54,7 @@ func TestRegisterWaitToolParksWithHostCompletion(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	outcome := &tools.ToolInvocationOut{}
@@ -94,7 +94,7 @@ func TestWaitParksEveryPublishedAgentRole(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
-	if err := RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{ProfileConditions: allowed, WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{ProfileConditions: allowed, WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	for i, profile := range profiles {
@@ -122,7 +122,7 @@ func TestWaitRejectsConditionShapeWithStructuredCode(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
-	if err := RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	_, err := registry.Run(t.Context(), "wait", map[string]any{
@@ -141,7 +141,7 @@ func TestWaitRefusesAnUnknownWorker(t *testing.T) {
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
-	known := func(_ context.Context, _, handle string) bool { return handle == "parser-fix" }
+	known := func(_ context.Context, _, handle string) (bool, error) { return handle == "parser-fix", nil }
 	if err := RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{WorkerKnown: known}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestWaitResumeRearmsInterruptedSleep(t *testing.T) {
 	loop.Waits.breakSleep(t.Context(), "s1", "worker_task_finished", true)
 
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	out, err := reg.Run(context.Background(), "wait", map[string]any{
@@ -197,7 +197,7 @@ func TestWaitResumeUsesExplicitConditions(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	outcome := &tools.ToolInvocationOut{}
@@ -228,7 +228,7 @@ func TestWaitResumeFallsBackWithoutInterruptedSleep(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(busyWaitLoopDeps())
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	before := time.Now().UTC()
@@ -324,7 +324,7 @@ func TestWaitAllWorkersIdleAlreadySatisfied(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(idleWaitLoopDeps())
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	outcome := &tools.ToolInvocationOut{}
@@ -352,7 +352,7 @@ func TestWaitTimerOnlyParksWhenCycleIdle(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(idleWaitLoopDeps())
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	outcome := &tools.ToolInvocationOut{}
@@ -373,7 +373,7 @@ func TestWaitParksWhileUserInputPending(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	loop.SetDeps(pendingAskIdleWaitLoopDeps())
 	reg := tools.NewDefaultRegistry()
-	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}); err != nil {
+	if err := RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}); err != nil {
 		t.Fatalf("RegisterWaitTool: %v", err)
 	}
 	outcome := &tools.ToolInvocationOut{}

@@ -42,42 +42,46 @@ func wholeSetMixedConditions() []awaitstore.Condition {
 }
 
 func TestWholeSetReplayMixedAlternativesOneShotInterrupt(t *testing.T) {
-	database, store, owner, expires := newWholeSetReplayFixture(t, "replay_oneshot")
-	ctx := t.Context()
-	genInitial := bumpWatchParentGen(t, database, owner.SessionID)
-	setSnapshotSequence(store,
-		func() WorkerWatchStateSnapshot {
-			return WorkerWatchStateSnapshot{
-				HasWorkerCycle:      true,
-				AllWorkersIdle:      false,
-				ParentGeneration:    genInitial,
-				HasParentGeneration: true,
-			}
-		},
-		func() WorkerWatchStateSnapshot {
-			genPrereq := bumpWatchParentGen(t, database, owner.SessionID)
-			return WorkerWatchStateSnapshot{
-				HasWorkerCycle:           true,
-				AllWorkersIdle:           false,
-				WholeSetInterruptReason:  workeroutcomes.WaitInterruptPrerequisiteAction,
-				WholeSetInterruptHandles: []string{"worker-prereq"},
-				ParentGeneration:         genPrereq,
-				HasParentGeneration:      true,
-			}
-		},
-	)
+	for _, reason := range []workeroutcomes.WaitInterruptReason{workeroutcomes.WaitInterruptPrerequisiteAction, workeroutcomes.WaitInterruptInstructions} {
+		t.Run(string(reason), func(t *testing.T) {
+			database, store, owner, expires := newWholeSetReplayFixture(t, "replay_oneshot")
+			ctx := t.Context()
+			genInitial := bumpWatchParentGen(t, database, owner.SessionID)
+			setSnapshotSequence(store,
+				func() WorkerWatchStateSnapshot {
+					return WorkerWatchStateSnapshot{
+						HasWorkerCycle:      true,
+						AllWorkersIdle:      false,
+						ParentGeneration:    genInitial,
+						HasParentGeneration: true,
+					}
+				},
+				func() WorkerWatchStateSnapshot {
+					genPrereq := bumpWatchParentGen(t, database, owner.SessionID)
+					return WorkerWatchStateSnapshot{
+						HasWorkerCycle:           true,
+						AllWorkersIdle:           false,
+						WholeSetInterruptReason:  reason,
+						WholeSetInterruptHandles: []string{"worker-prereq"},
+						ParentGeneration:         genPrereq,
+						HasParentGeneration:      true,
+					}
+				},
+			)
 
-	reg, err := store.Register(ctx, RegisterRequest{
-		Owner:      owner,
-		Conditions: wholeSetMixedConditions(),
-		Repeat:     false,
-		ExpiresAt:  expires,
-	})
-	testutil.FailErr(t, "Register one-shot mixed watch", err)
-	sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark one-shot mixed watch", err)
-	if len(sel.Matches) != 1 || sel.Matches[0].SourceKind != string(workeroutcomes.WaitInterruptPrerequisiteAction) || sel.Matches[0].Outcome != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
-		t.Fatalf("one-shot replay matches = %+v, want single %q", sel.Matches, workeroutcomes.WaitInterruptPrerequisiteAction)
+			reg, err := store.Register(ctx, RegisterRequest{
+				Owner:      owner,
+				Conditions: wholeSetMixedConditions(),
+				Repeat:     false,
+				ExpiresAt:  expires,
+			})
+			testutil.FailErr(t, "Register one-shot mixed watch", err)
+			sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+			testutil.FailErr(t, "SelectOrPark one-shot mixed watch", err)
+			if len(sel.Matches) != 1 || sel.Matches[0].SourceKind != string(reason) || sel.Matches[0].Outcome != string(reason) {
+				t.Fatalf("one-shot replay matches = %+v, want single %q", sel.Matches, reason)
+			}
+		})
 	}
 }
 

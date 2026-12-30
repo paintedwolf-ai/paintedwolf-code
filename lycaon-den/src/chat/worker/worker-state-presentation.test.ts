@@ -31,6 +31,21 @@ function boardWorker(overrides: Partial<BoardWorker> = {}): BoardWorker {
 }
 
 describe("worker-state-presentation", () => {
+  it("keeps unreadable instructions distinct from parked work and workspace recovery", () => {
+    const current = worker({ status: "waiting", parked_reason: "old wait" });
+    const damaged = boardWorker({ state: "recovering", reason: "instructions_unreadable" });
+    const first = workerFactActivityLine(current, { ...damaged, round: 1 });
+    expect(first).toBeTruthy();
+    expect(first).not.toBe(workerFactActivityLine(current));
+    for (const state of ["recovering", "working", "asking"] as const) {
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 1 })).toBe(first);
+      expect(workerFactActivityLine(current, { ...damaged, state, round: 2 })).toMatch(/history/i);
+    }
+    const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
+    expect(workerFactActivityLine(current, unknown)).toBeNull();
+    expect(workerStateBadgeLabel(current, unknown)).toBeUndefined();
+  });
+
   it("uses typed wait facts for badges and only then displays the parked reason", () => {
     const running = worker({ status: "running" });
     const stale = worker({ ...running, parked_reason: "old wait" });
@@ -148,7 +163,8 @@ describe("worker-state-presentation", () => {
         commandSummary: "rm -rf build",
       }),
     ).toBe("Waiting for approval · rm -rf build");
-    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering" }))).toBe(
+    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering" }))).toBeNull();
+    expect(workerFactActivityLine(undefined, boardWorker({ state: "recovering", reason: "recovery_required" }))).toBe(
       "Recovering interrupted workspace settlement",
     );
     expect(

@@ -185,3 +185,55 @@ func expectPlanSites(t *testing.T, rule invariants.Invariant, source string, sit
 	col := len(before) - strings.LastIndex(before, "\n")
 	invariantstest.ExpectSite(t, result.Violations, commandPlan, line, col, invariants.ID{Call: "check", Finding: "violation", Key: key})
 }
+
+func TestWorkerFactsHaveOneReader(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, closure.Family, "worker-facts-have-one-reader")
+	base := map[string]string{
+		"lycaon/internal/workerstate/state.go": "package workerstate\ntype Facts struct{}\n",
+		"lycaon/internal/workerops/observation/state.go": `package observation
+import state "github.com/lycaon/lycaon/internal/workerstate"
+type Reader struct{}
+func (Reader) Observe() state.Facts { return state.Facts{} }
+`,
+		"lycaon/internal/wait/other.go": "package wait\ntype Facts struct{}\nvar _ = Facts{}\n",
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+	const path = "internal/wait/alias.go"
+	files := invariantstest.With(base, map[string]string{"lycaon/" + path: `package wait
+import state "github.com/lycaon/lycaon/internal/workerstate"
+type Copy = state.Facts
+var _ = []Copy{{}}
+`})
+	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, path, 4, "")
+}
+
+func TestUnsettledWorkerWakesReachWaits(t *testing.T) {
+	rule := invariantstest.Rule(t, closure.Family, "unsettled-worker-wakes-reach-waits")
+	const file = "internal/coordinator/loopwake/nudge.go"
+	for _, effects := range []string{"[breaks_sleep, running_worker]", "[running_worker]", "[breaks_sleep]", "[]"} {
+		t.Run(effects, func(t *testing.T) {
+			files := map[string]string{
+				"lycaon/" + file: `package loopwake
+type Nudges struct{}
+func (*Nudges) Nudge(ctx, session, wake, inform, job, env string) {}
+func send(n *Nudges) {
+	const notice = "worker.new.notice"
+	n.Nudge("", "", notice, "", "job", "")
+	n.Nudge("", "", "process.finished", "", "command", "")
+}
+`,
+				"lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml": "anchors:\n  - id: worker.new.notice\n    loop_wake: " + effects + "\n",
+			}
+			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			if effects == "[breaks_sleep, running_worker]" {
+				invariantstest.Expect(t, result, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, result, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, result.Violations, file, 6, "")
+		})
+	}
+}

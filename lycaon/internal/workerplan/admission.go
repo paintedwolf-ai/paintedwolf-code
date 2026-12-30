@@ -48,6 +48,9 @@ func (o RoundAdmissionOutcome) ToolError() error {
 // a typed wire refusal, or an infrastructure error.
 func (s *Service) CheckRoundAdmission(ctx context.Context, req RoundAdmissionRequest) (RoundAdmissionOutcome, error) {
 	w := req.Worker
+	if w.Damage != nil {
+		return w.Damage
+	}
 	if w.BlueprintPath != "" {
 		outcome, err := s.checkBlueprintApproval(ctx, req.Actor.SessionID, req.ProjectID, w.BlueprintPath, req.Tool)
 		if err != nil || !outcome.Admitted() {
@@ -212,6 +215,9 @@ func (s *Service) checkBlueprintWriteOverlap(
 		// Ordered workers may share paths; only concurrent ones collide.
 		if workerDependsOn(depsByWorker, target.ID, peer.ID) || workerDependsOn(depsByWorker, peer.ID, target.ID) {
 			continue
+		}
+		if peer.Damage != nil {
+			return peer.Damage
 		}
 		if PathsOverlap(paths, peer.Files) {
 			return RoundAdmissionOutcome{
@@ -441,6 +447,9 @@ func (s *Service) findPlannedWorker(ctx context.Context, actor workerrecords.Act
 		candidates = inPhase
 	}
 	if len(candidates) == 1 {
+		if candidates[0].Damage != nil {
+			return workerrecords.Worker{}, false, candidates[0].Damage
+		}
 		return candidates[0], true, nil
 	}
 	if len(elsewhere) > 0 {

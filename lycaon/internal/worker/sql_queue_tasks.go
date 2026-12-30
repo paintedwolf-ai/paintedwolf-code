@@ -19,9 +19,9 @@ type TaskReads struct {
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	if r == nil || r.store == nil {
-		return nil, false
+		return nil, false, errors.New("worker queue not configured")
 	}
 	return r.store.GetLatestByChildSessionID(ctx, childSessionID)
 }

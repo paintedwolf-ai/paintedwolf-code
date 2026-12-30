@@ -592,6 +592,70 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 	}
 }
 
+func TestDamagedWorkerAndPeerShareBoard(t *testing.T) {
+	f := newFixture(t)
+	workerID := f.worker(t, "surveyor", "implementer")
+	peer := f.worker(t, "other", "implementer")
+	f.admit(t, workerID, "active", api.WorkerStatusRunning)
+	_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET files_json='[null]' WHERE id=?", workerID)
+	testutil.FailErr(t, "damage file list", err)
+	rows, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "read board", err)
+	states := make(map[string]api.BoardWorker)
+	for _, row := range rows {
+		states[row.WorkerID] = row
+	}
+	damaged := states[workerID]
+	if damaged.State != api.WorkerStateWorking || damaged.Reason != api.WorkerStateReasonInstructionsUnreadable || damaged.LatestJobID != "active" || states[peer].State != api.WorkerStateIdle {
+		t.Fatalf("board = %+v", rows)
+	}
+}
+
+func TestWorkspaceRecoveryIsIndependentOfInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name, scope                string
+		started, damaged, recovery bool
+		want                       api.WorkerRosterWorkspaceState
+	}{
+		{"read", "read", true, true, false, api.WorkerRosterWorkspaceStateShared},
+		{"planned", "write", false, true, false, api.WorkerRosterWorkspaceStatePreparing},
+		{"retained", "write", true, true, false, api.WorkerRosterWorkspaceStateRetained},
+		{"both", "write", true, true, true, api.WorkerRosterWorkspaceStateRecovering},
+		{"workspace", "write", true, false, true, api.WorkerRosterWorkspaceStateRecovering},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			id := f.worker(t, "reader", "implementer")
+			_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET scope_mode=? WHERE id=?", tc.scope, id)
+			testutil.FailErr(t, "set scope", err)
+			if tc.started {
+				f.admit(t, id, "active", api.WorkerStatusRunning)
+			}
+			if tc.damaged {
+				_, err = f.db.ExecContext(t.Context(), "UPDATE workers SET files_json='[null]' WHERE id=?", id)
+				testutil.FailErr(t, "damage files", err)
+			}
+			f.source.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return tc.recovery, nil }
+			board, err := f.source.Board(t.Context(), "coord")
+			testutil.FailErr(t, "board", err)
+			reason := api.WorkerStateReasonRecoveryRequired
+			if tc.damaged {
+				reason = api.WorkerStateReasonInstructionsUnreadable
+			}
+			if len(board) != 1 || board[0].Reason != reason || board[0].WorkspaceState != tc.want {
+				t.Fatalf("board=%+v want workspace=%s reason=%s", board, tc.want, reason)
+			}
+			w, err := f.records.WorkerIdentity(t.Context(), f.coord, id)
+			testutil.FailErr(t, "worker", err)
+			snap, err := f.source.Reader.Read(t.Context(), f.coord, w)
+			testutil.FailErr(t, "facts", err)
+			if snap.Facts.Recovery != tc.recovery {
+				t.Fatalf("workspace recovery=%v", snap.Facts.Recovery)
+			}
+		})
+	}
+}
+
 type failingJobs struct {
 	err error
 }

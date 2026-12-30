@@ -4,7 +4,7 @@ import { assertNamedControl } from "../../test/controls.ts";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import { WorkersTab } from "./WorkersTab.tsx";
-import type { WorkerTask } from "../../api/types.ts";
+import type { BoardView, WorkerTask } from "../../api/types.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 
 const noop = () => {};
@@ -60,6 +60,24 @@ const failed: WorkerTask = {
 } as WorkerTask;
 
 describe("WorkersTab", () => {
+  it("shows damaged instructions on a live round and keeps cancellation available", () => {
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+    const board = {
+      workers: [{
+        worker_id: "record", latest_job_id: running.id, name: "fixer", state: "working",
+        agent_type: "implementer", reason: "instructions_unreadable", round: 2, unread_message_count: 0,
+      }],
+    } as BoardView;
+    render(() => (
+      <WorkersTab workers={[running]} board={board} selectedId={null} onSelect={onSelect} onCancel={onCancel} />
+    ));
+    fireEvent.click(screen.getByText(/history/i));
+    expect(onSelect).toHaveBeenCalledWith(running.id);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel implementer worker" }));
+    expect(onCancel).toHaveBeenCalledWith(running.id);
+  });
+
   it("shows the empty hint when there are no session workers", () => {
     render(() => (
       <WorkersTab workers={[]} selectedId={null} onSelect={noop} onCancel={noop} />

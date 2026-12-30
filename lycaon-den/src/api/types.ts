@@ -11138,7 +11138,7 @@ export interface components {
          * @description What qualifies a worker's state.
          * @enum {string}
          */
-        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
+        WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "instructions_unreadable" | "withdrawn" | "session_unusable";
         /**
          * @description What became of a worker's latest result.
          * @enum {string}
@@ -13728,10 +13728,10 @@ export interface components {
          */
         AdvanceWhenGateMet: "auto" | "coordinator";
         /**
-         * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+         * @description Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention.
          * @enum {string}
          */
-        WorkerDependencyState: "ready" | "waiting" | "blocked";
+        WorkerDependencyState: "ready" | "waiting" | "blocked" | "unreadable";
         WorkerDependency: {
             /** Format: uuid */
             worker_id: string;

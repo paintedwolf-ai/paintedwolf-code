@@ -2,112 +2,60 @@ package worker
 
 import (
 	"context"
-	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 )
 
-// BlockedPrerequisiteReason classifies why a waiting job's prerequisite cannot
-// currently be met.
-type BlockedPrerequisiteReason string
-
-const (
-	BlockedPrerequisiteFailed   BlockedPrerequisiteReason = "failed"
-	BlockedPrerequisiteClosed   BlockedPrerequisiteReason = "closed"
-	BlockedPrerequisiteRejected BlockedPrerequisiteReason = "rejected"
-	BlockedPrerequisiteShelved  BlockedPrerequisiteReason = "shelved"
-)
-
-// BlockedPrerequisite is a waiting job whose producer cannot currently supply
-// it. Reason is one of the BlockedPrerequisite* constants.
-type BlockedPrerequisite struct {
-	ConsumerJobID string
-	ProducerJobID string
-	Reason        string
-}
-
-type blockedNoticeKey struct {
-	consumer string
-	producer string
-	reason   string
-}
-
-// BlockedPrerequisites tells a coordinator, once per active blocked
-// prerequisite, that a prerequisite a waiting job depends on can no longer be
-// met. The job keeps waiting until the coordinator starts a replacement or
-// withdraws it.
+// BlockedPrerequisites tells a coordinator, once per waiting job, that a
+// prerequisite it waits on can no longer be met. The job keeps waiting until
+// the coordinator starts a replacement or withdraws it.
 type BlockedPrerequisites struct {
-	List func(ctx context.Context) ([]BlockedPrerequisite, error)
-	Jobs interface {
-		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
-	}
+	List   func(context.Context, db.WorkerPrerequisiteStatesParams) ([]db.WorkerPrerequisiteStatesRow, error)
 	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
 
-	mu     sync.Mutex
-	raised map[blockedNoticeKey]bool
+	mu      sync.Mutex
+	raised  map[string]bool
+	damaged db.DamagedRows
 }
 
-// Check raises a notice for each newly blocked waiting job prerequisite.
+// Check raises a notice for each newly blocked waiting job and names
+// prerequisite producers whose stored fields cannot be read.
 func (b *BlockedPrerequisites) Check(ctx context.Context) {
 	if b == nil || b.List == nil || b.Notify == nil {
 		return
 	}
-	blocked, err := b.List(ctx)
+	rows, err := b.List(ctx, db.WorkerPrerequisiteStatesParams{})
 	if err != nil {
-		workerPollerLog.Warn("list blocked prerequisites", "error", err)
+		workerPollerLog.Warn("list worker prerequisites", "error", err)
 		return
 	}
-	active := make(map[blockedNoticeKey]struct{}, len(blocked))
-	for _, p := range blocked {
-		active[blockedNoticeKey{consumer: p.ConsumerJobID, producer: p.ProducerJobID, reason: p.Reason}] = struct{}{}
-	}
-	b.prune(active)
-	for _, p := range blocked {
-		key := blockedNoticeKey{consumer: p.ConsumerJobID, producer: p.ProducerJobID, reason: p.Reason}
-		if !b.first(key) {
+	for _, row := range rows {
+		fact := jobstate.Prerequisite(row)
+		if fact.Damage != nil {
+			b.damaged.LeaveOut(ctx, row.CurrentJobID, "a prerequisite worker job cannot be read and is left out until it is repaired",
+				"job_id", row.CurrentJobID, "consumer_job_id", row.ConsumerID, "error", fact.Damage)
 			continue
 		}
-		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
-		if err != nil {
-			b.forget(key)
-			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
-			continue
-		}
-		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
-			continue
-		}
-		b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason)
-	}
-}
-
-func (b *BlockedPrerequisites) prune(active map[blockedNoticeKey]struct{}) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for key := range b.raised {
-		if _, ok := active[key]; !ok {
-			delete(b.raised, key)
+		b.damaged.Read(row.CurrentJobID)
+		parent := db.StringFromNull(row.ParentSessionID)
+		if fact.Reason != "" && parent != "" && b.first(row.ConsumerID) {
+			b.Notify(ctx, parent, row.ConsumerID, row.CurrentJobID, fact.Reason)
 		}
 	}
 }
 
-// first reports whether this process has not yet raised the notice for key.
-func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
+// first reports whether this process has not yet raised the job's notice.
+func (b *BlockedPrerequisites) first(jobID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.raised == nil {
-		b.raised = map[blockedNoticeKey]bool{}
+		b.raised = map[string]bool{}
 	}
-	if b.raised[key] {
+	if b.raised[jobID] {
 		return false
 	}
-	b.raised[key] = true
+	b.raised[jobID] = true
 	return true
-}
-
-// forget lets a later check raise the notice for key.
-func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.raised, key)
 }

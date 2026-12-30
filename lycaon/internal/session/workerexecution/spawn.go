@@ -92,15 +92,6 @@ func (m *Service) injectWorkerKickOnSpawn(ctx context.Context, child *api.Sessio
 	}
 	data := map[string]string{
 		"agent_type": strings.TrimSpace(child.AgentType),
-		"leg_id":     "",
-		"phase_id":   "",
-	}
-	if m.workerContext != nil {
-		if legCtx, err := m.workerContext.BuildWorkerPromptContext(ctx, child.ID, child); err == nil {
-			data["agent_type"] = strings.TrimSpace(legCtx.AgentType)
-			data["leg_id"] = strings.TrimSpace(legCtx.LegID)
-			data["phase_id"] = strings.TrimSpace(legCtx.PhaseID)
-		}
 	}
 	m.guidance.EmitEager(ctx, child.ID, anchor.WorkerTaskStarted, data)
 }

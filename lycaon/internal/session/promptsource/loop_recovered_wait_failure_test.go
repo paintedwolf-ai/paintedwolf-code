@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -231,7 +232,12 @@ func TestRecoveredWaitFailureOnDamagedStateRoutesWithDurableProjectOnFaultedSess
 	var prompts atomic.Int32
 	var resumes atomic.Int32
 	fresh := loopwake.NewLoopEngine()
-	fresh.Subscriptions.SetWaitStore(awaitDB)
+	reports := workeroutcomes.WaitReports{RecoveryRequired: "repair required"}
+	err = loopwake.RegisterWaitTool(tools.NewDefaultRegistry(), fresh.Subscriptions, loopwake.WaitToolDeps{
+		Store: awaitDB, WaitReports: reports, RuntimeContext: t.Context(),
+		WorkerKnown: func(context.Context, string, string) (bool, error) { return false, nil },
+	})
+	testutil.FailErr(t, "register wait", err)
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           st.Sessions.Get,
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
@@ -257,7 +263,7 @@ func TestRecoveredWaitFailureOnDamagedStateRoutesWithDurableProjectOnFaultedSess
 		sub,
 		sess.ID,
 		sess.ProjectID,
-		"Worker state needs repair before this wait can be judged.",
+		reports.RecoveryRequired,
 	)
 	drainRecoveryWork(t, fresh)
 	assertNoSessionEvents(t, "damaged state duplicate check", sub)

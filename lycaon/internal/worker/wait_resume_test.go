@@ -2,17 +2,23 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"slices"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -310,5 +316,229 @@ func TestPollerAsksForReadyWaitsOnceAJobIsParked(t *testing.T) {
 	poller.inflight.Wait()
 	if len(seen) != 1 || seen[0] != api.WorkerStatusWaiting {
 		t.Fatalf("asked with the job %v, want once and waiting", seen)
+	}
+}
+
+type recordingWaitLoop struct {
+	stopped []string
+	resumed []string
+}
+
+func (*recordingWaitLoop) AskAgain(context.Context) {}
+func (l *recordingWaitLoop) StopCommands(_ context.Context, ids []string) {
+	l.stopped = append(l.stopped, ids...)
+}
+func (l *recordingWaitLoop) Resumed(_ context.Context, ids []string) {
+	l.resumed = append(l.resumed, ids...)
+}
+
+type recordingJobOutbox struct {
+	workerIDs []string
+}
+
+func (o *recordingJobOutbox) EnqueueTx(_ context.Context, _ *sql.Tx, _ api.EventTopic, _ events.PublishKey, data any) error {
+	if ev, ok := data.(api.WorkerEvent); ok {
+		o.workerIDs = append(o.workerIDs, ev.WorkerID)
+	}
+	return nil
+}
+
+func (*recordingJobOutbox) Notify() {}
+
+func parkWorkerOnWait(t *testing.T, queue *SQLQueue, waits *awaitstore.Store, parentID, childID string, deadline time.Time, conds []awaitstore.Condition) (string, awaitstore.Lease) {
+	t.Helper()
+	jobID, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: parentID, ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "wait", Brief: "Wait",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	testutil.FailErr(t, "bind child", queue.SetChildSessionID(t.Context(), jobID, childID))
+	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	lease, err := waits.Arm(t.Context(), awaitstore.Lease{
+		SessionID: childID, RootSessionID: parentID, ProjectID: testdbseed.DefaultProjectID,
+		WorkerJobID: jobID, ToolCallID: "wait-" + childID, ProfileID: "implement",
+		Deadline: deadline, Conditions: conds,
+	})
+	testutil.FailErr(t, "arm wait", err)
+	parked, err := queue.Park(t.Context(), claimed)
+	testutil.FailErr(t, "park worker", err)
+	if !parked {
+		t.Fatalf("worker %s was not parked", jobID)
+	}
+	return jobID, lease
+}
+
+func insertChildSession(t *testing.T, database db.Handle, parentID, childID string) {
+	t.Helper()
+	now := timelayout.Format(time.Now().UTC())
+	_, err := database.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', ?, 'implementer', ?, ?, ?, ?, NULL)`,
+		childID, testdbseed.DefaultProjectID, parentID, now, now, now, parentID)
+	testutil.FailErr(t, "insert child session "+childID, err)
+}
+
+func seedUnreadInstruction(t *testing.T, records *workerrecords.Store, parentID, childID, jobID string) {
+	t.Helper()
+	coord := workerrecords.Actor{SessionID: parentID, Role: workerrecords.RoleCoordinator, PrincipalID: parentID}
+	rec, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-" + childID}, workerrecords.WorkerSpec{
+		Name: "cmd-" + childID, AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, ChildSessionID: childID,
+	})
+	testutil.FailErr(t, "create worker record", err)
+	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "round-" + childID}, rec.WorkerID, workerrecords.RoundStart{
+		JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal), Instruction: "initial",
+	})
+	testutil.FailErr(t, "start round", err)
+	_, err = records.AppendMessage(t.Context(), coord, workerrecords.Op{ID: "msg-" + childID}, rec.WorkerID, workerrecords.MessageSpec{
+		Body: "stop waiting",
+	})
+	testutil.FailErr(t, "send instruction", err)
+}
+
+// One unreadable job does not keep other chats' workers parked or stop their
+// commands from being interrupted; after repair it resumes on a later pass.
+func TestResumeReadyWaitsLeavesOutDamagedJobAcrossPasses(t *testing.T) {
+	database := testdbfixture.Open(t, "wait_resume_damaged.db")
+	for _, id := range []string{"parent-1", "parent-2", "child-bad", "child-good"} {
+		testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
+	}
+	insertChildSession(t, database, "parent-2", "child-cmd")
+	queue := NewSQLServices(database, 4).Queue
+	outbox := &recordingJobOutbox{}
+	queue.store.SetEventOutbox(outbox)
+	loop := &recordingWaitLoop{}
+	queue.SetWaitLoop(loop)
+	waits := &awaitstore.Store{DB: database}
+	records := workerrecords.New(database)
+
+	expired := time.Now().UTC().Add(-time.Second)
+	future := time.Now().UTC().Add(time.Minute)
+	badJob, badLease := parkWorkerOnWait(t, queue, waits, "parent-1", "child-bad", expired, nil)
+	goodJob, _ := parkWorkerOnWait(t, queue, waits, "parent-2", "child-good", expired, nil)
+	cmdJob, _ := parkWorkerOnWait(t, queue, waits, "parent-2", "child-cmd", future, []awaitstore.Condition{{Kind: awaitstore.ConditionProgramDone, ProgramID: "cmd-1"}})
+	seedUnreadInstruction(t, records, "parent-2", "child-cmd", cmdJob)
+	outbox.workerIDs = nil
+
+	var storedCreatedAt string
+	testutil.FailErr(t, "read created_at", database.QueryRowContext(t.Context(), `SELECT created_at FROM worker_jobs WHERE id = ?`, badJob).Scan(&storedCreatedAt))
+	_, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = 'damaged' WHERE id = ?`, badJob)
+	testutil.FailErr(t, "damage bad job", err)
+
+	entries := errorEntries(t, badJob)
+	resumed, err := queue.ResumeReadyWaits(t.Context())
+	testutil.FailErr(t, "pass 1", err)
+	if resumed != 1 {
+		t.Fatalf("pass 1 resumed=%d, want 1", resumed)
+	}
+	if !slices.Equal(loop.resumed, []string{"child-good"}) {
+		t.Fatalf("pass 1 loop.resumed=%v, want [child-good]", loop.resumed)
+	}
+	if !slices.Equal(loop.stopped, []string{"child-cmd"}) {
+		t.Fatalf("pass 1 loop.stopped=%v, want [child-cmd]", loop.stopped)
+	}
+	if !slices.Equal(outbox.workerIDs, []string{goodJob}) {
+		t.Fatalf("pass 1 outbox=%v, want [%s]", outbox.workerIDs, goodJob)
+	}
+	if got := jobStatus(t, queue, goodJob); got != api.WorkerStatusPending {
+		t.Fatalf("goodJob status=%s, want pending", got)
+	}
+	var badStatus, badLeaseStatus string
+	testutil.FailErr(t, "read bad job status", database.QueryRowContext(t.Context(), `SELECT status FROM worker_jobs WHERE id = ?`, badJob).Scan(&badStatus))
+	testutil.FailErr(t, "read bad lease status", database.QueryRowContext(t.Context(), `SELECT status FROM wait_leases WHERE id = ?`, badLease.ID).Scan(&badLeaseStatus))
+	if badStatus != string(api.WorkerStatusWaiting) || badLeaseStatus != "armed" {
+		t.Fatalf("damaged job rolled back to status=%q lease=%q, want waiting/armed", badStatus, badLeaseStatus)
+	}
+
+	// Pass 2 while still damaged: still left out, logged once.
+	resumed, err = queue.ResumeReadyWaits(t.Context())
+	testutil.FailErr(t, "pass 2", err)
+	if resumed != 0 {
+		t.Fatalf("pass 2 resumed=%d, want 0", resumed)
+	}
+	if entries() != 1 {
+		t.Fatalf("two passes logged %d entries, want 1", entries())
+	}
+
+	// Repair and run pass 3: the repaired job now settles and resumes.
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ? WHERE id = ?`, storedCreatedAt, badJob)
+	testutil.FailErr(t, "repair bad job", err)
+	resumed, err = queue.ResumeReadyWaits(t.Context())
+	testutil.FailErr(t, "pass 3", err)
+	if resumed != 1 {
+		t.Fatalf("pass 3 resumed=%d, want 1", resumed)
+	}
+	if got := jobStatus(t, queue, badJob); got != api.WorkerStatusPending {
+		t.Fatalf("repaired badJob status=%s, want pending", got)
+	}
+	if !slices.Equal(loop.resumed, []string{"child-good", "child-bad"}) {
+		t.Fatalf("pass 3 loop.resumed=%v, want [child-good child-bad]", loop.resumed)
+	}
+	if !slices.Equal(outbox.workerIDs, []string{goodJob, badJob}) {
+		t.Fatalf("pass 3 outbox=%v, want [%s %s]", outbox.workerIDs, goodJob, badJob)
+	}
+}
+
+// A damaged dependent leaves its event out while its healthy predecessor still
+// resumes and other chats' commands are still stopped.
+func TestResumeReadyWaitsResumesHealthyPredecessorWhenDependentIsDamaged(t *testing.T) {
+	database := testdbfixture.Open(t, "wait_resume_damaged_dep.db")
+	for _, id := range []string{"parent-1", "parent-2", "child-pred"} {
+		testdbseed.InsertSession(t, database, id, testdbseed.DefaultProjectID)
+	}
+	insertChildSession(t, database, "parent-2", "child-cmd")
+	queue := NewSQLServices(database, 4).Queue
+	outbox := &recordingJobOutbox{}
+	queue.store.SetEventOutbox(outbox)
+	loop := &recordingWaitLoop{}
+	queue.SetWaitLoop(loop)
+	waits := &awaitstore.Store{DB: database}
+	records := workerrecords.New(database)
+
+	expired := time.Now().UTC().Add(-time.Second)
+	future := time.Now().UTC().Add(time.Minute)
+	predJob, _ := parkWorkerOnWait(t, queue, waits, "parent-1", "child-pred", expired, nil)
+	depJob, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "after pred", Brief: "After pred",
+		ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{predJob},
+	})
+	testutil.FailErr(t, "enqueue dependent", err)
+	cmdJob, _ := parkWorkerOnWait(t, queue, waits, "parent-2", "child-cmd", future, []awaitstore.Condition{{Kind: awaitstore.ConditionProgramDone, ProgramID: "cmd-1"}})
+	seedUnreadInstruction(t, records, "parent-2", "child-cmd", cmdJob)
+	outbox.workerIDs = nil
+
+	var storedCreatedAt string
+	testutil.FailErr(t, "read dep created_at", database.QueryRowContext(t.Context(), `SELECT created_at FROM worker_jobs WHERE id = ?`, depJob).Scan(&storedCreatedAt))
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = 'damaged' WHERE id = ?`, depJob)
+	testutil.FailErr(t, "damage dependent", err)
+
+	entries := errorEntries(t, depJob)
+	resumed, err := queue.ResumeReadyWaits(t.Context())
+	testutil.FailErr(t, "pass 1 with damaged dependent", err)
+	if resumed != 1 {
+		t.Fatalf("pass 1 resumed=%d, want 1", resumed)
+	}
+	if got := jobStatus(t, queue, predJob); got != api.WorkerStatusPending {
+		t.Fatalf("predJob status=%s, want pending", got)
+	}
+	if !slices.Equal(loop.resumed, []string{"child-pred"}) {
+		t.Fatalf("loop.resumed=%v, want [child-pred]", loop.resumed)
+	}
+	if !slices.Equal(loop.stopped, []string{"child-cmd"}) {
+		t.Fatalf("loop.stopped=%v, want [child-cmd]", loop.stopped)
+	}
+	if !slices.Equal(outbox.workerIDs, []string{predJob}) {
+		t.Fatalf("outbox=%v, want [%s] only (dependent event left out)", outbox.workerIDs, predJob)
+	}
+	if entries() != 1 {
+		t.Fatalf("damaged dependent logged %d entries, want 1", entries())
+	}
+
+	// Pass 2 after repair: dependent is readable again.
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ? WHERE id = ?`, storedCreatedAt, depJob)
+	testutil.FailErr(t, "repair dependent", err)
+	if got := jobStatus(t, queue, depJob); got != api.WorkerStatusPending {
+		t.Fatalf("repaired depJob status=%s, want pending", got)
 	}
 }

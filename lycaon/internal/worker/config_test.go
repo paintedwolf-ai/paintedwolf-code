@@ -7,6 +7,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/lycaon/lycaon/config"
+	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -162,5 +166,26 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	testutil.FailErr(t, "load pending projection", err)
 	if len(pending) != 1 || !reflect.DeepEqual(pending[0].Result.PolicyFeedback, feedback) {
 		t.Fatalf("pending delivery lost feedback: %+v", pending)
+	}
+}
+
+func TestWorkersConfigRequiresWaitDetail(t *testing.T) {
+	data, err := config.Read(config.Workers)
+	testutil.FailErr(t, "read shipped workers", err)
+	var cfg map[string]any
+	testutil.FailErr(t, "decode shipped workers", config.DecodeYAML(data, &cfg))
+	reports := cfg["wait"].(map[string]any)
+	for key, report := range reports {
+		t.Run(key, func(t *testing.T) {
+			reports[key] = "  "
+			defer func() { reports[key] = report }()
+			input, err := yaml.Marshal(cfg)
+			testutil.FailErr(t, "encode incomplete workers", err)
+			restore := config.UseFS(fstest.MapFS{string(config.Workers): &fstest.MapFile{Data: input}})
+			defer restore()
+			if _, err := LoadWorkersConfig(); err == nil {
+				t.Fatalf("accepted blank wait report %q", key)
+			}
+		})
 	}
 }

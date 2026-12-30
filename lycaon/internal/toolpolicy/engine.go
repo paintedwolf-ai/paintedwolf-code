@@ -37,7 +37,6 @@ type PreInvokeGuard func(ctx context.Context, sess *api.Session, toolName string
 
 // EngineDeps wires prompt and invocation policy.
 type EngineDeps struct {
-	PythonSource     func(context.Context, *api.Session) toolcontract.PythonSource
 	ToolLister       tools.ToolProfileLister
 	Rules            RuleEvaluator
 	Workflows        WorkflowSource
@@ -61,6 +60,13 @@ func NewEngine(deps EngineDeps) Engine {
 	return &engine{deps: deps}
 }
 
+type pythonSourceKey struct{}
+
+// WithPythonSource gives a tool listing the workspace already observed for its reader.
+func WithPythonSource(ctx context.Context, source toolcontract.PythonSource) context.Context {
+	return context.WithValue(ctx, pythonSourceKey{}, source)
+}
+
 func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID string) []tools.ToolMeta {
 	if e == nil || e.deps.ToolLister == nil {
 		return nil
@@ -68,10 +74,7 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 	if sess != nil && strings.TrimSpace(sess.ID) != "" {
 		ctx = sandbox.WithSessionID(ctx, sess.ID)
 	}
-	var pythonSource toolcontract.PythonSource
-	if sess.IsWorkerChild() && e.deps.PythonSource != nil {
-		pythonSource = e.deps.PythonSource(ctx, sess)
-	}
+	pythonSource, _ := ctx.Value(pythonSourceKey{}).(toolcontract.PythonSource)
 	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: coordinatorSurfaceFromContext(ctx), PythonSession: toolcontract.SessionPythonSource(sess, pythonSource)}
 	if e.deps.ToolAccess != nil {
 		filter.ToolAccess = e.deps.ToolAccess(ctx, sess)

@@ -2,7 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -14,11 +13,11 @@ type fakeWaitRecords struct {
 	rounds map[string]bool
 }
 
-func (f fakeWaitRecords) Resolve(_ context.Context, _ workerrecords.Actor, name string) (workerrecords.Worker, error) {
+func (f fakeWaitRecords) ResolveIdentity(_ context.Context, _ workerrecords.Actor, name string) (workerrecords.Worker, error) {
 	if f.names[name] {
 		return workerrecords.Worker{}, nil
 	}
-	return workerrecords.Worker{}, errors.New("unknown worker")
+	return workerrecords.Worker{}, workerrecords.ErrWorkerNotFound
 }
 
 func (f fakeWaitRecords) RoundByJob(_ context.Context, jobID string) (workerrecords.Round, bool, error) {
@@ -27,12 +26,12 @@ func (f fakeWaitRecords) RoundByJob(_ context.Context, jobID string) (workerreco
 
 type fakeWaitJobs map[string]string
 
-func (f fakeWaitJobs) Lookup(_ context.Context, id string) (*api.WorkerTask, bool) {
+func (f fakeWaitJobs) Lookup(_ context.Context, id string) (*api.WorkerTask, bool, error) {
 	parent, ok := f[id]
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
-	return &api.WorkerTask{ID: id, ParentSessionID: parent}, true
+	return &api.WorkerTask{ID: id, ParentSessionID: parent}, true, nil
 }
 
 // A wait names a worker by its name; a raw job id is a handle only for a job that runs no worker round.
@@ -48,7 +47,7 @@ func TestWaitHandlesNameWorkersAndRoundlessJobs(t *testing.T) {
 		"job-other": false,
 		"nobody":    false,
 	} {
-		if got := known(t.Context(), "parent", handle); got != want {
+		if got, err := known(t.Context(), "parent", handle); err != nil || got != want {
 			t.Errorf("handle %q known = %v, want %v", handle, got, want)
 		}
 	}

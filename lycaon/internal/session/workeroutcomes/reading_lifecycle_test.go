@@ -16,7 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -805,5 +807,222 @@ func TestEveryUnreadableJobLeavesTheParentReadingUnknown(t *testing.T) {
 		if !ok || unknown.Kind != workeroutcomes.ReadUnknownReadFailed || reading.Known || reading.WholeSetWait("").Satisfied {
 			t.Errorf("job read %d of %d failed, reading = %+v, err = %v", n, whole.reads, reading, err)
 		}
+	}
+}
+
+func TestRosterUsesObservedLaterProducerRound(t *testing.T) {
+	f := newLifecycleFixture(t)
+	scope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	producer := f.createWorker(t, "producer", "c-prod", "path-explorer", "read", "")
+	first := f.enqueueAndAdmit(t, producer, "first", api.WorkerStatusRunning, scope, "", nil)
+	f.settleJob(t, producer, 1, first, api.WorkerStatusComplete, "partial", "", "", true)
+	next := f.enqueueAndAdmit(t, producer, "next", api.WorkerStatusRunning, scope, "", nil)
+	dependent := f.createWorker(t, "dependent", "", "path-explorer", "read", "")
+	id := f.enqueueAndAdmit(t, dependent, "dependent", api.WorkerStatusPending, scope, "", []string{first})
+	reader := workerops.Reader{Jobs: f.queue, Records: f.records}
+	for _, tc := range []struct {
+		raw   string
+		state api.WorkerDependencyState
+	}{
+		{`{"status":42}`, api.WorkerDependencyStateUnreadable},
+		{`{"status":"complete"}`, api.WorkerDependencyStateReady},
+	} {
+		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json=? WHERE id=?`, tc.raw, next)
+		testutil.FailErr(t, "update second round", err)
+		task, found, err := f.queue.ReadTask(t.Context(), id)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != tc.state {
+			t.Fatalf("dependent = %+v, %v", task, err)
+		}
+		view, err := reader.Read(t.Context(), f.actor, dependent)
+		testutil.FailErr(t, "read dependent roster entry", err)
+		if latest := view.Facts.Latest; latest == nil || latest.Held != (tc.state != api.WorkerDependencyStateReady) {
+			t.Fatalf("round for %s = %+v", tc.raw, latest)
+		}
+	}
+}
+
+func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		f := newLifecycleFixture(t)
+		ctx := t.Context()
+		job := api.WorkerTask{ProjectID: f.projectID, ParentSessionID: f.parentID, AgentType: "implementer", Prompt: "read", Brief: "read", ExecutionTarget: api.ExecutionTargetLocal}
+		producer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue producer", err)
+		job.AfterWorkers = []string{producer}
+		consumer, err := f.queue.Enqueue(ctx, job)
+		testutil.FailErr(t, "enqueue dependent", err)
+		if active {
+			job.AfterWorkers = nil
+			_, err = f.queue.Enqueue(ctx, job)
+			testutil.FailErr(t, "enqueue sibling", err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',scope_json='[]',result_json='{"status":"complete"}' WHERE id=?`, producer)
+		testutil.FailErr(t, "damage producer", err)
+		testutil.FailErr(t, "acknowledge delivery", f.queue.MarkOutcomeDelivered(ctx, producer))
+		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			ProjectID: f.projectID, CoordinatorSessionID: f.parentID, WorkerEnabled: true, Ledger: f.queue,
+			BoundedLedger: f.queue.ParentReads, Facts: workeroutcomes.WorkerFactsPort{Records: f.records},
+		})
+		wait := reading.WholeSetWait("")
+		if _, unknown := workeroutcomes.IsReadUnknown(err); !unknown || reading.Known || wait.Known || wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptUnknown {
+			t.Errorf("active=%v reading error=%v wait=%+v", active, err, wait)
+		}
+		task, found, err := f.queue.ReadTask(ctx, consumer)
+		if err != nil || !found || len(task.Dependencies) != 1 || task.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+			t.Fatalf("dependent=%+v err=%v", task, err)
+		}
+		_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET scope_json='{}' WHERE id=?`, producer)
+		testutil.FailErr(t, "repair producer", err)
+		if got := f.read(t).WholeSetWait(""); !got.Known || got.Satisfied || len(got.OutstandingWorkers) == 0 {
+			t.Fatalf("after repair: %+v", got)
+		}
+	}
+}
+
+func TestDamagedQueuedWorkerCannotSustainWholeSetWait(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := t.Context()
+	w := f.createWorker(t, "queued", "c-q", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, w, "job-q", api.WorkerStatusPending, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+	_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", w.ID)
+	testutil.FailErr(t, "damage criteria", err)
+	if job, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "reader", ExecutionTarget: api.ExecutionTargetLocal}); job != nil || !errors.Is(err, worker.ErrNoPendingJobs) {
+		t.Fatalf("claim=%+v error=%v", job, err)
+	}
+	r := f.read(t)
+	wait := r.WholeSetWait("")
+	if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || r.Work().QueuedCount != 0 {
+		t.Fatalf("unclaimable job: work=%+v wait=%+v", r.Work(), wait)
+	}
+}
+
+func TestDamagedRoundRosterAndWait(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      api.WorkerStatus
+		state       workerstate.State
+		op          workerstate.Operation
+		interrupt   workeroutcomes.WaitInterruptReason
+		open, slots int
+	}{
+		{"running", api.WorkerStatusRunning, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"approval", api.WorkerStatusRunning, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"parked", api.WorkerStatusWaiting, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 0},
+		{"asking", api.WorkerStatusHeld, workerstate.Asking, workerstate.OpAnswer, workeroutcomes.WaitInterruptDecision, 1, 0},
+		{"held", api.WorkerStatusHeld, workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"queued", api.WorkerStatusPending, workerstate.Recovering, workerstate.OpCancel, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"settled", api.WorkerStatusRunning, workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+		{"absent", "", workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			ctx := t.Context()
+			w := f.createWorker(t, "reader", "child", "path-explorer", "read", "")
+			if tc.status != "" {
+				f.enqueueAndAdmit(t, w, "job", tc.status, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+			}
+			switch tc.name {
+			case "settled":
+				f.settleJob(t, w, 1, "job", api.WorkerStatusComplete, "complete", "", "", true)
+			case "approval":
+				f.approvals["child"] = true
+			case "asking":
+				f.decisions.byChild["child"] = api.WorkerDecisionRequest{WorkerID: "job", Question: "Proceed?"}
+			}
+			_, err := f.db.ExecContext(ctx, "UPDATE workers SET files_json='[null]' WHERE id=?", w.ID)
+			testutil.FailErr(t, "damage files", err)
+			reader := workerops.Reader{Records: f.records, Jobs: f.queue, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) bool { return f.approvals[id] }}
+			roster, err := (workerroster.Source{Reader: reader}).Build(ctx, f.parentID)
+			testutil.FailErr(t, "roster", err)
+			r := f.read(t)
+			if len(roster.Rows) != 1 || len(r.Workers) != 1 {
+				t.Fatalf("roster=%+v wait=%+v", roster, r)
+			}
+			row, wr := roster.Rows[0], r.Workers[0]
+			if wr.State != tc.state || wr.Reason != workerstate.ReasonUnreadable || row.State != wr.State || row.Reason != wr.Reason || wr.Reusable || slices.Contains(wr.Ops, workerstate.OpInstruct) || !slices.Contains(wr.Ops, tc.op) || !slices.Contains(wr.Ops, workerstate.OpHistory) {
+				t.Fatalf("roster=%+v worker=%+v", row, wr)
+			}
+			if tc.name == "asking" {
+				id, unlock, err := (&workerops.Service{Reader: reader}).Asking(ctx, f.actor, w.Name)
+				testutil.FailErr(t, "answer admission", err)
+				unlock()
+				if id != "job" {
+					t.Fatalf("answer targets %q", id)
+				}
+			}
+			work, wait := r.Work(), r.WholeSetWait("")
+			if wait.InterruptReason != tc.interrupt || wait.Satisfied != (tc.open == 0) || work.OutstandingCount != tc.open || r.Capacity().OccupiedSlots != tc.slots || (tc.interrupt == workeroutcomes.WaitInterruptInstructions && (work.RunnableCount != 0 || len(wait.BlockedByInstructions) != 1 || !r.Obligations().HasActiveWork)) {
+				t.Fatalf("work=%+v wait=%+v capacity=%+v", work, wait, r.Capacity())
+			}
+			if tc.name == "settled" && !r.Obligations().HasUnaccountedResults {
+				t.Fatal("lost prior result")
+			}
+		})
+	}
+}
+
+func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
+	for _, name := range []string{"live", "reopened"} {
+		t.Run(name, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			ctx := t.Context()
+			scope := api.TaskScope{Mode: api.TaskScopeModeRead}
+			blocked := f.createWorker(t, "damaged", "child-b", "path-explorer", "read", "")
+			peer := f.createWorker(t, "peer", "child-p", "path-explorer", "read", "")
+			f.enqueueAndAdmit(t, blocked, "previous", api.WorkerStatusRunning, scope, "", nil)
+			prior := f.settleJob(t, blocked, 1, "previous", api.WorkerStatusComplete, "complete", "", "", true)
+			f.enqueueAndAdmit(t, blocked, "blocked", api.WorkerStatusPending, scope, "", nil)
+			f.enqueueAndAdmit(t, peer, "active", api.WorkerStatusRunning, scope, "", nil)
+			_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", blocked.ID)
+			testutil.FailErr(t, "damage", err)
+			if name == "reopened" {
+				f.records = workerrecords.New(f.db)
+				f.queue = worker.NewSQLServices(f.db, 8).Queue
+			}
+			r := f.read(t)
+			wait := r.WholeSetWait("")
+			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || !slices.Equal(wait.InterruptHandles(), []string{blocked.Name}) || r.Work().OutstandingCount != 2 || r.Work().RunnableCount != 1 || r.Capacity().OccupiedSlots != 1 {
+				t.Fatalf("mixed workers=%+v wait=%+v", r.Work(), wait)
+			}
+			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.queue}}
+			roster := workerroster.Source{Reader: svc.Reader, Shown: workerroster.NewShownQuestions()}
+			checkRoster := func(beforeStop bool) {
+				t.Helper()
+				rows, omitted, err := roster.Template(ctx, f.parentID)
+				testutil.FailErr(t, "live roster", err)
+				if omitted != 0 || len(rows) != 2 {
+					t.Fatalf("rows=%+v omitted=%d", rows, omitted)
+				}
+				row := rows[0]
+				if row["name"] != blocked.Name || row["state"] != string(workerstate.Recovering) || row["reason"] != strings.ReplaceAll(string(workerstate.ReasonUnreadable), "_", " ") {
+					t.Fatalf("blocked worker not reported: %+v", rows)
+				}
+				if beforeStop && row["result_handle"] != prior {
+					t.Fatalf("lost earlier result %s in %+v", prior, row)
+				}
+			}
+			if selected := wait.SelectInterruptions([]string{peer.Name}); selected.InterruptReason != workeroutcomes.WaitInterruptNone || selected.Satisfied {
+				t.Fatalf("unaffected peer's wait=%+v", selected)
+			}
+			checkRoster(true)
+			stopped, err := svc.Stop(ctx, f.actor, workerrecords.Op{ID: "stop"}, blocked.Name, "", func(ctx context.Context, id string) error { return f.queue.Cancel(ctx, id, nil) })
+			testutil.FailErr(t, "stop", err)
+			if stopped.JobID != "blocked" {
+				t.Fatalf("stopped %+v", stopped)
+			}
+			testutil.FailErr(t, "deliver stop", f.queue.MarkOutcomeDelivered(ctx, "blocked"))
+			checkRoster(false)
+			wait = f.read(t).WholeSetWait("")
+			if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptNone || len(wait.OutstandingWorkers) != 1 || wait.OutstandingWorkers[0].WorkerID != peer.ID {
+				t.Fatalf("after stop=%+v", wait)
+			}
+		})
+	}
+}
+
+func TestWaitWorkerHandlesNameEachWorkerOnce(t *testing.T) {
+	p := workeroutcomes.WholeSetProjection{InterruptReason: workeroutcomes.WaitInterruptInstructions, BlockedByInstructions: []workeroutcomes.WorkerRoundKey{{WorkerName: "reader", JobID: "job"}, {WorkerName: " reader "}, {JobID: "j"}, {WorkerID: "w"}, {}}}
+	if got := p.InterruptHandles(); !slices.Equal(got, []string{"reader", "j", "w"}) {
+		t.Fatalf("handles=%v", got)
 	}
 }

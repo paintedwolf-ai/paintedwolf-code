@@ -2,6 +2,7 @@ package eventing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -25,7 +26,7 @@ type ProjectSessions interface {
 	ListProjectSessions(context.Context, store.SummaryQuery) (api.SessionListPage, error)
 }
 type WorkerJobs interface {
-	GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool)
+	GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Runtime struct {
 	Hub       events.ReplayHub
@@ -37,9 +38,9 @@ type Runtime struct {
 }
 
 func (b *Runtime) BindWorkers(jobs WorkerJobs) { b.workers = jobs }
-func (b *Runtime) latestWorker(ctx context.Context, child string) (*api.WorkerTask, bool) {
+func (b *Runtime) latestWorker(ctx context.Context, child string) (*api.WorkerTask, bool, error) {
 	if b.workers == nil {
-		return nil, false
+		return nil, false, errors.New("worker queue not bound")
 	}
 	return b.workers.GetLatestByChildSessionID(ctx, child)
 }

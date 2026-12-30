@@ -3,22 +3,27 @@ package worker
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -185,8 +190,8 @@ func TestAFailedReadDoesNotChangeHowARoundEnds(t *testing.T) {
 	}
 }
 
-// A heartbeat ends an execution only for a reason it has read.
-func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
+// The renewal decides whether execution may continue. The read after a refusal only identifies the reason.
+func TestClaimRenewalAndReasonAreSeparate(t *testing.T) {
 	for name, c := range map[string]struct {
 		arrange func(*testing.T, *SQLQueue, string)
 		want    error
@@ -212,12 +217,17 @@ func TestAClaimThatCannotBeCheckedStillStands(t *testing.T) {
 
 				database.Arm(statement, 1)
 				poller.renewActiveClaims(t.Context())
-				if cause := context.Cause(ctx); database.Fired() && cause != nil {
-					t.Fatalf("an unchecked claim ended with %v", cause)
+				want := c.want
+				if statement == claimRenewal {
+					if !database.Fired() || context.Cause(ctx) != nil {
+						t.Fatalf("failed renewal ended claim: %v", context.Cause(ctx))
+					}
+					poller.renewActiveClaims(t.Context())
+				} else if database.Fired() {
+					want = ErrClaimLost
 				}
-				poller.renewActiveClaims(t.Context())
-				if cause := context.Cause(ctx); !errors.Is(cause, c.want) {
-					t.Fatalf("claim ended with %v, want %v", cause, c.want)
+				if cause := context.Cause(ctx); !errors.Is(cause, want) {
+					t.Fatalf("claim ended with %v want %v", cause, want)
 				}
 			})
 		}
@@ -447,6 +457,456 @@ func TestANextRoundDoesNotStartWithoutItsPaths(t *testing.T) {
 	}
 }
 
+// Each damaged JSON field (files, scope, result, failure) keeps a terminal
+// job from being delivered or ticked off as a failure; after repair, its real
+// outcome is delivered.
+func TestDamagedWorkerJSONFieldsAreNotTickedOffUntilRepaired(t *testing.T) {
+	cases := []struct {
+		column   string
+		damaged  string
+		repaired string
+	}{
+		{column: "files_json", damaged: `{}`, repaired: `["a.go"]`},
+		{column: "scope_json", damaged: `[]`, repaired: `{"mode":"read","paths":["docs"]}`},
+		{column: "result_json", damaged: `[]`, repaired: `{"status":"complete","summary":"real result"}`},
+		{column: "failure_json", damaged: `[]`, repaired: `{"code":"worker_execute_failed","message":"boom"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.column, func(t *testing.T) {
+			q, _ := queueThatFailsOnce(t)
+			id := enqueueCancellationWorker(t, q)
+			won, err := q.Complete(t.Context(), claimCancellationWorker(t, q), api.WorkerResult{Status: "complete", Summary: "real result"})
+			if err != nil || !won {
+				t.Fatalf("complete: won=%v err=%v", won, err)
+			}
+			_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+tc.column+` = ? WHERE id = ?`, tc.damaged, id)
+			testutil.FailErr(t, "damage "+tc.column, err)
+
+			// Direct read reports db.ErrDamaged.
+			if _, _, readErr := q.ReadTask(t.Context(), id); !errors.Is(readErr, db.ErrDamaged) {
+				t.Fatalf("ReadTask(%s) err=%v, want db.ErrDamaged", tc.column, readErr)
+			}
+
+			poller, view := tellingPoller(q)
+			entries := errorEntries(t, id)
+			for range 3 {
+				testutil.FailErr(t, "deliver while damaged", poller.deliverPendingOutcomes(t.Context()))
+			}
+			if len(view.told) != 0 {
+				t.Fatalf("damaged %s was delivered: %v", tc.column, view.told)
+			}
+			if entries() != 1 {
+				t.Fatalf("three passes logged %d entries, want 1", entries())
+			}
+			var delivered int
+			testutil.FailErr(t, "count deliveries", q.db.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+			if delivered != 0 {
+				t.Fatalf("damaged %s was ticked off (%d deliveries)", tc.column, delivered)
+			}
+
+			// Repair and run another pass: outcome is delivered and ticked off.
+			_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+tc.column+` = ? WHERE id = ?`, tc.repaired, id)
+			testutil.FailErr(t, "repair "+tc.column, err)
+			testutil.FailErr(t, "deliver after repair", poller.deliverPendingOutcomes(t.Context()))
+			if !slices.Equal(view.told, []string{id}) {
+				t.Fatalf("after repair told=%v, want [%s]", view.told, id)
+			}
+			testutil.FailErr(t, "count deliveries after repair", q.db.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+			if delivered != 1 {
+				t.Fatalf("after repair deliveries=%d, want 1", delivered)
+			}
+		})
+	}
+	for _, timeCol := range []string{"created_at", "started_at", "heartbeat_at", "lease_expires_at", "completed_at"} {
+		t.Run(timeCol, func(t *testing.T) {
+			q, _ := queueThatFailsOnce(t)
+			id := enqueueCancellationWorker(t, q)
+			_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+timeCol+` = 'not-a-time' WHERE id = ?`, id)
+			testutil.FailErr(t, "damage "+timeCol, err)
+			if _, _, readErr := q.ReadTask(t.Context(), id); !errors.Is(readErr, db.ErrDamaged) {
+				t.Fatalf("ReadTask(%s) err=%v, want db.ErrDamaged", timeCol, readErr)
+			}
+		})
+	}
+}
+
+// When the entire first page of pending outcomes is unreadable, pagination
+// still reaches and delivers later pages, and a later pass starting from the
+// front delivers the first page once repaired.
+func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
+	q, database := queueThatFailsOnce(t)
+	q.store.outcomePageLimit = 2
+	var ids []string
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		id := enqueueCancellationWorker(t, q)
+		won, err := q.Complete(t.Context(), claimCancellationWorker(t, q), api.WorkerResult{Status: "complete", Summary: fmt.Sprintf("done-%d", i)})
+		if err != nil || !won {
+			t.Fatalf("complete %d: won=%v err=%v", i, won, err)
+		}
+		stamp := base.Add(time.Duration(i) * time.Second).Format(time.RFC3339Nano)
+		_, err = q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ?, completed_at = ? WHERE id = ?`, stamp, stamp, id)
+		testutil.FailErr(t, "order job", err)
+		ids = append(ids, id)
+	}
+	// Damage the entire first page (ids[0], ids[1]).
+	for _, id := range ids[:2] {
+		_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, id)
+		testutil.FailErr(t, "damage first page", err)
+	}
+
+	poller, view := tellingPoller(q)
+	// Limit the fault to page queries and job lookups. Hydration reads
+	// through the database handle and does not count towards this boundary.
+	pages := &testdbfixture.FailOnce{Handle: database}
+	q.store.queries = db.New(pages)
+	pages.ArmAny(1 + q.store.outcomePageLimit + 1)
+	pageErr := poller.deliverPendingOutcomes(t.Context())
+	if !testdbfixture.IsArmedFailure(pageErr) || len(view.told) != 0 {
+		t.Fatalf("page after damaged jobs: error=%v delivered=%v", pageErr, view.told)
+	}
+	testutil.FailErr(t, "pass 1 across pages", poller.deliverPendingOutcomes(t.Context()))
+	if !slices.Equal(view.told, ids[2:]) {
+		t.Fatalf("pass 1 told=%v, want later pages %v", view.told, ids[2:])
+	}
+
+	// Pass 2 while first page is still damaged: nothing more delivered.
+	testutil.FailErr(t, "pass 2 while damaged", poller.deliverPendingOutcomes(t.Context()))
+	if !slices.Equal(view.told, ids[2:]) {
+		t.Fatalf("pass 2 told=%v, want unchanged %v", view.told, ids[2:])
+	}
+
+	// Repair first page and run pass 3: starts at the front and delivers them.
+	for i, id := range ids[:2] {
+		_, err := q.db.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = ? WHERE id = ?`,
+			fmt.Sprintf(`{"status":"complete","summary":"repaired-%d"}`, i), id)
+		testutil.FailErr(t, "repair first page", err)
+	}
+	testutil.FailErr(t, "pass 3 after repair", poller.deliverPendingOutcomes(t.Context()))
+	wantAll := append(slices.Clone(ids[2:]), ids[:2]...)
+	if !slices.Equal(view.told, wantAll) {
+		t.Fatalf("pass 3 told=%v, want %v", view.told, wantAll)
+	}
+}
+
+// A damaged pending job is left out and named so healthy pending jobs in other
+// chats still start; after repair the first job is claimed too.
+func TestClaimNextSkipsDamagedPendingJobAndClaimsAfterRepair(t *testing.T) {
+	type damageCase struct {
+		name   string
+		damage func(t *testing.T, q *SQLQueue, jobID string) (repair func())
+	}
+	updateCol := func(col, bad string, ignoreCheck bool) func(*testing.T, *SQLQueue, string) func() {
+		return func(t *testing.T, q *SQLQueue, jobID string) func() {
+			t.Helper()
+			var prev any
+			testutil.FailErr(t, "read "+col, q.db.QueryRowContext(t.Context(), `SELECT `+col+` FROM worker_jobs WHERE id = ?`, jobID).Scan(&prev))
+			write := func(val any, bypassCheck bool) {
+				tx, err := q.db.BeginTx(t.Context(), nil)
+				testutil.FailErr(t, "begin "+col, err)
+				defer func() { _ = tx.Rollback() }()
+				if bypassCheck {
+					_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
+					testutil.FailErr(t, "enable ignore_check_constraints", err)
+				}
+				_, err = tx.ExecContext(t.Context(), `UPDATE worker_jobs SET `+col+` = ? WHERE id = ?`, val, jobID)
+				testutil.FailErr(t, "write "+col, err)
+				if bypassCheck {
+					_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
+					testutil.FailErr(t, "disable ignore_check_constraints", err)
+				}
+				testutil.FailErr(t, "commit "+col, tx.Commit())
+			}
+			write(bad, ignoreCheck)
+			return func() { write(prev, false) }
+		}
+	}
+	cases := []damageCase{
+		{name: "files_json", damage: updateCol("files_json", `{}`, false)},
+		{name: "scope_json", damage: updateCol("scope_json", `[]`, false)},
+		{name: "result_json", damage: updateCol("result_json", `[]`, false)},
+		{name: "failure_json", damage: updateCol("failure_json", `[]`, false)},
+		{name: "failure_json_non_json", damage: updateCol("failure_json", `{not-json`, true)},
+		{name: "created_at", damage: updateCol("created_at", `0000-not-a-time`, false)},
+		{name: "started_at", damage: updateCol("started_at", `not-a-time`, false)},
+		{name: "completed_at", damage: updateCol("completed_at", `not-a-time`, false)},
+		{
+			name: "review_subject_json",
+			damage: func(t *testing.T, q *SQLQueue, jobID string) func() {
+				t.Helper()
+				insertChildSession(t, q.db, "parent-1", "child-rev")
+				records := workerrecords.New(q.db)
+				coord := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
+				rec, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-rev"}, workerrecords.WorkerSpec{
+					Name: "rev-worker", AgentType: "implementer", ScopeMode: workerrecords.ScopeRead, ChildSessionID: "child-rev",
+				})
+				testutil.FailErr(t, "create review worker", err)
+				_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "round-rev"}, rec.WorkerID, workerrecords.RoundStart{
+					JobID: jobID, ExecutionTarget: string(api.ExecutionTargetLocal), Instruction: "review",
+				})
+				testutil.FailErr(t, "start review round", err)
+				_, err = q.db.ExecContext(t.Context(), `UPDATE worker_rounds SET review_subject_json = '[]' WHERE job_id = ?`, jobID)
+				testutil.FailErr(t, "damage review_subject_json", err)
+				return func() {
+					_, err := q.db.ExecContext(t.Context(), `UPDATE worker_rounds SET review_subject_json = '' WHERE job_id = ?`, jobID)
+					testutil.FailErr(t, "repair review_subject_json", err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testdbfixture.Open(t, "claim_damaged_"+tc.name+".db")
+			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+			testdbseed.InsertSession(t, database, "parent-2", testdbseed.DefaultProjectID)
+			q := NewSQLServices(database, 4).Queue
+			job1, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: "first", Brief: "First", ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue job1", err)
+			job2, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-2", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: "second", Brief: "Second", ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue job2", err)
+			base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ? WHERE id = ?`, base.Format(time.RFC3339Nano), job1)
+			testutil.FailErr(t, "order job1", err)
+			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ? WHERE id = ?`, base.Add(time.Second).Format(time.RFC3339Nano), job2)
+			testutil.FailErr(t, "order job2", err)
+
+			repair := tc.damage(t, q, job1)
+			entries := errorEntries(t, job1)
+
+			// Pass 1: job1 is skipped and job2 in another chat starts.
+			claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim healthy job2", err)
+			if claimed.ID != job2 {
+				t.Fatalf("claimed=%s, want job2=%s", claimed.ID, job2)
+			}
+			var status1 string
+			var attempt1 int
+			testutil.FailErr(t, "read job1 state", database.QueryRowContext(t.Context(), `SELECT status, attempt FROM worker_jobs WHERE id = ?`, job1).Scan(&status1, &attempt1))
+			if status1 != string(api.WorkerStatusPending) || attempt1 != 0 {
+				t.Fatalf("damaged job1 status=%q attempt=%d, want pending/0", status1, attempt1)
+			}
+
+			// Pass 2: only damaged job1 remains -> ErrNoPendingJobs, logged once.
+			if _, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
+				t.Fatalf("pass 2 err=%v, want ErrNoPendingJobs", err)
+			}
+			if entries() != 1 {
+				t.Fatalf("two passes logged %d entries, want 1", entries())
+			}
+
+			// Repair job1 and run pass 3: job1 now starts.
+			repair()
+			claimed, err = q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim repaired job1", err)
+			if claimed.ID != job1 {
+				t.Fatalf("after repair claimed=%s, want job1=%s", claimed.ID, job1)
+			}
+		})
+	}
+}
+
+// ListSessionPage leaves out a damaged job and names it while still returning
+// the readable jobs on the page; after repair the job appears again.
+func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
+	database := testdbfixture.Open(t, "session_page_damaged.db")
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	q := NewSQLServices(database, 4).Queue
+	job1, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "one", Brief: "One", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue job1", err)
+	job2, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "two", Brief: "Two", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue job2", err)
+
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, job1)
+	testutil.FailErr(t, "damage job1", err)
+
+	entries := errorEntries(t, job1)
+	query := SessionPageQuery{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 10}
+	for range 2 {
+		page, err := q.ListSessionPage(t.Context(), query)
+		testutil.FailErr(t, "list session page while damaged", err)
+		if len(page.Workers) != 1 || page.Workers[0].ID != job2 {
+			t.Fatalf("page workers=%+v, want only %s", page.Workers, job2)
+		}
+	}
+	if entries() != 1 {
+		t.Fatalf("two page reads logged %d entries, want 1", entries())
+	}
+
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = NULL WHERE id = ?`, job1)
+	testutil.FailErr(t, "repair job1", err)
+	page, err := q.ListSessionPage(t.Context(), query)
+	testutil.FailErr(t, "list session page after repair", err)
+	if len(page.Workers) != 2 {
+		t.Fatalf("after repair page len=%d, want 2", len(page.Workers))
+	}
+
+	t.Run("consecutive_damaged_ahead_of_healthy", func(t *testing.T) {
+		db2 := testdbfixture.Open(t, "session_page_consec_damaged.db")
+		testdbseed.InsertSession(t, db2, "parent-1", testdbseed.DefaultProjectID)
+		q2 := NewSQLServices(db2, 4).Queue
+		base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		var ids []string
+		for i := range 3 {
+			id, err := q2.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: fmt.Sprintf("p%d", i), Brief: fmt.Sprintf("B%d", i),
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue", err)
+			_, err = db2.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ? WHERE id = ?`, base.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), id)
+			testutil.FailErr(t, "order", err)
+			ids = append(ids, id)
+		}
+		// Damage Limit+1 (2) consecutive leading rows with Limit=1.
+		for _, id := range ids[:2] {
+			_, err := db2.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, id)
+			testutil.FailErr(t, "damage leading row", err)
+		}
+		page, err := q2.ListSessionPage(t.Context(), SessionPageQuery{
+			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 1,
+		})
+		testutil.FailErr(t, "list past consecutive damaged rows", err)
+		if len(page.Workers) != 1 || page.Workers[0].ID != ids[2] || page.NextCursor != "" {
+			t.Fatalf("page=%+v, want only %s with empty cursor", page, ids[2])
+		}
+	})
+
+	t.Run("damaged_lookahead_emits_no_cursor", func(t *testing.T) {
+		db3 := testdbfixture.Open(t, "session_page_damaged_lookahead.db")
+		testdbseed.InsertSession(t, db3, "parent-1", testdbseed.DefaultProjectID)
+		q3 := NewSQLServices(db3, 4).Queue
+		base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		var ids []string
+		for i := range 3 {
+			id, err := q3.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: fmt.Sprintf("p%d", i), Brief: fmt.Sprintf("B%d", i),
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue", err)
+			_, err = db3.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = ? WHERE id = ?`, base.Add(time.Duration(i)*time.Second).Format(time.RFC3339Nano), id)
+			testutil.FailErr(t, "order", err)
+			ids = append(ids, id)
+		}
+		// Damage the +1 lookahead row (ids[2]) with Limit=2.
+		_, err := db3.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, ids[2])
+		testutil.FailErr(t, "damage lookahead row", err)
+		page, err := q3.ListSessionPage(t.Context(), SessionPageQuery{
+			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 2,
+		})
+		testutil.FailErr(t, "list with damaged lookahead", err)
+		if len(page.Workers) != 2 || page.Workers[0].ID != ids[0] || page.Workers[1].ID != ids[1] || page.NextCursor != "" {
+			t.Fatalf("page=%+v, want [%s %s] with empty NextCursor", page, ids[0], ids[1])
+		}
+	})
+}
+
+// A producer with damaged result_json is not reported as rejected; it is named
+// as damaged instead.
+func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
+	database := testdbfixture.Open(t, "blocked_damaged_result.db")
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	q := NewSQLServices(database, 4).Queue
+	producerID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "produce", Brief: "Produce",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue producer", err)
+	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim producer", err)
+	won, err := q.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "done"})
+	if err != nil || !won {
+		t.Fatalf("complete producer: won=%v err=%v", won, err)
+	}
+	_, err = q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "consume", Brief: "Consume",
+		ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producerID},
+	})
+	testutil.FailErr(t, "enqueue consumer", err)
+
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, producerID)
+	testutil.FailErr(t, "damage producer result_json", err)
+
+	queries := db.New(database)
+	var notices []string
+	checker := &BlockedPrerequisites{
+		List: queries.WorkerPrerequisiteStates,
+		Notify: func(_ context.Context, _, consumerID, producerID, reason string) {
+			notices = append(notices, consumerID+":"+producerID+":"+reason)
+		},
+	}
+	entries := errorEntries(t, producerID)
+	checker.Check(t.Context())
+	checker.Check(t.Context())
+	if len(notices) != 0 {
+		t.Fatalf("damaged producer emitted rejection notices: %v", notices)
+	}
+	if entries() != 1 {
+		t.Fatalf("two checks logged %d entries for damaged producer, want 1", entries())
+	}
+}
+
+func TestOnlyKnownHeldQuestionsAreDelivered(t *testing.T) {
+	for _, raw := range []string{"null", `{"status":42}`, `[]`} {
+		t.Run(raw, func(t *testing.T) {
+			ctx := t.Context()
+			q := newTestQueue(t, 4, testdbseed.DefaultProjectID, "parent")
+			id := enqueueCancellationWorker(t, q)
+			healthy := enqueueCancellationWorker(t, q)
+			_, err := q.db.ExecContext(ctx, `UPDATE worker_jobs SET status='held', result_json = CASE WHEN id=? THEN ? ELSE '{"status":"needs_decision"}' END`, id, raw)
+			testutil.FailErr(t, "hold both jobs", err)
+			poller, view := tellingPoller(q)
+			entries := errorEntries(t, id)
+			read := func() ([]api.WorkerTask, error) {
+				return q.ParentReads.ListPendingOutcomesForParent(ctx, testdbseed.DefaultProjectID, "parent")
+			}
+			listed, err := read()
+			if len(listed) != 1 || listed[0].ID != healthy || (raw != "null" && !db.IsDamaged(err)) || (raw == "null" && err != nil) {
+				t.Errorf("parent list = %+v, %v", listed, err)
+			}
+			for range 2 {
+				testutil.FailErr(t, "deliver known question", poller.deliverPendingOutcomes(ctx))
+			}
+			if raw != "null" && entries() != 1 {
+				t.Fatalf("logged %d times for the same damage", entries())
+			}
+			if !slices.Equal(view.told, []string{healthy}) {
+				t.Fatalf("delivered before repair = %v", view.told)
+			}
+			_, err = q.db.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, id)
+			testutil.FailErr(t, "restore question", err)
+			listed, err = read()
+			testutil.FailErr(t, "read after repair", err)
+			if len(listed) != 1 || listed[0].ID != id {
+				t.Fatalf("parent after repair = %+v", listed)
+			}
+			for range 2 {
+				testutil.FailErr(t, "deliver repaired question", poller.deliverPendingOutcomes(ctx))
+			}
+			if !slices.Equal(view.told, []string{healthy, id}) {
+				t.Fatalf("delivered after repair = %v", view.told)
+			}
+		})
+	}
+}
+
 func TestALandingThatCannotBeReadIsNotSettled(t *testing.T) {
 	eachFailedRead(t, func(t *testing.T, q *SQLQueue, during func(func()) bool) {
 		id := enqueueCancellationWorker(t, q)
@@ -462,4 +922,245 @@ func TestALandingThatCannotBeReadIsNotSettled(t *testing.T) {
 			t.Fatalf("unsettled=%v err=%v", unsettled, err)
 		}
 	})
+}
+
+// DamagedError wraps db.ErrDamaged and carries the readable part of the job so
+// ReadableTask can project identity and state without guessing damaged fields.
+func TestDamagedJobReturnsDamagedErrorWithReadableTask(t *testing.T) {
+	database := testdbfixture.Open(t, "damaged_job_readable_task.db")
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	q := NewSQLServices(database, 4).Queue
+	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "work", Brief: "Work",
+		ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}', files_json = '["ok",42]' WHERE id = ?`, id)
+	testutil.FailErr(t, "damage scope mode", err)
+
+	task, found, readErr := q.ReadTask(t.Context(), id)
+	if !db.IsDamaged(readErr) {
+		t.Fatalf("ReadTask err = %v, want db.ErrDamaged", readErr)
+	}
+	var damagedErr *jobstate.DamagedError
+	if !errors.As(readErr, &damagedErr) {
+		t.Fatalf("ReadTask err = %T (%v), want *jobstate.DamagedError", readErr, readErr)
+	}
+	if task != nil || found {
+		t.Fatalf("ReadTask returned task=%v found=%v alongside error", task, found)
+	}
+	readable, isDamaged, err := jobstate.ReadableTask(task, readErr)
+	if err != nil || !isDamaged || readable == nil {
+		t.Fatalf("ReadableTask = (%v, %v, %v), want (non-nil, true, nil)", readable, isDamaged, err)
+	}
+	if readable.ID != id || readable.ParentSessionID != "parent-1" || readable.Status != api.WorkerStatusPending || readable.Scope != nil || readable.Files != nil {
+		t.Fatalf("readable task = %+v", readable)
+	}
+	otherErr := errors.New("database locked")
+	if got, gotDamaged, gotErr := jobstate.ReadableTask(nil, otherErr); got != nil || gotDamaged || !errors.Is(gotErr, otherErr) {
+		t.Fatalf("ReadableTask(non-damage) = (%v, %v, %v), want (nil, false, %v)", got, gotDamaged, gotErr, otherErr)
+	}
+}
+
+// When producer A's scope, result, or merge status cannot be read, dependent B
+// stays readable and listable with A marked unreadable, and cannot start until A is repaired.
+func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		damageSQL string
+		repairSQL string
+		write     bool
+	}{
+		{
+			name:      "scope_invalid_json",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '{not-json' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = ?`,
+		},
+		{
+			name:      "write_scope_invalid_json",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '{not-json', merge_status = 'pending' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"write","paths":["a.go"]}' WHERE id = ?`,
+			write:     true,
+		},
+		{
+			name:      "write_scope_wrong_shape",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '[]', merge_status = 'pending' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"write","paths":["a.go"]}' WHERE id = ?`,
+			write:     true,
+		},
+		{
+			name:      "scope_unknown_mode",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"bogus"}' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = ?`,
+		},
+		{
+			name:      "result_invalid_json",
+			damageSQL: `UPDATE worker_jobs SET result_json = '{not-json' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET result_json = '{"status":"complete","summary":"repaired"}' WHERE id = ?`,
+		},
+		{
+			name:      "merge_status_invalid",
+			damageSQL: `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET merge_status = NULL WHERE id = ?`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := testdbfixture.Open(t, "dep_unreadable_"+tc.name+".db")
+			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+			q := NewSQLServices(database, 4).Queue
+
+			var scope *api.TaskScope
+			root := t.TempDir()
+			if tc.write {
+				testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, root)
+				scope = &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}}
+			}
+			producerID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: "produce", Brief: "Produce", Scope: scope, WorkspacePath: root,
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue producer", err)
+			claimedA, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim producer", err)
+			won, err := q.Complete(t.Context(), claimedA, api.WorkerResult{Status: "complete", Summary: "done"})
+			if err != nil || !won {
+				t.Fatalf("complete producer: won=%v err=%v", won, err)
+			}
+
+			depID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
+				AgentType: "implementer", Prompt: "consume", Brief: "Consume", WorkspacePath: root,
+				ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producerID},
+			})
+			testutil.FailErr(t, "enqueue dependent", err)
+
+			tx, err := database.BeginTx(t.Context(), nil)
+			testutil.FailErr(t, "begin damage", err)
+			_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
+			testutil.FailErr(t, "disable checks", err)
+			_, err = tx.ExecContext(t.Context(), tc.damageSQL, producerID)
+			testutil.FailErr(t, "damage producer", err)
+			_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
+			testutil.FailErr(t, "re-enable checks", err)
+			testutil.FailErr(t, "commit damage", tx.Commit())
+
+			depTask, found, err := q.ReadTask(t.Context(), depID)
+			testutil.FailErr(t, "ReadTask(B) while A damaged", err)
+			if !found || depTask == nil {
+				t.Fatal("dependent B not found")
+			}
+			if len(depTask.Dependencies) != 1 || depTask.Dependencies[0].WorkerID != producerID || depTask.Dependencies[0].State != api.WorkerDependencyStateUnreadable {
+				t.Fatalf("B.Dependencies = %+v, want [{WorkerID:%s State:unreadable}]", depTask.Dependencies, producerID)
+			}
+			listed, err := q.ListBySession(t.Context(), testdbseed.DefaultProjectID, "parent-1", api.WorkerStatusPending)
+			testutil.FailErr(t, "ListBySession(pending) while A damaged", err)
+			if len(listed) != 1 || listed[0].ID != depID {
+				t.Fatalf("ListBySession(pending) = %+v, want [%s]", listed, depID)
+			}
+
+			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
+				t.Fatalf("ClaimNext while A damaged = (%+v, %v), want ErrNoPendingJobs", got, err)
+			}
+
+			_, err = database.ExecContext(t.Context(), tc.repairSQL, producerID)
+			testutil.FailErr(t, "repair producer", err)
+			if tc.write {
+				if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
+					t.Fatalf("claim with unlanded changes = %+v, %v", got, err)
+				}
+				_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'merged' WHERE id = ?`, producerID)
+				testutil.FailErr(t, "land repaired output", err)
+			}
+			depTask, _, err = q.ReadTask(t.Context(), depID)
+			testutil.FailErr(t, "ReadTask(B) after A repaired", err)
+			if !api.PrerequisitesReady(depTask) {
+				t.Fatalf("not ready after repair: %+v", depTask.Dependencies)
+			}
+			claimedB, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "ClaimNext(B) after A repaired", err)
+			if claimedB == nil || claimedB.ID != depID {
+				t.Fatalf("claimed = %+v, want %s", claimedB, depID)
+			}
+		})
+	}
+}
+
+type interruptedJobReads struct {
+	db.Handle
+	blocked atomic.Bool
+}
+
+func (d *interruptedJobReads) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if d.blocked.Load() && strings.Contains(query, jobRead) {
+		unavailable, cancel := context.WithCancel(ctx)
+		cancel()
+		return d.Handle.QueryRowContext(unavailable, query, args...)
+	}
+	return d.Handle.QueryRowContext(ctx, query, args...)
+}
+
+func TestRenewalStopsExecutionBeforeJobReadsRecover(t *testing.T) {
+	ctx := t.Context()
+	database := &interruptedJobReads{Handle: testdbfixture.Open(t, "blocked.db")}
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	q := newTestQueueOnDatabase(database, 1)
+	id := enqueueCancellationWorker(t, q)
+	task := claimCancellationWorker(t, q)
+	var p *LocalWorkerPoller
+	var run context.Context
+	var execution *pollerExecution
+	var cause error
+	p = NewLocalWorkerPoller(q, scriptedExecutor{run: func() (api.WorkerResult, error) {
+		stopped, err := q.RequestCancellation(ctx, id)
+		if err != nil || !stopped {
+			t.Fatalf("stop=%t error=%v", stopped, err)
+		}
+		database.blocked.Store(true)
+		p.renewActiveClaims(ctx)
+		cause = context.Cause(run)
+		return api.WorkerResult{}, context.Canceled
+	}}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	run, execution = p.registerExecution(ctx, task)
+	p.execute(run, task)
+	p.unregisterExecution(id, execution)
+	close(execution.done)
+	if _, _, err := q.ReadTask(ctx, id); err == nil || !errors.Is(cause, ErrClaimLost) {
+		t.Fatalf("read error=%v stopped with %v", err, cause)
+	}
+	database.blocked.Store(false)
+	if got := jobStatus(t, q, id); got != api.WorkerStatusRunning {
+		t.Fatalf("lost owner settled %s", got)
+	}
+	expireCancellationClaim(t, q, id)
+	for _, want := range []int{1, 0} {
+		jobs, err := q.RecoverExpiredClaims(ctx)
+		testutil.FailErr(t, "recover", err)
+		if len(jobs) != want || jobStatus(t, q, id) != api.WorkerStatusCanceled {
+			t.Fatalf("recovered %+v want %d stops", jobs, want)
+		}
+	}
+}
+
+func TestRecordedStopInterruptsBeforeTheJobCanBeRead(t *testing.T) {
+	q, database := queueThatFailsOnce(t)
+	id := enqueueCancellationWorker(t, q)
+	task := claimCancellationWorker(t, q)
+	p := NewLocalWorkerPoller(q, &countingStartExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	run, execution := p.registerExecution(t.Context(), task)
+	q.SetRunningCancel(p.Abort)
+	go func() {
+		select {
+		case <-run.Done():
+		case <-t.Context().Done():
+		}
+		p.unregisterExecution(id, execution)
+		close(execution.done)
+	}()
+	database.Arm(jobRead, 2)
+	err := q.StopExecution(t.Context(), id)
+	if !testdbfixture.IsArmedFailure(err) || !errors.Is(context.Cause(run), context.Canceled) {
+		t.Fatalf("stop=%v cause=%v", err, context.Cause(run))
+	}
 }

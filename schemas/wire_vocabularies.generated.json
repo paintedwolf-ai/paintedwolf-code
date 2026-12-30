@@ -3769,7 +3769,8 @@
       "values": [
         "ready",
         "waiting",
-        "blocked"
+        "blocked",
+        "unreadable"
       ]
     },
     "WorkerInstructOutcome": {

@@ -1,6 +1,7 @@
 package workerworkspace
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -23,7 +24,17 @@ func TestPythonSourceObservesCurrentWorkerScopeAndBranch(t *testing.T) {
 		{"read", true, true}, {"write", false, true}, {"pending", false, false}, {"missing", true, false}, {"", true, false},
 	} {
 		t.Run("job="+row.job, func(t *testing.T) {
-			got := service.PythonSource(workercontext.WithJob(t.Context(), row.job), child)
+			task, err := service.PromptJob(workercontext.WithJob(t.Context(), row.job), child)
+			if row.job == "missing" {
+				if !errors.Is(err, ErrTaskUnavailable) {
+					t.Fatalf("missing job = %v", err)
+				}
+				return
+			}
+			root, got := PromptSource(child, task)
+			if err != nil || (root != "") != row.branch {
+				t.Fatalf("root=%q err=%v", root, err)
+			}
 			if !got.Worker || got.ReadOnly != row.readOnly || got.OnBranch != row.branch {
 				t.Fatalf("worker authority = %+v", got)
 			}

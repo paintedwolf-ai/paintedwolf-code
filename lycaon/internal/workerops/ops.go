@@ -444,7 +444,7 @@ type HistoryPage struct {
 // HistoryPaged reads a bounded page of rounds and messages without scanning
 // full round or message history. Reading resolves and acknowledges nothing.
 func (s *Service) HistoryPaged(ctx context.Context, actor workerrecords.Actor, name string, q HistoryQuery) (HistoryPage, error) {
-	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
+	w, err := s.Reader.Records.ResolveIdentity(ctx, actor, name)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -573,12 +573,12 @@ type Stop struct {
 // cancelled, which settles it, and the worker is closed; a planned worker is
 // closed.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
-	snap, err := s.resolve(ctx, actor, name)
+	snap, err := s.resolveIdentity(ctx, actor, name)
 	if err != nil {
 		return Stop{}, err
 	}
 	defer s.lockWorker(snap.Worker.ID)()
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	if snap, err = s.resolveIdentity(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
 	out := Stop{Worker: snap.Worker.Name}
@@ -648,12 +648,12 @@ func (s *Service) SetResultsAhead(ctx context.Context, actor workerrecords.Actor
 // Asking returns the job of the round a worker's pending question suspended
 // while holding the worker's lock; a worker that is not asking is refused.
 func (s *Service) Asking(ctx context.Context, actor workerrecords.Actor, name string) (string, func(), error) {
-	snap, err := s.resolve(ctx, actor, name)
+	snap, err := s.resolveIdentity(ctx, actor, name)
 	if err != nil {
 		return "", nil, err
 	}
 	unlock := s.lockWorker(snap.Worker.ID)
-	if snap, err = s.resolve(ctx, actor, name); err != nil {
+	if snap, err = s.resolveIdentity(ctx, actor, name); err != nil {
 		unlock()
 		return "", nil, err
 	}

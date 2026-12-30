@@ -201,7 +201,7 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 							"implement": {"watch_match": true},
 						},
 						RuntimeContext: t.Context(),
-						WorkerKnown:    func(context.Context, string, string) bool { return true },
+						WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 					}))
 					invoker, _ := toolReg.Definition("wait")
 					outCap := &tools.ToolInvocationOut{}

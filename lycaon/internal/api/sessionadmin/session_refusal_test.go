@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	"github.com/lycaon/lycaon/internal/usernotice"
+	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -220,5 +221,35 @@ func TestSessionReadsAndAbortRefuseMissingChatBeforeProjection(t *testing.T) {
 	workers, checkpoints, err := bootstrap.sessionBootstrapWorkersAndCheckpoints(t.Context(), "project", "session")
 	if err != nil || workers == nil || checkpoints == nil || len(workers) != 0 || len(checkpoints) != 0 {
 		t.Fatalf("optional bootstrap services invented work: workers=%v checkpoints=%v err=%v", workers, checkpoints, err)
+	}
+}
+
+// A chat still opens when one of its stored worker jobs cannot be read.
+func TestSessionBootstrapOpensWithOneDamagedWorkerJob(t *testing.T) {
+	deps := apitestdeps.Deps{}
+	apitestdeps.Fill(t, &deps)
+	p, err := projecttest.CreateWithRoot(t.Context(), deps.Projects, t.TempDir())
+	testutil.FailErr(t, "create session project", err)
+	sess, err := deps.Store.Sessions.CreateWithStatus(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID, wire.SessionStatusIdle)
+	testutil.FailErr(t, "create session", err)
+	q := worker.NewSQLServices(deps.Database, 4).Queue
+	badJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ParentSessionID: sess.ID, ProjectID: p.ID,
+		AgentType: "implementer", Prompt: "bad", Brief: "Bad", ExecutionTarget: wire.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue bad job", err)
+	goodJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		ParentSessionID: sess.ID, ProjectID: p.ID,
+		AgentType: "implementer", Prompt: "good", Brief: "Good", ExecutionTarget: wire.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue good job", err)
+	_, err = deps.Database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, badJob)
+	testutil.FailErr(t, "damage bad job", err)
+
+	bootstrap := &Bootstrap{Workers: q}
+	workers, checkpoints, err := bootstrap.sessionBootstrapWorkersAndCheckpoints(t.Context(), p.ID, sess.ID)
+	testutil.FailErr(t, "session bootstrap with damaged worker job", err)
+	if len(workers) != 1 || workers[0].ID != goodJob || len(checkpoints) != 0 {
+		t.Fatalf("workers=%+v checkpoints=%+v, want only %s", workers, checkpoints, goodJob)
 	}
 }

@@ -56,6 +56,13 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*or
 		return &unit, nil
 	}
 
+	if strings.TrimSpace(unitCopy.Prompt) == "" {
+		record, err := r.Records.Worker(ctx, actor, unitCopy.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		unitCopy.Prompt = record.Charter.Goal
+	}
 	stored, err := r.Queue.EnqueueWithTx(ctx, batchCopy.ProjectID, buildDispatchTask(batchCopy, unitCopy), func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
 		res, err := r.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
 			Actor:            actor,

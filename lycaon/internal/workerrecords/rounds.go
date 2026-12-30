@@ -276,6 +276,9 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if err != nil {
 		return RoundReceipt{}, err
 	}
+	if _, err := workerFromRow(w); err != nil {
+		return RoundReceipt{}, err
+	}
 	if err := checkObservedRound(ctx, q, w.ID, spec.Observed); err != nil {
 		return RoundReceipt{}, err
 	}
@@ -315,6 +318,10 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 	if err != nil {
 		return RoundReceipt{}, err
 	}
+	charter, err := decodeCharter(charterJSON)
+	if err != nil {
+		return RoundReceipt{}, err
+	}
 	firstSeq, lastSeq := spec.InstructionFirstSeq, spec.InstructionLastSeq
 	var seq int64
 	if spec.Instruction != "" {
@@ -343,7 +350,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID,
 		InstructionFirstSeq: nullInt(firstSeq), InstructionLastSeq: nullInt(lastSeq),
 		ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
-		OperationID: opID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
+		OperationID: opID, CreatedAt: now, Brief: charter.Goal,
 		StartedBy: string(spec.StartedBy),
 	}); err != nil {
 		return RoundReceipt{}, err
@@ -493,12 +500,19 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		return StartWorkerResult{}, ErrJobBinding
 	}
 	if req.ExistingWorkerID == "" {
-		req.WorkerSpec = normalizeSpec(req.WorkerSpec)
+		var err error
+		req.WorkerSpec, err = normalizeSpec(req.WorkerSpec)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
 		if err := validateSpec(req.WorkerSpec); err != nil {
 			return StartWorkerResult{}, err
 		}
 	} else if req.Charter != nil {
-		norm := normalizeCharter(*req.Charter)
+		norm, err := normalizeCharter(*req.Charter)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
 		if norm.Goal == "" {
 			return StartWorkerResult{}, ErrInvalidProfile
 		}
@@ -526,7 +540,11 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		if err != nil {
 			return StartWorkerResult{}, err
 		}
-		if req.Charter != nil && !reflect.DeepEqual(*req.Charter, decodeCharter(w.CharterJson)) {
+		record, err := workerFromRow(w)
+		if err != nil {
+			return StartWorkerResult{}, err
+		}
+		if req.Charter != nil && !reflect.DeepEqual(*req.Charter, record.Charter) {
 			if _, err := runInTx(ctx, q, now, req.Actor, req.BriefOp, "set_charter", []any{w.ID, *req.Charter}, tx, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
 				return setCharterRow(ctx, q, now, req.Actor, w.ID, *req.Charter)
 			}); err != nil {

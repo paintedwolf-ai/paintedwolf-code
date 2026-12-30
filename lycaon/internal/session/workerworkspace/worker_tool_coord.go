@@ -42,16 +42,10 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if jobID == "" {
 		jobID = workercontext.Job(ctx)
 	}
-	if m == nil || m.tasks == nil {
-		if jobID == "" {
-			return tctx, nil
-		}
-		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
+	if jobID == "" && (m == nil || m.tasks == nil) {
+		return tctx, nil
 	}
-	if jobID == "" {
-		return tctx, fmt.Errorf("worker job id required")
-	}
-	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	task, err := m.readTask(ctx, jobID)
 	if err != nil {
 		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
 	}
@@ -128,56 +122,50 @@ func (m *Service) BoardRoots(ctx context.Context, sess *api.Session) ([]projectr
 	return tctx.Source.Roots, nil
 }
 
-// PythonSource observes the active worker job without claiming a write branch.
-func (m *Service) PythonSource(ctx context.Context, sess *api.Session) toolcontract.PythonSource {
-	if !sess.IsWorkerChild() {
-		return toolcontract.PythonSource{}
+func (m *Service) readTask(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	if jobID == "" {
+		return nil, fmt.Errorf("worker job id required")
 	}
-	source := toolcontract.PythonSource{Worker: true, ReadOnly: true}
 	if m == nil || m.tasks == nil {
-		return source
+		return nil, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
 	}
-	if job := workercontext.Job(ctx); job != "" {
-		if task, ok := m.tasks.Get(job); ok && task != nil {
-			source.OnBranch = strings.TrimSpace(task.WorkspaceRoot) != ""
-			source.ReadOnly = !task.EffectiveScope().IsWrite()
-		}
+	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 	}
-	return source
+	if !found || task == nil {
+		return nil, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+	}
+	return task, nil
 }
 
-// OnWorkerBranch reports the isolated branch root for a worker child session,
-// or ("", false) when the session runs on the live project tree.
-func (m *Service) OnWorkerBranch(ctx context.Context, sess *api.Session) (string, bool) {
-	if sess == nil || strings.TrimSpace(sess.ParentSessionID) == "" {
-		return "", false
-	}
+// PromptJob observes the active job without claiming a branch. A preview
+// before dispatch cannot borrow the previous job from a reused child.
+func (m *Service) PromptJob(ctx context.Context, sess *api.Session) (*api.WorkerTask, error) {
 	jobID := workercontext.Job(ctx)
-	if m != nil && m.tasks != nil && jobID != "" {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-				return root, true
-			}
-		}
+	if !sess.IsWorkerChild() || jobID == "" {
+		return nil, nil
 	}
-	if m != nil {
-		m.obsMu.RLock()
-		st := lookupStateLocked(&m.WorkspaceTrackerRegistry, jobID, strings.TrimSpace(sess.ID), "")
-		var branchRoot string
-		if st != nil {
-			branchRoot = strings.TrimSpace(st.BranchRoot)
-		}
-		m.obsMu.RUnlock()
-		if branchRoot != "" {
-			return branchRoot, true
-		}
+	task, err := m.readTask(ctx, jobID)
+	if err != nil {
+		return nil, err
 	}
-	if wsPath := strings.TrimSpace(sess.WorkspacePath); wsPath != "" {
-		if _, err := workspace.LoadBranchLayout(wsPath); err == nil {
-			return wsPath, true
-		}
+	if task.ParentSessionID != sess.ParentSessionID || task.ChildSessionID != "" && task.ChildSessionID != sess.ID {
+		return nil, fmt.Errorf("%w: job %q does not belong to child %q", ErrTaskUnavailable, task.ID, sess.ID)
 	}
-	return "", false
+	return task, nil
+}
+
+// PromptSource derives the branch and command authority from the same job.
+func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract.PythonSource) {
+	if !sess.IsWorkerChild() {
+		return "", toolcontract.PythonSource{}
+	}
+	if task == nil {
+		return "", toolcontract.PythonSource{Worker: true, ReadOnly: true}
+	}
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
 // BeforeWorkerWrite checks scope and reserves the target for this worker.

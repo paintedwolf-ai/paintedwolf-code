@@ -290,7 +290,7 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 		if snapshot[i].WorkerID == "" {
 			continue
 		}
-		w, err := r.Records.Worker(ctx, actor, snapshot[i].WorkerID)
+		w, err := r.Records.WorkerIdentity(ctx, actor, snapshot[i].WorkerID)
 		if err != nil {
 			return nil, err
 		}

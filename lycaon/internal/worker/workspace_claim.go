@@ -68,6 +68,9 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	if !ok || task == nil {
 		return nil, ErrWorkerBranchClaimFailed
 	}
+	if err := workerrecords.CheckInstructions(ctx, b.store.queries, task.WorkerRecordID); err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnread, jobID, err)
+	}
 	if pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
 		return workerrecords.ProducerStateFromQueries(ctx, b.store.queries, id)
 	}, b.store.readTask, *task); err != nil {
@@ -267,7 +270,6 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 		stopped = true
 		b.mu.Lock()
 		delete(b.preparations, task.ID)
-		task.WorkspacePreparation = nil
 		b.mu.Unlock()
 	}
 	return workspace.WithPreparationReporter(ctx, func(progress workspace.PreparationProgress) {
@@ -276,7 +278,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 		if stopped {
 			return
 		}
-		preparation := &api.WorkspacePreparation{
+		preparation := api.WorkspacePreparation{
 			Strategy:          api.WorkspaceProvisionStrategy(progress.Strategy),
 			Stage:             progress.Stage,
 			Files:             progress.Files,
@@ -289,7 +291,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 		now := time.Now()
 		emit := progress.Stage != lastStage || now.Sub(lastEmit) >= workspacePreparationEmitInterval
 		b.mu.Lock()
-		b.preparations[task.ID], task.WorkspacePreparation = preparation, preparation
+		b.preparations[task.ID] = preparation
 		snapshot := *task
 		b.mu.Unlock()
 		if emit {
@@ -300,10 +302,8 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 }
 
 func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	for i := range tasks {
-		tasks[i].WorkspacePreparation = b.preparations[tasks[i].ID]
+		b.decorateTask(&tasks[i])
 	}
 }
 

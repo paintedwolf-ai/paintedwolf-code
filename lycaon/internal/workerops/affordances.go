@@ -184,11 +184,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		if snap.View.State == workerstate.Working || snap.View.State == workerstate.Asking {
 			aff.Wait = true
 		}
-		open, err := r.workerHasOpenWork(ctx, snap, scope)
-		if err != nil {
-			return SessionAffordances{}, err
-		}
-		if open {
+		if workerHasOpenWork(snap, scope) {
 			if snap.View.Admits(workerstate.OpInstruct) {
 				aff.InstructWorker = true
 			}
@@ -200,7 +196,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 	return aff, nil
 }
 
-func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope AffordanceScope) (bool, error) {
+func workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 	switch snap.View.State {
 	case workerstate.Working, workerstate.Delivered:
 		return true, nil
@@ -223,8 +219,8 @@ func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope Affo
 		if scope.HasPlan && !scope.HasPendingPlan {
 			return false, nil
 		}
-		if active, err := r.workerInActiveScope(ctx, snap, scope); err != nil || !active {
-			return false, err
+		if !workerInActiveScope(snap, scope) {
+			return false
 		}
 		if scope.HasPlan {
 			return scope.HasPendingPlan, nil
@@ -237,12 +233,8 @@ func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope Affo
 		if snap.Facts.OpenChanges {
 			return true, nil
 		}
-		if res, ok := snap.LatestResult(); ok {
-			job, _, err := r.readJob(ctx, res.JobID)
-			if err != nil {
-				return false, err
-			}
-			switch api.WorkerTaskLegStatus(job) {
+		if job := snap.LatestResultJob; job != nil {
+			switch api.WorkerTaskLegStatus(*job) {
 			case "partial", "blocked":
 				return true, nil
 			}
@@ -255,7 +247,7 @@ func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope Affo
 // user intent based on explicit active-intent job provenance or creation/settle
 // timestamp. An empty scope never confers authority on settled workers, and
 // ResumedAssignment never bypasses per-worker scoping.
-func (r Reader) workerInActiveScope(ctx context.Context, snap Snapshot, scope AffordanceScope) (bool, error) {
+func workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 	latest, ok := snap.Latest()
 	if !ok {
 		return false, nil
@@ -270,12 +262,8 @@ func (r Reader) workerInActiveScope(ctx context.Context, snap Snapshot, scope Af
 		return false, nil
 	}
 	if !scope.ActiveIntentSince.IsZero() {
-		job, found, err := r.readJob(ctx, latest.JobID)
-		if err != nil {
-			return false, err
-		}
-		if found && !job.CreatedAt.IsZero() {
-			return !job.CreatedAt.Before(scope.ActiveIntentSince), nil
+		if job := snap.LatestJob; job != nil && !job.CreatedAt.IsZero() {
+			return !job.CreatedAt.Before(scope.ActiveIntentSince)
 		}
 		if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil {
 			return !settledAt.Before(scope.ActiveIntentSince), nil

@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,14 +21,14 @@ func (s *SQLStore) CountRunning(ctx context.Context, target api.ExecutionTarget)
 }
 
 // ClaimNext admits the selected session before atomically taking its job.
+// A pending job whose row cannot be decoded is left out until repaired so
+// healthy jobs behind it still start; a database error ends the claim.
 func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning int, admission TaskAdmission) (*api.WorkerTask, error) {
 	target, err := api.ResolveExecutionTarget(req.ExecutionTarget)
 	if err != nil {
 		return nil, err
 	}
-	var unreadable []string
-	var refused error
-	var excluded string
+	var afterCreatedAt, afterID string
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -42,11 +42,14 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 				return nil, ErrMaxWorkers
 			}
 		}
-		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{UnreadableIds: excluded, EligibleMs: s.now().UnixMilli(), ExecutionTarget: string(target), ProjectID: req.ProjectID})
+		next, err := s.queries.NextPendingWorkerJob(ctx, db.NextPendingWorkerJobParams{
+			EligibleMs:      s.now().UnixMilli(),
+			ExecutionTarget: string(target),
+			ProjectID:       req.ProjectID,
+			AfterCreatedAt:  afterCreatedAt,
+			AfterID:         afterID,
+		})
 		if db.IsNoRows(err) {
-			if refused != nil {
-				return nil, refused
-			}
 			return nil, ErrNoPendingJobs
 		}
 		if err != nil {
@@ -66,16 +69,18 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		if errors.Is(err, ErrNoPendingJobs) {
 			continue
 		}
-		if errors.Is(err, jobstate.ErrUnreadableAssignment) {
-			workerWorkspaceLog.Warn("worker assignment cannot start", "job_id", next.ID, "error", err)
-			refused = errors.Join(refused, err)
-			unreadable = append(unreadable, next.ID)
-			raw, err := json.Marshal(unreadable)
-			if err != nil {
-				return nil, err
-			}
-			excluded = string(raw)
+		if errors.Is(err, ErrWorkerPrerequisitesPending) {
+			afterCreatedAt, afterID = next.CreatedAt, next.ID
 			continue
+		}
+		if db.IsDamaged(err) || errors.Is(err, jobstate.ErrUnreadableAssignment) {
+			s.damaged.LeaveOut(ctx, next.ID, "a pending worker job cannot be read and is left out until it is repaired",
+				"job_id", next.ID, "error", err)
+			afterCreatedAt, afterID = next.CreatedAt, next.ID
+			continue
+		}
+		if err == nil {
+			s.damaged.Read(next.ID)
 		}
 		return task, err
 	}
@@ -98,6 +103,20 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		if err != nil {
 			return err
 		}
+		row, err := q.GetWorkerJob(ctx, claimed)
+		if err != nil {
+			return err
+		}
+		task, err = s.jobs.ForClaim(ctx, tx, row)
+		if err != nil {
+			return err
+		}
+		if err := workerrecords.CheckInstructions(ctx, q, task.WorkerRecordID); err != nil {
+			return err
+		}
+		if !api.PrerequisitesReady(task) {
+			return ErrWorkerPrerequisitesPending
+		}
 		if err := q.InsertWorkerAttempt(ctx, db.InsertWorkerAttemptParams{
 			ID:          uuid.NewString(),
 			ClaimToken:  claimToken,
@@ -109,12 +128,7 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		if err := s.emitJobTx(ctx, tx, claimed); err != nil {
 			return err
 		}
-		row, err := q.GetWorkerJob(ctx, claimed)
-		if err != nil {
-			return err
-		}
-		task, err = s.jobs.ForClaim(ctx, tx, row)
-		return err
+		return nil
 	})
 	if db.IsNoRows(claimErr) {
 		return nil, ErrNoPendingJobs

@@ -296,44 +296,15 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		}, err
 	}
 	proj := reading.WholeSetWait(excludingJobID)
-	var handles []string
-	switch proj.InterruptReason {
-	case workeroutcomes.WaitInterruptDecision:
-		handles = watchHandlesFromWorkerKeys(proj.AskingWorkers)
-	case workeroutcomes.WaitInterruptPrerequisiteAction:
-		handles = watchHandlesFromWorkerKeys(proj.ActionableDependents)
-	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptUnknown:
-		// No interrupt handles to attach.
-	}
 	return coordinatorWatchLevelFacts{
 		allIdle:          proj.Satisfied,
 		overlayPending:   overlayPending,
 		reading:          reading,
 		interruptReason:  proj.InterruptReason,
-		interruptHandles: handles,
+		interruptHandles: proj.InterruptHandles(),
 		generation:       proj.Generation,
 		hasGeneration:    hasGen,
 	}, nil
-}
-
-func watchHandlesFromWorkerKeys(keys []workeroutcomes.WorkerRoundKey) []string {
-	if len(keys) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		h := strings.TrimSpace(k.WorkerName)
-		if h == "" {
-			h = strings.TrimSpace(k.JobID)
-		}
-		if h == "" {
-			h = strings.TrimSpace(k.WorkerID)
-		}
-		if h != "" {
-			out = append(out, h)
-		}
-	}
-	return out
 }
 
 // workerName is the name of the worker whose round a job is, "" without one.

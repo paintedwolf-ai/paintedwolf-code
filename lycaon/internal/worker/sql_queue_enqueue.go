@@ -264,22 +264,10 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
+	if err == nil && task.ChildSessionID == "" && !task.Status.IsStartedUnsettled() {
+		return nil
 	}
-	var interruptErr error
-	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
-		q.mu.Lock()
-		onCancel := q.onRunningCancel
-		q.mu.Unlock()
-		if onCancel != nil {
-			interruptErr = onCancel(ctx, jobID)
-		}
-	}
-	if interruptErr != nil {
-		return interruptErr
-	}
-	return nil
+	return errors.Join(err, onCancel(ctx, jobID))
 }
 
 // RequestCancellation records a stop and fences claims and execution outcomes

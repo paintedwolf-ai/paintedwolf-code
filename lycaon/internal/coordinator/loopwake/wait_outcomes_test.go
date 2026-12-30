@@ -62,7 +62,10 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 		}
 	}
 	aWorkerFinishes := func(t *testing.T, f *endingFixture) {
-		f.workers.Workers, f.finished = nil, true
+		round := &f.workers.Workers[0]
+		round.State, round.JobStatus = workerstate.Delivered, api.WorkerStatusComplete
+		round.DeliveryOutstanding, f.finished = true, true
+		f.workers.PendingDeliveryJobs = []string{round.Key.JobID}
 		f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), endingSession, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		f.loop.Cycles.OnWorkerCycleTerminal(t.Context(), endingSession, "job-1")
 	}

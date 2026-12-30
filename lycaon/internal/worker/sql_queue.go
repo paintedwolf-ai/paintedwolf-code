@@ -50,6 +50,7 @@ type SQLQueue struct {
 	outcomes          *wakeSignal
 	waitLoop          WaitLoop
 	changes           *jobChanges
+	damaged           db.DamagedRows
 }
 
 // SetCancellationReports wires observations for cancellation and crash recovery.

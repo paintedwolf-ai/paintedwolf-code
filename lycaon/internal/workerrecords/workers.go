@@ -3,7 +3,6 @@ package workerrecords
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -32,6 +31,7 @@ const maxNameLen = 64
 
 // Worker is one stored worker.
 type Worker struct {
+	Damage            *InstructionDamage    `json:"-"`
 	ID                string                `json:"id"`
 	ProjectID         string                `json:"project_id"`
 	SessionID         string                `json:"session_id"`
@@ -59,19 +59,39 @@ type Worker struct {
 	UpdatedAt         string                `json:"updated_at,omitempty"`
 }
 
-func workerFromRow(w db.Workers) Worker {
-	return Worker{
+func workerFromRow(w db.Workers) (Worker, error) {
+	return requireInstructions(identityFromRow(w), nil)
+}
+
+func requireInstructions(w Worker, err error) (Worker, error) {
+	if err == nil && w.Damage != nil {
+		err = w.Damage
+	}
+	return w, err
+}
+
+func identityFromRow(w db.Workers) Worker {
+	out := Worker{
 		ID: w.ID, ProjectID: w.ProjectID, SessionID: w.SessionID, Name: w.Name, AgentType: w.AgentType,
-		ScopeMode: w.ScopeMode, Charter: decodeCharter(w.CharterJson), ChildSessionID: w.ChildSessionID.String,
+		ScopeMode: w.ScopeMode, ChildSessionID: w.ChildSessionID.String,
 		DelegationID: w.DelegationID.String, LegID: w.LegID.String, WorkflowRunID: w.WorkflowRunID.String,
 		WorkflowPhase: w.WorkflowPhase, WorkflowWorkID: w.WorkflowWorkID,
 		BlueprintPath: w.BlueprintPath, BlueprintRevision: w.BlueprintRevision, BaseSHA: w.BaseSha,
-		Files: decodeStringSlice(w.FilesJson), Criteria: decodeStringSlice(w.CriteriaJson),
 		ClosedAt: w.ClosedAt.String, ClosedReason: w.ClosedReason,
 		NextRoundOrdinal: w.NextRoundOrdinal, NextMessageSeq: w.NextMessageSeq,
 		ResultsAhead: w.ResultsAhead,
 		CreatedAt:    w.CreatedAt, UpdatedAt: w.UpdatedAt,
 	}
+	out.Damage = out.readInstructions(w)
+	return out
+}
+
+func roster(rows []db.Workers) []Worker {
+	out := make([]Worker, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, identityFromRow(row))
+	}
+	return out
 }
 
 // WorkerSpec describes a new worker. An empty Name derives one from the agent
@@ -105,7 +125,10 @@ type WorkerReceipt struct {
 
 // CreateWorker records a worker in the actor's session.
 func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec WorkerSpec) (WorkerReceipt, error) {
-	spec = normalizeSpec(spec)
+	spec, err := normalizeSpec(spec)
+	if err != nil {
+		return WorkerReceipt{}, err
+	}
 	if err := validateSpec(spec); err != nil {
 		return WorkerReceipt{}, err
 	}
@@ -148,6 +171,10 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 	if spec.ResultsAhead != nil {
 		resultsAhead = *spec.ResultsAhead
 	}
+	files, criteria, err := spec.encodeLists()
+	if err != nil {
+		return WorkerReceipt{}, err
+	}
 	if err := q.InsertWorker(ctx, db.InsertWorkerParams{
 		ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
 		AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
@@ -155,7 +182,7 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 		LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 		WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
 		BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
-		FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
+		FilesJson: files, CriteriaJson: criteria,
 		ResultsAhead: resultsAhead, OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		return WorkerReceipt{}, err
@@ -163,7 +190,7 @@ func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor
 	return WorkerReceipt{WorkerID: id, Name: name}, nil
 }
 
-func normalizeSpec(spec WorkerSpec) WorkerSpec {
+func normalizeSpec(spec WorkerSpec) (WorkerSpec, error) {
 	spec.Name = strings.TrimSpace(spec.Name)
 	spec.AgentType = strings.TrimSpace(spec.AgentType)
 	spec.ScopeMode = strings.TrimSpace(spec.ScopeMode)
@@ -176,10 +203,15 @@ func normalizeSpec(spec WorkerSpec) WorkerSpec {
 	spec.BlueprintPath = strings.TrimSpace(spec.BlueprintPath)
 	spec.BlueprintRevision = strings.TrimSpace(spec.BlueprintRevision)
 	spec.BaseSHA = strings.TrimSpace(spec.BaseSHA)
-	spec.Charter = normalizeCharter(spec.Charter)
-	spec.Criteria = trimStringSlice(spec.Criteria)
-	spec.Files = trimStringSlice(spec.Files)
-	return spec
+	var err error
+	if spec.Charter, err = normalizeCharter(spec.Charter); err != nil {
+		return WorkerSpec{}, err
+	}
+	if spec.Criteria, err = TextList(spec.Criteria); err != nil {
+		return WorkerSpec{}, err
+	}
+	spec.Files, err = TextList(spec.Files)
+	return spec, err
 }
 
 func validateSpec(spec WorkerSpec) error {
@@ -281,6 +313,12 @@ func derivedName(ctx context.Context, q *db.Queries, sessionID, agent string) (s
 
 // Worker returns a worker the actor may see.
 func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worker, error) {
+	return requireInstructions(s.WorkerIdentity(ctx, actor, workerID))
+}
+
+// WorkerIdentity reads metadata for a listing or notice even when the
+// instructions cannot be used. The returned worker carries any damage.
+func (s *Store) WorkerIdentity(ctx context.Context, actor Actor, workerID string) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
 	}
@@ -288,7 +326,7 @@ func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worke
 	if err != nil {
 		return Worker{}, err
 	}
-	return workerFromRow(w), nil
+	return identityFromRow(w), nil
 }
 
 // ResolveHistoryIdentity finds a job, worker record, or child session on the actor's roster.
@@ -303,11 +341,16 @@ func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identit
 	if err != nil {
 		return Worker{}, err
 	}
-	return s.Worker(ctx, actor, id)
+	return s.WorkerIdentity(ctx, actor, id)
 }
 
 // Resolve finds a worker by name in the actor's own session.
 func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, error) {
+	return requireInstructions(s.ResolveIdentity(ctx, actor, name))
+}
+
+// ResolveIdentity keeps a damaged worker addressable for stop and history.
+func (s *Store) ResolveIdentity(ctx context.Context, actor Actor, name string) (Worker, error) {
 	if err := actor.check(); err != nil {
 		return Worker{}, err
 	}
@@ -318,7 +361,7 @@ func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, 
 	if err != nil {
 		return Worker{}, err
 	}
-	return workerFromRow(w), nil
+	return identityFromRow(w), nil
 }
 
 // StartWorkerTx exposes transactional worker reads and closure to a caller's
@@ -367,11 +410,7 @@ func listWorkers(ctx context.Context, q *db.Queries, actor Actor) ([]Worker, err
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Worker, 0, len(rows))
-	for _, w := range rows {
-		out = append(out, workerFromRow(w))
-	}
-	return out, nil
+	return roster(rows), nil
 }
 
 // CloseReceipt confirms a closed worker.
@@ -487,12 +526,15 @@ func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	if err != nil {
 		return Worker{}, err
 	}
-	return workerFromRow(w), nil
+	return workerFromRow(w)
 }
 
 // SetCharter replaces a worker's task charter.
 func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID string, charter api.WorkerTaskCharter) (Worker, error) {
-	charter = normalizeCharter(charter)
+	charter, err := normalizeCharter(charter)
+	if err != nil {
+		return Worker{}, err
+	}
 	if charter.Goal == "" {
 		return Worker{}, ErrInvalidProfile
 	}
@@ -513,7 +555,7 @@ func setCharterRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: now, ID: w.ID}); err != nil {
 		return Worker{}, err
 	}
-	return workerFromRow(w), nil
+	return workerFromRow(w)
 }
 
 // ResultsAheadReceipt confirms an updated results_ahead bound on a worker.
@@ -561,11 +603,7 @@ func (s *Store) ByWorkflowRun(ctx context.Context, runID string) ([]Worker, erro
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Worker, 0, len(rows))
-	for _, w := range rows {
-		out = append(out, workerFromRow(w))
-	}
-	return out, nil
+	return roster(rows), nil
 }
 
 // ByBlueprint lists all workers in the actor's session bound to blueprintPath.
@@ -583,17 +621,16 @@ func (s *Store) ByBlueprint(ctx context.Context, actor Actor, blueprintPath stri
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Worker, 0, len(rows))
-	for _, w := range rows {
-		out = append(out, workerFromRow(w))
-	}
-	return out, nil
+	return roster(rows), nil
 }
 
 // UpdatePlanned reconciles an unstarted planned worker's specification and
 // producer prerequisites. Workers that have already started a round are refused.
 func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID string, spec WorkerSpec, afterWorkers []string) (Worker, error) {
-	spec = normalizeSpec(spec)
+	spec, err := normalizeSpec(spec)
+	if err != nil {
+		return Worker{}, err
+	}
 	if err := validateSpec(spec); err != nil {
 		return Worker{}, err
 	}
@@ -601,6 +638,9 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 	return run(ctx, s, actor, op, "update_planned_worker", []any{workerID, spec, afterWorkers}, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
+			return Worker{}, err
+		}
+		if _, err := workerFromRow(w); err != nil {
 			return Worker{}, err
 		}
 		if err := checkRun(ctx, q, w.SessionID, spec.WorkflowRunID); err != nil {
@@ -615,11 +655,15 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
+		files, criteria, err := spec.encodeLists()
+		if err != nil {
+			return Worker{}, err
+		}
 		n, err := q.UpdatePlannedWorker(ctx, db.UpdatePlannedWorkerParams{
 			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
 			WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 			BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
-			FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
+			FilesJson: files, CriteriaJson: criteria,
 			UpdatedAt: now, ID: w.ID,
 		})
 		if err != nil {
@@ -655,72 +699,6 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return Worker{}, err
 		}
-		return workerFromRow(updated), nil
+		return workerFromRow(updated)
 	})
-}
-
-func trimStringSlice(items []string) []string {
-	if len(items) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(items))
-	for _, raw := range items {
-		if trimmed := strings.TrimSpace(raw); trimmed != "" {
-			out = append(out, trimmed)
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func encodeStringSlice(items []string) string {
-	clean := trimStringSlice(items)
-	if len(clean) == 0 {
-		return "[]"
-	}
-	raw, err := json.Marshal(clean)
-	if err != nil {
-		return "[]"
-	}
-	return string(raw)
-}
-
-func decodeStringSlice(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "[]" {
-		return nil
-	}
-	var out []string
-	if err := json.Unmarshal([]byte(raw), &out); err != nil || len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-func normalizeCharter(charter api.WorkerTaskCharter) api.WorkerTaskCharter {
-	charter.Goal = strings.TrimSpace(charter.Goal)
-	charter.KnownFacts = trimStringSlice(charter.KnownFacts)
-	charter.Constraints = trimStringSlice(charter.Constraints)
-	charter.DoneWhen = trimStringSlice(charter.DoneWhen)
-	charter.ContextRefs = trimStringSlice(charter.ContextRefs)
-	charter.SharedContext = strings.TrimSpace(charter.SharedContext)
-	if charter.Supplement != nil {
-		supp := normalizeCharter(*charter.Supplement)
-		supp.Supplement = nil
-		charter.Supplement = &supp
-	}
-	return charter
-}
-
-func encodeCharter(charter api.WorkerTaskCharter) (string, error) {
-	raw, err := json.Marshal(normalizeCharter(charter))
-	return string(raw), err
-}
-
-func decodeCharter(raw string) api.WorkerTaskCharter {
-	var charter api.WorkerTaskCharter
-	_ = json.Unmarshal([]byte(raw), &charter)
-	return normalizeCharter(charter)
 }
