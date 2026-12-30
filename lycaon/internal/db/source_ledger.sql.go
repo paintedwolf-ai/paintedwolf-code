@@ -848,7 +848,6 @@ type GetSourceVersionRow struct {
 	ParentVersionID      string `json:"parent_version_id"`
 	DerivedFromVersionID string `json:"derived_from_version_id"`
 	OperationID          string `json:"operation_id"`
-	OperationKey         string `json:"operation_key"`
 	RootID               string `json:"root_id"`
 	Path                 string `json:"path"`
 	State                string `json:"state"`

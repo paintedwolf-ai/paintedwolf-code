@@ -16,19 +16,19 @@ import (
 
 // Version is one immutable state of a logical file.
 type Version struct {
-	Contributors                                             []Contributor
-	ID, FileID, ProjectID, ParentVersionID                   string
+	Contributors                                              []Contributor
+	ID, FileID, ProjectID, ParentVersionID                    string
 	DerivedFromVersionID, OperationID, OperationKey, EffectID string
-	BranchID                                                 sourcebranch.ID
-	RootID, Path, ContentSHA256                              string
-	State                                                    api.SourceVersionState
-	ByteSize                                                 int64
-	CaptureState                                             api.SourceCaptureState
-	CaptureReason, CaptureQuality                            string
-	Op                                                       api.SourceChangeOp
-	Ordinal                                                  int64
-	Origin                                                   api.SourceChangeOrigin
-	Cause, ActorLabel, SessionID, JobID, ToolCallID, BatchID string
+	BranchID                                                  sourcebranch.ID
+	RootID, Path, ContentSHA256                               string
+	State                                                     api.SourceVersionState
+	ByteSize                                                  int64
+	CaptureState                                              api.SourceCaptureState
+	CaptureReason, CaptureQuality                             string
+	Op                                                        api.SourceChangeOp
+	Ordinal                                                   int64
+	Origin                                                    api.SourceChangeOrigin
+	Cause, ActorLabel, SessionID, JobID, ToolCallID, BatchID  string
 	// GitTransitionID links the state to its recorded ref movement.
 	GitTransitionID string
 	// CommandWindowID links the state to the command observation window the
