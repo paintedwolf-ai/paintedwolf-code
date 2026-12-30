@@ -12,6 +12,7 @@ const (
 	Costs                 Name = "costs"
 	Coverage              Name = "coverage"
 	EndpointReadiness     Name = "endpoint_readiness"
+	FindingRequirements   Name = "finding_requirements"
 	GitCommitFiles        Name = "git_commit_files"
 	GitCommits            Name = "git_commits"
 	GitRefs               Name = "git_refs"
@@ -71,6 +72,7 @@ var compiled = []Relation{
 	{Name: Costs, Database: "records", Kind: "session", Owner: "board", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"part", "estimated_nano_usd", "prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens", "cache_savings_nano_usd", "cache_unpriced_tokens", "task_count", "estimate_coverage", "unpriced_tokens", "unknown_calls", "unknown_charged_calls", "host_measured_tokens"}, Arguments: nil},
 	{Name: Coverage, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"relation", "reason", "subject", "count"}, Arguments: nil},
 	{Name: EndpointReadiness, Database: "records", Kind: "sandbox", Owner: "processes", ExecutionCapability: "loopback_probe", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"target"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"target", "protocol", "method", "probe_generation", "ready", "status", "observed_at"}, Arguments: nil},
+	{Name: FindingRequirements, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"requirement", "version"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"scan_id", "fingerprint", "requirement", "version"}, Arguments: nil},
 	{Name: GitCommitFiles, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "path", "status", "old_path", "added", "deleted"}, Arguments: nil},
 	{Name: GitCommits, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"subject"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "sha", "author_time", "commit_time", "subject", "parent_count", "first_parent"}, Arguments: nil},
 	{Name: GitRefs, Database: "root", Kind: "root", Owner: "filesystem", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"name"}, Persistable: true, Completeness: "git_history", Requires: nil, Columns: []string{"root_id", "name", "kind", "sha", "is_head"}, Arguments: nil},
@@ -99,7 +101,7 @@ var compiled = []Relation{
 	{Name: ScanComparison, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"new_scan_id", "fingerprint"}, Content: []string{"change_kind"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: []Require{{Column: "new_scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "created_at"}}}, Columns: []string{"root_id", "change_kind", "fingerprint", "severity", "rule_id", "path", "line", "baseline_scan_id", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"new_scan_id", "old_scan_id"}},
 	{Name: ScanCoverage, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"detail"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"scan_id", "scanner", "path", "line", "start_column", "warning_kind", "construct", "rule_id", "detail"}, Arguments: nil},
 	{Name: ScanCurrentAssessment, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
-	{Name: ScanFindings, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "start_column", "end_line", "end_column", "artifact_digest", "scan_revision", "dataflow", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil},
+	{Name: ScanFindings, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary", "ecosystem", "package_name", "package_version"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "ecosystem", "package_name", "package_version", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "start_column", "end_line", "end_column", "artifact_digest", "artifact_current", "scan_revision", "dataflow", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil},
 	{Name: ScanGroups, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"message"}, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"group_id", "scan_id", "rule_id", "kind", "scanner", "level", "message", "state", "finding_count", "location_count", "advisory_id", "inventory_revision"}, Arguments: nil},
 	{Name: ScanLatestAttempt, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
 	{Name: ScanPasses, Database: "root", Kind: "root", Owner: "scans", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Requires: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil},
@@ -230,6 +232,21 @@ func (r EndpointReadinessRow) values() []any {
 	return []any{r.Target, r.Protocol, r.Method, r.ProbeGeneration, r.Ready, integer(r.Status), text(r.ObservedAt)}
 }
 func (r EndpointReadinessRow) isUntrusted() bool { return r.RowUntrusted }
+
+// FindingRequirementsRow is one row of finding_requirements.
+type FindingRequirementsRow struct {
+	ScanId      string
+	Fingerprint string
+	Requirement string
+	Version     string
+	// RowUntrusted marks whether this row carries untrusted content.
+	RowUntrusted bool
+}
+
+func (r FindingRequirementsRow) values() []any {
+	return []any{r.ScanId, r.Fingerprint, r.Requirement, r.Version}
+}
+func (r FindingRequirementsRow) isUntrusted() bool { return r.RowUntrusted }
 
 // GitCommitFilesRow is one row of git_commit_files.
 type GitCommitFilesRow struct {
@@ -738,6 +755,9 @@ type ScanFindingsRow struct {
 	RuleId           string
 	Code             *string
 	AdvisoryId       *string
+	Ecosystem        *string
+	PackageName      *string
+	PackageVersion   *string
 	Level            string
 	Severity         string
 	SeverityRank     int64
@@ -749,6 +769,7 @@ type ScanFindingsRow struct {
 	EndLine          *int64
 	EndColumn        *int64
 	ArtifactDigest   *string
+	ArtifactCurrent  *int64
 	ScanRevision     *string
 	Dataflow         *string
 	Summary          string
@@ -760,7 +781,7 @@ type ScanFindingsRow struct {
 }
 
 func (r ScanFindingsRow) values() []any {
-	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
+	return []any{r.Fingerprint, r.ScanId, r.Scanner, r.Kind, r.RuleId, text(r.Code), text(r.AdvisoryId), text(r.Ecosystem), text(r.PackageName), text(r.PackageVersion), r.Level, r.Severity, r.SeverityRank, r.State, text(r.RootId), text(r.Path), integer(r.Line), integer(r.StartColumn), integer(r.EndLine), integer(r.EndColumn), text(r.ArtifactDigest), integer(r.ArtifactCurrent), text(r.ScanRevision), text(r.Dataflow), r.Summary, text(r.IntroducedAt), text(r.IntroducedScanId), text(r.FixedAt)}
 }
 func (r ScanFindingsRow) isUntrusted() bool { return r.RowUntrusted }
 
@@ -1250,6 +1271,7 @@ type Readers struct {
 	Costs                 func(context.Context, Request) ([]CostsRow, []Incomplete, error)
 	Coverage              func(context.Context, Request) ([]CoverageRow, []Incomplete, error)
 	EndpointReadiness     func(context.Context, Request) ([]EndpointReadinessRow, []Incomplete, error)
+	FindingRequirements   func(context.Context, Request) ([]FindingRequirementsRow, []Incomplete, error)
 	GitCommitFiles        func(context.Context, Request) ([]GitCommitFilesRow, []Incomplete, error)
 	GitCommits            func(context.Context, Request) ([]GitCommitsRow, []Incomplete, error)
 	GitRefs               func(context.Context, Request) ([]GitRefsRow, []Incomplete, error)
@@ -1316,6 +1338,8 @@ func (r *Readers) reader(name Name) reader {
 		return adapt(Coverage, r.Coverage)
 	case EndpointReadiness:
 		return adapt(EndpointReadiness, r.EndpointReadiness)
+	case FindingRequirements:
+		return adapt(FindingRequirements, r.FindingRequirements)
 	case GitCommitFiles:
 		return adapt(GitCommitFiles, r.GitCommitFiles)
 	case GitCommits:

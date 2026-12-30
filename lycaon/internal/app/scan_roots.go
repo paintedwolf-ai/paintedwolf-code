@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workflow"
 )
 
@@ -135,6 +139,20 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 		CanonicalPath:   scanRootPath(root.Path),
 		Audience:        scanbase.SessionProofAudience(tctx.Identity.SessionID),
 		Readable:        scanRootReadable(r.host, tctx, root),
+		CurrentFile: func(ctx context.Context, path string) (string, string, error) {
+			if !fs.ValidPath(path) {
+				return "", "", fs.ErrInvalid
+			}
+			resolved, err := projectpaths.ResolveRead(ctx, r.host.Boundary, tctx, filepath.Join(root.Path, filepath.FromSlash(path)))
+			if err != nil {
+				return "", "", err
+			}
+			if resolved.External || resolved.Root.ID != root.ID || resolved.ScopeRel != path {
+				return "", "", fs.ErrPermission
+			}
+			text, err := sourceview.LoadText(ctx, "command", sourceview.AccessCommand, tctx, resolved)
+			return text.Content, text.SHA256(), err
+		},
 	}, true
 }
 
