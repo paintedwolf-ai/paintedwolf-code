@@ -1,6 +1,7 @@
 package conformance_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/test/commandconformance"
 )
@@ -17,6 +20,21 @@ type catalogIndex struct {
 	aliasTarget map[string]string
 	gitSubs     map[string]bool
 	gitSubSubs  map[string]bool
+}
+
+var localEvaluatorCommands = map[string]bool{
+	"set":      true,
+	"unset":    true,
+	"export":   true,
+	"true":     true,
+	"false":    true,
+	":":        true,
+	"test":     true,
+	"[":        true,
+	"exit":     true,
+	"return":   true,
+	"break":    true,
+	"continue": true,
 }
 
 func newCatalogIndex(commands []toolcontract.CommandSpecification) catalogIndex {
@@ -43,281 +61,250 @@ func newCatalogIndex(commands []toolcontract.CommandSpecification) catalogIndex 
 	return idx
 }
 
-// collectExecutedProgramCoverage derives covered commands and option forms from
-// the shell programs that actually run, ignoring declared case metadata.
-func collectExecutedProgramCoverage(
+// collectObservedProgramCoverage records only commands and option forms that
+// the harness actually started or reached while executing programID.
+func collectObservedProgramCoverage(
 	t *testing.T,
-	catalog toolcontract.LanguageCatalog,
-	cases []commandconformance.Case,
+	runner *conformanceRunner,
+	idx catalogIndex,
+	programID, program string,
 	coveredCommands, coveredForms map[string]bool,
 ) {
 	t.Helper()
-	idx := newCatalogIndex(catalog.Commands)
-	for _, c := range cases {
-		if strings.TrimSpace(c.Program) == "" {
-			continue
-		}
-		admitted, err := commandsurfacetest.Admit(t, []byte(c.Program), commandsurface.ParseOptions{})
-		if err != nil {
-			// Syntax-error cases intentionally contain invalid shell syntax.
-			continue
-		}
-		view := admitted.View(t)
-		funcs := collectSimpleFunctions(view.Statements)
-		if len(c.References) > 0 {
-			// Every reference corpus case runs under commandconformance.Prelude,
-			// which invokes `set -o pipefail`.
-			coveredCommands["set"] = true
-		}
-		walkStatementsForCoverage(view.Statements, nil, funcs, idx, coveredCommands, coveredForms)
+	if programID == "" {
+		t.Fatalf("empty program ID for observed coverage")
 	}
+	rows, err := runner.h.DB.QueryContext(t.Context(), `
+		SELECT e.native_command, e.canonical, o.inline_body
+		FROM invocation_program_executions e
+		LEFT JOIN invocation_program_outputs o
+		  ON o.program_id = e.program_id AND o.reference = e.arguments_ref AND o.stream = 'arguments'
+		WHERE e.program_id = ?
+		  AND e.operation_id NOT LIKE 'program %'
+		  AND (e.owner_started = 1 OR e.owner_invoked = 1 OR e.state = 'completed')
+		ORDER BY e.ordinal`, programID)
+	testutil.FailErr(t, "query executed commands for "+programID, err)
+	defer rows.Close()
+	for rows.Next() {
+		var nativeCommand, canonical string
+		var inlineBody []byte
+		testutil.FailErr(t, "scan executed command", rows.Scan(&nativeCommand, &canonical, &inlineBody))
+		recordObservedExecution(t, idx, nativeCommand, canonical, inlineBody, coveredCommands, coveredForms)
+	}
+	testutil.FailErr(t, "iterate executed commands", rows.Err())
+
+	nodeRows, err := runner.h.DB.QueryContext(t.Context(), `
+		SELECT node_id FROM invocation_program_nodes
+		WHERE program_id = ? AND state = 'reached'`, programID)
+	testutil.FailErr(t, "query reached nodes for "+programID, err)
+	defer nodeRows.Close()
+	reached := map[string]bool{}
+	for nodeRows.Next() {
+		var nodeID string
+		testutil.FailErr(t, "scan reached node", nodeRows.Scan(&nodeID))
+		reached[nodeID] = true
+	}
+	testutil.FailErr(t, "iterate reached nodes", nodeRows.Err())
+	if len(reached) == 0 || strings.TrimSpace(program) == "" {
+		return
+	}
+	admitted, err := commandsurfacetest.Admit(t, []byte(program), commandsurface.ParseOptions{})
+	if err != nil {
+		return
+	}
+	walkReachedLocalStatements(admitted.View(t).Statements, reached, coveredCommands)
 }
 
-func collectSimpleFunctions(stmts []commandsurface.Statement) map[string][]string {
-	funcs := map[string][]string{}
-	for _, stmt := range stmts {
-		fn, ok := stmt.Command.(commandsurface.FunctionDeclaration)
-		if !ok {
-			continue
+func recordObservedExecution(
+	t *testing.T,
+	idx catalogIndex,
+	nativeCommand, canonical string,
+	inlineBody []byte,
+	coveredCommands, coveredForms map[string]bool,
+) {
+	t.Helper()
+	if nativeCommand != "" {
+		if _, ok := idx.byName[nativeCommand]; ok {
+			coveredCommands[nativeCommand] = true
 		}
-		var bodyStmts []commandsurface.Statement
-		switch b := fn.Body.Command.(type) {
-		case commandsurface.StatementGroup:
-			bodyStmts = b.Statements
-		default:
-			bodyStmts = []commandsurface.Statement{fn.Body}
+		if strings.HasPrefix(nativeCommand, "git ") {
+			coveredCommands["git"] = true
 		}
-		if len(bodyStmts) != 1 {
-			continue
+	}
+	var args struct {
+		Argv    []string `json:"argv"`
+		Command string   `json:"command"`
+		Options []struct {
+			Option string `json:"option"`
+			Scope  string `json:"scope"`
+		} `json:"options"`
+	}
+	if len(inlineBody) > 0 {
+		_ = json.Unmarshal(inlineBody, &args)
+	}
+	if len(args.Argv) > 0 {
+		recordInvocation(args.Argv, idx, coveredCommands, coveredForms)
+	}
+	if args.Command != "" {
+		if _, ok := idx.byName[args.Command]; ok {
+			coveredCommands[args.Command] = true
 		}
-		sc, ok := bodyStmts[0].Command.(commandsurface.SimpleCommand)
-		if !ok || len(sc.Words) == 0 {
-			continue
+		if strings.HasPrefix(args.Command, "git ") {
+			coveredCommands["git"] = true
 		}
-		var prefix []string
-		for _, w := range sc.Words {
-			if txt, ok := commandsurface.StaticWordText(w); ok {
-				prefix = append(prefix, txt)
+		for _, opt := range args.Options {
+			if opt.Option == "" {
+				continue
+			}
+			coveredForms[args.Command+":"+opt.Option] = true
+			if opt.Scope == "global" && strings.HasPrefix(args.Command, "git ") {
+				coveredForms["git:"+opt.Option] = true
 			}
 		}
-		if len(prefix) > 0 {
-			funcs[fn.Name] = prefix
+	}
+	expected := args.Command
+	if expected == "" {
+		expected = nativeCommand
+	}
+	if expected != "" && strings.TrimSpace(canonical) != "" {
+		recordCanonicalStatement(t, idx, expected, canonical, coveredCommands, coveredForms)
+	}
+}
+
+func recordCanonicalStatement(
+	t *testing.T,
+	idx catalogIndex,
+	expectedCommand, canonical string,
+	coveredCommands, coveredForms map[string]bool,
+) {
+	t.Helper()
+	admitted, err := commandsurfacetest.Admit(t, []byte(canonical), commandsurface.ParseOptions{})
+	if err != nil {
+		return
+	}
+	stmts := admitted.View(t).Statements
+	if len(stmts) != 1 {
+		return
+	}
+	sc, ok := stmts[0].Command.(commandsurface.SimpleCommand)
+	if !ok || len(sc.Words) == 0 {
+		return
+	}
+	argv := make([]string, 0, len(sc.Words))
+	for _, w := range sc.Words {
+		if txt, ok := commandsurface.StaticWordText(w); ok {
+			argv = append(argv, txt)
+		} else {
+			argv = append(argv, "placeholder")
 		}
 	}
-	return funcs
+	matches := argv[0] == expectedCommand ||
+		idx.aliasTarget[argv[0]] == expectedCommand ||
+		(argv[0] == "git" && strings.HasPrefix(expectedCommand, "git "))
+	if !matches {
+		return
+	}
+	recordInvocation(argv, idx, coveredCommands, coveredForms)
 }
 
-func walkStatementsForCoverage(
+func walkReachedLocalStatements(
 	stmts []commandsurface.Statement,
-	loopVars map[string][]string,
-	funcs map[string][]string,
-	idx catalogIndex,
-	coveredCommands, coveredForms map[string]bool,
+	reached map[string]bool,
+	coveredCommands map[string]bool,
 ) {
 	for _, stmt := range stmts {
-		walkStatementForCoverage(stmt, loopVars, funcs, idx, coveredCommands, coveredForms)
+		walkReachedLocalStatement(stmt, reached, coveredCommands)
 	}
 }
 
-func walkStatementForCoverage(
+func walkReachedLocalStatement(
 	stmt commandsurface.Statement,
-	loopVars map[string][]string,
-	funcs map[string][]string,
-	idx catalogIndex,
-	coveredCommands, coveredForms map[string]bool,
+	reached map[string]bool,
+	coveredCommands map[string]bool,
 ) {
+	stmtReached := reached[string(stmt.ID)]
 	switch cmd := stmt.Command.(type) {
 	case commandsurface.SimpleCommand:
-		for _, w := range cmd.Words {
-			walkWordSubstitutions(w, loopVars, funcs, idx, coveredCommands, coveredForms)
-		}
-		for _, a := range cmd.Assignments {
-			walkWordSubstitutions(a.Value, loopVars, funcs, idx, coveredCommands, coveredForms)
-		}
-		for _, argv := range expandSimpleCommandWords(cmd.Words, loopVars) {
-			recordInvocation(argv, funcs, idx, coveredCommands, coveredForms)
-		}
-	case commandsurface.StatementGroup:
-		walkStatementsForCoverage(cmd.Statements, loopVars, funcs, idx, coveredCommands, coveredForms)
-	case commandsurface.BinaryCommand:
-		walkStatementForCoverage(cmd.Left, loopVars, funcs, idx, coveredCommands, coveredForms)
-		walkStatementForCoverage(cmd.Right, loopVars, funcs, idx, coveredCommands, coveredForms)
-	case commandsurface.Conditional:
-		walkStatementsForCoverage(cmd.Condition, loopVars, funcs, idx, coveredCommands, coveredForms)
-		walkStatementsForCoverage(cmd.Then, loopVars, funcs, idx, coveredCommands, coveredForms)
-		if cmd.Else != nil {
-			walkStatementForCoverage(commandsurface.Statement{Command: *cmd.Else}, loopVars, funcs, idx, coveredCommands, coveredForms)
-		}
-	case commandsurface.WhileLoop:
-		walkStatementsForCoverage(cmd.Condition, loopVars, funcs, idx, coveredCommands, coveredForms)
-		walkStatementsForCoverage(cmd.Body, loopVars, funcs, idx, coveredCommands, coveredForms)
-	case commandsurface.CaseStatement:
-		for _, item := range cmd.Items {
-			walkStatementsForCoverage(item.Body, loopVars, funcs, idx, coveredCommands, coveredForms)
-		}
-	case commandsurface.ForLoop:
-		var vals []string
-		for _, item := range cmd.Items {
-			if txt, ok := commandsurface.StaticWordText(item); ok {
-				vals = append(vals, txt)
+		if stmtReached && len(cmd.Words) > 0 {
+			if name, ok := commandsurface.StaticWordText(cmd.Words[0]); ok && localEvaluatorCommands[name] {
+				coveredCommands[name] = true
 			}
 		}
-		next := make(map[string][]string, len(loopVars)+1)
-		for k, v := range loopVars {
-			next[k] = v
+		for _, w := range cmd.Words {
+			walkReachedLocalWordSubstitutions(w, reached, coveredCommands)
 		}
-		if len(vals) > 0 {
-			next[cmd.Variable] = vals
-		}
-		walkStatementsForCoverage(cmd.Body, next, funcs, idx, coveredCommands, coveredForms)
-	case commandsurface.TimedCommand:
-		walkStatementsForCoverage(cmd.Pipeline, loopVars, funcs, idx, coveredCommands, coveredForms)
-	case commandsurface.FunctionDeclaration:
-		walkStatementForCoverage(cmd.Body, loopVars, funcs, idx, coveredCommands, coveredForms)
-	case commandsurface.TestExpression:
-		coveredCommands["[["] = true
-	case commandsurface.EnvironmentDeclaration:
-		coveredCommands["export"] = true
 		for _, a := range cmd.Assignments {
-			walkWordSubstitutions(a.Value, loopVars, funcs, idx, coveredCommands, coveredForms)
+			walkReachedLocalWordSubstitutions(a.Value, reached, coveredCommands)
+		}
+	case commandsurface.StatementGroup:
+		walkReachedLocalStatements(cmd.Statements, reached, coveredCommands)
+	case commandsurface.BinaryCommand:
+		walkReachedLocalStatement(cmd.Left, reached, coveredCommands)
+		walkReachedLocalStatement(cmd.Right, reached, coveredCommands)
+	case commandsurface.Conditional:
+		walkReachedLocalStatements(cmd.Condition, reached, coveredCommands)
+		walkReachedLocalStatements(cmd.Then, reached, coveredCommands)
+		if cmd.Else != nil {
+			walkReachedLocalStatement(commandsurface.Statement{Command: *cmd.Else}, reached, coveredCommands)
+		}
+	case commandsurface.WhileLoop:
+		walkReachedLocalStatements(cmd.Condition, reached, coveredCommands)
+		walkReachedLocalStatements(cmd.Body, reached, coveredCommands)
+	case commandsurface.CaseStatement:
+		for _, item := range cmd.Items {
+			walkReachedLocalStatements(item.Body, reached, coveredCommands)
+		}
+	case commandsurface.ForLoop:
+		walkReachedLocalStatements(cmd.Body, reached, coveredCommands)
+	case commandsurface.TimedCommand:
+		walkReachedLocalStatement(cmd.Pipeline, reached, coveredCommands)
+	case commandsurface.FunctionDeclaration:
+		walkReachedLocalStatement(cmd.Body, reached, coveredCommands)
+	case commandsurface.TestExpression:
+		if stmtReached {
+			coveredCommands["[["] = true
+		}
+	case commandsurface.EnvironmentDeclaration:
+		if stmtReached {
+			coveredCommands["export"] = true
+		}
+		for _, a := range cmd.Assignments {
+			walkReachedLocalWordSubstitutions(a.Value, reached, coveredCommands)
 		}
 		for _, w := range cmd.Words {
-			walkWordSubstitutions(w, loopVars, funcs, idx, coveredCommands, coveredForms)
+			walkReachedLocalWordSubstitutions(w, reached, coveredCommands)
 		}
 	}
 }
 
-func walkWordSubstitutions(
+func walkReachedLocalWordSubstitutions(
 	word commandsurface.DeferredWord,
-	loopVars map[string][]string,
-	funcs map[string][]string,
-	idx catalogIndex,
-	coveredCommands, coveredForms map[string]bool,
+	reached map[string]bool,
+	coveredCommands map[string]bool,
 ) {
 	for _, part := range word.Parts {
 		switch p := part.(type) {
 		case commandsurface.SubstitutionPart:
-			walkStatementsForCoverage(p.Statements, loopVars, funcs, idx, coveredCommands, coveredForms)
+			walkReachedLocalStatements(p.Statements, reached, coveredCommands)
 		case commandsurface.DoubleQuotedPart:
 			for _, inner := range p.Parts {
 				if sub, ok := inner.(commandsurface.SubstitutionPart); ok {
-					walkStatementsForCoverage(sub.Statements, loopVars, funcs, idx, coveredCommands, coveredForms)
+					walkReachedLocalStatements(sub.Statements, reached, coveredCommands)
 				}
 			}
 		}
 	}
-}
-
-func expandSimpleCommandWords(words []commandsurface.DeferredWord, loopVars map[string][]string) [][]string {
-	if len(words) == 0 {
-		return nil
-	}
-	variants := [][]string{{}}
-	for _, w := range words {
-		if txt, ok := commandsurface.StaticWordText(w); ok {
-			for i := range variants {
-				variants[i] = append(variants[i], txt)
-			}
-			continue
-		}
-		if varName, ok := singleParamRef(w); ok && len(loopVars[varName]) > 0 {
-			var next [][]string
-			for _, base := range variants {
-				for _, val := range loopVars[varName] {
-					row := append(slices.Clone(base), val)
-					next = append(next, row)
-				}
-			}
-			variants = next
-			continue
-		}
-		// Non-static operand (e.g. "$h1", "$(pwd)"); keep placeholder so option binding still sees flags.
-		for i := range variants {
-			variants[i] = append(variants[i], "placeholder")
-		}
-	}
-	return variants
-}
-
-func singleParamRef(w commandsurface.DeferredWord) (string, bool) {
-	if len(w.Parts) != 1 {
-		return "", false
-	}
-	switch p := w.Parts[0].(type) {
-	case commandsurface.ParameterPart:
-		return p.Name, true
-	case commandsurface.DoubleQuotedPart:
-		if len(p.Parts) == 1 {
-			if param, ok := p.Parts[0].(commandsurface.ParameterPart); ok {
-				return param.Name, true
-			}
-		}
-	}
-	return "", false
 }
 
 func recordInvocation(
 	argv []string,
-	funcs map[string][]string,
 	idx catalogIndex,
 	coveredCommands, coveredForms map[string]bool,
 ) {
 	if len(argv) == 0 {
 		return
 	}
-	if prefix, ok := funcs[argv[0]]; ok {
-		argv = append(slices.Clone(prefix), argv[1:]...)
-	}
-	// Handle wrapper commands that invoke another command.
-	switch argv[0] {
-	case "env":
-		bindAndRecord(argv, idx, coveredCommands, coveredForms)
-		i := 1
-		for i < len(argv) {
-			if argv[i] == "-i" {
-				i++
-			} else if argv[i] == "-u" && i+1 < len(argv) {
-				i += 2
-			} else if strings.Contains(argv[i], "=") && !strings.HasPrefix(argv[i], "-") {
-				i++
-			} else {
-				break
-			}
-		}
-		if i < len(argv) {
-			recordInvocation(argv[i:], funcs, idx, coveredCommands, coveredForms)
-		}
-		return
-	case "xargs":
-		bindAndRecord(argv, idx, coveredCommands, coveredForms)
-		i := 1
-		for i < len(argv) && strings.HasPrefix(argv[i], "-") {
-			opt := argv[i]
-			i++
-			if (opt == "-n" || opt == "-I" || opt == "-L" || opt == "-P" || opt == "-d" || opt == "-J" || opt == "-E" || opt == "-s") && i < len(argv) {
-				i++
-			}
-		}
-		if i < len(argv) {
-			recordInvocation(argv[i:], funcs, idx, coveredCommands, coveredForms)
-		}
-		return
-	case "find":
-		bindAndRecord(argv, idx, coveredCommands, coveredForms)
-		for i := 1; i < len(argv); i++ {
-			if argv[i] == "-exec" && i+1 < len(argv) {
-				end := i + 1
-				for end < len(argv) && argv[end] != ";" && argv[end] != "+" {
-					end++
-				}
-				if end > i+1 {
-					recordInvocation(argv[i+1:end], funcs, idx, coveredCommands, coveredForms)
-				}
-				break
-			}
-		}
-		return
-	case "git":
+	if argv[0] == "git" {
 		recordGitInvocation(argv, idx, coveredCommands, coveredForms)
 		return
 	}
@@ -330,18 +317,15 @@ func recordGitInvocation(
 	coveredCommands, coveredForms map[string]bool,
 ) {
 	coveredCommands["git"] = true
-	var globalFlags []string
 	i := 1
 	for i < len(argv) && strings.HasPrefix(argv[i], "-") {
 		tok := argv[i]
 		if tok == "-C" || tok == "-c" {
-			globalFlags = append(globalFlags, tok)
 			coveredForms["git:"+tok] = true
 			i += 2
 			continue
 		}
 		if tok == "--no-pager" {
-			globalFlags = append(globalFlags, tok)
 			coveredForms["git:"+tok] = true
 			i++
 			continue
@@ -353,21 +337,15 @@ func recordGitInvocation(
 	}
 	sub := argv[i]
 	cmdName := "git " + sub
-	restIdx := i + 1
 	if i+1 < len(argv) && idx.gitSubSubs[sub+" "+argv[i+1]] {
 		cmdName = "git " + sub + " " + argv[i+1]
-		restIdx = i + 2
 	}
 	spec, ok := idx.byName[cmdName]
 	if !ok {
 		return
 	}
 	coveredCommands[cmdName] = true
-	for _, gf := range globalFlags {
-		coveredForms[cmdName+":"+gf] = true
-	}
-	subArgv := append([]string{cmdName}, argv[restIdx:]...)
-	bindSpecForms(spec, subArgv, coveredForms)
+	bindSpecForms(spec, argv, coveredForms)
 }
 
 func bindAndRecord(
@@ -450,6 +428,172 @@ func bindSpecForms(
 	}
 }
 
+func assertCatalogCoverageGaps(
+	t *testing.T,
+	catalog toolcontract.LanguageCatalog,
+	coveredCommands, coveredForms map[string]bool,
+	knownCommands, knownForms map[string]bool,
+	golden map[string]string,
+) {
+	t.Helper()
+	missingCommands, staleGapCommands, missingForms, staleGapForms, unknownGolden := diffCoverageGaps(
+		catalog, coveredCommands, coveredForms, knownCommands, knownForms, golden,
+	)
+	if len(unknownGolden) > 0 {
+		t.Fatalf("goldenForms contains unknown catalog forms=%v", unknownGolden)
+	}
+	if len(missingCommands) > 0 || len(missingForms) > 0 {
+		t.Fatalf("conformance corpus missing commands=%v; forms=%v", missingCommands, missingForms)
+	}
+	if len(staleGapCommands) > 0 || len(staleGapForms) > 0 {
+		t.Fatalf("conformance known-gap allowlist contains stale or unknown commands=%v; forms=%v", staleGapCommands, staleGapForms)
+	}
+}
+
+func diffCoverageGaps(
+	catalog toolcontract.LanguageCatalog,
+	coveredCommands, coveredForms map[string]bool,
+	knownCommands, knownForms map[string]bool,
+	golden map[string]string,
+) (missingCommands, staleGapCommands, missingForms, staleGapForms, unknownGolden []string) {
+	catalogCommands := map[string]bool{}
+	catalogForms := map[string]bool{}
+	for _, spec := range catalog.Commands {
+		catalogCommands[spec.Name] = true
+		for _, alias := range spec.Aliases {
+			catalogCommands[alias] = true
+		}
+		for _, form := range spec.Forms {
+			if len(form.Spellings) == 0 {
+				continue
+			}
+			catalogForms[spec.Name+":"+form.Spellings[0]] = true
+		}
+	}
+	for form := range golden {
+		if !catalogForms[form] {
+			unknownGolden = append(unknownGolden, form)
+		}
+	}
+	actualUncoveredCommands := map[string]bool{}
+	for cmd := range catalogCommands {
+		if !coveredCommands[cmd] {
+			actualUncoveredCommands[cmd] = true
+			if !knownCommands[cmd] {
+				missingCommands = append(missingCommands, cmd)
+			}
+		}
+	}
+	for cmd := range knownCommands {
+		if !actualUncoveredCommands[cmd] {
+			staleGapCommands = append(staleGapCommands, cmd)
+		}
+	}
+	actualUncoveredForms := map[string]bool{}
+	for form := range catalogForms {
+		if !coveredForms[form] {
+			actualUncoveredForms[form] = true
+			if !knownForms[form] {
+				missingForms = append(missingForms, form)
+			}
+		}
+	}
+	for form := range knownForms {
+		if !actualUncoveredForms[form] {
+			staleGapForms = append(staleGapForms, form)
+		}
+	}
+	slices.Sort(missingCommands)
+	slices.Sort(staleGapCommands)
+	slices.Sort(missingForms)
+	slices.Sort(staleGapForms)
+	slices.Sort(unknownGolden)
+	return missingCommands, staleGapCommands, missingForms, staleGapForms, unknownGolden
+}
+
+func TestProgramCoverageCountsOnlyExecutedInvocations(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command language v1 catalog", err)
+	idx := newCatalogIndex(catalog.Commands)
+
+	runner := newConformanceRunner(t, gate.PostureLight, true)
+	c := commandconformance.Case{
+		ID:      "coverage-dead-branch-and-unused-fn",
+		Program: `unused() { id -n; }; if false; then uname -a; unset UNUSED_VAR; fi; printf 'ok\n'`,
+	}
+	obs := runner.runCase(t, c)
+	if obs.TopLevelReject != "" || obs.Outcome.Refusal != nil || obs.Outcome.State != "completed" {
+		t.Fatalf("case did not complete: reject=%q refusal=%+v state=%s", obs.TopLevelReject, obs.Outcome.Refusal, obs.Outcome.State)
+	}
+
+	coveredCommands := map[string]bool{}
+	coveredForms := map[string]bool{}
+	collectObservedProgramCoverage(t, runner, idx, obs.Outcome.ProgramID, c.Program, coveredCommands, coveredForms)
+
+	if !coveredCommands["printf"] || !coveredCommands["false"] {
+		t.Fatalf("expected executed commands printf and false to be covered, got %v", coveredCommands)
+	}
+	for _, dead := range []string{"id", "uname", "unset"} {
+		if coveredCommands[dead] {
+			t.Errorf("unexecuted command %q must not be counted as covered", dead)
+		}
+	}
+	for _, deadForm := range []string{"id:-n", "uname:-a"} {
+		if coveredForms[deadForm] {
+			t.Errorf("unexecuted form %q must not be counted as covered", deadForm)
+		}
+	}
+
+	gitCmds := map[string]bool{}
+	gitForms := map[string]bool{}
+	recordGitInvocation([]string{"git", "commit", "-m", "-a"}, idx, gitCmds, gitForms)
+	if !gitCmds["git commit"] || !gitForms["git commit:-m"] {
+		t.Fatalf("expected git commit -m to be recorded, got cmds=%v forms=%v", gitCmds, gitForms)
+	}
+	if gitForms["git commit:-a"] {
+		t.Fatalf("message operand -a after git commit -m must not be counted as option -a")
+	}
+}
+
+func TestCoverageGapComparisonRejectsUnknownAndStaleEntries(t *testing.T) {
+	catalog := toolcontract.LanguageCatalog{
+		Commands: []toolcontract.CommandSpecification{
+			{
+				Name: "alpha",
+				Forms: []toolcontract.OptionForm{
+					{Spellings: []string{"-a"}},
+					{Spellings: []string{"-b"}},
+				},
+			},
+			{Name: "beta"},
+		},
+	}
+	coveredCommands := map[string]bool{"alpha": true}
+	coveredForms := map[string]bool{"alpha:-a": true}
+	knownCommands := map[string]bool{"alpha": true, "removed-cmd": true}
+	knownForms := map[string]bool{"alpha:-a": true, "removed-cmd:-x": true}
+	golden := map[string]string{"removed-cmd:-g": "gone_test.go"}
+
+	missingCmds, staleCmds, missingForms, staleForms, unknownGolden := diffCoverageGaps(
+		catalog, coveredCommands, coveredForms, knownCommands, knownForms, golden,
+	)
+	if !slices.Equal(missingCmds, []string{"beta"}) {
+		t.Errorf("missingCommands = %v, want [beta]", missingCmds)
+	}
+	if !slices.Equal(staleCmds, []string{"alpha", "removed-cmd"}) {
+		t.Errorf("staleGapCommands = %v, want [alpha removed-cmd]", staleCmds)
+	}
+	if !slices.Equal(missingForms, []string{"alpha:-b"}) {
+		t.Errorf("missingForms = %v, want [alpha:-b]", missingForms)
+	}
+	if !slices.Equal(staleForms, []string{"alpha:-a", "removed-cmd:-x"}) {
+		t.Errorf("staleGapForms = %v, want [alpha:-a removed-cmd:-x]", staleForms)
+	}
+	if !slices.Equal(unknownGolden, []string{"removed-cmd:-g"}) {
+		t.Errorf("unknownGolden = %v, want [removed-cmd:-g]", unknownGolden)
+	}
+}
+
 // knownUncoveredCommands and knownUncoveredForms record real catalog gaps
 // that no conformance program executes yet; entries must be removed as cases
 // are added.
@@ -477,6 +621,7 @@ var knownUncoveredCommands = map[string]bool{
 	"git worktree list": true,
 	"pgrep":             true,
 	"pkill":             true,
+	"set":               true,
 }
 
 var knownUncoveredForms = map[string]bool{
