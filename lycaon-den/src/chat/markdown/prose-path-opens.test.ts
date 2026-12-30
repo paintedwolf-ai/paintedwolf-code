@@ -111,9 +111,12 @@ describe("buildProseCitationIndex", () => {
     expect(matchProseCitation(idx, "src/a.ts:50")).toEqual({ path: "src/a.ts", line: 50 });
   });
 
-  it("normalizes ./ prefixes and backslashes", () => {
-    const idx = index({ cited_evidence: [{ path: "./src\\a.ts", line: 3 }] });
-    expect(idx.paths.get("src/a.ts")).toBe(3);
+  it("matches ./ prefixes without aliasing distinct cited names", () => {
+    const idx = index({ cited_evidence: [
+      { path: "./src\\a.ts", line: 3 }, { path: "src/a.ts", line: 7 },
+    ] });
+    expect(matchProseCitation(idx, "src\\a.ts")).toEqual({ path: "src\\a.ts", line: 3 });
+    expect(matchProseCitation(idx, "./src/a.ts")).toEqual({ path: "src/a.ts", line: 7 });
   });
 
   it("uses the same key for equivalent citation sets regardless of order", () => {

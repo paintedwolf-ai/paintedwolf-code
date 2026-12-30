@@ -234,24 +234,28 @@ describe("Crossbar", () => {
     expect(screen.getByTestId("crossbar-mode-everything").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("offers a path outside every root as a project", async () => {
+  it.each([
+    ["/elsewhere/notes/today.md", "/elsewhere/notes", "notes"],
+    ["/elsewhere/notes/to\\day.md", "/elsewhere/notes", "notes"],
+    ["/today.md", "/", "/"],
+  ])("opens the containing folder of %s", async (path, folder, name) => {
     const onOpenFolderAsProject = vi.fn();
     vi.mocked(getLycaonClient).mockReturnValue(stubClient({
       search: vi.fn().mockResolvedValue({ hits: [] }),
       searchProjectSource: vi.fn(async () => ({
         state: "ready" as const, revision: 1, refreshing: false, coverage: [], matches: [],
-        outside: { path: "/elsewhere/notes/today.md", kind: "file" as const },
+        outside: { path, kind: "file" as const },
       })),
     }));
     render(() => <Crossbar open originProjectId="p1" initialMode="files"
       onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} onOpenFolderAsProject={onOpenFolderAsProject} />);
-    fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: "/elsewhere/notes/today.md" } });
+    fireEvent.input(screen.getByTestId("crossbar-input"), { target: { value: path } });
     const open = await screen.findByTestId("crossbar-outside-open-project");
-    expect(open.textContent).toContain("Open notes as a project");
+    expect(open.textContent).toContain(`Open ${name} as a project`);
     // The browser test runtime cannot reveal paths.
     expect(screen.queryByTestId("crossbar-outside-reveal")).toBeNull();
     fireEvent.click(open);
-    await waitFor(() => expect(onOpenFolderAsProject).toHaveBeenCalledWith("/elsewhere/notes"));
+    await waitFor(() => expect(onOpenFolderAsProject).toHaveBeenCalledWith(folder));
   });
 
   it("opens a code host range at its lines", async () => {
