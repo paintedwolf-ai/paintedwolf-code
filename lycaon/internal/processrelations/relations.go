@@ -66,7 +66,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 	if err != nil {
 		return nil, nil, err
 	}
-	got, err := s.Jobs.Output.Rows(ctx, s.SessionID, seen.output, pinned(req, "task_id")...)
+	got, err := s.Jobs.Output.RowsAt(ctx, s.SessionID, seen.output, seen.running, pinned(req, "task_id")...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -87,7 +87,7 @@ func (s *source) output(ctx context.Context, req recordrelations.Request) ([]rec
 		retained[i] = task.ID
 		gaps = append(gaps, outputGaps(req, task)...)
 	}
-	return outputRows(got), append(gaps, seen.notRetained(req, retained, s.outputMissing(req))...), nil
+	return outputRows(got), append(gaps, seen.notRetained(req, retained, seen.outputMissing(req))...), nil
 }
 
 func outputRows(got bgprocess.OutputRows) []recordrelations.OutputRow {
@@ -168,15 +168,14 @@ func (l look) notRetained(req recordrelations.Request, retained []string, missin
 // outputMissing says whether the read asked for output of a command this host
 // has let go. A number belongs to one run of the app, so a command of an
 // earlier run lacks nothing from this run's.
-func (s *source) outputMissing(req recordrelations.Request) func(taskID string) bool {
+func (l look) outputMissing(req recordrelations.Request) func(taskID string) bool {
 	first := req.Above["seq"] + 1
 	if one, ok := req.Equal["seq"].(int64); ok {
 		first = max(first, one)
 	}
 	_, thisRun := req.Equal["epoch"]
-	forgotten := s.Jobs.Output.Forgotten(s.SessionID)
 	return func(taskID string) bool {
-		last, ours := forgotten[taskID]
+		last, ours := l.forgotten[taskID]
 		if ours {
 			return int64(last) >= first //nolint:gosec // A count of chunks fits.
 		}

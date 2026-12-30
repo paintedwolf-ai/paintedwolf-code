@@ -320,3 +320,35 @@ func TestDisposeProjectCanceledWaitRetainsPhysicalDrain(t *testing.T) {
 		t.Fatal("project drain settled the wrong job set")
 	}
 }
+
+func TestBeginSessionDeletionSeesAdmittedCommandBeforeProjectIndex(t *testing.T) {
+	reg := NewRegistry(Config{}, Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+
+	proc := &Process{
+		Handle:              "admitted-unindexed",
+		SessionID:           "chat-admit",
+		RootSessionID:       "chat-admit",
+		ProjectID:           "proj-admit",
+		running:             true,
+		mode:                JobModeBackground,
+		kind:                processKindProgram,
+		processRuntimeState: processRuntimeState{done: make(chan struct{})},
+		processIOState:      processIOState{buffer: reg.Output.newBuffer("chat-admit")},
+	}
+	t.Cleanup(func() {
+		reg.jobs.mu.Lock()
+		proc.running = false
+		close(proc.done)
+		reg.jobs.mu.Unlock()
+	})
+	testutil.FailErr(t, "place admitted process", reg.jobs.place(proc, "", func() error { return nil }))
+
+	release, err := reg.BeginSessionDeletion([]string{"chat-admit"}, true, nil)
+	if !errors.Is(err, ErrSessionBackgroundChanged) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("BeginSessionDeletion before project index error = %v, want ErrSessionBackgroundChanged", err)
+	}
+}

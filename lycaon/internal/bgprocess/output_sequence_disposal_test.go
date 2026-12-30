@@ -135,3 +135,71 @@ func TestDeletedChatOrProjectReleasesOutputSequenceAfterRunningJobEnds(t *testin
 		})
 	}
 }
+
+func TestDisposeProjectPreservesOutputSequenceUntilChatDeleted(t *testing.T) {
+	reg := NewRegistry(Config{}, Hooks{})
+	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
+	sessionID := "chat-aborted-project-delete"
+
+	h1 := runCompletedProgramChunk(t, reg, sessionID, "proj-abort", "before-abort\n")
+	last1 := reg.Output.LastNumber(sessionID)
+	if last1 == 0 {
+		t.Fatalf("LastNumber(%q) = 0, want > 0", sessionID)
+	}
+
+	// Start a second job so DisposeProject actively drains the session.
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	_, err := reg.StartProgram(t.Context(), ProgramJobSpec{
+		SessionID:   sessionID,
+		ProjectID:   "proj-abort",
+		CommandLine: "running during pre-commit project stop",
+		Run: func(ctx context.Context, stdout, _ io.Writer) (ProgramJobResult, error) {
+			_, _ = io.WriteString(stdout, "running-before-abort\n")
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return ProgramJobResult{ExitCode: 130}, ctx.Err()
+		},
+	})
+	testutil.FailErr(t, "start running job", err)
+	testutil.AwaitClosed(t, "running job started", started)
+	last2 := reg.Output.LastNumber(sessionID)
+	if last2 <= last1 {
+		t.Fatalf("running job left output number at %d after %d", last2, last1)
+	}
+
+	// Pre-commit project background stop drains jobs, but the chat is not yet deleted.
+	testutil.FailErr(t, "dispose project background",
+		reg.Lifecycle.DisposeProject(t.Context(), "proj-abort", TerminationProjectDeleted))
+	testutil.AwaitClosed(t, "project stop canceled the running job", canceled)
+
+	if got := reg.Output.LastNumber(sessionID); got < last2 {
+		t.Fatalf("LastNumber(%q) after DisposeProject = %d, want >= %d (chat still alive)", sessionID, got, last2)
+	}
+	if forgotten := reg.Output.Forgotten(sessionID); forgotten[h1] != last1 {
+		t.Fatalf("Forgotten(%q)[%q] after DisposeProject = %d, want %d", sessionID, h1, forgotten[h1], last1)
+	}
+
+	// The project fence is released asynchronously after the physical drain.
+	testutil.WaitFor(t, "project admits commands again", func() bool {
+		reg.jobs.mu.Lock()
+		defer reg.jobs.mu.Unlock()
+		_, admitted := reg.jobs.checkAdmissionLocked("proj-abort", sessionID, sessionID, "")
+		return admitted
+	})
+	_ = runCompletedProgramChunk(t, reg, sessionID, "proj-abort", "after-abort\n")
+	if last3 := reg.Output.LastNumber(sessionID); last3 <= last2 {
+		t.Fatalf("LastNumber(%q) after subsequent run = %d, want > %d", sessionID, last3, last2)
+	}
+
+	// Once the chat itself is actually deleted, its sequence and gap history are released.
+	testutil.FailErr(t, "dispose deleted chat",
+		reg.Lifecycle.DisposeSession(t.Context(), sessionID, TerminationProjectDeleted))
+	if got := reg.Output.LastNumber(sessionID); got != 0 {
+		t.Fatalf("LastNumber(%q) after chat deletion = %d, want 0", sessionID, got)
+	}
+	if forgotten := reg.Output.Forgotten(sessionID); len(forgotten) != 0 {
+		t.Fatalf("Forgotten(%q) after chat deletion = %v, want empty", sessionID, forgotten)
+	}
+}

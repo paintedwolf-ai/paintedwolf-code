@@ -79,6 +79,11 @@ func (r *processTable) beginDrainLocked(sessionID string, forgetSequence bool) *
 		r.unindexProjectProcessLocked(proc)
 		delete(r.workDirs, handle)
 		proc.discarded = true
+		// Readers lose the handle now, even if a sibling takes time to stop.
+		// finishDrain records the final position of writers still draining.
+		if proc.buffer != nil {
+			proc.buffer.forget(handle)
+		}
 		r.noticeForgottenLocked(proc)
 	}
 	drain := &sessionDrain{procs: procs, forgetting: maps.Clone(r.forgetting[sessionID]), forgetSequence: forgetSequence, done: make(chan struct{})}
@@ -143,16 +148,25 @@ func (proc *Process) pendingDrainLocked() bool {
 	}
 }
 
-// DisposeSession hides handles, closes admission and joins their physical drain.
-// A canceled wait leaves the same drain owned for retry until every job settles.
+// DisposeSession releases a deleted chat's output after its physical drain.
+// A stop for a living chat retains the sequence and the forgotten positions.
 func (r *ProcessLifecycle) DisposeSession(ctx context.Context, sessionID string, reason TerminationReason) error {
-	if r == nil {
-		return nil
-	}
 	if reason == "" {
 		reason = TerminationReasonFromContext(ctx, TerminationChatDeleted)
 	}
-	forgetSeq := deletesSessionSequence(reason)
+	return r.drainSession(ctx, sessionID, reason, deletesSessionSequence(reason))
+}
+
+// DrainSession stops runtime work without assuming a pending deletion commits.
+// A canceled wait leaves the same drain owned for retry until every job settles.
+func (r *ProcessLifecycle) DrainSession(ctx context.Context, sessionID string, reason TerminationReason) error {
+	return r.drainSession(ctx, sessionID, reason, false)
+}
+
+func (r *ProcessLifecycle) drainSession(ctx context.Context, sessionID string, reason TerminationReason, forgetSeq bool) error {
+	if r == nil {
+		return nil
+	}
 	trimmed := strings.TrimSpace(sessionID)
 	r.jobs.mu.Lock()
 	drain := r.jobs.beginDrainLocked(trimmed, forgetSeq)
