@@ -212,9 +212,18 @@ function ensureMarkedConfigured(): void {
     renderer: {
       code({ text, lang, codeBlockStyle }) {
         if (renderHtmlMode === "all") {
-          const info = lang?.trim();
-          const body = `<pre><code>${escapeHtml(text)}</code></pre>\n`;
-          return info ? `<p><code>${escapeHtml(info)}</code></p>\n${body}` : body;
+          const info = lang?.trim() ?? "";
+          const langMatch = /^(\S+)(?:\s+([\s\S]+))?$/.exec(info);
+          const langName = langMatch?.[1] ?? "";
+          const extraInfo = langMatch?.[2]?.trim() ?? "";
+          const classAttr = langName
+            ? ` class="language-${escapeHtml(langName)}"`
+            : "";
+          const trailingNewline = text.endsWith("\n") ? "" : "\n";
+          const codeHtml = `<pre><code${classAttr}>${escapeHtml(text)}${trailingNewline}</code></pre>\n`;
+          return extraInfo
+            ? `<p><code>${escapeHtml(info)}</code></p>\n${codeHtml}`
+            : codeHtml;
         }
         if (!linkProjectId || linkUntrusted) return false;
         if (lang?.trim() || codeBlockStyle === "indented") return false;
@@ -226,42 +235,52 @@ function ensureMarkedConfigured(): void {
         );
       },
       link({ raw, href, title, text, tokens }) {
-        if (renderHtmlMode === "all") {
-          const renderedText = this.parser.parseInline(tokens);
-          const meta: string[] = [];
-          if (href && (href !== text || !renderedText)) meta.push(escapeHtml(href));
-          if (title) meta.push(`&quot;${escapeHtml(title)}&quot;`);
-          if (meta.length > 0) {
-            return renderedText
-              ? `${renderedText} (${meta.join(" ")})`
-              : `(${meta.join(" ")})`;
-          }
-          return renderedText || escapeHtml(raw);
-        }
+        const labelHtml =
+          renderHtmlMode === "all" ? this.parser.parseInline(tokens) : text;
+        let rendered: string;
         if (isProjectPathHref(href)) {
           const occurrence = navigationOccurrence(href, "link", linkNavigation);
-          const request = !linkUntrusted ? renderNavigationRequest(href, text, occurrence) : undefined;
-          if (request) return request;
-          const target =
-            linkProjectId && !linkUntrusted
-              ? resolveProsePathTarget(href, {
-                  index: linkCitations,
-                  navigation: occurrence,
-                })
-              : undefined;
-          return renderMarkdownProjectPathLink(href, text, {
-            projectId: linkProjectId,
-            untrusted: linkUntrusted,
-            requireValidatedTarget: linkRequiresValidatedProjectPaths,
-            target,
-          });
+          const request = !linkUntrusted
+            ? renderNavigationRequest(href, labelHtml, occurrence)
+            : undefined;
+          if (request) {
+            rendered = request;
+          } else {
+            const target =
+              linkProjectId && !linkUntrusted
+                ? resolveProsePathTarget(href, {
+                    index: linkCitations,
+                    navigation: occurrence,
+                  })
+                : undefined;
+            rendered = renderMarkdownProjectPathLink(href, labelHtml, {
+              projectId: linkProjectId,
+              untrusted: linkUntrusted,
+              requireValidatedTarget: linkRequiresValidatedProjectPaths,
+              target,
+            });
+          }
+        } else {
+          // Link fields can close attributes without explicit escaping.
+          const cleaned = cleanLinkHref(href);
+          // Invalid hrefs render as text.
+          if (!cleaned) {
+            rendered = labelHtml;
+          } else {
+            const t = title ? ` data-tip="${escapeHtml(title)}"` : "";
+            rendered = `<a href="${escapeHtml(cleaned)}" rel="noopener noreferrer" class="den-external-link"${t}>${labelHtml}</a>`;
+          }
         }
-        // Link fields can close attributes without explicit escaping.
-        const cleaned = cleanLinkHref(href);
-        // Invalid hrefs render as text.
-        if (!cleaned) return text;
-        const t = title ? ` data-tip="${escapeHtml(title)}"` : "";
-        return `<a href="${escapeHtml(cleaned)}" rel="noopener noreferrer" class="den-external-link"${t}>${text}</a>`;
+        if (renderHtmlMode !== "all") return rendered;
+        const meta: string[] = [];
+        if (href && (href !== text || !labelHtml)) meta.push(escapeHtml(href));
+        if (title && title !== text) meta.push(`&quot;${escapeHtml(title)}&quot;`);
+        if (meta.length > 0) {
+          return labelHtml
+            ? `${rendered} (${meta.join(" ")})`
+            : `(${meta.join(" ")})`;
+        }
+        return labelHtml ? rendered : escapeHtml(raw);
       },
       // Citations take precedence over navigation references.
       codespan({ text }) {

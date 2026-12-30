@@ -41,7 +41,11 @@ export function VirtualMarkdownDocument(props: {
   let disposed = false;
   let published = false;
   let windowEl: HTMLDivElement | undefined;
-  const sizer = createMarkdownBlockSizer(() => windowEl, () => props.projectId);
+  const sizer = createMarkdownBlockSizer(
+    () => windowEl,
+    () => props.projectId,
+    () => props.literalHtml,
+  );
   const motion = () => scrollportMotionForViewport(props.scrollport());
   const estimateSize = (index: number) => {
     const block = props.document.blocks[index];
