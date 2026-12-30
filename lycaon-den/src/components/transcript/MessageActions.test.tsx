@@ -265,29 +265,42 @@ describe("SessionRecoverDialog", () => {
   });
 
   it("blocks confirmation while a turn is live", () => {
+    const validPreview = { plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 };
+    const blockedConfirm = vi.fn();
     const { unmount } = render(() => (
       <SessionRecoverDialog
         target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
+        preview={validPreview}
         stopsLive
-        onConfirm={() => {}}
+        onConfirm={blockedConfirm}
         onCancel={() => {}}
       />
     ));
     expect(screen.getByTestId("session-recover-dialog").textContent).toContain(
       "Wait for the current response to finish.",
     );
+    const blockedBtn = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(blockedBtn.disabled).toBe(true);
+    fireEvent.click(blockedBtn);
+    expect(blockedConfirm).not.toHaveBeenCalled();
     unmount();
 
+    const allowedConfirm = vi.fn();
     render(() => (
       <SessionRecoverDialog
         target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
-        onConfirm={() => {}}
+        preview={validPreview}
+        onConfirm={allowedConfirm}
         onCancel={() => {}}
       />
     ));
     expect(screen.getByTestId("session-recover-dialog").textContent).not.toContain(
       "stops first",
     );
+    const allowedBtn = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    expect(allowedBtn.disabled).toBe(false);
+    fireEvent.click(allowedBtn);
+    expect(allowedConfirm).toHaveBeenCalledOnce();
   });
 
   it("offers no file-vs-chat chooser and no don't-ask-again", () => {
@@ -359,16 +372,35 @@ describe("SessionRecoverDialog", () => {
   });
 
   it("requires a complete conflict-free host preview", () => {
-    const [preview, setPreview] = createSignal({ plan_digest: "", files: [], issues: [{ root_id: "root", path: "a.txt", code: "working_file_changed" }], truncated_message_count: 2 });
+    const [preview, setPreview] = createSignal<{
+      plan_digest: string;
+      files: never[];
+      issues: Array<{ root_id: string; path: string; code: string }>;
+      truncated_message_count: number;
+    }>({ plan_digest: "", files: [], issues: [], truncated_message_count: 2 });
     const confirm = vi.fn();
     render(() => <SessionRecoverDialog
       target={{ operationId: "operation-1", action: "rewind", messageId: "u1", text: "x" }}
       preview={preview()} onConfirm={confirm} onCancel={() => {}}
     />);
     const button = screen.getByTestId("session-recover-confirm") as HTMLButtonElement;
+    // Blank plan_digest alone blocks confirmation even when issues is empty.
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(confirm).not.toHaveBeenCalled();
+
+    // Non-empty issues alone blocks confirmation even when plan_digest is present.
+    flush(() => setPreview({
+      plan_digest: "reviewed",
+      files: [],
+      issues: [{ root_id: "root", path: "a.txt", code: "working_file_changed" }],
+      truncated_message_count: 2,
+    }));
+    expect(button.disabled).toBe(true);
+    fireEvent.click(button);
+    expect(confirm).not.toHaveBeenCalled();
+
+    // Both present and conflict-free enables confirmation.
     flush(() => setPreview({ plan_digest: "reviewed", files: [], issues: [], truncated_message_count: 2 }));
     expect(button.disabled).toBe(false);
     fireEvent.click(button);
