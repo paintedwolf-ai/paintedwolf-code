@@ -445,11 +445,11 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
 				advances++
-				f.evaluator.ObservedStoreAdvanced(input.Store, "another session", advances)
+				f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: "another session"}, advances)
 				if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || !ok {
 					t.Errorf("%s: basis after another session's %s advanced = %v, %v", relation.Name, input.Store, ok, err)
 				}
-				f.evaluator.ObservedStoreAdvanced(input.Store, []string{"", f.route.SessionID}[advances%2], advances)
+				f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: []string{"", f.route.SessionID}[advances%2]}, advances)
 			}
 			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok {
 				t.Errorf("%s: basis after %s%s advanced = %v, %v", relation.Name, input.Store, input.Table, ok, err)
@@ -491,7 +491,7 @@ func TestAWriteDuringALook(t *testing.T) {
 				for _, input := range relation.Watch.RevisionInputs {
 					if input.Contract == recordrelations.WatchContractObserved {
 						advances++
-						f.evaluator.ObservedStoreAdvanced(input.Store, f.route.SessionID, advances)
+						f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: f.route.SessionID}, advances)
 						continue
 					}
 					_, err := f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES (?1, 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
@@ -536,7 +536,9 @@ func TestWatchRevisionInputsNameHostTables(t *testing.T) {
 					testutil.FailErr(t, "schema", err)
 				}
 			case recordrelations.WatchContractObserved:
-				if !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool { return slices.Contains(observedStoresForEvent(topic), input.Store) }) {
+				if !slices.ContainsFunc(wire.AllEventTopicValues(), func(topic wire.EventTopic) bool {
+					return slices.Contains(observedStoresForEvent(wire.EventEnvelope{Topic: topic}), input.Store)
+				}) {
 					t.Errorf("%s: no event advances %s", relation.Name, input.Store)
 				}
 			}

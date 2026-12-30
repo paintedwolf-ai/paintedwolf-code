@@ -397,10 +397,10 @@ func opaquePositionToken(pos PositionVector, evalID int64) string {
 		keys = append(keys, k)
 	}
 	slices.SortFunc(keys, func(a, b StoreKey) int {
-		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Store, b.Store), strings.Compare(a.Table, b.Table))
+		return cmp.Or(strings.Compare(a.Database, b.Database), strings.Compare(a.Root, b.Root), strings.Compare(a.Store, b.Store), strings.Compare(a.Table, b.Table))
 	})
 	for _, k := range keys {
-		fmt.Fprintf(h, "%q.%q.%q=%d;", k.Database, k.Store, k.Table, pos.Entries[k])
+		fmt.Fprintf(h, "%q.%q.%q.%q=%d;", k.Database, k.Root, k.Store, k.Table, pos.Entries[k])
 	}
 	return "pos_" + hex.EncodeToString(h.Sum(nil))[:16]
 }

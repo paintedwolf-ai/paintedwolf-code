@@ -84,6 +84,8 @@ type Directory struct {
 	images       map[string]os.FileInfo
 	publishMu    sync.Mutex
 	usage        diskUsage
+	observers    map[string]map[*observer]bool
+	committed    func(Commit)
 	mu           sync.Mutex
 	dir          string
 	create       func() error

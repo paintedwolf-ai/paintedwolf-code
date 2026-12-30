@@ -75,7 +75,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 
 	stores := make([]StoreKey, 0, len(analysis.RevisionInputs))
 	for _, inp := range analysis.RevisionInputs {
-		stores = append(stores, StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table})
+		stores = append(stores, StoreKey{Database: inp.Database, Root: inp.Root, Store: inp.Store, Table: inp.Table})
 	}
 	res := PreviewResult{
 		Admitted:        true,

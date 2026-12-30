@@ -13,6 +13,7 @@ import (
 )
 
 type persistedPositionEntry struct {
+	Root string `json:"root,omitempty"`
 	Database string `json:"database,omitempty"`
 	Store    string `json:"store"`
 	Table    string `json:"table,omitempty"`
@@ -28,7 +29,7 @@ type serializedSubFields struct {
 	includedResultsJSON                        string
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
-	expiresAt, normalized, now                 string
+	expiresAt, normalized, now, savedJSON                 string
 }
 
 // countsWithinOneBoot reports whether key is a store in memory. Its revision
@@ -77,7 +78,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 		if countsWithinOneBoot(sub.Analysis, k) {
 			continue
 		}
-		posList = append(posList, persistedPositionEntry{Database: k.Database, Store: k.Store, Table: k.Table, Revision: rev})
+		posList = append(posList, persistedPositionEntry{Database: k.Database, Root: k.Root, Store: k.Store, Table: k.Table, Revision: rev})
 	}
 	b, err = json.Marshal(posList)
 	if err != nil {
@@ -132,6 +133,11 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 	if sub.Analysis != nil && sub.Analysis.NormalizedSQL != "" {
 		f.normalized = sub.Analysis.NormalizedSQL
 	}
+	b, err = json.Marshal(sub.Request.Saved)
+	if err != nil {
+		return f, err
+	}
+	f.savedJSON = string(b)
 	f.now = time.Now().UTC().Format(time.RFC3339Nano)
 	return f, nil
 }
@@ -197,7 +203,7 @@ func prepareEnvelopeForPersistence(ctx context.Context, tx Execer, env DeliveryE
 func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 	sub := &Subscription{Position: NewPositionVector(), Baseline: Baseline{Rows: RowMultiset{}, Keyed: KeyedMap{}}}
 	var modeStr, sinceStr, stateStr, termStr string
-	var includedRaw, paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw string
+	var includedRaw, paramsRaw, attachedRaw, onRaw, keysRaw, posRaw, msRaw, keyedRaw, digestHex, pendingRaw, savedRaw string
 	var repeatInt, standingInt, completeInt, armedInt int
 	var expiresRaw, anchorRaw string
 	dest := []any{
@@ -207,7 +213,7 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 		&repeatInt, &sub.DeliveryMode, &expiresRaw, &standingInt, &stateStr, &termStr,
 		&posRaw, &completeInt, &armedInt, &msRaw, &keyedRaw, &digestHex,
 		&sub.Occurrences.Epoch, &sub.Occurrences.ExaminedThrough, &sub.Occurrences.DeliveredThrough, &pendingRaw,
-		&sub.Retry.SQLFailures, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused,
+		&sub.Retry.SQLFailures, &anchorRaw, &sub.LastEvalID, &sub.LastBootID, &sub.Paused, &savedRaw,
 	}
 	if err := rows.Scan(dest...); err != nil {
 		return nil, fmt.Errorf("scan subscription: %w", err)
@@ -252,12 +258,15 @@ func scanSubscriptionRow(rows *sql.Rows) (*Subscription, error) {
 		}
 		sub.AnchorTime = anchor.UTC()
 
+		if err := json.Unmarshal([]byte(savedRaw), &sub.Request.Saved); err != nil {
+			return fmt.Errorf("malformed saved_objects_json for %s: %w", sub.WatchID, err)
+		}
 		var posList []persistedPositionEntry
 		if err := json.Unmarshal([]byte(posRaw), &posList); err != nil {
 			return fmt.Errorf("malformed position_json for %s: %w", sub.WatchID, err)
 		}
 		for _, pe := range posList {
-			sub.Position.Entries[StoreKey{Database: pe.Database, Store: pe.Store, Table: pe.Table}] = pe.Revision
+			sub.Position.Entries[StoreKey{Database: pe.Database, Root: pe.Root, Store: pe.Store, Table: pe.Table}] = pe.Revision
 		}
 		var msMap map[string]int
 		if err := json.Unmarshal([]byte(msRaw), &msMap); err != nil {

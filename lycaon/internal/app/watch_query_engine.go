@@ -42,6 +42,11 @@ func (b *serveBuilder) wireWatchQueries() *queryengine.Engine {
 		queries.hub = b.events.Hub
 	}
 	b.storage.SetWatchWakeHintHandler(func([]db.WakeHintEntry) { queries.signal() })
+	b.sessions.Manager.Workspace.OnDatabaseCommit(queries.Committed)
+	if b.storage.Projects != nil {
+		queries.projects = b.storage.Projects.List
+	}
+	queries.follow = b.followProjectFiles
 	b.watchQueries = queries
 	return queries.engine
 }
@@ -76,8 +81,8 @@ func newWatchQueries(database *db.Store, keyDirectory string, recipients *watchR
 		Arbiter:           arbiter,
 		LiveRouteResolver: liveRoute,
 	})
-	evaluator.OnObserved(func(store, sessionID string) {
-		queries.engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Store: store}, SessionID: sessionID})
+	evaluator.OnObserved(func(part observedStore) {
+		queries.engine.SignalAdvance(queryengine.AdvanceEvent{Kind: queryengine.AdvanceObserved, Store: queryengine.StoreKey{Root: part.root, Store: part.store}, ProjectID: part.project, SessionID: part.session})
 	})
 	return queries
 }
@@ -109,9 +114,26 @@ func programMaxSleep(defaults settings.SessionLimits, manager *session.Host, ses
 	}
 }
 
+// followProjectFiles keeps a project's files watched until release.
+func (b *serveBuilder) followProjectFiles(ctx context.Context, projectID string) (release func()) {
+	release = b.server.ProjectLiveness.ClaimWorkspace(projectID)
+	if b.server.Server != nil {
+		b.server.Server.Sources.Watch.ScheduleSourceWatch(ctx, projectID)
+	}
+	return release
+}
+
+const (
+	sourceCatalogStore  = "source_catalog"
+	repositoryStore     = "repository"
+	repositoryRefsStore = "repository_refs"
+)
+
 // observedStoresForEvent lists the observed stores an event advances.
-func observedStoresForEvent(topic wire.EventTopic) []string {
-	return slices.DeleteFunc(observedStores(), func(store string) bool { return !eventTopicAdvancesObservedStore(topic, store) })
+func observedStoresForEvent(event wire.EventEnvelope) []string {
+	return slices.DeleteFunc(observedStores(), func(store string) bool {
+		return !eventTopicAdvancesObservedStore(event.Topic, store) || store == repositoryRefsStore && changesOnlyFiles(event)
+	})
 }
 
 // observedStores lists the stores the catalog's watch contracts observe through
@@ -144,9 +166,11 @@ func eventTopicAdvancesObservedStore(topic wire.EventTopic, store string) bool {
 		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground
 	case "endpoint_prober":
 		return topic == wire.EventTopicProcess || topic == wire.EventTopicProjectBackground || topic == wire.EventTopicPreview
-	case "source_catalog":
+	case sourceCatalogStore:
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicSourceIndex
-	case "repository":
+	case repositoryStore:
+		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation || topic == wire.EventTopicEditorDocument
+	case repositoryRefsStore:
 		return topic == wire.EventTopicSourceChanged || topic == wire.EventTopicSourceOperation
 	default:
 		return false

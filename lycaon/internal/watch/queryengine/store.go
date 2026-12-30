@@ -479,7 +479,7 @@ SELECT watch_id, handle, invocation_id,
        repeat, delivery_mode, expires_at, standing, state, terminal_reason,
        position_json, complete, armed, multiset_json, keyed_json, result_digest,
        occurrence_epoch, examined_through, delivered_through, pending_occ_json,
-       consecutive_sql_failures, anchor_time, last_eval_id, last_boot_id, paused
+       consecutive_sql_failures, anchor_time, last_eval_id, last_boot_id, paused, saved_objects_json
 FROM watch_query_subscriptions s
 WHERE `+where, args...)
 	if err != nil {
@@ -564,7 +564,7 @@ INSERT INTO watch_query_subscriptions (
     repeat, delivery_mode, expires_at, standing, state, terminal_reason,
     position_json, complete, armed, multiset_json, keyed_json, result_digest,
     occurrence_epoch, examined_through, delivered_through, pending_occ_json,
-    consecutive_sql_failures, anchor_time, last_eval_id, last_boot_id, updated_at
+    consecutive_sql_failures, anchor_time, last_eval_id, last_boot_id, updated_at, saved_objects_json
 ) VALUES (
     ?1, ?2, ?3,
     ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
@@ -572,7 +572,7 @@ INSERT INTO watch_query_subscriptions (
     ?21, ?22, ?23, ?24, ?25, ?26,
     ?27, ?28, ?29, ?30, ?31, ?32,
     ?33, ?34, ?35, ?36,
-    ?37, ?38, ?39, ?40, ?41
+    ?37, ?38, ?39, ?40, ?41, ?42
 )`,
 		sub.WatchID, sub.Handle, sub.InvocationID,
 		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON,
@@ -580,7 +580,7 @@ INSERT INTO watch_query_subscriptions (
 		boolToInt(sub.Repeat), string(deliveryMode), f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
 		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,
-		sub.Retry.SQLFailures, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now,
+		sub.Retry.SQLFailures, sub.AnchorTime.UTC().Format(time.RFC3339Nano), sub.LastEvalID, sub.LastBootID, f.now, f.savedJSON,
 	)
 	return err
 }

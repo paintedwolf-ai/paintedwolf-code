@@ -161,14 +161,16 @@ func (r *roster) markAdvanced(ev AdvanceEvent) bool {
 }
 
 func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
+	if ev.SessionID != "" && ev.SessionID != sub.Route.SessionID || ev.ProjectID != "" && ev.ProjectID != sub.Route.ProjectID {
+		return false
+	}
 	if sub.Analysis == nil {
 		// Not readmitted yet; its evaluation is pending and reads everything.
 		return true
 	}
 	if ev.Kind == AdvanceObserved {
-		return (ev.SessionID == "" || ev.SessionID == sub.Route.SessionID) &&
-			slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
-				return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store
+		return slices.ContainsFunc(sub.Analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
+				return input.Contract == sqlshape.ContractObserved && input.Store == ev.Store.Store && (input.Root == "" || ev.Store.Root == "" || input.Root == ev.Store.Root)
 			})
 	}
 	for k := range sub.Position.Entries {
@@ -177,7 +179,7 @@ func subscriptionMatchesAdvance(sub *Subscription, ev AdvanceEvent) bool {
 		}
 	}
 	for _, inp := range sub.Analysis.RevisionInputs {
-		if storeKeyMatchesAdvance(StoreKey{Database: inp.Database, Store: inp.Store, Table: inp.Table}, ev.Store) {
+		if storeKeyMatchesAdvance(StoreKey{Database: inp.Database, Root: inp.Root, Store: inp.Store, Table: inp.Table}, ev.Store) {
 			return true
 		}
 	}

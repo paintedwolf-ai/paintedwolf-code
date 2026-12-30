@@ -24,9 +24,14 @@ var ErrAuthorityRevoked = errors.New("subscription authority revoked")
 // errRelationRemoved is the revocation of a statement whose relation is gone.
 var errRelationRemoved = fmt.Errorf("%w: relation removed", ErrAuthorityRevoked)
 
+var errDefinitionChanged = fmt.Errorf("%w: definition changed", ErrAuthorityRevoked)
+
 // A statement that no longer compiles ends the watch without taking back
 // results that its reader is still allowed to see.
 var errInvalidStatement = errors.New("invalid watch statement")
+
+// RemovedRelation reports a replaced database as a loss of its old contents.
+func RemovedRelation(name string) error { return fmt.Errorf("%w: %s", errRelationRemoved, name) }
 
 // ErrVisibilityChanged is returned when the fires that wait were captured under
 // another visibility than their reader has now.
@@ -77,6 +82,9 @@ func AnalyzeStored(req sqlshape.AnalyzeRequest, catalog sqlshape.CatalogView, au
 	if len(auth.Removed) != 0 {
 		return nil, errRelationRemoved
 	}
+	if len(auth.Redefined) > 0 {
+		return nil, errDefinitionChanged
+	}
 	if err := UnservedOutage(auth); err != nil {
 		return nil, err
 	}
@@ -112,6 +120,9 @@ func statementEnd(err error) TerminalReason {
 	}
 	if !errors.Is(err, ErrAuthorityRevoked) {
 		return ""
+	}
+	if errors.Is(err, errDefinitionChanged) {
+		return TerminalDefinitionChanged
 	}
 	if errors.Is(err, errRelationRemoved) {
 		return TerminalRelationRemoved

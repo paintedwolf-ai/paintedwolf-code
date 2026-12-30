@@ -148,16 +148,16 @@ func (r recordReaders) bindSource(_ context.Context, tctx tools.ToolContext, roo
 
 func (r recordReaders) workerRecordsByJob(ctx context.Context, jobIDs []string) (map[string]string, error) {
 	out := make(map[string]string, len(jobIDs))
-	if r.workers == nil || r.workers.Tasks == nil {
+	if r.boards == nil || r.boards.WorkerRecords == nil {
 		return out, nil
 	}
 	for _, id := range jobIDs {
-		task, found, err := r.workers.Tasks.ReadTask(ctx, id)
+		round, found, err := r.boards.WorkerRecords.RoundByJob(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		if found && task != nil && task.WorkerRecordID != "" {
-			out[id] = task.WorkerRecordID
+		if found {
+			out[id] = round.WorkerID
 		}
 	}
 	return out, nil

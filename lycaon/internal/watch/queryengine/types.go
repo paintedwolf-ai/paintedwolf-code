@@ -35,6 +35,7 @@ var retryDelays = [...]time.Duration{250 * time.Millisecond, 500 * time.Millisec
 
 // StoreKey uniquely identifies one entry in a subscription's position vector.
 type StoreKey struct {
+	Root string `json:"root,omitempty"`
 	Database string `json:"database,omitempty"`
 	Store    string `json:"store"`
 	Table    string `json:"table,omitempty"`
@@ -118,6 +119,7 @@ const (
 	TerminalExpired         TerminalReason = "expired"
 	TerminalCanceled        TerminalReason = "canceled"
 	TerminalAuthorityLost   TerminalReason = "authority_lost"
+	TerminalDefinitionChanged TerminalReason = "definition_changed"
 	TerminalRelationRemoved TerminalReason = "relation_removed"
 	TerminalBudget          TerminalReason = "budget"
 	TerminalSQLError        TerminalReason = "sql_error"
@@ -130,7 +132,7 @@ const (
 // losesRead reports whether the session may no longer read what a subscription
 // that ends for this reason read. Every fire that no message shows is taken back.
 func (r TerminalReason) losesRead() bool {
-	return r == TerminalAuthorityLost || r == TerminalRelationRemoved
+	return r == TerminalAuthorityLost || r == TerminalRelationRemoved || r == TerminalDefinitionChanged
 }
 
 // withdrawsFires reports whether the fires that are not offered yet are taken
@@ -430,5 +432,5 @@ type AdvanceEvent struct {
 	Kind  AdvanceKind
 	Store StoreKey
 	// SessionID limits an observed advance to one session; empty reaches all.
-	SessionID string
+	ProjectID, SessionID string
 }

@@ -166,6 +166,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 	}
 	// The request is kept as it was analyzed, with the mode it left open.
 	req.Mode = analysis.Mode
+	req.Saved = auth.Saved
 
 	deliveryMode := in.DeliveryMode
 	if deliveryMode == "" {
@@ -305,6 +306,7 @@ func (e *Engine) ForgetSession(sessionID string) { e.live.forgetSession(sessionI
 func (e *Engine) SignalHostAdvance(row db.WakeWorkRow) {
 	e.SignalAdvance(AdvanceEvent{
 		Kind:  AdvanceData,
+		ProjectID: row.ProjectID,
 		Store: StoreKey{Database: HostStoreDatabase, Store: row.Store, Table: row.Table},
 	})
 }

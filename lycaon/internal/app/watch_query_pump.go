@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -35,6 +39,37 @@ type watchQueries struct {
 	wake       chan struct{}
 	sequence   int64
 	running    sync.WaitGroup
+	projects  func(context.Context) ([]project.Project, error)
+	follow    func(ctx context.Context, projectID string) (release func())
+	followed  map[string]func()
+	drafts    map[string]draftState
+
+	mu      sync.Mutex
+	commits []workspace.Commit
+}
+
+// Committed notes a commit to a managed database. It never waits, because the
+// writer is still running.
+func (p *watchQueries) Committed(commit workspace.Commit) {
+	p.mu.Lock()
+	if !slices.Contains(p.commits, commit) {
+		p.commits = append(p.commits, commit)
+	}
+	p.mu.Unlock()
+	p.signal()
+}
+
+func (p *watchQueries) signalCommits() {
+	p.mu.Lock()
+	commits := p.commits
+	p.commits = nil
+	p.mu.Unlock()
+	for _, commit := range commits {
+		p.engine.SignalAdvance(queryengine.AdvanceEvent{
+			Kind: queryengine.AdvanceData, ProjectID: commit.Project,
+			Store: queryengine.StoreKey{Database: commit.Database, Store: sqlshape.UserDataStore},
+		})
+	}
 }
 
 func (q *watchQueries) signal() {
@@ -50,6 +85,8 @@ func (q *watchQueries) Run(ctx context.Context) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer q.running.Wait()
 	defer stop()
+	q.followed, q.drafts = map[string]func(){}, map[string]draftState{}
+	defer q.releaseProjects()
 	var observed <-chan wire.EventEnvelope
 	if q.hub != nil {
 		ch, unsubscribe, err := q.hub.Subscribe(ctx, events.Subscription{
@@ -60,7 +97,7 @@ func (q *watchQueries) Run(ctx context.Context) error {
 		}
 		defer unsubscribe()
 		observed = ch
-		q.observe(observedStores())
+		q.observe(observedStores(), []observedStore{{}})
 	}
 	q.engine.ReconsiderVisibility(ctx)
 	if err := q.drainAndStep(ctx); err != nil {
@@ -69,6 +106,7 @@ func (q *watchQueries) Run(ctx context.Context) error {
 	timer := time.NewTimer(watchQueryLongestWait)
 	defer timer.Stop()
 	for {
+		q.followProjects(ctx)
 		var due <-chan time.Time
 		if at, ok := q.engine.NextStep(); ok {
 			timer.Reset(min(time.Until(at), watchQueryLongestWait))
@@ -82,7 +120,9 @@ func (q *watchQueries) Run(ctx context.Context) error {
 				return errWatchEventsClosed
 			}
 			q.forgetDeleted(event)
-			q.observe(observedStoresForEvent(event.Topic))
+			if stores := observedStoresForEvent(event); len(stores) > 0 && (event.Topic != wire.EventTopicEditorDocument || q.changesDraft(event)) {
+				q.observe(stores, q.scopes(ctx, event))
+			}
 			if eventTopicChangesVisibility(event.Topic) {
 				q.engine.ReconsiderVisibility(ctx)
 			}
@@ -96,10 +136,13 @@ func (q *watchQueries) Run(ctx context.Context) error {
 	}
 }
 
-func (q *watchQueries) observe(stores []string) {
-	q.sequence++
+func (p *watchQueries) observe(stores []string, scopes []observedStore) {
+	p.sequence++
 	for _, store := range stores {
-		q.evaluator.ObservedStoreAdvanced(store, "", q.sequence)
+		for _, part := range scopes {
+			part.store = store
+			p.evaluator.ObservedStoreAdvanced(part, p.sequence)
+		}
 	}
 }
 
@@ -123,12 +166,13 @@ func (q *watchQueries) step(ctx context.Context) {
 }
 
 func (q *watchQueries) drainAndStep(ctx context.Context) error {
+	q.signalCommits()
 	for {
 		rows, err := q.store.DrainWakeWork(ctx, watchQueryWakeBatch)
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
+		for _, row := range q.byProject(ctx, rows) {
 			q.engine.SignalHostAdvance(row)
 		}
 		if len(rows) < watchQueryWakeBatch {

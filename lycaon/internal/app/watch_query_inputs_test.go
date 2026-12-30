@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"context"
 	"errors"
 	"fmt"
@@ -169,6 +170,7 @@ func newWatchedApp(t *testing.T, reads *tableReads) (*ServeApp, *project.Project
 	tc, err := app.Sessions.Manager.ToolContext.Build(ctx, sess, "coordinator", inject.Machine{})
 	testutil.FailErr(t, "tool context", err)
 	testutil.FailErr(t, "bind records", tc.Host.BindRecords(ctx, &tc))
+	seedSourceChange(t, app, tc)
 	return app, proj, tc
 }
 
@@ -316,4 +318,97 @@ func reviewedPhase(t *testing.T) (workflowdef.Manifest, string) {
 	}
 	t.Fatal("no shipped workflow reviews")
 	return workflowdef.Manifest{}, ""
+}
+
+func TestWatchedChangesNameTheirPlace(t *testing.T) {
+	app, proj, _ := newWatchedApp(t, &tableReads{})
+	exec := func(statement string, args ...any) {
+		t.Helper()
+		_, err := app.DB.ExecContext(t.Context(), statement, args...)
+		testutil.FailErr(t, "write "+statement, err)
+	}
+	places := func() map[string][]string {
+		t.Helper()
+		tx, err := app.DB.BeginTx(t.Context(), nil)
+		testutil.FailErr(t, "begin", err)
+		rows, err := db.DrainWakeWork(t.Context(), tx, 10_000)
+		testutil.FailErr(t, "drain", err)
+		testutil.FailErr(t, "commit", tx.Commit())
+		found := map[string][]string{}
+		for _, row := range rows {
+			if place := row.ProjectID + row.Folder; !slices.Contains(found[row.Table], place) {
+				found[row.Table] = append(found[row.Table], place)
+			}
+		}
+		return found
+	}
+	const at = "2026-12-23T11:00:00Z"
+	folder := proj.Roots[0].Path
+	exec(`INSERT INTO source_command_windows (id, project_id, session_id, tool_name, command_line, state, ordinal, started_ts) VALUES ('watched-window', ?1, 's', 'command', 'make', 'running', 1, ?2)`, proj.ID, at)
+	exec(`INSERT INTO worker_reply_requests (worker_id, seq) VALUES ('worker-watched-job', 1)`)
+	exec(`INSERT INTO worker_message_replies (worker_id, message_seq, reply_to_seq) VALUES ('worker-watched-job', 2, 1)`)
+	exec(`INSERT INTO security_full_passes (id, canonical_path, scanners_json, trigger, requested_at) VALUES ('watched-pass', ?1, '[]', 'manual', ?2)`, folder, at)
+	exec(`INSERT INTO security_assessments (id, canonical_path, source_snapshot_id, required_scanners_json, target_kind, trigger, created_at) VALUES ('watched-assessment', ?1, 'snapshot', '[]', 'full', 'manual', ?2)`, folder, at)
+	exec(`INSERT INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES ('watched-assessment', 'watched-scan', ?1)`, at)
+	exec(`INSERT INTO scan_finding_events (canonical_path, scanner_id, fingerprint, event, snapshot_id, scan_id, observed_at, finding_json) VALUES (?1, 'lycaon-sast', 'finding-2', 'introduced', 'snapshot', 'watched-scan', ?2, '{}')`, folder, at)
+	changed := places()
+	for _, relation := range subscribableRelations() {
+		for _, input := range relation.Watch.RevisionInputs {
+			if input.Contract != recordrelations.WatchContractTransactional || input.Table == "history_pruned_bodies" {
+				continue
+			}
+			if len(changed[input.Table]) == 0 {
+				t.Errorf("%s: no change of it was seen", input.Table)
+			}
+			for _, place := range changed[input.Table] {
+				if place != proj.ID && place != folder {
+					t.Errorf("%s: a change in %s names %q", input.Table, proj.ID, place)
+				}
+			}
+		}
+	}
+
+	exec(`DELETE FROM workers WHERE id = 'worker-watched-job'`)
+	deleted := places()
+	if !slices.Equal(deleted["workers"], []string{proj.ID}) || !slices.Equal(deleted["worker_rounds"], []string{""}) {
+		t.Errorf("a deleted worker names %q and its rounds %q, want its project and nobody", deleted["workers"], deleted["worker_rounds"])
+	}
+}
+
+func seedSourceChange(t *testing.T, app *ServeApp, tc tools.ToolContext) {
+	t.Helper()
+	ctx := t.Context()
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	change := sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: tc.Source.ActiveRootID, Path: "a.go"},
+		ProjectID:      tc.Identity.ProjectID, BranchID: tc.Source.ProjectSourceBranch, Op: wire.SourceChangeOpWrite,
+		Origin: wire.SourceChangeOriginAgent, SessionID: tc.Identity.SessionID,
+		After: []byte("package a\n"),
+	}
+	testutil.FailErr(t, "record the file", tc.Source.SourceLedger.Record(ctx, change))
+	file, err := db.New(app.DB).GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+		ProjectID: change.ProjectID, BranchID: change.BranchID.String(), RootID: change.RootID, Path: change.Path,
+	})
+	testutil.FailErr(t, "find the file", err)
+
+	tx, err := app.DB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin typing", err)
+	defer func() { _ = tx.Rollback() }()
+	testutil.FailErr(t, "type", sourceledger.RecordTextContributionTx(ctx, tx, sourceledger.TextContribution{
+		ProjectID: change.ProjectID, FileID: file.FileID, DocumentID: "watched-document", Epoch: 1, Revision: 2,
+		OperationID: "watched-typing", Origin: change.Origin, SessionID: change.SessionID, JobID: "watched-job",
+		Inserted: []sourceledger.TextIdentityRange{{Client: 2, End: 11}}, CreatedAt: at,
+	}))
+	_, err = tx.ExecContext(ctx, `INSERT INTO source_git_transitions (id, branch_id, project_id, root_id, kind, ordinal, observed_ts)
+		VALUES ('watched-commit', ?1, ?2, ?3, 'commit', 1, ?4)`, change.BranchID.String(), change.ProjectID, change.RootID, at.Format(time.RFC3339))
+	testutil.FailErr(t, "seed commit", err)
+	testutil.FailErr(t, "commit typing", tx.Commit())
+
+	change.JobID, change.GitTransitionID = "watched-job", "watched-commit"
+	change.Before, change.After = change.After, []byte("package a // changed\n")
+	change.TextBefore = &sourceledger.TextState{DocumentID: "watched-document", Epoch: 1, Revision: 1, Spans: []sourceledger.TextSpan{{Client: 1, Length: 10}}}
+	change.TextAfter = &sourceledger.TextState{DocumentID: "watched-document", Epoch: 1, Revision: 2, Spans: []sourceledger.TextSpan{
+		{Client: 1, Length: 9}, {Client: 2, Index: 9, Length: 11}, {Client: 1, Index: 20, Clock: 9, Length: 1},
+	}}
+	testutil.FailErr(t, "record change", tc.Source.SourceLedger.Record(ctx, change))
 }
