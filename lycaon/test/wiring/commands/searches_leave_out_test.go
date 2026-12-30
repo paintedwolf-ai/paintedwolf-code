@@ -55,6 +55,7 @@ var mustShow = []string{
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
 	"git show HEAD:data", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
 	"git grep canary", "git grep canary HEAD", "git grep canary HEAD:data", "git grep canary -- 'data'",
+	"git ls-tree -r $(git rev-parse HEAD:data)", "git show $(git rev-parse HEAD:data)", "git grep canary $(git rev-parse HEAD:data)",
 }
 
 // A search or listing that starts above a place a person's path rule covers
@@ -126,6 +127,14 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 			}
 			write(filepath.Join(project.project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 				fmt.Sprintf("rules:\n  - {category: path, pattern: 'data/pw-out*/**', effect: %s}\n", effect))
+			if shown["git log -p"] {
+				visible := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD:data/"+besideToken+".go"))
+				for _, form := range []string{"git show ", "git cat-file -p "} {
+					if result, cards := call(folderCommand(form + visible)); cards != 0 || !strings.Contains(result, "canary second") {
+						t.Errorf("%s of an uncovered file raised %d approvals: %s", form, cards, result)
+					}
+				}
+			}
 			for _, read := range searches {
 				t.Run(read.covers, func(t *testing.T) {
 					result, cards := call(read)
@@ -133,9 +142,20 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 						t.Errorf("shows the covered file = %v, the file beside it = %v, approvals = %d:\n%s",
 							strings.Contains(result, canaryToken), strings.Contains(result, besideToken), cards, result)
 					}
-					if !strings.Contains(result, policycode.FilesLeftOut.String()) {
-						t.Errorf("does not say that something was left out:\n%s", result)
+					var outcome wire.ToolResult
+					testutil.FailErr(t, "decode the search result", json.Unmarshal([]byte(result), &outcome))
+					for _, fact := range outcome.Feedback {
+						if fact.Code != policycode.FilesLeftOut.String() {
+							continue
+						}
+						if read.covers == "git log -p" || read.covers == "git log --name-only" {
+							if count := fact.Details["left_out_commits"]; count != float64(1) {
+								t.Errorf("omitted commits = %v, want only the covered commit", count)
+							}
+						}
+						return
 					}
+					t.Errorf("missing omission facts: %s", result)
 				})
 			}
 		})

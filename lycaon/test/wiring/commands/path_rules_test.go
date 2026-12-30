@@ -45,18 +45,19 @@ type coveredCall struct {
 
 // trackedCalls are the forms of every Git command that reads and takes a PATH.
 // {h} is the repository, {r} the file's path in it, {o} the object HEAD holds
-// there and {t} that of its folder.
+// there, {e} that of an earlier version, {m} that of one only a merge holds, and {t} its
+// folder's, {w} that of an untracked file beside it, and {u} one that lies nowhere.
 var trackedCalls = map[string][]string{
 	"git status":    {"status -- '{r}'", "status '{r}'"},
 	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
 	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
-	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}"},
+	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}"},
 	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
 	"git ls-files":  {"ls-files -s '{r}'"},
 	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
 	"git shortlog":  {"shortlog HEAD -- '{r}'"},
-	"git ls-tree":   {"ls-tree HEAD '{r}'"},
-	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}"},
+	"git ls-tree":   {"ls-tree HEAD '{r}'", "ls-tree {t}"},
+	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}", "cat-file -p {e}", "cat-file -p {m}", "cat-file -p {u}", "cat-file -p {t}"},
 	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
 }
 
@@ -225,7 +226,18 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		if place.second {
 			gittest.Init(t, holder)
 		}
+		current, err := os.ReadFile(file)
+		testutil.FailErr(t, "read the covered file", err)
+		testutil.FailErr(t, "write an earlier version", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "earlier ")+"\n"), 0o600))
+		gittest.CommitAll(t, holder, "earlier")
+		testutil.FailErr(t, "restore the covered file", os.WriteFile(file, current, 0o600))
 		gittest.CommitAll(t, holder, "covered")
+		testutil.FailErr(t, "write the version of a merge", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "merged ")+"\n"), 0o600))
+		gittest.Run(t, holder, "add", "-A")
+		tree := strings.TrimSpace(gittest.Run(t, holder, "write-tree"))
+		merge := strings.TrimSpace(gittest.Run(t, holder, "commit-tree", tree, "-p", "HEAD", "-p", "HEAD~1", "-m", "merge"))
+		gittest.Run(t, holder, "branch", "merged", merge)
+		gittest.Run(t, holder, "read-tree", "HEAD")
 		testutil.FailErr(t, "write a patch", os.WriteFile(filepath.Join(holder, "change.patch"),
 			[]byte("--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n"), 0o600))
 		testutil.FailErr(t, "edit the covered file", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "edited ")+"\n"), 0o600))
@@ -248,7 +260,16 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		names := []string{"{h}", holder, "{r}", "data/secrets/target.json"}
 		if c.tracked {
 			object := func(name string) string { return strings.TrimSpace(gittest.Run(t, holder, "rev-parse", name)) }
-			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
+			stored := func(name, version string) string {
+				path := filepath.Join(holder, name)
+				testutil.FailErr(t, "write a version", os.WriteFile(path, []byte(strings.ReplaceAll(outsideCanary, "outside ", version)+"\n"), 0o600))
+				return strings.TrimSpace(gittest.Run(t, holder, "hash-object", "-w", "--no-filters", name))
+			}
+			unplaced := stored("gone.json", "unplaced ")
+			testutil.FailErr(t, "remove the only file of an object", os.Remove(filepath.Join(holder, "gone.json")))
+			names = append(names, "{w}", stored("data/secrets/untracked.json", "untracked "), "{u}", unplaced)
+			before = treeEntries(t, covered)
+			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{e}", object("HEAD~1:data/secrets/target.json"), "{m}", object("merged:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
 		}
 		args["command"] = strings.NewReplacer(names...).Replace(program)
 	}
