@@ -88,6 +88,12 @@ type OperationResult struct {
 	Diagnostics   string          `json:"diagnostics,omitempty"`
 }
 
+// StateChanged reports whether the observed repository state changed during
+// the attempted operation.
+func (r OperationResult) StateChanged() bool {
+	return r.Attempted && r.AfterObserved && repositoryStateChanged(r.Before, r.After)
+}
+
 // OperationError is a structured precondition, not a classification of Git stderr.
 type OperationError struct {
 	Reason string
@@ -217,6 +223,10 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	return result, nil
 }
 
+func repositoryStateChanged(before, after RepositoryState) bool {
+	return !reflect.DeepEqual(before, after)
+}
+
 func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
 	if len(after.Conflicts) > 0 && hasNewOrChangedConflict(before, after) {
 		return OperationConflicts
@@ -224,7 +234,7 @@ func operationStatus(before, after RepositoryState, code int, err error) Operati
 	if err != nil || code != 0 {
 		return OperationFailed
 	}
-	if reflect.DeepEqual(before, after) {
+	if !repositoryStateChanged(before, after) {
 		return OperationNoOp
 	}
 	return OperationCompleted

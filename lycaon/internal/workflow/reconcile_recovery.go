@@ -80,6 +80,35 @@ func (m *Children) EntryOwesWork(ctx context.Context, run *api.WorkflowRun) (boo
 	return dec.wakeOwed || dec.hostHeld, nil
 }
 
+const (
+	childReloadRetryAttempts = 3
+	childReloadRetryDelay    = 10 * time.Millisecond
+)
+
+// reloadFailingChild retries transient child-run read errors during startup
+// recovery so a brief storage error does not leave a paused parent stalled
+// until the next restart.
+func (m *Children) reloadFailingChild(ctx context.Context, childID string) (*api.WorkflowRun, error) {
+	var loaded *api.WorkflowRun
+	var loadErr error
+	for attempt := range childReloadRetryAttempts + 1 {
+		if attempt > 0 {
+			timer := time.NewTimer(childReloadRetryDelay * time.Duration(attempt))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, loadErr
+			case <-timer.C:
+			}
+		}
+		loaded, loadErr = m.Runs.Get(ctx, childID)
+		if loadErr == nil || errors.Is(loadErr, runstate.ErrNotFound) {
+			return loaded, loadErr
+		}
+	}
+	return nil, loadErr
+}
+
 // RecoverOpenRuns reconciles every open workflow run at startup, holding any
 // run whose stored state cannot be read or resumed so startup continues.
 func (m *Children) RecoverOpenRuns(ctx context.Context) error {
@@ -97,7 +126,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				target := &runs[i]
 				var recErr *reconcileRunError
 				if errors.As(err, &recErr) && recErr.runID != "" && recErr.runID != target.ID {
-					loaded, loadErr := m.Runs.Get(ctx, recErr.runID)
+					loaded, loadErr := m.reloadFailingChild(ctx, recErr.runID)
 					if loadErr != nil && !errors.Is(loadErr, runstate.ErrNotFound) {
 						slog.WarnContext(ctx, "workflow recovery could not reload failing child run; preserving parent linkage",
 							"parent_run_id", target.ID, "child_run_id", recErr.runID, "load_error", loadErr, "error", err)
@@ -107,6 +136,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 						target = loaded
 					}
 				}
+				seen[target.ID] = struct{}{}
 				m.holdUnrecoverableRun(ctx, target, err)
 			}
 		}

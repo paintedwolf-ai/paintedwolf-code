@@ -25,11 +25,7 @@ func operateEffectCertainty(res git.OperationResult) toolcontract.EffectCertaint
 	if !res.AfterObserved {
 		return toolcontract.EffectUnknown
 	}
-	if res.Before.Head != res.After.Head ||
-		res.Before.Branch != res.After.Branch ||
-		res.Before.MergeHead != res.After.MergeHead ||
-		res.Before.Stash != res.After.Stash ||
-		len(res.After.Conflicts) > 0 {
+	if res.StateChanged() {
 		return toolcontract.EffectCompleted
 	}
 	return toolcontract.EffectNone
