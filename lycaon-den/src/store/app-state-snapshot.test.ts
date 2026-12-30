@@ -370,6 +370,7 @@ describe("app-state-snapshot", () => {
     await Promise.all([pending, flushAppState()]);
   });
 
+<<<<<<< HEAD
   it("clears a prior retry block on explicit flush so an edit queued during a failing retry still schedules", async () => {
     vi.useFakeTimers();
     let rejectRetry!: (error: Error) => void;
@@ -404,6 +405,39 @@ describe("app-state-snapshot", () => {
     expect(patchAppState.mock.calls[2]?.[0]).toEqual({
       display: { diffCollapsed: true, diffWordWrap: true },
     });
+=======
+  it("merges peer unfinishedRewinds broadcasts while preserving locally unwritten per-chat edits", async () => {
+    const { mergePeerUnfinishedRewindsPatch, patchUnfinishedRewinds } = await import(
+      "./app-state-snapshot.ts"
+    );
+    const localEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-local",
+      action: "rewind" as const,
+      messageId: "m-local",
+      operationId: "op-local",
+      planDigest: "dg-local",
+      savedAt: 1_800_000_000_000,
+    };
+    const peerEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-peer",
+      action: "rewind" as const,
+      messageId: "m-peer",
+      operationId: "op-peer",
+      planDigest: "dg-peer",
+      savedAt: 1_800_000_001_000,
+    };
+
+    const pending = patchUnfinishedRewinds({ "sess-local": localEntry });
+    const merged = mergePeerUnfinishedRewindsPatch({ "sess-peer": peerEntry });
+    expect(merged).toEqual({
+      "sess-peer": peerEntry,
+      "sess-local": localEntry,
+    });
+
+    await Promise.all([pending, flushAppState()]);
+>>>>>>> 988e65348ef (Keep unfinished rewind persistence per-chat across windows and check expiry on confirm)
   });
 });
 

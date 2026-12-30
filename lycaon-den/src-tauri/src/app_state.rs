@@ -166,14 +166,15 @@ fn delete_app_state_slice(dir: &Path, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn merge_display_slice(
+fn merge_object_slice(
     dir: &Path,
+    key: &str,
     incoming: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let Some(incoming_map) = incoming.as_object() else {
         return Ok(incoming.clone());
     };
-    let path = app_state_slices_dir(dir).join(app_state_slice_name("display"));
+    let path = app_state_slices_dir(dir).join(app_state_slice_name(key));
     let mut merged = match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
             .ok()
@@ -204,9 +205,18 @@ fn resolve_and_apply_app_state_patch_at(
             delete_app_state_slice(dir, key)?;
             applied.insert(key.clone(), serde_json::Value::Null);
         } else if key == "display" {
-            let merged = merge_display_slice(dir, value)?;
+            let merged = merge_object_slice(dir, key, value)?;
             write_app_state_slice(dir, key, &merged)?;
             applied.insert(key.clone(), merged);
+        } else if key == "unfinishedRewinds" {
+            let merged = merge_object_slice(dir, key, value)?;
+            if merged.as_object().is_some_and(|map| map.is_empty()) {
+                delete_app_state_slice(dir, key)?;
+                applied.insert(key.clone(), serde_json::Value::Null);
+            } else {
+                write_app_state_slice(dir, key, &merged)?;
+                applied.insert(key.clone(), merged);
+            }
         } else {
             write_app_state_slice(dir, key, value)?;
             applied.insert(key.clone(), value.clone());

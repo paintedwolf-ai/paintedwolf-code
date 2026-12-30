@@ -63,6 +63,56 @@ describe("patchAppState", () => {
     });
   });
 
+  it("merges unfinishedRewinds per session without overwriting or resurrecting peer entries", async () => {
+    const entryA = {
+      projectId: "proj-1",
+      sessionId: "sess-a",
+      action: "rewind" as const,
+      messageId: "m-a",
+      operationId: "op-a",
+      planDigest: "dg-a",
+      savedAt: 1_800_000_000_000,
+    };
+    const entryB = {
+      projectId: "proj-1",
+      sessionId: "sess-b",
+      action: "rewind" as const,
+      messageId: "m-b",
+      operationId: "op-b",
+      planDigest: "dg-b",
+      savedAt: 1_800_000_001_000,
+    };
+
+    localStorage.setItem(
+      appStateStorageSliceKey("unfinishedRewinds"),
+      JSON.stringify({ "sess-a": entryA }),
+    );
+
+    const afterAddB = await patchAppState(
+      { unfinishedRewinds: { "sess-b": entryB } as never },
+      { ...EMPTY_APP_STATE_V1 },
+    );
+    expect(afterAddB.unfinishedRewinds).toEqual({
+      "sess-a": entryA,
+      "sess-b": entryB,
+    });
+
+    const afterDeleteA = await patchAppState(
+      { unfinishedRewinds: { "sess-a": null } as never },
+      afterAddB,
+    );
+    expect(afterDeleteA.unfinishedRewinds).toEqual({
+      "sess-b": entryB,
+    });
+
+    const afterDeleteB = await patchAppState(
+      { unfinishedRewinds: { "sess-b": null } as never },
+      afterDeleteA,
+    );
+    expect(afterDeleteB.unfinishedRewinds).toBeUndefined();
+    expect(localStorage.getItem(appStateStorageSliceKey("unfinishedRewinds"))).toBeNull();
+  });
+
   it("ignores a corrupt slice without hiding independent state", async () => {
     localStorage.setItem(appStateStorageSliceKey("display"), "{broken");
     localStorage.setItem(

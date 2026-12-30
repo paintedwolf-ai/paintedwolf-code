@@ -94,8 +94,10 @@ export function SessionRecoverDialog(props: Props) {
               </header>
               <Scrollport class="den-dialog__body">
               <p class="den-dialog__hint">
-                {copy.body}
-                <Show when={props.stopsLive}>
+                {props.expired
+                  ? "This rewind is too old to replay. The original message text cannot be brought back."
+                  : copy.body}
+                <Show when={props.stopsLive && !props.expired}>
                   {" "}Wait for the current response to finish.
                 </Show>
               </p>
@@ -176,7 +178,9 @@ export function SessionRecoverDialog(props: Props) {
                   onClick={() => props.onConfirm()}
                 >
                   {props.busy
-                    ? copy.busy
+                    ? props.expired
+                      ? "Reloading…"
+                      : copy.busy
                     : props.expired
                       ? "Reload chat"
                       : props.committed

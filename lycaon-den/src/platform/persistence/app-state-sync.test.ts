@@ -31,6 +31,8 @@ const syncFirstTimeTipsFromSnapshot = vi.hoisted(() => vi.fn());
 const syncHiddenProposalOverflowsFromSnapshot = vi.hoisted(() => vi.fn());
 const loadTranscriptRowHeightsFromSnapshot = vi.hoisted(() => vi.fn());
 const syncComposerDraftsFromSnapshot = vi.hoisted(() => vi.fn());
+const syncUnfinishedRewindsFromSnapshot = vi.hoisted(() => vi.fn());
+const reconcileUnfinishedRewindsFromSnapshot = vi.hoisted(() => vi.fn());
 const syncFilesHotExitFromSnapshot = vi.hoisted(() => vi.fn());
 const syncSessionFidelityFromSnapshot = vi.hoisted(() => vi.fn());
 const syncFilesTreeViewFromSnapshot = vi.hoisted(() => vi.fn());
@@ -116,6 +118,12 @@ vi.mock("../../chat/composer/composer-drafts.ts", () => ({
   syncComposerDraftsFromSnapshot: (...args: unknown[]) =>
     syncComposerDraftsFromSnapshot(...args),
 }));
+vi.mock("../../chat/recovery/session-recovery.ts", () => ({
+  syncUnfinishedRewindsFromSnapshot: (...args: unknown[]) =>
+    syncUnfinishedRewindsFromSnapshot(...args),
+  reconcileUnfinishedRewindsFromSnapshot: (...args: unknown[]) =>
+    reconcileUnfinishedRewindsFromSnapshot(...args),
+}));
 vi.mock("../../files/documents/files-hot-exit.ts", () => ({
   syncFilesHotExitFromSnapshot: (...args: unknown[]) =>
     syncFilesHotExitFromSnapshot(...args),
@@ -138,6 +146,8 @@ vi.mock("../../store/app-state-snapshot.ts", () => ({
     current: Record<string, unknown> | undefined,
     peer: Record<string, unknown>,
   ) => ({ ...(current ?? {}), ...peer }),
+  mergePeerUnfinishedRewindsPatch: (peer: Record<string, unknown> | null) =>
+    peer && Object.keys(peer).length > 0 ? { ...peer } : undefined,
   setAppStateSnapshot: (...args: unknown[]) => setAppStateSnapshot(...args),
   getAppStateSnapshot: () => snapshotState.current,
 }));
@@ -167,6 +177,8 @@ function clearSyncMocks(): void {
   syncHiddenProposalOverflowsFromSnapshot.mockClear();
   loadTranscriptRowHeightsFromSnapshot.mockClear();
   syncComposerDraftsFromSnapshot.mockClear();
+  syncUnfinishedRewindsFromSnapshot.mockClear();
+  reconcileUnfinishedRewindsFromSnapshot.mockClear();
   syncFilesHotExitFromSnapshot.mockClear();
   syncSessionFidelityFromSnapshot.mockClear();
   syncFilesTreeViewFromSnapshot.mockClear();
@@ -352,6 +364,44 @@ describe("app-state-sync", () => {
     });
     expect(setAppStateSnapshot).not.toHaveBeenCalled();
     expect(syncLayoutFromSnapshot).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it("reconciles unfinishedRewinds when a peer window updates or clears them", async () => {
+    runtime.tauri = true;
+    const peerEntry = {
+      projectId: "proj-1",
+      sessionId: "sess-peer",
+      action: "rewind",
+      messageId: "m-1",
+      operationId: "op-1",
+      planDigest: "dg-1",
+      savedAt: 1_800_000_000_000,
+    };
+    const stop = subscribeAppStateBroadcast();
+    await vi.waitFor(() => expect(listenMock).toHaveBeenCalledOnce());
+
+    listenHandler!({
+      payload: {
+        originLabel: "other-window",
+        patch: { unfinishedRewinds: { "sess-peer": peerEntry } },
+      },
+    });
+    expect(setAppStateSnapshot).toHaveBeenCalledTimes(1);
+    expect(setAppStateSnapshot.mock.calls[0]![0]).toMatchObject({
+      unfinishedRewinds: { "sess-peer": peerEntry },
+    });
+    expect(reconcileUnfinishedRewindsFromSnapshot).toHaveBeenCalledTimes(1);
+
+    listenHandler!({
+      payload: {
+        originLabel: "other-window",
+        patch: { unfinishedRewinds: null },
+      },
+    });
+    expect(setAppStateSnapshot).toHaveBeenCalledTimes(2);
+    expect(setAppStateSnapshot.mock.calls[1]![0]).not.toHaveProperty("unfinishedRewinds");
+    expect(reconcileUnfinishedRewindsFromSnapshot).toHaveBeenCalledTimes(2);
     stop();
   });
 });
