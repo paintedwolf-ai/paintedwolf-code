@@ -203,7 +203,7 @@ func TestToolResultPathUpgradeRepairsPagedProjectionAndFTS(t *testing.T) {
 	if count != 2 {
 		t.Fatal("repair changed an existing path or an unrelated shape")
 	}
-	testutil.FailErr(t, "check retained bytes", upgraded.QueryRow(`SELECT COUNT(*) FROM messages WHERE session_id=? AND (content!='original observation' OR json_extract(tool_result_json,'$.content')!='original observation' OR json_extract(tool_result_json,'$.tool_args.path')!=?)`, session, target).Scan(&count))
+	testutil.FailErr(t, "check retained bytes", upgraded.QueryRow(`SELECT COUNT(*) FROM messages WHERE session_id=? AND (content!='original observation' OR COALESCE(json_extract(tool_result_json,'$.content'),'')!='original observation' OR COALESCE(json_extract(tool_result_json,'$.tool_args.path'),'')!=?)`, session, target).Scan(&count))
 	if count != 0 {
 		t.Fatal("projection repair changed canonical observations or arguments")
 	}
