@@ -53,7 +53,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	if err != nil {
 		return conflictOut, err
 	}
-	targets, err := s.snapshotPromoteTargets(work.task, work.roots, work.paths)
+	targets, err := promotionTargets(work.task, work.roots, work.paths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -103,13 +103,15 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	expanded = append(expanded, kept...)
-	callerResolutions := closeDroppedDirectories(work, in.Resolutions, expanded, allowed)
+	callerResolutions, err := closeDroppedDirectories(ctx, work, in.Resolutions, expanded, allowed)
+	if err != nil {
+		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+	}
 	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions, choices)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	autoResolutions := automaticResolutions(assessment.Conflicts)
-	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
+	resolutions := callerResolutions
 	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
 	for _, resolution := range resolutions {
 		if path := strings.TrimSpace(resolution.Path); path != "" {
@@ -205,7 +207,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, work.checkpointID, validated, resolutionByPath)
+	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,
@@ -246,7 +248,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	defer claim.stopOnPanic()
+	defer claim.stop()
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
 	if s.Captures != nil {
 		s.Captures.RecordPromotedPrimaryPaths(ctx, work.sessionID, promoteMutationIdentities(plans.all))
@@ -268,7 +270,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if len(plans.all) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
 	}
-	facts, err := s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents)
+	facts, err := s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
@@ -387,7 +389,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	if err != nil {
 		return out, err
 	}
-	defer claim.stopOnPanic()
+	defer claim.stop()
 	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.chat, append([]string{work.overlayID}, work.carried...))
 	if err != nil {
 		return out, errors.Join(err, s.releaseMergeClaim(ctx, claim))
