@@ -69,7 +69,7 @@ func historyPath(ctx context.Context, root, object string) (string, bool, error)
 			return "", false, err
 		}
 		if current, ok := historyCacheRoot(root); ok != cacheable || current != key || after != state {
-			return "", false, fmt.Errorf("Git history changed while placing an object")
+			return "", false, fmt.Errorf("git history changed while placing an object")
 		}
 		if cacheable {
 			history.root, history.state = key, state
