@@ -6,8 +6,12 @@ import { createSettingsStore } from "../../../store/settings-store.ts";
 import { includedProvider } from "../../../test/local-generation-fixture.ts";
 import { stubClient } from "../../../test/client-fixture.ts";
 import { providerModel } from "../../../test/provider-fixtures.ts";
-import { createProviderActions } from "./provider-actions.ts";
+import { createProviderActions as rawCreateProviderActions } from "./provider-actions.ts";
 import { emptyForm } from "./provider-form-model.ts";
+
+function createProviderActions(options: Parameters<typeof rawCreateProviderActions>[0]) {
+  return createRoot(() => rawCreateProviderActions(options));
+}
 
 function setup(client: Partial<LycaonClient> = {}, overrideProvider?: ProviderMeta) {
   const provider: ProviderMeta = overrideProvider ?? {

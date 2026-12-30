@@ -13,7 +13,7 @@ import {
 } from "../../../settings/providers/models-editor-model.ts";
 import { showAllModelsPref } from "../../../settings/appearance/display-prefs.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
-import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { AI_PROVIDERS_SECTION_LABEL } from "../../../settings/settings-nav-model.ts";
 import { ModelSlotPicker } from "../../model/ModelSlotPicker.tsx";
 import { ThinkingOverridesPanel } from "../../model/ThinkingOverridesPanel.tsx";
@@ -58,26 +58,34 @@ export function ProvidersSettingsPanel(props: Props) {
     return p ? summarizerOverrideRef(p) : { provider_id: "", model: "" };
   };
 
-  const isErrorVisible = useSettingsErrorVisible();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    surface: "stage",
+    showInline: (m) => props.settingsStore.actions.setError(m),
+  });
   const applyModelPolicy = async (next: ModelPolicyPatch, propagateError = false) => {
-    const c = props.client;
     setSavingPolicy(true);
     props.settingsStore.actions.setError(undefined);
-    try {
-      const updated = await c.updateModelPolicySettings(next);
-      props.settingsStore.actions.setModelPolicy(updated);
-    } catch (err) {
-      if (propagateError) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
-      reportSettingsWriteError({
-        setting: "Model policy",
-        message: msg,
-        error: err,
-        isVisible: isErrorVisible,
-        cancelled: props.client !== c,
-        showInline: (m) => props.settingsStore.actions.setError(m),
-      });
-    } finally { setSavingPolicy(false); }
+    let caught: unknown;
+    let failed = false;
+    await writer.run({
+      setting: "Model policy",
+      write: ({ client: c }) => c.updateModelPolicySettings(next),
+      isCancelled: () => propagateError,
+      onSuccess: (updated) => {
+        props.settingsStore.actions.setModelPolicy(updated);
+      },
+      onError: (err) => {
+        if (propagateError) {
+          failed = true;
+          caught = err;
+        }
+      },
+      onFinally: () => {
+        setSavingPolicy(false);
+      },
+    });
+    if (failed) throw caught;
   };
 
   const selectModel = async (ref: ModelRef) => {

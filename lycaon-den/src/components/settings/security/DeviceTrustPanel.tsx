@@ -7,9 +7,9 @@ import { TRUST_COPY, trustSurfaceHint } from "../../../settings/security/trust-c
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { SettingsTextLink } from "../SettingsTextLink.tsx";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
-import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Props = {
   client: LycaonClient;
@@ -31,29 +31,28 @@ export function DeviceTrustPanel(props: Props) {
   const catchNotice = (err: unknown, fallback: string) =>
     noticeFromCaught(err, APP_SCOPE, { title: fallback, message: fallback });
 
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    formatError: (err) => catchNotice(err, TRUST_COPY.saveError).message,
+    showInline: (message, err, phase) =>
+      setError(
+        phase === "write"
+          ? catchNotice(err, TRUST_COPY.saveError)
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
   const toggle = (surface: TrustSurfaceSetting, enabled: boolean) => {
-    const c = props.client;
     const target = query.capture();
     setSavingId(surface.id);
     setError(undefined);
-    void c
-      .updateTrustSettings({ enabled: { [surface.id]: enabled } })
-      .then((res) => target.publish(res))
-      .catch((err) => {
-        const notice = catchNotice(err, TRUST_COPY.saveError);
-        reportSettingsWriteError({
-          setting: "Device trust",
-          message: notice.message,
-          error: err,
-          isVisible: isMounted,
-          cancelled: props.client !== c,
-          showInline: () => setError(notice),
-        });
-      })
-      .finally(() => {
-        if (isMounted()) setSavingId(null);
-      });
+    void writer.run({
+      setting: "Device trust",
+      write: ({ client: c }) => c.updateTrustSettings({ enabled: { [surface.id]: enabled } }),
+      onSuccess: (res) => target.publish(res),
+      onFinally: () => {
+        if (writer.isMounted()) setSavingId(null);
+      },
+    });
   };
 
   return (

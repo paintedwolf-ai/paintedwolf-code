@@ -16,7 +16,7 @@ import type {
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
 import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
-import { reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-trap.ts";
 import {
   SCANNER_SLOTS,
@@ -169,7 +169,13 @@ export function ScannersSettingsPanel(props: Props) {
     },
   );
 
-  const reload = scannerQuery.refresh;
+  const reload = async () => {
+    const next = await scannerQuery.refresh();
+    if (next === undefined && scannerQuery.cause() !== undefined) {
+      throw scannerQuery.cause();
+    }
+    return next;
+  };
   createEffect(() => [product(), props.onEnabledChange] as const, ([current, onEnabledChange]) => {
     if (current) onEnabledChange?.(current.enabled);
   });
@@ -202,149 +208,140 @@ export function ScannersSettingsPanel(props: Props) {
     return names.length ? names.join(" · ") : C.slotEmpty;
   };
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    projectId: () => scopedProjectId(),
+    showInline: (message, err, phase) =>
+      setSaveError(phase === "write" ? catchNotice(err, C.saveError) : copyNotice(message)),
+  });
+
   const applyProjectOverride = async (enabled: boolean) => {
     const projectId = scopedProjectId();
     if (!projectId || enabled === projectOverrideEnabled()) return;
     const opGen = scopeGen;
-    const client = props.client;
-    const isCurrent = () => !disposed && opGen === scopeGen && props.client === client;
     setOverrideBusy(true);
     setSaveError(undefined);
-    try {
-      if (enabled) {
-        for (const scanner of engines()) {
-          await client.updateProjectScanner(projectId, scanner.id, {
-            enabled: scanner.enabled,
-          });
+    await writer.run({
+      setting: "Project security scanners",
+      write: async ({ client }) => {
+        if (enabled) {
+          for (const scanner of engines()) {
+            await client.updateProjectScanner(projectId, scanner.id, {
+              enabled: scanner.enabled,
+            });
+          }
+        } else {
+          await client.deleteProjectScanners(projectId);
         }
-      } else {
-        await client.deleteProjectScanners(projectId);
-      }
-      if (!isCurrent()) return;
-      await reload().catch(() => undefined);
-    } catch (err) {
-      const notice = catchNotice(err, C.saveError);
-      reportSettingsWriteError({
-        setting: "Project security scanners",
-        message: notice.message,
-        error: err,
-        isVisible: isCurrent,
-        cancelled: props.client !== client,
-        showInline: () => setSaveError(notice),
-      });
-      if (isCurrent()) {
-        await reload().catch(() => undefined);
-      }
-    } finally {
-      if (isCurrent()) setOverrideBusy(false);
-    }
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.saveError).message,
+      onError: (_err, attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) {
+          void reload().catch(() => undefined);
+        }
+      },
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setOverrideBusy(false);
+      },
+    });
   };
 
   const listVisible = () => !projectLocal() || projectOverrideEnabled();
 
   const persistProduct = async (next: UpdateSecurityScannersSettingsRequest) => {
     const opGen = scopeGen;
-    const client = props.client;
-    const isCurrent = () => !disposed && opGen === scopeGen && props.client === client;
     const target = scannerQuery.capture();
     setSaving(true);
     setSaveError(undefined);
-    try {
-      const updated = await client.updateSecurityScannersSettings(next);
-      if (!isCurrent()) return;
-      const current = scannerQuery.value();
-      if (current) target.publish({ ...current, product: updated });
-      props.onEnabledChange?.(updated.enabled);
-      await reload().catch(() => undefined);
-    } catch (err) {
-      const notice = catchNotice(err, C.saveError);
-      reportSettingsWriteError({
-        setting: "Security scanners",
-        message: notice.message,
-        error: err,
-        isVisible: isCurrent,
-        cancelled: props.client !== client,
-        showInline: () => setSaveError(notice),
-      });
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
+    await writer.run({
+      setting: "Security scanners",
+      write: ({ client }) => client.updateSecurityScannersSettings(next),
+      onSuccess: (updated, attempt) => {
+        if (!attempt.isCurrent() || opGen !== scopeGen) return;
+        const current = scannerQuery.value();
+        if (current) target.publish({ ...current, product: updated });
+        props.onEnabledChange?.(updated.enabled);
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.saveError).message,
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const chooseCandidate = async (slot: ScannerSlot, candidate: SlotCandidate) => {
     const opGen = scopeGen;
-    const client = props.client;
     const projectId = scopedProjectId();
-    const isCurrent = () => !disposed && opGen === scopeGen && props.client === client;
     let created = false;
     setSaving(true);
     setSaveError(undefined);
-    try {
-      if (!candidate.scanner && !hasUnresolved(client, candidate.id)) {
-        await client.createScanner({ source: "catalog", catalog_id: candidate.id });
-        if (!isCurrent()) {
-          if (!disposed) {
-            recordUnresolved(client, candidate.id);
-            if (props.client === client) void reload().catch(() => undefined);
+    await writer.run({
+      setting: "Security scanner selection",
+      write: async ({ client, isCurrent }) => {
+        if (!candidate.scanner && !hasUnresolved(client, candidate.id)) {
+          await client.createScanner({ source: "catalog", catalog_id: candidate.id });
+          if (!isCurrent() || opGen !== scopeGen) {
+            if (!disposed) {
+              recordUnresolved(client, candidate.id);
+              if (props.client === client) void reload().catch(() => undefined);
+            }
+            return false;
           }
-          return;
+          created = true;
         }
-        created = true;
-      }
-      if (projectId) {
-        await client.updateProjectScanner(projectId, candidate.id, {
-          enabled: true,
-        });
-      } else {
-        await client.replaceScannerSlot(slot, candidate.id);
-      }
-      if (!isCurrent()) return;
-      clearUnresolved(client, candidate.id);
-      setPickerSlot(undefined);
-      await reload().catch(() => undefined);
-    } catch (err) {
-      if (isCurrent() && created) {
-        recordUnresolved(client, candidate.id);
-        void reload().catch(() => undefined);
-      }
-      const notice = catchNotice(err, C.saveError);
-      reportSettingsWriteError({
-        setting: "Security scanner selection",
-        message: notice.message,
-        error: err,
-        isVisible: isCurrent,
-        cancelled: props.client !== client,
-        showInline: () => setSaveError(notice),
-      });
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
+        if (projectId) {
+          await client.updateProjectScanner(projectId, candidate.id, {
+            enabled: true,
+          });
+        } else {
+          await client.replaceScannerSlot(slot, candidate.id);
+        }
+        return true;
+      },
+      onSuccess: (completed, attempt) => {
+        if (!completed || !attempt.isCurrent() || opGen !== scopeGen) return;
+        clearUnresolved(attempt.client, candidate.id);
+        setPickerSlot(undefined);
+      },
+      reload: async (completed) => {
+        if (!completed) return;
+        await reload();
+      },
+      onError: (_err, attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen && created) {
+          recordUnresolved(attempt.client, candidate.id);
+          void reload().catch(() => undefined);
+        }
+      },
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.saveError).message,
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const removeScanner = async (id: string) => {
     const opGen = scopeGen;
-    const client = props.client;
-    const isCurrent = () => !disposed && opGen === scopeGen && props.client === client;
     setSaving(true);
     setSaveError(undefined);
-    try {
-      await client.deleteScanner(id);
-      clearUnresolved(client, id);
-      if (!isCurrent()) return;
-      await reload().catch(() => undefined);
-    } catch (err) {
-      const notice = catchNotice(err, C.deleteError);
-      reportSettingsWriteError({
-        setting: "Security scanner removal",
-        message: notice.message,
-        error: err,
-        isVisible: isCurrent,
-        cancelled: props.client !== client,
-        showInline: () => setSaveError(notice),
-      });
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
+    await writer.run({
+      setting: "Security scanner removal",
+      write: async ({ client }) => {
+        await client.deleteScanner(id);
+        clearUnresolved(client, id);
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.deleteError).message,
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const checkInstalls = async () => {
@@ -389,46 +386,43 @@ export function ScannersSettingsPanel(props: Props) {
       return;
     }
     const opGen = scopeGen;
-    const client = props.client;
     const slot = pickerSlot() ?? "sast";
-    const isCurrent = () => !disposed && opGen === scopeGen && props.client === client;
     setSaving(true);
     setAddError(undefined);
-    try {
-      await client.createScanner({
-        source: "custom",
-        id: draft.id.trim(),
-        engine: draft.id.trim(),
-        scope_kind: scannerScopeKind(slot),
-        command,
-        output_parser: draft.output_parser,
-        categories: [slot],
-        label: draft.label?.trim() || undefined,
-        runtime: {
-          soft_limit_ms: runtime.soft_limit_sec * 1000,
-          hard_limit_ms: runtime.hard_limit_sec * 1000,
-          cpu_units: runtime.cpu_units,
-          parallelism: runtime.parallelism,
-        },
-      });
-      if (!isCurrent()) return;
-      setCustomOpen(false);
-      setCustomDraft(emptyCustomDraft());
-      setCommandText("");
-      await reload().catch(() => undefined);
-    } catch (err) {
-      const notice = catchNotice(err, C.createError);
-      reportSettingsWriteError({
-        setting: "Custom security scanner",
-        message: notice.message,
-        error: err,
-        isVisible: isCurrent,
-        cancelled: props.client !== client,
-        showInline: () => setAddError(notice),
-      });
-    } finally {
-      if (isCurrent()) setSaving(false);
-    }
+    await writer.run({
+      setting: "Custom security scanner",
+      write: ({ client }) =>
+        client.createScanner({
+          source: "custom",
+          id: draft.id.trim(),
+          engine: draft.id.trim(),
+          scope_kind: scannerScopeKind(slot),
+          command,
+          output_parser: draft.output_parser,
+          categories: [slot],
+          label: draft.label?.trim() || undefined,
+          runtime: {
+            soft_limit_ms: runtime.soft_limit_sec * 1000,
+            hard_limit_ms: runtime.hard_limit_sec * 1000,
+            cpu_units: runtime.cpu_units,
+            parallelism: runtime.parallelism,
+          },
+        }),
+      onSuccess: (_res, attempt) => {
+        if (!attempt.isCurrent() || opGen !== scopeGen) return;
+        setCustomOpen(false);
+        setCustomDraft(emptyCustomDraft());
+        setCommandText("");
+      },
+      reload: () => reload(),
+      isVisible: () => !disposed && opGen === scopeGen,
+      formatError: (err) => catchNotice(err, C.createError).message,
+      showInline: (message, err, phase) =>
+        setAddError(phase === "write" ? catchNotice(err, C.createError) : copyNotice(message)),
+      onFinally: (attempt) => {
+        if (attempt.isCurrent() && opGen === scopeGen) setSaving(false);
+      },
+    });
   };
 
   const openCustom = () => {

@@ -27,7 +27,7 @@ import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
-import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 
 type Props = {
   client: LycaonClient;
@@ -62,31 +62,27 @@ export function ApprovalsPanel(props: Props) {
     if (!projectLocal()) setTab(next);
   });
 
-  const putPatch = async (patch: UpdateApprovalsSettingsRequest) => {
-    return props.client.updateApprovalsSettings(patch, projectLocal() ? props.projectId : undefined);
-  };
-
-  const isErrorVisible = useSettingsErrorVisible();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    projectId: () => (projectLocal() ? props.projectId : undefined),
+    surface: "stage",
+    showInline: (m) => props.settingsStore.actions.setError(m),
+    formatError: (err) => (err instanceof Error ? err.message : APPROVALS_SETTINGS_COPY.saveError),
+  });
   const applyPatch = async (patch: UpdateApprovalsSettingsRequest) => {
-    const c = props.client;
     setBusy(true);
     props.settingsStore.actions.setError(undefined);
-    try {
-      const updated = await putPatch(patch);
-      props.settingsStore.actions.setApprovals(updated);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : APPROVALS_SETTINGS_COPY.saveError;
-      reportSettingsWriteError({
-        setting: "Approvals policy",
-        message: msg,
-        error: err,
-        isVisible: isErrorVisible,
-        cancelled: props.client !== c,
-        showInline: (m) => props.settingsStore.actions.setError(m),
-      });
-    } finally {
-      setBusy(false);
-    }
+    await writer.run({
+      setting: "Approvals policy",
+      write: ({ client: c, projectId }) =>
+        c.updateApprovalsSettings(patch, typeof projectId === "string" ? projectId : undefined),
+      onSuccess: (updated) => {
+        props.settingsStore.actions.setApprovals(updated);
+      },
+      onFinally: () => {
+        setBusy(false);
+      },
+    });
   };
 
   const rejectedParts = (): ApprovalOverlayRejectedRow[] =>

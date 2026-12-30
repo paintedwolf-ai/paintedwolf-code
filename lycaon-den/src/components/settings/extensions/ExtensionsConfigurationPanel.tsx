@@ -1,7 +1,7 @@
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
@@ -34,7 +34,10 @@ function parseConfigurationID(id: string): { packId: string; name: string } {
 }
 
 export function ExtensionsConfigurationPanel(props: Props) {
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: (m) => props.onError(m),
+  });
   const [pending, setPending] = createSignal<Record<string, ExtensionConfigurationValue>>({});
   const [acceptedPacks, setAcceptedPacks] = createSignal<
     Record<string, Record<string, ExtensionConfigurationValue>>
@@ -168,42 +171,48 @@ export function ExtensionsConfigurationPanel(props: Props) {
         }
         replacements[packId] = { ...existing, ...accepted[packId], ...values };
       }
-      const response = await props.client.updateExtensionConfiguration(
-        { expected_revision: baseRevision, packs: replacements },
-      );
-      const nextRevision = response?.view?.revision?.trim() ?? "";
-      if (nextRevision && nextRevision !== baseRevision) {
-        if (untrack(() => props.expectedRevision()) === nextRevision) {
-          supersededRevisions.clear();
-          setAcceptedRevision("");
-        } else {
-          supersededRevisions.add(baseRevision);
-          setAcceptedRevision(nextRevision);
-        }
-        setAcceptedPacksRevision(nextRevision);
-      }
       const seq = ++saveSeq;
-      setAcceptedPacks((prev) => ({ ...prev, ...replacements }));
-      setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
-        !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
-      props.onCommitted();
-      void refetch().then((refreshed) => {
-        if (refreshed !== undefined && saveSeq === seq) {
-          setAcceptedPacks({});
-          setAcceptedPacksRevision("");
-        }
-      }).catch(() => undefined);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      reportSettingsWriteError({
+      await writer.run({
         setting: "Extension configuration",
-        message: msg,
-        error: err,
-        isVisible: isMounted,
-        showInline: (m) => props.onError(m),
+        write: ({ client: c }) =>
+          c.updateExtensionConfiguration({
+            expected_revision: baseRevision,
+            packs: replacements,
+          }),
+        onSuccess: (response) => {
+          const nextRevision = response?.view?.revision?.trim() ?? "";
+          if (nextRevision && nextRevision !== baseRevision) {
+            if (untrack(() => props.expectedRevision()) === nextRevision) {
+              supersededRevisions.clear();
+              setAcceptedRevision("");
+            } else {
+              supersededRevisions.add(baseRevision);
+              setAcceptedRevision(nextRevision);
+            }
+            setAcceptedPacksRevision(nextRevision);
+          }
+          setAcceptedPacks((prev) => ({ ...prev, ...replacements }));
+          setPending((current) => Object.fromEntries(Object.entries(current).filter(([id, value]) =>
+            !(id in edits) || JSON.stringify(value) !== JSON.stringify(edits[id]))));
+          props.onCommitted();
+          if (writer.isMounted()) setSaving(false);
+        },
+        reload: async () => {
+          const refreshed = await refetch();
+          if (refreshed !== undefined && saveSeq === seq) {
+            setAcceptedPacks({});
+            setAcceptedPacksRevision("");
+          }
+        },
+        onFinally: () => {
+          if (writer.isMounted()) setSaving(false);
+        },
       });
-    } finally {
-      if (isMounted()) setSaving(false);
+    } catch (err) {
+      if (writer.isMounted()) {
+        props.onError(err instanceof Error ? err.message : String(err));
+        setSaving(false);
+      }
     }
   };
 

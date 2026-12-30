@@ -3,7 +3,7 @@ import { SurfaceDeck } from "../../primitives/SurfaceDeck.tsx";
 import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { TypographySettings } from "./TypographySettings.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { For, Show, createEffect, createSignal, untrack } from "solid-js";
 import { LatestOperation } from "../../../shared/latest-operation.ts";
 import {
@@ -100,10 +100,13 @@ type Props = {
 };
 
 export function GeneralSettingsPanel(props: Props) {
-  const isMounted = createMountedGuard();
   const [initialized, setInitialized] = createSignal(false);
   usePresentationParticipant("display-preferences", () => initialized());
   const [fileSummariesError, setFileSummariesError] = createSignal<string | null>(null);
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    showInline: setFileSummariesError,
+  });
   usePresentationParticipant("file-summary-setting", () => !props.client || fileSummariesSettingKnown() || fileSummariesError() != null);
   const [tab, setTab] = createSignal<GeneralSettingsTab>(
     untrack(() => props.initialTab) ?? DEFAULT_GENERAL_SETTINGS_TAB,
@@ -278,22 +281,16 @@ export function GeneralSettingsPanel(props: Props) {
                 disabled={!props.client || !fileSummariesSettingKnown()}
                 data-testid="display-file-summaries"
                 onChange={(e) => {
-                  const client = props.client;
-                  if (!client) return;
+                  const enabled = e.currentTarget.checked;
+                  if (!props.client) return;
                   setFileSummariesError(null);
-                  void saveFileSummariesEnabled(client, e.currentTarget.checked).catch(
-                    (error) => {
-                      const msg = error instanceof Error ? error.message : String(error);
-                      reportSettingsWriteError({
-                        setting: "File summaries",
-                        message: msg,
-                        error,
-                        isVisible: isMounted,
-                        cancelled: props.client !== client,
-                        showInline: setFileSummariesError,
-                      });
+                  void writer.run({
+                    setting: "File summaries",
+                    write: async ({ client }) => {
+                      if (!client) return;
+                      await saveFileSummariesEnabled(client, enabled);
                     },
-                  );
+                  });
                 }}
               >
                 <span class="sr-only">{settingLabel("file-summaries")}</span>

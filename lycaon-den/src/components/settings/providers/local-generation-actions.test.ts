@@ -14,9 +14,10 @@ describe("local model recovery", () => {
       listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
     };
     const publish = vi.fn();
-    const actions = createLocalGenerationActions(() => client, publish);
     const observedBusy = vi.fn();
+    let actions!: ReturnType<typeof createLocalGenerationActions>;
     const dispose = createRoot(dispose => {
+      actions = createLocalGenerationActions(() => client, publish);
       createEffect(() => actions.busy(provider.id), busy => { observedBusy(busy); });
       return dispose;
     });
@@ -49,11 +50,19 @@ describe("local model recovery", () => {
       listProviders: vi.fn().mockResolvedValue({ providers: [provider] }),
     };
     const publish = vi.fn();
-    const actions = createLocalGenerationActions(() => client, publish);
-    await actions.recover(provider, "repair");
-    expect(actions.error(provider.id)).toBe("Invalid bundle signature");
-    expect(publish).toHaveBeenCalledWith({ providers: [provider] });
-    expect(actions.busy(provider.id)).toBe(false);
+    let actions!: ReturnType<typeof createLocalGenerationActions>;
+    const dispose = createRoot((d) => {
+      actions = createLocalGenerationActions(() => client, publish);
+      return d;
+    });
+    try {
+      await actions.recover(provider, "repair");
+      expect(actions.error(provider.id)).toBe("Invalid bundle signature");
+      expect(publish).toHaveBeenCalledWith({ providers: [provider] });
+      expect(actions.busy(provider.id)).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 
   it("keeps the operation error if refreshing status also fails and permits another attempt", async () => {
@@ -64,14 +73,22 @@ describe("local model recovery", () => {
       listProviders: vi.fn().mockRejectedValueOnce(new Error("Still disconnected")).mockResolvedValue({ providers: [provider] }),
     };
     const publish = vi.fn();
-    const actions = createLocalGenerationActions(() => client, publish);
-    await actions.recover(provider, "retry");
-    expect(actions.error(provider.id)).toBe("Connection lost");
-    expect(actions.busy(provider.id)).toBe(false);
-    expect(publish).not.toHaveBeenCalled();
-    await actions.recover(provider, "retry");
-    expect(actions.error(provider.id)).toBeUndefined();
-    expect(publish).toHaveBeenCalledWith({ providers: [provider] });
+    let actions!: ReturnType<typeof createLocalGenerationActions>;
+    const dispose = createRoot((d) => {
+      actions = createLocalGenerationActions(() => client, publish);
+      return d;
+    });
+    try {
+      await actions.recover(provider, "retry");
+      expect(actions.error(provider.id)).toBe("Connection lost");
+      expect(actions.busy(provider.id)).toBe(false);
+      expect(publish).not.toHaveBeenCalled();
+      await actions.recover(provider, "retry");
+      expect(actions.error(provider.id)).toBeUndefined();
+      expect(publish).toHaveBeenCalledWith({ providers: [provider] });
+    } finally {
+      dispose();
+    }
   });
 
   it("preserves resolved repair refusal detail when subsequent status refresh fails", async () => {
@@ -85,10 +102,18 @@ describe("local model recovery", () => {
       listProviders: vi.fn().mockRejectedValue(new Error("status endpoint unavailable")),
     };
     const publish = vi.fn();
-    const actions = createLocalGenerationActions(() => client, publish);
-    await actions.recover(provider, "repair");
-    expect(actions.error(provider.id)).toBe("Invalid bundle signature");
-    expect(actions.busy(provider.id)).toBe(false);
-    expect(publish).not.toHaveBeenCalled();
+    let actions!: ReturnType<typeof createLocalGenerationActions>;
+    const dispose = createRoot((d) => {
+      actions = createLocalGenerationActions(() => client, publish);
+      return d;
+    });
+    try {
+      await actions.recover(provider, "repair");
+      expect(actions.error(provider.id)).toBe("Invalid bundle signature");
+      expect(actions.busy(provider.id)).toBe(false);
+      expect(publish).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
   });
 });
