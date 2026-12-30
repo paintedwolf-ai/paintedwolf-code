@@ -8,8 +8,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -109,6 +112,240 @@ func TestTransientSessionReadFailureRetriesWakeInsteadOfDropping(t *testing.T) {
 
 		if prompts.Load() != 1 {
 			t.Fatalf("prompts after transient session read retry = %d, want 1 (attempts=%d)", prompts.Load(), readAttempts.Load())
+		}
+	})
+}
+
+func TestWaitTimerDoesNotSettleNewerLease(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+
+		firstLease, err := f.store.Arm(ctx, awaitstore.Lease{
+			SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "call-first", Reason: "first wait",
+			Deadline: time.Now().UTC().Add(50 * time.Millisecond),
+		})
+		testutil.FailErr(t, "arm first lease", err)
+		f.loop.Waits.enterSleep(ctx, parkSession, sleepArm{
+			until:    time.Now().UTC().Add(50 * time.Millisecond),
+			reason:   "first wait",
+			triggers: []WaitTrigger{WaitTriggerTimer},
+			mover:    SleepMoverHost,
+			holdKind: SleepHoldExplicitWait,
+			leaseID:  firstLease.ID,
+		})
+
+		// First wait settles and a newer durable lease is armed before the stale timer fires.
+		_, err = f.store.SettleLease(ctx, firstLease.ID, "resolved", awaitstore.Condition{Kind: "worker", Outcome: awaitstore.OutcomeSatisfied})
+		testutil.FailErr(t, "settle first lease", err)
+		secondLease, err := f.store.Arm(ctx, awaitstore.Lease{
+			SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "call-second", Reason: "second wait",
+			Deadline: time.Now().UTC().Add(time.Hour),
+		})
+		testutil.FailErr(t, "arm second lease", err)
+
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+
+		status, _ := f.lease(t, secondLease.ID)
+		if status != "armed" {
+			t.Fatalf("newer lease status = %q, want armed", status)
+		}
+	})
+}
+
+func TestDeferredWakeRunsAfterBusyTurnClearsDuringDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		const id = "session-deferred-drain"
+		engine := NewLoopEngine()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
+		}
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+
+		// Simulate a busy/blocked turn that is active on runPromptSync's check (call 3)
+		// and clears immediately before drainPending releases pendingDrain.
+		var blockChecks atomic.Int32
+		deps.HostTurnBlocked = func(context.Context, string) bool {
+			return blockChecks.Add(1) == 3
+		}
+		var prompts atomic.Int32
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		engine.SetDeps(deps)
+
+		engine.Nudges.enqueuePending(id, pendingLoopWake{
+			wake:   anchor.PhaseEntered,
+			inform: anchor.PhaseEntered,
+			seq:    engine.Nudges.nextSequence(),
+		})
+		engine.Nudges.schedulePendingDrain(ctx, id, false)
+		synctest.Wait()
+
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts after busy turn cleared during drain = %d, want 1", prompts.Load())
+		}
+	})
+}
+
+func TestPhaseWakeReadErrorRetriesInsteadOfDroppingWhileProgramParked(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		var checks atomic.Int32
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
+			if checks.Add(1) == 1 {
+				return api.WakeReasonLookupFailed
+			}
+			return ""
+		}
+		var prompts atomic.Int32
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-phase-read-err", "partial-result")
+		f.loop.Nudges.deliverNudge(ctx, parkSession, pendingLoopWake{
+			wake:   anchor.PhaseAdvanced,
+			inform: anchor.PhaseAdvanced,
+		})
+
+		select {
+		case <-call.interrupted:
+			t.Fatal("read error interrupted parked program prematurely")
+		default:
+		}
+		if prompts.Load() != 0 {
+			t.Fatalf("prompts immediately after read error = %d, want 0", prompts.Load())
+		}
+
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts after read retry = %d, want 1", prompts.Load())
+		}
+	})
+}
+
+func TestInterruptedProgramSettlesOnceAsInterruptedAfterSettleFailure(t *testing.T) {
+	ctx := t.Context()
+	f := newParkFixture(t)
+	call := f.park(t, "program-interrupt-once", "partial-result")
+	leaseID := call.parked.LeaseID()
+
+	_, err := f.database.ExecContext(ctx, `
+		CREATE TRIGGER fail_wait_lease_update
+		BEFORE UPDATE ON wait_leases
+		BEGIN
+			SELECT RAISE(ABORT, 'injected settle failure');
+		END;
+	`)
+	testutil.FailErr(t, "create fail trigger", err)
+
+	// Interrupt runs the program's interrupt hook once, then fails to persist the lease.
+	if accepted := f.loop.Subscriptions.interruptParkedProgram(ctx, parkSession, true); accepted {
+		t.Fatal("interruptParkedProgram reported accepted despite SettleLease failure")
+	}
+	<-call.interrupted
+
+	// Drop the trigger so subsequent persistence succeeds, then let Settle race in.
+	_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_lease_update`)
+	testutil.FailErr(t, "drop fail trigger", err)
+
+	call.parked.Settle(ctx, "completed-after-interrupt", nil)
+
+	status, winner := f.lease(t, leaseID)
+	if status != "interrupted" {
+		t.Fatalf("lease status = %q, want interrupted", status)
+	}
+	if winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != "partial-result" {
+		t.Fatalf("winner = %+v, want interrupted with partial-result", winner)
+	}
+	select {
+	case <-call.interrupted:
+		t.Fatal("parked program interrupt hook ran more than once")
+	default:
+	}
+}
+
+func TestParkedProgramSettleFailureRetriesWakeInsteadOfDropping(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		var prompts atomic.Int32
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-settle-retry", "partial-result")
+		leaseID := call.parked.LeaseID()
+
+		_, err := f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_wait_lease_update_retry
+			BEFORE UPDATE ON wait_leases
+			BEGIN
+				SELECT RAISE(ABORT, 'injected settle failure');
+			END;
+		`)
+		testutil.FailErr(t, "create fail trigger", err)
+
+		f.loop.Nudges.deliverNudge(ctx, parkSession, pendingLoopWake{
+			wake:   anchor.PhaseAdvanced,
+			inform: anchor.PhaseAdvanced,
+		})
+		select {
+		case <-call.interrupted:
+		default:
+			t.Fatal("expected parked program to be interrupted on first delivery attempt")
+		}
+		if prompts.Load() != 0 {
+			t.Fatalf("prompts while SettleLease failing = %d, want 0", prompts.Load())
+		}
+
+		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_lease_update_retry`)
+		testutil.FailErr(t, "drop fail trigger", err)
+
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		if prompts.Load() != 1 {
+			t.Fatalf("prompts after SettleLease recovery retry = %d, want 1", prompts.Load())
+		}
+		status, _ := f.lease(t, leaseID)
+		if status != "interrupted" {
+			t.Fatalf("lease status = %q, want interrupted", status)
 		}
 	})
 }
