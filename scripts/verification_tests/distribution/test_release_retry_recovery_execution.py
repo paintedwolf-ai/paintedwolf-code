@@ -1527,8 +1527,10 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                                 candidate = offer_dir / rel
                                 if candidate.is_file():
                                     halted_index_bytes.append(candidate.read_bytes())
+                            self.assertTrue(halted_index_bytes, "expected halted deb index bytes")
                         elif family == "pacman":
                             halted_index_bytes.extend(p.read_bytes() for p in offer_dir.rglob("*.db"))
+                            self.assertTrue(halted_index_bytes, "expected halted pacman .db bytes")
                         for up_key, up_bytes in halt_uploads:
                             if f"{PREFIX}/channels/" in up_key:
                                 self.assertNotIn(halted_gen.encode(), up_bytes,
