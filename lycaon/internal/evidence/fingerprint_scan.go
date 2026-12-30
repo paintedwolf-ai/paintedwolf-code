@@ -29,37 +29,21 @@ func captureRecordBody(rec *Record, content string) string {
 }
 
 func populateMCPEvidenceRecord(roots CitationRoots, rec *Record, out ToolOutput) {
-	if rec == nil {
+	captureRecordBody(rec, out.Body)
+	if out.MCP == nil {
 		return
 	}
-	if out.MCP != nil {
-		var textParts []string
-		for _, part := range out.MCP.Text {
-			if part != "" {
-				textParts = append(textParts, part)
-			}
+	// Ordinary text can look like JSON without being a protocol field.
+	if n := out.MCP.StructuredBytes; n > 0 && n <= len(out.Body) {
+		var fields any
+		if json.Unmarshal([]byte(out.Body[:n]), &fields) == nil {
+			collectMCPStructuredFields(roots, rec, fields)
 		}
-		bodyText := strings.Join(textParts, "\n")
-		if strings.TrimSpace(bodyText) == "" && out.MCP.StructuredContent != nil {
-			if raw, err := json.Marshal(out.MCP.StructuredContent); err == nil && strings.TrimSpace(string(raw)) != "null" {
-				bodyText = string(raw)
-			}
-		}
-		if strings.TrimSpace(bodyText) == "" {
-			bodyText = out.Body
-		}
-		captureRecordBody(rec, bodyText)
-		for _, uri := range out.MCP.ResourceURIs {
-			recordMCPURI(roots, rec, uri)
-		}
-		if out.MCP.StructuredContent != nil {
-			collectMCPStructuredFields(roots, rec, out.MCP.StructuredContent)
-		}
-		return
 	}
-	body := captureRecordBody(rec, out.Body)
-	if obj, ok := jsonToolPayload(body); ok {
-		collectMCPStructuredFields(roots, rec, obj)
+	for _, span := range out.MCP.Resources {
+		if span.Start >= 0 && span.Start < span.End && span.End <= len(out.Body) {
+			recordMCPURI(roots, rec, out.Body[span.Start:span.End])
+		}
 	}
 }
 

@@ -92,11 +92,6 @@ func (r *ToolCalls) ListTools(ctx context.Context, scope CallScope, providerID s
 	return out, nil
 }
 
-type rawMCPCallOutcome struct {
-	text     string
-	evidence *evidence.MCPContent
-}
-
 // CallTool invokes one MCP tool on behalf of scope.
 func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any) (string, error) {
 	out, _, err := r.CallToolWithEvidence(ctx, scope, providerID, toolName, args)
@@ -151,22 +146,22 @@ func (r *ToolCalls) CallToolWithEvidence(ctx context.Context, scope CallScope, p
 			var err error
 			sess, err = r.Connections.ensureSession(ctx, scope, entry)
 			if err != nil {
-				return rawMCPCallOutcome{}, err
+				return evidence.ToolOutput{}, err
 			}
 		}
 		if err := secretcap.ResolutionFrom(ctx).HandOff(ctx, mcpOutboundArgument); err != nil {
-			return rawMCPCallOutcome{}, toolrejection.HeldHandOffReject("mcp", err)
+			return evidence.ToolOutput{}, toolrejection.HeldHandOffReject("mcp", err)
 		}
 		res, err := sess.CallTool(ctx, toolName, args)
 		if err != nil {
 			// Evict failed transports before the next call.
 			r.Connections.evictDeadSession(scope, providerID, err)
-			return rawMCPCallOutcome{}, err
+			return evidence.ToolOutput{}, err
 		}
 		if res.IsError {
-			text := ExtractToolResultText(res)
+			text := RenderToolResult(res).Body
 			code, serverCode := declaredMCPRejectCode(res.StructuredContent)
-			return rawMCPCallOutcome{}, &toolrejection.ToolReject{
+			return evidence.ToolOutput{}, &toolrejection.ToolReject{
 				Code:          code,
 				MCPServerCode: serverCode,
 				Data: map[string]any{
@@ -177,24 +172,24 @@ func (r *ToolCalls) CallToolWithEvidence(ctx context.Context, scope CallScope, p
 				},
 			}
 		}
-		return rawMCPCallOutcome{
-			text:     ExtractToolResultText(res),
-			evidence: ExtractToolEvidence(res),
-		}, nil
+		return RenderToolResult(res), nil
 	})
 	if err != nil {
 		return "", nil, breakerReject(providerID, toolName, err)
 	}
-	outcome, _ := raw.(rawMCPCallOutcome)
-	out, err := shapeMCPOutput(providerID, toolName, outcome.text)
+	outcome, _ := raw.(evidence.ToolOutput)
+	out, err := shapeMCPOutput(providerID, toolName, outcome.Body)
 	if err == nil {
 		// Invisible codepoints are stripped; trust marking comes from message provenance.
 		out = textguard.StripInvisibleFormatRunesUntilStable(out)
 	}
+	if out != outcome.Body {
+		outcome.MCP = nil
+	}
 	if err == nil && receipt.token != "" {
 		out += guidance.FormatSecretReceiptMarker(receipt.token, receipt.count)
 	}
-	return out, outcome.evidence, err
+	return out, outcome.MCP, err
 }
 
 // breakerReject converts breaker refusal into a structured reject.

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -239,9 +240,30 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 	if msg.ToolResult != nil && strings.TrimSpace(msg.ToolResult.Content) != "" {
 		content = msg.ToolResult.Content
 	}
-	evBody := evidenceBody
-	if evBody == "" && hostFeedback == "" && outputBanner == "" {
-		evBody = content
+	// Evidence borrows bytes only from the screened message. A changed
+	// projection invalidates protocol offsets from the original response.
+	evBody := content
+	if msg.Origin.IsExternallyAuthored() {
+		if body, ok := datamark.Unwrap(content); ok {
+			evBody = strings.TrimSuffix(body, "\n")
+		}
+	}
+	suffix := hostFeedback
+	if outputBanner != "" {
+		suffix = outputBanner
+	}
+	if suffix != "" {
+		if evBody == suffix {
+			evBody = ""
+		} else if body, ok := strings.CutSuffix(evBody, "\n\n"+suffix); ok {
+			evBody = body
+		} else {
+			// Screening changed the note itself. Its boundary is unknown.
+			return nil
+		}
+	}
+	if evBody != evidenceBody {
+		mcpEvidence = nil
 	}
 	handle := ""
 	patchedBody := evBody
@@ -260,10 +282,6 @@ func (l *toolBatch) tagToolHandleOnCommit(ctx context.Context, sessionID string,
 		}
 	}
 	if patchedBody != evBody {
-		suffix := hostFeedback
-		if suffix == "" {
-			suffix = outputBanner
-		}
 		content = guidance.JoinBodyAndFeedback(patchedBody, suffix)
 	}
 	if handle == "" {

@@ -235,13 +235,15 @@ func (l *toolBatch) fitMeasuredToolOutput(
 		}
 		run.content, run.outputBanner = projected.content, projected.outputBanner
 		if projected.outputBanner != "" {
-			run.evidenceBody = strings.TrimSuffix(strings.TrimSuffix(projected.content, projected.outputBanner), "\n\n")
+			run.evidenceBody = ""
+			run.captures.mcpEvidence = nil
 			run.feedback = ""
 		} else if projected.content == rawContent {
 			run.evidenceBody = rawBody
 			run.feedback = rawFeedback
 		} else {
-			run.evidenceBody = projected.content
+			run.evidenceBody = ""
+			run.captures.mcpEvidence = nil
 			run.feedback = ""
 		}
 		run.facts = rawFacts.Merge(projected.facts)

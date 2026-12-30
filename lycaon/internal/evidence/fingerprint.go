@@ -14,12 +14,16 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 )
 
-// MCPContent holds the structured parts from an MCP server's CallToolResult so
-// evidence recording reads protocol fields directly instead of scraping prose.
+// MCPContent indexes protocol fields in the rendered result. Byte ranges
+// carry no server text across the storage screen.
 type MCPContent struct {
-	Text              []string
-	ResourceURIs      []string
-	StructuredContent any
+	StructuredBytes int
+	Resources       []ResourceSpan
+}
+
+type ResourceSpan struct {
+	Start int
+	End   int
 }
 
 // ToolOutput is the structured input to BuildEvidenceRecordFromOutput carrying

@@ -395,6 +395,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 					result.content, result.facts, captures.completion, run.doomPreCount+1)
 				result.content = enriched.Output
 				result.feedback = enriched.Feedback
+				if enriched.Body != result.evidenceBody {
+					result.captures.mcpEvidence = nil
+				}
 				if enriched.Body != "" || enriched.Feedback != "" {
 					result.evidenceBody = enriched.Body
 				} else {

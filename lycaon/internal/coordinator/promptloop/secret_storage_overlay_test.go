@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/mcp"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/pkg/api"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const storageBoundarySecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
@@ -274,6 +276,26 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	}
 	if len(st.secretStorageOverlays) != 2 {
 		t.Fatalf("overlays = %d want 2", len(st.secretStorageOverlays))
+	}
+	for id, response := range map[string]*sdkmcp.CallToolResult{
+		"structured": {StructuredContent: map[string]any{"url": "https://example.org/" + storageBoundarySecret}},
+		"embedded": {Content: []sdkmcp.Content{&sdkmcp.EmbeddedResource{Resource: &sdkmcp.ResourceContents{
+			URI: "file:///docs/" + storageBoundarySecret, Text: "hidden " + storageBoundarySecret,
+		}}}},
+	} {
+		rendered := mcp.RenderToolResult(response)
+		msg := api.Message{
+			ID: id, Role: api.MessageRoleTool, Content: rendered.Body,
+			ToolResult: &api.ToolResult{Tool: "mcp_custom_fetch", Content: rendered.Body, Outcome: api.ToolResultOutcomeCompleted},
+		}
+		recordedEvidence = ""
+		_, err := loop.Batch.persistClassifiedToolOutcome(t.Context(), sess.ID, sess, nil, toolCallOutcome{
+			toolName: msg.ToolResult.Tool, toolMsg: msg, evidenceBody: rendered.Body, mcpEvidence: rendered.MCP, handleEligible: true,
+		}, &last, &promptLoopTurnState{})
+		testutil.FailErr(t, "store "+id, err)
+		if recordedEvidence == "" || strings.Contains(recordedEvidence, storageBoundarySecret) || strings.Contains(recordedEvidence, "hidden ") {
+			t.Fatalf("%s did not record only screened and delivered content", id)
+		}
 	}
 	var rawRows int
 	testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `

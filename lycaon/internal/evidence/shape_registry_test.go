@@ -122,7 +122,7 @@ func TestVerifyURLObservedForOpaqueMCPURL(t *testing.T) {
 	for _, structured := range []bool{false, true} {
 		output := evidence.ToolOutput{Body: body}
 		if structured {
-			output.MCP = &evidence.MCPContent{StructuredContent: map[string]any{"result": map[string]any{"url": want}}}
+			output.MCP = &evidence.MCPContent{StructuredBytes: len(body)}
 		}
 		rec := evidence.BuildEvidenceRecordFromOutput(evidence.CitationRoots{}, "mcp_custom_fetch", nil, output)
 		rec.Handle = evidence.FormatHandle(rec.Kind, 1)
