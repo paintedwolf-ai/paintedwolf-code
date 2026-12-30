@@ -40,6 +40,9 @@ func TestPhaseEnterSecurityRequestsBundledEngines(t *testing.T) {
 	if _, err := reg.Get(unrelatedID); err != nil {
 		t.Fatalf("unrelated candidate %q not registered: %v", unrelatedID, err)
 	}
+	if _, err := scan.SelectedScannerContract(ctx, reg, filepath.Join(root, "lycaon", "test", "testdata", "scan"), unrelatedID, wire.ScanCategoryLint); err != nil {
+		t.Fatalf("unrelated candidate %q lacks a valid lint contract: %v", unrelatedID, err)
+	}
 
 	sqlDB := testdbfixture.Open(t, "phase-enter-bundled.db")
 	run := &wire.WorkflowRun{ID: "run-ingest", SessionID: "session-ingest"}
@@ -180,14 +183,28 @@ func (r bundledIdentityRegistry) Get(id string) (scan.CodeScanner, error) {
 	return r.Impl.Get(id)
 }
 
+func (r bundledIdentityRegistry) unrelatedMeta() scan.ScannerMeta {
+	return scan.ScannerMeta{
+		ID:         r.unrelated.ID(),
+		Categories: r.unrelated.Categories(),
+		Name:       r.unrelated.ID(),
+		Contract: scancatalog.ScannerContract{
+			ScannerID:             r.unrelated.ID(),
+			Engine:                "mock-lint",
+			Driver:                scancatalog.DriverBundled,
+			Scope:                 scancatalog.ScopeSourceHostFloor,
+			DefinitionFingerprint: strings.Repeat("d", 64),
+			EngineSHA256:          strings.Repeat("a", 64),
+			RulesSHA256:           strings.Repeat("b", 64),
+			ExclusionsSHA256:      strings.Repeat("c", 64),
+		},
+	}
+}
+
 func (r bundledIdentityRegistry) List(categories ...wire.ScanCategory) []scan.ScannerMeta {
 	metas := r.Impl.List(categories...)
 	if r.unrelated != nil && (len(categories) == 0 || scanCategoriesOverlap(r.unrelated.Categories(), categories)) {
-		metas = append(metas, scan.ScannerMeta{
-			ID:         r.unrelated.ID(),
-			Categories: r.unrelated.Categories(),
-			Name:       r.unrelated.ID(),
-		})
+		metas = append(metas, r.unrelatedMeta())
 	}
 	return metas
 }
@@ -209,11 +226,7 @@ func (r bundledIdentityRegistry) ListForProject(ctx context.Context, projectDir 
 		}
 	}
 	if r.unrelated != nil && (len(categories) == 0 || scanCategoriesOverlap(r.unrelated.Categories(), categories)) {
-		metas = append(metas, scan.ScannerMeta{
-			ID:         r.unrelated.ID(),
-			Categories: r.unrelated.Categories(),
-			Name:       r.unrelated.ID(),
-		})
+		metas = append(metas, r.unrelatedMeta())
 	}
 	return metas
 }
