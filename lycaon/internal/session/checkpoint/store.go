@@ -319,9 +319,7 @@ func (s *Store) truncatedMarkerPath(sessionID, anchorMessageID string) (string, 
 	return filepath.Join(dir, truncatedMarkerFile), true
 }
 
-// PersistTruncatedMarker writes an on-disk incomplete marker so the checkpoint
-// stays marked truncated across a restart even if reference persistence fails.
-func (s *Store) PersistTruncatedMarker(sessionID, anchorMessageID string) {
+func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
 	if s == nil {
 		return
 	}
@@ -370,13 +368,12 @@ func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID st
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
 		return err
 	}
 	man, err := s.Load(ctx, sessionID, anchorMessageID)
 	if err != nil {
-		if ctx.Err() == nil {
-			s.PersistTruncatedMarker(sessionID, anchorMessageID)
-		}
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
 		return err
 	}
 	if man.Truncated && !s.hasTruncatedMarker(sessionID, anchorMessageID) {
@@ -384,9 +381,7 @@ func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID st
 	}
 	man.Truncated = true
 	if err := s.write(ctx, man); err != nil {
-		if ctx.Err() == nil {
-			s.PersistTruncatedMarker(sessionID, anchorMessageID)
-		}
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
 		return err
 	}
 	s.clearTruncatedMarker(sessionID, anchorMessageID)
