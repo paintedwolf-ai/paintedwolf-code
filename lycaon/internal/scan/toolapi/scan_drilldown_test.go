@@ -388,13 +388,13 @@ func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
 	testutil.FailErr(t, "canonical", err)
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
-	runScan := func(id, scanner string, at time.Time, findings []wire.SecurityFinding) {
+	runScan := func(id, scanner, snapID string, at time.Time, findings []wire.SecurityFinding) {
 		t.Helper()
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), wire.CodeScan{
 			ID: id, CanonicalPath: canonical, ScannerID: scanner,
 			Categories: []wire.ScanCategory{wire.ScanCategorySAST},
 			Status:     wire.CodeScanStatusPending, CreatedAt: at,
-			SourceSnapshotID: "snap-" + id,
+			SourceSnapshotID: snapID,
 		}, nil, ""))
 		claimed, err := store.Runs.ClaimNext(t.Context())
 		testutil.FailErr(t, "claim "+id, err)
@@ -409,9 +409,9 @@ func TestScanPackQueryReturnsFixedFindingsSince(t *testing.T) {
 		RuleID: "r1", Level: wire.FindingLevelHigh, Fingerprints: wire.SecurityFindingFingerprints{Primary: "fp-fixed"}, Message: "fixed issue",
 		Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 5}},
 	}
-	runScan("scan-sast-1", "lycaon-sast", t0, []wire.SecurityFinding{fixedFinding})
-	runScan("scan-sast-2", "lycaon-sast", t0.Add(time.Minute), nil)
-	runScan("scan-sca-1", "lycaon-sca", t0.Add(2*time.Minute), nil)
+	runScan("scan-sast-1", "lycaon-sast", "snap-before", t0, []wire.SecurityFinding{fixedFinding})
+	runScan("scan-sast-2", "lycaon-sast", "snap-after", t0.Add(time.Minute), nil)
+	runScan("scan-sca-1", "lycaon-sca", "snap-after", t0.Add(2*time.Minute), nil)
 
 	tctx := scanToolContext("sess-1", projectDir)
 	out, err := reg.Run(t.Context(), "scan_query", map[string]any{

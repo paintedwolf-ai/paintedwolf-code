@@ -3,6 +3,8 @@ package toolapi
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,9 +42,62 @@ func (v ResultViews) runScanPack(
 		return "", err
 	}
 	selectionFault := ""
-	selected := scanbase.SelectedScanners(ctx, scannerReg, projectDir).Scanners(func(cause *scancatalog.UnreadSelectionError) {
-		selectionFault = cause.Error()
-	})
+	var selected []scanbase.ScannerMeta
+	var matchedAny bool
+	if _, isProjectReg := scannerReg.(scanbase.ProjectScannerRegistry); !isProjectReg {
+		if vl, ok := scannerReg.(interface {
+			ListVisible(...api.ScanCategory) ([]scanbase.ScannerMeta, error)
+		}); ok {
+			visible, listErr := vl.ListVisible()
+			if listErr != nil {
+				return "", fmt.Errorf("load scanner inventory: %w", listErr)
+			}
+			selected = visible
+			categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
+			if err != nil {
+				return "", scanbase.FormatPackReject(&scanbase.PackReject{
+					Code: policycode.ScanPackCategoryInvalid,
+					Data: map[string]any{
+						"detail":           err.Error(),
+						"valid_categories": packCategoryHintList(selected),
+					},
+				}, rejectFmt)
+			}
+			for _, meta := range selected {
+				if len(categories) == 0 {
+					matchedAny = true
+					break
+				}
+				for _, want := range categories {
+					if slices.Contains(meta.Categories, want) {
+						matchedAny = true
+						break
+					}
+				}
+				if matchedAny {
+					break
+				}
+			}
+			if !matchedAny {
+				return "", scanbase.FormatPackReject(&scanbase.PackReject{
+					Code: policycode.ScanPackNoHostEngine,
+					Data: map[string]any{
+						"categories":           categoryStrings(categories),
+						"project_dir":          scanRootDisplay(tctx),
+						"engines":              strings.Join(ScannerIDs(selected), ", "),
+						"scan_no_engines":      len(ScannerIDs(selected)) == 0,
+						"scan_selection_fault": selectionFault,
+						"valid_categories":     packCategoryHintList(selected),
+					},
+				}, rejectFmt)
+			}
+		}
+	}
+	if !matchedAny {
+		selected = scanbase.SelectedScanners(ctx, scannerReg, projectDir).Scanners(func(cause *scancatalog.UnreadSelectionError) {
+			selectionFault = cause.Error()
+		})
+	}
 	categories, err := scanbase.ParseScanCategoryArgs(args["categories"])
 	if err != nil {
 		return "", scanbase.FormatPackReject(&scanbase.PackReject{
@@ -53,18 +108,20 @@ func (v ResultViews) runScanPack(
 			},
 		}, rejectFmt)
 	}
-	if _, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...); err != nil {
-		return "", scanbase.FormatPackReject(&scanbase.PackReject{
-			Code: policycode.ScanPackNoHostEngine,
-			Data: map[string]any{
-				"categories":           categoryStrings(categories),
-				"project_dir":          scanRootDisplay(tctx),
-				"engines":              strings.Join(ScannerIDs(selected), ", "),
-				"scan_no_engines":      len(ScannerIDs(selected)) == 0,
-				"scan_selection_fault": selectionFault,
-				"valid_categories":     packCategoryHintList(selected),
-			},
-		}, rejectFmt)
+	if !matchedAny {
+		if _, err := scanbase.RequireSelectedScanners(ctx, scannerReg, projectDir, categories...); err != nil {
+			return "", scanbase.FormatPackReject(&scanbase.PackReject{
+				Code: policycode.ScanPackNoHostEngine,
+				Data: map[string]any{
+					"categories":           categoryStrings(categories),
+					"project_dir":          scanRootDisplay(tctx),
+					"engines":              strings.Join(ScannerIDs(selected), ", "),
+					"scan_no_engines":      len(ScannerIDs(selected)) == 0,
+					"scan_selection_fault": selectionFault,
+					"valid_categories":     packCategoryHintList(selected),
+				},
+			}, rejectFmt)
+		}
 	}
 	paths, err := resolveScanPaths(ctx, args["paths"], tctx)
 	if err != nil {

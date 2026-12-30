@@ -102,9 +102,10 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	}
 	rootIDs := passRootIDMap(scopedPass.RequiredRoots)
 	out := ScanPackToolResult{
-		PassID:  scopedPass.ID,
-		ScanIDs: make([]string, 0, len(scopedPass.Members)),
-		PerScan: make([]ScanPackPerScan, 0, len(scopedPass.Members)),
+		PassID:          scopedPass.ID,
+		ScanIDs:         make([]string, 0, len(scopedPass.Members)),
+		PerScan:         make([]ScanPackPerScan, 0, len(scopedPass.Members)),
+		SelectionUnread: options.selectionFault,
 	}
 	var (
 		missing               []string

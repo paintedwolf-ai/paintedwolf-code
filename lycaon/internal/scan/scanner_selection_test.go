@@ -47,7 +47,7 @@ func TestUnreadableSelectionIsNotTakenForNoScanner(t *testing.T) {
 			}
 
 			full := &fullScanRecorder{}
-			err := (&scan.WorkflowObligation{Triggers: triggers, Full: full}).OnPhaseEnter(t.Context(), nil, t.TempDir(), map[string]any{
+			err := (&scan.WorkflowObligation{Triggers: triggers, Full: full}).OnPhaseEnter(t.Context(), nil, 0, t.TempDir(), map[string]any{
 				"categories": []any{string(api.ScanCategorySAST)}, "full": true,
 			})
 			if !errors.Is(err, want) || len(full.scannerIDs) != len(last) {

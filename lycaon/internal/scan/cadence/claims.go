@@ -333,7 +333,7 @@ func (b claimBook) claimOwedPassesLocked(
 			row.DispatchToken = uuid.NewString()
 			row.ClaimHeartbeatAt = now
 			row.DispatchPassID = pass.ID
-			row.DispatchPaths = nil
+			row.DispatchPaths = unionOwedPaths(row.DispatchPaths, row.DesiredPaths)
 			row.DispatchTrigger = pass.Trigger
 			if next, hasNext := nextOwedPass(owedByScanner[row.ScannerID], pass.ID); hasNext {
 				row.DesiredPassID = next.ID
