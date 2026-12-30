@@ -5,35 +5,61 @@ use std::collections::VecDeque;
 
 const EXE: &str = "/opt/painted-wolf-code/bin/painted-wolf-code";
 
-struct Scripted(VecDeque<Result<Output, QueryReason>>);
+struct Scripted(VecDeque<(&'static str, Vec<&'static str>, Result<Output, QueryReason>)>);
 impl Reader for Scripted {
-    fn read(&mut self, _: &str, _: &[&str]) -> Result<Output, QueryReason> {
-        self.0.pop_front().expect("unexpected package-manager query")
+    fn read(&mut self, program: &str, args: &[&str]) -> Result<Output, QueryReason> {
+        let (want_program, want_args, result) = self.0.pop_front().expect("unexpected package-manager query");
+        assert_eq!(program, want_program, "unexpected package-manager program");
+        assert_eq!(args, want_args.as_slice(), "unexpected args for {program}");
+        result
+    }
+}
+impl Drop for Scripted {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert!(
+                self.0.is_empty(),
+                "unconsumed scripted package-manager replies remaining: {}",
+                self.0.len()
+            );
+        }
     }
 }
 
-fn scripted(outputs: Vec<Result<Output, QueryReason>>) -> Scripted { Scripted(outputs.into()) }
+fn scripted(outputs: Vec<(&'static str, Vec<&'static str>, Result<Output, QueryReason>)>) -> Scripted { Scripted(outputs.into()) }
 fn exit(code: i32, stdout: &str) -> Result<Output, QueryReason> { Ok(Output { code, stdout: stdout.into() }) }
 fn fresh_cache() -> &'static OnceLock<Option<InstalledPackage>> { Box::leak(Box::new(OnceLock::new())) }
 
+const DPKG: &str = "/usr/bin/dpkg-query";
+const RPM: &str = "/usr/bin/rpm";
+const PACMAN: &str = "/usr/bin/pacman";
+fn dpkg_s() -> Vec<&'static str> { vec!["-S", EXE] }
+fn dpkg_w(pkg: &'static str) -> Vec<&'static str> { vec!["-W", "-f=${Version}", pkg] }
+fn rpm_qf() -> Vec<&'static str> { vec!["-qf", "--qf", "%{NAME}\t%{VERSION}\n", EXE] }
+fn pacman_qoq() -> Vec<&'static str> { vec!["-Qoq", "--", EXE] }
+
 #[test]
 fn every_manager_reporting_no_owner_is_unpackaged() {
-    let mut reader = scripted(vec![exit(1, ""), Err(QueryReason::AdapterUnavailable), exit(1, "")]);
+    let mut reader = scripted(vec![
+        (DPKG, dpkg_s(), exit(1, "")),
+        (RPM, rpm_qf(), Err(QueryReason::AdapterUnavailable)),
+        (PACMAN, pacman_qoq(), exit(1, "")),
+    ]);
     assert_eq!(owner(Path::new(EXE), &mut reader), Ok(None));
 }
 
 #[test]
 fn an_unanswered_or_unreadable_database_is_never_unpackaged() {
     for (outputs, reason) in [
-        (vec![Err(QueryReason::TimedOut)], QueryReason::TimedOut),
-        (vec![Err(QueryReason::OutputLimit)], QueryReason::OutputLimit),
-        (vec![Err(QueryReason::QueryFailed)], QueryReason::QueryFailed),
-        (vec![exit(2, "")], QueryReason::QueryFailed),
-        (vec![exit(1, ""), exit(0, "painted-wolf-code\t1.0.2\nother\t1.0\n")], QueryReason::InvalidResponse),
-        (vec![exit(1, ""), Err(QueryReason::AdapterUnavailable), Err(QueryReason::TimedOut)], QueryReason::TimedOut),
-        (vec![exit(0, &format!("painted-wolf-code:amd64, other: {EXE}\n"))], QueryReason::InvalidResponse),
-        (vec![exit(0, &format!("painted-wolf-code: {EXE}\n")), Err(QueryReason::TimedOut)], QueryReason::TimedOut),
-        (vec![exit(0, &format!("painted-wolf-code: {EXE}\n")), exit(1, "")], QueryReason::QueryFailed),
+        (vec![(DPKG, dpkg_s(), Err(QueryReason::TimedOut))], QueryReason::TimedOut),
+        (vec![(DPKG, dpkg_s(), Err(QueryReason::OutputLimit))], QueryReason::OutputLimit),
+        (vec![(DPKG, dpkg_s(), Err(QueryReason::QueryFailed))], QueryReason::QueryFailed),
+        (vec![(DPKG, dpkg_s(), exit(2, ""))], QueryReason::QueryFailed),
+        (vec![(DPKG, dpkg_s(), exit(1, "")), (RPM, rpm_qf(), exit(0, "painted-wolf-code\t1.0.2\nother\t1.0\n"))], QueryReason::InvalidResponse),
+        (vec![(DPKG, dpkg_s(), exit(1, "")), (RPM, rpm_qf(), Err(QueryReason::AdapterUnavailable)), (PACMAN, pacman_qoq(), Err(QueryReason::TimedOut))], QueryReason::TimedOut),
+        (vec![(DPKG, dpkg_s(), exit(0, &format!("painted-wolf-code:amd64, other: {EXE}\n")))], QueryReason::InvalidResponse),
+        (vec![(DPKG, dpkg_s(), exit(0, &format!("painted-wolf-code: {EXE}\n"))), (DPKG, dpkg_w("painted-wolf-code"), Err(QueryReason::TimedOut))], QueryReason::TimedOut),
+        (vec![(DPKG, dpkg_s(), exit(0, &format!("painted-wolf-code: {EXE}\n"))), (DPKG, dpkg_w("painted-wolf-code"), exit(1, ""))], QueryReason::QueryFailed),
     ] {
         assert_eq!(owner(Path::new(EXE), &mut scripted(outputs)), Err(reason));
     }
@@ -42,11 +68,14 @@ fn an_unanswered_or_unreadable_database_is_never_unpackaged() {
 #[test]
 fn unknown_ownership_is_not_cached_and_the_next_request_queries_again() {
     let cache = fresh_cache();
-    let timed_out = resolve(cache, || owner(Path::new(EXE), &mut scripted(vec![Err(QueryReason::TimedOut)])));
+    let timed_out = resolve(cache, || owner(Path::new(EXE), &mut scripted(vec![(DPKG, dpkg_s(), Err(QueryReason::TimedOut))])));
     assert_eq!(timed_out, Ownership::Unknown(QueryReason::TimedOut));
     assert_eq!(timed_out.package(), None);
     let found = resolve(cache, || {
-        owner(Path::new(EXE), &mut scripted(vec![exit(0, &format!("painted-wolf-code: {EXE}\n")), exit(0, "1.0.2")]))
+        owner(Path::new(EXE), &mut scripted(vec![
+            (DPKG, dpkg_s(), exit(0, &format!("painted-wolf-code: {EXE}\n"))),
+            (DPKG, dpkg_w("painted-wolf-code"), exit(0, "1.0.2")),
+        ]))
     });
     let package = found.package().expect("the retry establishes the owner");
     assert_eq!((package.family, package.name.as_str(), package.version.as_str()), (PackageFamily::Deb, "painted-wolf-code", "1.0.2"));
