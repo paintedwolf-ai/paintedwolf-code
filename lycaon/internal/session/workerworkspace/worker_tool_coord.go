@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -187,7 +186,6 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	relPath = sessioncheckpoint.NormalizePath(relPath)
 	if relPath == "" {
 		return nil
 	}
@@ -219,7 +217,12 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	}
 	res, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
 	if err == nil && res != nil {
-		m.Touches.reserve(tctx.Identity.WorkerJobID, relPath, res.BlockedBy[relPath])
+		for _, path := range res.Reserved {
+			m.Touches.reserve(tctx.Identity.WorkerJobID, path, "")
+		}
+		for _, path := range res.Blocked {
+			m.Touches.reserve(tctx.Identity.WorkerJobID, path, res.BlockedBy[path])
+		}
 	}
 	return err
 }

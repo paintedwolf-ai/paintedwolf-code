@@ -3,7 +3,6 @@ package call
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -61,18 +60,13 @@ func registerHandoffReservationTools(reg *tools.DefaultRegistry, deps HandoffToo
 	})
 }
 
-// reservationTargets places reserved paths in the session's active root. Only
-// normalized project-relative paths name files.
 func reservationTargets(tctx tools.ToolContext, paths []string) []agentpresence.Target {
-	rootID := strings.TrimSpace(tctx.Source.ActiveRootID)
-	if rootID == "" {
-		return nil
-	}
-	out := make([]agentpresence.Target, 0, len(paths))
+	scope := folderScope{active: tctx.Source.ActiveRootID, roots: tctx.Source.Roots}
+	var targets []agentpresence.Target
 	for _, raw := range paths {
-		if path, err := NormalizeRelativePath(raw); err == nil {
-			out = append(out, agentpresence.Target{RootID: rootID, Path: path})
+		if file, err := scope.bind(raw); err == nil {
+			targets = append(targets, agentpresence.Target{RootID: file.rootID, Path: file.rel})
 		}
 	}
-	return out
+	return targets
 }

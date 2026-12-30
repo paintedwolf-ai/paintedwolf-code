@@ -2559,11 +2559,12 @@ WHERE wj.status = 'held'
 
 -- Inter-agent call path reservations.
 CREATE TABLE IF NOT EXISTS call_reservations (
+    root_id TEXT NOT NULL REFERENCES project_roots(id) ON DELETE CASCADE,
     path TEXT NOT NULL,
     agent TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     created_at TEXT NOT NULL,
-    PRIMARY KEY (path, agent)
+    PRIMARY KEY (root_id, path, agent)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_call_reservations_session ON call_reservations(session_id);
 

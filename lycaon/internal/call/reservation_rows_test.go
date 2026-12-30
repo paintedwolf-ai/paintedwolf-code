@@ -33,7 +33,7 @@ type reservationBench struct {
 func newReservationBench(t *testing.T) *reservationBench {
 	t.Helper()
 	b := &reservationBench{db: openCallTestDB(t)}
-	b.calls = call.NewSQLManager(b.db, call.StoreSessionLookup{Get: func(context.Context, string) (string, error) { return "/tmp/a", nil }})
+	b.calls = call.NewSQLManager(b.db)
 	b.rows = call.NewReservationRows(b.calls, b)
 	b.records = recordcommits.New(b.db, db.New(b.db), recordcommits.Options{Services: map[string]recordcommits.Service{reservationService: b.rows}})
 	return b
@@ -251,7 +251,7 @@ func TestReservationsAreWholeOrNothing(t *testing.T) {
 // A request without a readable prepared value names no job, so it is not applied.
 func TestReservationNeedsItsPreparedJob(t *testing.T) {
 	b := newReservationBench(t)
-	for _, prepared := range []string{"", "{", "{}", `{"path":"a.go","job_id":"job-a","session_id":"sess-a","project_dir":"/tmp/a","later":1}`} {
+	for _, prepared := range []string{"", "{", "{}", `{"path":"a.go","job_id":"job-a","session_id":"sess-a","root_id":"root","rel":"a.go","later":1}`} {
 		r := reserveRow("a.go")
 		r.Prepared = []byte(prepared)
 		if err := b.rows.Validate(t.Context(), nil, recordcommits.Commit{}, recordcommits.Owed{}, []recordrelations.WriteRequest{r}); !errors.Is(err, recordcommits.ErrPreparedUnreadable) {
@@ -260,7 +260,18 @@ func TestReservationNeedsItsPreparedJob(t *testing.T) {
 	}
 }
 
-func TestNormalizeRelativePathIdempotentAndPreservesSpaces(t *testing.T) {
+func TestReservationsAreIdempotentAndPreserveSpaces(t *testing.T) {
+	m := call.NewSQLManager(openCallTestDB(t))
+	reserve := func(raw string) (string, error) {
+		result, err := m.Reserve(t.Context(), "sess-a", []string{raw}, "agent")
+		if err != nil {
+			return "", err
+		}
+		if len(result.Reserved) != 1 {
+			t.Fatalf("reserve %q: %+v", raw, result)
+		}
+		return result.Reserved[0], nil
+	}
 	valid := []struct {
 		raw  string
 		want string
@@ -274,21 +285,21 @@ func TestNormalizeRelativePathIdempotentAndPreservesSpaces(t *testing.T) {
 		{"./src/main.go", "src/main.go"},
 	}
 	for _, tc := range valid {
-		got, err := call.NormalizeRelativePath(tc.raw)
+		got, err := reserve(tc.raw)
 		if err != nil {
-			t.Fatalf("NormalizeRelativePath(%q) unexpected error: %v", tc.raw, err)
+			t.Fatalf("reserve(%q) unexpected error: %v", tc.raw, err)
 		}
 		if got != tc.want {
-			t.Errorf("NormalizeRelativePath(%q) = %q, want %q", tc.raw, got, tc.want)
+			t.Errorf("reserve(%q) = %q, want %q", tc.raw, got, tc.want)
 		}
-		again, err := call.NormalizeRelativePath(got)
+		again, err := reserve(got)
 		if err != nil || again != got {
-			t.Errorf("NormalizeRelativePath(%q) not idempotent: got %q err %v", got, again, err)
+			t.Errorf("reserve(%q) not idempotent: got %q err %v", got, again, err)
 		}
 	}
 	for _, invalid := range []string{"", ".", "../escape.go", "/abs/path.go"} {
-		if got, err := call.NormalizeRelativePath(invalid); err == nil {
-			t.Errorf("NormalizeRelativePath(%q) = %q, want error", invalid, got)
+		if got, err := reserve(invalid); err == nil {
+			t.Errorf("reserve(%q) = %q, want error", invalid, got)
 		}
 	}
 
