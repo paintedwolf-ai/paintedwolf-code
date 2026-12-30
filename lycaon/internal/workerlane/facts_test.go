@@ -206,8 +206,10 @@ func TestIdleRefreshLeavesARunningRoundsLane(t *testing.T) {
 
 func TestMigratedLandingHoldsTheLaneUntilItSettles(t *testing.T) {
 	for _, newer := range []bool{false, true} {
-		f := newRoundFixture(t)
-		_, err := f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET checkpoint_id = NULL, legacy_folder_holders = 1 WHERE job_id = 'job-1'")
+		f := newAdmittedFixture(t)
+		_, err := f.db.ExecContext(t.Context(), "INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-1','job-1','complete','2026-11-12T00:00:00Z')")
+		testutil.FailErr(t, "insert migrated result", err)
+		_, err = f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET settled_at=created_at, legacy_folder_holders=1 WHERE job_id='job-1'")
 		testutil.FailErr(t, "migrate result without sealed checkpoint", err)
 		if newer {
 			f.round(t, "job-2", "result-2", "cp-job-2")

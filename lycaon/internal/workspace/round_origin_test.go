@@ -22,7 +22,7 @@ func recordedLane(t *testing.T) (string, workspace.JobMeta) {
 		Roots:              []workspace.JobMetaRoot{{ID: "app", Path: t.TempDir(), Label: "app", IsPrimary: true}},
 		SnapshotComplete:   true,
 		JobMetaPreparation: workspace.JobMetaPreparation{PreparationKind: adapter.PreparationMaterialized},
-		JobMetaLineage:    workspace.JobMetaLineage{ParentCheckpointIDs: []string{"base"}},
+		JobMetaLineage:     workspace.JobMetaLineage{ParentCheckpointIDs: []string{"base"}},
 	}
 	testutil.FailErr(t, "record lane", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), meta))
 	return root, meta
