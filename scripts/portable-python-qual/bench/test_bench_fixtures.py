@@ -193,3 +193,21 @@ class BenchmarkSummaryTest(unittest.TestCase):
             self.assertIn("Missing clean matching wazero control", markdown)
             self.assertIn("Missing same-variant wazero control (`original`)", markdown)
             self.assertNotIn("-> **PASS", markdown)
+
+    def test_rejects_receipt_without_warm_runs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            receipts_dir = Path(temporary) / "receipts"
+            receipts_dir.mkdir()
+            mac_ctrl = perf_receipt("mac-baseline", "darwin", "wazero", 30000, 25000)
+            mac_cand = perf_receipt("mac-no-warm", "darwin", "native-aot", 4000, 4000)
+            mac_cand["warm_runs"] = []
+            linux_ctrl = perf_receipt("linux-no-warm-ctrl", "linux", "wazero", 1000, 500)
+            linux_ctrl["warm_runs"] = []
+            linux_cand = perf_receipt("linux-cand", "linux", "native-aot", 1000, 500)
+            for index, receipt in enumerate((mac_ctrl, mac_cand, linux_ctrl, linux_cand)):
+                (receipts_dir / f"{index}.json").write_text(json.dumps(receipt), encoding="utf-8")
+            markdown = self.invoke(receipts_dir)
+            self.assertIn("`mac-no-warm` vs `mac-baseline`", markdown)
+            self.assertIn("-> **FAIL**", markdown)
+            self.assertIn("Missing same-variant wazero control (`original`)", markdown)
+            self.assertNotIn("-> **PASS", markdown)
