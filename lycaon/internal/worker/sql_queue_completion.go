@@ -353,5 +353,9 @@ func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) 
 // MarkOutcomeDelivered records that a settled round's outcome reached its
 // coordinator.
 func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	return q.store.MarkOutcomeDelivered(ctx, jobID)
+	if err := q.store.MarkOutcomeDelivered(ctx, jobID); err != nil {
+		return err
+	}
+	q.NotifyRunnable()
+	return nil
 }
