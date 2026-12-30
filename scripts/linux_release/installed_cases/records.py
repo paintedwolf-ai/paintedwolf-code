@@ -82,6 +82,10 @@ def retain(binding: dict, capability: str, case: str, evidence_root: Path, statu
         raise ValueError("installed case evidence stream exceeds its contract")
     document = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
                        capability=capability, case=case, status=status, observations=observations)
+    if isinstance(binding.get("environment_id"), str) and binding["environment_id"]:
+        document["environment_id"] = binding["environment_id"]
+    if isinstance(binding.get("variant_id"), str) and binding["variant_id"]:
+        document["variant_id"] = binding["variant_id"]
     document_raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
     if len(document_raw) > MAX_OBSERVATION_BYTES or len(document_raw) + sum(map(len, streams.values())) > MAX_CASE_BYTES:
         raise ValueError("installed case observations exceed the aggregate evidence contract")

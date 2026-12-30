@@ -70,34 +70,36 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         self.campaign = {**copy.deepcopy(self.final), "results": []}
         capabilities = {item["id"] for item in self.catalog["capabilities"]}
         for row in expand(self.catalog):
-            cases = []
+            row_variants = passed_variants(environment, row["capability"], capabilities)
+            row_cases = []
             for case in row["cases"]:
-                rel = f"{row['capability']}/{case}/execution.json"
-                dest = self.root / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                journal = {
-                    "format_version": 1,
-                    "source_commit": SOURCE,
-                    "artifact": artifact,
-                    "capability": row["capability"],
-                    "case": case,
-                    "status": "passed",
-                    "observations": {},
-                }
-                raw = (json.dumps(journal, sort_keys=True) + "\n").encode("utf-8")
-                dest.write_bytes(raw)
-                cases.append({
-                    "id": case,
-                    "status": "passed",
-                    "evidence": [{"path": rel, "sha256": hashlib.sha256(raw).hexdigest()}],
-                })
+                case_evidence = []
+                for idx, variant in enumerate(row_variants):
+                    journal = {
+                        "format_version": 1,
+                        "source_commit": SOURCE,
+                        "artifact": copy.deepcopy(artifact),
+                        "environment_id": row["environment"],
+                        "variant_id": variant["id"],
+                        "capability": row["capability"],
+                        "case": case,
+                        "status": "passed",
+                        "observations": {},
+                    }
+                    rel = f"target-{idx}/{row['capability']}/{case}/execution.json"
+                    jpath = self.root / rel
+                    jpath.parent.mkdir(parents=True, exist_ok=True)
+                    raw = (json.dumps(journal, sort_keys=True) + "\n").encode()
+                    jpath.write_bytes(raw)
+                    case_evidence.append({"path": rel, "sha256": hashlib.sha256(raw).hexdigest()})
+                row_cases.append({"id": case, "status": "passed", "evidence": case_evidence})
             self.campaign["results"].append({
                 "row_id": row["id"], "source_commit": SOURCE, "artifact_id": "candidate",
                 "tier": row["tier"], "execution": "native", "status": "passed",
                 "environment_facts": {key: "recorded fixture fact"
                                       for key in self.catalog["recorded_environment_facts"]},
-                "cases": cases,
-                "variants": passed_variants(environment, row["capability"], capabilities),
+                "cases": row_cases,
+                "variants": row_variants,
             })
 
     def report(self):
@@ -177,6 +179,75 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         self.campaign["artifacts"].append(extra)
         self.assertFalse(self.report()["accepted"])
 
+    def test_rebuilt_artifact_cannot_reuse_old_execution_journal_and_requires_planned_variants(self):
+        row_meta = expand(self.catalog)[0]
+        case_id = row_meta["cases"][0]
+        cap = row_meta["capability"]
+        env_id = row_meta["environment"]
+        planned_variants = [v["id"] for v in variants(
+            self.catalog["environments"][0], cap, {c["id"] for c in self.catalog["capabilities"]}
+        )]
+
+        # 1. Rebuilt artifact with different sha256 (same artifact id & source commit) must be rejected.
+        stale_artifact = copy.deepcopy(self.final["artifacts"][0])
+        stale_artifact["identity"]["sha256"] = "e" * 64
+        stale_journal = {
+            "format_version": 1,
+            "source_commit": SOURCE,
+            "artifact": stale_artifact,
+            "environment_id": env_id,
+            "variant_id": planned_variants[0],
+            "capability": cap,
+            "case": case_id,
+            "status": "passed",
+            "observations": {},
+        }
+        journal_path = self.root / cap / case_id / "execution.json"
+        journal_path.parent.mkdir(parents=True, exist_ok=True)
+        raw = (json.dumps(stale_journal, sort_keys=True) + "\n").encode()
+        journal_path.write_bytes(raw)
+
+        original = copy.deepcopy(self.campaign)
+        self.campaign["results"][0]["cases"][0]["evidence"] = [
+            {"path": f"{cap}/{case_id}/execution.json", "sha256": hashlib.sha256(raw).hexdigest()}
+        ]
+        result = self.report()
+        self.assertFalse(
+            result["accepted"],
+            "rebuilt artifact with different sha256 must not be admitted with an old execution.json",
+        )
+        self.assertTrue(
+            any("artifact" in err for err in result["rows"][0]["errors"]),
+            f"expected artifact mismatch error, got {result['rows'][0]['errors']}",
+        )
+
+        # 2. Missing a planned variant's execution.json must be rejected.
+        self.campaign = copy.deepcopy(original)
+        self.assertGreater(len(self.campaign["results"][1]["cases"][0]["evidence"]), 1)
+        self.campaign["results"][1]["cases"][0]["evidence"].pop()
+        result_missing = self.report()
+        self.assertFalse(result_missing["accepted"])
+        self.assertTrue(
+            any("planned variants" in err for err in result_missing["rows"][1]["errors"]),
+            f"expected missing planned variant error, got {result_missing['rows'][1]['errors']}",
+        )
+
+        # 3. A failed per-record execution.json cannot be masked by a passed case status.
+        self.campaign = copy.deepcopy(original)
+        failed_journal = copy.deepcopy(stale_journal)
+        failed_journal["artifact"] = copy.deepcopy(self.final["artifacts"][0])
+        failed_journal["status"] = "failed"
+        failed_path = self.root / "failed-rec" / cap / case_id / "execution.json"
+        failed_path.parent.mkdir(parents=True, exist_ok=True)
+        raw_fail = (json.dumps(failed_journal, sort_keys=True) + "\n").encode()
+        failed_path.write_bytes(raw_fail)
+        self.campaign["results"][0]["cases"][0]["evidence"] = [
+            {"path": f"failed-rec/{cap}/{case_id}/execution.json", "sha256": hashlib.sha256(raw_fail).hexdigest()}
+        ]
+        result_failed = self.report()
+        self.assertFalse(result_failed["accepted"])
+        self.assertEqual(result_failed["rows"][0]["status"], "failed")
+
     def test_unknown_duplicate_missing_or_mismatched_fields_refuse(self):
         original = copy.deepcopy(self.campaign)
         mutations = [
@@ -206,8 +277,7 @@ class LinuxInstalledResultsTests(unittest.TestCase):
         self.assertFalse(self.report()["accepted"])
 
     def test_retained_bytes_and_directory_boundary_are_verified(self):
-        first_path = self.root / self.campaign["results"][0]["cases"][0]["evidence"][0]["path"]
-        first_path.write_text("changed\n")
+        self.proof.write_text("changed\n")
         with self.assertRaises(ValueError):
             self.report()
         record = self.campaign["results"][0]["cases"][0]["evidence"][0]
