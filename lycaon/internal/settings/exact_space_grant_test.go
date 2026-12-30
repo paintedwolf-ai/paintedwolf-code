@@ -71,9 +71,10 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 			testutil.FailErr(t, "PutGlobal balanced", store.PutGlobal(ApprovalConfig{Posture: gate.PostureBalanced}))
 			approvalGate := NewRuleApprovalGate(store, emptySources()).(*RuleApprovalGate)
 
+			exists := true
 			// 1. Once (unpersisted PathAccessPlan / ProtectedPathGrant)
 			if tc.tree {
-				subj, err := pathgrant.FileToolSubject("write", tc.allow, pathgrant.AccessWrite, true)
+				subj, err := pathgrant.FileToolSubject("write", tc.allow, pathgrant.AccessWrite, &exists)
 				testutil.FailErr(t, "FileToolSubject", err)
 				subj.Folder = true
 				plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, fileAction(tc.allow), hitl.WithPathDecision(askDecision(api.GateOutsideRootsWrite)))
@@ -82,7 +83,7 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 					t.Fatalf("once plan option did not preserve exact path %q: %+v", tc.allow, plan.Options)
 				}
 			} else {
-				offers := GrantedPathOffers(fileAction(tc.allow), gate.FileTarget{Path: tc.allow, Mode: gate.ModeWrite, Exists: true}, askDecision(api.GateOutsideRootsWrite), nil)
+				offers := GrantedPathOffers(fileAction(tc.allow), gate.FileTarget{Path: tc.allow, Mode: gate.ModeWrite, Exists: &exists}, askDecision(api.GateOutsideRootsWrite), nil)
 				if len(offers) == 0 || offers[0].Grant.Predicate.Path == nil || offers[0].Grant.Predicate.Path.Path != tc.allow {
 					t.Fatalf("once offer did not preserve exact path %q: %+v", tc.allow, offers)
 				}
@@ -100,7 +101,11 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 					Path:     &pathgrant.Path{Path: tc.allow, Access: pathgrant.AccessWrite, Tree: tc.tree},
 				},
 			}
-			testutil.FailErr(t, "RecordApprovalGrant session", approvalGate.RecordApprovalGrant(sessionGrant))
+			applied, err := approvalGate.ApplyGrant(sessionGrant)
+			testutil.FailErr(t, "ApplyGrant session", err)
+			if !applied {
+				t.Fatal("session grant was not applied")
+			}
 			if !approvalGate.GrantCovers(fileAction(tc.probe)) {
 				t.Fatalf("session grant must cover %q", tc.probe)
 			}
@@ -130,7 +135,11 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 			permGrant.ID = "perm-" + tc.name
 			permGrant.Scope = hitl.ApprovalGrantScopeDevice
 			permGrant.GrantedByPersonID = testutil.HostOwner().ID
-			testutil.FailErr(t, "RecordApprovalGrant permanent", permGate.RecordApprovalGrant(permGrant))
+			applied, err = permGate.ApplyGrant(permGrant)
+			testutil.FailErr(t, "ApplyGrant permanent", err)
+			if !applied {
+				t.Fatal("permanent grant was not applied")
+			}
 
 			reloadedStore, err := NewApprovalStoreAt(permStorePath)
 			testutil.FailErr(t, "reload ApprovalStoreAt", err)
