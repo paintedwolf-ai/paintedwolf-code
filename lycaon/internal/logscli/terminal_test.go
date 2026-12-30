@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/creack/pty"
 	"github.com/lycaon/lycaon/internal/logview"
 )
 
@@ -49,8 +50,51 @@ func TestIsTerminalWriterUsesSuppliedDestination(t *testing.T) {
 		t.Fatalf("open %s: %v", os.DevNull, err)
 	}
 	defer func() { _ = devNull.Close() }()
-	if got, want := isTerminalWriter(devNull), logview.IsTTY(devNull); got != want {
-		t.Fatalf("isTerminalWriter(%s) = %v, want %v", os.DevNull, got, want)
+	if isTerminalWriter(devNull) || logview.IsTTY(devNull) {
+		t.Fatalf("isTerminalWriter(%s) = %v, IsTTY = %v, want false for non-terminal char device", os.DevNull, isTerminalWriter(devNull), logview.IsTTY(devNull))
+	}
+
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Skipf("pty.Open unavailable: %v", err)
+	}
+	defer func() {
+		_ = ptmx.Close()
+		_ = tty.Close()
+	}()
+	if !isTerminalWriter(tty) || !logview.IsTTY(tty) {
+		t.Fatalf("isTerminalWriter(pty) = %v, IsTTY = %v, want true", isTerminalWriter(tty), logview.IsTTY(tty))
+	}
+}
+
+func TestColorEnabledFollowsSuppliedWriter(t *testing.T) {
+	cfg := logview.Config{Color: "auto"}
+	var f flags
+
+	var buf bytes.Buffer
+	if f.colorEnabled(cfg, &buf) {
+		t.Fatal("colorEnabled(auto, &bytes.Buffer{}) = true, want false")
+	}
+
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open %s: %v", os.DevNull, err)
+	}
+	defer func() { _ = devNull.Close() }()
+	if f.colorEnabled(cfg, devNull) {
+		t.Fatalf("colorEnabled(auto, %s) = true, want false", os.DevNull)
+	}
+
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		t.Skipf("pty.Open unavailable: %v", err)
+	}
+	defer func() {
+		_ = ptmx.Close()
+		_ = tty.Close()
+	}()
+	if !f.colorEnabled(cfg, tty) {
+		t.Fatal("colorEnabled(auto, pty) = false, want true")
 	}
 }
 

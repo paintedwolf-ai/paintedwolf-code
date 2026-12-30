@@ -1,6 +1,7 @@
 package logview
 
 import (
+	"io"
 	"os"
 	"strconv"
 )
@@ -18,13 +19,18 @@ func NewPalette(enabled bool) Palette {
 	return Palette{enabled: enabled}
 }
 
-// IsTTY reports whether f is a terminal.
+// IsTTY reports whether f is backed by a real terminal.
 func IsTTY(f *os.File) bool {
-	info, err := f.Stat()
-	if err != nil {
+	if f == nil {
 		return false
 	}
-	return info.Mode()&os.ModeCharDevice != 0
+	return isTerminalFD(f.Fd())
+}
+
+// IsTerminalWriter reports whether w is an *os.File backed by a real terminal.
+func IsTerminalWriter(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && IsTTY(f)
 }
 
 func (p Palette) wrap(code, s string) string {
