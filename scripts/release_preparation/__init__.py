@@ -199,7 +199,10 @@ def find(repository: str, commit: str, prepared: dict, *, fetch=None, run_id: in
         if (run.get("event") not in TRUSTED_EVENTS or not isinstance(run.get("head_sha"), str)
                 or not on_main(repository, run["head_sha"])):
             continue
-        record = decode(fetch(row["id"]))
+        try:
+            record = decode(fetch(row["id"]))
+        except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError):
+            continue
         retained = list(pages(f"repos/{repository}/actions/runs/{run['id']}/artifacts", "artifacts"))
         if accepted(record, run, retained, repository, commit, tree, expected):
             return record

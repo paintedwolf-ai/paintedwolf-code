@@ -100,6 +100,16 @@ class ProcessTests(unittest.TestCase):
                  patch.object(process.urllib.request, "build_opener", return_value=client):
                 observed = installation.observe("1.1.0")
             self.assertEqual(observed is not None, accepted)
+        # Unowned parent PID must be refused before health check.
+        client = unittest.mock.Mock()
+        with patch.object(installation, "capture_owned"), \
+             patch.object(process, "read_json", return_value={"pid": 10, "port": 1234}), \
+             patch.object(process, "process_identity", side_effect=lambda pid: {10: "engine", 99: "other"}.get(pid)), \
+             patch.object(process.subprocess, "run", return_value=unittest.mock.Mock(stdout="99", returncode=0)), \
+             patch.object(process.urllib.request, "build_opener", return_value=client):
+            self.assertIsNone(installation.observe("1.1.0"))
+        self.assertEqual(installation.last_observation["state"], "app_not_owned")
+        client.open.assert_not_called()
 
     def test_a_retiring_engine_is_retried_when_it_exits_during_parent_inspection(self):
         installation = self.installation()
