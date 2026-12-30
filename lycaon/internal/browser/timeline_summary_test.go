@@ -170,6 +170,10 @@ func TestBracketingMaskCoversTextOnEitherSideOfAFrame(t *testing.T) {
 	samples := []regionSample{{wallMS: 100}, {wallMS: 200}, {wallMS: 300}}
 	masks := make([]captureprojection.RasterMask, len(rects))
 	for i, r := range rects {
+		spans := make([]captureprojection.TextSpan, len(secret))
+		for pos := range len(secret) {
+			spans[pos] = captureprojection.TextSpan{Start: pos, End: pos + 1, Rects: []captureprojection.Rect{r}}
+		}
 		mask, err := projector.ScreenRegions(
 			t.Context(),
 			captureprojection.Scope{},
@@ -177,11 +181,14 @@ func TestBracketingMaskCoversTextOnEitherSideOfAFrame(t *testing.T) {
 			40,
 			[]captureprojection.Region{{
 				Text:  secret,
-				Spans: []captureprojection.TextSpan{{Start: 0, End: len(secret), Rects: []captureprojection.Rect{r}}},
+				Spans: spans,
 			}},
 			true,
 		)
 		testutil.FailErr(t, "screen sample region", err)
+		if mask.Empty() {
+			t.Fatalf("sample %d produced an empty mask", i)
+		}
 		masks[i] = mask
 	}
 
