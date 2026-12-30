@@ -173,20 +173,34 @@ func TestSuiteRetainsResultsAndStopsOnModelMismatch(t *testing.T) {
 			if mismatch {
 				model = "different"
 			}
-			suite := &Suite{ID: "suite", Digest: "digest", root: root, Cases: []SuiteCase{{CorpusTask: CorpusTask{ID: "case", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}}}}
+			suite := &Suite{
+				ID: "suite", Digest: "digest", root: root,
+				Cases: []SuiteCase{
+					{CorpusTask: CorpusTask{ID: "case-1", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}},
+					{CorpusTask: CorpusTask{ID: "case-2", Prompt: "inspect"}, Project: ".", ReadOnly: true, Outcomes: []string{"Useful answer"}},
+				},
+			}
 			out := filepath.Join(t.TempDir(), "report.json")
-			opts := SuiteOptions{LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 1}, Suite: suite, ExpectedModel: model, Label: "test", Output: out}
+			opts := SuiteOptions{LiveOptions: LiveOptions{AllowLive: true, BaseURL: server.URL, Token: "fixture", CaptureDir: capture, Runs: 2}, Suite: suite, ExpectedModel: model, Label: "test", Output: out}
 			report, err := RunSuite(t.Context(), opts)
 			if mismatch != (err != nil) {
 				t.Fatalf("run error = %v, mismatch=%v, cases=%+v", err, mismatch, report.Cases)
 			}
-			if posts != 1 || len(report.Cases) != 1 || report.Cases[0].Final != "Useful answer" {
-				t.Fatalf("lost case result: %+v", report)
+			if mismatch {
+				if posts != 1 || len(report.Cases) != 1 || report.Cases[0].Final != "Useful answer" {
+					t.Fatalf("model mismatch did not stop later cases and runs: posts=%d report=%+v", posts, report)
+				}
+			} else if posts != 4 || len(report.Cases) != 4 || report.Cases[0].Final != "Useful answer" {
+				t.Fatalf("matching suite posts=%d cases=%d, want 4/4: %+v", posts, len(report.Cases), report)
 			}
 			stored, err := LoadSuiteReport(out)
 			testutil.FailErr(t, "read retained report", err)
-			if stored.PromptTokens != 22 {
-				t.Fatalf("tokens=%d", stored.PromptTokens)
+			wantTokens := 4 * 22
+			if mismatch {
+				wantTokens = 22
+			}
+			if stored.PromptTokens != wantTokens {
+				t.Fatalf("tokens=%d, want %d", stored.PromptTokens, wantTokens)
 			}
 			if !mismatch && stored.Cases[0].Status != "review_required" {
 				t.Fatal("tool completion must not fabricate an outcome pass")

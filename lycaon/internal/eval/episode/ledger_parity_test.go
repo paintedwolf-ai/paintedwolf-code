@@ -145,10 +145,15 @@ func assertEvidenceParity(t *testing.T, f parityFixture, goFacts, pyFacts Eviden
 	if pyFacts.Allowance == nil || goFacts.Allowance == nil || *pyFacts.Allowance != *goFacts.Allowance {
 		t.Fatalf("allowance mismatch: py=%+v go=%+v", pyFacts.Allowance, goFacts.Allowance)
 	}
-	if len(pyFacts.Sessions) != len(goFacts.Sessions) || len(pyFacts.Workers) != len(goFacts.Workers) || len(pyFacts.Verification) != len(goFacts.Verification) {
-		t.Fatalf("collection counts mismatch: py=(%d,%d,%d) go=(%d,%d,%d)",
+	if len(pyFacts.Sessions) != len(goFacts.Sessions) || len(pyFacts.Sessions) != 2 ||
+		len(pyFacts.Workers) != len(goFacts.Workers) || len(pyFacts.Workers) != 1 ||
+		len(pyFacts.Verification) != len(goFacts.Verification) || len(pyFacts.Verification) != 1 {
+		t.Fatalf("collection counts mismatch: py=(%d,%d,%d) go=(%d,%d,%d), want (2,1,1)",
 			len(pyFacts.Sessions), len(pyFacts.Workers), len(pyFacts.Verification),
 			len(goFacts.Sessions), len(goFacts.Workers), len(goFacts.Verification))
+	}
+	if pyFacts.Verification[0].RecordID != "ev-1" || pyFacts.Verification[0].GateVerdict != "passed" {
+		t.Fatalf("verification record incomplete: %+v", pyFacts.Verification[0])
 	}
 	if pyFacts.Workers[0].ID != goFacts.Workers[0].ID || pyFacts.Workers[0].MergeStatus != goFacts.Workers[0].MergeStatus {
 		t.Fatalf("worker mismatch: py=%+v go=%+v", pyFacts.Workers[0], goFacts.Workers[0])
@@ -164,7 +169,9 @@ func assertEvidenceParity(t *testing.T, f parityFixture, goFacts, pyFacts Eviden
 			goRoot = s
 		}
 	}
-	if len(pyRoot.Messages) != len(goRoot.Messages) || len(pyRoot.Messages) != 2 || len(pyRoot.Messages[0].ToolCalls) != 1 || len(pyRoot.Invocations) != len(goRoot.Invocations) {
+	if len(pyRoot.Messages) != len(goRoot.Messages) || len(pyRoot.Messages) != 2 || len(pyRoot.Messages[0].ToolCalls) != 1 ||
+		len(pyRoot.Invocations) != len(goRoot.Invocations) || len(pyRoot.Invocations) != 1 ||
+		pyRoot.Invocations[0].ToolCallID != "c1" || pyRoot.Invocations[0].ToolName != "read" {
 		t.Fatalf("root session mismatch: py=%+v go=%+v", pyRoot, goRoot)
 	}
 	if !pyFacts.Snapshots[f.exactSnapID].MatchesDelivered || !goFacts.Snapshots[f.exactSnapID].MatchesDelivered {
