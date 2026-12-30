@@ -68,12 +68,7 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (_ *Reader, e
 	}
 	s.program = true
 	child, cancel := context.WithCancel(ctx)
-	r := &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}
-	if err = sqlconn.LimitRows(r.Conn(), ReaderRowLimit); err != nil {
-		cancel()
-		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
-	}
-	return r, nil
+	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
 }
 
 // Conn returns the reader's pinned SQLite connection.
@@ -255,9 +250,9 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 			cur.err = &diagnostic{err}
 			return
 		}
-		cur.LastRowID = s.rowID
+		cur.LastRowID = s.connected.rowID
 		if cur.isDML {
-			cur.RowCount = s.changes
+			cur.RowCount = s.connected.changes
 		}
 	}()
 	select {
@@ -325,7 +320,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 	defer func() { c.captureCoverage(c.reader.s.records.StatementCoverage()) }()
 	if !c.isDML {
 		c.HasRows = true
-		c.LastRowID = c.reader.s.rowID
+		c.LastRowID = c.reader.s.connected.rowID
 		close(c.ready)
 		for {
 			select {
@@ -364,10 +359,14 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return c.Guard(func() error { return nil })
 	}
 	c.HasRows = true
-	c.LastRowID = c.reader.s.rowID
-	if c.isDML {
-		c.RowCount = 0
+	// RETURNING exposes the insert ID before the final row count is known.
+	if err := sqlconn.Access(c.reader.Conn(), func(raw sqlconn.Control) error {
+		_, c.LastRowID = raw.StatementEffects()
+		return nil
+	}); err != nil {
+		return err
 	}
+	c.RowCount = 0
 	close(c.ready)
 	var pendingErr error
 	for {

@@ -826,3 +826,29 @@ func TestPythonMutationDoorSymlinkRenameAndRemove(t *testing.T) {
 		t.Fatalf("link-moved still exists after RemovePath: %v", err)
 	}
 }
+
+func TestPythonMutationDoorKeepsReplacementKind(t *testing.T) {
+	for _, folder := range []bool{false, true} {
+		t.Run(fmt.Sprintf("folder=%t", folder), func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "selected")
+			ledger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+			tc := provenanceCtx(root, ledger.fakeSourceLedger)
+			tc.Source.SourceLedger = ledger
+			door := NewPythonMutationDoor(tc, []pythondocuments.HostRootConfig{{ID: "r1", Dir: root}})
+			req := pythondocuments.PublishDeleteRequest{Target: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "selected"}, IsDir: folder}
+			if folder {
+				testutil.FailErr(t, "install competing file", os.WriteFile(path, []byte("new"), 0600))
+			} else {
+				req.BaseRevision.DiskSHA256 = pythondocuments.SHA256Hex([]byte("old"))
+				testutil.FailErr(t, "install competing directory", os.Mkdir(path, 0700))
+			}
+			if _, err := door.RemovePath(t.Context(), req); err == nil {
+				t.Error("accepted changed kind")
+			}
+			if _, err := os.Lstat(path); err != nil || len(ledger.Records()) != 0 {
+				t.Fatalf("replacement changed or attributed: %v, %v", err, ledger.Records())
+			}
+		})
+	}
+}

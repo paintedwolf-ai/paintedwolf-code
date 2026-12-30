@@ -52,8 +52,6 @@ type session struct {
 	progress   progress
 	connected  connected
 	pending    []pendingOutput
-	changes    int64
-	rowID      int64
 	reader     *Cursor
 	params     Parameters
 	arguments  []any

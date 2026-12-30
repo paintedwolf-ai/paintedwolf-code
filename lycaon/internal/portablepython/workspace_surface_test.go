@@ -149,7 +149,7 @@ def run_surface(connect_fn):
     # 4. Still-live unread RETURNING at explicit commit vs abandoned (del) with
     # NO intervening statement, both unread and partly consumed.
     rcur_live = db.execute("INSERT INTO items(name, qty) VALUES (?, ?) RETURNING name, qty", ("ret_live", 70))
-    obs["ret_live_before"] = (rcur_live.rowcount, db.in_transaction)
+    obs["ret_live_before"] = (rcur_live.rowcount, rcur_live.lastrowid, db.in_transaction)
     try:
         db.commit()
         raise AssertionError("expected OperationalError on live unread RETURNING at commit")

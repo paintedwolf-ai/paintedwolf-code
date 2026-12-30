@@ -283,7 +283,7 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof) (err err
 		s.store.tx.mark(deps)
 		s.store.tx.writes++
 		if !p.DDL {
-			s.store.tx.affected += s.changes
+			s.store.tx.affected += s.connected.changes
 		}
 	}
 	if p.Explain == 0 && len(p.Writes) != 0 {

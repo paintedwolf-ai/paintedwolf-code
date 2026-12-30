@@ -1,7 +1,10 @@
 # What each exception and warning of Python's sqlite3 module says when a session
 # database raises it. The module names them by key.
 uri: A session database takes no file address. Pass its name by itself.
-options: A session database takes no connection options. Pass its name by itself.
+options: A session database accepts only the isolation_level and autocommit keyword options.
+isolation_type: Use a string or None for isolation_level.
+isolation_value: Set isolation_level to an empty string, DEFERRED, IMMEDIATE or EXCLUSIVE.
+autocommit: Set autocommit to True, False or sqlite3.LEGACY_TRANSACTION_CONTROL.
 request_cut: The request did not reach the host in full. Send a shorter statement or fewer parameters.
 no_answer: The host did not answer about this database. Run the statement again once. If it still fails, report the failed step.
 limit: The result is too large, or this program has read as much from session databases as one run may. Select fewer rows or columns.
@@ -13,6 +16,6 @@ closed_cursor: This cursor is closed. Starting another statement on its connecti
 sql_text: The SQL must be a string.
 parameter: A parameter must be None, an integer of at most 64 bits, a finite float, a string or bytes.
 parameter_names: The keys of a parameter mapping must be strings.
-parameter_list: Parameters must be a tuple, a list or a mapping.
+parameter_list: Pass parameters as a tuple, a list, a row or a mapping.
 batch_size: The number of rows must be an integer of zero or more.
 no_column: The row has no column with this name. Its keys method lists the names.

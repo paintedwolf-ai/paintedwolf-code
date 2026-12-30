@@ -32,16 +32,19 @@ func workspaceFetch(t *testing.T, s *workspaceSession, id string, count int) fet
 }
 
 func TestWorkspaceFetchPages(t *testing.T) {
-	open := func(t *testing.T, sql string) (*workspaceSession, *deviceProbe, string) {
+	query := func(t *testing.T, s *workspaceSession, sql string) string {
 		t.Helper()
-		d, p := newDeviceProbe(t)
-		s := d.session
 		connected, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/src.db"})
 		testutil.FailErr(t, "connect", err)
 		id := connected.Connection
 		_, _, err = s.handle(workspaceRequestFrame{Action: "execute", Connection: id, SQL: sql})
 		testutil.FailErr(t, "execute", err)
-		return s, p, id
+		return id
+	}
+	open := func(t *testing.T, sql string) (*workspaceSession, *deviceProbe, string) {
+		t.Helper()
+		d, p := newDeviceProbe(t)
+		return d.session, p, query(t, d.session, sql)
 	}
 	t.Run("mixed blobs", func(t *testing.T) {
 		s, _, id := open(t, "VALUES (zeroblob(15000)), (zeroblob(120000))")
@@ -54,6 +57,22 @@ func TestWorkspaceFetchPages(t *testing.T) {
 	// Each row fits alone. Escaping the ampersands takes their combined
 	// size over a page, so the second row must survive until the next fetch.
 	const escaped = "SELECT 1, replace(hex(zeroblob(50000)), '0', '&') UNION ALL SELECT 2, replace(hex(zeroblob(50000)), '0', '&')"
+	t.Run("independent connections", func(t *testing.T) {
+		s, _, first := open(t, escaped)
+		second := query(t, s, strings.Replace(escaped, "SELECT 2", "SELECT 3", 1))
+		for _, id := range []string{first, second} {
+			page := workspaceFetch(t, s, id, 2)
+			if page.Done || len(page.Rows) != 1 || page.Rows[0][0].Data != "1" {
+				t.Fatalf("expected one row with another pending, got %d rows, done=%t", len(page.Rows), page.Done)
+			}
+		}
+		for id, want := range map[string]string{first: "2", second: "3"} {
+			page := workspaceFetch(t, s, id, 2)
+			if !page.Done || len(page.Rows) != 1 || page.Rows[0][0].Data != want {
+				t.Fatalf("expected final row %s, got %d rows, done=%t", want, len(page.Rows), page.Done)
+			}
+		}
+	})
 	for _, finish := range []string{"fetch", "close", "revoke"} {
 		t.Run(finish, func(t *testing.T) {
 			s, p, id := open(t, escaped)

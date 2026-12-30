@@ -1,4 +1,3 @@
-from collections.abc import Sequence as _Sequence
 # Painted Wolf Code extension to CPython's original sqlite3.dbapi2 above.
 """Managed paths in the bundled CPython sqlite3 package.
 
@@ -14,6 +13,7 @@ import re as _re
 import warnings as _warnings
 import weakref as _weakref
 from collections import deque as _deque
+from collections.abc import Sequence as _Sequence
 
 from _sqlite3 import (
     DatabaseError,
@@ -53,8 +53,8 @@ def _validate_isolation(value):
         key = value.upper()
         if key in _isolation_levels:
             return _isolation_levels[key]
-        raise ValueError("invalid value for isolation_level")
-    raise TypeError("isolation_level must be str or None")
+        raise ValueError(_words["isolation_value"])
+    raise TypeError(_words["isolation_type"])
 
 
 def _validate_autocommit(value):
@@ -62,7 +62,9 @@ def _validate_autocommit(value):
         return value
     if type(value) is int and value == LEGACY_TRANSACTION_CONTROL:
         return LEGACY_TRANSACTION_CONTROL
-    raise ValueError("autocommit must be True, False, or sqlite3.LEGACY_TRANSACTION_CONTROL")
+    raise ValueError(_words["autocommit"])
+
+
 # Assembly defines _namespace above from the host's own grammar.
 _reserved = _re.compile(rf"[@$](?:{_namespace})(?:\Z|[/\\])")
 
@@ -97,7 +99,7 @@ _error_classes = {
 
 def _raise_host_error(result):
     kind = result.get("error_class")
-    if kind == "partial" or result.get("error") == "partial":
+    if kind == "partial":
         raise PartialResultError(_words["partial"])
     code = result.get("code") or ""
     exc = _error_classes.get(kind, OperationalError)(_words.get(result["error"], result["error"]))
@@ -115,8 +117,6 @@ def _request(action, **fields):
             result = _json.loads(channel.read().decode())
     except (OSError, UnicodeError, _json.JSONDecodeError):
         raise DatabaseError(_words["no_answer"]) from None
-    if result.get("error"):
-        _raise_host_error(result)
     return result
 
 
@@ -137,11 +137,11 @@ def _encode(value):
 def _encode_params(parameters):
     if isinstance(parameters, dict):
         if not all(isinstance(k, str) for k in parameters):
-            raise TypeError("expected named parameters")
+            raise TypeError(_words["parameter_names"])
         return {"named": {k: _encode(v) for k, v in parameters.items()}}
-    if isinstance(parameters, (list, tuple)):
+    if isinstance(parameters, (list, tuple, _Row, Row)):
         return {"values": [_encode(v) for v in parameters]}
-    raise TypeError("expected a tuple, list or mapping")
+    raise TypeError(_words["parameter_list"])
 
 
 def _decode(cell):
@@ -175,9 +175,8 @@ class _Connection(_Resource):
         self._isolation_level = isolation_level
         self._autocommit = autocommit
         self._in_transaction = False
-        reply = _request("connect", root=root)
+        reply = self._call("connect", root=root)
         self._id = reply["connection"]
-        self._in_transaction = bool(reply.get("in_transaction", False))
         if self._autocommit is False:
             self._call("begin", connection=self._id)
 
@@ -185,15 +184,7 @@ class _Connection(_Resource):
         return self._cursor_ref() if self._cursor_ref is not None else None
 
     def _call(self, action, **fields):
-        try:
-            payload = _json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
-            with open(_device, "r+b", buffering=0) as channel:
-                if channel.write(payload) != len(payload):
-                    raise DatabaseError("incomplete request")
-                channel.seek(0)
-                result = _json.loads(channel.read().decode())
-        except (OSError, UnicodeError, _json.JSONDecodeError):
-            raise DatabaseError("workspace unavailable") from None
+        result = _request(action, **fields)
         if "in_transaction" in result:
             self._in_transaction = bool(result["in_transaction"])
         if result.get("error"):
@@ -234,7 +225,7 @@ class _Connection(_Resource):
     def autocommit(self, value):
         ac = _validate_autocommit(value)
         if not self._id:
-            raise ProgrammingError("closed connection")
+            raise ProgrammingError(_words["closed_connection"])
         prev = self._autocommit
         self._autocommit = ac
         if ac is True and prev is not True and self._in_transaction:
@@ -263,7 +254,7 @@ class _Connection(_Resource):
 
     def commit(self):
         if not self._id:
-            raise ProgrammingError("closed connection")
+            raise ProgrammingError(_words["closed_connection"])
         if self._autocommit is True:
             return
         if self._has_live_dml_cursor():
@@ -309,7 +300,7 @@ class _Connection(_Resource):
             self._cursor_ref = None
             if cursor is not None:
                 cursor._closed, cursor._id = True, None
-            _request("close", connection=key)
+            self._call("close", connection=key)
 
 
 @_Sequence.register
@@ -407,9 +398,9 @@ class _Cursor(_Resource):
 
     def executemany(self, sql, seq_of_parameters):
         if self._closed or not self.connection._id:
-            raise ProgrammingError("closed cursor")
+            raise ProgrammingError(_words["closed_cursor"])
         if type(sql) is not str:
-            raise TypeError("expected SQL string")
+            raise TypeError(_words["sql_text"])
         it = iter(seq_of_parameters)
         self.connection._retire()
         self._closed = False
