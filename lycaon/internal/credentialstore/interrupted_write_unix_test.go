@@ -28,15 +28,22 @@ func TestInterruptedCiphertextReplacementPreservesCommittedNamespaces(t *testing
 		}
 		return
 	case "writer":
-		// The pipe blocks the replacement inside its copy loop after the prefix
-		// reached the staged file. The candidate is an actual encrypted vault.
-		candidate, err := os.ReadFile(path + ".candidate")
-		testutil.FailErr(t, "read candidate ciphertext", err)
-		source := io.MultiReader(bytes.NewReader(candidate[:64]), ciphertextBarrier{os.Stdin})
-		_, err = fseffect.Replace(fseffect.ReplaceRequest{
-			Location: fseffect.PathLocation(path), Source: source, Mode: fileMode, DirMode: 0o700,
-		})
-		t.Fatalf("replacement returned before interruption: %v", err)
+		// Interrupt the production backend commit inside fseffect.Replace after
+		// the first 64 bytes of real encrypted ciphertext reach the staged file.
+		origReplace := replaceVaultFile
+		replaceVaultFile = func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
+			raw, err := io.ReadAll(req.Source)
+			if err != nil {
+				return fseffect.Result{}, err
+			}
+			if len(raw) <= 64 {
+				t.Fatalf("committed ciphertext too short: %d bytes", len(raw))
+			}
+			req.Source = io.MultiReader(bytes.NewReader(raw[:64]), ciphertextBarrier{os.Stdin})
+			return origReplace(req)
+		}
+		err := newDevelopmentBackend(path, NamespaceManagedSecrets).Set("next", "fixture")
+		t.Fatalf("production commit returned before interruption: %v", err)
 	}
 	dir := t.TempDir()
 	path = filepath.Join(dir, VaultBasename)
@@ -45,10 +52,6 @@ func TestInterruptedCiphertextReplacementPreservesCommittedNamespaces(t *testing
 	}
 	before, err := os.ReadFile(path)
 	testutil.FailErr(t, "snapshot committed ciphertext", err)
-	candidatePath := path + ".candidate"
-	testutil.FailErr(t, "seed replacement vault", newDevelopmentBackend(candidatePath, NamespaceManagedSecrets).Set("next", "fixture"))
-	candidate, err := os.ReadFile(candidatePath)
-	testutil.FailErr(t, "capture replacement prefix", err)
 
 	executable, err := os.Executable()
 	testutil.FailErr(t, "find reader and writer", err)
@@ -76,13 +79,17 @@ func TestInterruptedCiphertextReplacementPreservesCommittedNamespaces(t *testing
 	testutil.FailErr(t, "inspect staging directory", err)
 	var partial bool
 	for _, entry := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err == nil && bytes.Equal(data, candidate[:64]) {
+		name := entry.Name()
+		if name == VaultBasename || name == VaultBasename+".lock" || name == filepath.Base(developmentIdentityPath(path)) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err == nil && len(data) == 64 {
 			partial = true
 		}
 	}
 	if !partial {
-		t.Fatal("staged file did not contain exactly the acknowledged ciphertext prefix")
+		t.Fatal("staged file did not contain the acknowledged 64-byte ciphertext prefix")
 	}
 	testutil.FailErr(t, "kill interrupted writer", writer.Process.Kill())
 	if err := writer.Wait(); err == nil {
