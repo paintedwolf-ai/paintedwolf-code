@@ -448,6 +448,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 			}
 
 			actions = nil
+			h.git("stash", "push", "-m", "stub-target")
 			pop := h.exec("git", "stash", "pop")
 			if (pop.err != nil) != tc.wantErr {
 				t.Fatalf("pop err = %v, wantErr=%v", pop.err, tc.wantErr)
@@ -539,5 +540,89 @@ func TestStashPopPrintsRemovedEntryID(t *testing.T) {
 	}
 	if !strings.Contains(pop1.stdout, firstOID) || strings.Contains(pop1.stdout, topOID) {
 		t.Fatalf("stash pop stdout = %q, want removed OID %s (not top OID %s)", pop1.stdout, firstOID, topOID)
+	}
+}
+
+func TestFailedGitAddDoesNotRecordStagedPaths(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+
+	// A real failing git add (missing pathspec) returns OperationFailed with err == nil.
+	// Neither the unrelated already-staged file nor the missing path may enter sessionStaged.
+	failed := h.exec("git", "add", "staged.txt", "missing-file.txt")
+	if failed.err != nil || failed.result.Status == 0 {
+		t.Fatalf("expected failed git add, got status=%d err=%v stderr=%q", failed.result.Status, failed.err, failed.stderr)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("failed git add recorded staged paths %v, want empty", got)
+	}
+
+	// Any non-succeeded status (such as conflicts) also must not enter sessionStaged.
+	origGit := h.owners.Git
+	h.owners.Git = stubOperateBackend{
+		Backend: origGit,
+		fn: func(_ context.Context, _ string, _ git.OperationRequest) (git.OperationResult, error) {
+			return git.OperationResult{
+				Available:   true,
+				Attempted:   true,
+				Status:      git.OperationConflicts,
+				ExitCode:    1,
+				Paths:       []string{"a.txt"},
+				Diagnostics: "CONFLICT in a.txt",
+			}, nil
+		},
+	}
+	conflicted := h.exec("git", "add", "a.txt")
+	h.owners.Git = origGit
+	if conflicted.err != nil || conflicted.result.Status == 0 {
+		t.Fatalf("expected conflicted git add failure, got status=%d err=%v", conflicted.result.Status, conflicted.err)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("conflicted git add recorded staged paths %v, want empty", got)
+	}
+}
+
+func TestApplyIndexNonSucceededStageDoesNotRecordStagedPaths(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	h.git("reset", "--hard", "HEAD")
+	h.git("clean", "-fd")
+
+	patch := strings.Join([]string{
+		"diff --git a/a.txt b/a.txt",
+		"--- a/a.txt",
+		"+++ b/a.txt",
+		"@@ -1,3 +1,3 @@",
+		" one",
+		"-two",
+		"+two updated",
+		" three",
+		"",
+	}, "\n")
+	h.write("change.patch", patch)
+
+	origGit := h.owners.Git
+	h.owners.Git = stubOperateBackend{
+		Backend: origGit,
+		fn: func(_ context.Context, _ string, req git.OperationRequest) (git.OperationResult, error) {
+			if req.Kind == "stage" {
+				return git.OperationResult{
+					Available:   true,
+					Attempted:   true,
+					Status:      git.OperationConflicts,
+					ExitCode:    1,
+					Diagnostics: "CONFLICT staging a.txt",
+				}, nil
+			}
+			return origGit.Operate(t.Context(), h.root, req)
+		},
+	}
+	res := h.exec("git", "apply", "--index", "change.patch")
+	h.owners.Git = origGit
+	if res.err != nil || res.result.Status == 0 {
+		t.Fatalf("apply --index with non-succeeded stage = status %d err=%v, want non-zero failure", res.result.Status, res.err)
+	}
+	if got := sessionStaged(h.owners, h.tc.ChatSessionID(), h.root); len(got) != 0 {
+		t.Fatalf("apply --index recorded staged paths %v on non-succeeded stage, want empty", got)
 	}
 }

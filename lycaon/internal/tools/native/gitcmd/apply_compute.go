@@ -447,12 +447,12 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 		}
 		return err
 	}
-	if result.Status == git.OperationFailed {
+	if !result.Status.Succeeded() {
 		if worktreeWritten {
 			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
 		}
 		writeLine(r.stderr, strings.TrimSpace(result.Diagnostics))
-		r.status = 1
+		r.status = max(result.ExitCode, 1)
 		return nil
 	}
 	recordStaged(r.p.owners, tc.ChatSessionID(), r.repo.Root, paths)
