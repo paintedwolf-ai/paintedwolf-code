@@ -41,6 +41,8 @@ type sequenceRun struct {
 	started time.Time
 	timeout *TimeoutError
 
+	interrupted error
+
 	lastExit       int
 	lastPID        int
 	lastServedPID  int
@@ -235,7 +237,7 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 		return
 	}
 
-	timedOut, waitErrs := waitWiredStages(ctx, wired)
+	interrupted, waitErrs := waitWiredStages(ctx, wired)
 	copy(s.waitErrs[group.Start:group.End], waitErrs)
 	for i, stage := range wired {
 		if state := stage.cmd.ProcessState; state != nil {
@@ -245,8 +247,10 @@ func (s *sequenceRun) waitGroup(ctx context.Context, group StageGroup) {
 			s.settled[group.Start+i] = stage.guard.settledProcesses()
 		}
 	}
-	if timedOut {
+	if errors.Is(interrupted, context.DeadlineExceeded) {
 		s.timeout = commandTimeout(ctx, s.started)
+	} else if interrupted != nil {
+		s.interrupted = interrupted
 	}
 	s.lastExit = s.groupExit(group)
 
@@ -411,6 +415,7 @@ func (s *sequenceRun) finalize(buf []byte, truncated bool, maxOut int) (*Pipelin
 		Signal:           s.lastSignal(),
 		Output:           buf,
 		TimedOut:         s.timeout != nil,
+		Interrupted:      s.interrupted,
 		SettledProcesses: settledTotal,
 	}
 	// A stage that never started has no exit status to explain the failure.

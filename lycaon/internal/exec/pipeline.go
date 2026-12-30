@@ -64,6 +64,8 @@ type PipelineResult struct {
 	// Stderr is separate only when requested.
 	Stderr   []byte
 	TimedOut bool
+	// Interrupted records cancellation observed before the stages settled.
+	Interrupted error
 	// SettledProcesses counts processes the host ended when the launch settled
 	// after the command's own processes exited.
 	SettledProcesses int
@@ -461,7 +463,7 @@ func reapWired(stages []wiredStage) {
 	}
 }
 
-func waitWiredStages(runCtx context.Context, wired []wiredStage) (timedOut bool, waitErrs []error) {
+func waitWiredStages(runCtx context.Context, wired []wiredStage) (interrupted error, waitErrs []error) {
 	waitErrs = make([]error, len(wired))
 	waitDone := make(chan struct{})
 	go func() {
@@ -481,12 +483,12 @@ func waitWiredStages(runCtx context.Context, wired []wiredStage) (timedOut bool,
 	select {
 	case <-waitDone:
 	case <-runCtx.Done():
-		timedOut = errors.Is(runCtx.Err(), context.DeadlineExceeded)
+		interrupted = runCtx.Err()
 		// Synchronous teardown keeps the following wait ordered.
 		terminateWired(wired)
 		<-waitDone
 	}
-	return timedOut, waitErrs
+	return interrupted, waitErrs
 }
 
 // RunPipeline executes connected stages and returns the first counted failure.

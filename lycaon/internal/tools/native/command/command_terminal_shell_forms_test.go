@@ -21,10 +21,12 @@ import (
 
 func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
 	cmd, _ := newCommandTool(t)
+	tc := commandToolContext(t.TempDir(), "session-1", "worker-1")
+	tc.Effects.Out = &tools.ToolInvocationOut{}
 	out, err := cmd.Run(context.Background(), map[string]any{
 		"command":          "portable-command-missing-executable",
 		"terminal_capture": map[string]any{},
-	}, commandToolContext(t.TempDir(), "session-1", "worker-1"))
+	}, tc)
 	testutil.FailErr(t, "capture missing program", err)
 	var got struct {
 		ExitCode int    `json:"exit_code"`
@@ -32,7 +34,7 @@ func TestCommandTerminalCaptureMissingProgramUsesShellStatus(t *testing.T) {
 		Tail     string `json:"tail"`
 	}
 	testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(out), &got))
-	if got.ExitCode != 127 || got.OK || !strings.Contains(got.Tail, "bash: portable-command-missing-executable: command not found") {
+	if tc.Effects.Out.Facts.Confine.Applied || got.ExitCode != 127 || got.OK || !strings.Contains(got.Tail, "bash: portable-command-missing-executable: command not found") {
 		t.Fatalf("missing capture result: %s", out)
 	}
 }
@@ -48,10 +50,12 @@ func TestCommandTerminalCaptureExitedNonzeroReportsFailure(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(tc.code), func(t *testing.T) {
 			cmd, _ := newCommandTool(t)
+			call := commandToolContext(t.TempDir(), "session-2", "worker-2")
+			call.Effects.Out = &tools.ToolInvocationOut{}
 			out, err := cmd.Run(t.Context(), map[string]any{
 				"command":          fmt.Sprintf("/bin/sh -c 'echo \"$1\"; exit %d' sh '%s'", tc.code, tc.line),
 				"terminal_capture": map[string]any{},
-			}, commandToolContext(t.TempDir(), "session-2", "worker-2"))
+			}, call)
 			testutil.FailErr(t, "capture exited program", err)
 			var got struct {
 				ExitCode int    `json:"exit_code"`
@@ -59,7 +63,7 @@ func TestCommandTerminalCaptureExitedNonzeroReportsFailure(t *testing.T) {
 				Tail     string `json:"tail"`
 			}
 			testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(out), &got))
-			if got.ExitCode != tc.code || got.OK || !strings.Contains(got.Tail, tc.line) {
+			if !call.Effects.Out.Facts.Confine.Applied || got.ExitCode != tc.code || got.OK || !strings.Contains(got.Tail, tc.line) {
 				t.Fatalf("failed capture result: %s", out)
 			}
 		})
