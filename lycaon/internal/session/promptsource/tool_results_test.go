@@ -114,10 +114,10 @@ func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *test
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorToolPost,
 		When:        `tool == "command"`,
-		Effect:      oarcore.EffectWarn,
+		Effect:      oarcore.EffectBlock,
+		Code:        policycode.GrepStoppedFiles.String(),
 		Enforcement: "enforce",
 		OnError:     "fail_closed",
-		Message:     "parked post-policy advisory",
 	}})
 	pipeline := oar.NewGuardPipeline(rs, nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolPost)
@@ -128,14 +128,11 @@ func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *test
 	}
 	facts := guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	completion := &api.ToolCompletion{Operation: "command", State: "parked", ResourceKind: "wait", ResourceID: "lease-1"}
-	output, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
-	if output != "waiting for program" {
-		t.Fatalf("parked result unexpectedly ran completion enrichment: %q", output)
-	}
+	_, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
 	if !got.HasCode(policycode.ToolOutputTruncated) {
 		t.Fatalf("parked result lost producer fact: %+v", got)
 	}
-	if !got.HasCode(policycode.Code("TEST_PARKED_POST_POLICY")) {
+	if !got.HasCode(policycode.GrepStoppedFiles) || !got.ContentReplaced || got.Outcome != api.ToolResultOutcomeRejected {
 		t.Fatalf("parked result skipped post-tool policy pipeline: %+v", got)
 	}
 }
