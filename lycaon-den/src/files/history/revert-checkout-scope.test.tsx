@@ -1,7 +1,8 @@
 import { PROJECT, ROOTS, resetProjectFilesViewTest, sourceWorkspace } from "../components/project-files-view-test-harness.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { createLycaonClient } from "../../api/client-impl.ts";
+import { createWorktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { invokeCommand, resetDispatcherForTests } from "../../shortcuts/dispatcher.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -16,6 +17,7 @@ import { ProjectFilesView } from "../components/ProjectFilesView.tsx";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { setFilesStagePaneMode, setSidebarScope } from "../review/review-pane.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
+import { workspaceRootCheckout } from "../source/files-checkout-scope.ts";
 import { resolveScope } from "../tree/scope-resolution.ts";
 import { createFileRestoration } from "./file-restoration-commands.ts";
 import { getFileUndoToast, resetFileUndoToastForTests } from "./file-undo-toast.ts";
@@ -209,17 +211,25 @@ it("reverts a matching recorded file through its history and retains the checkou
 
 // Tree rows expose a restore control only for deleted files. Review exposes all three.
 it.each([
-  ["files", "create"], ["review", "create"], ["review", "delete"], ["review", "change"],
-] as const)("runs %s %s and undo through the mounted controls", async (pane, operation) => {
+  ["files", "create", "a"], ["review", "create", "a"], ["review", "delete", "a"],
+  ["review", "change", "a"], ["review", "change", "b"],
+] as const)("runs %s %s and undo through mounted controls with tree %s", async (pane, operation, displayed) => {
   const d = disk(operation, "a");
   const appStore = createAppStore();
   appStore.actions.setSidecarStatus("connected");
+  if (displayed === "b") {
+    const picks = createWorktreeChoiceScope({
+      appStore, client: () => null, activeProjectId: () => null, loadRepos: async () => [],
+    });
+    onTestFinished(picks.dispose);
+    appStore.actions.setGitWorktreeTarget(PROJECT, "", "repo", "b");
+  }
   setSidebarScope(PROJECT, { kind: "commit" });
   const tree = treeViewFixture([treeRow(".", "directory", true), { ...treeRow(path), deleted: operation === "create" }]);
   const client = stubClient({
     ...required(getLycaonClient()), ...tree.client,
     getSourceWorkspace: d.client.getSourceWorkspace,
-    browseProjectSource: vi.fn(async () => ({ workspace_id: "ws-a", root_id: rootId, dir: ".", watch_complete: true, entries: [] })),
+    browseProjectSource: vi.fn(async () => ({ workspace_id: "ws-" + displayed, root_id: rootId, dir: ".", watch_complete: true, entries: [] })),
     listProjectSourceWalk: d.client.listProjectSourceWalk,
     getProjectSourceComparison: d.client.getProjectSourceComparison,
     getProjectSource: d.client.getProjectSource,
@@ -229,6 +239,7 @@ it.each([
   });
   render(() => <ProjectFilesView projectId={PROJECT} appStore={appStore} roots={ROOTS} client={client} />);
   if (pane === "review") setFilesStagePaneMode(PROJECT, "review");
+  await waitFor(() => expect(workspaceRootCheckout(PROJECT, rootId)?.worktreeId).toBe(displayed));
   fireEvent.click(await screen.findByTestId(pane === "review" ? "changes-row-revert" : "files-tree-revert"));
   const undo = await screen.findByTestId("file-undo-action");
   expect(d.files.get("a")).toBe(d.before.get("a"));
