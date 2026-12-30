@@ -182,8 +182,7 @@ func (r Reach) CanReadObject(name string, isRootDB bool) (bool, *NotAvailableErr
 	case ExecutionCommand:
 		allowed = allowed && r.CommandExecution && r.CommandScope != CommandScopeRecords
 	case ExecutionLoopbackProbe:
-		// Readiness probes do not require the broader sandbox kind,
-		// unless an explicit deny rule blocks the kind.
+		// Readiness probes do not require the broader sandbox kind.
 		allowed = r.LoopbackProbe
 	}
 	if !allowed {
@@ -224,7 +223,7 @@ func (top Topology) withoutRows(rel Relation) string {
 }
 
 // CanRead reports whether the actor may read relation name in the database that
-// serves it. A kind that asks first counts: the read itself brings the question.
+// serves it.
 func (r Reach) CanRead(name Name) bool {
 	rel, ok := Lookup(string(name))
 	if !ok {
