@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"io"
 	"sort"
 	"strings"
@@ -49,13 +50,13 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	defer o.mu.Unlock()
 	_, seqs, err := o.run.storedCustody(ctx)
 	if err != nil {
-		return commandprogram.OutputPublished{}, unreadableOrigins(ctx, err)
+		return commandprogram.OutputPublished{}, errors.Join(unreadableOrigins(ctx, err), o.Abandon(context.WithoutCancel(ctx)))
 	}
 	if o.content.Held {
 		if err := o.run.journalOrigins(ctx, []evidence.FileOrigin{{
 			Path: o.path, External: true, URLs: append([]string{}, o.content.URLs...),
 		}}); err != nil {
-			return commandprogram.OutputPublished{}, err
+			return commandprogram.OutputPublished{}, errors.Join(err, o.Abandon(context.WithoutCancel(ctx)))
 		}
 	}
 	published, err := o.StagedOutput.Publish(ctx)
