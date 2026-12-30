@@ -83,9 +83,23 @@ func TestCadenceWriteDoesNotDelayARequestedPass(t *testing.T) {
 	cadence.Tick(ctx)
 	rows, err := store.Series.ListSeriesForPath(ctx, canonical)
 	testutil.FailErr(t, "read series", err)
-	scans, err := store.Reads.ListByCanonicalPath(ctx, canonical)
-	testutil.FailErr(t, "read scans", err)
-	if len(rows) == 0 || len(scans) != len(rows) {
-		t.Fatalf("pass %s started %d scans for %d series", passID, len(scans), len(rows))
+	pass, err := store.FullPasses.FullPass(ctx, passID)
+	testutil.FailErr(t, "read requested pass", err)
+	if pass == nil || len(rows) == 0 || len(pass.Members) != len(rows) {
+		t.Fatalf("pass %s members = %+v, want %d series members", passID, pass, len(rows))
+	}
+	passScans, err := store.FullPasses.PassScans(ctx, passID)
+	testutil.FailErr(t, "read pass scans", err)
+	if len(passScans) != len(rows) {
+		t.Fatalf("pass %s started %d scans for %d series", passID, len(passScans), len(rows))
+	}
+	started := make(map[string]bool, len(passScans))
+	for _, sc := range passScans {
+		started[sc.ScannerID] = true
+	}
+	for _, row := range rows {
+		if !started[row.ScannerID] {
+			t.Fatalf("requested pass %s missing started scan for scanner %s", passID, row.ScannerID)
+		}
 	}
 }

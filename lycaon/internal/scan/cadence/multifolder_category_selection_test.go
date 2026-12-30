@@ -50,7 +50,13 @@ func newPerFolderCategoryFixture(t *testing.T, byPath map[string][]string) (*two
 			return []string{f.dirA, f.dirB}, nil
 		},
 		Runs: func(_ context.Context, id string) (*api.WorkflowRun, error) {
-			return &api.WorkflowRun{ID: id, SessionID: "sess-a", ProjectID: "proj-two"}, nil
+			return &api.WorkflowRun{ID: id, SessionID: "sess-a", ProjectID: "proj-two", CurrentPhase: "survey"}, nil
+		},
+		EntryID: func(_ context.Context, _ string, phase string) (int64, bool, error) {
+			if phase == "survey" {
+				return 42, false, nil
+			}
+			return 0, false, nil
 		},
 	}
 	return f, ob
@@ -64,16 +70,16 @@ func TestWorkflowPhaseEnterSelectsEachFoldersOwnScanners(t *testing.T) {
 	ob.Params = func(_ context.Context, _, _, _ string) (map[string]any, error) {
 		return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
 	}
-	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
+	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two", CurrentPhase: "survey"}
 	params := map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
-	testutil.FailErr(t, "OnPhaseEnter per-folder sast", ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params))
+	testutil.FailErr(t, "OnPhaseEnter per-folder sast", ob.OnPhaseEnter(t.Context(), run, 42, f.dirA, params))
 
 	completeCadenceScans(t, f.svc, f.store)
 
-	passes, err := f.store.FullPasses.FullPassesForWorkflowRun(t.Context(), "wf-a")
-	testutil.FailErr(t, "FullPassesForWorkflowRun", err)
+	passes, err := f.store.FullPasses.FullPassesForWorkflowEntry(t.Context(), "wf-a", 42)
+	testutil.FailErr(t, "FullPassesForWorkflowEntry", err)
 	if len(passes) != 1 {
-		t.Fatalf("passes = %d, want 1", len(passes))
+		t.Fatalf("FullPassesForWorkflowEntry(wf-a, 42) = %d, want 1", len(passes))
 	}
 	got := map[scanbase.FullPassTarget]api.FullPassMemberPhase{}
 	for _, m := range passes[0].Members {
@@ -89,6 +95,12 @@ func TestWorkflowPhaseEnterSelectsEachFoldersOwnScanners(t *testing.T) {
 	if st.Status != api.ObligationStatusComplete {
 		t.Fatalf("status = %s (%s), want complete", st.Status, st.Error)
 	}
+	// Mismatched phase must not fall back to run-wide results when EntryID is wired.
+	otherSt, err := ob.Status(t.Context(), "wf-a", "other_phase")
+	testutil.FailErr(t, "Status other_phase", err)
+	if otherSt.Status != api.ObligationStatusEmpty {
+		t.Fatalf("mismatched phase status = %s (%s), want empty", otherSt.Status, otherSt.Error)
+	}
 }
 
 func TestWorkflowPhaseEnterMissingCategoryOnOneFolderStaysIncomplete(t *testing.T) {
@@ -99,16 +111,16 @@ func TestWorkflowPhaseEnterMissingCategoryOnOneFolderStaysIncomplete(t *testing.
 	ob.Params = func(_ context.Context, _, _, _ string) (map[string]any, error) {
 		return map[string]any{"categories": []any{"sast", "secret"}, "full": true, "gate": "complete"}, nil
 	}
-	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
+	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two", CurrentPhase: "survey"}
 	params := map[string]any{"categories": []any{"sast", "secret"}, "full": true, "gate": "complete"}
-	testutil.FailErr(t, "OnPhaseEnter sast+secret", ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params))
+	testutil.FailErr(t, "OnPhaseEnter sast+secret", ob.OnPhaseEnter(t.Context(), run, 42, f.dirA, params))
 
 	completeCadenceScans(t, f.svc, f.store)
 
-	passes, err := f.store.FullPasses.FullPassesForWorkflowRun(t.Context(), "wf-a")
-	testutil.FailErr(t, "FullPassesForWorkflowRun", err)
+	passes, err := f.store.FullPasses.FullPassesForWorkflowEntry(t.Context(), "wf-a", 42)
+	testutil.FailErr(t, "FullPassesForWorkflowEntry", err)
 	if len(passes) != 1 {
-		t.Fatalf("passes = %d, want 1", len(passes))
+		t.Fatalf("FullPassesForWorkflowEntry(wf-a, 42) = %d, want 1", len(passes))
 	}
 	if cov := passes[0].Coverage(); cov != api.ScanCoveragePartial {
 		t.Fatalf("pass coverage = %s, want partial", cov)
@@ -159,16 +171,16 @@ func TestWorkflowPhaseEnterFolderWithNoScannerForCategoryStaysIncomplete(t *test
 		"A": {"secrets-a"},
 		"B": {"sast-b"},
 	})
-	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
+	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two", CurrentPhase: "survey"}
 	params := map[string]any{"categories": []any{"secret"}, "full": true, "gate": "results_available"}
-	testutil.FailErr(t, "OnPhaseEnter secret only", ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params))
+	testutil.FailErr(t, "OnPhaseEnter secret only", ob.OnPhaseEnter(t.Context(), run, 42, f.dirA, params))
 
 	completeCadenceScans(t, f.svc, f.store)
 
-	passes, err := f.store.FullPasses.FullPassesForWorkflowRun(t.Context(), "wf-a")
-	testutil.FailErr(t, "FullPassesForWorkflowRun", err)
+	passes, err := f.store.FullPasses.FullPassesForWorkflowEntry(t.Context(), "wf-a", 42)
+	testutil.FailErr(t, "FullPassesForWorkflowEntry", err)
 	if len(passes) != 1 {
-		t.Fatalf("passes = %d, want 1", len(passes))
+		t.Fatalf("FullPassesForWorkflowEntry(wf-a, 42) = %d, want 1", len(passes))
 	}
 	if len(passes[0].Members) != 1 || passes[0].Members[0].CanonicalPath != f.pathA || passes[0].Members[0].ScannerID != "secrets-a" {
 		t.Fatalf("members = %+v, want only (dirA, secrets-a)", passes[0].Members)
@@ -193,9 +205,9 @@ func TestWorkflowPhaseEnterUnreadableSettingsReturnsError(t *testing.T) {
 		"A": {"sast-a"},
 		"B": {},
 	})
-	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two"}
+	run := &api.WorkflowRun{ID: "wf-a", SessionID: "sess-a", ProjectID: "proj-two", CurrentPhase: "survey"}
 	params := map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
-	err := ob.OnPhaseEnter(t.Context(), run, 1, f.dirA, params)
+	err := ob.OnPhaseEnter(t.Context(), run, 42, f.dirA, params)
 	if !errors.Is(err, scanbase.ErrSelectionUnread) {
 		t.Fatalf("OnPhaseEnter err = %v, want ErrSelectionUnread", err)
 	}
