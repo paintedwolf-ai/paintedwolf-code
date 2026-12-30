@@ -1545,11 +1545,12 @@ type BoardWorker struct {
 	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
 	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
-	UpdatedAt      string   `json:"updated_at,omitempty"`
-	ReadPaths      []string `json:"read_paths,omitempty"`
-	ReadOmitted    int      `json:"read_omitted,omitempty"`
-	ChangedPaths   []string `json:"changed_paths,omitempty"`
-	ChangedOmitted int      `json:"changed_omitted,omitempty"`
+	UpdatedAt      string             `json:"updated_at,omitempty"`
+	ReadPaths      []string           `json:"read_paths,omitempty"`
+	ReadOmitted    int                `json:"read_omitted,omitempty"`
+	ChangedPaths   []string           `json:"changed_paths,omitempty"`
+	ChangedOmitted int                `json:"changed_omitted,omitempty"`
+	MissingWork    *WorkerMissingWork `json:"missing_work,omitempty"`
 	// Repo-relative paths the worker's live round holds with handoff_reserve.
 	Reservations []string `json:"reservations,omitempty"`
 }
@@ -13369,12 +13370,14 @@ type WorkerHistoryRound struct {
 	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
 	NextRound int `json:"next_round,omitempty"`
 	// Why a round called for at settlement was not admitted. Absent when none was refused.
-	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
-	Result        *WorkerResult          `json:"result,omitempty"`
-	Failure       *WorkerFailure         `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
-	CreatedAt     string                 `json:"created_at"`
-	SettledAt     string                 `json:"settled_at,omitempty"`
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	// Folder that still has the changes of this ended round, because they could not be saved for landing yet.
+	KeptWorkspace string             `json:"kept_workspace,omitempty"`
+	Result        *WorkerResult      `json:"result,omitempty"`
+	Failure       *WorkerFailure     `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
+	CreatedAt     string             `json:"created_at"`
+	SettledAt     string             `json:"settled_at,omitempty"`
 }
 
 // WorkerInstructReceipt
@@ -13426,6 +13429,19 @@ func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
 		value.Workers = []WorkerTask{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// WorkerMissingWork Changes that may be missing from a worker's workspace after an interruption.
+type WorkerMissingWork struct {
+	// Changed paths that were not saved when the round was interrupted.
+	Paths        []string `json:"paths,omitempty"`
+	PathsOmitted int      `json:"paths_omitted,omitempty"`
+	// Some or all of the paths could not be determined.
+	PathsUnknown bool `json:"paths_unknown,omitempty"`
+	// Whether changes are missing could not be read.
+	Unread bool `json:"unread,omitempty"`
+	// Local folders that hold copies of the unsaved changes.
+	Folders []string `json:"folders,omitempty"`
 }
 
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -13493,6 +13509,10 @@ type WorkerResult struct {
 	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
+	// Why the changes of this round could not be saved for landing when it ended.
+	UnsavedChanges string `json:"unsaved_changes,omitempty"`
+	// Parts of a failed or stopped worker's stored record that could not be read when its round ended.
+	UnreadFacts []string `json:"unread_facts,omitempty"`
 }
 
 // WorkerResultBriefingTarget

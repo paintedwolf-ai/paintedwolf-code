@@ -6450,6 +6450,7 @@ export interface components {
             read_omitted?: number;
             changed_paths?: string[];
             changed_omitted?: number;
+            missing_work?: components["schemas"]["WorkerMissingWork"];
             /** @description Repo-relative paths the worker's live round holds with handoff_reserve. */
             reservations?: string[];
         };
@@ -11119,6 +11120,10 @@ export interface components {
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
             /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
             report_evaluated?: boolean;
+            /** @description Why the changes of this round could not be saved for landing when it ended. */
+            unsaved_changes?: string;
+            /** @description Parts of a failed or stopped worker's stored record that could not be read when its round ended. */
+            unread_facts?: ("scope" | "files" | "result" | "failure" | "workspace" | "landing" | "prerequisites" | "times")[];
         };
         /**
          * @description Where a worker job runs.
@@ -11356,6 +11361,8 @@ export interface components {
             workspace_kind?: components["schemas"]["WorkerWorkspaceKind"];
             /** @description Lifecycle of this write overlay; every transition is an explicit event */
             merge_status?: components["schemas"]["WorkerMergeStatus"];
+            /** @description Folder that still has the changes of this ended round, because they could not be saved for landing yet. */
+            kept_workspace?: string;
             /**
              * @description Stable identifier for this write overlay; other dispatches may stack
              *     on it by setting scope.base_overlay_id to this value. Empty for read
@@ -11432,6 +11439,8 @@ export interface components {
             next_round?: number;
             /** @description Why a round called for at settlement was not admitted. Absent when none was refused. */
             next_refused?: components["schemas"]["WorkerRoundNextRefused"];
+            /** @description Folder that still has the changes of this ended round, because they could not be saved for landing yet. */
+            kept_workspace?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
             worker_summary?: components["schemas"]["WorkerSummaryMeta"];
@@ -17684,6 +17693,18 @@ export interface components {
          * @enum {string}
          */
         WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering" | "unreadable";
+        /** @description Changes that may be missing from a worker's workspace after an interruption. */
+        WorkerMissingWork: {
+            /** @description Changed paths that were not saved when the round was interrupted. */
+            paths?: string[];
+            paths_omitted?: number;
+            /** @description Some or all of the paths could not be determined. */
+            paths_unknown?: boolean;
+            /** @description Whether changes are missing could not be read. */
+            unread?: boolean;
+            /** @description Local folders that hold copies of the unsaved changes. */
+            folders?: string[];
+        };
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -36217,6 +36238,7 @@ export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"]
 export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
 export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
+export type WorkerMissingWork = components["schemas"]["WorkerMissingWork"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];

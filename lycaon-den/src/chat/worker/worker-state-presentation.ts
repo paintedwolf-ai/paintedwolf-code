@@ -1,5 +1,6 @@
 import type {
   BoardWorker,
+  WorkerResult,
   WorkerResultDisposition,
   WorkerState,
   WorkerTask,
@@ -142,6 +143,16 @@ export function workerDispositionPresentation(
   }
 }
 
+/** Where a round's changes still are, and why they could not be saved for landing. */
+export function workerKeptChangesLine(
+  worker?: Pick<WorkerTask, "kept_workspace" | "result">,
+): string | undefined {
+  const reason = clipOneLine(worker?.result?.unsaved_changes, 160);
+  if (!worker?.kept_workspace) return reason || undefined;
+  const line = `Changes are still in ${worker.kept_workspace}`;
+  return reason ? `${line} · ${reason}` : line;
+}
+
 /** Unread worker messages not yet read by the coordinator. */
 export function workerUnreadPresentation(
   boardWorker?: BoardWorker,
@@ -152,6 +163,37 @@ export function workerUnreadPresentation(
     count,
     label: count === 1 ? "1 unread message" : `${count} unread messages`,
   };
+}
+
+const UNREAD_FACT_LABEL = {
+  scope: "what it could change",
+  files: "its files",
+  result: "its result",
+  failure: "why it failed",
+  workspace: "its workspace",
+  landing: "whether its changes landed",
+  prerequisites: "what it waited for",
+  times: "its times",
+} as const satisfies Record<NonNullable<WorkerResult["unread_facts"]>[number], string>;
+
+/** What an interruption or a damaged record left unsure about a worker's round. */
+export function workerMissingFactsLine(worker: WorkerTask, boardWorker?: BoardWorker): string | undefined {
+  const unread = worker.result?.unread_facts ?? [];
+  if (unread.length > 0) {
+    return `Stored record unreadable: ${unread.map((fact) => UNREAD_FACT_LABEL[fact]).join(", ")}`;
+  }
+  const missing = boardWorker?.latest_job_id === worker.id ? boardWorker.missing_work : undefined;
+  if (!missing) return undefined;
+  const hasReadable = Boolean(missing.paths?.length || missing.paths_unknown || missing.folders?.length);
+  if (missing.unread && !hasReadable) {
+    return "Could not read whether changes are missing after an interruption";
+  }
+  const paths = [...(missing.paths ?? [])];
+  if (missing.paths_omitted) paths.push(`${missing.paths_omitted} more`);
+  if (missing.paths_unknown) paths.push(paths.length > 0 ? "possibly others" : "files not known");
+  const folders = missing.folders?.length ? ` · Copies in ${missing.folders.join(", ")}` : "";
+  const unreadNote = missing.unread ? " · Some interruption records could not be read" : "";
+  return `Interrupted · Changes may be missing: ${paths.join(", ")}${folders}${unreadNote}`;
 }
 
 /** High-priority state and result line rendered from backend worker facts. */

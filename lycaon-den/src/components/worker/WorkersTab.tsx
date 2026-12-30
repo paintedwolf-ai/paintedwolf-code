@@ -15,6 +15,7 @@ import { pendingWorkerApprovalByJob } from "../../chat/worker/worker-approval-mo
 import {
   workerDispositionPresentation,
   workerFactActivityLine,
+  workerMissingFactsLine,
   workerStateBadgeLabel,
   workerUnreadPresentation,
 } from "../../chat/worker/worker-state-presentation.ts";
@@ -142,6 +143,16 @@ export function WorkersTab(props: Props) {
                           data-testid="workers-tab-state-detail"
                         >
                           {detail()}
+                        </span>
+                      )}
+                    </Show>
+                    <Show when={live().kept_workspace}>
+                      <span class="den-worker-fact-badge" data-testid="worker-kept-changes">Changes not saved</span>
+                    </Show>
+                    <Show when={workerMissingFactsLine(live(), bw())}>
+                      {(line) => (
+                        <span class="den-workers-tab-approval" data-testid="workers-tab-missing-facts">
+                          {line()}
                         </span>
                       )}
                     </Show>

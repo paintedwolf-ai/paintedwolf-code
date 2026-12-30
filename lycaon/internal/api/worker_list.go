@@ -295,6 +295,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		if ok && task != nil {
 			job = *task
 			out.Status = task.Status
+			out.KeptWorkspace = task.KeptWorkspace
 			out.Result = workerresults.PublicResult(task.Result)
 			out.Failure = task.Failure
 			if strings.TrimSpace(task.ParentSessionID) != "" {
