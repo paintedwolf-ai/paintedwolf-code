@@ -116,10 +116,10 @@ func (r *programRun) readStoredCustody(ctx context.Context, store programCustody
 // sessionOrigins joins the records of a session and its chat.
 type sessionOrigins []evidence.RecordedOrigins
 
-func (s sessionOrigins) Of(path string) evidence.ExternalContent {
+func (s sessionOrigins) Of(path string, covered map[string]int) evidence.ExternalContent {
 	var content evidence.ExternalContent
 	for _, origins := range s {
-		content.Add(origins.Of(path))
+		content.Add(origins.Of(path, covered))
 	}
 	return content
 }
@@ -335,10 +335,10 @@ func (o *fileOrigins) ofAll(files []string, stored evidence.RecordedOrigins) evi
 
 func (e originEntries) of(file string, stored evidence.RecordedOrigins) evidence.ExternalContent {
 	entry, changed := e.nearest(file)
-	if changed && !entry.joined {
+	if changed && !entry.joined && len(entry.observedSeqs) == 0 {
 		return entry.content.Clone()
 	}
-	content := stored.Of(file).Clone()
+	content := stored.Of(file, entry.observedSeqs).Clone()
 	content.Add(entry.content)
 	return content
 }
@@ -379,7 +379,7 @@ func (o *fileOrigins) add(file string, content evidence.ExternalContent, folder 
 	entry, known := o.entries[file]
 	if !known {
 		above, changed := o.entries.folderAbove(file)
-		entry = originEntry{content: above.content.Clone(), folder: folder, joined: !changed || above.joined}
+		entry = originEntry{content: above.content.Clone(), folder: folder, joined: !changed || above.joined, observedSeqs: above.observedSeqs}
 	} else {
 		entry.content = entry.content.Clone()
 	}
@@ -491,7 +491,7 @@ func (e originEntries) hidesOrigin(file string, stored evidence.RecordedOrigins)
 	if changed && !above.joined {
 		return false
 	}
-	return stored.Of(file).Held || e[file].folder &&
+	return stored.Of(file, nil).Held || e[file].folder &&
 		slices.ContainsFunc(stored.Within(file), func(origin evidence.FileOrigin) bool { return origin.IsExternal() })
 }
 

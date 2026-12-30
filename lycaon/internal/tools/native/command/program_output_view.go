@@ -47,6 +47,10 @@ func (o *trackedStagedOutput) addOrigin(content evidence.ExternalContent) {
 func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	_, seqs, err := o.run.storedCustody(ctx)
+	if err != nil {
+		return commandprogram.OutputPublished{}, unreadableOrigins(ctx, err)
+	}
 	if o.content.Held {
 		if err := o.run.journalOrigins(ctx, []evidence.FileOrigin{{
 			Path: o.path, External: true, URLs: append([]string{}, o.content.URLs...),
@@ -60,14 +64,6 @@ func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.Outpu
 	case published.Appended:
 		o.run.provenance.origins.add(o.path, o.content, false)
 	default:
-		var seqs map[string]int
-		if !o.content.Held {
-			if _, currentSeqs, custodyErr := o.run.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
-				o.run.recordCustodyError(custodyErr)
-			} else {
-				seqs = currentSeqs
-			}
-		}
 		o.run.provenance.origins.replaceAt(o.path, o.content, false, seqs)
 	}
 	return published, err

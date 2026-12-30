@@ -521,7 +521,7 @@ func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, 
 	t.Helper()
 	origins, err := st.Evidence.ExternalCustody(ctx, sessionID, projectDir, "")
 	testutil.FailErr(t, "read external custody", err)
-	return origins.Of(relPath).URLs
+	return origins.Of(relPath, nil).URLs
 }
 
 func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixture {

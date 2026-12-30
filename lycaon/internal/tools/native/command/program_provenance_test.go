@@ -73,7 +73,10 @@ type fakeOrigins struct {
 	seq     int
 }
 
-func (o fakeOrigins) Of(path string) evidence.ExternalContent {
+func (o fakeOrigins) Of(path string, covered map[string]int) evidence.ExternalContent {
+	if seq, ok := covered[o.session]; ok && o.seq <= seq {
+		return evidence.ExternalContent{}
+	}
 	o.store.mu.Lock()
 	defer o.store.mu.Unlock()
 	return evidence.ExternalContentFrom(slices.Clone(o.store.custody[o.session+"\x00"+path])...)
@@ -372,11 +375,15 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 
 type publishedOutput struct {
 	commandprogram.StagedOutput
-	published commandprogram.OutputPublished
-	err       error
+	published    commandprogram.OutputPublished
+	err          error
+	beforeReturn func()
 }
 
 func (o publishedOutput) Publish(context.Context) (commandprogram.OutputPublished, error) {
+	if o.beforeReturn != nil {
+		o.beforeReturn()
+	}
 	return o.published, o.err
 }
 
@@ -994,7 +1001,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 					if wantURL == "" {
 						continue
 					}
-					gotURLs := origins.Of(file).URLs
+					gotURLs := origins.Of(file, nil).URLs
 					if slices.Contains(gotURLs, wantURL) {
 						continue
 					}
@@ -1060,8 +1067,8 @@ func TestDirectWriteOriginsAcrossInterruption(t *testing.T) {
 				for _, id := range []string{"child", "chat", "other"} {
 					got, err := rt.Provenance.ExternalCustody(ctx, id, dir, "")
 					testutil.FailErr(t, "read custody", err)
-					content := got.Of("derived")
-					if content.Held != (want && id != "other") || len(content.URLs) != 0 || got.Of("sibling").Held {
+					content := got.Of("derived", nil)
+					if content.Held != (want && id != "other") || len(content.URLs) != 0 || got.Of("sibling", nil).Held {
 						t.Fatalf("%s origin = %+v, want held=%v for the writing sessions", id, content, want)
 					}
 				}
@@ -1085,6 +1092,53 @@ func TestDirectWriteOriginsAcrossInterruption(t *testing.T) {
 				if version.HasStaged {
 					t.Fatal("write intent survived settlement")
 				}
+			}
+		})
+	}
+}
+
+func TestARedirectCannotClearAnotherWritersLaterContent(t *testing.T) {
+	ctx := t.Context()
+	for _, folder := range []bool{false, true} {
+		t.Run(fmt.Sprintf("folder=%t", folder), func(t *testing.T) {
+			database := testdbfixture.Open(t, "writes.db")
+			testdbseed.InsertSession(t, database, "session", testdbseed.DefaultProjectID)
+			st := sessionstore.NewSQL(database)
+			dir := t.TempDir()
+			target := evidence.ProgramProvenanceTarget{SessionID: "session", ProjectDir: dir}
+			run := newInterleavingRun(st, "session", dir)
+			const name = "dir/out"
+			old := evidence.FileOrigin{Path: name, URLs: []string{"https://old.example/page"}}
+			_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{old}})
+			testutil.FailErr(t, "seed old content", err)
+			current := evidence.FileOrigin{Path: name, External: true, URLs: []string{}, Folder: folder}
+			if folder {
+				current.Path = "dir"
+			}
+			change := evidence.ProgramHTTPProvenance{DirectWriteID: "other", Tool: "python", Origins: []evidence.FileOrigin{current}}
+			output := publishedOutput{beforeReturn: func() {
+				testutil.FailErr(t, "announce concurrent content", st.Evidence.RecordProgramPublicationFallback(ctx, target, change))
+			}}
+			redirect := trackedStagedOutput{StagedOutput: output, run: run, path: name}
+			_, err = redirect.Publish(ctx)
+			testutil.FailErr(t, "publish local redirect", err)
+			check := func(phase string) {
+				t.Helper()
+				content := mustLookupCustody(t, run, []string{name})
+				if !content.Held || len(content.URLs) != 0 {
+					t.Fatalf("%s returned %+v, want only the newer outside content", phase, content)
+				}
+			}
+			check("pending")
+			_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, target, change)
+			testutil.FailErr(t, "commit concurrent content", err)
+			check("committed")
+			// A later local write covers both committed records.
+			redirect.StagedOutput = publishedOutput{}
+			_, err = redirect.Publish(ctx)
+			testutil.FailErr(t, "publish a later local redirect", err)
+			if content := mustLookupCustody(t, run, []string{name}); content.Held {
+				t.Fatalf("later local redirect still has outside content: %+v", content)
 			}
 		})
 	}

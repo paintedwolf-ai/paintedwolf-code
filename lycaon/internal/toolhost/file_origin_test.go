@@ -459,7 +459,7 @@ func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]str
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
-		if urls := slices.Sorted(slices.Values(custody.Of(path).URLs)); strings.Join(urls, " ") != origin {
+		if urls := slices.Sorted(slices.Values(custody.Of(path, nil).URLs)); strings.Join(urls, " ") != origin {
 			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
 		}
 	}
@@ -532,7 +532,7 @@ func assertFileExternalContent(t *testing.T, f *programtest.Fixture, want map[st
 	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, expected := range want {
-		got := custody.Of(path)
+		got := custody.Of(path, nil)
 		gotURLs := slices.Sorted(slices.Values(got.URLs))
 		wantURLs := slices.Sorted(slices.Values(expected.URLs))
 		if got.Held != expected.Held || !slices.Equal(gotURLs, wantURLs) {

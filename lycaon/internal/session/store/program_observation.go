@@ -176,23 +176,28 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// EvidenceVersion returns the session's highest committed custody_seq and
-// whether any staged program publication holds an uncommitted custody
-// reservation, each via an O(1) covering-index seek.
+// EvidenceVersion must see the journal, staged writes and committed sequence
+// together. A commit between reads could otherwise hide a pending write.
 func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
-	maxSeq, err := ev.core.queries.MaxCustodySeq(ctx, sessionID)
+	tx, err := ev.core.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
-	pending, err := ev.core.queries.HasPendingFileWrites(ctx, sessionID)
+	defer func() { _ = tx.Rollback() }()
+	q := ev.core.queries.WithTx(tx)
+	maxSeq, err := q.MaxCustodySeq(ctx, sessionID)
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
-	primaryStaged, err := ev.core.queries.MaxPrimaryStagedProgramCustodyStart(ctx, sessionID)
+	pending, err := q.HasPendingFileWrites(ctx, sessionID)
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
-	sharedStaged, err := ev.core.queries.MaxSharedStagedProgramCustodyStart(ctx, sessionID)
+	primaryStaged, err := q.MaxPrimaryStagedProgramCustodyStart(ctx, sessionID)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	sharedStaged, err := q.MaxSharedStagedProgramCustodyStart(ctx, sessionID)
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
@@ -219,7 +224,7 @@ func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, p
 	}
 	var content evidence.ExternalContent
 	for _, path := range paths {
-		content.Add(origins.Of(path))
+		content.Add(origins.Of(path, nil))
 	}
 	return content, nil
 }
