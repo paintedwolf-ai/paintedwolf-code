@@ -126,21 +126,14 @@ func (d *deliveries) withholdNarrowed(ctx context.Context, sub *Subscription, en
 }
 
 // withholdRevoked drops a fire that its reader may no longer see. A live
-// subscription evaluates again and ends with its notice; one that has ended
+// subscription ends with its notice. One that has ended
 // says so in place of the fire.
 func (d *deliveries) withholdRevoked(ctx context.Context, sub *Subscription, env DeliveryEnvelope, reason TerminalReason) (DeliveryEnvelope, bool, error) {
 	d.live.mu.Lock()
 	ended := sub.State == StateTerminal
 	d.live.mu.Unlock()
 	if !ended {
-		if err := d.withdraw(ctx, env); err != nil {
-			return env, false, err
-		}
-		d.live.mu.Lock()
-		sub.Pending.Eval = true
-		d.live.mu.Unlock()
-		d.live.scheduled()
-		return env, false, nil
+		return env, false, d.endAndOffer(ctx, sub, reason)
 	}
 	if err := d.dropRows(ctx, env); err != nil {
 		return env, false, err

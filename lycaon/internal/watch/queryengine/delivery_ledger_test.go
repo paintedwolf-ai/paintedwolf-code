@@ -24,6 +24,7 @@ type fireFixture struct {
 	route    RouteContext
 	revision int64
 	rows     []Row
+	refused  *sqlshape.AuthorizerFacts
 
 	engine  *Engine
 	arbiter *SQLDeliveryArbiter
@@ -84,12 +85,19 @@ func (f *fireFixture) start(t *testing.T) {
 		Evaluator: &mockEvaluator{
 			validateOK: true,
 			authFn: func(RouteContext, sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
+				if f.refused != nil {
+					return *f.refused
+				}
 				return sqlshape.AuthorizerFacts{Compiled: true, Reads: []sqlshape.AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}}}
 			},
 			wmFn: func(context.Context, RouteContext, *sqlshape.Analysis) (PositionVector, OccurrenceWatermark, error) {
 				return position(), OccurrenceWatermark{}, nil
 			},
-			evalFn: func(RouteContext, *Subscription) (EvalSnapshot, error) {
+			evalFn: func(_ RouteContext, sub *Subscription) (EvalSnapshot, error) {
+				if f.refused != nil {
+					_, err := AnalyzeStored(sub.Request, contractCatalog(), *f.refused)
+					return EvalSnapshot{}, err
+				}
 				return EvalSnapshot{Columns: []string{"id", "status"}, Rows: slices.Clone(f.rows), Complete: true, Position: position()}, nil
 			},
 		},
@@ -271,6 +279,59 @@ func TestAnEndedSubscriptionStillOwesItsFires(t *testing.T) {
 				if _, err := f.engine.AuthorizeHandle(t.Context(), f.route, "w_watch"); err != nil {
 					t.Fatalf("the handle of an owed fire: %v", err)
 				}
+			})
+		}
+	}
+}
+
+func TestAStoredQuestionEndsTheSameWayWhereverItsReaderFindsTheChange(t *testing.T) {
+	for _, tc := range []struct {
+		facts sqlshape.AuthorizerFacts
+		want  TerminalReason
+	}{
+		{sqlshape.AuthorizerFacts{CompileError: "dropped table"}, TerminalSQLError},
+		{sqlshape.AuthorizerFacts{Compiled: true, Removed: []string{"scan_findings"}}, TerminalRelationRemoved},
+		{sqlshape.AuthorizerFacts{Compiled: true, Withheld: []string{"scan_findings"}}, TerminalAuthorityLost},
+	} {
+		for _, first := range []string{"delivery", "restart", "evaluation", "wait"} {
+			t.Run(string(tc.want)+"/"+first, func(t *testing.T) {
+				ctx := t.Context()
+				f := newFireFixture(t)
+				f.down = first == "delivery"
+				f.fire(t, "previous", true)
+				f.down = false
+				f.refused = &tc.facts
+				switch first {
+				case "delivery":
+					f.engine.deliveries.retry(ctx, "watch")
+				case "restart":
+					f.start(t)
+				case "evaluation":
+					f.revision++
+					f.engine.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Database: "$db/records.db", Store: "main", Table: "scan_findings"}})
+					f.engine.StepScheduler(ctx)
+				case "wait":
+					if _, err := f.engine.AuthorizeHandle(ctx, f.route, "w_watch"); errors.Is(err, ErrAuthorityRevoked) {
+						_, err := f.engine.EndUnreadable(ctx, f.route, "w_watch")
+						testutil.FailErr(t, "end unreadable", err)
+					} else {
+						testutil.FailErr(t, "read prior answer", err)
+					}
+				}
+				f.start(t)
+				if tc.want == TerminalSQLError {
+					fire, id := f.reserve(t, "wide")
+					if id != "previous" {
+						t.Fatalf("prior answer = %q", id)
+					}
+					defer fire.Release()
+				}
+				notice, ok, err := f.arbiter.Reserve(ctx, "w_watch", f.route)
+				testutil.FailErr(t, "read notice", err)
+				if !ok || notice.Envelope.TerminalReason != tc.want || len(notice.Envelope.Rows) != 0 {
+					t.Fatalf("notice = %+v, want %s without rows", notice.Envelope, tc.want)
+				}
+				notice.Release()
 			})
 		}
 	}
