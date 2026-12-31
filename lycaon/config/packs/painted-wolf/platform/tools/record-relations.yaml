@@ -400,6 +400,10 @@ relations:
         - { store: main, table: source_git_transitions, contract: transactional }
         - { store: main, table: source_command_windows, contract: transactional }
         - { store: main, table: worker_rounds, contract: transactional }
+        - { store: main, table: source_text_contributions, contract: transactional }
+        - { store: main, table: worker_jobs, contract: transactional }
+        - { store: main, table: worker_results, contract: transactional }
+        - { store: main, table: worker_result_dispositions, contract: transactional }
       keys:
         - { columns: [epoch, seq], stability: stable, disclosure: retained }
   source_lines:
@@ -466,6 +470,8 @@ relations:
         - { store: main, table: worker_workspace_preparations, contract: transactional }
         - { store: main, table: wait_leases, contract: transactional }
         - { store: main, table: checkpoints, contract: transactional }
+        - { store: main, table: worker_stops, contract: transactional }
+        - { store: main, table: landed_changes, contract: transactional }
       keys:
         - { columns: [worker_id], stability: stable, disclosure: retained }
     write:
@@ -564,6 +570,11 @@ relations:
         - { store: main, table: worker_results, contract: transactional }
         - { store: main, table: workers, contract: transactional }
         - { store: main, table: worker_jobs, contract: transactional }
+        - { store: main, table: worker_round_openings, contract: transactional }
+        - { store: main, table: worker_message_reads, contract: transactional }
+        - { store: main, table: worker_message_blocks, contract: transactional }
+        - { store: main, table: worker_result_dispositions, contract: transactional }
+        - { store: main, table: landed_changes, contract: transactional }
       keys:
         - { columns: [worker_id, round, seq], stability: stable, disclosure: retained }
   worker_reports:
@@ -1406,6 +1417,7 @@ relations:
         - { store: main, table: workers, contract: transactional }
         - { store: main, table: worker_results, contract: transactional }
         - { store: main, table: worker_result_dispositions, contract: transactional }
+        - { store: main, table: landed_changes, contract: transactional }
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
   scan_details:

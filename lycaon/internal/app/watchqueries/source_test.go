@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrelations"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -106,6 +107,7 @@ func newWatchReadFixture(t *testing.T, bind func(rowIdentity) *recordrelations.R
 			f.root = queryengine.DatabaseAddressPrefix + entry.Name
 		}
 	}
+	f.tools.Host.ChildWorkerSessions = map[string]string{"w": sess.ID}
 	readers := bind(rowIdentity{"SessionId": sess.ID, "RootId": f.tools.Source.ActiveRootID, "WorkerId": ""})
 	f.tools.Host.Databases = frame
 	f.tools.Host.SessionScratchDir = filepath.Join(dir, "scratch")
@@ -248,6 +250,7 @@ func oneRowReaders(untrusted bool, during func(context.Context) ([]recordrelatio
 			if field.Kind() != reflect.Func || !field.CanSet() {
 				continue
 			}
+			values := closedValues(identity, fields.Type().Field(i).Name)
 			result := field.Type().Out(0)
 			if result.Kind() != reflect.Slice {
 				continue
@@ -259,7 +262,7 @@ func oneRowReaders(untrusted bool, during func(context.Context) ([]recordrelatio
 					gaps, err = during(args[0].Interface().(context.Context))
 				}
 				rows := reflect.MakeSlice(result, 1, 1)
-				fillRow(rows.Index(0), identity, untrusted)
+				fillRow(rows.Index(0), values, untrusted)
 				switch r := rows.Index(0).Addr().Interface().(type) {
 				case *recordrelations.TasksRow:
 					r.Kind = "worker"
@@ -273,6 +276,37 @@ func oneRowReaders(untrusted bool, during func(context.Context) ([]recordrelatio
 		}
 		return readers
 	}
+}
+
+// closedValues adds to the identity, for each column of a relation that takes
+// only listed values, the first of these.
+func closedValues(identity rowIdentity, relation string) rowIdentity {
+	root, err := schema.Objects()
+	records, recordsErr := schema.Records()
+	if err = errors.Join(err, recordsErr); err != nil {
+		panic(err)
+	}
+	values := maps.Clone(identity)
+	for _, object := range slices.Concat(root, records) {
+		if rowField(object.Name) != relation {
+			continue
+		}
+		for _, column := range object.Columns {
+			if len(column.Allowed) != 0 {
+				values[rowField(column.Name)] = column.Allowed[0]
+			}
+		}
+	}
+	return values
+}
+
+// rowField is the Go name of a relation or column.
+func rowField(name string) string {
+	var out strings.Builder
+	for part := range strings.SplitSeq(name, "_") {
+		out.WriteString(strings.ToUpper(part[:1]) + part[1:])
+	}
+	return out.String()
 }
 
 // oneGap is the gap every relation may report.

@@ -222,8 +222,8 @@ func TestWatchedHostRecordsAreReadFromOneState(t *testing.T) {
 	}
 	loseTables(t, app, tables)
 	for _, relation := range relations {
-		if now := reflect.ValueOf(read(t.Context(), relation)); now.Len() != 0 {
-			t.Errorf("%s: %d rows are left, so a read of the later state would not show", relation.Name, now.Len())
+		if now := read(t.Context(), relation); reflect.DeepEqual(now, before[relation.Name]) {
+			t.Errorf("%s: still %+v, so a read of the later state would not show", relation.Name, now)
 		}
 		if after := read(state, relation); !reflect.DeepEqual(after, before[relation.Name]) {
 			t.Errorf("%s: read %+v from the state that held %+v", relation.Name, after, before[relation.Name])

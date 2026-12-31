@@ -44,8 +44,9 @@ func TestCalendarWatchKeepsRequestedZoneAndUsesResolvedEpoch(t *testing.T) {
 			if due.In(loc).Format("15:04") != "09:00" || len(f.fired) != 1 || len(f.fired[0].Rows) != 1 {
 				t.Fatalf("delivery at %v: %+v", due, f.fired)
 			}
+			// The number of the instant stands before the selected columns.
 			values := f.fired[0].Rows[0].Values
-			if len(values) != 2 || values[0].Text != zone || values[1].Text != loc.String() {
+			if len(values) != 3 || values[1].Text != zone || values[2].Text != loc.String() {
 				t.Fatalf("zone and epoch: %+v", values)
 			}
 		})

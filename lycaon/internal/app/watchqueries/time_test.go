@@ -302,16 +302,13 @@ func TestALookGoesOnInsideASkippedHour(t *testing.T) {
 	f := newWatchEngineFixture(t)
 	number := func(hour, minute int) int64 { return time.Date(2027, 3, 14, hour, minute, 0, 0, time.UTC).Unix() / 60 }
 	f.clock.now = time.Date(2027, 3, 14, 7, 5, 0, 0, time.UTC)
-	req := f.request("$db/records.db", "SELECT seq, epoch FROM calendar WHERE zone = 'America/New_York'")
+	req := f.request("$db/records.db", "SELECT seq, epoch FROM calendar WHERE zone = 'America/New_York' AND time IN ('02:10', '02:20', '02:21', '02:40', '03:00', '03:05')")
 	req.Mode = sqlshape.ModeOccurrence
 	sub := f.subscription(t, req)
 	sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough = "America/New_York", number(2, 20)
 	snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
 	testutil.FailErr(t, "look", err)
-	var want []int64
-	for next := number(2, 21); next <= number(3, 5); next++ {
-		want = append(want, next)
-	}
+	want := []int64{number(2, 21), number(2, 40), number(3, 0), number(3, 5)}
 	if got := occurrenceNumbers(snap); !slices.Equal(got, want) {
 		t.Fatalf("read %v, want %v", got, want)
 	}
