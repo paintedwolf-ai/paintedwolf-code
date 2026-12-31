@@ -876,11 +876,14 @@ func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for line, rule := range map[string]string{
-		"rg text a.txt":                          "rg",
-		"rg --not-a-version-1-option text a.txt": "rg",
-		"external -- rg text a.txt":              "rg",
-		"git -P commit -m text":                  "git commit",
-		"external -- git --git-dir=.git push":    "git push",
+		"rg text a.txt":                                     "rg",
+		"rg --not-a-version-1-option text a.txt":            "rg",
+		"external -- rg text a.txt":                         "rg",
+		"git -P commit -m text":                             "git commit",
+		"external -- git --git-dir=.git push":               "git push",
+		"env rg --not-a-version-1-option text a.txt":        "rg",
+		"timeout 60 rg --not-a-version-1-option text a.txt": "rg",
+		"nohup git -P commit -m text":                       "git commit",
 	} {
 		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 			t.Run(string(effect)+" "+line, func(t *testing.T) {
