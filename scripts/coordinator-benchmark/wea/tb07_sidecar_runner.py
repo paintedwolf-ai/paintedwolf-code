@@ -855,6 +855,8 @@ def _run_warmed_slots(
 
             # A02-06: chat grant survives Stop (abort) and reuses on next prompt in same chat
             if "A02-06-scope-chat-survives-stop" in spec_map:
+                # Stop starts a prompt that still waits, so stop only a turn at work.
+                _wait_pending_bounded(app, a02_sid)
                 app.request(f"/v1/sessions/{a02_sid}/abort", {})
                 # Wait briefly for session to return to idle after abort
                 _wait_session_idle(app, a02_sid, "a02 idle after abort")
