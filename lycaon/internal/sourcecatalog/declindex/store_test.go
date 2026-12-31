@@ -556,21 +556,27 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 		t.Fatalf("batch1 published = %d, want 300", len(pub1))
 	}
 
-	// Concurrent higher-gen scan commits b2/f010.go before g1's Batch 2 arrives.
-	_, _, err = applyUpdates(ctx, db, "v1", g2, []fileUpdate{makeUpd("b2/f010.go", "NewerG2Sym", g2)}, nil, true)
+	// Concurrent higher-gen scan commits both an early-chunk path (b2/f010.go) and
+	// a later-chunk path (b2/f280.go, beyond declFileInsertBatchSize=256) before g1's Batch 2 arrives.
+	_, _, err = applyUpdates(ctx, db, "v1", g2, []fileUpdate{
+		makeUpd("b2/f010.go", "NewerG2Sym", g2),
+		makeUpd("b2/f280.go", "NewerG2LaterSym", g2),
+	}, nil, true)
 	testutil.FailErr(t, "g2 overlap", err)
 
-	// Batch 2 (g1, fastInsert=true) spans disjoint paths PLUS overlapping b2/f010.go:
+	// Batch 2 (g1, fastInsert=true) spans disjoint paths PLUS overlapping paths in
+	// both chunk 0 and chunk 1, plus a duplicate path within the batch itself:
 	// batchPathsDisjoint must detect the overlap inside tx and fall back to write_gen guards,
-	// publishing the 299 disjoint paths without overwriting NewerG2Sym.
+	// publishing the 298 disjoint paths without overwriting either g2 symbol.
 	batch2 := make([]fileUpdate, 300)
 	for i := range batch2 {
 		batch2[i] = makeUpd(fmt.Sprintf("b2/f%03d.go", i), fmt.Sprintf("B2OldSym%03d", i), g1)
 	}
+	batch2 = append(batch2, makeUpd("b2/f001.go", "B2DupSym001", g1))
 	_, pub2, err := applyUpdates(ctx, db, "v1", g1, batch2, nil, true)
 	testutil.FailErr(t, "batch2 overlap", err)
-	if len(pub2) != 299 {
-		t.Fatalf("batch2 published = %d, want 299 (b2/f010.go guarded by g2)", len(pub2))
+	if len(pub2) != 298 {
+		t.Fatalf("batch2 published = %d, want 298 (b2/f010.go and b2/f280.go guarded by g2)", len(pub2))
 	}
 
 	rows, _, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, nil, ".", nil)
@@ -578,10 +584,20 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	if len(rows) != 1 || rows[0].Path != "b2/f010.go" {
 		t.Fatalf("NewerG2Sym rows = %+v, want single row for b2/f010.go", rows)
 	}
+	laterRows, _, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2LaterSym"}, nil, ".", nil)
+	testutil.FailErr(t, "query NewerG2LaterSym", err)
+	if len(laterRows) != 1 || laterRows[0].Path != "b2/f280.go" {
+		t.Fatalf("NewerG2LaterSym rows = %+v, want single row for b2/f280.go", laterRows)
+	}
 	staleRows, _, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym010"}, nil, ".", nil)
 	testutil.FailErr(t, "query stale", err)
 	if len(staleRows) != 0 {
 		t.Fatalf("stale B2OldSym010 overwrote g2: %+v", staleRows)
+	}
+	staleLaterRows, _, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym280"}, nil, ".", nil)
+	testutil.FailErr(t, "query stale later", err)
+	if len(staleLaterRows) != 0 {
+		t.Fatalf("stale B2OldSym280 overwrote g2: %+v", staleLaterRows)
 	}
 }
 
@@ -1114,5 +1130,88 @@ func TestCoveredOwedReadPropagatesReadMetaFailureAndNextQuerySucceeds(t *testing
 	testutil.FailErr(t, "third enumerate", err)
 	if r3.Incomplete || len(r3.Errors) != 0 || len(r3.Rows) != 2 {
 		t.Fatalf("third enumerate = incomplete:%v errs:%+v rows:%+v, want complete with 2 rows", r3.Incomplete, r3.Errors, r3.Rows)
+	}
+}
+
+func TestEnumerateExcludesUnreadableFileStaleSymbols(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write alpha.go", os.WriteFile(filepath.Join(root, "alpha.go"), []byte("DECL Alpha\n"), 0o644))
+	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL Beta\n"), 0o644))
+
+	var failBeta atomic.Bool
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "beta.go" && failBeta.Load() {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	q := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: &testVersionedExtractor{version: "v1"},
+	}
+
+	r1, err := mgr.Enumerate(t.Context(), "root-unreadable", q)
+	testutil.FailErr(t, "initial enumerate", err)
+	if len(r1.Rows) != 2 {
+		t.Fatalf("initial rows = %+v, want 2", r1.Rows)
+	}
+
+	// Modify beta.go so it is stale, then make it unreadable; its old Beta symbol must not be shown as current.
+	testutil.FailErr(t, "update beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL BetaUpdated\n"), 0o644))
+	failBeta.Store(true)
+	r2, err := mgr.Enumerate(t.Context(), "root-unreadable", q)
+	testutil.FailErr(t, "enumerate with unreadable beta.go", err)
+	if !r2.Incomplete || len(r2.Errors) == 0 {
+		t.Fatalf("expected incomplete result with error for unreadable beta.go, got incomplete=%v errs=%+v", r2.Incomplete, r2.Errors)
+	}
+	for _, row := range r2.Rows {
+		if row.Path == "beta.go" {
+			t.Fatalf("stale symbol for unreadable beta.go was returned as current: %+v", row)
+		}
+	}
+}
+
+func TestEnumerateRescansWhenMaxFileBytesChanges(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	content := []byte("DECL LargeSym\n" + strings.Repeat("// padding\n", 10))
+	testutil.FailErr(t, "write large.go", os.WriteFile(filepath.Join(root, "large.go"), content, 0o644))
+
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	base := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: &testVersionedExtractor{version: "v1"},
+	}
+
+	small := base
+	small.MaxFileBytes = 16
+	r1, err := mgr.Enumerate(t.Context(), "root-limit", small)
+	testutil.FailErr(t, "small limit enumerate", err)
+	if len(r1.Rows) != 0 {
+		t.Fatalf("small limit rows = %+v, want 0 (oversized)", r1.Rows)
+	}
+
+	large := base
+	large.MaxFileBytes = int64(len(content) + 64)
+	r2, err := mgr.Enumerate(t.Context(), "root-limit", large)
+	testutil.FailErr(t, "larger limit enumerate", err)
+	if len(r2.Rows) != 1 || r2.Rows[0].Name != "LargeSym" {
+		t.Fatalf("larger limit rows = %+v, want [LargeSym] after re-reading under higher size limit", r2.Rows)
 	}
 }
