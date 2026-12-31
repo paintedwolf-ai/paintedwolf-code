@@ -17828,6 +17828,8 @@ export interface components {
         OverlayMergePlan: {
             /** @description Reason the pending results are unavailable. No counts or paths accompany it. */
             unreadable?: string;
+            /** @description Names of workers whose pending results could not be read. The counts and paths cover the others. */
+            unreadable_workers?: string[];
             pending_count?: number;
             shared_paths?: components["schemas"]["OverlayMergeSharedPath"][];
             entries?: components["schemas"]["OverlayMergePlanEntry"][];

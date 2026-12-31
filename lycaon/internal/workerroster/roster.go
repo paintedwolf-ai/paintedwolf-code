@@ -6,12 +6,12 @@ package workerroster
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -168,11 +168,6 @@ func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.Wor
 	if err != nil {
 		return overlayplan.Plan{}, err
 	}
-	for _, result := range results {
-		if result.Handle == "" {
-			return overlayplan.Plan{}, fmt.Errorf("the results of worker %q could not be read", result.Worker)
-		}
-	}
 	return overlayplan.Build(results), nil
 }
 
@@ -191,8 +186,8 @@ func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api
 	var results []overlayplan.LatestResult
 	for _, w := range workers {
 		rounds, err := s.Reader.LatestOpenChange(ctx, actor, w, jobs, previewJob)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if err != nil && !db.IsDamaged(err) {
+			return nil, err
 		}
 		if err != nil {
 			slog.WarnContext(ctx, "read a worker's open results", "worker_id", w.ID, "error", err)
@@ -219,18 +214,17 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 	}
 	var rows []Row
 	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
-		if err != nil {
+		row, listed, err := s.listed(ctx, actor, w)
+		if err != nil && !db.IsDamaged(err) {
 			return nil, err
 		}
-		if !listedOnRoster(snap.View) {
-			continue
-		}
-		row, err := s.row(ctx, actor, snap)
 		if err != nil {
-			return nil, err
+			slog.WarnContext(ctx, "read a worker's state", "worker_id", w.ID, "error", err)
+			row, listed = unreadableRow(w), w.ClosedAt == ""
 		}
-		rows = append(rows, row)
+		if listed {
+			rows = append(rows, row)
+		}
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if a, b := priority(rows[i].State), priority(rows[j].State); a != b {
@@ -242,6 +236,26 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 		return rows[i].Name < rows[j].Name
 	})
 	return rows, nil
+}
+
+func (s Source) listed(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Row, bool, error) {
+	snap, err := s.Reader.ReadBounded(ctx, actor, w, MaxRoundPathScan)
+	if err != nil || !listedOnRoster(snap.View) {
+		return Row{}, false, err
+	}
+	row, err := s.row(ctx, actor, snap)
+	return row, true, err
+}
+
+// unreadableRow keeps the place of a worker whose stored values are damaged.
+func unreadableRow(w workerrecords.Worker) Row {
+	view := workerstate.Derive(workerstate.Facts{Recovery: workerstate.RecordUnavailable})
+	return Row{
+		WorkerID: w.ID, ChildSessionID: w.ChildSessionID, Name: w.Name, Agent: w.AgentType, ScopeMode: w.ScopeMode,
+		State: view.State, Reason: view.Reason, StateLabel: stateLabel(view.State, view.Reason),
+		WorkspaceState: api.WorkerRosterWorkspaceStateUnreadable, WorkspaceLabel: workspaceLabel(api.WorkerRosterWorkspaceStateUnreadable),
+		UpdatedAt: w.UpdatedAt, About: clip(w.Charter.Goal),
+	}
 }
 
 var attentionOrder = []workerstate.State{
