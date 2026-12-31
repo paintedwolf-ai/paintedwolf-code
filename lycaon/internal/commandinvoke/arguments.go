@@ -111,6 +111,9 @@ func ValidateOutput(fields []contribution.OutputField, raw string) error {
 	if err := decoder.Decode(&value); err != nil {
 		return fmt.Errorf("operation output must be a JSON object: %w", err)
 	}
+	if value == nil {
+		return fmt.Errorf("operation output must be a JSON object")
+	}
 	converted := contribution.InputFieldsForOutput(fields)
 	if _, err := ValidateArguments(converted, value, nil); err != nil {
 		return fmt.Errorf("operation output: %w", err)

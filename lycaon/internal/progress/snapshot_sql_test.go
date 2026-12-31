@@ -3,7 +3,10 @@ package progress_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -153,5 +156,55 @@ func TestSQLProgressRejectsConflictingAndOversizedMutationsWithTypedCodes(t *tes
 				t.Fatal("rejected mutation changed progress")
 			}
 		})
+	}
+}
+
+func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
+	database := testdbfixture.Open(t, "progress-atomic-snapshot")
+	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
+	store := progress.NewSQLStore(database, sessionstore.NewSQL(database))
+
+	_, err := store.Apply(t.Context(), "session", progress.Mutation{
+		Replace: []progress.RowSpec{{Label: "ver-1", State: progress.ProgressStatePending}},
+	}, progress.ApplyOptions{})
+	testutil.FailErr(t, "seed v1", err)
+
+	var done atomic.Bool
+	var tear atomic.Value
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for !done.Load() {
+			snap, snapErr := store.Snapshot(t.Context(), "session")
+			if snapErr != nil {
+				tear.Store(fmt.Sprintf("snapshot error: %v", snapErr))
+				return
+			}
+			if len(snap.Rows) != 1 {
+				tear.Store(fmt.Sprintf("version %d saw %d rows", snap.DocumentVersion(), len(snap.Rows)))
+				return
+			}
+			wantLabel := fmt.Sprintf("ver-%d", snap.DocumentVersion())
+			if snap.Rows[0].Label != wantLabel {
+				tear.Store(fmt.Sprintf("torn snapshot: header version=%d paired with row label=%q", snap.DocumentVersion(), snap.Rows[0].Label))
+				return
+			}
+		}
+	}()
+
+	for v := 2; v <= 150; v++ {
+		if msg := tear.Load(); msg != nil {
+			break
+		}
+		_, err := store.Apply(t.Context(), "session", progress.Mutation{
+			Replace: []progress.RowSpec{{Label: fmt.Sprintf("ver-%d", v), State: progress.ProgressStatePending}},
+		}, progress.ApplyOptions{})
+		testutil.FailErr(t, "apply version", err)
+	}
+	done.Store(true)
+	wg.Wait()
+	if msg := tear.Load(); msg != nil {
+		t.Fatal(msg)
 	}
 }

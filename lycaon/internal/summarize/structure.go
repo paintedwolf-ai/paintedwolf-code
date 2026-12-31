@@ -343,16 +343,29 @@ func ensurePatternCoverageNextAction(actions []NextAction, req Request, gr Gathe
 	return append(searches, actions...)
 }
 
-// clampNextActions preserves rank order.
+// clampNextActions preserves rank order while deduplicating equivalent actions.
 func clampNextActions(actions []NextAction, caps Caps) []NextAction {
+	if len(actions) == 0 {
+		return actions
+	}
+	deduped := make([]NextAction, 0, len(actions))
+	seen := make(map[string]bool, len(actions))
+	for _, a := range actions {
+		key := nextActionKey(normalizeNextAction(a))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		deduped = append(deduped, a)
+	}
 	maxN := caps.Pack.NextActionsMax
 	if maxN <= 0 {
 		maxN = DefaultCaps().Pack.NextActionsMax
 	}
-	if maxN <= 0 || len(actions) <= maxN {
-		return actions
+	if maxN <= 0 || len(deduped) <= maxN {
+		return deduped
 	}
-	return actions[:maxN]
+	return deduped[:maxN]
 }
 
 func mergeGatherCuratorStats(curator CuratorStats, stats GatherStats) CuratorStats {

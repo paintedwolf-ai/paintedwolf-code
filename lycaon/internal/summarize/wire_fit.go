@@ -7,7 +7,7 @@ type WireFitEstimator func(Result) int
 const wireFitMinPackBudget = 300
 
 // fitWire trims the lowest-utility rows to the wire budget.
-func (e *Engine) fitWire(req Request, res Result) Result {
+func (e *Engine) fitWire(req Request, res Result, subtree *SubtreeNode) Result {
 	wireBudget := e.Caps.Pack.WireBudgetTokens
 	if e.WireFit == nil || wireBudget <= 0 {
 		return res
@@ -15,6 +15,11 @@ func (e *Engine) fitWire(req Request, res Result) Result {
 	est := e.WireFit(res)
 	if est <= wireBudget {
 		return res
+	}
+
+	var visible []*SubtreeNode
+	if subtree != nil {
+		visible = childrenFromCursor(subtree.Children, req.CursorPosition)
 	}
 
 	trimSteps := 0
@@ -26,6 +31,9 @@ func (e *Engine) fitWire(req Request, res Result) Result {
 		noteWireFitGap(&res.Pack)
 		res.Anchors = pickPackAnchors(res.Pack, e.Caps, req.MaxAnchors)
 		res.Coverage.AnchorsReturned = len(res.Anchors)
+		if subtree != nil {
+			res.Coverage.ChildrenReturned = representedChildCount(visible, res.Pack)
+		}
 		est = e.WireFit(res)
 	}
 

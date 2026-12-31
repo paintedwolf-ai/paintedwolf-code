@@ -38,6 +38,48 @@ func TestMdToRows_CommonNodes(t *testing.T) {
 	}
 }
 
+func TestMdToBlocks_ListItemPreservesMultipleParagraphsWithSingleMarker(t *testing.T) {
+	md := "- First paragraph in item.\n\n  ```go\n  fmt.Println(\"inside-list\")\n  ```\n\n  Second paragraph in item.\n"
+	blocks := mdToBlocks(testMeasurer(t), md)
+	joined := joinRowValues(blocks)
+	firstIdx := strings.Index(joined, "First paragraph in item.")
+	codeIdx := strings.Index(joined, `fmt.Println("inside-list")`)
+	secondIdx := strings.Index(joined, "Second paragraph in item.")
+	if firstIdx < 0 || codeIdx < 0 || secondIdx < 0 {
+		t.Fatalf("missing list item child in %q (first=%d code=%d second=%d)", joined, firstIdx, codeIdx, secondIdx)
+	}
+	if !(firstIdx < codeIdx && codeIdx < secondIdx) {
+		t.Fatalf("list item children out of order in %q (first=%d code=%d second=%d)", joined, firstIdx, codeIdx, secondIdx)
+	}
+	if count := strings.Count(joined, "•"); count != 1 {
+		t.Fatalf("bullet marker count = %d, want 1 in %q", count, joined)
+	}
+
+	// Code block first, plus quote and table inside list items, all keep one marker each.
+	mdBlocks := strings.Join([]string{
+		"- ```go",
+		"  codeFirst()",
+		"  ```",
+		"",
+		"  After code.",
+		"",
+		"- > Quoted inside list.",
+		"",
+		"- | Col | Val |",
+		"  | --- | --- |",
+		"  | k1  | v1  |",
+	}, "\n")
+	joinedBlocks := joinRowValues(mdToBlocks(testMeasurer(t), mdBlocks))
+	for _, want := range []string{"codeFirst()", "After code.", "Quoted inside list.", "Col", "Val", "k1", "v1"} {
+		if !strings.Contains(joinedBlocks, want) {
+			t.Fatalf("missing %q in %q", want, joinedBlocks)
+		}
+	}
+	if count := strings.Count(joinedBlocks, "•"); count != 3 {
+		t.Fatalf("bullet marker count = %d, want 3 in %q", count, joinedBlocks)
+	}
+}
+
 func TestMdToBlocks_GFMTableRendersAsTable(t *testing.T) {
 	md := "| Area | Result |\n| --- | --- |\n| egress | pass |\n\n> quoted exotic"
 	joined := joinRowValues(mdToBlocks(testMeasurer(t), md))
