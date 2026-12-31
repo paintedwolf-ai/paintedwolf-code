@@ -88,7 +88,7 @@ func (b *serveBuilder) watchStore() *watch.Store {
 
 func (b *serveBuilder) deliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
 	if ws := b.watchStore(); ws != nil {
-		ws.DeliverOrRetry(ctx, key, fn)
+		ws.Deliveries().RunOrRetry(ctx, key, fn)
 		return
 	}
 	if err := fn(ctx); err != nil {
@@ -201,7 +201,7 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 			return
 		}
 		if ev.Action == api.SessionEventActionDeleted {
-			engine.Store().DeliverOrRetry(ctx, "standing_session_closed:"+ev.ID, func(retryCtx context.Context) error {
+			engine.Store().Deliveries().RunOrRetry(ctx, "standing_session_closed:"+ev.ID, func(retryCtx context.Context) error {
 				return engine.NotifySessionClosedOrDeleted(retryCtx, ev.ID)
 			})
 			return
@@ -277,13 +277,13 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 }
 
 func retryStandingDispatch(ctx context.Context, engine *watch.StandingEngine, projectID string) {
-	engine.Store().DeliverOrRetry(ctx, "standing_dispatch:"+projectID, func(retryCtx context.Context) error {
+	engine.Store().Deliveries().RunOrRetry(ctx, "standing_dispatch:"+projectID, func(retryCtx context.Context) error {
 		return engine.DispatchProjectRuns(retryCtx, projectID)
 	})
 }
 
 func retryStandingTargetUnavailable(ctx context.Context, engine *watch.StandingEngine, sw watch.StandingWatch) {
-	engine.Store().DeliverOrRetry(ctx, "standing_target_unavailable:"+sw.ProjectID+":"+sw.WatchID, func(retryCtx context.Context) error {
+	engine.Store().Deliveries().RunOrRetry(ctx, "standing_target_unavailable:"+sw.ProjectID+":"+sw.WatchID, func(retryCtx context.Context) error {
 		return engine.TargetUnavailable(retryCtx, sw)
 	})
 }
