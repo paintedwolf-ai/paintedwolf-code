@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -28,16 +27,17 @@ var nameListings = map[string]nameListing{
 	"ls-files": {add: []string{"-z", "--full-name"}, drop: []string{"-s", "--stage"}},
 	"ls-tree":  {add: []string{"--name-only", "-z", "--full-name"}, drop: []string{"-l", "--long", "--name-status", "--abbrev"}},
 	"diff":     {add: []string{"--name-only", "-z", "--no-renames"}, drop: []string{"--name-status", "--quiet", "--exit-code"}},
-	"log":      {add: []string{"--name-only", "-z", "--no-renames", "--format="}, drop: []string{"--name-status", "--graph", "--oneline", "--format", "--pretty"}},
-	"show":     {add: []string{"--name-only", "-z", "--no-renames", "--format="}, drop: []string{"--name-status", "--oneline", "--format", "--pretty"}},
+	"log":      {add: []string{"--name-only", "-z", "--no-renames", "--format=%x00"}, drop: []string{"--name-status", "--graph", "--oneline", "--format", "--pretty"}},
+	"show":     {add: []string{"--name-only", "-z", "--no-renames", "--format=%x00"}, drop: []string{"--name-status", "--oneline", "--format", "--pretty"}},
 }
 
 // leavingRead runs one read form without the files its call leaves out.
 type leavingRead struct {
 	p         Prepared
 	dir, root string
-	args      []string
-	files     sandbox.LeftOutFiles
+	pinnedRead
+	files  sandbox.LeftOutFiles
+	places objectPlaces
 }
 
 // leavesOut returns what a read under ctx leaves out, or nil when that is
@@ -55,9 +55,10 @@ func holding(files sandbox.LeftOutFiles) sandbox.LeftOutFiles {
 
 // read streams the output of a read form, whose revisions args pins, and
 // returns Git's diagnostics and status.
-func (p Prepared) read(ctx context.Context, dir, root string, args []string, out io.Writer) ([]byte, int, error) {
-	r := leavingRead{p: p, dir: dir, root: root, args: args, files: leavesOut(ctx)}
-	if r.files == nil {
+func (p Prepared) read(ctx context.Context, dir, root string, read pinnedRead, places objectPlaces, out io.Writer) ([]byte, int, error) {
+	r := leavingRead{p: p, dir: dir, root: root, pinnedRead: read, files: leavesOut(ctx), places: places}
+	args := read.args
+	if r.files == nil && len(read.treeLabels) == 0 {
 		return r.run(ctx, args, nil, out)
 	}
 	switch p.command.spec.Name {
@@ -88,7 +89,7 @@ func (r leavingRead) list(ctx context.Context, args []string, out io.Writer) ([]
 // readListed runs a form that takes pathspecs without the held files it lists.
 func (r leavingRead) readListed(ctx context.Context, args []string, out io.Writer) ([]byte, int, error) {
 	listing, ok := nameListings[args[0]]
-	if !ok {
+	if !ok || r.files == nil {
 		return r.run(ctx, args, nil, out)
 	}
 	excluded, diagnostics, status, err := r.excluded(ctx, listing.of(args))
@@ -133,12 +134,11 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 			return nil, diagnostics, status, err
 		}
 		before := len(excluded)
-		for _, name := range strings.Split(names.String(), "\x00") {
-			// Git may put an empty line between a commit and its files.
-			name = strings.TrimPrefix(name, "\n")
-			if args[0] == "status" && len(name) > 3 {
-				name = name[3:]
-			}
+		listed, err := listedNames(args[0], names.String())
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		for _, name := range listed {
 			if held := r.held(name); held != "" {
 				if spec := ":(top,exclude,literal)" + held; !slices.Contains(excluded, spec) {
 					excluded = append(excluded, spec)
@@ -151,11 +151,81 @@ func (r leavingRead) excluded(ctx context.Context, args []string) ([]string, []b
 	}
 }
 
+// listedNames extracts verbatim repository-relative paths from a -z listing.
+// For log and show with --format=%x00, each commit's file list begins after an
+// empty NUL record with a single separator newline before its first filename;
+// any further leading newline belongs to the filename itself. Unexpected record
+// shapes return an error so the read fails closed instead of dropping names.
+func listedNames(subcommand, raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, "\x00")
+	switch subcommand {
+	case "log", "show":
+		var out []string
+		inFiles, firstInCommit := false, false
+		for i, part := range parts {
+			if part == "" {
+				inFiles, firstInCommit = true, true
+				continue
+			}
+			isTagHeader := subcommand == "show" && strings.HasPrefix(part, "tag ") && i+1 < len(parts) && parts[i+1] == ""
+			if !inFiles {
+				if isTagHeader {
+					continue
+				}
+				return nil, fmt.Errorf("unexpected Git %s listing record before commit header", subcommand)
+			}
+			if firstInCommit {
+				rest, ok := strings.CutPrefix(part, "\n")
+				if !ok {
+					if isTagHeader {
+						inFiles = false
+						continue
+					}
+					return nil, fmt.Errorf("missing separator newline in Git %s listing", subcommand)
+				}
+				if rest == "" {
+					return nil, fmt.Errorf("empty Git %s filename record", subcommand)
+				}
+				part = rest
+				firstInCommit = false
+			}
+			out = append(out, part)
+		}
+		return out, nil
+	case "status":
+		var out []string
+		for _, part := range parts {
+			if part == "" {
+				continue
+			}
+			if len(part) <= 3 || part[2] != ' ' {
+				return nil, fmt.Errorf("unexpected Git status listing record")
+			}
+			out = append(out, part[3:])
+		}
+		return out, nil
+	default:
+		var out []string
+		for _, part := range parts {
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+		return out, nil
+	}
+}
+
 // held returns the topmost held folder over the repository's file name, the file
 // itself, or nothing, and records it as left out.
 func (r leavingRead) held(name string) string {
 	name = strings.TrimSuffix(name, "/")
-	at := func(rel string) string { return filepath.Join(r.root, filepath.FromSlash(rel)) }
+	if len(r.diffSides) > 0 {
+		return r.heldDifference(name)
+	}
+	at := func(rel string) string { return entryAbs(r.root, rel) }
 	if name == "" || !r.files.Holds(at(name)) {
 		return ""
 	}
@@ -249,7 +319,9 @@ func (r leavingRead) listTree(ctx context.Context, out io.Writer) ([]byte, int, 
 	if named, ok := revisionPath(r.p.command.beforeDash[0]); ok {
 		base = revisionFile(r.dir, r.root, named)
 	}
-	lines, err := r.treeLines(ctx, nameListings["ls-tree"].of(r.args), base, r.files, out)
+	index := slices.IndexFunc(r.args[1:], func(word string) bool { return !strings.HasPrefix(word, "-") })
+	folders := r.places.folders(r.args[index+1], base)
+	lines, err := r.treeLines(ctx, nameListings["ls-tree"].of(r.args), folders, r.files, out)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -267,7 +339,7 @@ func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, e
 			return nil, 0, err
 		}
 		if files := holding(r.files.ForNames()); shown.tree != "" && files != nil {
-			lines, err := r.treeLines(ctx, shown.listing(), shown.base, files, out)
+			lines, err := r.treeLines(ctx, shown.listing(), r.treeFolders(shown), files, out)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -279,7 +351,8 @@ func (r leavingRead) catFile(ctx context.Context, out io.Writer) ([]byte, int, e
 
 // shownObject is what one operand of git show or git cat-file selects.
 type shownObject struct {
-	word string
+	word, label string
+	tagged      bool
 	// tree is set for a tree, whose entries lie in base.
 	tree, base string
 	// blob is contents alone.
@@ -299,6 +372,14 @@ func (r leavingRead) shownObject(ctx context.Context, word string) (shownObject,
 		return shown, err
 	}
 	shown.known = true
+	if r.p.command.spec.Name == "git show" {
+		target, err := git.ResolveOptionalObject(ctx, r.dir, object+"^{}")
+		if err != nil || target == "" {
+			return shown, err
+		}
+		shown.tagged = object != target
+		object = target
+	}
 	blob, err := git.ResolveOptionalObject(ctx, r.dir, object+"^{blob}")
 	if err != nil || blob == object {
 		shown.blob = blob == object
@@ -360,19 +441,10 @@ func (r leavingRead) showSection(ctx context.Context, options []string, section 
 		return append(args, paths...)
 	}
 	if section[0].tree != "" {
-		if files := holding(r.files.ForNames()); files != nil {
-			lines, err := r.treeLines(ctx, section[0].listing(), section[0].base, files, out)
-			if err != nil {
-				return nil, 0, err
-			}
-			// Git heads the entries with the tree's name and an empty line.
-			lines.header = 2
-			out = lines
-		}
-		return r.run(ctx, form(section), nil, out)
+		return r.showTree(ctx, section[0], form(section), out)
 	}
 	changes := slices.DeleteFunc(slices.Clone(section), func(o shownObject) bool { return o.blob })
-	if len(changes) == 0 || has(r.p.Argv, "-s") {
+	if r.files == nil || len(changes) == 0 || has(r.p.Argv, "-s") {
 		return r.run(ctx, form(section), nil, out)
 	}
 	listed := nameListings["show"].of(form(changes))
@@ -414,23 +486,35 @@ func (r leavingRead) shownObjects(ctx context.Context) (options []string, object
 				paths = append(paths, word)
 				continue
 			}
+			object.label = r.treeLabels[i+1]
 			objects = append(objects, object)
 		}
 	}
 	return options, objects, paths, nil
 }
 
-// treeLines filters the printed entries of a tree in base by the names that args
+// treeLines filters the printed entries of a tree by the names that args
 // lists in the same order.
-func (r leavingRead) treeLines(ctx context.Context, args []string, base string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
+func (r leavingRead) treeLines(ctx context.Context, args []string, folders []string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
 	lines := &keptLines{out: out, end: '\n'}
 	var names bytes.Buffer
-	if _, status, err := r.list(ctx, args, &names); err != nil || status != 0 {
-		// Git reports its own error for the form as written.
-		return lines, err
+	if _, status, err := r.list(ctx, args, &names); err != nil {
+		return nil, err
+	} else if status != 0 {
+		return nil, fmt.Errorf("list Git tree: status %d", status)
 	}
-	for _, name := range strings.Split(strings.TrimSuffix(names.String(), "\x00"), "\x00") {
-		lines.keep = append(lines.keep, !files.Leave(filepath.Join(base, filepath.FromSlash(name))))
+	for _, name := range strings.Split(names.String(), "\x00") {
+		if name == "" {
+			continue
+		}
+		keep := !leaveTreeEntry(files, folders, name)
+		lines.keep = append(lines.keep, keep)
+		if r.p.command.spec.Name == "git show" {
+			// Unlike ls-tree, show writes the name verbatim.
+			for range strings.Count(name, "\n") {
+				lines.keep = append(lines.keep, keep)
+			}
+		}
 	}
 	return lines, nil
 }
@@ -439,6 +523,7 @@ func (r leavingRead) treeLines(ctx context.Context, args []string, base string, 
 type keptLines struct {
 	out     io.Writer
 	header  int
+	label   string
 	keep    []bool
 	end     byte
 	pending []byte
@@ -454,8 +539,13 @@ func (k *keptLines) Write(raw []byte) (int, error) {
 		record := k.pending[:at+1]
 		k.pending = k.pending[at+1:]
 		if k.header > 0 {
+			if k.header == 2 && k.label != "" {
+				record = fmt.Appendf(nil, "tree %s\n", k.label)
+			}
 			k.header--
-		} else if len(k.keep) > 0 {
+		} else if len(k.keep) == 0 {
+			return 0, fmt.Errorf("more Git tree entries than listed")
+		} else {
 			kept := k.keep[0]
 			if k.keep = k.keep[1:]; !kept {
 				continue
