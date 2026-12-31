@@ -1,6 +1,7 @@
 """Unit and broken-app negative-control tests for recovery/ext4-and-reflink-storage."""
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -270,14 +271,35 @@ class ReflinkStorageExecutionTests(unittest.TestCase):
             )
 
             env_patch = {drs.REFLINK_VOLUME_ENV: str(reflink_vol)} if reflink_vol is not None else {}
+            default_run = {
+                "exit_code": 0,
+                "timed_out": False,
+                "output_limit": False,
+                "stdout": json.dumps({"compatible": True, "schema_version": 5, "store_schema_version": 5}).encode(),
+                "stderr": b"",
+            }
+            run_mock = (
+                mock.patch.object(drs, "run", return_value=default_run)
+                if not isinstance(drs.run, mock.Mock)
+                else contextlib.nullcontext()
+            )
+            proj_mock = (
+                mock.patch.object(
+                    drs,
+                    "project_for_owned_root",
+                    return_value={"project_id": "proj-reflink-1", "root_id": "root-reflink-1"},
+                )
+                if not isinstance(drs.project_for_owned_root, mock.Mock)
+                else contextlib.nullcontext()
+            )
             with (
                 mock.patch.dict(os.environ, env_patch, clear=False),
                 mock.patch.object(drs, "_mount_fstype", side_effect=fake_fstype),
                 mock.patch.object(drs, "_probe_ficlone_supported", return_value=True),
                 mock.patch.object(drs, "_store_db_path", return_value=store_db),
                 mock.patch.object(drs, "InstalledApp", side_effect=lambda *a, **kw: next(app_iter)),
-                mock.patch.object(drs, "run", return_value={"exit_code": 0, "timed_out": False, "output_limit": False}),
-                mock.patch.object(drs, "project_for_owned_root", return_value={"project_id": "proj-reflink-1", "root_id": "root-reflink-1"}),
+                run_mock,
+                proj_mock,
                 window_mock,
                 io_mock,
             ):
