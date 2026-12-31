@@ -3,7 +3,10 @@ package bgprocess_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -107,27 +110,57 @@ func TestBackgroundOutputStreamsIncrementally(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sh fixture is unix-oriented")
 	}
+	dir := t.TempDir()
+	gate := filepath.Join(dir, "go")
 	reg := newTestRegistry(t, bgprocess.Config{MaxBackground: 4}, bgprocess.Hooks{})
 	runner := hostcmd.NewRunner()
 	handle, err := startBackground(context.Background(), reg, "sess-1", "proj-1", hostcmd.Request{Launch: exec.HostLaunch("bgprocess test"),
-		ProjectDir: t.TempDir(),
-		Stages:     []exec.Stage{{Name: "sh", Args: []string{"-c", "printf line1; sleep 0.2; printf line2"}}},
+		ProjectDir: dir,
+		Stages:     []exec.Stage{{Name: "sh", Args: []string{"-c", fmt.Sprintf("printf line1; while [ ! -f %q ]; do sleep 0.02; done; printf line2", gate)}}},
 	}, runner)
 	testutil.FailErr(t, "start background", err)
 
 	var first bgprocess.OutputSnapshot
-	testutil.WaitFor(t, "incremental output arrives", func() bool {
+	var firstText string
+	testutil.WaitFor(t, "first chunk arrives", func() bool {
 		snapshot, err := reg.Output.ReadRawOutput("sess-1", handle, 0)
 		testutil.FailErr(t, "command_output cursor 0", err)
+		var b strings.Builder
+		for _, c := range snapshot.Output.Chunks {
+			b.WriteString(c.Text)
+		}
+		if b.Len() == 0 {
+			return false
+		}
 		first = snapshot
-		return len(snapshot.Output.Chunks) > 0
+		firstText = b.String()
+		return true
 	})
+	if firstText != "line1" {
+		t.Fatalf("first chunk = %q, want %q", firstText, "line1")
+	}
 	cursor := first.Output.Next
-	testutil.WaitFor(t, "output arrives after the cursor", func() bool {
+	testutil.FailErr(t, "release second chunk", os.WriteFile(gate, []byte("ok"), 0o600))
+
+	var secondText string
+	var nextCursor int64
+	testutil.WaitFor(t, "second chunk arrives after cursor", func() bool {
 		snapshot, err := reg.Output.ReadRawOutput("sess-1", handle, cursor)
 		testutil.FailErr(t, "command_output follow-up", err)
-		return len(snapshot.Output.Chunks) > 0
+		var b strings.Builder
+		for _, c := range snapshot.Output.Chunks {
+			b.WriteString(c.Text)
+		}
+		if b.Len() == 0 {
+			return false
+		}
+		secondText = b.String()
+		nextCursor = snapshot.Output.Next
+		return true
 	})
+	if secondText != "line2" || nextCursor <= cursor {
+		t.Fatalf("follow-up output = %q (cursor %d -> %d), want %q with advancing cursor", secondText, cursor, nextCursor, "line2")
+	}
 }
 
 func TestBackgroundLiveAndReloadProjectionCatchSecretsSplitAcrossWrites(t *testing.T) {
