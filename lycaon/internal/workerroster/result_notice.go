@@ -111,7 +111,7 @@ func (s Source) loadResultDisposition(
 			break
 		}
 	}
-	changeState := strings.TrimSpace(disp.ChangeState)
+	changeState := disp.Current()
 	if changeState == "" {
 		changeState = strings.TrimSpace(names.Change)
 	}

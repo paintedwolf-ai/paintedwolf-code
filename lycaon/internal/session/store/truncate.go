@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +58,22 @@ func truncateMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, sessionID, 
 	}
 	if err := qtx.DeleteDraftVersionsFromMessageOrd(ctx, db.DeleteDraftVersionsFromMessageOrdParams{
 		SessionID: sessionID, SessionID_2: sessionID, Ord: anchorOrd,
+	}); err != nil {
+		return 0, nil, nil, err
+	}
+	if err := qtx.DeleteWorkerPresentationsFromSessionOrd(ctx, db.DeleteWorkerPresentationsFromSessionOrdParams{
+		ParentSessionID: db.NullString(sessionID), Ord: anchorOrd,
+	}); err != nil {
+		return 0, nil, nil, err
+	}
+	if err := qtx.AccountWorkerResultsFromSessionOrd(ctx, db.AccountWorkerResultsFromSessionOrdParams{
+		OperationID: "rewind:" + anchorMessageID, AccountedAt: db.NullString(timelayout.Format(time.Now().UTC())),
+		SessionID: sessionID, Ord: anchorOrd,
+	}); err != nil {
+		return 0, nil, nil, err
+	}
+	if err := qtx.UndoLandedChangesFromSessionOrd(ctx, db.UndoLandedChangesFromSessionOrdParams{
+		UndoneAt: db.NullString(timelayout.Format(time.Now().UTC())), SessionID: sessionID, Ord: anchorOrd,
 	}); err != nil {
 		return 0, nil, nil, err
 	}

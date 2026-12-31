@@ -363,14 +363,7 @@ async fn recheck_withdrawn_after_channel_change_leaves_new_candidate_and_staged_
     use super::super::UpdateChannel;
     use std::sync::{Arc, Mutex as StdMutex};
 
-    let service = Arc::new(UpdateService::new(
-        "1.0.0".into(),
-        Launch {
-            lease: None,
-            install_at_startup: false,
-            error: None,
-        },
-    ));
+    let service = Arc::new(super::super::tests::service_for_test());
     let mut old_candidate = super::super::tests::candidate("1.1.0");
     old_candidate.channel = UpdateChannel::Stable;
     old_candidate.release_id = old_candidate.identity();
@@ -449,14 +442,7 @@ async fn recheck_confirmed_after_channel_change_does_not_overwrite_new_offer_con
     use super::super::UpdateChannel;
     use std::sync::{Arc, Mutex as StdMutex};
 
-    let service = Arc::new(UpdateService::new(
-        "1.0.0".into(),
-        Launch {
-            lease: None,
-            install_at_startup: false,
-            error: None,
-        },
-    ));
+    let service = Arc::new(super::super::tests::service_for_test());
     let mut old_candidate = super::super::tests::candidate("1.1.0");
     old_candidate.channel = UpdateChannel::Stable;
     old_candidate.release_id = old_candidate.identity();
@@ -605,14 +591,7 @@ async fn feed_rejected_clears_memory_confirmation_even_when_invalidate_write_fai
     use super::super::UpdateChannel;
     use std::sync::Arc;
 
-    let service = Arc::new(UpdateService::new(
-        "1.0.0".into(),
-        Launch {
-            lease: None,
-            install_at_startup: false,
-            error: None,
-        },
-    ));
+    let service = Arc::new(super::super::tests::service_for_test());
     let mut candidate = super::super::tests::candidate("1.1.0");
     candidate.channel = UpdateChannel::Stable;
     candidate.release_id = candidate.identity();

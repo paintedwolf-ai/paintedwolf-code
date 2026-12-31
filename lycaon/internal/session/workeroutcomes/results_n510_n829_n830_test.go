@@ -47,6 +47,24 @@ func TestRoundRunningReturnsErrorOnFailedTaskRead(t *testing.T) {
 	}
 }
 
+func TestRoundRunningFollowsTheJob(t *testing.T) {
+	for name, tc := range map[string]struct {
+		task *api.WorkerTask
+		want bool
+	}{
+		"running":     {&api.WorkerTask{Status: api.WorkerStatusRunning}, true},
+		"finished":    {&api.WorkerTask{Status: api.WorkerStatusComplete}, false},
+		"no such job": {nil, false},
+	} {
+		results := NewResults(ResultPorts{Tasks: stubFencedTasks{readFn: func(context.Context, string) (*api.WorkerTask, bool, error) {
+			return tc.task, tc.task != nil, nil
+		}}})
+		if got, err := results.RoundRunning(t.Context(), "job-1"); err != nil || got != tc.want {
+			t.Errorf("%s: RoundRunning = %v, %v, want %v", name, got, err, tc.want)
+		}
+	}
+}
+
 func TestWorkerSummaryStatusForJobSkipsEarlierDecisionCard(t *testing.T) {
 	res := NewResults(ResultPorts{
 		Summaries: stubSummaryTags{

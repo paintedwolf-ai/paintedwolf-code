@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -264,9 +265,45 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{}, err
 	}
 
+	from := d.mutationTargetFor(root, req.Source.RelPath)
+	to := d.mutationTargetFor(root, req.Target.RelPath)
+	sameFile := false
+	caseOnlySameFile := false
+	srcInfo, srcErr := os.Lstat(from.Abs)
+	dstInfo, dstErr := os.Lstat(to.Abs)
+	if srcErr == nil && dstErr == nil && os.SameFile(srcInfo, dstInfo) {
+		sameFile = true
+	}
+	if strings.EqualFold(req.Source.RelPath, req.Target.RelPath) && req.Source.RelPath != req.Target.RelPath {
+		if sameFile || os.IsNotExist(dstErr) {
+			caseOnlySameFile = true
+		}
+	}
+
 	if req.HasModifiedBytes {
 		writeOpID := pythondocuments.StepOperationID(req.OperationID, "move_write")
 		deleteOpID := pythondocuments.StepOperationID(req.OperationID, "move_delete")
+		if sameFile || caseOnlySameFile {
+			if c := checkLocationRevision(ctx, root.Dir, req.Source, req.SourceBaseRevision); c != nil {
+				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
+			if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+			return d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
+				OperationID:         writeOpID,
+				Unrecoverable:       req.Unrecoverable,
+				Target:              req.Target,
+				BaseRevision:        req.SourceBaseRevision,
+				Bytes:               req.Bytes,
+				Mode:                req.Mode,
+				Create:              false,
+				OriginExternal:      req.OriginExternal,
+				OriginURLs:          req.OriginURLs,
+				HasOriginURLs:       req.HasOriginURLs,
+				PreservedOriginPath: req.PreservedOriginPath,
+			})
+		}
 		writeReq := pythondocuments.PublishWriteRequest{
 			OperationID:         writeOpID,
 			Unrecoverable:       req.Unrecoverable,
@@ -340,14 +377,20 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		if c := checkLocationRevision(ctx, root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
-		if c := checkLocationRevision(ctx, root.Dir, req.Target, req.TargetBaseRevision); c != nil {
-			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		if !caseOnlySameFile {
+			if c := checkLocationRevision(ctx, root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+				return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+			}
 		}
-		from := d.mutationTargetFor(root, req.Source.RelPath)
-		to := d.mutationTargetFor(root, req.Target.RelPath)
 		to.Begin = markEffectStarted
 		if err := moveAgentEntry(ctx, d.decided(req.Unrecoverable), from, to, req.Mode.IsDir(), deleteTreeSummary{}, nil); err != nil {
 			return pythondocuments.PublishResult{}, err
+		}
+		if req.Mode.IsDir() {
+			return pythondocuments.PublishResult{
+				CommittedRevision: landedRevision(root, req.Target, ""),
+				BytesWritten:      0,
+			}, nil
 		}
 		// The rename has landed on disk. Compute the post-rename digest by
 		// streaming in fixed blocks; if reading fails or ctx ended after the
@@ -380,7 +423,7 @@ func (d *PythonMutationDoor) MkdirPath(ctx context.Context, req pythondocuments.
 	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return folderLanded(root, req.Target) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		target.Begin = markEffectStarted
-		if _, err := mkdirAgentPath(ctx, d.decided(false), target, newEntryMode(req.Mode)); err != nil {
+		if _, err := mkdirAgentPathWithUmask(ctx, d.decided(false), target, newEntryMode(req.Mode)); err != nil {
 			return pythondocuments.PublishResult{}, err
 		}
 		return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, "")}, nil
@@ -442,7 +485,28 @@ func checkEntryRevision(
 			ActualRevision:   "exists",
 		}
 	}
-	if info.IsDir() || base.DiskSHA256 == "" {
+	if info.IsDir() {
+		if base.BackingIdentity != "" {
+			dev, ino, ok := fspath.StatDevIno(info)
+			if !ok {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=unavailable",
+				}
+			}
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+		return nil
+	}
+	if base.DiskSHA256 == "" {
 		return nil
 	}
 	if info.Mode()&os.ModeSymlink != 0 {

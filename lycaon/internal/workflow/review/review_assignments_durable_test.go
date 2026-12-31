@@ -155,10 +155,16 @@ func TestReviewAssignmentViewsFenceChildrenAndPageCandidate(t *testing.T) {
 	if _, err := mgr.Assignments.View(t.Context(), args, child); err == nil {
 		t.Fatal("another child read the assignment")
 	}
+	// Summary view with valid selector is accepted for the coordinator, then
+	// refused for a worker independently of selector validity.
+	summaryArgs := map[string]any{"view": "summary"}
+	coord := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: run.SessionID}}
+	if _, err := mgr.Assignments.View(t.Context(), summaryArgs, coord); err != nil {
+		t.Fatalf("coordinator summary view failed: %v", err)
+	}
 	child.Identity.SessionID = "child"
-	args["view"] = "summary"
-	if _, err := mgr.Assignments.View(t.Context(), args, child); err == nil {
-		t.Fatal("worker read coordinator review state")
+	if _, err := mgr.Assignments.View(t.Context(), summaryArgs, child); err == nil {
+		t.Fatal("worker read coordinator review summary with valid selector")
 	}
 }
 

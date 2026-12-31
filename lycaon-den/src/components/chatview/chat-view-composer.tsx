@@ -7,6 +7,7 @@ import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/
 import { checkpointKindKnown } from "../../chat/checkpoint/checkpoint-model.ts";
 import { dockVisibleCheckpointId, lastFocusedCheckpointId, pickRedirectTarget } from "../../chat/checkpoint/redirect-target.ts";
 import { getLycaonClient, type noticeReporterFor } from "../../platform/connection/app-connection.ts";
+import { reopenUnfinishedRewindIfActive } from "../../chat/recovery/session-recovery.ts";
 import { QueuePopover } from "./QueuePopover.tsx";
 import { Composer } from "./Composer.tsx";
 import { createChatViewMode } from "./chat-view-mode.tsx";
@@ -71,6 +72,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   };
   const [checkpointRefocusPulse, setCheckpointRefocusPulse] = createSignal(0);
   let askDockSubmit: AskUserDockSubmitFn | undefined;
+  let followAnsweredAsk: (() => void) | undefined;
   const [askAnswerReady, setAskAnswerReady] = createSignal(false);
   const [askChoiceEnterTarget, setAskChoiceEnterTarget] = createSignal<
     ((target: EventTarget | null) => boolean) | null
@@ -212,6 +214,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
   const handleComposerSend = async (
     payload: import("./Composer.tsx").ComposerSendPayload,
   ): Promise<import("./Composer.tsx").ComposerSendResult> => {
+    if (reopenUnfinishedRewindIfActive(props.sessionId)) return { consumed: "none" };
     setAskNotice(null);
     if (payload.recovery || payload.recoveryContinuationId) return sendPromptWithStreamFollow(payload);
     const hasUnsupportedAttachments = Boolean(
@@ -227,7 +230,6 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
         hasUnsupportedAttachments,
       );
       if (!result) return { consumed: "none" };
-      viewport.resumeFollowing();
       if (result === "keep-draft") return { consumed: "none" };
       return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
     }
@@ -254,9 +256,10 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
             });
         }
       };
+      const followLatest = viewport.followWhenSettled();
       try {
         await denyWithDirection();
-        viewport.resumeFollowing();
+        followLatest();
         return { consumed: "text-only", clearSecrets: Boolean(payload.secrets?.length) };
       } catch (err) {
         chatNotices().reportError(err);
@@ -320,7 +323,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 sending={props.appStore.state.queueDraft?.sending ?? false}
                 arranging={queue.arranging()}
                 onBeginArrange={() => queue.beginArrange()}
-                onEndArrange={() => queue.endArrange()}
+                onEndArrange={(opts) => queue.endArrange(opts)}
                 onSetPaused={(paused) => queue.setPaused(paused)}
                 onFireNow={(id) => queue.fireNow(id)}
                 onRemove={(id) => queue.remove(id)}
@@ -409,10 +412,11 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
               children: () => (
                 // Run or phase changes reset local answer state.
                 <Show when={askDockKey()} keyed>
-                  {(_dockKey) => (
+                  {(dockKey) => (
                     <Show when={retainedPendingAskMeta()} keyed>
                       {(dockMeta) => {
                         let ownedSubmit: AskUserDockSubmitFn | undefined;
+                        const askedInSession = untrack(() => props.sessionId);
                         return (
                           <AskUserDock
                             meta={dockMeta}
@@ -430,11 +434,17 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                                 askDockSubmit = undefined;
                               }
                             }}
+                            onSubmitStart={() => {
+                              followAnsweredAsk = viewport.followWhenSettled();
+                            }}
                             onResolved={() => {
                               setAskNotice(null);
-                              viewport.resumeFollowing();
+                              followAnsweredAsk?.();
                             }}
                             onAnsweredElsewhere={(message) => {
+                              // The answer may arrive after another question or chat took this place.
+                              const shown = untrack(askDockKey);
+                              if (props.sessionId !== askedInSession || (shown && shown !== dockKey)) return;
                               setAskNotice(message);
                             }}
                             onAnswerReadyChange={setAskAnswerReady}

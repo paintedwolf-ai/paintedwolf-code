@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -123,7 +124,7 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 		if invalidLink {
 			continue
 		}
-		if err := matchState(root, file.Expected); err != nil {
+		if err := endpoint(root, file.Expected).Check(); err != nil {
 			issue("working_file_changed")
 			continue
 		}
@@ -134,16 +135,11 @@ func (s *Service) Prepare(ctx context.Context, p *project.Project, sessionID str
 			}
 			f.Mode = uint32(info.Mode().Perm())
 		}
-		if file.Expected.Path != file.Target.Path && file.Target.State != api.SourceVersionStateAbsent {
-			absent := file.Target
-			absent.State = api.SourceVersionStateAbsent
-			absent.SHA256 = ""
-			if err := matchState(root, absent); err != nil {
-				issue("destination_occupied")
-				continue
-			}
-		}
 		if sameState(file.Expected, file.Target) {
+			continue
+		}
+		if err := f.step(false).require(fseffect.StepUntouched); err != nil {
+			issue("destination_occupied")
 			continue
 		}
 		op.Files = append(op.Files, f)

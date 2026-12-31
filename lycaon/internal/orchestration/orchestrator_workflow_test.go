@@ -3,6 +3,7 @@ package orchestration_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -60,7 +61,8 @@ func (s *spyWorkflowRuns) TryAutoAdvanceWithEntry(ctx context.Context, runID str
 	if s.failNextAdvance != nil {
 		err := s.failNextAdvance
 		s.failNextAdvance = nil
-		return nil, 0, err
+		run, _ := s.inner.Store.Runs.Get(ctx, runID)
+		return run, 42, err
 	}
 	return s.inner.Phases.TryAutoAdvanceWithEntry(ctx, runID)
 }
@@ -327,6 +329,9 @@ func TestOrchestratorPauseRespectsAssertRunnable(t *testing.T) {
 	if paused.Status != api.WorkflowRunStatusPaused {
 		t.Fatalf("workflow status = %q, want %q", paused.Status, api.WorkflowRunStatusPaused)
 	}
+	if !slices.Equal(rec.order, []string{"hunt_correctness"}) {
+		t.Fatalf("dispatched stages after pause = %v, want only [hunt_correctness]", rec.order)
+	}
 }
 
 func TestOrchestratorStatusReflectsPhase(t *testing.T) {
@@ -401,8 +406,13 @@ func TestBugbashWaveAdvanceFailurePreservesAllHuntStagesAndContinuesToTriage(t *
 			"workflow_run_id": wfRun.ID, "workflow_id": "bugbash", "workflow_version": "1.1.1",
 		},
 	}
-	if _, runErr := orch.Run(ctx, req); !errors.Is(runErr, injected) {
+	_, runErr := orch.Run(ctx, req)
+	if !errors.Is(runErr, injected) {
 		t.Fatalf("first bugbash Run err = %v, want %v", runErr, injected)
+	}
+	fromPhase, entryID, ok := orchestration.AdvancePhaseErrorDetails(runErr)
+	if !ok || fromPhase != "hunt" || entryID != 42 {
+		t.Fatalf("AdvancePhaseErrorDetails = (%q, %d, %v), want (hunt, 42, true)", fromPhase, entryID, ok)
 	}
 	if spy.recordCalls != 1 {
 		t.Fatalf("RecordTopologyStages calls after 3-stage wave = %d, want 1", spy.recordCalls)

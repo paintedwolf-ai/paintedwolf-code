@@ -79,10 +79,11 @@ func TestSaveWaitsForTheMessagesOfAChat(t *testing.T) {
 		<-answer
 	}}
 	b.host.Admission.SetPromotion(func(ctx context.Context, id string) {
-		if slices.Contains(b.messages(ctx), "queued") {
-			if waits, err := b.host.ProjectControl.PromotionWaitsFor(ctx, id); err != nil || waits != project.PromotionWaitChat {
-				t.Errorf("a save waits for %q (err %v) with a message still to run", waits, err)
-			}
+		// The turn of a message ends before the message closes. What is open after
+		// the answer was open during it.
+		waits, err := b.host.ProjectControl.PromotionWaitsFor(ctx, id)
+		if states := b.messages(ctx); err != nil || waits != project.PromotionWaitChat && slices.ContainsFunc(states, func(state string) bool { return state != "complete" }) {
+			t.Errorf("a save waits for %q (err %v) with messages %v", waits, err, states)
 		}
 		b.srv.Admin.Project.Promotion.TryRunPromotion(ctx, id)
 	})
@@ -95,6 +96,34 @@ func TestSaveWaitsForTheMessagesOfAChat(t *testing.T) {
 	close(answer)
 	b.requireSaved()
 	b.requireMessages("complete", "complete", "complete")
+}
+
+// A message whose end cannot be stored would run again at the next start, so the
+// save says that the store failed and goes on once it can be written.
+func TestSaveSaysThatAMessageCannotClose(t *testing.T) {
+	b := newBusyProject(t)
+	started, answer := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	b.host.Coordinator.Model.LLM = chatModel{MockProvider: llm.NewMockProvider(nil), during: func(context.Context) {
+		once.Do(func() { close(started) })
+		<-answer
+	}}
+	_, err := b.store.ExecContext(t.Context(), `CREATE TRIGGER full_disk BEFORE UPDATE OF status ON prompt_submissions
+		WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`)
+	testutil.FailErr(t, "fill the disk", err)
+	b.send("hello")
+	testutil.AwaitClosed(t, "the turn", started)
+	b.requireAccepted()
+	b.requireWaitsFor("chat")
+	close(answer)
+	if got := b.settle(); got.Promotion == nil || got.Promotion.RecoveryCode != "store_failed" {
+		t.Fatalf("project with an unclosed message = %#v", got.Promotion)
+	}
+	b.requireMessages("running")
+	_, err = b.store.ExecContext(t.Context(), `DROP TRIGGER full_disk`)
+	testutil.FailErr(t, "free the disk", err)
+	b.requireSavedAtOnce()
+	b.requireMessages("complete")
 }
 
 func TestMessageSentDuringASaveRunsAfterIt(t *testing.T) {
@@ -186,7 +215,7 @@ func TestUnsavedTextOutlivesTheSaveOfItsProject(t *testing.T) {
 		testutil.FailErr(t, "read the document", json.Unmarshal(w.Body.Bytes(), &got))
 		return got
 	}
-	opened := call(http.MethodPost, documents, wire.OpenEditorDocumentRequest{
+	opened := call(http.MethodPost, documents+"?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "idea.txt", RootID: b.project.Roots[0].ID, ClientID: "window",
 	}, http.StatusCreated)
 	document := documents + "/" + opened.ID

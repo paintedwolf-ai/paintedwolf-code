@@ -87,20 +87,24 @@ func TestCopyToolRejectsGitPath(t *testing.T) {
 
 func TestMoveToolRenamesFile(t *testing.T) {
 	tmpDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(tmpDir, "old.go"), []byte("package old"), 0o644); err != nil {
+	const content = "package old"
+	if err := os.WriteFile(filepath.Join(tmpDir, "old.go"), []byte(content), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
 	tool := &MoveTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Move(context.Background(), MoveInput{Pairs: []FilePair{{From: "old.go", To: "newpkg/new.go"}}}, nativefixture.Context(tmpDir))
+	wantPair := FilePair{From: "old.go", To: "newpkg/new.go"}
+	out, err := tool.Move(context.Background(), MoveInput{Pairs: []FilePair{wantPair}}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "move file", err)
-	if len(out.Moved) != 1 || len(out.DestinationCopied) != 0 {
-		t.Fatalf("move = %+v", out)
+	if len(out.Moved) != 1 || out.Moved[0] != wantPair || len(out.Skipped) != 0 || len(out.DestinationCopied) != 0 {
+		t.Fatalf("move = %+v, want Moved=[%+v]", out, wantPair)
 	}
-	if _, err := os.Stat(filepath.Join(tmpDir, "newpkg", "new.go")); err != nil {
-		t.Fatal("expected new file")
+	got, err := os.ReadFile(filepath.Join(tmpDir, "newpkg", "new.go"))
+	testutil.FailErr(t, "read moved file", err)
+	if string(got) != content {
+		t.Fatalf("moved file bytes = %q, want %q", got, content)
 	}
-	if _, err := os.Stat(filepath.Join(tmpDir, "old.go")); !os.IsNotExist(err) {
-		t.Fatal("old file should be gone")
+	if _, err := os.Lstat(filepath.Join(tmpDir, "old.go")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old file should be gone (%v)", err)
 	}
 }
 

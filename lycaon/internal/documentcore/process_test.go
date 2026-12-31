@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,18 +87,24 @@ func TestMemoryCeilingEndsOnlyTheCore(t *testing.T) {
 func TestCoreRefusesMalformedFraming(t *testing.T) {
 	core, err := Binary()
 	testutil.FailErr(t, "resolve core", err)
-	for name, input := range map[string][]byte{
-		"oversized frame":   binary.LittleEndian.AppendUint32(nil, maxRequestBytes+1),
-		"truncated header":  {1, 0},
-		"truncated payload": append(binary.LittleEndian.AppendUint32(nil, 10), '{'),
+	for name, tc := range map[string]struct {
+		input  []byte
+		reason string
+	}{
+		"oversized frame":   {binary.LittleEndian.AppendUint32(nil, maxRequestBytes+1), "exceeds the limit"},
+		"truncated header":  {[]byte{1, 0}, "input ended inside a frame header"},
+		"truncated payload": {append(binary.LittleEndian.AppendUint32(nil, 10), '{'), "failed to fill whole buffer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.CommandContext(context.Background(), core, "serve", "--memory-limit-bytes", strconv.Itoa(memoryLimitBytes))
-			cmd.Stdin = bytes.NewReader(input)
+			cmd.Stdin = bytes.NewReader(tc.input)
 			out, err := cmd.Output()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != 2 {
 				t.Fatalf("core on %s = %v, want protocol exit 2", name, err)
+			}
+			if !strings.Contains(string(exit.Stderr), tc.reason) {
+				t.Fatalf("core on %s reported %q, want %q", name, exit.Stderr, tc.reason)
 			}
 			if hello, err := readFrame(bytes.NewReader(out)); err != nil || string(hello) != `{"protocol":1}` {
 				t.Fatalf("core did not announce its protocol first: %q, %v", hello, err)
@@ -235,6 +242,27 @@ func startImmediateExitCoreProcess(t *testing.T, mode string) *process {
 	return p
 }
 
+type closeSignaledStdin struct {
+	writeNum int
+	onBody   func()
+	closed   chan struct{}
+	once     sync.Once
+}
+
+func (s *closeSignaledStdin) Write(p []byte) (int, error) {
+	s.writeNum++
+	if s.writeNum == 2 {
+		s.onBody()
+		<-s.closed
+	}
+	return len(p), nil
+}
+
+func (s *closeSignaledStdin) Close() error {
+	s.once.Do(func() { close(s.closed) })
+	return nil
+}
+
 func TestExchangeReceivesFinalAnswerBeforeImmediateExit(t *testing.T) {
 	t.Run("answer then exit delivers frame", func(t *testing.T) {
 		p := startImmediateExitCoreProcess(t, "answer_then_exit")
@@ -245,11 +273,48 @@ func TestExchangeReceivesFinalAnswerBeforeImmediateExit(t *testing.T) {
 			t.Fatalf("resp = %q, want {\"ok\":true}", resp)
 		}
 	})
+	t.Run("done racing with write drains buffered answer", func(t *testing.T) {
+		var p *process
+		stdin := &closeSignaledStdin{
+			closed: make(chan struct{}),
+			onBody: func() {
+				p.frames <- []byte(`{"ok":true}`)
+				close(p.done)
+			},
+		}
+		p = &process{
+			stdin:    stdin,
+			frames:   make(chan []byte, 1),
+			done:     make(chan struct{}),
+			stopping: make(chan struct{}),
+			exitErr:  ErrExited,
+		}
+		resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`))
+		testutil.FailErr(t, "exchange when done closes during write", err)
+		if string(resp) != `{"ok":true}` {
+			t.Fatalf("resp = %q, want {\"ok\":true}", resp)
+		}
+	})
+	t.Run("receive drains buffered answer after done closes", func(t *testing.T) {
+		for i := range 64 {
+			p := &process{
+				frames:  make(chan []byte, 1),
+				done:    make(chan struct{}),
+				exitErr: ErrExited,
+			}
+			p.frames <- []byte(`{"ok":true}`)
+			close(p.done)
+			resp, err := p.receive(t.Context())
+			if err != nil || string(resp) != `{"ok":true}` {
+				t.Fatalf("iter %d: receive after done = (%q, %v), want ({\"ok\":true}, nil)", i, resp, err)
+			}
+		}
+	})
 	t.Run("exit without answer returns error", func(t *testing.T) {
 		p := startImmediateExitCoreProcess(t, "exit_without_answer")
 		t.Cleanup(func() { p.stop(0) })
-		if resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`)); err == nil {
-			t.Fatalf("exchange with exit without answer succeeded with %q, want error", resp)
+		if resp, err := p.exchange(t.Context(), []byte(`{"op":"ping"}`)); !errors.Is(err, ErrExited) {
+			t.Fatalf("exchange with exit without answer = (%q, %v), want ErrExited", resp, err)
 		}
 	})
 }

@@ -122,7 +122,10 @@ func TestIngesterStoresFullGuidanceNotInjectionCap(t *testing.T) {
 	}))
 	testutil.FailErr(t, "ing.Ingest failed", err)
 	guidance, _ := rec.Artifacts["guidance"].([]api.ScanGuidanceSummary)
-	if len(guidance) <= scancfg.DefaultAgentBudget().MaxHintsPerInjection {
-		t.Fatalf("guidance len = %d want > injection cap %d", len(guidance), scancfg.DefaultAgentBudget().MaxHintsPerInjection)
+	if len(guidance) != len(findings) {
+		t.Fatalf("guidance len = %d want all %d eligible findings stored (injection cap=%d)", len(guidance), len(findings), scancfg.DefaultAgentBudget().MaxHintsPerInjection)
+	}
+	if truncated, _ := rec.Artifacts["guidance_truncated"].(bool); truncated {
+		t.Fatal("guidance_truncated = true, want false when all 12 findings fit within MaxGuidanceFindings")
 	}
 }

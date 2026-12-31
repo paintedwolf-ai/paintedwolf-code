@@ -486,6 +486,10 @@ describe("models-editor-model", () => {
     expect(providerShowsApiKeyControls(remoteLiteLLM, providerKindProperties["litellm"])).toBe(true);
     expect(providerEndpointIsLoopback(remoteLiteLLM.base_url)).toBe(false);
     expect(providerEndpointIsLoopback("http://localhost:4000/v1")).toBe(true);
+    expect(providerEndpointIsLoopback("http://127.0.0.2:4000/v1")).toBe(true);
+    expect(providerEndpointIsLoopback("grpc://127.0.0.2:50051")).toBe(true);
+    expect(providerEndpointIsLoopback("https://127.example.org/v1")).toBe(false);
+    expect(providerEndpointIsLoopback("grpc://127.example.org:50051")).toBe(false);
     expect(remoteLiteLLM.secret_screen_trusted).toBeUndefined();
 
     const groups = modelAssignmentOptionGroups([remoteLiteLLM]);

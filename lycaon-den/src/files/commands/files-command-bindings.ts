@@ -242,7 +242,7 @@ export function bindFilesCommands(options: CommandBindings): void {
     });
     on("files.toggleLineEndings", () => {
       const buf = activeBuffer();
-      if (buf) documents.toggleLineEndings(buf);
+      if (buf && !isWorkerFileBuffer(buf)) documents.toggleLineEndings(buf);
     });
     on("files.openFilesList", openFilesList);
     on("files.togglePin", () => {

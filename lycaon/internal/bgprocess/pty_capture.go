@@ -52,7 +52,7 @@ func (r *Terminal) runPTYCapture(
 	stopAndWait := func(reason TerminationReason) error {
 		proc, lookupErr := r.jobs.lookup(sessionID, handle)
 		if lookupErr != nil {
-			return nil
+			return nil //nolint:nilerr // A process that left the table has nothing to stop.
 		}
 		r.Lifecycle.killProcess(proc, reason)
 		select {

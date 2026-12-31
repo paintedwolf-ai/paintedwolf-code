@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { fileBufferKey } from "../components/project-files-model.ts";
 import {
   FilesBufferExclusiveRequests,
-  LatestOperation,
   sharedBufferReadGenerations,
 } from "./files-buffer-request-tracking.ts";
 
@@ -58,24 +57,5 @@ describe("files buffer request tracking", () => {
     const second = requests.begin(key);
     expect(second).toBeGreaterThan(first);
     expect(requests.isCurrent(key, first)).toBe(false);
-  });
-});
-
-describe("latest operation", () => {
-  it("keeps stale completions from settling a newer operation", () => {
-    const operations = new LatestOperation();
-    const first = operations.begin();
-    const second = operations.begin();
-
-    expect(operations.isCurrent(first)).toBe(false);
-    operations.finish(first);
-    expect(operations.isCurrent(second)).toBe(true);
-  });
-
-  it("invalidates an operation when its target leaves", () => {
-    const operations = new LatestOperation();
-    const current = operations.begin();
-    operations.invalidate();
-    expect(operations.isCurrent(current)).toBe(false);
   });
 });

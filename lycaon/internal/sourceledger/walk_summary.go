@@ -22,7 +22,7 @@ func (s *Walk) WalkSummary(ctx context.Context, projectID, sessionID string, mes
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.sqlDB.QueryContext(ctx, walkSummarySQL, sessionID, projectID, raw.String)
+	rows, err := s.reads.QueryContext(ctx, walkSummarySQL, sessionID, projectID, raw.String)
 	if err != nil {
 		return nil, err
 	}

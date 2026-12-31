@@ -140,8 +140,22 @@ func TestVerifySignedDarwinEngineBindingPositiveAndCertClass(t *testing.T) {
 	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err != nil {
 		t.Fatalf("expected valid bound Developer ID dylib inside signed .app to pass, got %v", err)
 	}
-	if len(*fx.verifiedDevIDTargets) != 3 {
-		t.Fatalf("expected Developer ID Application requirement check on all 3 targets (app, host, dylib), got %d: %v", len(*fx.verifiedDevIDTargets), *fx.verifiedDevIDTargets)
+	wantTargets := map[string]int{
+		filepath.Clean(fx.appBundle): 1,
+		filepath.Clean(fx.hostPath):  1,
+		filepath.Clean(fx.libPath):   1,
+	}
+	gotTargets := map[string]int{}
+	for _, target := range *fx.verifiedDevIDTargets {
+		gotTargets[filepath.Clean(target)]++
+	}
+	if len(*fx.verifiedDevIDTargets) != len(wantTargets) || len(gotTargets) != len(wantTargets) {
+		t.Fatalf("expected Developer ID Application requirement check on 3 distinct targets (app, host, dylib), got %v", *fx.verifiedDevIDTargets)
+	}
+	for want, count := range wantTargets {
+		if gotTargets[want] != count {
+			t.Fatalf("Developer ID target %q verified %d times, want %d (all=%v)", want, gotTargets[want], count, *fx.verifiedDevIDTargets)
+		}
 	}
 
 	// 1b. Non-Developer-ID signing class (e.g. Apple Development certificate with valid

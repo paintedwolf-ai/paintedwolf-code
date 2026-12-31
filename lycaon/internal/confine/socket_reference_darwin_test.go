@@ -222,10 +222,12 @@ func errnoInt(err error) int {
 	return 0
 }
 
+// The ids are pointers because 0 names a real kernel object of somebody else,
+// so a message without one must not activate the probe.
 type darwinSysVForeignFixture struct {
-	ParentPID int `json:"parent_pid"`
-	ShmID     int `json:"shm_id"`
-	SemID     int `json:"sem_id"`
+	ParentPID int  `json:"parent_pid"`
+	ShmID     *int `json:"shm_id"`
+	SemID     *int `json:"sem_id"`
 }
 
 func readParentSysVForeignFixture(r io.Reader, ppid int) (darwinSysVForeignFixture, bool) {
@@ -246,10 +248,35 @@ func readParentSysVForeignFixture(r io.Reader, ppid int) (darwinSysVForeignFixtu
 	if err := json.NewDecoder(r).Decode(&fx); err != nil {
 		return darwinSysVForeignFixture{}, false
 	}
-	if fx.ParentPID <= 0 || fx.ParentPID != ppid || fx.ShmID < 0 || fx.SemID < 0 {
+	if fx.ParentPID <= 0 || fx.ParentPID != ppid || fx.ShmID == nil || fx.SemID == nil || *fx.ShmID < 0 || *fx.SemID < 0 {
 		return darwinSysVForeignFixture{}, false
 	}
 	return fx, true
+}
+
+func TestReadParentSysVForeignFixtureRequiresExactParentAndNonNegativeIDs(t *testing.T) {
+	if _, ok := readParentSysVForeignFixture(nil, 100); ok {
+		t.Fatal("nil reader accepted")
+	}
+	if _, ok := readParentSysVForeignFixture(strings.NewReader(`{"parent_pid":100,"shm_id":1,"sem_id":2}`), 0); ok {
+		t.Fatal("non-positive ppid accepted")
+	}
+	for name, body := range map[string]string{
+		"wrong_parent": `{"parent_pid":99,"shm_id":1,"sem_id":2}`,
+		"missing_shm":  `{"parent_pid":100,"sem_id":2}`,
+		"missing_sem":  `{"parent_pid":100,"shm_id":1}`,
+		"negative_shm": `{"parent_pid":100,"shm_id":-1,"sem_id":2}`,
+		"negative_sem": `{"parent_pid":100,"shm_id":1,"sem_id":-1}`,
+		"malformed":    `{bad`,
+	} {
+		if _, ok := readParentSysVForeignFixture(strings.NewReader(body), 100); ok {
+			t.Errorf("%s accepted invalid fixture %s", name, body)
+		}
+	}
+	fx, ok := readParentSysVForeignFixture(strings.NewReader(`{"parent_pid":100,"shm_id":7,"sem_id":9}`), 100)
+	if !ok || fx.ParentPID != 100 || *fx.ShmID != 7 || *fx.SemID != 9 {
+		t.Fatalf("valid fixture rejected: fx=%+v ok=%v", fx, ok)
+	}
 }
 
 func TestDarwinSysVForeignProbeProcess(t *testing.T) {
@@ -260,7 +287,7 @@ func TestDarwinSysVForeignProbeProcess(t *testing.T) {
 	if !ok {
 		return
 	}
-	if err := runDarwinSysVForeignProbe(fx.ShmID, fx.SemID); err != nil {
+	if err := runDarwinSysVForeignProbe(*fx.ShmID, *fx.SemID); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -311,10 +338,11 @@ func TestDarwinSysVForeignProbeRequiresParentFixtureAndIgnoresInheritedEnv(t *te
 		t.Fatal("empty stdin must not activate SysV foreign probe")
 	}
 
+	shmID, semID := 11, 22
 	wrongParent, err := json.Marshal(darwinSysVForeignFixture{
 		ParentPID: 9999,
-		ShmID:     11,
-		SemID:     22,
+		ShmID:     &shmID,
+		SemID:     &semID,
 	})
 	testutil.FailErr(t, "marshal wrong-parent SysV fixture", err)
 	if _, ok := readParentSysVForeignFixture(bytes.NewReader(wrongParent), 1234); ok {
@@ -323,12 +351,12 @@ func TestDarwinSysVForeignProbeRequiresParentFixtureAndIgnoresInheritedEnv(t *te
 
 	valid, err := json.Marshal(darwinSysVForeignFixture{
 		ParentPID: 1234,
-		ShmID:     11,
-		SemID:     22,
+		ShmID:     &shmID,
+		SemID:     &semID,
 	})
 	testutil.FailErr(t, "marshal valid SysV fixture", err)
 	got, ok := readParentSysVForeignFixture(bytes.NewReader(valid), 1234)
-	if !ok || got.ShmID != 11 || got.SemID != 22 {
+	if !ok || *got.ShmID != 11 || *got.SemID != 22 {
 		t.Fatalf("valid parent SysV fixture = (%+v, %v), want accepted", got, ok)
 	}
 }
@@ -361,8 +389,8 @@ func TestDarwinConfinedSysVIPCReachesSameUserObjects(t *testing.T) {
 	}
 	fixturePayload, err := json.Marshal(darwinSysVForeignFixture{
 		ParentPID: os.Getpid(),
-		ShmID:     shmID,
-		SemID:     semID,
+		ShmID:     &shmID,
+		SemID:     &semID,
 	})
 	testutil.FailErr(t, "marshal foreign SysV fixture", err)
 	cmd, cleanup, err := confinetest.Command(t.Context(), helper, testBin, []string{sysvForeignTestFlag}, c)

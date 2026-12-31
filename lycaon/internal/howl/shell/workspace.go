@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
@@ -306,7 +307,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			return err
 		}
 		if limit <= 0 || limit > bytes/size {
-			return fail(BudgetExceeded, "workspace quota exceeded")
+			return reached(hardening.BoundDatabase, RootBytes)
 		}
 	}
 	objects, err := schema.Objects()

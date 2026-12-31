@@ -15,7 +15,7 @@ import uuid
 
 from scripts.nix_cache import publication, rehearsal_r2
 from scripts.nix_cache.r2 import R2Transport
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"

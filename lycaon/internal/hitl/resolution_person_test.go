@@ -3,6 +3,7 @@ package hitl_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -90,14 +91,32 @@ func TestStoppingRecordsThePersonAndExpiryRecordsNobody(t *testing.T) {
 	if by, person := storedResolver(t, sqlDB, expiring.CheckpointID); by != "expiry" || person.Valid {
 		t.Fatalf("expiry resolution = %q by %q, want expiry by nobody", by, person.String)
 	}
-	for _, event := range eventsByAction(sessionEvents(t, sqlDB, sessionID), authzcontext.EventActionApprovalDecision) {
-		wantPerson := owner.ID
-		if event.ResolvedBy == authzcontext.ResolvedByExpiry {
-			wantPerson = ""
+	decisions := eventsByAction(sessionEvents(t, sqlDB, sessionID), authzcontext.EventActionApprovalDecision)
+	if len(decisions) != 2 {
+		t.Fatalf("approval decisions = %d (%+v), want exactly 2 (user_stop and expiry)", len(decisions), decisions)
+	}
+	byCheckpoint := make(map[string]authzcontext.Event, len(decisions))
+	for _, event := range decisions {
+		var detail authzcontext.EventDetail
+		testutil.FailErr(t, "unmarshal approval decision detail", json.Unmarshal([]byte(event.DetailJSON), &detail))
+		if detail.CheckpointID == "" {
+			t.Fatalf("decision event missing checkpoint_id: %+v", event)
 		}
-		if event.ResolverPersonID != wantPerson {
-			t.Fatalf("%s decision resolver = %q, want %q", event.ResolvedBy, event.ResolverPersonID, wantPerson)
-		}
+		byCheckpoint[detail.CheckpointID] = event
+	}
+	stopEvent, ok := byCheckpoint[stopped.CheckpointID]
+	if !ok {
+		t.Fatalf("missing user_stop decision for checkpoint %q in %+v", stopped.CheckpointID, decisions)
+	}
+	if stopEvent.ResolvedBy != authzcontext.ResolvedByUserStop || stopEvent.ResolverPersonID != owner.ID {
+		t.Fatalf("stop decision = {resolved_by:%q person:%q}, want {user_stop %q}", stopEvent.ResolvedBy, stopEvent.ResolverPersonID, owner.ID)
+	}
+	expiryEvent, ok := byCheckpoint[expiring.CheckpointID]
+	if !ok {
+		t.Fatalf("missing expiry decision for checkpoint %q in %+v", expiring.CheckpointID, decisions)
+	}
+	if expiryEvent.ResolvedBy != authzcontext.ResolvedByExpiry || expiryEvent.ResolverPersonID != "" {
+		t.Fatalf("expiry decision = {resolved_by:%q person:%q}, want {expiry \"\"}", expiryEvent.ResolvedBy, expiryEvent.ResolverPersonID)
 	}
 }
 

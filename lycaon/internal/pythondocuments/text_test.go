@@ -645,10 +645,10 @@ func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
 }
 
 type cancelAfterFirstBlockReader struct {
-	remaining         int
-	canceled          bool
-	cancel            context.CancelFunc
-	readsAfterCancel  int
+	remaining        int
+	canceled         bool
+	cancel           context.CancelFunc
+	readsAfterCancel int
 }
 
 func (r *cancelAfterFirstBlockReader) Read(p []byte) (int, error) {
@@ -1381,14 +1381,14 @@ func TestRenameOpenReadOnlyOntoUnreadableTargetPreservesReadObject(t *testing.T)
 	}
 	defer func() { _ = reader.Close() }()
 
-	srcKey := overlay.canonicalKey(pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r", RelPath: "src.txt"})
+	srcKey := overlay.mounts.canonicalKey(pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r", RelPath: "src.txt"})
 	roBefore, ok := overlay.readObjects[srcKey]
 	if !ok || roBefore == nil {
 		t.Fatalf("expected readObjects[%v] to be populated", srcKey)
 	}
-	if roBefore.originTarget != nil {
-		t.Fatalf("expected nil originTarget before rename, got %+v", roBefore.originTarget)
-	}
+	roBefore.mu.Lock()
+	targetBefore := roBefore.target
+	roBefore.mu.Unlock()
 
 	if renameErrno := overlay.Rename(ctx, "src.txt", "dst.txt"); renameErrno != pythonruntime.ErrnoEIO {
 		t.Fatalf("Rename(src.txt, unreadable dst.txt) = %v, want EIO", renameErrno)
@@ -1397,10 +1397,10 @@ func TestRenameOpenReadOnlyOntoUnreadableTargetPreservesReadObject(t *testing.T)
 		t.Fatalf("readObjects[%v] was mutated on failed rename: present=%v same=%v", srcKey, stillPresent, roAfter == roBefore)
 	}
 	roBefore.mu.Lock()
-	origAfter := roBefore.originTarget
+	targetAfter := roBefore.target
 	roBefore.mu.Unlock()
-	if origAfter != nil {
-		t.Fatalf("readObject originTarget was mutated on failed rename: %+v", origAfter)
+	if targetAfter != targetBefore {
+		t.Fatalf("readObject target was mutated on failed rename: %+v -> %+v", targetBefore, targetAfter)
 	}
 	if len(overlay.overlay) != 0 {
 		t.Fatalf("overlay mutated on failed rename: %d entries", len(overlay.overlay))

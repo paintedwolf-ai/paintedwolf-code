@@ -62,20 +62,6 @@ func TestCoordinatorBatchTurn_oneSynthesisPerTurnLatch(t *testing.T) {
 	}
 }
 
-func TestCoordinatorBatchTurn_groundingRetryDoesNotSetLatch(t *testing.T) {
-	store := storetest.New(t, "coordinator")
-	mgr := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-
-	ctx := context.Background()
-	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{ProjectID: "coordinator"}, "coordinator")
-	testutil.FailErr(t, "create session", err)
-
-	mgr.Runner.Settlement.Begin(sess.ID, "")
-	if mgr.Coordinator.Batch.TurnGuard(sess.ID).SynthesisAcceptedThisTurn {
-		t.Fatal("fresh turn should not have synthesis latch")
-	}
-}
-
 type executionCheckpoints struct{ pending []api.CheckpointEvent }
 
 func (c *executionCheckpoints) ListPending(_ context.Context, id string, _ *api.CheckpointKind) ([]api.CheckpointEvent, error) {

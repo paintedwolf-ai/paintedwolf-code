@@ -5,13 +5,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -230,5 +233,75 @@ func TestTargetFormsLaunchWithTheirTarget(t *testing.T) {
 	}
 	if !slices.Contains(recorder.writes, outside) {
 		t.Fatalf("worktree remove launch writes %v, want its parent %s", recorder.writes, outside)
+	}
+}
+
+func TestPullReportsFetchEffectWhenMergeIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.git("reset", "--hard", "HEAD")
+	h.git("clean", "-fd")
+	origin := h.bareRemote(t, "origin.git")
+	h.git("remote", "add", "origin", origin)
+	advanceDraftTestRemote(t, h, origin)
+	h.approveLocalPaths(false, origin)
+
+	h.tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
+		return &toolrejection.ToolReject{
+			Code: policycode.FileChangeApprovalUnavailable,
+			Data: map[string]any{"reason": "declined"},
+		}
+	}
+
+	pull := h.exec("git", "pull", "--ff-only", "origin", "main")
+	if pull.err == nil && pull.result.Status == 0 {
+		t.Fatalf("expected pull refusal after fetch, got %+v", pull.result)
+	}
+	if pull.result.EffectCertainty == toolcontract.EffectNone {
+		t.Fatalf("pull refused after fetch reported EffectNone: %+v", pull.result)
+	}
+	if got := strings.TrimSpace(h.git("rev-parse", "FETCH_HEAD")); got == "" {
+		t.Fatal("expected FETCH_HEAD to be populated by completed fetch")
+	}
+}
+
+func TestPullReportsFetchEffectWhenMergeFails(t *testing.T) {
+	h := newHarness(t)
+	h.git("reset", "--hard", "HEAD")
+	h.git("clean", "-fd")
+	origin := h.bareRemote(t, "origin.git")
+	h.git("remote", "add", "origin", origin)
+	advanceDraftTestRemote(t, h, origin)
+
+	// Diverge local main so git pull --ff-only fetches the new remote commit, then fails to merge.
+	h.write("local.txt", "diverged\n")
+	h.git("add", "local.txt")
+	h.git("commit", "-q", "-m", "local diverged commit")
+	h.approveLocalPaths(false, origin)
+
+	pull := h.exec("git", "pull", "--ff-only", "origin", "main")
+	if pull.err == nil && pull.result.Status == 0 {
+		t.Fatalf("expected --ff-only pull failure after fetch, got %+v", pull.result)
+	}
+	if pull.result.EffectCertainty == toolcontract.EffectNone {
+		t.Fatalf("pull whose merge failed after fetch reported EffectNone: %+v", pull.result)
+	}
+	if got := strings.TrimSpace(h.git("rev-parse", "FETCH_HEAD")); got == "" {
+		t.Fatal("expected FETCH_HEAD to be populated by completed fetch")
+	}
+}
+
+func TestPullRefusedBeforeFetchReportsNoEffect(t *testing.T) {
+	h := newHarness(t)
+	h.git("reset", "--hard", "HEAD")
+	h.git("clean", "-fd")
+	origin := h.bareRemote(t, "origin.git")
+	h.git("remote", "add", "origin", origin)
+	advanceDraftTestRemote(t, h, origin)
+
+	// Do not approve origin: pull must be refused before running git fetch.
+	pull := h.exec("git", "pull", "--ff-only", "origin", "main")
+	pull.refused(t, "unapproved local remote pull", "SURVEY_PATH_ESCAPE")
+	if pull.result.EffectCertainty != toolcontract.EffectNone {
+		t.Fatalf("pull refused before fetch reported %q, want %q", pull.result.EffectCertainty, toolcontract.EffectNone)
 	}
 }

@@ -59,6 +59,19 @@ fn stage_tree(source: &Path, target: &Path) -> io::Result<()> {
     fs::set_permissions(target, fs::metadata(source)?.permissions())
 }
 
+pub fn stage_inputs(
+    source: &Path,
+    toolchain: &Path,
+    inputs: &Path,
+) -> io::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let staged_source = inputs.join("mlx-c");
+    stage_tree(source, &staged_source)?;
+    let staged_toolchain = inputs.join("mlx-offline.cmake");
+    copy_file(toolchain, &staged_toolchain)?;
+    Ok((staged_source, staged_toolchain))
+}
+
+#[cfg(not(test))]
 pub fn configure(source: &Path) -> cmake::Config {
     let manifest = env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory");
     let manifest = Path::new(&manifest);
@@ -71,10 +84,8 @@ pub fn configure(source: &Path) -> cmake::Config {
 
     let output = env::var_os("OUT_DIR").expect("Cargo build output directory");
     let inputs = Path::new(&output).join("paintedwolf-inputs");
-    let staged_source = inputs.join("mlx-c");
-    stage_tree(source, &staged_source).expect("stage persistent MLX CMake source");
-    let staged_toolchain = inputs.join("mlx-offline.cmake");
-    copy_file(&toolchain, &staged_toolchain).expect("stage persistent MLX CMake toolchain");
+    let (staged_source, staged_toolchain) =
+        stage_inputs(source, &toolchain, &inputs).expect("stage persistent MLX CMake inputs");
     let mut config = cmake::Config::new(&staged_source);
     config.define("CMAKE_TOOLCHAIN_FILE", &staged_toolchain);
     config.env("CMAKE_TOOLCHAIN_FILE", &staged_toolchain);

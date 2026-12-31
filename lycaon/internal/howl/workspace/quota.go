@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -61,8 +62,11 @@ func (d *Directory) audit(ctx context.Context) error {
 			if !info.Mode().IsRegular() {
 				return unreadable("database is not a file")
 			}
-			if info.Size() > shell.RootBytes || info.Size() > SessionBytes-total {
-				return shell.ErrQuota
+			if info.Size() > shell.RootBytes {
+				return shell.Quota(hardening.BoundDatabase, shell.RootBytes)
+			}
+			if info.Size() > SessionBytes-total {
+				return shell.Quota(hardening.BoundSession, SessionBytes)
 			}
 			files[strings.TrimSuffix(name, ".sqlite")] = info.Size()
 			total += info.Size()
@@ -197,8 +201,11 @@ func (d *Directory) publish(ctx context.Context, key string, n int64, commit fun
 	if !u.writers[key] || u.files == nil || commit == nil {
 		return unreadable("publication without a writer")
 	}
+	if n <= 0 || n > shell.RootBytes {
+		return shell.Quota(hardening.BoundDatabase, shell.RootBytes)
+	}
 	if !u.fits(key, n) {
-		return shell.ErrQuota
+		return shell.Quota(hardening.BoundSession, SessionBytes)
 	}
 	if _, err := sidecars(filepath.Join(d.dir, key+".sqlite")); err != nil {
 		return err
@@ -235,7 +242,7 @@ func (u *diskUsage) otherStaged(key string) int64 {
 // could never fit on its own.
 func noWriterSlot(charge int64) error {
 	if charge > SessionBytes {
-		return shell.ErrQuota
+		return shell.Quota(hardening.BoundSession, SessionBytes)
 	}
 	return ErrBusy
 }
@@ -299,8 +306,11 @@ func (d *Directory) publishStaged(ctx context.Context, id, path string, base, n 
 		}
 	}
 	growth := max(n-base, 0)
-	if n <= 0 || n > shell.RootBytes || growth > SessionBytes-u.total-u.stagedTotal+u.staged[id] {
-		return shell.ErrQuota
+	if n <= 0 || n > shell.RootBytes {
+		return shell.Quota(hardening.BoundDatabase, shell.RootBytes)
+	}
+	if growth > SessionBytes-u.total-u.stagedTotal+u.staged[id] {
+		return shell.Quota(hardening.BoundSession, SessionBytes)
 	}
 	if err := privateSidecars(path, false); err != nil {
 		return err
@@ -351,8 +361,11 @@ func (d *Directory) reserveStagedCopyLocked(ctx context.Context, id string, size
 			return err
 		}
 	}
-	if size <= 0 || size > shell.RootBytes || size > SessionBytes-u.total-u.stagedTotal-u.stagedCopyTotal {
-		return shell.ErrQuota
+	if size <= 0 || size > shell.RootBytes {
+		return shell.Quota(hardening.BoundDatabase, shell.RootBytes)
+	}
+	if size > SessionBytes-u.total-u.stagedTotal-u.stagedCopyTotal {
+		return shell.Quota(hardening.BoundSession, SessionBytes)
 	}
 	if u.stagedCopies == nil {
 		u.stagedCopies = map[string]int64{}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertCanonicalOrder,
+  assertEmittedOrder,
   loadOrderingFixture,
 } from "./assert-canonical-order.ts";
 
@@ -61,6 +62,17 @@ describe("ordering golden fixture", () => {
     const permuted = [...fixture.canonical_order].reverse();
     const res = assertCanonicalOrder(permuted, fixture.canonical_order);
     expect(res.ok).toBe(true);
+  });
+
+  it("assertEmittedOrder rejects out-of-order projector output without re-sorting", () => {
+    expect(assertEmittedOrder(fixture.canonical_order, fixture.canonical_order)).toEqual({
+      ok: true,
+      diff: null,
+    });
+    const reversed = [...fixture.canonical_order].reverse();
+    const res = assertEmittedOrder(reversed, fixture.canonical_order);
+    expect(res.ok).toBe(false);
+    expect(res.diff).toMatch(/index 0/);
   });
 
   it("assertCanonicalOrder rejects a missing item", () => {

@@ -42,6 +42,8 @@ type rootBuild struct {
 	// snapshot and err are the result, readable once done is closed.
 	snapshot Snapshot
 	err      error
+	// missed is what a revalidating build found and no event had reported.
+	missed []repochange.WorktreeChange
 }
 
 type record struct {
@@ -60,6 +62,10 @@ type record struct {
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
+	// sweptAt is when the last build that read the whole tree began.
+	sweptAt time.Time
+	// recheck means the next whole-tree build looks for changes no event reported.
+	recheck bool
 	// observed is the newest epoch whose change this catalog has classified;
 	// what the change touched is recorded in dirtyPaths or fullReconcile.
 	observed      repochange.Epoch
@@ -274,12 +280,18 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 const declarationStoreDirName = "declarations-v2"
 
 // SetSecretMatcher installs the host's secret matcher for declaration-store writes.
-func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) {
+// The returned function clears it if no newer matcher has replaced it.
+func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) func() {
 	if c == nil || c.Trees == nil {
-		return
+		return func() {}
 	}
 	c.Trees.secretMatcher.Store(matcher)
-	c.Trees.declManager().SetSecretMatcher(matcher)
+	decl := c.Trees.declManager()
+	decl.SetSecretMatcher(matcher)
+	return func() {
+		c.Trees.secretMatcher.CompareAndSwap(matcher, nil)
+		decl.ReleaseSecretMatcher(matcher)
+	}
 }
 
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)
@@ -504,7 +516,10 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			return nil, false
 		},
 		WatchState: func(watchCtx context.Context) declindex.WatchProof {
-			if watchCtx.Err() != nil || root.OnDemand || capturedOnDemand || capturedScopeErr || c.isRootFenced(req.ProjectID, root.Path) {
+			if capturedOnDemand || capturedScopeErr {
+				return declindex.WatchProof{}
+			}
+			if watchCtx.Err() != nil || c.isRootFenced(req.ProjectID, root.Path) {
 				return declindex.WatchProof{}
 			}
 			curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)

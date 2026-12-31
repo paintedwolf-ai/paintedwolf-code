@@ -284,6 +284,7 @@ components:
     SearchResponse:
       x-go-generate: true
       type: object
+      additionalProperties: false
       required:
         - hits
         - status

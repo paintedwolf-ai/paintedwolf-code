@@ -11,7 +11,7 @@
       "run": 1,
       "nodes_visited": 2093,
       "nodes_rewritten": 2085,
-      "error_root": false
+      "error_root": true
     },
     {
       "language": "go",

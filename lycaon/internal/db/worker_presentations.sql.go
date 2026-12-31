@@ -10,6 +10,66 @@ import (
 	"database/sql"
 )
 
+const accountWorkerResultsFromSessionOrd = `-- name: AccountWorkerResultsFromSessionOrd :exec
+INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at)
+SELECT r.result_id, r.worker_id, ?1, ?2
+FROM messages m
+JOIN worker_round_changes r ON r.job_id = json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id')
+JOIN worker_jobs j ON j.id = r.job_id AND j.parent_session_id = m.session_id
+LEFT JOIN worker_decisions d ON d.job_id = j.id
+WHERE m.session_id = ?3 AND m.ord >= ?4
+  AND r.settled_at IS NOT NULL AND r.result_id IS NOT NULL AND d.job_id IS NULL
+  AND NOT (r.file_result AND COALESCE(r.change_state, '') = '')
+ON CONFLICT (result_id) DO UPDATE SET
+    accounted_operation_id = excluded.accounted_operation_id,
+    accounted_at = excluded.accounted_at
+WHERE worker_result_dispositions.accounted_at IS NULL
+`
+
+type AccountWorkerResultsFromSessionOrdParams struct {
+	OperationID string         `json:"operation_id"`
+	AccountedAt sql.NullString `json:"accounted_at"`
+	SessionID   string         `json:"session_id"`
+	Ord         int64          `json:"ord"`
+}
+
+// A rewind that removes a round's dispatch also accounts for its result, so
+// nothing raises it again. An open decision or change still asks for an answer.
+func (q *Queries) AccountWorkerResultsFromSessionOrd(ctx context.Context, arg AccountWorkerResultsFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, accountWorkerResultsFromSessionOrd,
+		arg.OperationID,
+		arg.AccountedAt,
+		arg.SessionID,
+		arg.Ord,
+	)
+	return err
+}
+
+const deleteWorkerPresentationsFromSessionOrd = `-- name: DeleteWorkerPresentationsFromSessionOrd :exec
+DELETE FROM worker_result_presentations
+WHERE result_id IN (
+    SELECT p.result_id
+    FROM worker_jobs j
+    JOIN worker_results r ON r.worker_job_id = j.id
+    JOIN worker_result_presentations p ON p.result_id = r.id
+    JOIN messages m ON m.session_id = j.parent_session_id
+    WHERE j.parent_session_id = ?1 AND m.ord >= ?2
+      AND (m.id = p.notice_id
+          OR (p.lease_id != '' AND m.worker_job_id = j.id AND m.worker_summary_json != ''))
+)
+`
+
+type DeleteWorkerPresentationsFromSessionOrdParams struct {
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+	Ord             int64          `json:"ord"`
+}
+
+// A rewound message showed nothing: its result counts as not presented.
+func (q *Queries) DeleteWorkerPresentationsFromSessionOrd(ctx context.Context, arg DeleteWorkerPresentationsFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, deleteWorkerPresentationsFromSessionOrd, arg.ParentSessionID, arg.Ord)
+	return err
+}
+
 const insertWorkerResultPresentation = `-- name: InsertWorkerResultPresentation :exec
 INSERT INTO worker_result_presentations(result_id, output_id, notice_id, lease_id)
 VALUES (?1, ?2, ?3, ?4)
@@ -180,6 +240,33 @@ func (q *Queries) ReadWorkerResumeWinner(ctx context.Context, arg ReadWorkerResu
 	var winner_json sql.NullString
 	err := row.Scan(&winner_json)
 	return winner_json, err
+}
+
+const readWorkerSummaryMessage = `-- name: ReadWorkerSummaryMessage :one
+SELECT CAST(COALESCE(json_extract(m.worker_summary_json, '$.result_handle'), '') AS TEXT) AS result_id,
+       CAST(COALESCE(json_extract(m.worker_summary_json, '$.worker_id'), '') AS TEXT) AS job_id
+FROM messages m
+WHERE m.session_id = ?1
+  AND m.id = ?2
+  AND m.worker_summary_json IS NOT NULL
+  AND m.worker_summary_json != ''
+`
+
+type ReadWorkerSummaryMessageParams struct {
+	SessionID string `json:"session_id"`
+	MessageID string `json:"message_id"`
+}
+
+type ReadWorkerSummaryMessageRow struct {
+	ResultID string `json:"result_id"`
+	JobID    string `json:"job_id"`
+}
+
+func (q *Queries) ReadWorkerSummaryMessage(ctx context.Context, arg ReadWorkerSummaryMessageParams) (ReadWorkerSummaryMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, readWorkerSummaryMessage, arg.SessionID, arg.MessageID)
+	var i ReadWorkerSummaryMessageRow
+	err := row.Scan(&i.ResultID, &i.JobID)
+	return i, err
 }
 
 const recordWorkerResultNotice = `-- name: RecordWorkerResultNotice :execrows

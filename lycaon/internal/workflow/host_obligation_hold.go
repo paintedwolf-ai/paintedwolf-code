@@ -54,6 +54,12 @@ func (m *Obligations) sessionHolds(ctx context.Context, sessionID string) ([]Hos
 	return m.HoldsForRun(ctx, run)
 }
 
+// HostObligationHeldForRun reports whether a host observer holds run's current phase.
+func (m *Obligations) HostObligationHeldForRun(ctx context.Context, run *api.WorkflowRun) (bool, error) {
+	holds, err := m.HoldsForRun(ctx, run)
+	return len(holds) > 0, runstate.Unread("host obligations of phase", err)
+}
+
 // HostObligationHeld reports whether a host observer holds the current phase.
 func (m *Obligations) HostObligationHeld(ctx context.Context, sessionID string) (bool, error) {
 	holds, err := m.sessionHolds(ctx, sessionID)

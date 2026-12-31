@@ -22,7 +22,12 @@ import { createPaneVisibilityIntent } from "../../shell/pane-visibility-intent.t
 import { shouldAutomaticallyCollapseNav, stageOpenWindowDeficitPx, workspaceStageFloorPx } from "../../shell/responsive-collapse.ts";
 import { createWindowClaim } from "../../shell/window-claim.ts";
 import { workspacePaneOrder } from "../../shell/workspace-pane-order.ts";
-import { CHAT_COL_MIN, DEFAULT_SPLIT_COMPANION } from "../../shell/stage-placement.ts";
+import {
+  CHAT_COL_MIN,
+  DEFAULT_SPLIT_COMPANION,
+  splitColumnsOnScreen,
+  type SplitColumnsOnScreen,
+} from "../../shell/stage-placement.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { setStageShown, startViewReporter } from "../../shell/view-report.ts";
 import type { ChatTabRailProps } from "../nav/ChatTabRail.tsx";
@@ -46,13 +51,15 @@ type PaneVisibilityDependencies = {
   stageColumnOccupied: () => boolean;
   /** The session drawer covers the trailing side of the column on screen. */
   sessionDrawerOpen: () => boolean;
+  /** Which split columns are legible on screen; defaults to viewport width. */
+  splitColumns?: () => SplitColumnsOnScreen;
 };
 
 export type ShellPaneVisibility = ReturnType<typeof createShellPaneVisibility>;
 
 /** Pane visibility shares width claims with the controls that reopen each pane. */
 export function createShellPaneVisibility({ windowSubject, splitLive, presentedSplitLive,
-  presentedStageId, stageColumnOccupied, sessionDrawerOpen }: PaneVisibilityDependencies) {
+  presentedStageId, stageColumnOccupied, sessionDrawerOpen, splitColumns }: PaneVisibilityDependencies) {
   const [fileWindowNavCollapsed, setFileWindowNavCollapsed] = createSignal(
     windowSubject?.kind === "file",
   );
@@ -178,7 +185,16 @@ export function createShellPaneVisibility({ windowSubject, splitLive, presentedS
   const hideContext = () => splitVisibility.hide("stage");
   const toggleContext = () => splitVisibility.toggle("stage");
   const contextHidden = () => presentedSplitLive() && hiddenSplitPanePref() === "stage";
-  createEffect(() => layoutReady() && stageColumnOccupied() && !contextHidden(), setStageShown);
+  const resolvedSplitColumns = () =>
+    splitColumns
+      ? splitColumns()
+      : splitColumnsOnScreen({
+          splitLive: presentedSplitLive(),
+          hidden: hiddenSplitPanePref(),
+          hostWidthPx: layoutViewportWidthPx(),
+          narrowSurvivor: narrowSurvivorPref(),
+        });
+  createEffect(() => layoutReady() && stageColumnOccupied() && resolvedSplitColumns().stage, setStageShown);
   onCleanup(startViewReporter());
 
   // Both seam controls share one claim, and therefore its refusals.

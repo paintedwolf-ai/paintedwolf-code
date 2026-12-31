@@ -154,7 +154,7 @@ func TestHumanSourceEditorWritesAgentsMD(t *testing.T) {
 	const updated = "# Human policy\n\nEdited in the app.\n"
 	body := `{"path":"AGENTS.md","content":` + strconv.Quote(updated) + `,"encoding":` +
 		strconv.Quote(string(read.Encoding)) + `,"base_sha256":"` + read.SHA256 + `"}`
-	OpenAPIPutJSON[wire.ProjectSourceWriteResponse](t, base, "/v1/projects/{id}/source",
+	OpenAPIPutJSON[wire.ProjectSourceWriteResponse](t, base, "/v1/projects/{id}/source?checkout_target=project",
 		map[string]string{"id": project.ID}, body, http.StatusOK)
 
 	got, err := os.ReadFile(agentsPath)

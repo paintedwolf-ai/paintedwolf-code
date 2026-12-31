@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from verification_tests import support
@@ -56,6 +57,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog["environment"] = live["environment"]
         self.catalog["go"]["test:digest"]["report_all_failures"] = True
+        self.catalog["resources"]["test:failed"] = live["resources"]["test:failed"]
         self.save_catalog()
 
         version = next(
@@ -112,7 +114,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             first_env.pop(key, None)
         first_env.update(first_env_extra)
         self.queue.resume()
-        first = subprocess.run(
+        first = self.run_queued(
             [str(self.repo / "task"), "test:digest", "--", f"./{pkg_name}"],
             cwd=self.repo,
             env=first_env,
@@ -139,7 +141,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             replay_env.pop(key, None)
         for key in first_env_extra:
             replay_env.pop(key, None)
-        replay = subprocess.run(
+        replay = self.run_queued(
             ["bash", "scripts/go-test-failed.sh"],
             cwd=self.repo,
             env=replay_env,
@@ -213,7 +215,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
                 replay_env = dict(self.env)
                 for key in REQUIREMENT_SWITCHES + REQUIREMENT_TOOLS:
                     replay_env.pop(key, None)
-                replay_missing = subprocess.run(
+                replay_missing = self.run_queued(
                     ["bash", "scripts/go-test-failed.sh"],
                     cwd=self.repo,
                     env=replay_env,
@@ -225,6 +227,27 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
                 combined = replay_missing.stdout + "\n" + replay_missing.stderr
                 self.assertIn(tool_var, combined, f"refusal must name {tool_var}: {combined}")
                 self.assertIn(str(tool_path), combined, f"refusal must name missing path: {combined}")
+
+    def test_recorded_tool_rejects_directory_or_non_executable_file(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_run_manifest_mod", SCRIPT.with_name("test-run-manifest.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        dir_path = self.root / "tool-dir"
+        dir_path.mkdir()
+        non_exec = self.root / "tool-non-exec"
+        non_exec.write_text("#!/bin/sh\nexit 0\n")
+        non_exec.chmod(0o644)
+        exec_file = self.root / "tool-exec"
+        exec_file.write_text("#!/bin/sh\nexit 0\n")
+        exec_file.chmod(0o755)
+
+        mod._require_recorded_tools({"MY_TOOL": str(exec_file)}, ("MY_TOOL",))
+        for bad in (dir_path, non_exec):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "not executable"):
+                mod._require_recorded_tools({"MY_TOOL": str(bad)}, ("MY_TOOL",))
 
     def test_manifest_never_records_scheduler_prefix_secrets(self):
         self._write_switch_package("reqsecrets", "LYCAON_BROWSER_REQUIRED")
@@ -264,7 +287,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
         if extra_env:
             first_env.update(extra_env)
         self.queue.resume()
-        first = subprocess.run(
+        first = self.run_queued(
             [str(self.repo / "task"), "test:digest", "--", f"./{pkg_name}"],
             cwd=self.repo,
             env=first_env,
@@ -287,7 +310,7 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             replay_env.pop(key, None)
         if extra_env:
             replay_env.update(extra_env)
-        return subprocess.run(
+        return self.run_queued(
             ["bash", "scripts/go-test-failed.sh"],
             cwd=self.repo,
             env=replay_env,
@@ -580,3 +603,195 @@ class ManifestReplayRequirementsTests(support.BatchFixture):
             text=True,
         )
         self.assertNotEqual(damaged.returncode, 0, "damaged failed-tests file must fail finalize")
+
+    def test_repeat_requires_one_passed_subtest_per_dynamic_failure(self):
+        mode_file = self.root / "repeat-two-dynamic-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repdynamicpair\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestDynamicPair(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tswitch strings.TrimSpace(string(mode)) {\n'
+            '\tcase "fail":\n'
+            '\t\tt.Run("run-11111111-1111-1111-1111-111111111111", func(t *testing.T) { t.Fatal("first failed") })\n'
+            '\t\tt.Run("run-22222222-2222-2222-2222-222222222222", func(t *testing.T) { t.Fatal("second failed") })\n'
+            '\tcase "exact-second":\n'
+            '\t\tt.Run("run-22222222-2222-2222-2222-222222222222", func(t *testing.T) {})\n'
+            '\tcase "one":\n'
+            '\t\tt.Run("run-33333333-3333-3333-3333-333333333333", func(t *testing.T) {})\n'
+            '\tcase "two":\n'
+            '\t\tt.Run("run-33333333-3333-3333-3333-333333333333", func(t *testing.T) {})\n'
+            '\t\tt.Run("run-44444444-4444-4444-4444-444444444444", func(t *testing.T) {})\n'
+            "\t}\n"
+            "}\n"
+        )
+        self._commit_package_source("repdynamicpair", "dynamic_pair_test.go", source, "Add paired dynamic subtest fixture")
+        self._run_initial_failure("repdynamicpair")
+
+        # Exact match settles its own failure first, leaving the other failure open.
+        mode_file.write_text("exact-second")
+        exact_only = self._run_replay()
+        self.assertNotEqual(exact_only.returncode, 0, exact_only.stdout + "\n" + exact_only.stderr)
+        self.assertIn("run-11111111-1111-1111-1111-111111111111", exact_only.stdout + "\n" + exact_only.stderr)
+
+        # Fresh failure with two dynamic subtests: one dynamic pass leaves one open, two passes go green.
+        mode_file.write_text("fail")
+        self._run_initial_failure("repdynamicpair")
+        mode_file.write_text("one")
+        one_pass = self._run_replay()
+        self.assertNotEqual(one_pass.returncode, 0, one_pass.stdout + "\n" + one_pass.stderr)
+        combined = one_pass.stdout + "\n" + one_pass.stderr
+        self.assertIn("cannot be confirmed", combined)
+        self.assertIn("run-22222222-2222-2222-2222-222222222222", combined)
+
+        mode_file.write_text("two")
+        two_passes = self._run_replay()
+        self.assertEqual(two_passes.returncode, 0, two_passes.stdout + "\n" + two_passes.stderr)
+
+    def test_repeat_rejects_eight_digit_date_substitution(self):
+        mode_file = self.root / "repeat-eight-digit-date-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package repcompactdate\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestCompactDate(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "fail" {\n'
+            '\t\tt.Run("20250101", func(t *testing.T) { t.Fatal("compact date failed") })\n'
+            "\t\treturn\n"
+            "\t}\n"
+            '\tt.Run("20250102", func(t *testing.T) {})\n'
+            "}\n"
+        )
+        self._commit_package_source("repcompactdate", "compact_date_test.go", source, "Add compact date fixture")
+        self._run_initial_failure("repcompactdate")
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertNotEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+        self.assertIn("20250101", replay.stdout + "\n" + replay.stderr)
+
+    def test_repeat_rejects_missing_or_damaged_manifest_lists(self):
+        source = (
+            'package repbadmanifest\n\nimport "testing"\n\n'
+            'func TestBadManifest(t *testing.T) { t.Fatal("boom") }\n'
+        )
+        self._commit_package_source("repbadmanifest", "bad_manifest_test.go", source, "Add damaged manifest fixture")
+        manifest_path, original = self._run_initial_failure("repbadmanifest")
+        pointer_path = self.artifacts / "last-run" / "latest-go-failure"
+        pointer_before = pointer_path.read_text(encoding="utf-8")
+
+        cases = [
+            ("missing", {k: v for k, v in original.items() if k not in ("failed_tests", "failed_packages_without_tests")}),
+            ("damaged", {**original, "failed_tests": "not-a-list"}),
+            ("empty", {**original, "failed_tests": [], "failed_packages_without_tests": []}),
+        ]
+        for label, payload in cases:
+            with self.subTest(case=label):
+                manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+                replay = self._run_replay()
+                self.assertNotEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+                self.assertEqual(
+                    pointer_path.read_text(encoding="utf-8"),
+                    pointer_before,
+                    f"refused {label} replay must leave latest-go-failure pointer intact",
+                )
+
+    def test_repeat_tracks_package_failure_without_test_result(self):
+        mode_file = self.root / "repeat-pkg-only-mode.txt"
+        mode_file.write_text("fail")
+        source = (
+            'package reppkgonly\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestMain(m *testing.M) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            '\tif err == nil && strings.TrimSpace(string(mode)) == "fail" {\n'
+            "\t\tos.Exit(1)\n"
+            "\t}\n"
+            "\tos.Exit(m.Run())\n"
+            "}\n\n"
+            "func TestPkgOnly(t *testing.T) {}\n"
+        )
+        self._commit_package_source("reppkgonly", "pkg_only_test.go", source, "Add package-only failure fixture")
+        _, manifest = self._run_initial_failure("reppkgonly")
+        self.assertEqual(manifest["failed_tests"], [])
+        self.assertTrue(any(pkg.endswith("/reppkgonly") for pkg in manifest["failed_packages_without_tests"]), manifest)
+
+        mode_file.write_text("pass")
+        replay = self._run_replay()
+        self.assertEqual(replay.returncode, 0, replay.stdout + "\n" + replay.stderr)
+
+    def test_per_run_subtest_pattern_table(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("test_digest_mod", SCRIPT.with_name("test-digest.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        dynamic_pairs = [
+            ("pid=1234", "pid=5678", True),
+            ("run_pid=1234", "run_pid=5678", True),
+            ("port=43210", "port=54321", True),
+            ("localhost:8080", "localhost:9090", True),
+            ("temp_ab12cd", "temp_ef34gh", True),
+            ("case-dead1234-end", "case-beef5678-end", True),
+            ("run_dead1234_ok", "run_beef5678_ok", True),
+            ("ptr_0x1234abcd_x", "ptr_0x5678ef01_x", True),
+            ("2025-01-01T12:34:56.789Z", "2025-01-01T09:00:00.123456+02:00", True),
+            ("temp_handoff", "temp_other", False),
+            ("temp_cleanup", "temp_other", False),
+            ("temperature", "temp_other", False),
+            ("import=1", "import=2", False),
+            ("rapid=1", "rapid=2", False),
+            ("mylocalhost:8080", "mylocalhost:9090", False),
+            ("xdead1234", "xbeef5678", False),
+            ("dead1234z", "beef5678z", False),
+            ("g0x1234abcd", "g0x5678ef01", False),
+            ("0x1234abcdz", "0x5678ef01z", False),
+            ("20250101", "20250102", False),
+            ("2025-01-01", "2025-01-02", False),
+        ]
+        for first, second, expect_dynamic in dynamic_pairs:
+            with self.subTest(first=first, second=second):
+                self.assertEqual(mod._has_per_run_segment(first), expect_dynamic)
+                if expect_dynamic:
+                    self.assertEqual(mod._per_run_signature(f"TestX/{first}"), mod._per_run_signature(f"TestX/{second}"))
+        self.assertEqual(mod._per_run_signature("TestX/case-dead1234-end"), "TestX/case-<DYNAMIC>-end")
+        self.assertEqual(mod._per_run_signature("TestX/run_dead1234_ok"), "TestX/run_<DYNAMIC>_ok")
+        self.assertEqual(mod._per_run_signature("TestX/ptr_0x1234abcd_x"), "TestX/ptr_<DYNAMIC>_x")
+
+    def test_repeat_records_unfinished_test_and_stays_red_until_it_passes(self):
+        mode_file = self.root / "repeat-unfinished-mode.txt"
+        mode_file.write_text("crash")
+        source = (
+            'package repunfinished\n\nimport (\n\t"os"\n\t"strings"\n\t"testing"\n)\n\n'
+            "func TestFirst(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tif strings.TrimSpace(string(mode)) == "crash" {\n'
+            '\t\tt.Fatal("first failed")\n'
+            "\t}\n"
+            "}\n\n"
+            "func TestUnfinished(t *testing.T) {\n"
+            f'\tmode, err := os.ReadFile({json.dumps(str(mode_file))})\n'
+            "\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n"
+            '\tswitch strings.TrimSpace(string(mode)) {\n'
+            '\tcase "crash":\n\t\tos.Exit(2)\n'
+            '\tcase "skip-second":\n\t\tt.Skip("second skipped on repeat")\n'
+            "\t}\n"
+            "}\n"
+        )
+        self._commit_package_source("repunfinished", "unfinished_test.go", source, "Add unfinished test fixture")
+        _, manifest = self._run_initial_failure("repunfinished")
+        recorded_names = {item["test"] for item in manifest["failed_tests"]}
+        self.assertEqual(recorded_names, {"TestFirst", "TestUnfinished"})
+        self.assertTrue(any(pkg.endswith("/repunfinished") for pkg in manifest["failed_packages_without_tests"]), manifest)
+
+        mode_file.write_text("skip-second")
+        still_red = self._run_replay()
+        self.assertNotEqual(still_red.returncode, 0, still_red.stdout + "\n" + still_red.stderr)
+        self.assertIn("TestUnfinished", still_red.stdout + "\n" + still_red.stderr)
+
+        mode_file.write_text("pass")
+        now_green = self._run_replay()
+        self.assertEqual(now_green.returncode, 0, now_green.stdout + "\n" + now_green.stderr)

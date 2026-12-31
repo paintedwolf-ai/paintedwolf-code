@@ -3,6 +3,7 @@ package prompts_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -85,6 +87,15 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 		t.Fatal("no tool profiles loaded")
 	}
 
+	// No shipped preventive hint names its tools, so scope one to a tool that
+	// only some profiles carry.
+	scoped, ok := hints["WRITE_SCOPE_DENIED"]
+	if !ok {
+		t.Fatal("WRITE_SCOPE_DENIED hint missing")
+	}
+	scoped.Tools = []string{"task"}
+	hints["WRITE_SCOPE_DENIED"] = scoped
+
 	// Reachable hints are declared preventive and name a replacement action.
 	expected := make(map[string]bool)
 	for code, entry := range hints {
@@ -104,11 +115,36 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 	}
 
 	seen := make(map[string]bool)
+	var excludedAny bool
 	for _, p := range profiles {
 		data, err := prompts.LoadAgentToolSurface(p.ID, nil, hints, nil, schemas, toolProfiles(t))
 		if err != nil {
 			t.Fatalf("LoadAgentToolSurface(%q): %v", p.ID, err)
 		}
+		visible := make(map[string]bool, len(data.Tools)+len(data.Requestable))
+		for _, tool := range data.Tools {
+			visible[tool.Name] = true
+		}
+		for _, req := range data.Requestable {
+			visible[req.Name] = true
+		}
+		wantProfile := make(map[string]bool)
+		for code := range expected {
+			tools := hints[code].Tools
+			applies := len(tools) == 0
+			for _, tool := range tools {
+				if tool == "*" || visible[tool] {
+					applies = true
+					break
+				}
+			}
+			if applies {
+				wantProfile[code] = true
+			} else {
+				excludedAny = true
+			}
+		}
+		gotProfile := make(map[string]bool, len(data.RejectCodes))
 		for _, row := range data.RejectCodes {
 			if strings.Contains(row.BranchInstruction, "{{") || strings.Contains(row.BranchInstruction, "{%") || strings.Contains(row.BranchInstruction, "{#") {
 				t.Fatalf("profile %q leaked a runtime template for %q: %s", p.ID, row.Code, row.BranchInstruction)
@@ -116,8 +152,18 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 			if !hints[row.Code].Preventive {
 				t.Fatalf("profile %q surfaces reactive code %q — reactive codes belong in the reject-time envelope, not the prompt table", p.ID, row.Code)
 			}
+			gotProfile[row.Code] = true
 			seen[row.Code] = true
 		}
+		if missing := keysNotIn(wantProfile, gotProfile); len(missing) > 0 {
+			t.Fatalf("profile %q missing applicable reject codes: %v", p.ID, missing)
+		}
+		if extra := keysNotIn(gotProfile, wantProfile); len(extra) > 0 {
+			t.Fatalf("profile %q surfaced reject codes outside its tool set: %v", p.ID, extra)
+		}
+	}
+	if !excludedAny {
+		t.Fatal("expected at least one profile to exclude a tool-scoped reject code")
 	}
 
 	if missing := keysNotIn(expected, seen); len(missing) > 0 {
@@ -125,6 +171,30 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 	}
 	if extra := keysNotIn(seen, expected); len(extra) > 0 {
 		t.Fatalf("surfaced codes outside the preventive recoverable set: %v", extra)
+	}
+}
+
+func TestLoadAgentToolSurfaceFiltersRejectCodesByToolSet(t *testing.T) {
+	stageMCPWorkerProfile(t)
+	hints, err := prompts.LoadHintCodeRowsFromEntries([]hintregistry.Entry{
+		{Code: "OFFERED_ONLY", Body: []byte("category: recoverable\npreventive: true\ntools: [read]\ninstead: use read\n")},
+		{Code: "REQUESTABLE_ONLY", Body: []byte("category: recoverable\npreventive: true\ntools: [mcp_github_create_pr]\ninstead: request mcp_github_create_pr\n")},
+		{Code: "ABSENT_TOOL", Body: []byte("category: recoverable\npreventive: true\ntools: [command]\ninstead: use command\n")},
+		{Code: "WILDCARD_TOOL", Body: []byte("category: recoverable\npreventive: true\ntools: [\"*\"]\ninstead: always applies\n")},
+		{Code: "UNSCOPED_TOOL", Body: []byte("category: recoverable\npreventive: true\ninstead: unscoped applies\n")},
+	})
+	testutil.FailErr(t, "LoadHintCodeRowsFromEntries", err)
+
+	data, err := prompts.LoadAgentToolSurface("mcp_worker", []string{"read", "mcp_github_create_pr"}, hints, nil, nil, toolProfiles(t))
+	testutil.FailErr(t, "LoadAgentToolSurface", err)
+
+	got := make([]string, 0, len(data.RejectCodes))
+	for _, row := range data.RejectCodes {
+		got = append(got, row.Code)
+	}
+	want := []string{"OFFERED_ONLY", "REQUESTABLE_ONLY", "UNSCOPED_TOOL", "WILDCARD_TOOL"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("RejectCodes = %v, want %v", got, want)
 	}
 }
 

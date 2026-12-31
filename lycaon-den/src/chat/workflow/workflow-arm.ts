@@ -29,7 +29,9 @@ function suggestionToArmed(
   row: WorkflowSlashSuggestion,
   catalog: readonly WorkflowSummary[],
 ): ArmedWorkflow | null {
-  const wf = catalog.find((entry) => entry.id === row.workflow_id);
+  const wf = catalog.find(
+    (entry) => entry.id === row.workflow_id && entry.version === row.workflow_version,
+  );
   if (!wf) return null;
   return {
     workflow_id: wf.id,

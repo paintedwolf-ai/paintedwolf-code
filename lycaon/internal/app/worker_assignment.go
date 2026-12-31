@@ -92,7 +92,7 @@ func composeWorkerTaskAssignment(
 			return "", err
 		}
 		if def.ReviewLoop != nil && def.ReviewLoop.IncludeScanInventory && (in.CoverageAssignment == nil || in.CoverageAssignment.QuestionID == "") {
-			inventory, err := scan.WorkflowAdvisoryInventory(ctx, scanningRT.Store.Reads, run.ID)
+			inventory, err := scan.WorkflowAdvisoryInventory(ctx, scanningRT.Store.Reads, scanningRT.Store.FullPasses, run.ID)
 			if err != nil {
 				return "", err
 			}

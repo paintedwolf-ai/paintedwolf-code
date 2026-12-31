@@ -13,14 +13,12 @@ import (
 
 // Volume is one mounted filesystem. Root is its mount point.
 type Volume struct {
-	Root       string
-	image      string
-	ownedDir   string
-	recordPath string
-	scope      string
-	shared     bool
-	eject      func(t *testing.T)
-	remount    func(t *testing.T)
+	Root    string
+	image   string
+	scope   string
+	shared  bool
+	eject   func(t *testing.T)
+	remount func(t *testing.T)
 }
 
 // Kind selects what the volume can do.

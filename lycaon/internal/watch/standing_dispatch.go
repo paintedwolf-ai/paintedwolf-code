@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/hostzone"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -266,7 +267,9 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 		return err
 	}
 	e.notifyRunCapacity(run.ProjectID)
-	_ = dispatchStandingOrRetry(ctx, e, run.ProjectID)
+	if err := dispatchStandingOrRetry(ctx, e, run.ProjectID); err != nil {
+		slog.WarnContext(ctx, "dispatch standing runs after settle failed", "project_id", run.ProjectID, "error", err)
+	}
 	return nil
 }
 

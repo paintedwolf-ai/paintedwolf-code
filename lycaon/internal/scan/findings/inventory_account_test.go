@@ -17,11 +17,11 @@ func accountFinding(scanner, rule string, level api.FindingLevel, paths ...strin
 // Groups keep every place their findings were reported, so a path selector
 // judges the whole group, and they run most severe first.
 func TestInventoryGroups_KeepEveryPlace(t *testing.T) {
-	groups := InventoryGroups([]api.SecurityFinding{
+	groups := InventoryGroups([]FolderFindings{{Findings: []api.SecurityFinding{
 		accountFinding("secrets", "generic-key", api.FindingLevelMedium, "a_test.go"),
 		accountFinding("secrets", "generic-key", api.FindingLevelHigh, "b_test.go", "a_test.go"),
 		accountFinding("sca", "osv:CVE-1", api.FindingLevelCritical, "go.mod"),
-	})
+	}}})
 	if len(groups) != 2 || groups[0].Scanner != "sca" {
 		t.Fatalf("groups = %+v, want the critical sca group first", groups)
 	}
@@ -35,12 +35,12 @@ func TestInventoryGroups_KeepEveryPlace(t *testing.T) {
 // set-aside names or selects it, and otherwise unaccounted. A path selector
 // covers a group only when every place it was reported sits inside a glob.
 func TestAccountInventory(t *testing.T) {
-	groups := InventoryGroups([]api.SecurityFinding{
+	groups := InventoryGroups([]FolderFindings{{Findings: []api.SecurityFinding{
 		accountFinding("sca", "osv:CVE-1", api.FindingLevelHigh, "go.mod"),
 		accountFinding("secrets", "generic-key", api.FindingLevelHigh, "internal/x_test.go"),
 		accountFinding("secrets", "aws-key", api.FindingLevelHigh, "internal/y_test.go", "cmd/main.go"),
 		accountFinding("sast", "tls-off", api.FindingLevelHigh, "test/testdata/scan/vuln.go"),
-	})
+	}}})
 	ids := map[string]string{}
 	for _, g := range groups {
 		ids[g.RuleID] = g.ID
@@ -68,9 +68,9 @@ func TestAccountInventory(t *testing.T) {
 }
 
 func TestInventoryPreservesRecordedSpaces(t *testing.T) {
-	groups := InventoryGroups([]api.SecurityFinding{
+	groups := InventoryGroups([]FolderFindings{{Findings: []api.SecurityFinding{
 		accountFinding("semgrep", "r1", api.FindingLevelHigh, "a", "a "),
-	})
+	}}})
 	if len(groups) != 1 {
 		t.Fatalf("got %d groups, want 1", len(groups))
 	}

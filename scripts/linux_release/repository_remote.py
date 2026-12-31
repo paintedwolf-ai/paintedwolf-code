@@ -14,6 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from .native_package_records import PACMAN_FIXTURE_CASES
 from .openpgp import keyring, run, selection
 from scripts.ci_policy.download import package_payload
 from scripts.release_semver import release_channels
@@ -133,12 +134,15 @@ def main():
             or result["format_version"] != 1
             or result.get("rehearsal") is not True
             or result.get("application_qualified") is not False
-            or not isinstance(result.get("cases"), list)
-            or not result["cases"]
-            or not all(isinstance(case, str) and case for case in result["cases"])
+            or result.get("cases") != list(PACMAN_FIXTURE_CASES)
             or not isinstance(result.get("generations"), list)
             or not result["generations"]
             or not all(isinstance(gen, dict) and gen for gen in result["generations"])
+            or result.get("status") not in (None, "passed", "ok")
+            or result.get("passed") is False
+            or bool(result.get("errors"))
+            or any(gen.get("status") not in (None, "passed", "ok") or gen.get("passed") is False
+                   for gen in result["generations"])
         ):
             raise ValueError("remote receipt differs from the selected fixture scope")
         result["module_bundle_sha256"] = bundle_sha256

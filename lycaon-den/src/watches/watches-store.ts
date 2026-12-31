@@ -403,12 +403,21 @@ export function upsertStandingWatchInStore(sw: StandingWatch): void {
   publishProjectWatches(pid);
 }
 
+/** Counts removals per watch; outlives the project state, which is dropped when the project closes. */
+const standingRemovals = new Map<string, number>();
+
+/** Changes when the watch is removed, so an answer to an earlier write can tell it came too late. */
+export function standingWatchRemovals(projectId: string, watchId: string): number {
+  return standingRemovals.get(`${projectId.trim()}\u0000${watchId}`) ?? 0;
+}
+
 export function removeStandingWatchFromStore(
   projectId: string,
   watchId: string,
 ): void {
   const pid = projectId.trim();
   if (!pid) return;
+  standingRemovals.set(`${pid}\u0000${watchId}`, standingWatchRemovals(pid, watchId) + 1);
   const s = projectStates.get(pid);
   if (!s) return;
   invalidateWatchRead(s, watchId);

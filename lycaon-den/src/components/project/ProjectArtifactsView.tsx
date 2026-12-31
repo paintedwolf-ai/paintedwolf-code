@@ -73,7 +73,7 @@ export function ProjectArtifactsView(props: Props) {
   const [sourceFilter, setSourceFilter] =
     createSignal<ArtifactSourceFilter>("all");
   const [chatFilter, setChatFilter] = createSignal<ArtifactChatFilter>("all");
-  const [lightboxIndex, setLightboxIndex] = createSignal<number | null>(null);
+  const [lightboxArtifactId, setLightboxArtifactId] = createSignal<string | null>(null);
   // Tiles report and clear their own URLs on mount, replacement, and unmount.
   const [srcById, setSrcById] = createSignal<Record<string, string>>({}, { ownedWrite: true });
 
@@ -97,7 +97,7 @@ export function ProjectArtifactsView(props: Props) {
   let galleryEl: HTMLDivElement | undefined;
   createEffect(() => filters().key, () => {
     setPagination(undefined);
-    setLightboxIndex(null);
+    setLightboxArtifactId(null);
     if (galleryEl) galleryEl.scrollTop = 0;
   }, { defer: true });
 
@@ -163,7 +163,7 @@ export function ProjectArtifactsView(props: Props) {
 
   const showPage = (scope: string, index: number, cursors: string[]) => {
     setPagination({ scope, index, cursors });
-    setLightboxIndex(null);
+    setLightboxArtifactId(null);
     if (galleryEl) galleryEl.scrollTop = 0;
   };
   const hasNextPage = () =>
@@ -195,14 +195,19 @@ export function ProjectArtifactsView(props: Props) {
     if (page) showPage(page.scope, page.index, page.cursors);
   });
 
+  const lightboxIndex = (): number | null => {
+    const id = lightboxArtifactId();
+    if (!id) return null;
+    const idx = items().findIndex((item) => item.id === id);
+    return idx >= 0 ? idx : null;
+  };
+
   createEffect(() => {
-    const idx = lightboxIndex();
-    if (idx == null || artifacts.value() === undefined) return;
-    const len = items().length;
-    if (len === 0) return { index: null };
-    if (idx >= len) return { index: len - 1 };
-  }, (update) => {
-    if (update) setLightboxIndex(update.index);
+    const id = lightboxArtifactId();
+    if (id == null || artifacts.value() === undefined) return;
+    if (!items().some((item) => item.id === id)) return true;
+  }, (missing) => {
+    if (missing) setLightboxArtifactId(null);
   });
 
   const setTileSrc = (artifactId: string, src: string | null) => {
@@ -234,12 +239,12 @@ export function ProjectArtifactsView(props: Props) {
   const goPrev = () => {
     const idx = lightboxIndex();
     if (idx == null || idx <= 0) return;
-    setLightboxIndex(idx - 1);
+    setLightboxArtifactId(items()[idx - 1]?.id ?? null);
   };
   const goNext = () => {
     const idx = lightboxIndex();
     if (idx == null || idx >= items().length - 1) return;
-    setLightboxIndex(idx + 1);
+    setLightboxArtifactId(items()[idx + 1]?.id ?? null);
   };
 
   createEffect(() => lightboxIndex() != null, (open) => {
@@ -248,7 +253,7 @@ export function ProjectArtifactsView(props: Props) {
       if (event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        setLightboxIndex(null);
+        setLightboxArtifactId(null);
         return;
       }
       if (event.key === "ArrowLeft") {
@@ -280,7 +285,7 @@ export function ProjectArtifactsView(props: Props) {
         op: "deleted",
       });
       setPendingDelete(null);
-      setLightboxIndex(null);
+      setLightboxArtifactId(null);
       await refetchList();
     } catch (err) {
       setDeleteError(
@@ -297,7 +302,7 @@ export function ProjectArtifactsView(props: Props) {
     const anchor = activeAnchor();
     const sessionId = activeItem()?.session_id.trim() ?? "";
     if (!anchor || !sessionId || !props.onRevealInTranscript) return;
-    setLightboxIndex(null);
+    setLightboxArtifactId(null);
     props.onRevealInTranscript({ sessionId, anchor });
   };
 
@@ -414,7 +419,7 @@ export function ProjectArtifactsView(props: Props) {
                       total={items().length}
                       projectId={props.projectId}
                       client={connection}
-                      onOpen={setLightboxIndex}
+                      onOpen={(idx) => setLightboxArtifactId(items()[idx]?.id ?? null)}
                       onSrc={setTileSrc}
                       onRequestDelete={(target) => {
                         setDeleteError("");
@@ -445,7 +450,7 @@ export function ProjectArtifactsView(props: Props) {
         <ResidentPortal mount={document.body}>
           <DenOverlay
             data-testid="project-artifacts-lightbox"
-            onClick={() => setLightboxIndex(null)}
+            onClick={() => setLightboxArtifactId(null)}
           >
             <div
               class="den-overlay__panel"
@@ -466,7 +471,7 @@ export function ProjectArtifactsView(props: Props) {
                   <ChromeCloseButton
                     class="den-overlay__close den-inset-icon-btn"
                     label="Close enlarged visual"
-                    onClick={() => setLightboxIndex(null)}
+                    onClick={() => setLightboxArtifactId(null)}
                   />
                 </div>
               </header>

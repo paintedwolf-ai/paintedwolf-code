@@ -3,6 +3,7 @@ package gitcmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -501,8 +502,8 @@ func TestNetworkCommandsOverSSHRemotesAndEgressGate(t *testing.T) {
 }
 
 // With the agent's socket capability, Git receives the capability's endpoint
-// reference, which only a confinement resolves; a launch without one never
-// sees the agent's own path.
+// reference, which only a confinement resolves; a launch without one is
+// refused and never sees the agent's own path.
 func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 	h := newHarness(t)
 	h.git("reset", "--hard", "HEAD")
@@ -514,15 +515,26 @@ func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 		t.Fatalf("init bare: %d %s %s", code, out, errOut)
 	}
 	_, envLog := configureSSHTransport(t, h, bareParent, bareDir)
+	h.git("remote", "add", "origin", "git@ssh.example.test:org/remote.git")
 	agent := os.Getenv("SSH_AUTH_SOCK")
 	grant, err := confine.ResolveSocketRequest(agent)
 	testutil.FailErr(t, "resolve agent socket grant", err)
 	h.tc.Socket.SocketGrants = []confine.SocketGrant{grant}
+	// The person allows this one host.
+	confine.SetEgressPosture(confine.PostureAsk)
+	t.Cleanup(func() {
+		confine.SetEgressPosture(confine.PostureObserve)
+		confine.SetEgressResolver(nil)
+	})
+	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
+		return ep.Host == "ssh.example.test"
+	})
 
-	if fetch := h.exec("git", "fetch", "origin"); fetch.err == nil && fetch.result.Status == 0 {
-		t.Fatalf("an unconfined launch resolved the agent's socket reference: %+v", fetch.result)
+	fetch := h.exec("git", "fetch", "origin")
+	if fetch.result.Status == 0 || !strings.Contains(fetch.stderr, string(confine.SocketResolveChanged)+": "+grant.ApprovedPath) {
+		t.Fatalf("a launch without confinement took the agent's endpoint reference: %+v %v stderr=%q", fetch.result, fetch.err, fetch.stderr)
 	}
-	if env, err := os.ReadFile(envLog); err == nil && strings.Contains(string(env), "SSH_AUTH_SOCK="+agent) {
-		t.Fatalf("Git received the agent's own path:\n%s", env)
+	if _, err := os.Stat(envLog); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("SSH ran without a resolved agent endpoint: %v", err)
 	}
 }

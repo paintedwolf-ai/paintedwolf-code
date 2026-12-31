@@ -111,7 +111,9 @@ func (q *watchQueries) port(tc tools.ToolContext) watchcommand.Port {
 func programMaxSleep(defaults settings.SessionLimits, manager *session.Host, sessions sessionstore.SessionRepository) func(context.Context, string) time.Duration {
 	return func(ctx context.Context, sessionID string) time.Duration {
 		if sess, err := sessions.Get(ctx, sessionID); err == nil {
-			return manager.Limits.Effective(ctx, sess).CoordinatorMaxSleep()
+			if limits, err := manager.Limits.Effective(ctx, sess); err == nil {
+				return limits.CoordinatorMaxSleep()
+			}
 		}
 		return defaults.CoordinatorMaxSleep()
 	}
@@ -214,7 +216,7 @@ func eventKinds() []sqlshape.KindSpec {
 		spec := sqlshape.KindSpec{Kind: kind}
 		for column, filled := range map[string]bool{
 			"task_id": event.HasTaskID, "requirement_id": event.HasRequirementID, "task_outcome": event.HasTaskOutcome,
-			"requirement_state": event.HasRequirementState, "reason": event.HasReason,
+			"requirement_state": event.HasRequirementState,
 		} {
 			if !filled {
 				spec.InapplicableColumns = append(spec.InapplicableColumns, column)

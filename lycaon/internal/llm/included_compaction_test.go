@@ -95,6 +95,10 @@ func TestCompactionPromptPlacesCoveredSourceBeforeInstructions(t *testing.T) {
 	if !(coveredIdx < instrIdx && instrIdx < schemaIdx) {
 		t.Fatalf("expected Covered source page (%d) < Summary instructions (%d) < Output schema (%d)", coveredIdx, instrIdx, schemaIdx)
 	}
+	coveredSection := prompt[coveredIdx:instrIdx]
+	if !strings.Contains(coveredSection, "first turn") || !strings.Contains(coveredSection, "second turn") {
+		t.Fatalf("covered source section missing covered messages:\n%s", coveredSection)
+	}
 }
 
 func TestSimpleCompactorKeepsSourceOutOfLiveHistory(t *testing.T) {

@@ -4,8 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -157,6 +159,74 @@ func TestMovedDraftIsRemovedOnlyUnchanged(t *testing.T) {
 		f, _ := newCommittedSave(t, true)
 		f.restart(t)
 	})
+}
+
+func TestRemoveUnchangedDraftReportsDisplacedFile(t *testing.T) {
+	f, draft := newCommittedSave(t, true)
+	reg := f.reopen(t)
+	promotion, err := reg.GetPromotion(t.Context(), f.projectID)
+	testutil.FailErr(t, "read promotion", err)
+
+	tree, err := inspectPromotionTree(t.Context(), draft)
+	testutil.FailErr(t, "inspect moved draft", err)
+	entries := map[string]fseffect.TreeEntry{".": {Rel: ".", Kind: "dir", Mode: tree.RootMode}}
+	originals := make(map[string]os.FileInfo)
+	for _, entry := range tree.Entries {
+		entries[entry.Rel] = entry
+		if entry.Kind == "file" {
+			info, err := os.Lstat(filepath.Join(draft, entry.Rel))
+			testutil.FailErr(t, "identify original draft file", err)
+			originals[entry.Rel] = info
+		}
+	}
+
+	var original, displaced string
+	engine := NewPromotionEngine(reg, nil)
+	engine.stageHooks = &stageTestHooks{removeTree: func(stagePath string) error {
+		removal := fseffect.TreeRemoval{
+			Entries: entries,
+			VerifyBeforeUnlink: func(rel string, entry fseffect.TreeEntry) error {
+				if entry.Kind != "file" {
+					return nil
+				}
+				// The original is already staged. Occupy its old name before rollback.
+				original = filepath.Join(stagePath, rel)
+				siblings, err := os.ReadDir(filepath.Dir(original))
+				testutil.FailErr(t, "find staged draft file", err)
+				for _, sibling := range siblings {
+					info, err := sibling.Info()
+					testutil.FailErr(t, "identify staged file", err)
+					if os.SameFile(originals[rel], info) {
+						displaced = filepath.Join(filepath.Dir(original), sibling.Name())
+					}
+				}
+				if displaced == "" || displaced == original {
+					t.Fatalf("draft file %q was not staged separately: %q", original, displaced)
+				}
+				testutil.FailErr(t, "occupy original name", os.WriteFile(original, []byte("occupant"), 0o600))
+				return fseffect.ErrPostcondition
+			},
+		}
+		return removal.Remove(fseffect.PathLocation(stagePath), tree.identity)
+	}}
+
+	gone, err := engine.removeUnchangedDraft(t.Context(), promotion, draft)
+	if gone || displaced == "" {
+		t.Fatalf("draft removal: gone=%v displaced=%q err=%v", gone, displaced, err)
+	}
+	if body, readErr := os.ReadFile(original); readErr != nil || string(body) != "occupant" {
+		t.Fatalf("replacement at %q: %q, %v", original, body, readErr)
+	}
+	rel, relErr := filepath.Rel(draft, original)
+	testutil.FailErr(t, "locate saved counterpart", relErr)
+	saved, readErr := os.ReadFile(filepath.Join(f.destination, rel))
+	testutil.FailErr(t, "read saved counterpart", readErr)
+	if body, readErr := os.ReadFile(displaced); readErr != nil || string(body) != string(saved) {
+		t.Fatalf("displaced draft at %q: %q, %v, want %q", displaced, body, readErr, saved)
+	}
+	if !errors.Is(err, ErrPromotionCleanupFailed) || !errors.Is(err, os.ErrExist) || !strings.Contains(err.Error(), filepath.Base(displaced)) {
+		t.Fatalf("removal error = %v, want cleanup conflict reporting %q", err, displaced)
+	}
 }
 
 // A program that still has a file of the draft open writes to it wherever the

@@ -8,11 +8,21 @@ import (
 )
 
 func TestStoredAttemptStatusesPublishEveryDeclaredWireStatus(t *testing.T) {
+	expected := map[AttemptStatus]wire.BriefingAttemptStatus{
+		AttemptIdle:      wire.BriefingAttemptStatusIdle,
+		AttemptPending:   wire.BriefingAttemptStatusPending,
+		AttemptComplete:  wire.BriefingAttemptStatusComplete,
+		AttemptFailed:    wire.BriefingAttemptStatusFailed,
+		AttemptCancelled: wire.BriefingAttemptStatusCanceled,
+	}
 	published := []wire.BriefingAttemptStatus{wire.BriefingAttemptStatusAbsent}
-	for _, stored := range []AttemptStatus{AttemptIdle, AttemptPending, AttemptComplete, AttemptFailed, AttemptCancelled} {
+	for stored, want := range expected {
 		status, err := stored.Wire()
 		if err != nil {
 			t.Fatalf("%q: %v", stored, err)
+		}
+		if status != want {
+			t.Fatalf("%q.Wire() = %q, want %q", stored, status, want)
 		}
 		published = append(published, status)
 	}

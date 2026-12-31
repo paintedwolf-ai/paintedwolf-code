@@ -2,6 +2,7 @@ package promptrender_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -357,8 +358,11 @@ func TestWorkerTaskAssignmentForwardedAttachmentsWitnesses(t *testing.T) {
 				if !strings.Contains(block, "Parent attachments") {
 					t.Errorf("missing Parent attachments section")
 				}
-				if !strings.Contains(block, tc.atts[0].Filename) {
-					t.Errorf("missing first attachment filename %q", tc.atts[0].Filename)
+				for _, att := range tc.atts[:wantKept] {
+					entry := regexp.MustCompile(`(?m)^- \*\*` + regexp.QuoteMeta(att.Filename) + `\*\* .*path=` + "`" + regexp.QuoteMeta(att.Path) + "`$")
+					if !entry.MatchString(block) {
+						t.Errorf("missing attachment %q with path %q in:\n%s", att.Filename, att.Path, block)
+					}
 				}
 			}
 			if tc.elided > 0 {

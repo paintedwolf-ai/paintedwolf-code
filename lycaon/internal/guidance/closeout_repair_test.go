@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestCitationRepairNamesRejectedOccurrencesAndOffersExactToolReceipts(t *tes
 // attached folder holds it, and names none that cannot be opened.
 func TestUnverifiableCitationNamesItsFile(t *testing.T) {
 	app, docs := t.TempDir(), t.TempDir()
-	for _, file := range []string{filepath.Join(app, "main.go"), filepath.Join(docs, "guide $1.md")} {
+	for _, file := range []string{filepath.Join(app, "main.go"), filepath.Join(app, "unobserved.go"), filepath.Join(docs, "guide $1.md")} {
 		testutil.FailErr(t, "write cited file", os.WriteFile(file, []byte("one\n"), 0o600))
 	}
 	roots := evidence.CitationRoots{ActiveRootID: "app", ProjectDir: app, Roots: []projectroot.RootRef{
@@ -78,6 +79,40 @@ func TestUnverifiableCitationNamesItsFile(t *testing.T) {
 			}
 		})
 	}
+	t.Run("mixed draft picks first eligible unverifiable file and skips unobserved/missing", func(t *testing.T) {
+		cUnobserved := citationmd.Citation{Path: "unobserved.go", Line: 1}
+		cMissing := citationmd.Citation{Path: "gone.go", Line: 9}
+		cFirst := citationmd.Citation{Path: "main.go", Line: 9}
+		cSecond := citationmd.Citation{Path: "@docs/guide $1.md", Line: 9}
+		draft := CloseoutDraft{Occurrences: []DraftOccurrence{
+			{Occurrence: citationmd.Occurrence{Index: 1, Citation: &cUnobserved}, Owner: DraftFieldSynthesis},
+			{Occurrence: citationmd.Occurrence{Index: 2, Citation: &cMissing}, Owner: DraftFieldSynthesis},
+			{Occurrence: citationmd.Occurrence{Index: 3, Citation: &cFirst}, Owner: DraftFieldSynthesis},
+			{Occurrence: citationmd.Occurrence{Index: 4, Citation: &cSecond}, Owner: DraftFieldSynthesis},
+		}}
+		resolved := DraftCitationResolution{Occurrences: []OccurrenceResolution{
+			{OccurrenceIndex: 1, Outcome: CitationNotObserved},
+			{OccurrenceIndex: 2, Outcome: CitationUnverifiable},
+			{OccurrenceIndex: 3, Outcome: CitationUnverifiable},
+			{OccurrenceIndex: 4, Outcome: CitationUnverifiable},
+		}}
+		got, _ := CloseoutRepairHintData(roots, draft, resolved, CloseoutEvidence{Ledger: ev}, nil)["citation_file"].(string)
+		if got != `"$app/main.go"` {
+			t.Fatalf("mixed draft citation_file = %q, want %q", got, `"$app/main.go"`)
+		}
+	})
+	t.Run("unobserved existing file alone yields no citation_file", func(t *testing.T) {
+		cUnobserved := citationmd.Citation{Path: "unobserved.go", Line: 1}
+		draft := CloseoutDraft{Occurrences: []DraftOccurrence{
+			{Occurrence: citationmd.Occurrence{Index: 1, Citation: &cUnobserved}, Owner: DraftFieldSynthesis},
+		}}
+		resolved := DraftCitationResolution{Occurrences: []OccurrenceResolution{
+			{OccurrenceIndex: 1, Outcome: CitationNotObserved},
+		}}
+		if got, _ := CloseoutRepairHintData(roots, draft, resolved, CloseoutEvidence{Ledger: ev}, nil)["citation_file"].(string); got != "" {
+			t.Fatalf("unobserved-only citation_file = %q, want empty", got)
+		}
+	})
 }
 
 func TestHistoricalCitationKeepsExactObservationAndNamespace(t *testing.T) {
@@ -141,23 +176,24 @@ func TestRepairsReportDocumentFollowsTheCycleCodes(t *testing.T) {
 // A presentation refusal asks for the answer back, so its retry replaces the pinned
 // narrative, which any other refusal keeps. Citations in it are read fresh.
 func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
-	const artifact = "33333333-3333-3333-3333-333333333333"
+	const origArtifact = "33333333-3333-3333-3333-333333333333"
+	const retryArtifact = "44444444-4444-4444-4444-444444444444"
 	ev := CloseoutEvidence{Ledger: evidence.AssembleLedger([]evidence.Record{{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand}})}
 	opts := DraftParseOptions(evidence.CitationRoots{}, ev.Ledger)
-	first, _ := repairDraft(t, "![x](https://placeholder.example/1.png)\n\nOriginal [command#1].\n[artifact:"+artifact+"]", ev)
+	first, _ := repairDraft(t, "![x](https://placeholder.example/1.png)\n\nOriginal [command#1].\n[artifact:"+origArtifact+"]", ev)
 	first.Document = &WorkflowRunReportDocument{Headline: "Original headline"}
 	for _, tc := range []struct {
-		name, reply string
-		bodyRepair  bool
-		want        string
-		reason      RepairDefectReason
-		artifacts   int
+		name, reply   string
+		bodyRepair    bool
+		want          string
+		reason        RepairDefectReason
+		wantArtifacts []string
 	}{
 		{name: "the retry replaces the body", reply: "Described instead [command#1].", bodyRepair: true, want: "Described instead [command#1]"},
-		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + artifact + "]", bodyRepair: true, want: "Described.", artifacts: 1},
-		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, artifacts: 1},
-		{name: "nothing to read keeps the refused body", reply: "[artifact:" + artifact + "]", bodyRepair: true, want: "Original [command#1]", artifacts: 1},
-		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, artifacts: 1},
+		{name: "artifacts are the retry's own", reply: "Described.\n[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Described.", wantArtifacts: []string{retryArtifact}},
+		{name: "a stray repair directive is refused", reply: "Described.\n[cite: c1 => command#1]", bodyRepair: true, want: "Original [command#1]", reason: RepairOutsideCycle, wantArtifacts: []string{origArtifact}},
+		{name: "nothing to read keeps the refused body", reply: "[artifact:" + retryArtifact + "]", bodyRepair: true, want: "Original [command#1]", wantArtifacts: []string{retryArtifact}},
+		{name: "narrative_changed still holds on any other refusal", reply: "Described instead.", want: "Original [command#1]", reason: RepairNarrativeChange, wantArtifacts: []string{origArtifact}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			retained := RetainedCloseout{Active: true, BodyRepair: tc.bodyRepair}
@@ -172,8 +208,8 @@ func TestPresentationRepairReplacesThePinnedBody(t *testing.T) {
 			if tc.reason != "" && (len(read.RepairDefects) == 0 || read.RepairDefects[0].Reason != tc.reason) {
 				t.Fatalf("defects = %+v, want %s", read.RepairDefects, tc.reason)
 			}
-			if len(read.Draft.ArtifactIDs) != tc.artifacts {
-				t.Fatalf("artifacts = %v, want %d", read.Draft.ArtifactIDs, tc.artifacts)
+			if !slices.Equal(read.Draft.ArtifactIDs, tc.wantArtifacts) {
+				t.Fatalf("artifacts = %v, want %v", read.Draft.ArtifactIDs, tc.wantArtifacts)
 			}
 			if read.Draft.Document == nil || read.Draft.Document.Headline != "Original headline" {
 				t.Fatalf("a body repair must keep the document: %+v", read.Draft.Document)

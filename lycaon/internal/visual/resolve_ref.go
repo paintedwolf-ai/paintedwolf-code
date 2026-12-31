@@ -31,7 +31,7 @@ func ResolveRef(ctx context.Context, store Store, rootSessionID, ref string) (ar
 func findByEvidenceHandle(ctx context.Context, store Store, root, handle string) (string, Resolution) {
 	id, err := store.FindByEvidenceHandle(ctx, root, strings.TrimSpace(handle))
 	if err != nil {
-		return "", Absent(AbsenceUnknown)
+		return "", Absent(AbsenceUnavailable)
 	}
 	if id = normalizeID(id); id == "" {
 		return "", Absent(AbsenceUnknown)

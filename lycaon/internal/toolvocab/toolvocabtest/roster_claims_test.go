@@ -27,36 +27,32 @@ func TestSplitRosterClaimsPartitionsLinesByNamedAgent(t *testing.T) {
 
 	got := SplitRosterClaims(text, agents)
 
-	var ids []string
-	for _, row := range got.Rows {
-		ids = append(ids, row.AgentID)
-		if !strings.Contains(got.Own, row.Row) {
-			t.Errorf("row %q left the reader's own text", row.Row)
-		}
-		for _, line := range strings.Split(row.Under, "\n") {
-			if !strings.HasPrefix(line, "  ") {
-				t.Errorf("agent %s took unindented line %q", row.AgentID, line)
-			}
-		}
+	wantOwn := strings.Join([]string{
+		"Intro the reader owns.",
+		"- **`scout`** finds files",
+		"- **`stranger`** is not an agent",
+		"  stays with the reader",
+		"",
+		"- **`builder`** edits code",
+		"",
+		"  indented after a blank line stays with the reader",
+	}, "\n")
+	if got.Own != wantOwn {
+		t.Fatalf("Own =\n%q\nwant:\n%q", got.Own, wantOwn)
 	}
-	if want := []string{"scout", "builder"}; !slices.Equal(ids, want) {
-		t.Fatalf("rows = %v, want %v", ids, want)
+	wantRows := []RosterRowClaim{
+		{
+			AgentID: "scout",
+			Row:     "- **`scout`** finds files",
+			Under:   "  uses list_files\n  uses read_file",
+		},
+		{
+			AgentID: "builder",
+			Row:     "- **`builder`** edits code",
+			Under:   "  uses write_file",
+		},
 	}
-
-	own := strings.Split(got.Own, "\n")
-	parts := slices.Clone(own)
-	for _, row := range got.Rows {
-		parts = append(parts, strings.Split(row.Under, "\n")...)
-	}
-	all := strings.Split(text, "\n")
-	slices.Sort(parts)
-	slices.Sort(all)
-	if !slices.Equal(parts, all) {
-		t.Fatalf("own and agent lines do not partition the text:\n got %q\nwant %q", parts, all)
-	}
-	for _, kept := range []string{"  stays with the reader", "  indented after a blank line stays with the reader"} {
-		if !slices.Contains(own, kept) {
-			t.Errorf("%q should stay with the reader", kept)
-		}
+	if !slices.Equal(got.Rows, wantRows) {
+		t.Fatalf("Rows = %+v, want %+v", got.Rows, wantRows)
 	}
 }

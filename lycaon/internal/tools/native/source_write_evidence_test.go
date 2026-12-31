@@ -36,7 +36,7 @@ func (failingSourceRecorder) Record(context.Context, sourceledger.RecordInput) e
 }
 
 func (failingSourceRecorder) Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
-	return preparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
+	return nativefixture.PreparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
 		return sourceledger.TrackedFile{}, errSourceLedgerFixture
 	}), nil
 }
@@ -210,6 +210,11 @@ func TestExternalMutationDoorDoesNotCreateProjectSource(t *testing.T) {
 	testutil.FailErr(t, "external write", applyAgentFile(
 		t.Context(), tctx, testMutationTarget(external), []byte("host data\n"), nil, "",
 	))
+	gotExternal, err := os.ReadFile(external)
+	testutil.FailErr(t, "read external write", err)
+	if string(gotExternal) != "host data\n" {
+		t.Fatalf("external bytes = %q, want %q", gotExternal, "host data\n")
+	}
 	res, err := st.Walk.QueryWalk(t.Context(), "p1",
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})
@@ -230,8 +235,10 @@ func TestAgentMutationReturnsLedgerFailureAfterLandedWrite(t *testing.T) {
 	if !errors.Is(err, errSourceLedgerFixture) {
 		t.Fatalf("error = %v, want ledger failure", err)
 	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		testutil.FailErr(t, "landed write missing", statErr)
+	got, readErr := os.ReadFile(path)
+	testutil.FailErr(t, "read landed write", readErr)
+	if string(got) != "landed\n" {
+		t.Fatalf("landed bytes = %q, want %q", got, "landed\n")
 	}
 }
 
@@ -262,7 +269,7 @@ func TestRemovalPreservesPostReviewReplacement(t *testing.T) {
 	for _, branch := range []string{"project", "worker"} {
 		for _, reviewed := range kinds {
 			for _, arrived := range kinds {
-				if reviewed != arrived {
+				if reviewed != arrived || reviewed == "directory" {
 					t.Run(branch+"/"+reviewed+"_to_"+arrived, func(t *testing.T) {
 						checkRemovalReplacement(t, branch, reviewed, arrived, false)
 					})
@@ -270,6 +277,46 @@ func TestRemovalPreservesPostReviewReplacement(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestEmptyFolderRemovalRemovesReviewedFolderAndRefusesLateChild(t *testing.T) {
+	t.Run("removes_unreplaced_empty_folder", func(t *testing.T) {
+		f := newBranchScopeFixture(t)
+		path := filepath.Join(f.dir, "empty")
+		testutil.FailErr(t, "create empty folder", os.Mkdir(path, 0o700))
+		testutil.FailErr(t, "remove reviewed empty folder", removeAgentPath(
+			t.Context(), f.workerContext(), testMutationTarget(path), fseffect.RemoveFolder, "", programDoorMemory(t), nil,
+		))
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("removed folder stat = %v, want not exist", err)
+		}
+	})
+	t.Run("refuses_late_child_after_review", func(t *testing.T) {
+		f := newBranchScopeFixture(t)
+		tc := f.workerContext()
+		ctx, memory := t.Context(), programDoorMemory(t)
+		path := filepath.Join(f.dir, "empty")
+		testutil.FailErr(t, "create empty folder", os.Mkdir(path, 0o700))
+		target := testMutationTarget(path)
+		before, err := captureRemovedEntry(ctx, target.Location, memory, true)
+		testutil.FailErr(t, "capture folder", err)
+		if before.release != nil {
+			defer before.release()
+		}
+		mutation := agentMutation{Memory: memory, Op: wire.SourceChangeOpDelete, AbsPath: path, IsDir: before.isDir}
+		testutil.FailErr(t, "measure removal", measureAgentRemoval(ctx, tc, target, &mutation, "empty"))
+		testutil.FailErr(t, "review removal", reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, false))
+		child := filepath.Join(path, "keep.txt")
+		testutil.FailErr(t, "add child after review", os.WriteFile(child, []byte("keep"), 0o600))
+		if err := discardAgentEntry(ctx, tc, target, mutation); err == nil {
+			t.Fatal("removed non-empty folder")
+		}
+		got, err := os.ReadFile(child)
+		testutil.FailErr(t, "read preserved child", err)
+		if string(got) != "keep" {
+			t.Fatalf("child content = %q, want keep", got)
+		}
+	})
 }
 
 func TestRecursiveRemovalKeepsAReplacementTreeOrLeaf(t *testing.T) {

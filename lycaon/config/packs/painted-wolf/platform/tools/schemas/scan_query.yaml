@@ -60,7 +60,7 @@ schema:
       type: string
       enum: [findings, groups, coverage, accounting]
       description: >-
-        groups: rule/advisory index. coverage: full distributions and paged locations (path,
+        groups: rule/advisory index per folder. coverage: full distributions and paged locations (path,
         warning_kind, construct, rule_id). Samples do not establish full coverage.
     warning_kind:
       type: string

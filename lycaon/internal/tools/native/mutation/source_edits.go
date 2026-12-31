@@ -226,7 +226,7 @@ func (inv *invocation) applyStructuredEdit(
 }
 
 func (inv *invocation) dryRunRewrite(ctx context.Context, abs, lang, pattern, rewrite string) error {
-	source, err := inv.owners.Revisions.CaptureSource(inv.ctx, inv.tc, abs)
+	source, err := inv.owners.Revisions.CaptureSource(ctx, inv.tc, abs)
 	if err != nil {
 		return err
 	}

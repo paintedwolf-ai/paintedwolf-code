@@ -66,12 +66,12 @@ type Origin struct {
 type recordPaths struct {
 	touched []string          // additional normalized paths for ByPath index
 	tiers   map[string]string // normalized path → trust tier at capture
-	// owners maps a stored key to its root when that differs from RootID;
-	// absent entries share RootID and empty values mark unrooted tokens.
-	owners map[string]string
-	// display is each stored key's session-folder token, stamped at write
-	// and load time against the session's active root.
-	display map[string]string
+	// owners maps a stored key to every root it was observed under, unless that
+	// is RootID alone; an empty root marks an unrooted token.
+	owners map[string][]string
+	// display is each file's session-folder token, stamped at write and load
+	// time against the session's active root.
+	display map[PathIdentity]string
 }
 
 // recordURLs is the addresses a result carried beyond its primary URL.

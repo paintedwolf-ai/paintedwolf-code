@@ -72,11 +72,25 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				if !info.IsDir() {
 					t.Fatal("mkdir did not create a directory")
 				}
-			case "copy", "move":
+			case "copy":
 				got, readErr := os.ReadFile(filepath.Join(root, "b"))
 				testutil.FailErr(t, "read committed destination", readErr)
 				if string(got) != "retained" {
 					t.Fatalf("destination = %q", got)
+				}
+				src, srcErr := os.ReadFile(filepath.Join(root, "a"))
+				testutil.FailErr(t, "read copy source", srcErr)
+				if string(src) != "retained" {
+					t.Fatalf("copy source = %q, want retained", src)
+				}
+			case "move":
+				got, readErr := os.ReadFile(filepath.Join(root, "b"))
+				testutil.FailErr(t, "read committed destination", readErr)
+				if string(got) != "retained" {
+					t.Fatalf("destination = %q", got)
+				}
+				if _, statErr := os.Stat(filepath.Join(root, "a")); !os.IsNotExist(statErr) {
+					t.Fatalf("move source still exists after committed move: %v", statErr)
 				}
 			case "delete":
 				if _, statErr := os.Stat(filepath.Join(root, "a")); !os.IsNotExist(statErr) {

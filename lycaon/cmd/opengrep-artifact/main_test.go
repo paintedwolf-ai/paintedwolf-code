@@ -7,20 +7,48 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 )
 
 func TestCandidateRejectsExecutableAndDigestOverrides(t *testing.T) {
-	for _, args := range [][]string{{"-executable", "/other/opengrep"}, {"-sha256", "other-digest"}} {
-		t.Run(args[0], func(t *testing.T) {
-			previousFlags, previousArgs := flag.CommandLine, os.Args
-			t.Cleanup(func() { flag.CommandLine, os.Args = previousFlags, previousArgs })
-			flag.CommandLine = flag.NewFlagSet("opengrep-artifact", flag.ContinueOnError)
-			os.Args = append([]string{"opengrep-artifact"}, args...)
-			t.Setenv(bundled.EnvOpenGrepCandidate, t.TempDir())
-			if _, err := run(); err == nil {
-				t.Fatal("candidate combined with an independent executable identity")
+	candidateDir := t.TempDir()
+
+	// Permitted candidate modes must still validate when the candidate env is set.
+	for name, opts := range map[string]options{
+		"stage root":   {mode: "stage", root: "/stage"},
+		"verify root":  {mode: "verify", root: "/stage"},
+		"resolve root": {mode: "resolve", root: "/stage"},
+	} {
+		t.Run("permitted/"+name, func(t *testing.T) {
+			t.Setenv(bundled.EnvOpenGrepCandidate, candidateDir)
+			if err := opts.validate(); err != nil {
+				t.Fatalf("permitted candidate command rejected: %v", err)
+			}
+		})
+	}
+
+	// Each case is valid without the candidate env and rejected only when it is set.
+	// A digest override is never valid on its own (it requires -executable), so it is paired with executable.
+	conflicts := map[string]options{
+		"stage with artifact directory": {mode: "stage", root: "/stage", directory: "/artifact"},
+		"identity":                      {mode: "identity", directory: "/artifact"},
+	}
+	if configdir.IsDevelopmentBuild() {
+		conflicts["verify with explicit executable"] = options{mode: "verify", executable: "/other/opengrep"}
+		conflicts["resolve with explicit executable and digest"] = options{mode: "resolve", executable: "/other/opengrep", digest: "other-digest"}
+	}
+	for name, opts := range conflicts {
+		t.Run("conflict/"+name, func(t *testing.T) {
+			t.Setenv(bundled.EnvOpenGrepCandidate, "")
+			if err := opts.validate(); err != nil {
+				t.Fatalf("baseline without candidate must validate: %v", err)
+			}
+			t.Setenv(bundled.EnvOpenGrepCandidate, candidateDir)
+			err := opts.validate()
+			if err == nil || !strings.Contains(err.Error(), bundled.EnvOpenGrepCandidate) {
+				t.Fatalf("candidate conflict = %v, want error mentioning %s", err, bundled.EnvOpenGrepCandidate)
 			}
 		})
 	}

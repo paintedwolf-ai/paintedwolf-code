@@ -69,7 +69,7 @@ type origins interface {
 	packageOrigins(lang, pkg, name string) ([]decl, certainty, string)
 	locate(lang, from, written string) importTarget
 	goPackage(dir string) ([]goFile, certainty, string)
-	goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string)
+	goPackageFunctions(dir, pkg, name string, includeTests bool) ([]decl, certainty, string)
 	originDecls(origin decl, name string) []decl
 	originReexport(origin decl, name string) (reexport, bool)
 	// originStars lists the modules whose exports a module passes on.
@@ -207,16 +207,27 @@ func (l *leftOutIndex) packageLeftOut(lang, pkg, name string) (string, bool) {
 	return "", false
 }
 
-func (l *leftOutIndex) goDirLeftOut(dir, name string) (string, bool) {
+func (l *leftOutIndex) goDirLeftOut(dir, name string, includeTests bool) (string, bool) {
 	om := l.byGoDir[dir]
 	if l.partial {
-		if len(om) > 0 {
-			return dir, true
+		for _, o := range om {
+			if includeTests || !isGoTest(o.file.Path) {
+				return dir, true
+			}
 		}
 		return "*", true
 	}
-	if uncertain(om, name, "") {
-		return dir, true
+	for _, o := range om {
+		if !includeTests && isGoTest(o.file.Path) {
+			continue
+		}
+		if o.loss != nil && o.loss.unread != nil {
+			if o.loss.unread(name, "") {
+				return dir, true
+			}
+		} else if o.loss.hides(name) {
+			return dir, true
+		}
 	}
 	return "", false
 }
@@ -367,14 +378,14 @@ func (a *analysis) locate(lang, from, written string) importTarget {
 }
 
 func (a *analysis) goPackage(dir string) ([]goFile, certainty, string) {
-	if set, leftOut := a.leftOut.goDirLeftOut(dir, goClause); leftOut {
+	if set, leftOut := a.leftOut.goDirLeftOut(dir, goClause, false); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.goFiles[dir], certain, ""
 }
 
-func (a *analysis) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, leftOut := a.leftOut.goDirLeftOut(dir, name); leftOut {
+func (a *analysis) goPackageFunctions(dir, pkg, name string, includeTests bool) ([]decl, certainty, string) {
+	if set, leftOut := a.leftOut.goDirLeftOut(dir, name, includeTests); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return a.goFunctions[goFunction{dir, pkg, name}], certain, ""

@@ -97,20 +97,19 @@ function makeHarness() {
   appStore.actions.setSidecarStatus("connected");
   const shell = createShellStore("connected");
 
+  // Both projects leave the lite model to the device, so their stored and effective policies differ.
   const storedPolicies: Record<string, ModelPolicy> = {
     global: {
-      coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
+      coordinator: { provider_id: "openai", model: "gpt-4o" },
       lite: { provider_id: "openai", model: "gpt-4o-mini" },
       agent_pool: { selection: "round_robin", models: [] },
     },
     "proj-a": {
       coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
-      lite: { provider_id: "openai", model: "gpt-4o-mini" },
       agent_pool: { selection: "round_robin", models: [{ provider_id: "openai", model: "gpt-4o-mini" }] },
     },
     "proj-b": {
       coordinator: { provider_id: "ollama", model: "llama3.1" },
-      lite: { provider_id: "ollama", model: "llama3.1" },
       agent_pool: { selection: "round_robin", models: [{ provider_id: "ollama", model: "llama3.1" }] },
     },
   };
@@ -147,10 +146,10 @@ function makeHarness() {
   const client = stubClient({
     listProviders: vi.fn(async () => ({ providers: catalog })),
     listModelRuleWarnings: vi.fn(async () => []),
-    getModelPolicySettings: vi.fn(async (projectId?: string) => {
+    getModelPolicySettings: vi.fn(async (projectId?: string, effective?: boolean) => {
       policyGetTargets.push(projectId);
-      const key = projectId ?? "global";
-      return structuredClone(storedPolicies[key]!);
+      const stored = storedPolicies[projectId ?? "global"]!;
+      return structuredClone(effective ? { ...storedPolicies.global, ...stored } : stored);
     }),
     updateModelPolicySettings: vi.fn(async (patch: ModelPolicyPatch, projectId?: string) => {
       policyPatchTargets.push({ projectId, patch });
@@ -219,7 +218,7 @@ function registerSinks(h: ReturnType<typeof makeHarness>, openedStages: string[]
       revealConversation: vi.fn(async () => true),
       resumeSession: vi.fn(async () => undefined),
       openNotificationSession: vi.fn(),
-      openWorkers: vi.fn(),
+      revealWorkerAnchor: vi.fn(async () => true),
       setNav: vi.fn(),
       openSettings: vi.fn(),
       selectContextSection: vi.fn(),
@@ -302,6 +301,13 @@ function mountProjectConfigStage(
   return { ...render(() => <WorkspaceStage {...props} />), settingsStore };
 }
 
+/** The pickers start from what the project itself stores, not from what it inherits. */
+function expectStoredModels(view: ReturnType<typeof mountProjectConfigStage>, coordinator: string) {
+  const picked = (id: string) => view.getByTestId(id).dataset.value;
+  expect(picked("coordinator-model-picker")).toContain(coordinator);
+  expect(picked("lite-model-picker")).toBe("");
+}
+
 describe("project-config settings scope resolution", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -341,6 +347,7 @@ describe("project-config settings scope resolution", () => {
     const projectGets = h.policyGetTargets.filter((id) => id !== undefined);
     expect(projectGets).toContain("proj-b");
     expect(projectGets).not.toContain("proj-a");
+    expectStoredModels(view, "llama3.1");
 
     fireEvent.click(view.getByTestId("coordinator-model-picker"));
     fireEvent.click(await screen.findByTestId("coordinator-model-picker-option-openai-gpt-4o"));
@@ -404,6 +411,7 @@ describe("project-config settings scope resolution", () => {
     const projectGets = h.policyGetTargets.filter((id) => id !== undefined);
     expect(projectGets).toContain("proj-b");
     expect(projectGets).not.toContain("proj-a");
+    expectStoredModels(view, "llama3.1");
 
     fireEvent.click(view.getByTestId("coordinator-model-picker"));
     fireEvent.click(await screen.findByTestId("coordinator-model-picker-option-openai-gpt-4o"));
@@ -430,6 +438,7 @@ describe("project-config settings scope resolution", () => {
     const projectGets = h.policyGetTargets.filter((id) => id !== undefined);
     expect(projectGets).toContain("proj-a");
     expect(projectGets).not.toContain("proj-b");
+    expectStoredModels(view, "gpt-4o-mini");
 
     fireEvent.click(view.getByTestId("coordinator-model-picker"));
     fireEvent.click(await screen.findByTestId("coordinator-model-picker-option-openai-gpt-4o"));
@@ -440,6 +449,21 @@ describe("project-config settings scope resolution", () => {
     expect(h.policyPatchTargets[0]!.projectId).toBe("proj-a");
     expect(h.storedPolicies["proj-a"]!.coordinator?.model).toBe("gpt-4o");
     expect(h.storedPolicies["proj-b"]!.coordinator?.model).toBe("llama3.1");
+  });
+
+  it("shows a change another window made to the open project, with no chat open", async () => {
+    const h = makeHarness();
+    h.shell.commitStageScope({ projectId: "proj-a", sessionId: "sess-a" });
+    const view = mountProjectConfigStage(h, "proj-a", "edit-review", () => undefined);
+    const path = async () => (await view.findByTestId("edit-review-path-0") as HTMLInputElement).value;
+    expect(await path()).toBe("a-only/**");
+
+    const review = { ...h.storedReviews["proj-a"]!, owned_review_paths: [{ path: "elsewhere/**", tool: "" }], review_paths: [{ path: "elsewhere/**", tool: "" }] };
+    h.storedReviews["proj-a"] = review;
+    h.appStore.actions.bumpReviewSettingsRevision();
+    await waitFor(async () => expect(await path()).toBe("elsewhere/**"));
+    expect(h.reviewGetTargets.every((id) => id === "proj-a")).toBe(true);
+    expect(h.reviewPatchTargets).toEqual([]);
   });
 
   it("preserves explicit global scope without leaking a registered project id", async () => {

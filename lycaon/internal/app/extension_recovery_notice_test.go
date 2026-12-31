@@ -30,13 +30,20 @@ func getPreflightReport(t *testing.T, handler http.Handler, token string) wire.P
 	return report
 }
 
-func findPreflightProbe(report wire.PreflightReport, id string) (wire.PreflightProbe, bool) {
+func findSinglePreflightProbe(t *testing.T, report wire.PreflightReport, id string) wire.PreflightProbe {
+	t.Helper()
+	var found wire.PreflightProbe
+	count := 0
 	for _, probe := range report.Probes {
 		if probe.ID == id {
-			return probe, true
+			found = probe
+			count++
 		}
 	}
-	return wire.PreflightProbe{}, false
+	if count != 1 {
+		t.Fatalf("preflight report has %d %q probes, want exactly 1", count, id)
+	}
+	return found
 }
 
 func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t *testing.T) {
@@ -75,37 +82,31 @@ func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t
 
 	// Startup 1: real Build runs startup recovery, settles the conflict, keeps
 	// the user's file, and exposes the rendered user notice via GET /v1/preflight.
-	app1, err := Build(t.Context(), cfg)
-	testutil.FailErr(t, "Build startup 1", err)
-	gotDesired, readErr := os.ReadFile(desiredPath)
-	testutil.FailErr(t, "read desired after startup 1", readErr)
-	if string(gotDesired) != string(editedDesired) {
-		_ = app1.Close()
-		t.Fatalf("desired file overwritten on startup 1: got %q, want %q", gotDesired, editedDesired)
-	}
-	report1 := getPreflightReport(t, app1.Server, apiToken)
-	probe1, ok := findPreflightProbe(report1, preflight.ProbeExtensionRecovery)
-	if !ok {
-		_ = app1.Close()
-		t.Fatalf("startup 1 preflight missing %q probe", preflight.ProbeExtensionRecovery)
-	}
-	if probe1.Status != string(preflight.StatusDegraded) || probe1.Code != preflight.CodeExtensionRecoveryConflict {
-		_ = app1.Close()
-		t.Fatalf("startup 1 probe = %+v, want status=degraded code=%s", probe1, preflight.CodeExtensionRecoveryConflict)
-	}
-	if probe1.Tier != wire.NoticeTierNonCatastrophic || probe1.Scope != wire.NoticeScopeApp {
-		_ = app1.Close()
-		t.Fatalf("startup 1 probe placement = tier:%q scope:%q, want non_catastrophic/app", probe1.Tier, probe1.Scope)
-	}
-	if strings.TrimSpace(probe1.Title) == "" || strings.TrimSpace(probe1.SuggestedAction) == "" {
-		_ = app1.Close()
-		t.Fatalf("startup 1 probe missing rendered copy: %+v", probe1)
-	}
-	if !strings.Contains(probe1.Message, "extensions.yaml") {
-		_ = app1.Close()
-		t.Fatalf("startup 1 notice message %q does not name kept file extensions.yaml", probe1.Message)
-	}
-	testutil.FailErr(t, "close startup 1", app1.Close())
+	func() {
+		app1, err := Build(t.Context(), cfg)
+		testutil.FailErr(t, "Build startup 1", err)
+		defer func() { testutil.FailErr(t, "close startup 1", app1.Close()) }()
+
+		gotDesired, readErr := os.ReadFile(desiredPath)
+		testutil.FailErr(t, "read desired after startup 1", readErr)
+		if string(gotDesired) != string(editedDesired) {
+			t.Fatalf("desired file overwritten on startup 1: got %q, want %q", gotDesired, editedDesired)
+		}
+		report1 := getPreflightReport(t, app1.Server, apiToken)
+		probe1 := findSinglePreflightProbe(t, report1, preflight.ProbeExtensionRecovery)
+		if probe1.Status != string(preflight.StatusDegraded) || probe1.Code != preflight.CodeExtensionRecoveryConflict {
+			t.Fatalf("startup 1 probe = %+v, want status=degraded code=%s", probe1, preflight.CodeExtensionRecoveryConflict)
+		}
+		if probe1.Tier != wire.NoticeTierNonCatastrophic || probe1.Scope != wire.NoticeScopeApp {
+			t.Fatalf("startup 1 probe placement = tier:%q scope:%q, want non_catastrophic/app", probe1.Tier, probe1.Scope)
+		}
+		if strings.TrimSpace(probe1.Title) == "" || strings.TrimSpace(probe1.SuggestedAction) == "" {
+			t.Fatalf("startup 1 probe missing rendered copy: %+v", probe1)
+		}
+		if !strings.Contains(probe1.Message, "extensions.yaml") {
+			t.Fatalf("startup 1 notice message %q does not name kept file extensions.yaml", probe1.Message)
+		}
+	}()
 
 	// Startup 2 (restart): the settled conflict row is closed, so GET /v1/preflight
 	// reports extension_recovery as ok and does NOT repeat the notice.
@@ -114,10 +115,7 @@ func TestStartupDeliversExtensionRecoveryConflictUserNoticeOnceAndNotOnRestart(t
 	defer func() { _ = app2.Close() }()
 
 	report2 := getPreflightReport(t, app2.Server, apiToken)
-	probe2, ok := findPreflightProbe(report2, preflight.ProbeExtensionRecovery)
-	if !ok {
-		t.Fatalf("startup 2 preflight missing %q probe", preflight.ProbeExtensionRecovery)
-	}
+	probe2 := findSinglePreflightProbe(t, report2, preflight.ProbeExtensionRecovery)
 	if probe2.Status != string(preflight.StatusOK) || probe2.Code != "" || probe2.Message != "" {
 		t.Fatalf("restart repeated extension recovery notice: %+v", probe2)
 	}

@@ -8,11 +8,14 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
+	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -61,7 +64,19 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		pid, readErr = strconv.Atoi(string(raw))
 		return readErr == nil && pid > 0
 	})
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	// On Linux the sandbox has its own PID namespace: the recorded number may belong to an
+	// unrelated host process, and the holder ends with the namespace. On macOS the holder is a
+	// host process, and settlement ends it by its launch mark.
+	hostPID := runtime.GOOS != "linux"
+	var holderInc osprocess.Incarnation
+	if hostPID {
+		var ok bool
+		if holderInc, ok = osprocess.IncarnationOf(pid); !ok {
+			t.Fatalf("detached holder pid %d unavailable before cancellation", pid)
+		}
+		t.Cleanup(func() { _ = osprocess.Signal(holderInc, syscall.SIGKILL) })
+	}
+	cancelAt := time.Now()
 	cancel()
 	select {
 	case err := <-result:
@@ -70,6 +85,14 @@ func TestCancelledCommandDrainsEscapedOutputInline(t *testing.T) {
 		}
 	case <-t.Context().Done():
 		t.Fatal("cancelled command did not settle")
+	}
+	if elapsed, maxElapsed := time.Since(cancelAt), lycexec.PipelineWaitDelay+3*time.Second; elapsed > maxElapsed {
+		t.Fatalf("cancelled command settled in %v, want <= %v", elapsed, maxElapsed)
+	}
+	if hostPID {
+		if got := osprocess.StateOf(holderInc); got != osprocess.StateExited {
+			t.Fatalf("detached holder state at settlement = %v, want StateExited", got)
+		}
 	}
 	if jobs := f.Background.ActiveJobs(f.Session); len(jobs) != 0 {
 		t.Fatalf("cancelled leader promoted as background work: %+v", jobs)

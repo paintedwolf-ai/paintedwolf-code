@@ -50,6 +50,7 @@ from catalog_feed_search.live_controls import (
     wait_catalog_settled,
 )
 from catalog_feed_search.references import ReplaceFileResult, SearchHit
+from host_route_stub import host_route
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -70,7 +71,7 @@ class StubTransport:
     ) -> dict[str, object]:
         eff_method = method or ("POST" if body is not None else "GET")
         self.calls.append((eff_method, path, body))
-        return self._handler(eff_method, path, body)
+        return self._handler(eff_method, host_route(eff_method, path), body)
 
     def request_raw(
         self,

@@ -23,6 +23,7 @@ fixtures:
   - wrangler secret put STRIPE_KEY
   - wrangler kv key delete --binding CACHE session:1
   - wrangler secret delete STRIPE_KEY
+  - wrangler secret bulk delete secrets.json
   - wrangler secret bulk secrets.json
   - wrangler kv key put --binding CACHE session:1 value
   - wrangler kv bulk delete --binding CACHE keys.json

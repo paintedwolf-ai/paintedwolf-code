@@ -370,7 +370,12 @@ func stateFromVerdict(
 			if template.TargetFrom != "" {
 				target = got.captures[template.TargetFrom]
 			}
-			connection := Connection{Mode: template.Mode, Transport: template.Transport, Target: target}
+			connection := Connection{
+				Mode:      template.Mode,
+				Transport: template.Transport,
+				Target:    target,
+				clientEnv: template.ClientEnv,
+			}
 			if !defaultConnectionSupport(routes, connection) {
 				hostSupport = HostUnsupported
 			}
@@ -502,7 +507,7 @@ func (s *Service) ResolveAction(
 	byID := s.definitionsByID()
 	resolution.PathExtra = s.execPathExtra(byID, ids, resolved)
 	resolution.WriteRoots = s.realizationWriteRoots(byID, ids, resolved)
-	resolution.ClientEnv = s.realizationClientEnv(byID, ids, resolved)
+	resolution.ClientEnv = s.realizationClientEnv(ids, resolved)
 	return resolution, unmet
 }
 
@@ -512,7 +517,6 @@ func (s *Service) ResourcesForSockets(ctx context.Context, project ProjectContex
 	if s == nil || len(paths) == 0 {
 		return nil
 	}
-	byID := s.definitionsByID()
 	wanted := map[string]struct{}{}
 	for _, path := range paths {
 		wanted[path] = struct{}{}
@@ -523,11 +527,8 @@ func (s *Service) ResourcesForSockets(ctx context.Context, project ProjectContex
 		if state.Status != StatusAvailable || state.HostSupport != HostSupported || state.Access == AccessDeny {
 			continue
 		}
-		if !s.pointsSocketClient(byID[state.ID]) {
-			continue
-		}
 		for _, connection := range state.Connections {
-			if connection.Mode != ConnectionLocalService || connection.Transport != LocalServiceUnixSocket {
+			if connection.Mode != ConnectionLocalService || connection.Transport != LocalServiceUnixSocket || connection.clientEnv == "" {
 				continue
 			}
 			_, direct := wanted[connection.Target]
@@ -541,52 +542,26 @@ func (s *Service) ResourcesForSockets(ctx context.Context, project ProjectContex
 	return uniqueSorted(ids)
 }
 
-// pointsSocketClient reports a resource whose local Unix socket names the
-// variable its client reads, on this platform.
-func (s *Service) pointsSocketClient(def Definition) bool {
-	realization := realizationForPlatform(def.Realizations, s.env.platform)
-	if realization == nil {
-		return false
-	}
-	for _, template := range realization.Connections {
-		if template.Mode == ConnectionLocalService && template.Transport == LocalServiceUnixSocket && template.ClientEnv != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // realizationClientEnv points each declared resource's client at the socket
 // the action reviews, as a whole socket reference the launch resolves.
-func (s *Service) realizationClientEnv(byID map[string]Definition, ids []string, resolved map[string]State) []string {
+func (s *Service) realizationClientEnv(ids []string, resolved map[string]State) []string {
 	var env []string
 	seen := map[string]struct{}{}
 	for _, id := range ids {
 		state, ok := resolved[id]
-		def, known := byID[id]
-		if !ok || !known {
+		if !ok {
 			continue
 		}
-		realization := realizationForPlatform(def.Realizations, s.env.platform)
-		if realization == nil {
-			continue
-		}
-		for _, template := range realization.Connections {
-			if template.ClientEnv == "" {
+		for _, connection := range state.Connections {
+			if connection.clientEnv == "" || connection.Target == "" {
 				continue
 			}
-			if _, duplicate := seen[template.ClientEnv]; duplicate {
+			if _, duplicate := seen[connection.clientEnv]; duplicate {
 				continue
 			}
-			for _, connection := range state.Connections {
-				if connection.Mode != template.Mode || connection.Transport != template.Transport || connection.Target == "" {
-					continue
-				}
-				if _, reference := confine.SocketEndpointReferences(connection.Target); reference != "" {
-					seen[template.ClientEnv] = struct{}{}
-					env = append(env, template.ClientEnv+"="+reference)
-				}
-				break
+			if _, reference := confine.SocketEndpointReferences(connection.Target); reference != "" {
+				seen[connection.clientEnv] = struct{}{}
+				env = append(env, connection.clientEnv+"="+reference)
 			}
 		}
 	}

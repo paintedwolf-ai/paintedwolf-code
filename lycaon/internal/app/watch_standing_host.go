@@ -87,6 +87,16 @@ func (b *serveBuilder) watchStore() *watch.Store {
 	return b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions.WatchStore()
 }
 
+func (b *serveBuilder) deliverOrRetry(ctx context.Context, key string, fn func(context.Context) error) {
+	if ws := b.watchStore(); ws != nil {
+		ws.RecordOrHold(ctx, watch.Happening{Key: key, Record: fn})
+		return
+	}
+	if err := fn(ctx); err != nil {
+		slog.WarnContext(ctx, "no watch store can hold the failed step", "key", key, "error", err)
+	}
+}
+
 func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	if b == nil || watchStore == nil || watchStore.Standing() == nil {
 		return
@@ -99,7 +109,9 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
-				_ = engine.NotifySessionClosedOrDeleted(ctx, sessionID)
+				watchStore.RecordOrHold(ctx, watch.Happening{Key: "standing_session_closed:" + sessionID, Record: func(ctx context.Context) error {
+					return engine.NotifySessionClosedOrDeleted(ctx, sessionID)
+				}})
 			})
 		}
 	}
@@ -190,7 +202,9 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 			return
 		}
 		if ev.Action == api.SessionEventActionDeleted {
-			_ = engine.NotifySessionClosedOrDeleted(ctx, ev.ID)
+			engine.Store().RecordOrHold(ctx, watch.Happening{Key: "standing_session_closed:" + ev.ID, Record: func(ctx context.Context) error {
+				return engine.NotifySessionClosedOrDeleted(ctx, ev.ID)
+			}})
 			return
 		}
 		if ev.Action == api.SessionEventActionCreated {
@@ -258,6 +272,18 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 		}
 	}
 	return api.DefaultWorkflowID, modelID, tz
+}
+
+func retryStandingDispatch(ctx context.Context, engine *watch.StandingEngine, projectID string) {
+	engine.Store().RecordOrHold(ctx, watch.Happening{Key: "standing_dispatch:" + projectID, Record: func(ctx context.Context) error {
+		return engine.DispatchProjectRuns(ctx, projectID)
+	}})
+}
+
+func retryStandingTargetUnavailable(ctx context.Context, engine *watch.StandingEngine, sw watch.StandingWatch) {
+	engine.Store().RecordOrHold(ctx, watch.Happening{Key: "standing_target_unavailable:" + sw.ProjectID + ":" + sw.WatchID, Record: func(ctx context.Context) error {
+		return engine.TargetUnavailable(ctx, sw)
+	}})
 }
 
 func dispatchStandingWatchRun(
@@ -368,14 +394,14 @@ func dispatchStandingWatchRun(
 					leaveTracker()
 					if requeueErr == nil {
 						if eligibleNow, _ := b.sessions.Manager.Submissions.AmbientWakeEligible(runCtx, sid); eligibleNow {
-							_ = engine.DispatchProjectRuns(runCtx, sw.ProjectID)
+							retryStandingDispatch(runCtx, engine, sw.ProjectID)
 						}
 					}
 					return
 				}
 				unlockDispatch()
 				slog.WarnContext(runCtx, "standing watch existing_chat target ineligible at admission", "run_id", runID, "session_id", sid)
-				_ = engine.TargetUnavailable(runCtx, sw)
+				retryStandingTargetUnavailable(runCtx, engine, sw)
 				return
 			}
 			defer unlockDispatch()

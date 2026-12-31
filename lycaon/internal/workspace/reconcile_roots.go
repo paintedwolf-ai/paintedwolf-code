@@ -178,7 +178,6 @@ func reconcileDetachedBranchBucket(
 		}
 		if blockedErr != nil {
 			blocked = append(blocked, blockedErr)
-			continue
 		}
 		changed = changed || removed
 	}
@@ -198,7 +197,7 @@ func reconcileDetachedBranchBucket(
 		if err := checkProject(project); err != nil {
 			return changed, err
 		}
-		return true, base.root.Remove(bucket.key)
+		return true, errors.Join(append(blocked, base.root.Remove(bucket.key))...)
 	}
 	return changed, errors.Join(blocked...)
 }
@@ -239,7 +238,7 @@ func removeUnownedBranch(
 		return !keep && err == nil, err
 	})
 	if err != nil {
-		return false, err, nil
+		return metadata == metadataGone, err, nil
 	}
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil

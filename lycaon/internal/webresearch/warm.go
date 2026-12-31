@@ -458,9 +458,33 @@ func (w *Warmer) warmCrawlTier(ctx context.Context, d *directDiscoverer, req war
 	} else {
 		bases, hosts = w.collectWarmCrawlBases(ctx, req.query, urls, caps.TurnHosts)
 	}
-	extra := declaredPageCandidates(req.pageURLs)
+	extra := declaredPageCandidatesForHosts(req.pageURLs, hosts)
 	result = w.warmSiteBases(ctx, d, req.query, bases, caps.TurnProbes, extra...)
 	return hosts, result
+}
+
+// declaredPageCandidatesForHosts prioritizes explicit pages belonging to the
+// retained hosts so host-capped warming does not probe dropped hosts.
+func declaredPageCandidatesForHosts(urls []string, hosts []string) []indexCandidate {
+	if len(urls) == 0 || len(hosts) == 0 {
+		return nil
+	}
+	allowed := make(map[string]struct{}, len(hosts))
+	for _, h := range hosts {
+		allowed[h] = struct{}{}
+	}
+	out := make([]indexCandidate, 0, len(urls))
+	for _, raw := range urls {
+		page := normalizePageURL(raw)
+		if page == "" {
+			continue
+		}
+		if _, ok := allowed[strings.ToLower(urlHost(page))]; !ok {
+			continue
+		}
+		out = append(out, indexCandidate{URL: page, Title: sitemapTitle(page), Source: sourceDeclaredPage})
+	}
+	return out
 }
 
 // declaredPageCandidates prioritizes explicit pages.

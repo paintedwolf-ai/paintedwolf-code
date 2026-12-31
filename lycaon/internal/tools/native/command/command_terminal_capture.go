@@ -116,6 +116,7 @@ func runCommandTerminalCapture(
 	request.Launch.PrepareStage = tctx.ProcessStageDelivery(args, stages, toolName)
 	var drafts toolcontract.LaunchDrafts
 	var source commandSourceIdentity
+	var verifyStart tools.VerificationStartSnapshot
 	request.BeforeStart = func(ctx context.Context) (hostcmd.SourceIdentity, error) {
 		var err error
 		drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
@@ -123,7 +124,12 @@ func runCommandTerminalCapture(
 			return hostcmd.SourceIdentity{}, err
 		}
 		source = captureVerificationSource(ctx, tctx)
-		return hostcmd.SourceIdentity{Revision: source.Revision, RootDigest: source.Root}, nil
+		verifyStart = captureVerificationStart(ctx, tctx)
+		return hostcmd.SourceIdentity{
+			Revision:          source.Revision,
+			RootDigest:        source.Root,
+			VerificationStart: hostcmdVerificationStart(verifyStart),
+		}, nil
 	}
 	captured, runErr := registry.Terminal.RunPTYCapture(
 		ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID, request, runner,
@@ -157,9 +163,10 @@ func runCommandTerminalCapture(
 	return RunOutcome{
 		IsCheck:        tctx.Execution.VerificationCheck,
 		SourceRevision: source.Revision, SourceRootDigest: source.Root,
-		Finished: true,
-		Snapshot: TerminalCaptureSnapshot(captured, stages[0].EchoLine(), tail),
-		Boundary: captured.Boundary, Network: network, Refusals: refusals, IO: ioParams, Cwd: cwdDisplay,
+		VerificationStart: verifyStart,
+		Finished:          true,
+		Snapshot:          TerminalCaptureSnapshot(captured, stages[0].EchoLine(), tail),
+		Boundary:          captured.Boundary, Network: network, Refusals: refusals, IO: ioParams, Cwd: cwdDisplay,
 		Terminal: &captured, Drafts: drafts,
 	}, nil
 }

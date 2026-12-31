@@ -66,6 +66,9 @@ class ReleaseArtifactGateTests(unittest.TestCase):
         task = scratch / 'task'
         task.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{record}"\nexit {task_exit}\n')
         task.chmod(0o700)
+        opengrep = scratch / 'scripts/stage-bundled-opengrep.sh'
+        opengrep.write_text('#!/bin/sh\nprintf "opengrep-ok\\n"\n')
+        opengrep.chmod(0o700)
         bundle = scratch / 'lycaon-den/src-tauri/target/aarch64-apple-darwin/release/bundle'
         app = bundle / 'macos/Painted Wolf Code.app'
         app.mkdir(parents=True)

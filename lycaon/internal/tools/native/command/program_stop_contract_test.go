@@ -264,6 +264,57 @@ func TestDisposeSessionPreservesChatDeletedReasonOnHeldJobs(t *testing.T) {
 	}
 }
 
+// TestProgramSupervisorDisposeSessionKeepsOutputNumbersUntilChatDeleted verifies
+// that ProgramSupervisor.DisposeSession drains the session without dropping
+// its output sequence numbers or forgotten-job history until the chat itself is
+// deleted from the background registry.
+func TestProgramSupervisorDisposeSessionKeepsOutputNumbersUntilChatDeleted(t *testing.T) {
+	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	supervisor := &ProgramSupervisor{Background: registry}
+	const sessionID = "sess-dispose-seq"
+	jobs := supervisor.Jobs(sessionID, "proj-1")
+	admitted, err := jobs.BeginProgram(t.Context(), ProgramJobOrigin{Tool: "command", ToolCallID: "call-seq", RootSessionID: sessionID})
+	testutil.FailErr(t, "begin program", err)
+
+	var handle string
+	root := toolcontract.OperationInvocation{SessionID: sessionID, Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-seq", ExecutionID: "root"}}
+	_, err = supervisor.RunProgram(admitted, root, func(runCtx context.Context) (toolcontract.ProducerResult, error) {
+		started, startErr := supervisor.StartJob(runCtx, root, "emit-seq", nil, func(jobCtx context.Context, _ string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+			noteJobNative(jobCtx, []string{"emit-seq"})
+			_, writeErr := streams.Output.Write([]byte("before-dispose\n"))
+			return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, writeErr
+		})
+		handle = started.Handle
+		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted}, startErr
+	})
+	testutil.FailErr(t, "run program", err)
+	_, _, err = registry.Lifecycle.Wait(t.Context(), sessionID, handle)
+	testutil.FailErr(t, "wait job", err)
+
+	last := registry.Output.LastNumber(sessionID)
+	if last == 0 {
+		t.Fatalf("LastNumber(%q) = 0, want > 0", sessionID)
+	}
+
+	testutil.FailErr(t, "supervisor dispose session", supervisor.DisposeSession(t.Context(), sessionID))
+	if got := registry.Output.LastNumber(sessionID); got != last {
+		t.Fatalf("LastNumber(%q) after ProgramSupervisor.DisposeSession = %d, want %d", sessionID, got, last)
+	}
+	if forgotten := registry.Output.Forgotten(sessionID); forgotten[handle] != last {
+		t.Fatalf("Forgotten(%q)[%q] after ProgramSupervisor.DisposeSession = %d, want %d", sessionID, handle, forgotten[handle], last)
+	}
+
+	// Only actual chat deletion releases the sequence and forgotten-job history.
+	testutil.FailErr(t, "registry dispose deleted chat", registry.Lifecycle.DisposeSession(t.Context(), sessionID, bgprocess.TerminationChatDeleted))
+	if got := registry.Output.LastNumber(sessionID); got != 0 {
+		t.Fatalf("LastNumber(%q) after chat deletion = %d, want 0", sessionID, got)
+	}
+	if forgotten := registry.Output.Forgotten(sessionID); len(forgotten) != 0 {
+		t.Fatalf("Forgotten(%q) after chat deletion = %v, want empty", sessionID, forgotten)
+	}
+}
+
 // TestProgramExplicitStopOverlappingSessionTeardown exercises explicit program
 // handle Stop overlapping with DisposeSession, verifying one terminal outcome
 // per handle, no duplicate settlement, no stranded waiter, and sibling isolation.

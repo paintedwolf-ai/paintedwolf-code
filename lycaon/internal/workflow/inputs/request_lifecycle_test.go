@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
+	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -120,7 +121,7 @@ func TestTerminalInitialPhaseWaitsForRequiredRequest(t *testing.T) {
 		t.Fatalf("status before answer = %q want running", run.Status)
 	}
 
-	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "finish it")
+	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "finish it", 1)
 	testutil.FailErr(t, "resolveWorkflowRequest", err)
 	if run.Status != api.WorkflowRunStatusComplete {
 		t.Fatalf("status after answer = %q want complete", run.Status)
@@ -157,7 +158,7 @@ func TestRequiredRequestPrecedesInitialPhaseFeedback(t *testing.T) {
 		t.Fatal("initial phase feedback opened before the workflow request was answered")
 	}
 
-	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "review the API")
+	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "review the API", 1)
 	testutil.FailErr(t, "resolveWorkflowRequest", err)
 	vars, err = mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after answer", err)
@@ -254,6 +255,14 @@ func TestResumeResolvedRequestPhaseActivatesRunningAndChildPhases(t *testing.T) 
 		}
 
 		// Simulate crash after saving resolved answer but before MarkRequestPhaseActive.
+		wakeCount := 0
+		mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if active.ID == run.ID && req.NudgeCoordinator {
+				wakeCount++
+				return workflow.WakeOutcomeWoken, nil
+			}
+			return workflow.WakeOutcomeHeld, nil
+		}
 		vars, err := mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 		testutil.FailErr(t, "GetScaffoldVars", err)
 		vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "ship it", "explicit", 1, false)
@@ -263,6 +272,9 @@ func TestResumeResolvedRequestPhaseActivatesRunningAndChildPhases(t *testing.T) 
 		testutil.FailErr(t, "ResumeResolvedRequestPhase resolved", err)
 		if !resumed {
 			t.Fatal("expected resolved-not-begun request to activate initial phase")
+		}
+		if wakeCount != 1 {
+			t.Fatalf("running phase wake count = %d, want 1", wakeCount)
 		}
 		vars, err = mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 		testutil.FailErr(t, "GetScaffoldVars after resume", err)
@@ -310,10 +322,21 @@ func TestResumeResolvedRequestPhaseActivatesRunningAndChildPhases(t *testing.T) 
 		vars = runstate.SetRequestState(vars, parentManifest.Request, runstate.RequestStatusResolved, "run child", "explicit", 1, false)
 		testutil.FailErr(t, "UpdateVars", mgr.Store.State.UpdateVars(t.Context(), run, "", vars))
 
+		childWakeCount := 0
+		mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if active.ID != run.ID && req.NudgeCoordinator {
+				childWakeCount++
+				return workflow.WakeOutcomeWoken, nil
+			}
+			return workflow.WakeOutcomeHeld, nil
+		}
 		resumed, err := mgr.Requests.ResumeResolvedRequestPhase(t.Context(), run)
 		testutil.FailErr(t, "ResumeResolvedRequestPhase child", err)
 		if !resumed {
 			t.Fatal("expected resolved-not-begun child parent to activate")
+		}
+		if childWakeCount != 1 {
+			t.Fatalf("child phase wake count = %d, want 1", childWakeCount)
 		}
 		updated, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 		testutil.FailErr(t, "Get parent", err)

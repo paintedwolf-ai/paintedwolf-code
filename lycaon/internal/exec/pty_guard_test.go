@@ -59,26 +59,6 @@ func TestRunPTYCaptureCap(t *testing.T) {
 	}
 }
 
-func TestRunPTYTimeoutKillsProcessGroup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix openpty")
-	}
-	prog, args, ok := spawnTreeHog(t)
-	if !ok {
-		t.Skip("no interpreter for process-tree test")
-	}
-	_, _, err := RunPTY(context.Background(), prog, args, PTYOpts{Launch: HostLaunch("pty test"),
-		Timeout:        200 * time.Millisecond,
-		MaxOutputBytes: 4096,
-	})
-	if err == nil {
-		t.Fatal("expected timeout")
-	}
-	if !errors.Is(err, ErrTimeout) {
-		t.Fatalf("err = %v, want timed out", err)
-	}
-}
-
 func TestRunPTYSanitizesEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")

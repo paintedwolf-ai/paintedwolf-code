@@ -27,6 +27,7 @@ type Coordinator struct {
 
 // unsettledView is a claimed or rolled-back view whose settlement failed and remains in custody.
 type unsettledView struct {
+	receipt          adapter.ReleaseReceipt
 	adapter          adapter.Adapter
 	privateGit       *privategit.Manager
 	metaPath         string
@@ -66,9 +67,13 @@ func (c *Coordinator) ClaimSelectedView(
 	var retentionClaimID string
 	metaPath := resolveMetadataPath(req.Storage, prepared.RuntimeViewDir)
 	fail := func(reason adapter.ReasonCode, cause error) (*ClaimedView, WorkspaceStateSnapshot, error) {
-		settleErr := c.settleView(ctx, req.Identity, &unsettledView{
+		pending := &unsettledView{
 			adapter: adp, privateGit: req.Hooks.PrivateGit, metaPath: metaPath, retentionClaimID: retentionClaimID,
-		}, req.Hooks.Retention)
+		}
+		settleErr := c.settleView(ctx, req.Identity, pending, req.Hooks.Retention)
+		if loss := pending.receipt.WriteLoss(); loss != nil {
+			cause = errors.Join(cause, loss)
+		}
 		snap := c.recordFailedClaim(req, adp.ID(), reason, cause.Error(), 0, 0)
 		if settleErr == nil {
 			return nil, snap, cause
@@ -158,9 +163,17 @@ func (c *Coordinator) AdoptPreparedView(ctx context.Context, req ClaimRequest, a
 // A failed step keeps everything recorded so far and leaves the view in custody for a retry.
 func (c *Coordinator) settleView(ctx context.Context, identity ClaimIdentity, view *unsettledView, retention RetentionRegistrar) error {
 	settleCtx := context.WithoutCancel(ctx)
-	receipt, err := view.adapter.Release(settleCtx, identity.ViewID)
-	if err == nil && !receipt.Settled {
-		err = fmt.Errorf("adapter %s left view unsettled: %s", view.adapter.ID(), receipt.ReasonCode)
+	var err error
+	if !view.receipt.Settled {
+		receipt, releaseErr := view.adapter.Release(settleCtx, identity.ViewID)
+		switch {
+		case releaseErr != nil:
+			err = releaseErr
+		case !receipt.Settled:
+			err = fmt.Errorf("adapter %s left view unsettled: %s", view.adapter.ID(), receipt.ReasonCode)
+		default:
+			view.receipt = receipt
+		}
 	}
 	if err == nil && view.privateGit != nil {
 		err = view.privateGit.ReleaseView(identity.ViewID)

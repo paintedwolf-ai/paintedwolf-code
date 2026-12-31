@@ -106,3 +106,17 @@ func TestProjectScanKeepsReferencesLiteralAlongsideFindings(t *testing.T) {
 		t.Fatal("expected one finding for the neighboring value")
 	}
 }
+
+func TestAtRestScanAttributesAVendorOnlyKey(t *testing.T) {
+	dir := t.TempDir()
+	const content = "# keys\nAI71_KEY=ai71-api-7c12f4e9-4b3d-4a1e-8c72-5d91a6b7c8d9\n"
+	testutil.FailErr(t, "write vendor key", os.WriteFile(filepath.Join(dir, "service.env"), []byte(content), 0o600))
+	result, err := newGitleaksScanner(t).Run(t.Context(), scan.ScanRequest{ProjectDir: dir})
+	testutil.FailErr(t, "scan vendor key", err)
+	for _, finding := range result.Findings {
+		if finding.RuleID == "gitleaks:kingfisher.ai71.1" && filepath.Base(scanfindings.PrimaryURI(finding)) == "service.env" && finding.Locations[0].StartLine == 2 {
+			return
+		}
+	}
+	t.Fatalf("no finding names the vendor rule at service.env:2: %+v", result.Findings)
+}

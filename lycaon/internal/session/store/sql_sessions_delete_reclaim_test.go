@@ -136,13 +136,15 @@ func TestSessionDeleteAtomicWithDescendantsSharedFilesAndPostCommitRecovery(t *t
 		t.Fatalf("retry delete = %v, want ErrSessionNotFound", err)
 	}
 
-	// Committed delete events exist for both parent and descendant in event_outbox.
-	var deleteEvents int
-	testutil.FailErr(t, "count committed delete events", repository.core.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM event_outbox
-		WHERE session_id IN (?, ?) AND data_json LIKE '%"deleted"%'`, parent.ID, child.ID).Scan(&deleteEvents))
-	if deleteEvents < 2 {
-		t.Fatalf("committed delete events for parent+child = %d, want >= 2", deleteEvents)
+	// The commit leaves exactly one delete event for the parent and one for the descendant.
+	for _, id := range []string{parent.ID, child.ID} {
+		var deleteEvents int
+		testutil.FailErr(t, "count committed delete events", repository.core.db.QueryRowContext(ctx, `
+			SELECT count(*) FROM event_outbox
+			WHERE session_id = ? AND data_json LIKE '%"deleted"%'`, id).Scan(&deleteEvents))
+		if deleteEvents != 1 {
+			t.Fatalf("committed delete events for %s = %d, want 1", id, deleteEvents)
+		}
 	}
 
 	// Drop the simulated post-commit fault and verify recovery completes via maintenance
@@ -152,7 +154,7 @@ func TestSessionDeleteAtomicWithDescendantsSharedFilesAndPostCommitRecovery(t *t
 	for range 10 {
 		report, err := db.RunMaintenancePass(ctx, repository.core.db, db.RetentionConfig{Enabled: true}, true)
 		testutil.FailErr(t, "resume reclamation via maintenance pass", err)
-		if report.DeletedSessionReclamations == 0 {
+		if !report.HasRowProgress() {
 			break
 		}
 	}

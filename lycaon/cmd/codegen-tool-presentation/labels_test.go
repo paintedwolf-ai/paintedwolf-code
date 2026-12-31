@@ -74,4 +74,47 @@ func TestRenderedTSCarriesActionLabelsAndActivities(t *testing.T) {
 			t.Fatalf("rendered TS missing label entry %q", entry)
 		}
 	}
+
+	const header = "export const TOOL_ACTIVITY_PRESENTATION: Readonly<\n  Record<string, ToolActivityPresentation>\n> = {\n"
+	_, rest, ok := strings.Cut(rendered, header)
+	if !ok {
+		t.Fatalf("rendered TS missing TOOL_ACTIVITY_PRESENTATION block header")
+	}
+	block, _, ok := strings.Cut(rest, "\n};\n")
+	if !ok {
+		t.Fatalf("rendered TS missing TOOL_ACTIVITY_PRESENTATION block end")
+	}
+	lines := strings.Split(block, "\n")
+	renderedLines := make(map[string]bool, len(lines))
+	for _, line := range lines {
+		if renderedLines[line] {
+			t.Fatalf("duplicate TOOL_ACTIVITY_PRESENTATION line: %q", line)
+		}
+		renderedLines[line] = true
+	}
+
+	activities := cfg.ActivityPresentations()
+	if len(lines) != len(activities) {
+		t.Fatalf("rendered %d activity presentation entries, catalog has %d", len(lines), len(activities))
+	}
+	for name, activity := range activities {
+		want := "  " + tsKey(name) + ": { headline: " + strconv.Quote(activity.Headline) + ", weight: " + strconv.Itoa(activity.Weight())
+		if activity.Role != "" {
+			want += ", role: " + strconv.Quote(string(activity.Role))
+		}
+		want += " },"
+		if !renderedLines[want] {
+			t.Fatalf("rendered TS missing activity presentation entry %q", want)
+		}
+	}
+	for tool, wantWeight := range map[string]int{
+		"update_progress": 0,
+		"read":            1,
+		"command":         3,
+		"edit":            6,
+	} {
+		if got := activities[tool].Weight(); got != wantWeight {
+			t.Fatalf("authored weight for %q = %d, want %d", tool, got, wantWeight)
+		}
+	}
 }

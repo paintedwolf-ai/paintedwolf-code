@@ -62,8 +62,7 @@ func (v *VerificationTracker) BindVerificationReceiptAt(
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 
-	observed := make([]SourceObservation, len(t.store.observations))
-	copy(observed, t.store.observations)
+	observed := presentObservationsLocked(t)
 
 	completeness := t.facts.AttributionCompleteness
 	if completeness == "" {
@@ -111,6 +110,34 @@ func (v *VerificationTracker) BindVerificationReceiptAt(
 		rootEpochs = nil
 	}
 
+	var changedSinceStart []layeredfs.QualifiedPath
+	if start.ScopeSourceGeneration > 0 || len(start.RootSourceGenerations) > 0 {
+		seenChanged := make(map[layeredfs.QualifiedPath]struct{})
+		for _, obs := range observed {
+			if obs.Layer != layeredfs.LayerTrunk {
+				continue
+			}
+			qpath := normalizeQPath(obs.Path)
+			if isPrivateOrRetainedPathLocked(t, qpath) {
+				continue
+			}
+			startRootGen := start.RootSourceGenerations[qpath.RootID]
+			if startRootGen == 0 {
+				startRootGen = start.ScopeSourceGeneration
+			}
+			if startRootGen == 0 {
+				continue
+			}
+			if st, ok := t.coherence.trunkState[qpath]; ok && st.generation > startRootGen {
+				if _, dup := seenChanged[qpath]; !dup {
+					seenChanged[qpath] = struct{}{}
+					changedSinceStart = append(changedSinceStart, qpath)
+				}
+			}
+		}
+		sortQualifiedPaths(changedSinceStart)
+	}
+
 	return VerificationBinding{
 		ReceiptID:                   receiptID,
 		ViewID:                      t.viewID,
@@ -121,6 +148,7 @@ func (v *VerificationTracker) BindVerificationReceiptAt(
 		ScopeSourceGeneration:       scopeGen,
 		RootSourceGenerations:       rootGens,
 		RootWatchEpochs:             rootEpochs,
+		ChangedSinceStart:           changedSinceStart,
 		BoundAt:                     t.clock(),
 	}
 }
@@ -152,6 +180,15 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 	hasOverflow := false
 	hasObservedChange := false
 
+	for _, qpath := range binding.ChangedSinceStart {
+		qpath = normalizeQPath(qpath)
+		if isPrivateOrRetainedPathLocked(t, qpath) {
+			continue
+		}
+		hasObservedChange = true
+		invalidPathsMap[qpath] = struct{}{}
+	}
+
 	for _, obs := range binding.ObservedSources {
 		qpath := normalizeQPath(obs.Path)
 		if latestIdx, ok := t.store.obsByID[obs.ObservationID]; ok {
@@ -169,14 +206,23 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 		if reason, stale := t.coherence.staleObsIDs[obs.ObservationID]; stale {
 			if reason == StaleReasonWatcherOverflowUncertain {
 				hasOverflow = true
-			} else {
-				hasObservedChange = true
+				invalidPathsMap[qpath] = struct{}{}
+				obsRefsMap[obs.ObservationID] = struct{}{}
+				continue
 			}
+			// For live views, a change recorded at or before the check's start generation
+			// is part of the start reference; only a later change invalidates this check.
+			if t.facts.UntouchedVisibility != VisibilityFixed {
+				if st, ok := t.coherence.trunkState[qpath]; ok && st.generation <= bindingRootGen(binding, qpath.RootID) {
+					continue
+				}
+			}
+			hasObservedChange = true
 			invalidPathsMap[qpath] = struct{}{}
 			obsRefsMap[obs.ObservationID] = struct{}{}
 			continue
 		}
-		if trunkChangedSinceObservationLocked(t, qpath, obs) {
+		if trunkChangedSinceObservationLocked(t, qpath, obs, bindingRootGen(binding, qpath.RootID)) {
 			hasObservedChange = true
 			invalidPathsMap[qpath] = struct{}{}
 			obsRefsMap[obs.ObservationID] = struct{}{}
@@ -226,9 +272,15 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 	return res
 }
 
-func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPath, obs SourceObservation) bool {
+func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPath, obs SourceObservation, boundRootGen uint64) bool {
 	st, ok := t.coherence.trunkState[qpath]
 	if !ok {
+		return false
+	}
+	if t.facts.UntouchedVisibility == VisibilityFixed && st.generation > 1 {
+		return true
+	}
+	if t.facts.UntouchedVisibility != VisibilityFixed && boundRootGen > 0 && st.generation <= boundRootGen {
 		return false
 	}
 	if st.deleted {
@@ -241,9 +293,6 @@ func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPat
 		return true
 	}
 	if obs.Size != st.size {
-		return true
-	}
-	if t.facts.UntouchedVisibility == VisibilityFixed && st.generation > 1 {
 		return true
 	}
 	return st.generation > obs.SourceGeneration
@@ -281,6 +330,46 @@ func bindingRootGen(binding VerificationBinding, rID string) uint64 {
 		return g
 	}
 	return binding.ScopeSourceGeneration
+}
+
+// presentObservationsLocked returns the current (latest) observation per path and
+// kind in chronological order. A newer complete read on a path supersedes earlier
+// non-read observations on that path, while unrepeated reads on other paths stay
+// included and earlier checks keep their own copied slices untouched.
+func presentObservationsLocked(t *Tracker) []SourceObservation {
+	if len(t.store.observations) == 0 {
+		return nil
+	}
+	type pathKind struct {
+		path layeredfs.QualifiedPath
+		kind layeredfs.ObservationKind
+	}
+	latestByPathKind := make(map[pathKind]int, len(t.store.observations))
+	latestCompleteReadByPath := make(map[layeredfs.QualifiedPath]int)
+	for idx, obs := range t.store.observations {
+		qpath := normalizeQPath(obs.Path)
+		latestByPathKind[pathKind{path: qpath, kind: obs.Kind}] = idx
+		if obs.Kind == layeredfs.ObserveRead && !obs.Uncertain && obs.Completeness == CompletenessComplete {
+			if _, stale := t.coherence.staleObsIDs[obs.ObservationID]; !stale {
+				latestCompleteReadByPath[qpath] = idx
+			}
+		}
+	}
+	keep := make([]int, 0, len(latestByPathKind))
+	for pk, idx := range latestByPathKind {
+		if pk.kind != layeredfs.ObserveRead {
+			if readIdx, ok := latestCompleteReadByPath[pk.path]; ok && readIdx > idx {
+				continue
+			}
+		}
+		keep = append(keep, idx)
+	}
+	sort.Ints(keep)
+	out := make([]SourceObservation, len(keep))
+	for i, idx := range keep {
+		out[i] = t.store.observations[idx]
+	}
+	return out
 }
 
 func scopeGenerationAdvancedLocked(t *Tracker, binding VerificationBinding) bool {

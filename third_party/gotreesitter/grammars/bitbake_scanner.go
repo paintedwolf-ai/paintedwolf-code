@@ -75,9 +75,11 @@ func (BitbakeExternalScanner) Serialize(payload any, buf []byte) int {
 		buf[size] = byte(s.delimiters[i])
 		size++
 	}
-	for i := 1; i < len(s.indents) && size < len(buf); i++ {
-		buf[size] = byte(s.indents[i])
-		size++
+	for i := 1; i < len(s.indents) && size+2 <= len(buf); i++ {
+		v := s.indents[i]
+		buf[size] = byte(v)
+		buf[size+1] = byte(v >> 8)
+		size += 2
 	}
 	return size
 }
@@ -89,23 +91,24 @@ func (BitbakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s.indents = append(s.indents, 0)
 	s.insideInterpolatedString = false
 
-	if len(buf) == 0 {
+	if len(buf) < 2 {
 		return
 	}
 	size := 0
-	s.insideInterpolatedString = buf[size] != 0
+	inside := buf[size] != 0
 	size++
-	if size >= len(buf) {
-		return
-	}
 	delimCount := int(buf[size])
 	size++
-	for i := 0; i < delimCount && size < len(buf); i++ {
+	if size+delimCount > len(buf) || (len(buf)-(size+delimCount))%2 != 0 {
+		return
+	}
+	s.insideInterpolatedString = inside
+	for i := 0; i < delimCount; i++ {
 		s.delimiters = append(s.delimiters, pyDelimiter(buf[size]))
 		size++
 	}
-	for ; size < len(buf); size++ {
-		s.indents = append(s.indents, uint16(buf[size]))
+	for ; size+1 < len(buf); size += 2 {
+		s.indents = append(s.indents, uint16(buf[size])|uint16(buf[size+1])<<8)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -123,8 +124,14 @@ func TestPlanRowsCommitWithTransitionsAndSurviveRestart(t *testing.T) {
 			if event.Op != api.MessageChangeAppend {
 				continue
 			}
-			if event.Message.ID != rows[delivered].ID || event.Message.Ord != rows[delivered].Ord || event.Message.Seq != rows[delivered].Seq {
-				t.Fatalf("event %d diverged from stored row", delivered)
+			want := rows[delivered]
+			got := event.Message
+			if got.ID != want.ID || got.Ord != want.Ord || got.Seq != want.Seq ||
+				got.Role != want.Role || got.Kind != want.Kind || got.Content != want.Content ||
+				got.WorkflowRunID != want.WorkflowRunID ||
+				!reflect.DeepEqual(got.ProgressUpdate, want.ProgressUpdate) ||
+				!reflect.DeepEqual(got.ProgressComplete, want.ProgressComplete) {
+				t.Fatalf("event %d diverged from stored row:\n got=%+v\nwant=%+v", delivered, got, want)
 			}
 			delivered++
 		case <-t.Context().Done():

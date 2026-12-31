@@ -60,6 +60,8 @@ func mapRootUnlinkErr(err error, dirOnly bool) error {
 			return ErrRootAccess
 		case unix.EINVAL:
 			return ErrRootInvalid
+		default:
+			return err
 		}
 	}
 	return err

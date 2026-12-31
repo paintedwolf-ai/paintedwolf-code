@@ -239,3 +239,148 @@ func TestWatchLifetimeWaitDoesNotReturnEarlyAcrossReplacement(t *testing.T) {
 	releaseOnce()
 	testutil.FailErr(t, "Wait after release", <-waitDone)
 }
+
+func TestEnsureProjectWatchPreservesLateEventDuringReplacement(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+
+	// Another project keeps both folders watched, and their opening resyncs end
+	// first: a resync in the same window replaces the changes named beside it.
+	openedA, openedB := make(chan struct{}), make(chan struct{})
+	closeA, closeB := sync.OnceFunc(func() { close(openedA) }), sync.OnceFunc(func() { close(openedB) })
+	t.Cleanup(repochange.RegisterDelivered(func(root string) {
+		switch filepath.Clean(root) {
+		case filepath.Clean(rootA):
+			closeA()
+		case filepath.Clean(rootB):
+			closeB()
+		}
+	}))
+	EnsureProjectWatch(t.Context(), lifetime, projectID+"-other", "", newRoots, func(context.Context, string, ExternalBatch) {})
+	testutil.AwaitClosed(t, "first folder opened", openedA)
+	testutil.AwaitClosed(t, "second folder opened", openedB)
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var blocked atomic.Bool
+	var lateEpoch atomic.Uint64
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	unbindBlocker := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(rootA) || ev.Kind != repochange.WorktreeChanged {
+			return
+		}
+		hasLate := false
+		for _, ch := range ev.Changes {
+			if filepath.Base(ch.Path) == "late.txt" {
+				hasLate = true
+				break
+			}
+		}
+		if hasLate && blocked.CompareAndSwap(false, true) {
+			lateEpoch.Store(ev.WorktreeEpoch)
+			close(entered)
+			<-release
+		}
+	})
+	t.Cleanup(unbindBlocker)
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(context.Context, string, ExternalBatch) {})
+	// This observer comes after the project's own, so it sees the held event once
+	// the project has taken or lost it.
+	delivered := make(chan struct{})
+	closeDelivered := sync.OnceFunc(func() { close(delivered) })
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) == filepath.Clean(rootA) && ev.WorktreeEpoch != 0 && ev.WorktreeEpoch == lateEpoch.Load() {
+			closeDelivered()
+		}
+	}))
+
+	testutil.FailErr(t, "write file in rootA", os.WriteFile(filepath.Join(rootA, "late.txt"), []byte("late\n"), 0o600))
+	testutil.AwaitClosed(t, "earlier subscriber entered", entered)
+
+	var mu sync.Mutex
+	var late []Change
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, batch ExternalBatch) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, change := range batch.Changes {
+			if change.Path == "late.txt" {
+				late = append(late, change)
+			}
+		}
+	})
+	releaseOnce()
+	testutil.AwaitClosed(t, "held event delivered", delivered)
+	testutil.FailErr(t, "wait for the admitted changes", lifetime.Wait(t.Context()))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(late) == 0 {
+		t.Fatal("the event held during the folder replacement was lost")
+	}
+	for _, change := range late {
+		if change.RootID != "rA-new" {
+			t.Fatalf("late event delivered with stale root IDs: %+v", late)
+		}
+	}
+}
+
+func TestEnsureProjectWatchRemapsAndTracksTakenBatch(t *testing.T) {
+	lifetime := &WatchLifetime{}
+	t.Cleanup(func() {
+		lifetime.Stop(context.Background())
+		_ = lifetime.Wait(context.Background())
+	})
+	rootA, rootB := t.TempDir(), t.TempDir()
+	projectID := t.Name()
+	oldRoots := []RootSpec{{ID: "rA", WorkspaceID: "ws", Path: rootA}}
+	newRoots := []RootSpec{
+		{ID: "rA-new", WorkspaceID: "ws", Path: rootA},
+		{ID: "rB", WorkspaceID: "ws", Path: rootB},
+	}
+	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(rootA, "a.txt"), []byte("v1\n"), 0o600))
+
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", oldRoots, func(context.Context, string, ExternalBatch) {})
+	watchRegMu.Lock()
+	oldWatch := watchers[watchKey{projectID, ""}]
+	watchRegMu.Unlock()
+
+	// Simulate a batch already taken by fire() before publish() runs.
+	oldWatch.changes.mu.Lock()
+	oldWatch.changes.idle = make(chan struct{})
+	oldWatch.changes.active = 1
+	oldWatch.changes.mu.Unlock()
+	taken := pendingExternalBatch{
+		changes: []pendingExternalChange{{root: oldRoots[0], rel: "a.txt"}},
+	}
+
+	gotCh := make(chan ExternalBatch, 2)
+	EnsureProjectWatch(t.Context(), lifetime, projectID, "", newRoots, func(_ context.Context, _ string, batch ExternalBatch) {
+		gotCh <- batch
+	})
+
+	if !lifetime.Busy() {
+		t.Fatal("lifetime Busy returned false while a taken batch was still unpublished")
+	}
+
+	go func() {
+		defer oldWatch.changes.finish()
+		oldWatch.changes.publish(t.Context(), taken)
+	}()
+
+	batch := testutil.Receive(t, "taken batch published to replacement observer", gotCh)
+	if len(batch.Changes) != 1 || batch.Changes[0].RootID != "rA-new" || batch.Changes[0].Path != "a.txt" {
+		t.Fatalf("taken batch published with wrong root/path: %+v, want rA-new/a.txt", batch.Changes)
+	}
+	testutil.FailErr(t, "wait lifetime", lifetime.Wait(t.Context()))
+}

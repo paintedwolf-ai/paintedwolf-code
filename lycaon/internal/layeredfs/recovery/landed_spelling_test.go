@@ -3,6 +3,7 @@
 package recovery_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -357,6 +358,53 @@ func runStackedAncestorEvidenceLinkAndDetachCases(t *testing.T) {
 		testutil.FailErr(t, "plan with detached folder", err)
 		if !slices.Equal(plan.LandedAncestors, []string{"parent"}) {
 			t.Fatalf("detached folder landed = %v, want [parent]", plan.LandedAncestors)
+		}
+	})
+
+	// A path the landing left out says nothing about it; one it wrote and that is
+	// back at its base was undone.
+	t.Run("paths left out of a landing", func(t *testing.T) {
+		qpA := layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}
+		for name, tc := range map[string]struct{ dropped, wantLanded []string }{
+			"left out": {[]string{qpA.Rel}, []string{"parent"}},
+			"undone":   {nil, nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				var dropped []layeredfs.QualifiedPath
+				for _, rel := range tc.dropped {
+					dropped = append(dropped, layeredfs.QualifiedPath{RootID: qpA.RootID, Rel: rel})
+				}
+				fx, project, promoter := setupStackedAncestorEvidenceFixture(t,
+					func(project string) {
+						testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
+					},
+					func(c *layeredfs.Core) error {
+						_, err := c.WriteFile(qpA, []byte("parent\n"), 0o644)
+						return err
+					},
+					func(c *layeredfs.Core) error {
+						_, err := c.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, []byte("child\n"), 0o644)
+						return err
+					},
+				)
+				promDir := filepath.Join(fx.cpStore.RootDir(), "promotions")
+				testutil.FailErr(t, "mkdir promotions", os.MkdirAll(promDir, 0o700))
+				promRaw, err := json.Marshal(checkpoint.PromotionJournalRecord{
+					TransactionID: "tx-parent",
+					CheckpointID:  "parent",
+					State:         checkpoint.PromotionStateApplied,
+					DroppedPaths:  dropped,
+				})
+				testutil.FailErr(t, "marshal promotion record", err)
+				testutil.FailErr(t, "write applied promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), promRaw, 0o600))
+				plan, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
+					ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
+				})
+				testutil.FailErr(t, "ResolveStackedPromotionPlan", err)
+				if !slices.Equal(plan.LandedAncestors, tc.wantLanded) {
+					t.Fatalf("LandedAncestors = %v, want %v", plan.LandedAncestors, tc.wantLanded)
+				}
+			})
 		}
 	})
 }

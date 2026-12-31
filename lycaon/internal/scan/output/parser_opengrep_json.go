@@ -298,7 +298,7 @@ func opengrepErrorAsWarning(e opengrepJSONErr) (api.ScanWarning, bool) {
 	case "PartialSemantics":
 		return api.ScanWarning{
 			Kind:        api.ScanWarningFilePartialSemantics,
-			File:        strings.TrimSpace(e.Path),
+			File:        e.Path,
 			Message:     strings.TrimSpace(e.Message),
 			Construct:   e.Construct,
 			StartLine:   e.StartLine,
@@ -315,7 +315,7 @@ func opengrepErrorAsWarning(e opengrepJSONErr) (api.ScanWarning, bool) {
 	case "PartialParsing":
 		return api.ScanWarning{
 			Kind:        api.ScanWarningFilePartialParse,
-			File:        strings.TrimSpace(e.Path),
+			File:        e.Path,
 			Message:     strings.TrimSpace(e.Message),
 			StartLine:   e.StartLine,
 			StartColumn: e.StartColumn,
@@ -327,7 +327,7 @@ func opengrepErrorAsWarning(e opengrepJSONErr) (api.ScanWarning, bool) {
 		if strings.TrimSpace(e.Path) != "" {
 			return api.ScanWarning{
 				Kind:    api.ScanWarningTargetUnscanned,
-				File:    strings.TrimSpace(e.Path),
+				File:    e.Path,
 				Message: typ + ": " + strings.TrimSpace(e.Message),
 			}, true
 		}

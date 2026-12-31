@@ -2,7 +2,12 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
@@ -157,21 +162,29 @@ func TestRoutingClientMockStreamCarriesFallbackSelection(t *testing.T) {
 func TestConfiguredProviderEmptyResponseFails(t *testing.T) {
 	// Disable development routing for this provider test.
 	t.Setenv("LYCAON_LLM_MOCK", "")
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"empty-1","choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}`)
+	}))
+	defer srv.Close()
+
 	tmp := t.TempDir()
-	shipYAML := `providers:
+	shipYAML := fmt.Sprintf(`providers:
   - id: empty-provider
     kind: openai-compatible
-    base_url: http://127.0.0.1:1
+    base_url: %s
     api_key_env: ""
     models:
       - id: test-model
     http_retry:
-      max_retries: 1
+      max_retries: 0
       max_wait_ms: 1000
       backoff_ms: [1]
       statuses: [429]
       wait_headers: [Retry-After]
-`
+`, srv.URL)
 	stageShipProviders(t, shipYAML)
 	localPath := filepath.Join(tmp, "providers.local.yaml")
 	writeProvidersLocal(t, localPath, []byte(shipYAML))
@@ -191,8 +204,12 @@ func TestConfiguredProviderEmptyResponseFails(t *testing.T) {
 	_, err = client.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
 	})
-	if err == nil {
-		t.Fatal("expected error when configured provider returns empty")
+	if hits.Load() == 0 {
+		t.Fatal("empty-response server was never reached")
+	}
+	var emptyErr *failure.ProviderEmptyCompletionError
+	if !errors.As(err, &emptyErr) {
+		t.Fatalf("Complete err = %v, want ProviderEmptyCompletionError", err)
 	}
 }
 

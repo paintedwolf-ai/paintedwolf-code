@@ -275,16 +275,9 @@ func (p *pointerBuilder) segment(d *document, i int, prefix, key string) string 
 	return prefix + "/" + key
 }
 func (p *pointerBuilder) pointer(d *document, i int) string {
-	if p.cut {
-		return ""
-	}
 	parent := d.unit.nodes[i].Parent
 	if parent < 0 {
 		return ""
-	}
-	prefix := d.names[parent]
-	if parent == 0 {
-		prefix = ""
 	}
 	if d.unit.nodes[i].Kind == "pair" {
 		var key string
@@ -298,10 +291,21 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 			d.gap(i, "edges", "duplicate_key")
 		}
 		p.keys[k] = true
-		if !d.analysis.request["nodes"] {
+		if p.cut || !d.analysis.request["nodes"] {
 			return ""
 		}
+		prefix := d.names[parent]
+		if parent == 0 {
+			prefix = ""
+		}
 		return p.segment(d, i, prefix, pointerEscape.Replace(key))
+	}
+	if p.cut || !d.analysis.request["nodes"] {
+		return ""
+	}
+	prefix := d.names[parent]
+	if parent == 0 {
+		prefix = ""
 	}
 	if d.unit.nodes[parent].Kind == "array" {
 		position := p.items[parent]

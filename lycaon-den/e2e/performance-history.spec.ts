@@ -21,7 +21,7 @@ test("reuses historical viewports across file-version navigation", async ({ page
   const pin = await request.post(`${base}/pins`,{headers,data:{label:"Before edits"}}); expect(pin.ok()).toBe(true); const {id:pinId}=await pin.json();
   for (const name of names) {
     const source = await (await request.get(base,{headers,params:{root_id:rootId,path:name}})).json();
-    const saved=await request.put(base,{headers,data:{operation_id:crypto.randomUUID(),root_id:rootId,path:name,base_sha256:source.sha256,encoding:source.encoding,content:body(name,"after")}});expect(saved.ok(),await saved.text()).toBe(true);
+    const saved=await request.put(base,{headers,params:{checkout_target:"project"},data:{operation_id:crypto.randomUUID(),root_id:rootId,path:name,base_sha256:source.sha256,encoding:source.encoding,content:body(name,"after")}});expect(saved.ok(),await saved.text()).toBe(true);
   }
   const session=await request.post(`${apiUrl}/v1/sessions`,{headers,data:{project_id:project.id,posture:"build"}});expect(session.ok()).toBe(true);const {id:sessionId}=await session.json();
   await page.evaluate(() => {

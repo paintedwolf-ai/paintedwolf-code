@@ -7,44 +7,64 @@ import (
 	"path/filepath"
 )
 
+// WorkingChanges is what a disconnected view's working storage says it changed.
+type WorkingChanges struct {
+	Changes []ChangeEntry
+	// Touched names every path the storage has a record of, including names later removed.
+	Touched []QualifiedPath
+	// Specials names the pipes and sockets the view holds. Changes omits them, or shows what one
+	// replaced as deleted.
+	Specials []QualifiedPath
+}
+
 // ReadWorkingChanges reads a disconnected view without resuming it. A torn
 // tail can be repaired for continued use, but cannot prove it safe to discard.
-func ReadWorkingChanges(root string) ([]ChangeEntry, []QualifiedPath, error) {
+func ReadWorkingChanges(root string) (WorkingChanges, error) {
 	b, err := openBackingDirectories(filepath.Join(root, "working"), filepath.Join(root, "bases"), filepath.Join(root, "journal"))
 	if err != nil {
-		return nil, nil, err
+		return WorkingChanges{}, err
 	}
 	defer b.close()
 	for name, dir := range map[string]*os.File{"working": b.workDirFile, "bases": b.baseDirFile, "journal": b.journalDirFile} {
 		held, err := dir.Stat()
 		if err != nil {
-			return nil, nil, err
+			return WorkingChanges{}, err
 		}
 		entry, err := os.Lstat(filepath.Join(root, name))
 		if err != nil || !entry.IsDir() || !os.SameFile(entry, held) {
-			return nil, nil, errors.Join(ErrWorkingStateUnusable, err)
+			return WorkingChanges{}, errors.Join(ErrWorkingStateUnusable, err)
 		}
 	}
 	c := &Core{backing: b, state: newViewState(nil), wal: &workingLog{}}
 	snapshot, log, err := b.workingRecords()
 	if err != nil {
-		return nil, nil, err
+		return WorkingChanges{}, err
 	}
 	touched := make(workingPaths)
 	report, err := c.replayWorkingState(snapshot, log, touched)
 	if err != nil || report.TruncatedBytes != 0 {
-		return nil, nil, errors.Join(ErrWorkingStateUnusable, err)
+		return WorkingChanges{}, errors.Join(ErrWorkingStateUnusable, err)
 	}
 	if err := c.checkWorkingFiles(); err != nil {
-		return nil, nil, err
+		return WorkingChanges{}, err
 	}
 	paths := make([]QualifiedPath, 0, len(touched))
 	for path := range touched {
 		paths = append(paths, path)
 	}
 	sortPaths(paths)
+	var specials []QualifiedPath
+	for path, id := range c.state.pathIndex {
+		if c.state.nodesByID[id].kind.IsSpecial() && !IsGitMetadataPath(path.Rel) {
+			specials = append(specials, path)
+		}
+	}
+	sortPaths(specials)
 	changes, err := c.EnumerateChanges(true)
-	return changes, paths, err
+	if err != nil {
+		return WorkingChanges{}, err
+	}
+	return WorkingChanges{Changes: changes, Touched: paths, Specials: specials}, nil
 }
 
 // Track the names in the exact records replayed, including names later removed.

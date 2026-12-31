@@ -28,11 +28,11 @@ func TestWorkflowInventoryKeepsBoundEmptyScanDespiteNewAmbientFindings(t *testin
 	completeNextScan(t, ledger, finding)
 	stored, err := ledger.Reads.Get(t.Context(), ambient.ID)
 	testutil.FailErr(t, "load ambient evidence control", err)
-	if stored == nil || len(scanfindings.GroupFindings(stored.Findings, 3)) != 1 {
+	if stored == nil || len(scanfindings.GroupFindings(scanfindings.InventoryFindings([]api.CodeScan{*stored}), 3)) != 1 {
 		t.Fatal("ambient control must contain a persisted finding group")
 	}
 	for _, runID := range []string{"review-run", "absent-run"} {
-		raw, err := WorkflowAdvisoryInventory(t.Context(), ledger.Reads, runID)
+		raw, err := WorkflowAdvisoryInventory(t.Context(), ledger.Reads, ledger.FullPasses, runID)
 		testutil.FailErr(t, "project run inventory", err)
 		var inventory struct {
 			ScanIDs     []string `json:"scan_ids"`

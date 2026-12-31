@@ -3,10 +3,13 @@ import {
   type AppStatePatch,
   type DenAppStateV1,
   type DenDisplayPrefs,
+  type PersistedUnfinishedRewind,
+  type UnfinishedRewindsPatch,
 } from "../../shared/app-state-types.ts";
 import { loadAppState, patchAppState } from "../platform/persistence/app-state.ts";
 
 let snapshot: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 };
+let persistedSnapshot: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 };
 let snapshotRevision = 0;
 
 const APP_STATE_WRITE_DEBOUNCE_MS = 250;
@@ -35,12 +38,23 @@ function mergePendingPatches(
   if (isRecord(older.display) && isRecord(newer.display)) {
     merged.display = { ...older.display, ...newer.display } as DenDisplayPrefs;
   }
+  if (isRecord(older.unfinishedRewinds) && isRecord(newer.unfinishedRewinds)) {
+    merged.unfinishedRewinds = {
+      ...older.unfinishedRewinds,
+      ...newer.unfinishedRewinds,
+    } as UnfinishedRewindsPatch;
+  }
   return merged;
 }
 
 /** In-memory app state shared by every store. */
 export function getAppStateSnapshot(): DenAppStateV1 {
   return snapshot;
+}
+
+/** Last app state confirmed written to or loaded from storage. */
+export function getPersistedAppStateSnapshot(): DenAppStateV1 {
+  return persistedSnapshot;
 }
 
 /** Whether a key's snapshot value may not have reached disk yet. */
@@ -75,8 +89,35 @@ export function mergePeerDisplayPatch(
   return merged;
 }
 
+/**
+ * Merges a peer window's `unfinishedRewinds` broadcast onto the local snapshot,
+ * adopting peer additions and deletions while preserving unwritten local per-chat edits.
+ */
+export function mergePeerUnfinishedRewindsPatch(
+  peer: Record<string, unknown> | null,
+): Record<string, unknown> | undefined {
+  const merged: Record<string, unknown> = {};
+  if (peer) {
+    for (const [k, v] of Object.entries(peer)) {
+      if (v !== null) merged[k] = v;
+    }
+  }
+  const overlay = (patch: AppStatePatch | null) => {
+    const slice = patch && isRecord(patch.unfinishedRewinds) ? patch.unfinishedRewinds : null;
+    if (!slice) return;
+    for (const [k, v] of Object.entries(slice)) {
+      if (v === null) delete merged[k];
+      else merged[k] = v;
+    }
+  };
+  overlay(inFlightPatch);
+  overlay(pendingPatch);
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 export function setAppStateSnapshot(next: DenAppStateV1): void {
   snapshot = next;
+  persistedSnapshot = next;
   snapshotRevision++;
 }
 
@@ -84,6 +125,7 @@ export function resetAppStateSnapshotForTests(
   next: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 },
 ): void {
   snapshot = next;
+  persistedSnapshot = next;
   snapshotRevision = 0;
   pendingPatch = null;
   inFlightPatch = null;
@@ -105,6 +147,7 @@ export async function loadSharedAppState(): Promise<DenAppStateV1> {
     return snapshot;
   }
   snapshot = loaded;
+  persistedSnapshot = loaded;
   return snapshot;
 }
 
@@ -142,6 +185,41 @@ export function persistAppState(
   return persisted;
 }
 
+/** Updates only the named chat entries in `unfinishedRewinds` without touching other chats. */
+export function patchUnfinishedRewinds(
+  changes: UnfinishedRewindsPatch,
+): Promise<void> {
+  const entries = Object.entries(changes);
+  if (entries.length === 0) return Promise.resolve();
+
+  const nextRewinds: Record<string, PersistedUnfinishedRewind> = {
+    ...(snapshot.unfinishedRewinds ?? {}),
+  };
+  for (const [sessionId, entry] of entries) {
+    if (entry === null) delete nextRewinds[sessionId];
+    else nextRewinds[sessionId] = entry;
+  }
+
+  const next: DenAppStateV1 = { ...snapshot };
+  if (Object.keys(nextRewinds).length > 0) next.unfinishedRewinds = nextRewinds;
+  else delete next.unfinishedRewinds;
+
+  snapshot = next;
+  snapshotRevision++;
+
+  pendingPatch = mergePendingPatches(pendingPatch, {
+    unfinishedRewinds: { ...changes },
+  });
+  if (flushing !== null) {
+    queuedDuringFlush = true;
+  }
+  const persisted = new Promise<void>((resolve, reject) => {
+    waiters.push({ resolve, reject });
+  });
+  scheduleFlush();
+  return persisted;
+}
+
 async function drainPendingPatches(): Promise<void> {
   while (pendingPatch !== null) {
     const patch = pendingPatch;
@@ -166,6 +244,7 @@ async function drainPendingPatches(): Promise<void> {
       throw error;
     }
     inFlightPatch = null;
+    persistedSnapshot = merged;
     if (snapshotRevision === revisionAtWrite) {
       snapshot = merged;
     }

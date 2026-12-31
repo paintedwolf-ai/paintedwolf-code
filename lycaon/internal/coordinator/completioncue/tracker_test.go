@@ -2,6 +2,7 @@ package completioncue_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
@@ -10,10 +11,15 @@ import (
 )
 
 type memStore struct {
-	states map[string]completioncue.DeliveredState
+	states    map[string]completioncue.DeliveredState
+	getErr    error
+	saveCount int
 }
 
 func (m *memStore) GetCompletionCueState(_ context.Context, sessionID string) (completioncue.DeliveredState, error) {
+	if m.getErr != nil {
+		return completioncue.DeliveredState{}, m.getErr
+	}
 	if m.states == nil {
 		return completioncue.DeliveredState{}, nil
 	}
@@ -21,6 +27,7 @@ func (m *memStore) GetCompletionCueState(_ context.Context, sessionID string) (c
 }
 
 func (m *memStore) SaveCompletionCueState(_ context.Context, sessionID string, state completioncue.DeliveredState) error {
+	m.saveCount++
 	if m.states == nil {
 		m.states = map[string]completioncue.DeliveredState{}
 	}
@@ -281,5 +288,49 @@ func TestLatePassingCheckFromEarlierIntentDoesNotClobberCurrentCheck(t *testing.
 	}
 	if b.Code != policycode.PlanFinalItemCoverage.String() {
 		t.Fatalf("selected cue = %q, want %q", b.Code, policycode.PlanFinalItemCoverage)
+	}
+}
+
+func TestFailedStoreReadDoesNotOverwritePersistedCueState(t *testing.T) {
+	ctx := t.Context()
+	const sessID = "sess-read-fail"
+	const intent1 = "intent-1"
+
+	persisted := completioncue.DeliveredState{
+		IntentID:           intent1,
+		OutcomeDelivered:   true,
+		FinalItemDelivered: true,
+	}
+	store := &memStore{
+		states: map[string]completioncue.DeliveredState{sessID: persisted},
+		getErr: errors.New("transient store read failure"),
+	}
+	tracker := completioncue.NewTracker(store)
+
+	tracker.RecordPlanItemCompleted(sessID, "", intent1)
+	b := tracker.SelectForDecision(ctx, completioncue.SelectInput{
+		SessionID: sessID, IntentID: intent1, OrdinaryDecision: true,
+		PendingCount: func(context.Context) (int, bool) { return 1, true },
+	})
+	if b.Code != "" {
+		t.Fatalf("selected cue on failed read = %q, want empty", b.Code)
+	}
+	testutil.FailErr(t, "commit after failed read", tracker.CommitDecision(ctx, b))
+	if store.saveCount != 0 {
+		t.Fatalf("SaveCompletionCueState called %d times after failed read, want 0", store.saveCount)
+	}
+	if got := store.states[sessID]; got != persisted {
+		t.Fatalf("persisted state = %+v, want %+v", got, persisted)
+	}
+
+	// Once the store recovers, the tracker reloads the persisted delivered state.
+	store.getErr = nil
+	tracker.RecordPlanItemCompleted(sessID, "", intent1)
+	b = tracker.SelectForDecision(ctx, completioncue.SelectInput{
+		SessionID: sessID, IntentID: intent1, OrdinaryDecision: true,
+		PendingCount: func(context.Context) (int, bool) { return 1, true },
+	})
+	if b.Code != "" {
+		t.Fatalf("selected cue after store recovery = %q, want empty (already delivered)", b.Code)
 	}
 }

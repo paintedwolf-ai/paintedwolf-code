@@ -44,7 +44,7 @@ func TestCookieJarConcurrentResponsesMergeIntoOneCapability(t *testing.T) {
 			jars := make([]*CookieJar, count)
 			for i := range jars {
 				jars[i] = openJar(t, service, fmt.Sprintf("call-%d", i))
-				jars[i].Store.SetCookies(site, []*http.Cookie{{Name: fmt.Sprintf("cookie%d", i), Value: "private-value"}})
+				jars[i].Store.SetCookies(site, []*http.Cookie{{Name: fmt.Sprintf("cookie%d", i), Value: fmt.Sprintf("private-value-%d", i)}})
 			}
 			start, results := make(chan struct{}), make(chan error, count)
 			for _, jar := range jars {
@@ -55,8 +55,14 @@ func TestCookieJarConcurrentResponsesMergeIntoOneCapability(t *testing.T) {
 				}()
 			}
 			close(start)
-			for range count {
-				testutil.FailErr(t, "concurrent save", <-results)
+			var saveErrs []error
+			for i := range count {
+				if err := testutil.Receive(t, fmt.Sprintf("concurrent save %d", i), results); err != nil {
+					saveErrs = append(saveErrs, err)
+				}
+			}
+			if len(saveErrs) > 0 {
+				t.Fatalf("concurrent saves failed: %v", saveErrs)
 			}
 			want := count
 			if seeded {
@@ -65,6 +71,17 @@ func TestCookieJarConcurrentResponsesMergeIntoOneCapability(t *testing.T) {
 			loaded := openJar(t, service, "inspect")
 			if got := len(loaded.Store.Snapshot()); got != want {
 				t.Fatalf("merged cookies=%d, want %d", got, want)
+			}
+			if seeded {
+				if got, ok := loaded.Store.Lookup(site, "seed"); !ok || got != "seed-value" {
+					t.Fatalf("cookie seed = %q (ok=%v), want %q", got, ok, "seed-value")
+				}
+			}
+			for i := range count {
+				name, wantVal := fmt.Sprintf("cookie%d", i), fmt.Sprintf("private-value-%d", i)
+				if got, ok := loaded.Store.Lookup(site, name); !ok || got != wantVal {
+					t.Fatalf("cookie %s = %q (ok=%v), want %q", name, got, ok, wantVal)
+				}
 			}
 			listed, err := service.List(t.Context(), jarRequest("").ProjectID, "root-1")
 			testutil.FailErr(t, "list identities", err)
@@ -97,6 +114,9 @@ func TestCookieJarStaleResponsesNeitherLoseUpdatesNorResurrectDeletion(t *testin
 	}
 	if value, _ := loaded.Store.Lookup(site, "keep"); value != "keep-new" {
 		t.Fatal("stale response overwrote an unrelated update")
+	}
+	if value, ok := loaded.Store.Lookup(site, "other"); !ok || value != "other-new" {
+		t.Fatalf("stale response new cookie = %q (ok=%v), want %q", value, ok, "other-new")
 	}
 	if len(loaded.Store.Snapshot()) != 2 {
 		t.Fatal("merge lost the response's new cookie")

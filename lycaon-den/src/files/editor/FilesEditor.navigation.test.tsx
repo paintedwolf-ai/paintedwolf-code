@@ -385,13 +385,34 @@ describe("FilesEditor", () => {
   it("refreshes host annotations when a scan completes without changing its ID or file bytes", async () => {
     const buf = loadedBuffer();
     const getProjectSourceAttribution = vi.fn(async () => ({ head_sha256: buf.baseSha256, intervals: [] }));
-    const listCodeScans = vi.fn(async () => ({ scans: [] }));
-    const client = stubClient({ getProjectSourceAttribution, listCodeScans });
+    const listCodeScans = vi.fn(async () => ({ scans: [{ id: "scan-a", status: "complete" as const }] }));
+    const queryCodeScan = vi.fn()
+      .mockResolvedValueOnce({
+        findings: [{
+          fingerprints: { primary: "fp-old" },
+          level: "medium",
+          message: "old finding",
+          rule_id: "rule-old",
+          tool: { name: "scanner" },
+          locations: [{ path: buf.path, start_line: 1, end_line: 1 }],
+        }],
+      })
+      .mockResolvedValueOnce({
+        findings: [{
+          fingerprints: { primary: "fp-new" },
+          level: "high",
+          message: "new finding",
+          rule_id: "rule-new",
+          tool: { name: "scanner" },
+          locations: [{ path: buf.path, start_line: 1, end_line: 1 }],
+        }],
+      });
+    const client = stubClient({ getProjectSourceAttribution, listCodeScans, queryCodeScan });
     const [scanStatus, setScanStatus] = createSignal<"running" | "complete">("running");
     render(() => <FilesEditor {...editorProps(buf)} client={client} scanUpdate={{ scan_id: "scan-a", status: scanStatus() }} />);
-    await waitFor(() => expect(listCodeScans).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(queryCodeScan).toHaveBeenCalledTimes(1));
     setScanStatus("complete");
-    await waitFor(() => expect(listCodeScans).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(queryCodeScan).toHaveBeenCalledTimes(2));
     expect(getProjectSourceAttribution).toHaveBeenLastCalledWith(PROJECT, {
       path: buf.path, rootId: buf.rootId, sessionId: undefined,
     });

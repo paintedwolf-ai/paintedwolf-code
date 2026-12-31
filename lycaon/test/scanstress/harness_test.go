@@ -35,16 +35,28 @@ type procRow struct {
 // processTable snapshots every process visible to this user.
 func processTable(t *testing.T) map[int]procRow {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,rss=,lstart=,command=").Output()
+	rows, err := snapshotProcessTable()
+	testutil.FailErr(t, "ps", err)
+	return rows
+}
+
+func snapshotProcessTable() (map[int]procRow, error) {
+	cmd := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,rss=,lstart=,command=")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("ps: %v", err)
+		return nil, err
 	}
+	return parseProcessTable(string(out)), nil
+}
+
+func parseProcessTable(out string) map[int]procRow {
 	rows := make(map[int]procRow, 512)
-	scanner := bufio.NewScanner(strings.NewReader(string(out)))
+	scanner := bufio.NewScanner(strings.NewReader(out))
 	scanner.Buffer(make([]byte, 1<<20), 1<<20)
 	for scanner.Scan() {
 		fields := strings.Fields(scanner.Text())
-		if len(fields) < 10 {
+		if len(fields) < 7 {
 			continue
 		}
 		pid, err1 := strconv.Atoi(fields[0])
@@ -54,21 +66,50 @@ func processTable(t *testing.T) map[int]procRow {
 		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 			continue
 		}
+		startTime, command, ok := splitLstartAndCommand(fields[4:])
+		if !ok {
+			continue
+		}
 		rows[pid] = procRow{
 			PID:       pid,
 			PPID:      ppid,
 			PGID:      pgid,
 			RSSKiB:    rss,
-			StartTime: strings.Join(fields[4:9], " "),
-			Command:   strings.Join(fields[9:], " "),
+			StartTime: startTime,
+			Command:   command,
 		}
 	}
 	return rows
 }
 
+func splitLstartAndCommand(rest []string) (startTime, command string, ok bool) {
+	for _, spec := range []struct {
+		tokens int
+		layout string
+	}{
+		{tokens: 5, layout: "Mon Jan 2 15:04:05 2006"},
+		{tokens: 5, layout: "Mon 2 Jan 15:04:05 2006"},
+		{tokens: 2, layout: "2006-01-02 15:04:05"},
+	} {
+		if len(rest) <= spec.tokens {
+			continue
+		}
+		candidate := strings.Join(rest[:spec.tokens], " ")
+		if _, err := time.Parse(spec.layout, candidate); err == nil {
+			return candidate, strings.Join(rest[spec.tokens:], " "), true
+		}
+	}
+	return "", "", false
+}
+
+type engineIdentity struct {
+	StartTime string
+	Command   string
+}
+
 var (
 	seenEnginesMu sync.Mutex
-	seenEngines   = map[int]string{}
+	seenEngines   = map[int]engineIdentity{}
 )
 
 func recordEngineProcesses(rows []procRow) {
@@ -76,7 +117,7 @@ func recordEngineProcesses(rows []procRow) {
 	defer seenEnginesMu.Unlock()
 	for _, row := range rows {
 		if row.StartTime != "" {
-			seenEngines[row.PID] = row.StartTime
+			seenEngines[row.PID] = engineIdentity{StartTime: row.StartTime, Command: row.Command}
 		}
 	}
 }
@@ -85,8 +126,8 @@ func survivingSeenEngines(table map[int]procRow) []procRow {
 	seenEnginesMu.Lock()
 	defer seenEnginesMu.Unlock()
 	var alive []procRow
-	for pid, startTime := range seenEngines {
-		if row, ok := table[pid]; ok && row.StartTime == startTime {
+	for pid, id := range seenEngines {
+		if row, ok := table[pid]; ok && row.StartTime == id.StartTime && row.Command == id.Command {
 			alive = append(alive, row)
 		} else {
 			delete(seenEngines, pid)
@@ -147,23 +188,33 @@ type treeSample struct {
 
 // observer samples the process tree until stopped.
 type observer struct {
-	mu      sync.Mutex
-	samples []treeSample
-	runDirs map[string]bool
-	stop    chan struct{}
-	done    chan struct{}
+	t        *testing.T
+	mu       sync.Mutex
+	samples  []treeSample
+	runDirs  map[string]bool
+	err      error
+	stopOnce sync.Once
+	stop     chan struct{}
+	done     chan struct{}
 }
 
 func startObserver(t *testing.T, interval time.Duration) *observer {
 	t.Helper()
-	o := &observer{runDirs: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{})}
+	o := &observer{t: t, runDirs: map[string]bool{}, stop: make(chan struct{}), done: make(chan struct{})}
+	t.Cleanup(o.stopAndWait)
 	self := os.Getpid()
 	go func() {
 		defer close(o.done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
-			table := processTable(t)
+			table, err := snapshotProcessTable()
+			if err != nil {
+				o.mu.Lock()
+				o.err = err
+				o.mu.Unlock()
+				return
+			}
 			kids := descendants(table, self)
 			sample := treeSample{At: time.Now(), Processes: len(kids), SelfRSS: table[self].RSSKiB}
 			sample.AggregateRSS = table[self].RSSKiB
@@ -194,12 +245,21 @@ func startObserver(t *testing.T, interval time.Duration) *observer {
 	return o
 }
 
-func (o *observer) finish() []treeSample {
-	close(o.stop)
+func (o *observer) stopAndWait() {
+	o.stopOnce.Do(func() { close(o.stop) })
 	<-o.done
+}
+
+func (o *observer) finish() []treeSample {
+	o.stopAndWait()
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	return append([]treeSample(nil), o.samples...)
+	err := o.err
+	samples := append([]treeSample(nil), o.samples...)
+	o.mu.Unlock()
+	if err != nil {
+		o.t.Fatalf("observer ps: %v", err)
+	}
+	return samples
 }
 
 // seenRunDirs returns every engine run directory this observer attributed to
@@ -321,6 +381,68 @@ func TestRunDirsFromRows(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("runDirsFromRows() = %v, want %v", got, want)
+	}
+}
+
+func TestParseProcessTableHandlesLstartLayouts(t *testing.T) {
+	raw := strings.Join([]string{
+		"  101    1  101  4096 Wed Apr  5 09:30:01 2026 /path/to/opengrep scan --json",
+		"  102  101  101  8192 Wed Apr 15 09:30:01 2026 /usr/bin/sandbox-exec -p v1 /path/to/opengrep scan",
+		"  103    1  103  2048 Wed 15 Apr 09:30:01 2026 /path/to/opengrep scan --jobs 2",
+		"  104    1  104  1024 2026-04-15 09:30:01 /path/to/opengrep scan --iso",
+		"  bad    1  105   512 Wed Apr 15 09:30:01 2026 /ignored",
+		"  106    1  106   512 not a valid lstart /ignored",
+	}, "\n")
+
+	table := parseProcessTable(raw)
+	if len(table) != 4 {
+		t.Fatalf("parsed %d rows, want 4: %+v", len(table), table)
+	}
+	want := map[int]procRow{
+		101: {PID: 101, PPID: 1, PGID: 101, RSSKiB: 4096, StartTime: "Wed Apr 5 09:30:01 2026", Command: "/path/to/opengrep scan --json"},
+		102: {PID: 102, PPID: 101, PGID: 101, RSSKiB: 8192, StartTime: "Wed Apr 15 09:30:01 2026", Command: "/usr/bin/sandbox-exec -p v1 /path/to/opengrep scan"},
+		103: {PID: 103, PPID: 1, PGID: 103, RSSKiB: 2048, StartTime: "Wed 15 Apr 09:30:01 2026", Command: "/path/to/opengrep scan --jobs 2"},
+		104: {PID: 104, PPID: 1, PGID: 104, RSSKiB: 1024, StartTime: "2026-04-15 09:30:01", Command: "/path/to/opengrep scan --iso"},
+	}
+	for pid, wantRow := range want {
+		if gotRow := table[pid]; gotRow != wantRow {
+			t.Errorf("row[%d] = %+v, want %+v", pid, gotRow, wantRow)
+		}
+	}
+}
+
+func TestSurvivingSeenEnginesDistinguishesSameSecondPIDReuse(t *testing.T) {
+	seenEnginesMu.Lock()
+	prev := seenEngines
+	seenEngines = map[int]engineIdentity{}
+	seenEnginesMu.Unlock()
+	t.Cleanup(func() {
+		seenEnginesMu.Lock()
+		seenEngines = prev
+		seenEnginesMu.Unlock()
+	})
+
+	engine := procRow{PID: 9001, StartTime: "Wed Apr 15 09:30:01 2026", Command: "/path/to/opengrep scan --json"}
+	recordEngineProcesses([]procRow{engine})
+
+	if alive := survivingSeenEngines(map[int]procRow{9001: engine}); len(alive) != 1 || alive[0] != engine {
+		t.Fatalf("same engine = %+v, want %+v", alive, engine)
+	}
+	reused := procRow{PID: 9001, StartTime: "Wed Apr 15 09:30:01 2026", Command: "/usr/bin/other-tool"}
+	if alive := survivingSeenEngines(map[int]procRow{9001: reused}); len(alive) != 0 {
+		t.Fatalf("same-second PID reuse treated as surviving engine: %+v", alive)
+	}
+}
+
+func TestObserverCleanupJoinsGoroutine(t *testing.T) {
+	var obs *observer
+	t.Run("subtest", func(t *testing.T) {
+		obs = startObserver(t, 10*time.Millisecond)
+	})
+	select {
+	case <-obs.done:
+	default:
+		t.Fatal("observer goroutine was not joined by t.Cleanup")
 	}
 }
 

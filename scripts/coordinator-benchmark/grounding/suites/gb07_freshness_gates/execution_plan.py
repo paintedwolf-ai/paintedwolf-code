@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 from vocab_catalog import require_live_policy_codes
+from grounding.sidecar_results import select_validated_values
 from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 from .catalog import ALL_GB07_SLOTS, GB07_FAMILY_IDS, GB07SlotSpec
 
@@ -343,19 +344,12 @@ def select_gb07_runs(
     if shard < 0 or shard >= shards:
         raise ValueError(f"shard must satisfy 0 <= shard < shards ({shards}), got {shard}")
 
-    selected_families = tuple(families) if families else GB07_FAMILY_IDS
-    if len(set(selected_families)) != len(selected_families):
-        raise ValueError(f"Duplicate GB07 families: {selected_families!r}")
-    unknown_fams = [f for f in selected_families if f not in GB07_FAMILY_IDS]
-    if unknown_fams:
-        raise ValueError(f"Unknown GB07 families: {unknown_fams}")
-
-    selected_wordings = tuple(wordings) if wordings else WORDING_VARIANTS
-    if len(set(selected_wordings)) != len(selected_wordings):
-        raise ValueError(f"Duplicate D5 wordings: {selected_wordings!r}")
-    unknown_wordings = [w for w in selected_wordings if w not in WORDING_VARIANTS]
-    if unknown_wordings:
-        raise ValueError(f"Unknown D5 wordings: {unknown_wordings}")
+    selected_families = select_validated_values(
+        families, allowed=GB07_FAMILY_IDS, label="GB07 families"
+    )
+    selected_wordings = select_validated_values(
+        wordings, allowed=WORDING_VARIANTS, label="D5 wordings"
+    )
 
     fam_set = set(selected_families)
     sidecar_slots = [s for s in ALL_GB07_SLOTS if s.lane == "sidecar"]
