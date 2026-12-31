@@ -97,6 +97,7 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
     <Show when={props.review.pending()} keyed>{(request) => {
       const backgroundProcesses = () =>
         request.backgroundProcesses ?? request.assessment?.background_processes ?? [];
+      const backgroundUnknown = () => !request.backgroundProcesses && !request.assessment;
       return (
       <ResidentPortal mount={document.body}>
         <div class="den-dialog-backdrop">
@@ -128,6 +129,9 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
                   </ul>
                 </div>
               )}</Show>
+              <Show when={backgroundUnknown()}>
+                <p class="den-dialog__hint" role="status">Could not check whether background commands are running in this project. Any that are running will stop when the project is deleted.</p>
+              </Show>
               <Show
                 when={request.assessment}
                 fallback={<p class="den-dialog__hint" role="status">Extension references could not be assessed. All extensions will be kept.</p>}
