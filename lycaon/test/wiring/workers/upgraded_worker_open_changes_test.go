@@ -11,7 +11,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -130,7 +133,15 @@ func TestUpgradedPendingWriteChangesCanBeDecidedAndStartDependents(t *testing.T)
 	openBranch := materializeLegacyBranch("j-open", "open.txt", "from-open-1.0.x\n")
 
 	svcs := worker.NewSQLServices(store, 8)
-	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	recoveryRoot := enginepaths.WorkerRecoveryRootUnder(dataDir)
+	ckptStore, err := checkpoint.NewStore(filepath.Join(recoveryRoot, "checkpoints"))
+	testutil.FailErr(t, "open checkpoint store", err)
+	recoveryCoord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		RootDir:         filepath.Join(recoveryRoot, "state"),
+		CheckpointStore: ckptStore,
+	})
+	testutil.FailErr(t, "open recovery coordinator", err)
+	manager := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}).WithRecovery(recoveryCoord)
 	t.Cleanup(manager.CloseRecovery)
 	svcs.Queue.Branches.SetWorkerWorkspaceManager(manager)
 	svcs.Queue.Branches.SetBaselineStore(
