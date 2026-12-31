@@ -182,6 +182,18 @@ func TestDetectVerifyCommandLLM(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects partial command substrings", func(t *testing.T) {
+		for _, reply := range []string{
+			`{"command":"./task chec","source":"README.md"}`,
+			`{"command":"task check","source":"README.md"}`,
+		} {
+			sum := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: reply}
+			if cand, outcome := DetectVerifyCommandLLM(context.Background(), sum, []string{dir}); outcome != VerifyDetectUnavailable {
+				t.Fatalf("partial reply %s = (%+v,%v) want VerifyDetectUnavailable", reply, cand, outcome)
+			}
+		}
+	})
+
 	t.Run("passes AGENTS.md to summarizer and grounds commands from it", func(t *testing.T) {
 		agentsDir := t.TempDir()
 		seedDoc(t, agentsDir, "AGENTS.md", "## Verification\nRun `./task test:digest` before handoff.\n")
@@ -209,6 +221,31 @@ func (r *recordingVerifySummarizer) Summarize(_ context.Context, _, userPrompt s
 	r.calls++
 	r.userPrompt = userPrompt
 	return r.reply, nil
+}
+
+func TestDocContainsCommandWholeTokenBoundaries(t *testing.T) {
+	cases := []struct {
+		name string
+		doc  string
+		cmd  string
+		want bool
+	}{
+		{name: "backticked whole command", doc: "Run `./task check` before committing.", cmd: "./task check", want: true},
+		{name: "prose with sentence period", doc: "Run go test.", cmd: "go test", want: true},
+		{name: "second occurrence after hyphenated target", doc: "Use ./task check-fast or ./task check.", cmd: "./task check", want: true},
+		{name: "whitespace normalized whole command", doc: "Run   ./task   check   now", cmd: "./task check", want: true},
+		{name: "truncated suffix rejected", doc: "Run `./task check` before committing.", cmd: "./task chec", want: false},
+		{name: "missing path prefix rejected", doc: "Run `./task check` before committing.", cmd: "task check", want: false},
+		{name: "hyphenated target prefix rejected", doc: "Run `./task check-fast` locally.", cmd: "./task check", want: false},
+		{name: "truncated ellipsis rejected", doc: "Run go test ./...", cmd: "go test ./..", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := docContainsCommand(tc.doc, tc.cmd); got != tc.want {
+				t.Fatalf("docContainsCommand(%q, %q) = %t, want %t", tc.doc, tc.cmd, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestReadVerifyDetectDocsDedup(t *testing.T) {
