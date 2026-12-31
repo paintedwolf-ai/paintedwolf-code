@@ -76,7 +76,6 @@ var (
 	ChownUserUnknown                            = Code{"CHOWN_USER_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	CitationRepairInvalid                       = Code{"CITATION_REPAIR_INVALID", api.ToolResultUiVisibilityBenign}
 	CitationSyntaxInvalid                       = Code{"CITATION_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign}
-	CodeRewritePatternTooBroad                  = Code{"CODE_REWRITE_PATTERN_TOO_BROAD", api.ToolResultUiVisibilityBenign}
 	CommandArgvConflict                         = Code{"COMMAND_ARGV_CONFLICT", api.ToolResultUiVisibilityBenign}
 	CommandArgvRequired                         = Code{"COMMAND_ARGV_REQUIRED", api.ToolResultUiVisibilityBenign}
 	CommandChangesIncomplete                    = Code{"COMMAND_CHANGES_INCOMPLETE", api.ToolResultUiVisibilityBenign}
@@ -540,8 +539,6 @@ var (
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}
 	SourceHistoryUnavailable                    = Code{"SOURCE_HISTORY_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
-	SourceParseFailed                           = Code{"SOURCE_PARSE_FAILED", api.ToolResultUiVisibilityBenign}
-	SourceParseIncomplete                       = Code{"SOURCE_PARSE_INCOMPLETE", api.ToolResultUiVisibilityBenign}
 	SourceRecoveryApprovalUnavailable           = Code{"SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceVersionBaseMismatch                   = Code{"SOURCE_VERSION_BASE_MISMATCH", api.ToolResultUiVisibilityBenign}
 	SourceVersionNoPredecessor                  = Code{"SOURCE_VERSION_NO_PREDECESSOR", api.ToolResultUiVisibilityBenign}
@@ -563,9 +560,6 @@ var (
 	SshHostKeyChanged                           = Code{"SSH_HOST_KEY_CHANGED", api.ToolResultUiVisibilityBenign}
 	SshHostKeyUnverified                        = Code{"SSH_HOST_KEY_UNVERIFIED", api.ToolResultUiVisibilityBenign}
 	SshRemoteAuthRejected                       = Code{"SSH_REMOTE_AUTH_REJECTED", api.ToolResultUiVisibilityBenign}
-	StructuralApplyFailed                       = Code{"STRUCTURAL_APPLY_FAILED", api.ToolResultUiVisibilityBenign}
-	StructuralLangUnknown                       = Code{"STRUCTURAL_LANG_UNKNOWN", api.ToolResultUiVisibilityBenign}
-	StructuralPatternInvalid                    = Code{"STRUCTURAL_PATTERN_INVALID", api.ToolResultUiVisibilityBenign}
 	SubmitVerdictCitationUngrounded             = Code{"SUBMIT_VERDICT_CITATION_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	SubmitVerdictCitationsRequired              = Code{"SUBMIT_VERDICT_CITATIONS_REQUIRED", api.ToolResultUiVisibilityBenign}
 	SubmitVerdictInvalid                        = Code{"SUBMIT_VERDICT_INVALID", api.ToolResultUiVisibilityBenign}

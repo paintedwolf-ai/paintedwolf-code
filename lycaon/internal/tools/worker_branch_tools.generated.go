@@ -7,7 +7,6 @@ package tools
 var workerBranchTools = []string{
 	"chmod",
 	"chown",
-	"code_rewrite",
 	"command",
 	"copy",
 	"delete",

@@ -391,12 +391,6 @@
       "emit": "guard:coordinator_synthesis",
       "summary": "The report has {{ paintedwolf.offender_count }} malformed citation or directive(s): {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}."
     },
-    "CODE_REWRITE_PATTERN_TOO_BROAD": {
-      "branch_instruction": "Branch on Code; narrow the pattern and dry-run before apply",
-      "category": "recoverable",
-      "emit": "guard:structural",
-      "summary": "The structural rewrite on {{ paintedwolf.path }} rejected pattern {{ paintedwolf.pattern }} — a bare {{ paintedwolf.operator }} between two metavariables matches every such operator in the file, not one meaning of it."
-    },
     "COMMAND_ARGV_CONFLICT": {
       "branch_instruction": "Retry with one explicit command form, not both",
       "category": "recoverable",
@@ -3103,18 +3097,6 @@
       "emit": "guard:source_history",
       "summary": "source_history cannot answer — {{ paintedwolf.detail }}."
     },
-    "SOURCE_PARSE_FAILED": {
-      "branch_instruction": "Preserve the work and report the host failure with these diagnostics",
-      "category": "recoverable",
-      "emit": "guard:source_parse",
-      "summary": "{{ tool }} could not analyze {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} parsing failed inside the host."
-    },
-    "SOURCE_PARSE_INCOMPLETE": {
-      "branch_instruction": "Preserve the work and report the host failure with these diagnostics",
-      "category": "recoverable",
-      "emit": "guard:source_parse",
-      "summary": "{{ tool }} could not analyze {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} parsing could not finish."
-    },
     "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not discard the source through another command without recovery approval.",
       "category": "recoverable",
@@ -3240,24 +3222,6 @@
       "category": "recoverable",
       "emit": "guard:sandbox",
       "summary": "The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}."
-    },
-    "STRUCTURAL_APPLY_FAILED": {
-      "branch_instruction": "Account for blocked files separately from completed changes",
-      "category": "recoverable",
-      "emit": "guard:code_rewrite",
-      "summary": "The structural rewrite could not prepare a rewrite for {{ paintedwolf.path }}; that file was not changed."
-    },
-    "STRUCTURAL_LANG_UNKNOWN": {
-      "branch_instruction": "Branch on Code; fix the lang name (or omit it) and retry",
-      "category": "recoverable",
-      "emit": "guard:structural",
-      "summary": "structural matching on {{ paintedwolf.path }} could not resolve language — {{ paintedwolf.detail }}."
-    },
-    "STRUCTURAL_PATTERN_INVALID": {
-      "branch_instruction": "Branch on Code; fix the pattern syntax and retry",
-      "category": "recoverable",
-      "emit": "guard:structural",
-      "summary": "structural matching on {{ paintedwolf.path }} rejected the pattern — {{ paintedwolf.rejection_reason }}."
     },
     "SUBMIT_VERDICT_CITATIONS_REQUIRED": {
       "branch_instruction": "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them.",

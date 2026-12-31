@@ -49,7 +49,6 @@ var declaredReaderFactScalarNames = []string{
 	"profile_command_external_exec",
 	"profile_command_mutation",
 	"profile_command_network_egress",
-	"profile_has_code_rewrite",
 	"profile_has_managed_secrets",
 	"profile_has_page_controls",
 	"profile_has_retrieval",
@@ -152,7 +151,6 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"profile_command_external_exec":       {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":            {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
 	"profile_command_network_egress":      {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
-	"profile_has_code_rewrite":            {Name: "profile_has_code_rewrite", Type: "bool", States: "Structural code rewrite is offered directly or through command."},
 	"profile_has_managed_secrets":         {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
 	"profile_has_page_controls":           {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
 	"profile_has_retrieval":               {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
@@ -286,7 +284,6 @@ var (
 	ReaderFactProfileCommandExternalExec      = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
 	ReaderFactProfileCommandMutation          = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
 	ReaderFactProfileCommandNetworkEgress     = ReaderScalarKey[bool]{Name: "profile_command_network_egress", Type: "bool"}
-	ReaderFactProfileHasCodeRewrite           = ReaderScalarKey[bool]{Name: "profile_has_code_rewrite", Type: "bool"}
 	ReaderFactProfileHasManagedSecrets        = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
 	ReaderFactProfileHasPageControls          = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
 	ReaderFactProfileHasRetrieval             = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}

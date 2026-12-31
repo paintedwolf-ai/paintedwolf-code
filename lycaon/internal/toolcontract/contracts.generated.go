@@ -8,7 +8,6 @@ var compiledContracts = map[string]Contract{
 	"capture_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
 	"chmod":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"code_rewrite":                   {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
 	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
@@ -112,7 +111,6 @@ const (
 	ToolCapturePage                 = "capture_page"
 	ToolChmod                       = "chmod"
 	ToolChown                       = "chown"
-	ToolCodeRewrite                 = "code_rewrite"
 	ToolCommand                     = "command"
 	ToolCommandOutput               = "command_output"
 	ToolCompleteLeg                 = "complete_leg"
@@ -277,7 +275,6 @@ var compiledClasses = map[string]Class{
 	"answer_decision":     ClassResumesWorker | ClassWorkerLifecycle,
 	"ask_user":            ClassDefersPhaseExit,
 	"capture_page":        ClassPageView | ClassProducesVisual,
-	"code_rewrite":        ClassPartialFileChange,
 	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
 	"complete_leg":        ClassEndsWorkerCycle,
@@ -311,6 +308,7 @@ var compiledClasses = map[string]Class{
 	"worker_history":      ClassWorkerLifecycle,
 	"workflow_advance":    ClassDefersPhaseExit,
 	"workflow_transition": ClassDefersPhaseExit,
+	"code_rewrite":        ClassPartialFileChange,                                              // retired
 	"delegate_dispatch":   ClassStartsWorkerRound,                                              // retired
 	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution, // retired
 }
@@ -326,7 +324,7 @@ var compiledClassMembers = map[Class][]string{
 	ClassInlineSurvey:            {"command", "pack_board"},
 	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
 	ClassPageView:                {"capture_page", "page_open"},
-	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit", "code_rewrite"},
+	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit"},
 	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "wait"},
 	ClassProcessControl:          {"process_list"},
 	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
@@ -440,7 +438,6 @@ var compiledResourceImplied = map[string][]string{
 
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
-	"code_rewrite":  {},
 	"content_apply": {},
 	"edit":          {},
 	"jq_edit":       {},
@@ -455,7 +452,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"capture_page":                   MultiRootNone,
 	"chmod":                          MultiRootPathConsume,
 	"chown":                          MultiRootPathConsume,
-	"code_rewrite":                   MultiRootPathConsume,
 	"command":                        MultiRootCommand,
 	"command_output":                 MultiRootNone,
 	"complete_leg":                   MultiRootNone,
@@ -567,6 +563,7 @@ var compiledRetiredToContent = map[string]string{
 var compiledRetirements = map[string]Retirement{
 	"chmod":                       {Successors: []string{"command"}},
 	"chown":                       {Successors: []string{"command"}},
+	"code_rewrite":                {Successors: []string{"command", "python"}},
 	"command_stop":                {Successors: []string{"command"}},
 	"copy":                        {Successors: []string{"command"}},
 	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},

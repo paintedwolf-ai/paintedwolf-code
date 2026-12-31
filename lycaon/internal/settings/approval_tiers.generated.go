@@ -7,7 +7,6 @@ var (
 	reversibleTools = []string{
 		"answer_decision",
 		"ask_user",
-		"code_rewrite",
 		"command_output",
 		"complete_leg",
 		"fanout_plan",
@@ -127,7 +126,6 @@ var (
 
 	// Path grants match path predicates.
 	pathScopedTools = []string{
-		"code_rewrite",
 		"edit",
 		"jq_edit",
 		"replace_lines",
@@ -153,7 +151,6 @@ var (
 		"capture_page",
 		"chmod",
 		"chown",
-		"code_rewrite",
 		"content_apply",
 		"copy",
 		"delete",
