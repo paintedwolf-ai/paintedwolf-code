@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -69,8 +70,13 @@ func (d *PythonMutationDoor) previewWrite(ctx context.Context, at pythonruntime.
 	if at.RootID != projectroot.VirtualScratchLabel {
 		earlier := before
 		if !before.exists && movedFrom != nil {
-			if earlier, err = captureAgentFileAt(movedFrom.Location, ctx, nil, true); err != nil {
+			moved, err := captureAgentFileAt(movedFrom.Location, ctx, nil, true)
+			if err != nil {
 				return nil, err
+			}
+			// Under a name of another language the content is new.
+			if syntaxhealth.SameLanguage(ctx, movedFrom.Location.Rel, moved.content, target.Location.Rel, data) {
+				earlier = moved
 			}
 		}
 		_, path := d.editLocation(at, target)
