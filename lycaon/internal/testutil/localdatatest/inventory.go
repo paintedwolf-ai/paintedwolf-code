@@ -33,7 +33,7 @@ func Entries() []Entry {
 		{Name: "trust-surfaces.yaml", Preserve: true, Diagnostics: true, Backup: true},
 		{Name: "file-summaries.yaml", Preserve: true, Diagnostics: true, Backup: true},
 		{Name: "power.yaml", Preserve: true, Diagnostics: true, Backup: true},
-		{Name: "verify.yaml", Preserve: true, Diagnostics: true, Backup: true},
+		{Name: "verify.yaml", Preserve: true, Diagnostics: true},
 		{Name: "history-retention.json", Preserve: true, Diagnostics: true, Backup: true},
 		{Name: "web-research-config.yaml", Preserve: true, Diagnostics: true, Backup: true},
 		{Name: "app-state-v1", IsDir: true, Preserve: true, Backup: true},

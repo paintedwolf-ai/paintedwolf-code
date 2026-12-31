@@ -77,7 +77,6 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: "trust-surfaces.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "trusted repository root declarations"},
 	{Name: "file-summaries.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "file summary model preferences"},
 	{Name: "power.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "engine power and concurrency policies"},
-	{Name: settingsoverlay.BasenameVerify, IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "device verification command preferences"},
 	{Name: "history-retention.json", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "history prune policies and schedules"},
 	{Name: "web-research-config.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "user web research preferences and provider selections"},
 
@@ -99,6 +98,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: hostidentity.FileName, IsDir: false, Class: ClassArchiveExcluded, IsSecret: true, Reason: "retired legacy Ed25519 host identity file migrated to the host-identity namespace in credential-vault.age"},
 	{Name: "daemon.json", IsDir: false, Class: ClassArchiveExcluded, Reason: "local host process supervisor metadata"},
 	{Name: "mcp.yaml", IsDir: false, Class: ClassArchiveExcluded, IsSecret: true, Reason: "user MCP provider overlay (static credentials stored in credential-vault.age; excluded to prevent unmigrated or user-authored secret leakage)"},
+	{Name: settingsoverlay.BasenameVerify, IsDir: false, Class: ClassArchiveExcluded, IncludeInDiagnostics: true, Reason: "device verification commands; excluded so that an archive cannot install a command to run"},
 	{Name: extpacks.DeviceDesiredName, IsDir: false, Class: ClassArchiveExcluded, IncludeInDiagnostics: true, Reason: "device-specific installed extension pack list"},
 	{Name: extpacks.DeviceLockName, IsDir: false, Class: ClassArchiveExcluded, IncludeInDiagnostics: true, Reason: "lockfile pinning locally installed extension versions"},
 	{Name: db.UpgradeRecoveryDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "pre-upgrade recovery snapshots preserved outside backups"},
