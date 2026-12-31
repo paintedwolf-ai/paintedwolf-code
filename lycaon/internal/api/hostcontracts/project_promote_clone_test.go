@@ -297,9 +297,7 @@ func TestTryRunAndRecoverContinueCanceledPromotionInsteadOfSaving(t *testing.T) 
 			if !got.IsDraft || got.Promotion == nil || got.LeftoverDraftPath == "" {
 				t.Fatalf("project after refused cancel = %#v", got)
 			}
-			if !project.SamePath(got.LeftoverDraftPath, dest) {
-				t.Fatalf("leftover draft path = %q, want prepared fixture %q before remove", got.LeftoverDraftPath, dest)
-			}
+			assertLeftoverKeepsTheirFile(t, got.LeftoverDraftPath, dest)
 			testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
 			if via == "try_run" {
 				promotion.TryRunPromotion(ctx, p.ID)
@@ -361,9 +359,7 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	if got.LeftoverDraftPath == "" {
 		t.Fatal("expected leftover_draft_path to name preserved copy")
 	}
-	if !project.SamePath(got.LeftoverDraftPath, dest) {
-		t.Fatalf("leftover draft path = %q, want prepared fixture %q before remove", got.LeftoverDraftPath, dest)
-	}
+	assertLeftoverKeepsTheirFile(t, got.LeftoverDraftPath, dest)
 
 	// Clearing the preserved copy lets TryRunPromotion finish the cancel even while busy.
 	testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
@@ -372,6 +368,20 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	after := readProject(t, srv, p.ID)
 	if !after.IsDraft || after.Promotion != nil || after.LeftoverDraftPath != "" {
 		t.Fatalf("project after cancel on busy project = %#v want canceled draft", after)
+	}
+}
+
+// assertLeftoverKeepsTheirFile checks that a refused cancel freed the
+// destination and that the folder it names holds the changed copy.
+func assertLeftoverKeepsTheirFile(t *testing.T, leftover, dest string) {
+	t.Helper()
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("destination %s after refused cancel: %v, want it free", dest, err)
+	}
+	kept, err := os.ReadFile(filepath.Join(leftover, "theirs.txt"))
+	testutil.FailErr(t, "read changed copy at "+leftover, err)
+	if string(kept) != "keep" {
+		t.Fatalf("changed copy = %q, want keep", kept)
 	}
 }
 
