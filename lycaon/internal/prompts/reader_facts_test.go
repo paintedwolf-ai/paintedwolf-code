@@ -247,10 +247,143 @@ func TestEveryDeclaredReaderFactScalarIsReadByAtLeastOneShippedTemplate(t *testi
 	}
 }
 
+func evalStringConstExpr(expr ast.Expr, consts map[string]string) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		v, err := strconv.Unquote(e.Value)
+		if err != nil {
+			return "", false
+		}
+		return v, true
+	case *ast.Ident:
+		v, ok := consts[e.Name]
+		return v, ok
+	case *ast.ParenExpr:
+		return evalStringConstExpr(e.X, consts)
+	case *ast.BinaryExpr:
+		if e.Op != token.ADD {
+			return "", false
+		}
+		left, okL := evalStringConstExpr(e.X, consts)
+		right, okR := evalStringConstExpr(e.Y, consts)
+		if !okL || !okR {
+			return "", false
+		}
+		return left + right, true
+	default:
+		return "", false
+	}
+}
+
+func collectStringConsts(decls []ast.Decl, into map[string]string) {
+	for _, decl := range decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				if val, ok := evalStringConstExpr(vs.Values[i], into); ok {
+					into[name.Name] = val
+				}
+			}
+		}
+	}
+}
+
+func findDeclaredReaderFactAssignments(fset *token.FileSet, rel string, file *ast.File, pkgConsts map[string]string) []string {
+	consts := maps.Clone(pkgConsts)
+	if consts == nil {
+		consts = make(map[string]string)
+	}
+	// Also gather local string constants declared inside functions.
+	ast.Inspect(file, func(n ast.Node) bool {
+		gen, ok := n.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			return true
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				if val, ok := evalStringConstExpr(vs.Values[i], consts); ok {
+					consts[name.Name] = val
+				}
+			}
+		}
+		return true
+	})
+
+	var violations []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range node.Lhs {
+				idx, ok := lhs.(*ast.IndexExpr)
+				if !ok {
+					continue
+				}
+				key, ok := evalStringConstExpr(idx.Index, consts)
+				if !ok {
+					continue
+				}
+				if prompts.IsDeclaredOrReservedReaderFact(key) {
+					pos := fset.Position(idx.Index.Pos())
+					violations = append(violations, fmt.Sprintf("%s:%d assigns reader fact %q", rel, pos.Line, key))
+				}
+			}
+		case *ast.CompositeLit:
+			_, isMapType := node.Type.(*ast.MapType)
+			isNonMapTyped := node.Type != nil && !isMapType
+			for _, elt := range node.Elts {
+				kv, ok := elt.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				// Typed non-map literals (e.g. structs) use field identifiers as keys, not map keys.
+				if isNonMapTyped {
+					continue
+				}
+				key, ok := evalStringConstExpr(kv.Key, consts)
+				if !ok {
+					continue
+				}
+				if prompts.IsDeclaredOrReservedReaderFact(key) {
+					pos := fset.Position(kv.Key.Pos())
+					violations = append(violations, fmt.Sprintf("%s:%d composite literal assigns reader fact %q", rel, pos.Line, key))
+				}
+			}
+		}
+		return true
+	})
+	return violations
+}
+
 func TestNoDeclaredReaderFactAssignedOutsideReaderAndGeneratedFile(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	fset := token.NewFileSet()
 	var violations []string
+
+	type parsedFile struct {
+		rel  string
+		file *ast.File
+	}
+	pkgFiles := make(map[string][]parsedFile)
 
 	for _, dir := range []string{"internal", "cmd"} {
 		walkRoot := filepath.Join(root, dir)
@@ -266,64 +399,87 @@ func TestNoDeclaredReaderFactAssignedOutsideReaderAndGeneratedFile(t *testing.T)
 				return err
 			}
 			rel = filepath.ToSlash(rel)
-			if rel == "internal/prompts/reader_facts.generated.go" ||
-				strings.HasPrefix(rel, "internal/oar/") ||
-				rel == "internal/commandsurface/reject_vars.go" {
-				return nil
-			}
 			file, err := parser.ParseFile(fset, path, nil, 0)
 			if err != nil {
 				return err
 			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				switch node := n.(type) {
-				case *ast.AssignStmt:
-					for _, lhs := range node.Lhs {
-						idx, ok := lhs.(*ast.IndexExpr)
-						if !ok {
-							continue
-						}
-						lit, ok := idx.Index.(*ast.BasicLit)
-						if !ok || lit.Kind != token.STRING {
-							continue
-						}
-						key, err := strconv.Unquote(lit.Value)
-						if err != nil {
-							continue
-						}
-						if prompts.IsDeclaredOrReservedReaderFact(key) {
-							pos := fset.Position(lit.Pos())
-							violations = append(violations, fmt.Sprintf("%s:%d assigns reader fact %q", rel, pos.Line, key))
-						}
-					}
-				case *ast.CompositeLit:
-					for _, elt := range node.Elts {
-						kv, ok := elt.(*ast.KeyValueExpr)
-						if !ok {
-							continue
-						}
-						lit, ok := kv.Key.(*ast.BasicLit)
-						if !ok || lit.Kind != token.STRING {
-							continue
-						}
-						key, err := strconv.Unquote(lit.Value)
-						if err != nil {
-							continue
-						}
-						if prompts.IsDeclaredOrReservedReaderFact(key) {
-							pos := fset.Position(lit.Pos())
-							violations = append(violations, fmt.Sprintf("%s:%d composite literal assigns reader fact %q", rel, pos.Line, key))
-						}
-					}
-				}
-				return true
-			})
+			pkgDir := filepath.Dir(path)
+			pkgFiles[pkgDir] = append(pkgFiles[pkgDir], parsedFile{rel: rel, file: file})
 			return nil
 		})
 		testutil.FailErr(t, "walk "+dir, err)
 	}
+
+	dirs := make([]string, 0, len(pkgFiles))
+	for d := range pkgFiles {
+		dirs = append(dirs, d)
+	}
+	sort.Strings(dirs)
+
+	for _, pkgDir := range dirs {
+		files := pkgFiles[pkgDir]
+		pkgConsts := make(map[string]string)
+		for _, pf := range files {
+			collectStringConsts(pf.file.Decls, pkgConsts)
+		}
+		for _, pf := range files {
+			if pf.rel == "internal/prompts/reader_facts.generated.go" ||
+				strings.HasPrefix(pf.rel, "internal/oar/") ||
+				pf.rel == "internal/commandsurface/reject_vars.go" {
+				continue
+			}
+			violations = append(violations, findDeclaredReaderFactAssignments(fset, pf.rel, pf.file, pkgConsts)...)
+		}
+	}
 	if len(violations) > 0 {
 		t.Fatalf("reader facts assigned outside reader.go / reader_facts.generated.go:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+func TestFindDeclaredReaderFactAssignmentsCatchesLiteralsAndConstants(t *testing.T) {
+	const src = `package sample
+
+const pkgFactKey = "profile_has_command"
+
+type benignStruct struct {
+	pkgFactKey string
+}
+
+func f(vars map[string]any) {
+	const localFactKey = "surface_id"
+	vars["root_count"] = 1
+	vars[pkgFactKey] = true
+	vars[localFactKey] = "implement_investigate"
+	vars["profile_"+"has_read"] = true
+	_ = map[string]any{
+		pkgFactKey:    true,
+		"project_dir": "/tmp/repo",
+	}
+	_ = benignStruct{pkgFactKey: "ok"}
+	vars["project_dir"] = "/tmp/repo"
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "sample.go", src, 0)
+	testutil.FailErr(t, "ParseFile", err)
+	pkgConsts := make(map[string]string)
+	collectStringConsts(file.Decls, pkgConsts)
+
+	got := findDeclaredReaderFactAssignments(fset, "sample.go", file, pkgConsts)
+	if len(got) != 5 {
+		t.Fatalf("got %d violations (%v), want 5 (literal, pkg const, local const, const concat, map composite const)", len(got), got)
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{
+		`assigns reader fact "root_count"`,
+		`assigns reader fact "profile_has_command"`,
+		`assigns reader fact "surface_id"`,
+		`assigns reader fact "profile_has_read"`,
+		`composite literal assigns reader fact "profile_has_command"`,
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing violation %q in:\n%s", want, joined)
+		}
 	}
 }
 
