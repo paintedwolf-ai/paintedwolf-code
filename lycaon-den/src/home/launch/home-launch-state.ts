@@ -78,6 +78,7 @@ export const launchStore = {
   removedHere: new Set<string>(),
   pendingSubmissions: new Map<string, Promise<void>>(),
   submittedContent: new Map<string, Pick<CompositionRecord, "text" | "mode" | "chips">>(),
+  takenCompositionBases: new Map<string, CompositionContent>(),
   failedStateFields: new Set<string>(),
   heldBytes: new Map<string, Blob>(),
   compositionToSave: undefined as PendingCompositionWrite | undefined,

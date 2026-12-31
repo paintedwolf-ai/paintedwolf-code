@@ -216,13 +216,14 @@ export function createHomeComposition(options: { mode: () => SessionMode | undef
       text: text(),
       attachments: currentAttachments,
     };
+    const takenBase = currentBase(frozen.compositionId);
     generation++;
     cancelPendingPaint?.();
     cancelPendingPaint = undefined;
     persistedId = null;
     lastStoredContent = null;
     inFlightSave = null;
-    discardPendingCompositionSave(frozen.compositionId, frozen.compositionRevision);
+    discardPendingCompositionSave(frozen.compositionId, frozen.compositionRevision, takenBase);
     for (const item of currentAttachments) {
       if (item.kind === "web-file") transferredByteIds.add(item.id);
     }

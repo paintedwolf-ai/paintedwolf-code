@@ -6,6 +6,7 @@ import {
   clearCompositionIfUnchanged,
   loadHomeLaunches,
   rememberHost,
+  restoreLaunchToComposition,
   saveComposition,
   submitHomeLaunch,
 } from "./launch/home-launches.ts";
@@ -599,4 +600,91 @@ it("compares base and expected content without trimming spaces while keeping sen
     chips: [],
   });
   expect(gated.inner.manifest().composition?.text).toBe("Hello ");
+});
+
+it("keeps a second window's different lower-revision draft when submitting a higher-revision draft", async () => {
+  const otherWindowDraft: CompositionRecord = {
+    id: "shared-submit-draft",
+    revision: 2,
+    text: "Other window different draft",
+    mode: "agent",
+    chips: [],
+    updatedAt: 1_700_000_000_600,
+  };
+  const outbox = memoryHomeOutbox({ format: 1, revision: 1, launches: [], composition: otherWindowDraft });
+  resetHomeLaunchesForTest(outbox);
+
+  const committed = vi.fn();
+  const launchId = submitHomeLaunch(
+    {
+      text: "This window submitted draft",
+      mode: "agent",
+      chips: [],
+      compositionId: "shared-submit-draft",
+      compositionRevision: 4,
+    },
+    committed,
+  );
+  await vi.waitFor(() => expect(committed).toHaveBeenCalledWith(launchId));
+  await flushHomeLaunchWrites();
+
+  expect(outbox.manifest().composition).toMatchObject({
+    id: "shared-submit-draft",
+    revision: 2,
+    text: "Other window different draft",
+  });
+});
+
+it("reports refused instead of saved when a write's extra callback replaces a waiting composition save", async () => {
+  const gated = createGatedOutbox();
+  resetHomeLaunchesForTest(gated.outbox);
+
+  const committed = vi.fn();
+  const launchId = submitHomeLaunch(
+    {
+      text: "Launch to restore",
+      mode: "agent",
+      chips: [],
+      compositionId: "launch-comp",
+      compositionRevision: 1,
+    },
+    committed,
+  );
+  await vi.waitFor(() => expect(committed).toHaveBeenCalledWith(launchId));
+  await flushHomeLaunchWrites();
+
+  const restoredDraft: CompositionRecord = {
+    id: "restored-comp",
+    revision: 2,
+    text: "Restored from launch",
+    mode: "agent",
+    chips: [],
+    updatedAt: 1_700_000_000_700,
+  };
+  const waitingDraft: CompositionRecord = {
+    id: "waiting-comp",
+    revision: 1,
+    text: "Waiting save overwritten by restore",
+    mode: "agent",
+    chips: [],
+    updatedAt: 1_700_000_000_701,
+  };
+
+  gated.hold();
+  const restorePromise = restoreLaunchToComposition(launchId, restoredDraft);
+  await vi.waitFor(() => expect(gated.waitingReads()).toBe(1));
+
+  // Queue a save while restoreLaunchToComposition's read is held; restore's extra replaces next.composition.
+  const savePromise = saveComposition(waitingDraft, null);
+  gated.release();
+
+  expect(await restorePromise).toBe(true);
+  expect(await savePromise).toEqual({
+    status: "refused",
+    stored: expect.objectContaining({ id: "restored-comp", text: "Restored from launch" }),
+  });
+  expect(gated.inner.manifest().composition).toMatchObject({
+    id: "restored-comp",
+    text: "Restored from launch",
+  });
 });
