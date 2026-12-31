@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -92,11 +91,8 @@ type indexStore struct {
 	invalidation       observationInvalidation
 	// unread means every listing was marked stale after the last whole-tree pass
 	// began, so the next one reads them all.
-	unread bool
-	// recheck means the next whole-tree pass looks for changes no event reported;
-	// missed holds those an interrupted one found.
-	recheck bool
-	missed  []repochange.WorktreeChange
+	unread  bool
+	recheck missedRecheck
 	stores  *TreeStores
 	// volumes are the mounts below the root as the last pass found them.
 	volumes    rootVolumes

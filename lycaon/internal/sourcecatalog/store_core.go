@@ -418,7 +418,7 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 		if watch.RevalidationDue(core.sweptAtLocked(), trees.clock()) {
 			core.full = true
 			if index, ok := s.(*indexStore); ok && watch.Complete {
-				index.recheck = true
+				index.recheck.request()
 			}
 		}
 	}

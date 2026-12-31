@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -28,6 +29,49 @@ func reportMissedChanges(ctx context.Context, root Root, changes []repochange.Wo
 	repochange.NotifyWorktreeChangesDebouncedWithCause(ctx, root.watchRoot(), watched, repochange.SourceWatcher, repochange.CauseWatcherDrop)
 }
 
+// missedRecheck says whether the next whole-tree pass looks for changes no event
+// reported, and holds those an interrupted one found. Its lock is the innermost:
+// it may be taken under the store's and is never held across a call.
+type missedRecheck struct {
+	mu    sync.Mutex
+	due   bool
+	found []repochange.WorktreeChange
+}
+
+func (r *missedRecheck) request() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.due = true
+}
+
+// take reports whether a recheck is due and hands it to the calling pass.
+func (r *missedRecheck) take() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	due := r.due
+	r.due = false
+	return due
+}
+
+// keep holds what an interrupted recheck found for the pass that repeats it.
+func (r *missedRecheck) keep(changes []repochange.WorktreeChange) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.due = true
+	r.found = append(r.found, changes...)
+	if len(r.found) > maxPendingTreePaths {
+		r.found = []repochange.WorktreeChange{wholeTreeChange}
+	}
+}
+
+func (r *missedRecheck) report(ctx context.Context, root Root, changes []repochange.WorktreeChange) {
+	r.mu.Lock()
+	changes = append(r.found, changes...)
+	r.found = nil
+	r.mu.Unlock()
+	reportMissedChanges(ctx, root, changes)
+}
+
 // beginSweep prepares a whole-tree pass and reports whether it looks for changes
 // no event reported. Listings are kept while their directory is watched, which
 // proves nothing about a watch that can miss a change.
@@ -39,28 +83,7 @@ func (s *indexStore) beginSweep() bool {
 		s.invalidateObservationsLocked(nil)
 	}
 	s.unread = false
-	recheck := s.recheck
-	s.recheck = false
-	return recheck
-}
-
-// keepMissed holds what an interrupted recheck found for the pass that repeats it.
-func (s *indexStore) keepMissed(changes []repochange.WorktreeChange) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.recheck = true
-	s.missed = append(s.missed, changes...)
-	if len(s.missed) > maxPendingTreePaths {
-		s.missed = []repochange.WorktreeChange{wholeTreeChange}
-	}
-}
-
-func (s *indexStore) reportMissed(ctx context.Context, changes []repochange.WorktreeChange) {
-	s.mu.Lock()
-	changes = append(s.missed, changes...)
-	s.missed = nil
-	s.mu.Unlock()
-	reportMissedChanges(ctx, s.root, changes)
+	return s.recheck.take()
 }
 
 // Drift kinds, in the order of what a reader has to do about them.

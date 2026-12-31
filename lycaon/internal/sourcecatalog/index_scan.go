@@ -43,14 +43,14 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 	defer w.discard()
 	if recheck {
 		if err := w.watchDrift(ctx); err != nil {
-			s.keepMissed(nil)
+			s.recheck.keep(nil)
 			return err
 		}
 	}
 	if err := w.walk(ctx, epoch, full, changed); err != nil {
 		if w.drift {
 			w.discard()
-			s.keepMissed(w.missedChanges(context.WithoutCancel(ctx)))
+			s.recheck.keep(w.missedChanges(context.WithoutCancel(ctx)))
 		}
 		return err
 	}
@@ -188,7 +188,7 @@ func (w *indexWalk) publishFinal(ctx context.Context, epoch repochange.Epoch) er
 	w.store.mu.Unlock()
 	w.store.stores.notifyCoverage(change)
 	if w.drift {
-		w.store.reportMissed(ctx, w.missedChanges(ctx))
+		w.store.recheck.report(ctx, w.store.root, w.missedChanges(ctx))
 		w.drift = false
 	}
 	if beforeAdmit != nil {
