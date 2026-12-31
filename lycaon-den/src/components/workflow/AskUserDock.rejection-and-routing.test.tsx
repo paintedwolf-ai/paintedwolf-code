@@ -136,8 +136,9 @@ describe("AskUserDock decision routing and rejection handling", () => {
     const row = store.state.messages.find((m) => m.id === "msg-ask-1");
     expect(row?.workflow_feedback?.answer).toBeUndefined();
     expect(row?.workflow_feedback?.resolved_by).toBeUndefined();
-    // Error banner must inform the user that the question was already answered / no longer pending.
-    expect(getByTestId("workflow-feedback-error").textContent).toMatch(/already answered|no longer/i);
+    // Error banner must inform the user that the question is no longer open.
+    expect(getByTestId("workflow-feedback-error").textContent).toMatch(/no longer open/i);
+    expect(getByTestId("workflow-feedback-error").textContent).not.toMatch(/already answered/i);
     // Run must be refreshed.
     await waitFor(() => {
       expect(c.getActiveWorkflowRun).toHaveBeenCalledWith("sess-1");
@@ -237,7 +238,8 @@ describe("AskUserDock decision routing and rejection handling", () => {
     await expect(submit!("")).resolves.toBe(false);
     expect(input.value).toBe("");
     expect(onResolved).not.toHaveBeenCalled();
-    expect(getByTestId("workflow-feedback-error").textContent).toMatch(/already answered/i);
+    expect(getByTestId("workflow-feedback-error").textContent).toMatch(/no longer open/i);
+    expect(getByTestId("workflow-feedback-error").textContent).not.toMatch(/already answered/i);
     expect(getByTestId("workflow-feedback-error").textContent).not.toMatch(/draft was kept/i);
     await waitFor(() => {
       expect(c.getActiveWorkflowRun).toHaveBeenCalledWith("sess-1");
@@ -285,7 +287,8 @@ describe("AskUserDock decision routing and rejection handling", () => {
     fireEvent.click(getByLabelText("alpha"));
     await expect(submit!("")).resolves.toBe(false);
     const text = getByTestId("workflow-feedback-error").textContent ?? "";
-    expect(text).toMatch(/already answered/i);
+    expect(text).toMatch(/no longer open/i);
+    expect(text).not.toMatch(/already answered/i);
     expect(text).not.toMatch(/draft was kept/i);
     expect(onAnsweredElsewhere).toHaveBeenCalledWith(text);
   });

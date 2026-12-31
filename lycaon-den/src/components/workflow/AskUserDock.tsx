@@ -239,8 +239,8 @@ export function AskUserDock(props: Props) {
 
   const answeredElsewhereMessage = (hasDraft: boolean) =>
     hasDraft
-      ? "This question was already answered elsewhere. Your draft was kept."
-      : "This question was already answered elsewhere.";
+      ? "This question is no longer open. Your draft was kept."
+      : "This question is no longer open.";
 
   const refreshRunAfterRejection = () => {
     if (!props.appStore || typeof props.client.getActiveWorkflowRun !== "function") return;
