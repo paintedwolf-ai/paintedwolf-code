@@ -265,7 +265,7 @@ func WriteRefusal(tctx tools.ToolContext, modelPath string) error {
 	names := []string{modelPath}
 	if path, err := tools.ApprovalFilePath(tctx, modelPath); err == nil {
 		path = fspath.CanonicalPath(path)
-		for _, root := range WorkspaceRoots(tctx) {
+		for _, root := range workspaceRoots(tctx) {
 			if rel, err := filepath.Rel(fspath.CanonicalPath(root), path); err == nil && filepath.IsLocal(rel) {
 				names = append(names, rel)
 			}
