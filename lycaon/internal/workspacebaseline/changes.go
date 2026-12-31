@@ -143,7 +143,7 @@ func statChange(current branchEntry, before File) (ChangeKind, os.FileMode, erro
 		if target != before.LinkTarget {
 			return ChangeModified, mode, nil
 		}
-	} else if after.ModTime().UnixNano() != before.MtimeNano {
+	} else {
 		equal, err := matchesBody(current, before)
 		if err != nil {
 			return "", 0, err
