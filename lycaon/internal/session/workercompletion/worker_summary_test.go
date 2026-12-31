@@ -749,16 +749,14 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 
 func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "worker-uncredited-scope"
-	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "aggregated",
-		RecordID:     "m1",
-		Database:     `"$db/records.db"`,
-		Query:        citedQuery,
+		DirectQuery:  directQuery,
 		ProgramID:    "prog-1",
 		Turn:         0,
 	})
@@ -770,7 +768,7 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
 	)
 
-	// Bound command#1 with authorized reach populates reason + cited query.
+	// Bound command#1 with authorized reach populates reason + direct query.
 	eval, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
@@ -784,11 +782,11 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	if eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("hint code = %q want %q", eval.HintCode, policycode.WorkerEvidenceHandleUnknown)
 	}
-	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != citedQuery {
-		t.Fatalf("authorized HintData = %+v want reason=aggregated + citedQuery", eval.HintData)
+	if eval.HintData["citation_uncredited_reason"] != "aggregated" || eval.HintData["citation_uncredited_query"] != directQuery {
+		t.Fatalf("authorized HintData = %+v want reason=aggregated + directQuery", eval.HintData)
 	}
 
-	// Narrowed reader (sqlite3 still offered, messages denied) omits cited query.
+	// Narrowed reader (sqlite3 still offered, messages denied) omits direct query.
 	evalNarrowed, err := workercompletion.EvaluateWorkerSummary(context.Background(), workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
 		AgentType:      orchestration.ProfilePathExplorer,
 		ChildSessionID: sessID,
@@ -843,8 +841,8 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		if evalDecorated.HintCode != policycode.WorkerEvidenceHandleUnknown {
 			t.Fatalf("%s: hint code = %q want %q", tc.name, evalDecorated.HintCode, policycode.WorkerEvidenceHandleUnknown)
 		}
-		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != citedQuery {
-			t.Fatalf("%s: HintData = %+v want reason=aggregated + citedQuery", tc.name, evalDecorated.HintData)
+		if evalDecorated.HintData["citation_uncredited_reason"] != "aggregated" || evalDecorated.HintData["citation_uncredited_query"] != directQuery {
+			t.Fatalf("%s: HintData = %+v want reason=aggregated + directQuery", tc.name, evalDecorated.HintData)
 		}
 	}
 }

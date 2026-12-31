@@ -236,7 +236,7 @@ func noteRetrievedFrom(tctx tools.ToolContext, observedURL string) {
 		return
 	}
 	if host := fetchProvenanceHost(observedURL); host != "" && host != "unknown" {
-		tctx.Effects.Out.Retrieval.Source = host
+		tctx.Effects.Out.RetrievedFrom = host
 	}
 }
 
