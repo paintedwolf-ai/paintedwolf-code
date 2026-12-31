@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -53,7 +54,11 @@ func newPipeSemanticsEnvWithClock(t *testing.T, clock commandprogram.Clock) *pip
 	// and query elapsed limit apply on this clock, and no timer fires unless a
 	// test advances it.
 	f.Runtime.Clock = clock
-	owners, err := pipeSemanticsOwnerTools(f).compose(f.Recorder)
+	cat := sourcecatalog.NewIn(t.TempDir())
+	t.Cleanup(func() { testutil.FailErr(t, "drain pipe semantics catalog", cat.Drain(context.Background())) })
+	ownerTools := pipeSemanticsOwnerTools(f)
+	ownerTools.catalog = cat
+	owners, err := ownerTools.compose(f.Recorder)
 	testutil.FailErr(t, "compose program owners", err)
 	f.Runtime.Owners = owners
 	scratchDir := t.TempDir()
