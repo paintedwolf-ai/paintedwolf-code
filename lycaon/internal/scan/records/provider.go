@@ -128,10 +128,12 @@ type AccountingRow struct {
 type AccountingPreview struct {
 	InventoryRevision string
 	WorkflowRevision  string
-	ScopeComplete     bool
-	Withheld          bool
-	IsSubtotal        bool
-	Rows              []AccountingRow
+	// RevisionMoved reports that InventoryRevision is not the one asked about.
+	RevisionMoved bool
+	ScopeComplete bool
+	Withheld      bool
+	IsSubtotal    bool
+	Rows          []AccountingRow
 	// Scans are the run's ended scans of the root, as the reader sees them.
 	Scans []api.CodeScan
 }
@@ -144,7 +146,7 @@ type RunInventory struct {
 }
 
 // AccountingPreviewer reads a session's active workflow run without recording
-// any state. RunInventory's revision is the one PreviewAccounting accepts for
+// any state. RunInventory's revision is the one PreviewAccounting compares for
 // the same scope.
 type AccountingPreviewer interface {
 	RunInventory(ctx context.Context, sessionID string, scope scanfindings.InventoryScope) (RunInventory, error)
@@ -296,7 +298,7 @@ func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(
 	}
 }
 
-func stringPtr(s string) *string {
+func stringPtr[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}
@@ -304,11 +306,11 @@ func stringPtr(s string) *string {
 	return &v
 }
 
-func textOrEmpty(s *string) string {
+func textOrEmpty[T ~string](s *T) string {
 	if s == nil {
 		return ""
 	}
-	return *s
+	return string(*s)
 }
 
 func int64Ptr(n int) *int64 {
@@ -338,8 +340,8 @@ func marshalJSONPtr(v any) *string {
 	return &s
 }
 
-func normalizeSeverity(level api.FindingLevel) string {
-	return string(scanfindings.NormalizeVendorSeverity(string(level)))
+func normalizeSeverity(level api.FindingLevel) api.FindingLevel {
+	return scanfindings.NormalizeVendorSeverity(string(level))
 }
 
 func reqString(req recordrelations.Request, key string) string {

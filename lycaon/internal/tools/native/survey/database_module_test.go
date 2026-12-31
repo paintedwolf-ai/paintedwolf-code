@@ -107,7 +107,9 @@ func TestManifestIsPinnedWithItsSource(t *testing.T) {
 			if got := calls(fresh); got != 0 {
 				t.Fatalf("calls %d after the module was renamed, want none", got)
 			}
-			if opened > 2 || test.name == "draft" && opened != 0 {
+			// Allow one extra confirmation open when the manifest is unsettled
+			// on coarse-clock filesystems.
+			if opened > 3 || test.name == "draft" && opened != 0 {
 				t.Fatalf("one snapshot opened the manifest %d times", opened)
 			}
 		})

@@ -111,13 +111,19 @@ func validateFile(ctx context.Context, v View, f File) error {
 	return v.Validate(ctx)
 }
 
+// FactQuestion says whether the answer needs the facts of every file.
+type FactQuestion struct {
+	relation.Question
+	All bool
+}
+
 // FactView keeps what each file says by itself. ReadFacts gives read the files
 // that a listing holds and one state of what is stored of them. It can call
 // read twice, and only the last call counts. It reports false when the stored
 // facts cannot answer the question.
 type FactView interface {
 	View
-	ReadFacts(ctx context.Context, q relation.Question, read func(files []File, partial bool, facts *filefacts.Reader) error) (bool, error)
+	ReadFacts(ctx context.Context, q FactQuestion, read func(files []File, partial bool, facts *filefacts.Reader) error) (bool, error)
 }
 
 // History supplies an independently authorized base without changing live scope.

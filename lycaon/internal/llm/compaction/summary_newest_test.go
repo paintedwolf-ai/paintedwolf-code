@@ -386,7 +386,7 @@ func TestSynthesisContextPassesNewestItemsWithinBudget(t *testing.T) {
 	}
 
 	// Compact continuation rendering also keeps the newest facts and completed items.
-	compactText, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), true, 0)
+	compactText, err := RenderContinuation(recordsTestCtx(t), messageview.CloneContinuation(record), 0)
 	testutil.FailErr(t, "render compact continuation", err)
 	if !strings.Contains(compactText, "clue-fact-16") || !strings.Contains(compactText, "clue-done-10") || strings.Contains(compactText, "clue-fact-01") {
 		t.Fatalf("compact continuation did not render newest clues:\n%s", compactText)

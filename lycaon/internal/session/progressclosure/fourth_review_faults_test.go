@@ -55,7 +55,7 @@ func TestFourthReview_AcknowledgeResultsAcceptsFailedRound(t *testing.T) {
 	})
 	testutil.FailErr(t, "settle failed round", err)
 
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	handler := reporting.ProgressHandler(f.store, f.closure)
 	f.closure.SetStoppedWithWorkLeft(func(context.Context, workerrecords.Actor, string) (string, bool, error) {
 		return "", false, errors.New("database read failed")
 	})

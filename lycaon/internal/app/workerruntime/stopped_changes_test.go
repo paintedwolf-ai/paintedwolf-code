@@ -221,7 +221,7 @@ func (f *engineFixture) newLaneWorker() *laneWorker {
 // useRecords gives the engine the records that say whose workspace a round runs in.
 func (w *laneWorker) useRecords(records *workerrecords.Store) *worker.WorkerLanes {
 	lanes := &worker.WorkerLanes{
-		Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks),
+		Lanes: workerlane.New(w.engine.Workspace, records), Records: records, State: workerlane.NewM14State(w.engine.Tasks), Checkpoints: w.engine.Recovery,
 	}
 	w.engine.Queue.Branches.SetWorkerLanes(lanes)
 	return lanes
@@ -507,5 +507,90 @@ func TestAFailedRoundReportsWhatStaysUnpublished(t *testing.T) {
 	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.WorkspaceDirty ||
 		!slices.Contains(got.Result.ChangeReport.ChangedPaths, task.ID+".txt") {
 		t.Fatalf("result of the failed round = %+v", got.Result)
+	}
+}
+
+// A failed mounted round that wrote no recovery record must not claim its
+// changes are in the recovery folder.
+func TestFailedMountedRoundWithoutRecoveryRecordDoesNotClaimRecoveryFolder(t *testing.T) {
+	f := newEngineFixture(t)
+	task := f.claimMountedWorker()
+	f.giveParentSession(task)
+	reopen := f.closeStore()
+	_, err := f.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	reopen()
+	testutil.FailErr(t, "fail mounted round", err)
+	records, err := f.engine.Recovery.ListInterruptedRecords(task.ID)
+	testutil.FailErr(t, "list recovery records", err)
+	if len(records) != 0 {
+		t.Fatalf("expected no recovery records, got %+v", records)
+	}
+	got, _ := f.engine.Tasks.Get(task.ID)
+	if got.Result != nil && got.Result.ChangeReport != nil && got.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("failed mounted round without a recovery record claimed recovery folder: %+v", got.Result.ChangeReport)
+	}
+}
+
+// When a stopped second round settles without inspection, the first round's
+// checkpoint must not be offered as the second round's result.
+func TestEarlierCheckpointIsNotOfferedAsStoppedSecondRoundResult(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	first := w.startRound("job-1", "")
+	writeTreeFile(t, first.WorkspaceRoot, "app.txt", "first round\n")
+	w.stop("job-1")
+
+	second := w.startRound("job-2", "go on")
+	writeTreeFile(t, second.WorkspaceRoot, "second.txt", "second round edit\n")
+	// Release the space reserve so FinishCanceled skips optional inspection and
+	// runs the uninspected branch-checkpoint path.
+	if !f.engine.Workspace.ReleaseSpaceReserve() {
+		t.Fatal("expected space reserve to be available")
+	}
+	w.stop("job-2")
+
+	got, _ := f.engine.Tasks.Get("job-2")
+	if got.MergeStatus == api.WorkerMergeStatusPending {
+		t.Fatalf("stopped second round offered first round's checkpoint as pending: %+v", got)
+	}
+	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("stopped second round did not report recovery folder for its own changes: %+v", got.Result)
+	}
+}
+
+// A file written into a closed worker's folder between the end of its round and
+// reconciliation is moved into the recovery folder in the same exclusive step
+// that removes the folder.
+func TestClosedWorkerFolderChangesWrittenBeforeReconcileMoveToRecovery(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	root := w.startRound("job-1", "").WorkspaceRoot
+	writeTreeFile(t, root, "app.txt", "first round\n")
+	blockPublication(t, root)
+	w.stop("job-1")
+
+	_, err := w.database.ExecContext(t.Context(), `UPDATE workers SET closed_at = created_at, closed_reason = 'done'`)
+	testutil.FailErr(t, "close the worker", err)
+	writeTreeFile(t, root, "late.txt", "written before reconcile\n")
+	w.reconcile()
+
+	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("closed worker folder stayed after reconcile: %v", err)
+	}
+	records, err := f.engine.Recovery.ListInterruptedRecords("job-1")
+	testutil.FailErr(t, "list recovery records", err)
+	if len(records) == 0 {
+		t.Fatal("expected a recovery record for closed worker folder")
+	}
+	rec := records[len(records)-1]
+	raw, err := os.ReadFile(filepath.Join(rec.QuarantineDir, "whole-tree", "late.txt"))
+	if err != nil {
+		raw, err = os.ReadFile(filepath.Join(rec.QuarantineDir, "changed", fixtureRootID, "late.txt"))
+	}
+	testutil.FailErr(t, "read late file from recovery folder", err)
+	if string(raw) != "written before reconcile\n" {
+		t.Fatalf("recovered late.txt = %q, want %q", raw, "written before reconcile\n")
 	}
 }

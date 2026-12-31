@@ -168,3 +168,8 @@ func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolCont
 	}
 	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
 }
+
+// SandboxRoots lists what the boundary a process of this call would get opens.
+func (e *Boundary) SandboxRoots(ctx context.Context, tc tools.ToolContext) ([]confine.SandboxRoot, bool) {
+	return confine.SandboxRoots(e.actionConfineRequest(ctx, tc))
+}

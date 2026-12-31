@@ -58,7 +58,7 @@ type PublishRequest struct {
 	// its prior settled checkpoint).
 	ParentCheckpoints []string
 	CommitRetention   func(ctx context.Context, checkpointID string, blobs []string, gitObjects []string) error
-	FaultInjector      func(stage FaultStage) error
+	FaultInjector     func(stage FaultStage) error
 }
 
 // PublishResult reports the published manifest and the number of coalesced requests it satisfied.

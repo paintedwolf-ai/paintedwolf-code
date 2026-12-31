@@ -41,6 +41,12 @@ func TestPopulateReadRecordCoversEachReturnedLineSpan(t *testing.T) {
 			want:    []LineRange{{Start: 1, End: 2}},
 			body:    []string{"one\ntwo"},
 		},
+		{
+			name:    "blank lines at the end were read",
+			content: `{"path":"a.go","content":"one\n\n\n"}`,
+			want:    []LineRange{{Start: 1, End: 3}},
+			body:    []string{"one"},
+		},
 		{name: "outline has no file text", content: `{"path":"a.go","mode":"outline","content":"func a"}`},
 		{name: "empty symbol has no file text", content: `{"path":"a.go","mode":"symbol","content":"  "}`},
 	} {

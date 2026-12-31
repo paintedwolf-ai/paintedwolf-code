@@ -290,6 +290,7 @@ func newUA06Harness(t *testing.T, rules []settings.ApprovalRule) *ua06Harness {
 	executor.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
 
 	writeBroker := &session.WriteRootCheckpointBroker{
+		Store:       testutil.StandaloneChats{},
 		Checkpoints: mgr,
 		Runtime:     writeRootRT,
 		ReadRuntime: readPathRT,

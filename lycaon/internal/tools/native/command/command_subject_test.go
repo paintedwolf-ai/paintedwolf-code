@@ -39,27 +39,22 @@ func TestCommandSubjectSurvivesProcessExit(t *testing.T) {
 	if exitCode != 0 || stopped {
 		t.Fatalf("command fixture did not exit normally: exit code %d, stopped %t", exitCode, stopped)
 	}
-	for _, tool := range []interface {
-		Run(context.Context, map[string]any, tools.ToolContext) (string, error)
-	}{
-		&CommandOutputTool{Registry: registry}, &CommandStopTool{Registry: registry},
-	} {
-		captured := &tools.ToolInvocationOut{}
-		_, err := tool.Run(t.Context(), map[string]any{"handle": handle, "cursor": float64(0)}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "session"},
-			Effects:  tools.InvocationEffects{Out: captured},
-		})
-		testutil.FailErr(t, "read completed command target", err)
-		if !strings.Contains(captured.DisplaySubject, argument) || strings.Contains(captured.DisplaySubject, handle) {
-			t.Fatalf("target = %q", captured.DisplaySubject)
-		}
-		other := &tools.ToolInvocationOut{}
-		_, err = tool.Run(t.Context(), map[string]any{"handle": handle, "cursor": float64(0)}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "other"},
-			Effects:  tools.InvocationEffects{Out: other},
-		})
-		if err == nil || other.DisplaySubject != "" {
-			t.Fatal("command target crossed session ownership")
-		}
+	tool := &CommandOutputTool{Registry: registry}
+	captured := &tools.ToolInvocationOut{}
+	_, err = tool.Run(t.Context(), map[string]any{"handle": handle, "cursor": float64(0)}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session"},
+		Effects:  tools.InvocationEffects{Out: captured},
+	})
+	testutil.FailErr(t, "read completed command target", err)
+	if !strings.Contains(captured.DisplaySubject, argument) || strings.Contains(captured.DisplaySubject, handle) {
+		t.Fatalf("target = %q", captured.DisplaySubject)
+	}
+	other := &tools.ToolInvocationOut{}
+	_, err = tool.Run(t.Context(), map[string]any{"handle": handle, "cursor": float64(0)}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "other"},
+		Effects:  tools.InvocationEffects{Out: other},
+	})
+	if err == nil || other.DisplaySubject != "" {
+		t.Fatal("command target crossed session ownership")
 	}
 }

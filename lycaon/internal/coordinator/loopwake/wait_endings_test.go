@@ -129,7 +129,9 @@ func (f *endingFixture) start() {
 	f.loop.Subscriptions.SetWatchStore(f.watches)
 	deps := loopwake.LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		ParentWorkerReading: func(ctx context.Context, _ *api.Session) (workeroutcomes.ParentReading, error) {
 			if err := f.ask(ctx); err != nil {
 				return workeroutcomes.ParentReading{}, err

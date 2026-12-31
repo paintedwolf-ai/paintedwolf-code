@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -64,7 +65,7 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	testutil.FailErr(t, "lookup readonly", err)
 
 	got, ok := DatabaseRecovery(makeTC(frame, false), boundary, &w0, "")(ctx, "s1", "writable")
-	if !ok || !got.Save || !got.Writable || !slices.Equal(got.Roots, []string{workspace.QuotedOperand("db", "w0.db")}) || got.RootsMore != 0 {
+	if !ok || !got.Save || !got.Writable || !slices.Equal(got.Roots, []string{recordrelations.QuotedOperand("db", "w0.db")}) || got.RootsMore != 0 {
 		t.Fatalf("writable entry: got=%+v ok=%v", got, ok)
 	}
 
@@ -90,6 +91,26 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 	got, ok = DatabaseRecovery(makeTC(roOnly, false), boundary, &roOnlyEntry, "")(ctx, "s1", "writable")
 	if !ok || !got.Save || got.Writable || len(got.Roots) != 0 || got.RootsMore != 0 {
 		t.Fatalf("read-only only: got=%+v ok=%v", got, ok)
+	}
+
+	// 5. A refusal that names no visible database offers the first one, as
+	// writable as that database is.
+	readOnly := recordrelations.QuotedOperand("db", "readonly.db")
+	writable := capture([]workspace.Root{{ID: "w", Label: "w", Variable: "w", Authority: "one", Visible: true}})
+	for name, tc := range map[string]struct {
+		frame *workspace.Frame
+		entry *workspace.Entry
+	}{
+		"no database named, read-only offered":    {roOnly, nil},
+		"database withdrawn, read-only offered":   {roOnly, &w0},
+		"no database named, writable offered":     {writable, nil},
+		"database withdrawn, writable offered":    {writable, &w0},
+		"no database named, several to pick from": {frame, nil},
+	} {
+		got, ok := DatabaseRecovery(makeTC(tc.frame, false), boundary, tc.entry, "")(ctx, "s1", "writable")
+		if !ok || got.Discovery == "" || got.Writable != (got.Discovery != readOnly) {
+			t.Errorf("%s: got=%+v ok=%v, want the offered database's own state", name, got, ok)
+		}
 	}
 }
 

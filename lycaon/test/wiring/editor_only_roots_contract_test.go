@@ -111,7 +111,9 @@ func captureAgentView(t *testing.T, h *Harness, sess *wire.Session) agentView {
 	testutil.FailErr(t, "scope paths", err)
 	view.ActivePath, err = manager.Workspace.ActivePath(ctx, current)
 	testutil.FailErr(t, "active path", err)
-	view.PromptRows, view.PromptRootCount, view.PromptActivePath, _ = manager.Workspace.PromptRootRows(ctx, current)
+	var promptRowsErr error
+	view.PromptRows, view.PromptRootCount, view.PromptActivePath, _, promptRowsErr = manager.Workspace.PromptRootRows(ctx, current)
+	testutil.FailErr(t, "PromptRootRows", promptRowsErr)
 	view.Scope = project.ScopeFromToolContext(current.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, view.ActivePath)
 	overlay, err := project.ResolveProjectOverlay(p, current.WorkspaceRootID)
 	testutil.FailErr(t, "resolve overlay", err)

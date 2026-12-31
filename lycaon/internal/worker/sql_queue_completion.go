@@ -117,6 +117,14 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !missing {
 		kept = q.Branches.keepChanges(ctx, task, true)
 	}
+	var viewErr *ViewRecoveryError
+	if errors.As(runErr, &viewErr) && viewErr.Interrupted != nil {
+		applyRecoveryRecord(&kept, viewErr.Interrupted)
+	} else if !missing {
+		if err := q.Branches.retainUnpublishedEnd(ctx, task, &kept, nil, false); err != nil {
+			return false, err
+		}
+	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	if notice := kept.recoveryNotice(); notice != "" {
@@ -127,7 +135,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			failure.Message = strings.TrimSpace(failure.Message + "\n\n" + notice)
 		}
 	}
-	report := kept.changes.report(nil, kept.checkpointID != "")
+	report := kept.applyStorageLocations(kept.changes.report(nil, kept.checkpointID != ""))
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
 	var won bool
 	var next settlementOutcome
@@ -140,6 +148,11 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	if !won {
 		return false, nil
+	}
+	if !missing && kept.checkpointID == "" && kept.unsaved != nil && !kept.held && !kept.inRecoveryFolder && task.WorkspaceRoot != "" {
+		if err := q.Branches.settleFailedMountedRuntime(ctx, task); err != nil {
+			workerWorkspaceLog.Warn("failed to settle mounted runtime after failure", "job_id", task.ID, "error", err)
+		}
 	}
 	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
@@ -304,7 +317,6 @@ func endInstructedWaits(ctx context.Context, tx *sql.Tx, queries *db.Queries) ([
 	}
 	return stop, nil
 }
-
 
 func (q *SQLQueue) evaluateRoundCriteria(
 	ctx context.Context,

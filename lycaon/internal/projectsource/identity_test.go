@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 )
 
@@ -18,6 +19,8 @@ type Project struct {
 }
 
 func (p *Project) SourceID() string { return p.ID }
+
+func (p *Project) BranchForRoot(string) sourcebranch.ID { return sourcebranch.Trunk }
 
 func (p *Project) SourceRoots() []projectroot.RootRef {
 	if p == nil {

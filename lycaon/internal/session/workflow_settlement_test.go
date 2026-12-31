@@ -165,6 +165,7 @@ func TestWorkflowCompletionRetriesLookupFailure(t *testing.T) {
 		t.Fatalf("status=%q", current.Status)
 	}
 }
+
 type unreadableSession struct {
 	store.SessionRepository
 	id     string

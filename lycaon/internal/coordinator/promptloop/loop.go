@@ -393,11 +393,15 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 	}
 	setup.limits = settings.DefaultSessionLimits()
 	if l.Context.Deps.Limits != nil {
-		setup.limits = l.Context.Deps.Limits(ctx, setup.sess)
+		limits, err := l.Context.Deps.Limits(ctx, setup.sess)
+		if err != nil {
+			return nil, err
+		}
+		setup.limits = limits
 	}
-	err := l.Context.refreshCoordinatorSurface(
-		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state)
-	if err != nil {
+	setup.state.limits = setup.limits
+	if err := l.Context.refreshCoordinatorSurface(
+		ctx, setup.sess, setup.sessionID, setup.profileID, setup.state); err != nil {
 		return nil, err
 	}
 	setup.maxIter = surface.EffectivePromptLoopIterations(setup.limits, setup.state.turnSurfaceID)
@@ -447,9 +451,17 @@ func (l *promptContext) refreshCoordinatorSurface(
 		}
 		st.coordinatorFrame.PostureRules = append([]string(nil), paths...)
 	}
-	st.coordinatorFrame.ProjectRootCount = l.projectRootCount(ctx, sess)
+	rootCount, err := l.projectRootCount(ctx, sess)
+	if err != nil {
+		return err
+	}
+	st.coordinatorFrame.ProjectRootCount = rootCount
 	if l.Deps.OverlayRootPaths != nil {
-		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), l.Deps.OverlayRootPaths(ctx, sess)...)
+		paths, err := l.Deps.OverlayRootPaths(ctx, sess)
+		if err != nil {
+			return err
+		}
+		st.coordinatorFrame.OverlayRootPaths = append([]string(nil), paths...)
 	}
 	profile, _ := l.resolveTurnProfile(ctx, sess, st.history, st.coordinatorFrame)
 	l.pinTurnSurface(st, sessionID, profile.SurfaceID)

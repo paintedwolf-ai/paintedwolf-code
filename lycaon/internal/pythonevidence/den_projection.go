@@ -402,7 +402,7 @@ func projectUncertainExternals(subprocs []LedgerSubprocess, https []LedgerHTTP) 
 		}
 	}
 	for _, h := range https {
-		if !h.Record.PartialFailure && h.Record.Error == "" {
+		if !h.Record.Uncertain() {
 			continue
 		}
 		out = append(out, UncertainExternalProjection{

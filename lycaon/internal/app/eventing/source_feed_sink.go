@@ -58,11 +58,17 @@ func sourceChangesFacet(ev api.SourceChangesEvent) string {
 		if change.FromPath != "" {
 			facet += "\x00" + change.FromRootID + "\x00" + change.FromPath
 		}
+		for _, document := range change.StayingDocuments {
+			facet += "\x00staying\x00" + document
+		}
 		return facet
 	}
 	digest := sha256.New()
 	for _, change := range ev.Changes {
 		_, _ = digest.Write([]byte(change.RootID + "\x00" + change.Path + "\x00" + change.FromRootID + "\x00" + change.FromPath + "\x00" + string(change.Op) + "\x00"))
+		for _, document := range change.StayingDocuments {
+			_, _ = digest.Write([]byte("staying\x00" + document + "\x00"))
+		}
 	}
 	return facet + "\x00batch\x00" + hex.EncodeToString(digest.Sum(nil))[:16]
 }

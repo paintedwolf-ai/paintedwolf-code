@@ -99,10 +99,6 @@ func (r *RootAdapter) Utimens(ctx context.Context, p string, atim, mtim int64, f
 	return r.overlay.Utimens(ctx, r.qualifyGuestPath(p), atim, mtim, followSymlinks)
 }
 
-func (r *RootAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pythonruntime.SettlementReport, error) {
-	return r.overlay.Settle(ctx, cleanCompletion)
-}
-
 // Utimens stages explicit access and modification times on the target in the
 // overlay. Clean settlement publishes surviving explicit times through the
 // reviewed metadata door (set_times).
@@ -144,6 +140,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		// Editor-only file with neither a backing entry nor a pending create
 		// cannot receive durable file times.
 		if snap.Revision.UnsavedDraft && snap.Revision.Absent {
+			_ = snap.Text.Close()
 			return pythonruntime.ErrnoEINVAL
 		}
 		kind := nodeFile
@@ -154,13 +151,15 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		}
 		if ro, hasRO := a.readObjects[k]; hasRO && !ro.unlinked {
 			delete(a.readObjects, k)
+			_ = snap.Text.Close()
 			node = ro
 		} else {
 			ino := snap.Inode
 			if ino == 0 {
 				ino = a.allocInodeLocked()
 			}
-			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino, append([]byte(nil), snap.Bytes...))
+			_ = snap.Text.Release()
+			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino, snap.Text)
 		}
 		a.overlay[k] = node
 	}

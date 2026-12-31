@@ -11,12 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -75,6 +77,13 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if variant.required != "" {
 						cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 					}
+					if variant.kind == shell.RecordsNotAvailable {
+						_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
+						if unavailable == nil {
+							return fmt.Errorf("%s: the worker may read this relation", variant.relation)
+						}
+						cause = errors.Join(cause, unavailable)
+					}
 					if variant.kind == shell.RecordsCopyRefused {
 						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
 					}
@@ -100,7 +109,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 							if variant.revoked {
 								return toolrejection.DatabaseRecovery{}, false
 							}
-							rec := toolrejection.DatabaseRecovery{Discovery: visibleDatabase, Relation: variant.relation}
+							rec := toolrejection.DatabaseRecovery{Discovery: variant.database(), Relation: variant.relation}
 							if variant.fallback {
 								rec.Relation = ""
 							}
@@ -116,7 +125,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
-					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
+					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", variant.database(), variant.command) {
 						want = 1
 						if cell.Reach.Status("command") == toolreach.Loadable {
 							want++
@@ -126,7 +135,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
 					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
-					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
+					if want == 0 && !expectRoots && strings.Contains(obs.Body, variant.database()) {
 						return fmt.Errorf("%s: unreached operand exposed", label)
 					}
 					if variant.fallback && variant.command != "" && strings.Contains(obs.Body, variant.command) {
@@ -154,7 +163,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					}
 					if want > 0 {
 						call := obs.NextCalls[want-1]
-						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
+						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.database(), variant.command) {
 							return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
 						}
 					}
@@ -168,7 +177,149 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 			}
 		}
 	}
-	return runDatabaseRedirects(ctx, s, h, cells, sum)
+	if err := runDatabaseRedirects(ctx, s, h, cells, sum); err != nil {
+		return err
+	}
+	return runPythonDatabaseSettlementOAR(ctx, s, h, cells, sum)
+}
+
+func runPythonDatabaseSettlementOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	cases := []struct {
+		name       string
+		settlement *portablepython.DatabaseSettlement
+		fileReport *pythonruntime.SettlementReport
+		wantCode   policycode.Code
+	}{
+		{
+			name: "conflict-prepublication",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  "stale_generation",
+				Objects: []string{"session_notes"},
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name:       "file-conflict-before-publication",
+			settlement: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: portablepython.FileConflictReason},
+			wantCode:   policycode.CommandDatabaseStopped,
+		},
+		{
+			name:       "file-change-refused",
+			settlement: &portablepython.DatabaseSettlement{Outcome: portablepython.DatabaseRefused, Reason: portablepython.FileChangeRefusedReason},
+			wantCode:   policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "database-saved-file-changed-by-another",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:      portablepython.DatabaseIncomplete,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabasePublished, Generation: 2}},
+			},
+			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
+				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeConflict},
+				{Target: pythonruntime.CanonicalTarget{RelPath: "copy.txt"}, Reason: pythonruntime.FileChangeDependent},
+			}},
+			wantCode: policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "database-waits",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseDecided,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{
+					{Root: "root1.db", Outcome: portablepython.DatabasePublished, Generation: 2},
+					{Root: "root2.db", Outcome: portablepython.DatabaseDecided},
+				},
+			},
+			fileReport: &pythonruntime.SettlementReport{Waiting: []pythonruntime.CanonicalTarget{{RelPath: "out.txt"}}},
+			wantCode:   policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "nothing-saved",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:      portablepython.DatabaseIncomplete,
+				RootOutcomes: []portablepython.DatabaseRootOutcome{{Root: "root.db", Outcome: portablepython.DatabaseIncomplete}},
+			},
+			fileReport: &pythonruntime.SettlementReport{Failed: []pythonruntime.FailedChange{
+				{Target: pythonruntime.CanonicalTarget{RelPath: "out.txt"}, Reason: pythonruntime.FileChangeUnresolved},
+			}},
+			wantCode: policycode.CommandChangesIncomplete,
+		},
+		{
+			name: "discarded",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome:             portablepython.DatabaseDiscarded,
+				DiscardedStatements: 2,
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "resource-limit",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.BudgetExceeded),
+			},
+			wantCode: policycode.CommandDatabaseStopped,
+		},
+		{
+			name: "recovery",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Reason:  string(shell.Recovery),
+			},
+			wantCode: policycode.CommandDatabaseStateUnverified,
+		},
+		{
+			name: "shape-nullable-key",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
+				Reason:  string(shell.ShapeNullableKey),
+				Objects: []string{"session_notes"},
+			},
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
+		},
+		{
+			name: "shape-without-rowid",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
+				Reason:  string(shell.ShapeWithoutRowIDSchemaChange),
+				Objects: []string{"kv"},
+			},
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
+		},
+		{
+			name: "shape-generic",
+			settlement: &portablepython.DatabaseSettlement{
+				Outcome: portablepython.DatabaseRefused,
+				Code:    policycode.CommandDatabaseShapeUnsupported,
+			},
+			wantCode: policycode.CommandDatabaseShapeUnsupported,
+		},
+	}
+	for _, cell := range cells {
+		for _, tc := range cases {
+			rejection := toolhost.PythonChangesStop(tc.settlement, tc.fileReport)
+			if rejection == nil {
+				return fmt.Errorf("python settlement %s: no rejection, want %s", tc.name, tc.wantCode)
+			}
+			if rejection.Code != tc.wantCode {
+				return fmt.Errorf("python settlement %s: got %s, want %s", tc.name, rejection.Code, tc.wantCode)
+			}
+			obs := h.ObserveRejectedTool(ctx, cell, "python", map[string]any{"code": "db.commit()"}, rejection)
+			label := fmt.Sprintf("python-database-settlement/%s/%s", tc.name, cell.Label)
+			if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != tc.wantCode.String() || obs.Historical == "" {
+				return fmt.Errorf("%s: unexpected refusal delivery %+v", label, obs)
+			}
+			// The program already ran, so any offered call would repeat it or
+			// act on a state it no longer describes.
+			if len(obs.NextCalls) != 0 {
+				return fmt.Errorf("%s: a settled program must not offer calls %+v", label, obs.NextCalls)
+			}
+			sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+		}
+	}
+	return nil
 }
 
 // Use the same recovery queries for route checks and schema execution.
@@ -213,6 +364,13 @@ func sqliteQueries(steps []oar.NextStep) []string {
 	return queries
 }
 
+// workerWithoutSandbox is refused a relation for each reason a worker can have:
+// a kind its profile withholds, and rows only the coordinator or a reviewer has.
+var workerWithoutSandbox = recordrelations.Reach{
+	Kinds:    map[recordrelations.Kind]bool{recordrelations.CoordinationKind: true, recordrelations.ReviewKind: true},
+	Topology: recordrelations.Topology{IsWorker: true},
+}
+
 type databaseStopCase struct {
 	kind              shell.ErrorKind
 	relation, command string
@@ -230,6 +388,14 @@ type databaseStopCase struct {
 	rootsMore int
 }
 
+// database is the word of the database that serves the case's relation.
+func (c databaseStopCase) database() string {
+	if rel, ok := recordrelations.Lookup(c.relation); ok && rel.Database == recordrelations.RecordsDatabase {
+		return recordrelations.QuotedOperand("db", recordrelations.RecordsName)
+	}
+	return visibleDatabase
+}
+
 func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 	listScansQuery := queries[extpacks.NextStepsUnitID(policycode.ScanNotFound.String())][0]
 	listPassesQuery := queries[extpacks.NextStepsUnitID(policycode.ScanPassNotFound.String())][0]
@@ -245,6 +411,9 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		{kind: shell.Execution, saved: true},
 		{kind: shell.Execution, lostRows: true},
 		{kind: shell.Execution, saved: true, lostRows: true},
+		{kind: shell.RecordsNotAvailable, relation: "processes", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "workflows", command: ".tables"},
+		{kind: shell.RecordsNotAvailable, relation: "review_subjects", command: ".tables"},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery},
 		{kind: shell.RecordsCoded, coded: missingScan, command: listScansQuery, revoked: true},
 		{kind: shell.RecordsCoded, coded: missingPass, command: listPassesQuery},
@@ -261,7 +430,7 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 		if i == 0 {
 			capped[i] = visibleDatabase
 		} else {
-			capped[i] = workspace.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
+			capped[i] = recordrelations.QuotedOperand("db", fmt.Sprintf("visible-%d.db", i))
 		}
 	}
 	cases = append(cases,
@@ -275,7 +444,7 @@ func databaseStops(queries map[string][]string) ([]databaseStopCase, error) {
 
 // recordsStops takes from the record catalog one required value with its
 // host-built example, the same value after the grant is revoked, and one
-// table-valued argument that no example supplies.
+// table-valued argument of a relation without an example.
 func recordsStops() ([]databaseStopCase, error) {
 	catalog, err := recordrelations.Load()
 	if err != nil {
@@ -291,13 +460,13 @@ func recordsStops() ([]databaseStopCase, error) {
 			required = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), command: rel.Example(), required: rel.Requires[0].Column}
 		}
 		for _, arg := range rel.Arguments {
-			if argument == nil && !slices.ContainsFunc(rel.Requires, func(q recordrelations.Require) bool { return q.Column == arg }) {
+			if argument == nil && rel.Example() == "" {
 				argument = &databaseStopCase{kind: shell.RecordsFilterRequired, relation: string(name), required: arg}
 			}
 		}
 	}
 	if required == nil || argument == nil {
-		return nil, errors.New("record catalog lacks a required value or an argument without one")
+		return nil, errors.New("record catalog lacks a required value or an argument of a relation without an example")
 	}
 	revoked := *required
 	revoked.revoked = true
@@ -310,13 +479,13 @@ func recordsStops() ([]databaseStopCase, error) {
 // must see exactly one read-only invocation with literal words and no redirects.
 // visibleDatabase is the database word the standing prompt teaches, from its
 // single owner.
-var visibleDatabase = workspace.QuotedOperand("db", "visible.db")
+var visibleDatabase = recordrelations.QuotedOperand("db", "visible.db")
 
 // databaseDiscovery reports whether raw is one read-only inspection of the
-// visible database, spelled with the standing prompt's operand.
-func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
+// database, spelled with the standing prompt's operand.
+func databaseDiscovery(ctx context.Context, raw any, database, tail string) bool {
 	text, ok := raw.(string)
-	if !ok || text != "sqlite3 -readonly "+visibleDatabase+" "+toolreach.QuoteProgram([]string{tail}) {
+	if !ok || text != "sqlite3 -readonly "+database+" "+toolreach.QuoteProgram([]string{tail}) {
 		return false
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()

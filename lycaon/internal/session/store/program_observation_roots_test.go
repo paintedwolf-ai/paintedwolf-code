@@ -103,7 +103,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	read := func(token string) evidence.Record {
 		t.Helper()
 		body := `{"path":"` + token + `","content":"1|bytes\n","offset":1,"end_line":1}`
-		h, _, err := sessions.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, session, "read", map[string]any{"path": token}, body)
+		h, _, err := sessions.Evidence.CommitEvidenceToolOutput(t.Context(), sess.ID, session, "read", map[string]any{"path": token}, evidence.ToolOutput{Body: body}, "", nil)
 		testutil.FailErr(t, "read "+token, err)
 		ledger, err := sessions.Evidence.LoadLedger(t.Context(), sess.ID)
 		testutil.FailErr(t, "load ledger after read", err)
@@ -142,7 +142,7 @@ func TestOriginReadersSeePendingAndCommittedFilesWithoutAWriter(t *testing.T) {
 			_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, change)
 			testutil.FailErr(t, "publish file", err)
 		}
-		version, err := read.Evidence.EvidenceVersion(ctx, sess.ID)
+		version, err := read.Evidence.EvidenceVersion(ctx, sess.ID, "")
 		testutil.FailErr(t, "load version without a writer", err)
 		origins, err := read.Evidence.ExternalCustody(ctx, sess.ID, root, "")
 		testutil.FailErr(t, "load origins without a writer", err)

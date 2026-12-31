@@ -135,7 +135,7 @@ func TestWorkerAcknowledgementDoesNotRequireClosingUnfinishedRows(t *testing.T) 
 	_, handle := f.seedWorkerResult(t, "session", "scout", "child-1", "job-1")
 	f.closure.Arm(t.Context(), "session", "job-1")
 
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	handler := reporting.ProgressHandler(f.store, f.closure)
 	out := &tools.ToolInvocationOut{}
 	body, err := handler(t.Context(), map[string]any{
 		"acknowledge_results": []any{handle},
@@ -165,7 +165,7 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 	_, foreignHandle := f.seedWorkerResult(t, "foreign", "foreigner", "child-foreign", "job-foreign")
 	f.closure.Arm(t.Context(), "session", "job-1")
 
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	handler := reporting.ProgressHandler(f.store, f.closure)
 	_, err := handler(t.Context(), map[string]any{
 		"acknowledge_results": []any{foreignHandle},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})
@@ -214,7 +214,7 @@ func TestPartialAcknowledgementKeepsUnacknowledgedSiblingLatched(t *testing.T) {
 	f.closure.Arm(t.Context(), "session", "job-1")
 	f.closure.Arm(t.Context(), "session", "job-2")
 
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	handler := reporting.ProgressHandler(f.store, f.closure)
 	body, err := handler(t.Context(), map[string]any{
 		"update":              []any{map[string]any{"id": before.Rows[0].ID, "state": "done"}},
 		"acknowledge_results": []any{h1},
@@ -261,7 +261,7 @@ func TestSingleTxRollbackAcrossRowsTranscriptAndWorkerDisposition(t *testing.T) 
 	testutil.FailErr(t, "count transcript before", f.sqlDB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM messages WHERE session_id = 'session'`).Scan(&beforeTranscript))
 
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	handler := reporting.ProgressHandler(f.store, f.closure)
 	_, err := handler(t.Context(), map[string]any{
 		"add":                 []any{map[string]any{"label": "Follow-up"}},
 		"acknowledge_results": []any{handle},
@@ -335,7 +335,7 @@ func TestArmIgnoresAccountedResultAndAdmitsStart(t *testing.T) {
 	_, h2 := f.seedWorkerResult(t, "session", "verifier", "child-2", "job-2")
 	f.closure.Arm(t.Context(), "session", "job-1")
 
-	handler := reporting.ProgressHandler(f.store, func(_ context.Context, s string) string { return s }, f.closure)
+	handler := reporting.ProgressHandler(f.store, f.closure)
 	_, err := handler(t.Context(), map[string]any{
 		"acknowledge_results": []any{h1},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}})

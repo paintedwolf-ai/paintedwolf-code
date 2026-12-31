@@ -229,7 +229,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	workerOps := &workerops.Service{
 		Reader:           b.boards.WorkerReader(),
 		Agents:           prompts.AgentMutationCapable,
-		Accounted:        b.boards.ReleaseAccounted,
+		Accounted:        b.sessions.Manager.Coordinator.ProgressClosure.Release,
 		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
 	lanes := &worker.WorkerLanes{
@@ -278,7 +278,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 			return b.sessions.Manager.Workspace.Roots(ctx, sess)
 		},
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
-		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
+		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
 		Workspaces:  b.sessions.Manager.Workers.Workspaces,

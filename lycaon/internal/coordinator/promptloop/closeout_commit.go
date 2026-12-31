@@ -289,7 +289,6 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	// The repair turn offers the closed turn's tools unless that was the final
 	// turn, so repair copy may name them.
 	renderDecision.Data["resume_work_allowed"] = !st.proseFinish && len(st.offeredToolNames) > 0
-	renderDecision.Data["can_recall"] = st.requestReach().Status("recall") == toolreach.Callable
 	decision = &renderDecision
 	nudge, err := guard.FormatCloseoutGroundingReject(
 		ctx,
@@ -310,7 +309,7 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	}
 	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{
 		DraftID: closeoutDraftSlotID(st, assistantMessageID), Content: nudge, SignalID: string(budget.kick),
-	}, "", st)
+	}, api.MessageKindCoordinatorGuidance, st)
 	if err != nil {
 		return out, err
 	}

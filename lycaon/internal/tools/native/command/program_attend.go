@@ -188,7 +188,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
-	r.reviewProgramPathRefusals(callCtx, e.run)
+	reviewProgramPathRefusals(callCtx, r, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
 	return ending.content()
@@ -349,7 +349,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
 		recordDetachedEffects(ctx, r.Effects, run)
-		r.reviewProgramPathRefusals(ctx, run)
+		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
 
@@ -524,7 +524,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	unstarted := run.unstartedStatements(evaluated.Starts.Unstarted(jobs.startedJobs(ctx)...))
 	refusal, releaseFeedback, feedbackErr := r.feedback(feedbackCtx, run, e.dispatcher, e.stderr, unstarted, evalErr)
 	if feedbackErr != nil || settleErr != nil {
-		abandonErr := r.abandonProgramPublication(context.WithoutCancel(ctx), run)
+		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(feedbackErr, settleErr, abandonErr)
 	}
@@ -534,7 +534,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		sourceWindow:   run.window.fact(),
 		drafts:         run.drafts.Unsaved(),
 		verified:       run.tc.Execution.VerificationCheck,
-		backgroundJobs: reserveBackgroundJobs(r.Supervisor, r.DerivedWatches, e),
+		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}
@@ -546,7 +546,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	// start another program operation.
 	outcome, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
 	if err != nil {
-		abandonErr := r.abandonProgramPublication(context.WithoutCancel(ctx), run)
+		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
 		releaseFeedback()
 		return programSettlement{}, errors.Join(err, abandonErr)
 	}

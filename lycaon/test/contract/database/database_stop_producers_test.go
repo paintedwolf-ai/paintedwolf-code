@@ -28,9 +28,14 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -211,15 +216,45 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Stale: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(_ *testing.T, w databaseWorld) {
 		w.reg.Roots[0].Authority = "two"
 	}},
-	// More unread files than one statement reads inline stops a whole-inventory
-	// question with filling while the background reader catches up.
+	// More unread files than one statement reads inline waits on the background
+	// reader and stops with filling when the statement deadline expires first.
 	shell.Filling: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls'`, before: func(t *testing.T, w databaseWorld) {
 		for i := range 135 {
 			name := fmt.Sprintf("fill_%03d.go", i)
 			body := fmt.Sprintf("package src\nfunc Fill%03d() {}\n", i)
 			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name), []byte(body), 0600))
 		}
+		held := &heldFillExtractor{
+			DeclarationExtractor: projectsource.DefaultDeclarationExtractor(),
+			reached:              make(chan struct{}),
+			resume:               make(chan struct{}),
+		}
+		release := sync.OnceFunc(func() { close(held.resume) })
+		t.Cleanup(release)
+		sourcecatalog.Process().Trees.FillFacts(t.Context(), sourcecatalog.DeclarationQuery{
+			ProjectID: testdbseed.DefaultProjectID,
+			Root:      sourcecatalog.Root{ID: "r1", Path: w.f.Dir},
+			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+			Extractor: held,
+		}, declindex.FactQuery{})
+		testutil.AwaitClosed(t, "background fill running", held.reached)
 	}},
+}
+
+type heldFillExtractor struct {
+	declindex.DeclarationExtractor
+	once    sync.Once
+	reached chan struct{}
+	resume  chan struct{}
+}
+
+func (e *heldFillExtractor) ExtractDeclarations(ctx context.Context, path string, content []byte) declindex.DeclarationExtraction {
+	e.once.Do(func() { close(e.reached) })
+	select {
+	case <-e.resume:
+	case <-ctx.Done():
+	}
+	return e.DeclarationExtractor.ExtractDeclarations(ctx, path, content)
 }
 
 // Each reason a stop can give comes out of a real program, and the policy it
@@ -376,7 +411,7 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 	contractcheck.FailErr(t, "recordrelations.Load failed", err)
 	for _, name := range catalog.Names() {
 		rel, _ := recordrelations.Lookup(string(name))
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			seen++
 			cause := projectpaths.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
 			if cause.Code != policycode.CommandRecordsFilterRequired || cause.Data["database_relation"] != string(rel.Name) ||
@@ -436,7 +471,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
 		}
 	}
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
@@ -464,7 +499,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 	cmdReach := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
+		promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
 	)
 
 	deliver := func(mode, profile string) string {

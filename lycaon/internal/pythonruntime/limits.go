@@ -2,8 +2,10 @@ package pythonruntime
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"math"
 	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // WorkMeter accounts for deterministic guest work (via Wasm loop+function fuel
@@ -65,15 +67,23 @@ func (m *WorkMeter) ReserveStagedBytes(delta int64, operationID string) bool {
 	}
 	for {
 		cur := m.stagedBytes.Load()
+		overflow := delta > math.MaxInt64-cur
 		next := cur + delta
-		if m.maxStagedBytes > 0 && next > m.maxStagedBytes {
+		if m.maxStagedBytes > 0 && (overflow || next > m.maxStagedBytes) {
 			if m.latch != nil {
+				reason := fmt.Sprintf("staged bytes %d would exceed limit %d", next, m.maxStagedBytes)
+				if overflow {
+					reason = fmt.Sprintf("staged bytes +%d would overflow limit %d", delta, m.maxStagedBytes)
+				}
 				m.latch.Trigger(TerminalStop{
 					Code:        policycode.PythonWorkLimitExceeded,
 					OperationID: operationID,
-					Reason:      fmt.Sprintf("staged bytes %d would exceed limit %d", next, m.maxStagedBytes),
+					Reason:      reason,
 				})
 			}
+			return false
+		}
+		if overflow {
 			return false
 		}
 		if m.stagedBytes.CompareAndSwap(cur, next) {

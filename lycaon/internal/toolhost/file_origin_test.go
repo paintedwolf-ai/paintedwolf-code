@@ -511,7 +511,7 @@ func (unreadableOrigins) ExternalCustody(context.Context, string, string, string
 	return nil, errOriginsUnreadable
 }
 
-func (unreadableOrigins) EvidenceVersion(context.Context, string) (evidence.CustodyVersion, error) {
+func (unreadableOrigins) EvidenceVersion(context.Context, string, string) (evidence.CustodyVersion, error) {
 	return evidence.CustodyVersion{}, errOriginsUnreadable
 }
 

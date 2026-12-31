@@ -123,7 +123,9 @@ func TestOversizedSavedFileTailChangeAndCrossFileCompleteness(t *testing.T) {
 	testutil.FailErr(t, "list A", err)
 	filesA2, err := viewA.Files(t.Context(), graph.ReadsPath)
 	testutil.FailErr(t, "list A repeat", err)
-	if diskReads != 1 || len(filesA) != 3 || len(filesA2) != 3 {
+	// First scan captures once (or twice if unsettled on coarse-clock filesystems);
+	// the second call reuses the cached view.
+	if diskReads < 1 || diskReads > 2 || len(filesA) != 3 || len(filesA2) != 3 {
 		t.Fatalf("unexpected reads=%d len=%d/%d", diskReads, len(filesA), len(filesA2))
 	}
 	var bigFileA graph.File

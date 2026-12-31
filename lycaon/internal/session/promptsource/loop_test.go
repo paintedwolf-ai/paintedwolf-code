@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/turnclock"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Every published lease edge reaches the turn clock, including when no event
@@ -14,7 +15,7 @@ import (
 func TestPublishedWaitLeaseEdgesDriveTheTurnClock(t *testing.T) {
 	sessionID := uuid.NewString()
 	t.Cleanup(func() { progress.ForgetClock(sessionID) })
-	clocks := turnclock.New(nil, nil)
+	clocks := turnclock.New(testutil.StandaloneChats{}, nil)
 	loop := &Loop{Clocks: clocks}
 	lease := loopwake.WaitLease{ActivityID: uuid.NewString(), SessionID: sessionID, Active: true}
 

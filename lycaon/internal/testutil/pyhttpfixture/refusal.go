@@ -12,9 +12,11 @@ func WorkerHTTPFailure() *toolrejection.ToolReject {
 		Code: policycode.HttpRequestFailed,
 		Data: map[string]any{
 			"tool": "python", "python_guest": true, "runtime_kind": "native-aot",
-			"execution_id": "worker-execution", "exit_code": 1, "prior_completed_effects": 0,
+			"execution_id": "worker-execution", "exit_code": 1,
 			"stopped_operation_id": "request-1", "stopped_operation": "http.request",
 			"python_http_request": true, "rejection_reason": "response ended before completion",
+			"command_execution": "observed", "program_executed_children": int64(1),
+			"program_completed_effects": int64(0), "program_uncertain_effects": int64(0),
 		},
 	}
 }

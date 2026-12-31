@@ -187,8 +187,8 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 					return auth.Reader, nil
 				},
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.DefaultSessionLimits()
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.DefaultSessionLimits(), nil
 				},
 				SessionView: func(context.Context, *api.Session) *catalogview.View {
 					return &catalogview.View{Catalog: s.Catalog, ToolProfiles: st.Overlay.Profiles, ToolSchemas: s.Schemas}
@@ -196,8 +196,8 @@ func TestReviewSurfaceWatchDeliveryREV01(t *testing.T) {
 				ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
 					return st.ImplementState
 				},
-				EffectivePromptSurface: func(context.Context, *api.Session) prompts.AgentPromptSurface {
-					return prompts.AgentPromptSurface{Posture: st.ApprovalPosture}
+				EffectivePromptSurface: func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+					return prompts.AgentPromptSurface{Posture: st.ApprovalPosture}, nil
 				},
 				CoordinatorFrame: dynamicCoordFrame{fn: func(sess *api.Session) api.CoordinatorRunContext {
 					return hoststate.NormalizeCoordinatorRunContext(st, sess, []api.Message{{Role: api.MessageRoleUser, Content: "Check watch status."}})

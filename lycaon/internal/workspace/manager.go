@@ -179,6 +179,14 @@ type Binding struct {
 	// ReleaseReference commits a bound job's release after its runtime
 	// has settled. Only the last holder can remove the folder.
 	ReleaseReference func(*recovery.WorkingProof) (bool, error)
+	// SkipMaterializedSettle allows a closed-worker release to retain an
+	// unreadable materialized copy inside ReleaseReference under exclusive lock
+	// without failing settlement on unreadable files first. Mounted views still
+	// require settlement and are refused by RefuseMountedBranch.
+	SkipMaterializedSettle bool
+	// RetainedInRecovery reports that ReleaseReference preserved the
+	// unpublished tree in the recovery folder under the exclusive lock.
+	RetainedInRecovery bool
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is

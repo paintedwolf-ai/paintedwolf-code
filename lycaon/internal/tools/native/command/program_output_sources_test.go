@@ -112,7 +112,7 @@ func (noopProgramProvenance) ExternalCustody(context.Context, string, string, st
 	return sessionOrigins{}, nil
 }
 
-func (noopProgramProvenance) EvidenceVersion(context.Context, string) (evidence.CustodyVersion, error) {
+func (noopProgramProvenance) EvidenceVersion(context.Context, string, string) (evidence.CustodyVersion, error) {
 	return evidence.CustodyVersion{}, nil
 }
 

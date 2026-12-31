@@ -66,7 +66,7 @@ type Turns interface {
 type Evidence interface {
 	CommitProgramHTTPProvenance(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error)
 	CommitProgramObservation(ctx context.Context, sessionID, tool string, receipt *api.CommandProgramReceipt, content string, check evidence.DeliveryCheck) (string, error)
-	CommitDeliveredToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error)
+	CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error)
 }
 type Context struct {
 	ActivateAgentWorkflow func(context.Context, string) error
@@ -106,13 +106,10 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		ActivateAgentWorkflow: m.ActivateAgentWorkflow,
 		RefreshRoundMachine:   m.Profiles.CompileMachine,
-		RootSessionID: func(ctx context.Context, sessionID string) string {
-			return sessiontree.RootID(ctx, m.Sessions, sessionID)
-		},
-		Policy: m.Guards.Policy(),
-		ProjectRootCount: func(ctx context.Context, sess *api.Session) int {
-			_, count, _, _ := m.Workspace.PromptRootRows(ctx, sess)
-			return count
+		Policy:                m.Guards.Policy(),
+		ProjectRootCount: func(ctx context.Context, sess *api.Session) (int, error) {
+			_, count, _, _, err := m.Workspace.PromptRootRows(ctx, sess)
+			return count, err
 		},
 		CompletionCues: rt.CompletionCues(),
 		CompletionCueRules: func(ctx context.Context, sessionID string) *oar.RuleSet {
@@ -192,9 +189,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 				}
 				return append([]string(nil), paths...), nil
 			},
-			OverlayRootPaths: func(ctx context.Context, sess *api.Session) []string {
-				return m.Workspace.SettingsRoots(ctx, sess)
-			},
+			OverlayRootPaths: m.Workspace.SettingsRoots,
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
@@ -223,7 +218,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 		if m.Policy.MCP == nil {
 			return nil
 		}
-		return m.Policy.MCP.ToolLoadingModes(ctx, m.Workspace.SettingsPath(ctx, sess))
+		projectDir, err := m.Workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		return m.Policy.MCP.ToolLoadingModes(ctx, projectDir)
 	}
 
 	if m.Prompts != nil {

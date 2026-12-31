@@ -109,21 +109,22 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	}
 	if err := native.RegisterRecordFindingTool(r.deps.Execution.Host.Registry, reporttools.RecordFindingGates{
 		Grounding: r.Grounding,
-	}, r.Findings, r.rootSessionKey); err != nil {
+	}, r.Findings); err != nil {
 		return fmt.Errorf("record_finding tool: %w", err)
 	}
 	r.Progress = progress.NewSQLStore(r.deps.Storage.Database, r.deps.Storage.Sessions)
 	r.deps.Workflows.Manager.Fanout.Progress = r.Progress
 	r.deps.Sessions.Manager.SetProgressStore(r.Progress)
 	r.deps.Sessions.Manager.Verification.SetProgressStore(r.Progress)
-	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress, r.rootSessionKey)
-	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.rootSessionKey, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
+	r.deps.Execution.Host.Commands.SetVerificationProgress(r.Progress)
+	if err := native.RegisterUpdateProgressTool(r.deps.Execution.Host.Registry, r.Progress, r.deps.Sessions.Manager.Coordinator.ProgressClosure); err != nil {
 		return fmt.Errorf("update_progress tool: %w", err)
 	}
 	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
 		return fmt.Errorf("complete_leg tool: %w", err)
 	}
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)); err != nil {
+	r.Recall = recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
+	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, r.Recall); err != nil {
 		return fmt.Errorf("recall tool: %w", err)
 	}
 	return nil
@@ -174,7 +175,10 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	})
 	r.deps.Sessions.Manager.SetVisualStore(r.Visual)
 	releaseVisual := providerwire.SetVisualBytesResolver(func(sessionID, artifactID string) ([]byte, string, bool) {
-		root := sessiontree.RootID(context.WithoutCancel(ctx), r.deps.Storage.Sessions.Sessions, sessionID)
+		root, err := sessiontree.RootOf(context.WithoutCancel(ctx), r.deps.Storage.Sessions.Sessions, sessionID)
+		if err != nil {
+			return nil, "", false
+		}
 		res := r.Visual.Resolve(context.WithoutCancel(ctx), root, artifactID)
 		if !res.IsPresent() {
 			return nil, "", false
@@ -183,7 +187,7 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	})
 	r.deps.Resources.Track("visual-bytes-resolver", 22, func(context.Context) error { releaseVisual(); return nil })
 	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
-		r.deps.Workflows.Manager.SetVisualArtifacts(r.Visual, r.rootSessionKey)
+		r.deps.Workflows.Manager.SetVisualArtifacts(r.Visual)
 	}
 	if err := visual.RegisterTestProducer(r.deps.Execution.Host.Registry); err != nil {
 		return fmt.Errorf("emit_visual_fixture tool: %w", err)
@@ -207,12 +211,11 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	matcher, _ := r.deps.Security.LoadMatcher(ctx, r.deps.TestSecretMatcher)
 	screen := visualscreen.NewGate(visualscreen.NewScanner(nil).WithRenderedReferences(browser.RenderLoadsReference), matcher, r.deps.Security.Ask(r.deps.Execution.Host.Executor.Secrets, r.deps.Execution.Host.Authority.ApprovalsDisabled))
 	if err := native.RegisterViewImageTool(r.deps.Execution.Host.Registry, page.ViewImageDeps{
-		Boundary:      r.deps.Execution.Host.Boundary,
-		Raster:        r.BrowserRaster,
-		HandleStore:   handleStore,
-		VisualStore:   r.Visual,
-		Screen:        screen,
-		RootSessionID: r.rootSessionKey,
+		Boundary:    r.deps.Execution.Host.Boundary,
+		Raster:      r.BrowserRaster,
+		HandleStore: handleStore,
+		VisualStore: r.Visual,
+		Screen:      screen,
 	}); err != nil {
 		return fmt.Errorf("view_image tool: %w", err)
 	}
@@ -243,9 +246,8 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		Shown:     shown,
 	}
 	if err := native.RegisterRequestDecisionTool(r.deps.Execution.Host.Registry, workertools.RequestDecisionDeps{
-		Recorder:      r.deps.Sessions.Decisions,
-		Artifacts:     r.Visual,
-		RootSessionID: r.rootSessionKey,
+		Recorder:  r.deps.Sessions.Decisions,
+		Artifacts: r.Visual,
 	}); err != nil {
 		return fmt.Errorf("request_decision tool: %w", err)
 	}
@@ -352,7 +354,6 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		Cause:       briefingstore.NewCausal(r.deps.Storage.Database),
 		Workers:     r.deps.Workers.Tasks,
 		Progress:    r.Progress,
-		Root:        sessionRootResolver{store: r.deps.Storage.Sessions.Sessions},
 		Engine:      briefings.Engine,
 		Router:      briefings.Router,
 		Pins:        briefings.Store,
@@ -360,21 +361,6 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 		EnabledFn:   enabledFn,
 	})
 	r.deps.Execution.Host.Executor.Approvals.SetAIRationaleAttacher(attacher)
-}
-
-type sessionRootResolver struct {
-	store sessiontree.Reader
-}
-
-func (s sessionRootResolver) RootSessionID(ctx context.Context, sessionID string) string {
-	return sessiontree.RootID(ctx, s.store, sessionID)
-}
-
-// ReleaseAccounted lets the checklist latch release worker finishes whose
-// results an operation accounted for.
-func (r *Runtime) ReleaseAccounted(sessionID string, jobIDs []string) {
-	ctx := context.Background()
-	r.deps.Sessions.Manager.Coordinator.ProgressClosure.Release(r.rootSessionKey(ctx, sessionID), jobIDs)
 }
 
 func (r *Runtime) bindRoundCheckpoints() {
