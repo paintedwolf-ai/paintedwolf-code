@@ -63,17 +63,17 @@ describe("settings drafts", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it("hydrates clean fields and sends typed text on the value it was made on through a refresh", async () => {
+  it("hydrates clean fields and, where the host counts no revisions, sends typed text on the value it was made on", async () => {
     const f = draftFixture(stored("a", "first"));
     expect(f.text()).toBe("first");
-    f.host(stored("a", "external"));
+    f.host({ ...stored("a", "external"), revision: undefined });
     expect(f.text()).toBe("external");
 
     f.type("typed");
-    f.host(stored("a", "other window"));
+    f.host({ ...stored("a", "other window"), revision: undefined });
     expect(f.text()).toBe("typed");
     await vi.advanceTimersByTimeAsync(400);
-    expect(f.sent()).toEqual([["a", "typed", "external-rev"]]);
+    expect(f.sent()).toEqual([["a", "typed", undefined]]);
     expect(f.saves[0]!.request.baseline).toEqual({ command: "external" });
   });
 
@@ -144,6 +144,25 @@ describe("settings drafts", () => {
     await vi.advanceTimersByTimeAsync(400);
     expect(f.sent()[1]).toEqual(["a", "mine too", "theirs-rev"]);
     expect(f.saves[1]!.request.baseline).toEqual({ command: "theirs" });
+  });
+
+  it("never sends text over a revision stored elsewhere until the person decides", async () => {
+    const f = draftFixture(stored("a", "A"));
+    f.type("mine");
+    await vi.advanceTimersByTimeAsync(400);
+    f.type("newer mine");
+    await f.saves[0]!.reply({ status: "conflict", value: { command: "theirs" }, revision: "theirs-rev" });
+    f.type("newest mine");
+    await vi.advanceTimersByTimeAsync(800);
+    f.open("b");
+    expect(f.saves).toHaveLength(1);
+
+    f.open("a");
+    expect(f.text()).toBe("newest mine");
+    expect(f.draft.changedElsewhere()).toBe(true);
+    f.draft.replaceForeign();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(f.sent()[1]).toEqual(["a", "newest mine", "theirs-rev"]);
   });
 
   it("recognises a stored value by its scope when leaving and returning before the other scope loads", () => {

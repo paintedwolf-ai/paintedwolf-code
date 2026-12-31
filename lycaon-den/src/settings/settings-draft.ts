@@ -44,6 +44,8 @@ type ScopeDraft<T> = {
   version: number;
   /** The host refused this text; only another edit sends it again. */
   held: boolean;
+  /** A newer revision stored elsewhere under this text; only the person decides between them. */
+  foreign: { baseline: string; revision: string } | undefined;
   running: Promise<unknown> | undefined;
   readonly scheduler: CoalescedAsyncScheduler;
 };
@@ -64,7 +66,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
   const parse = (json: string) => JSON.parse(json) as T;
   const edited = (draft: ScopeDraft<T>) => JSON.stringify(draft.value) !== draft.baseline;
   const needsSave = (draft: ScopeDraft<T>) =>
-    !draft.held && edited(draft) &&
+    !draft.held && !draft.foreign && edited(draft) &&
     (options.changed?.(draft.value, parse(draft.baseline)) ?? true);
   const current = () => {
     published();
@@ -78,7 +80,12 @@ export function createSettingsDraft<T>(options: Options<T>) {
       if (unchanged) draft.held = true;
       return;
     }
-    draft.baseline = JSON.stringify(outcome.value);
+    const baseline = JSON.stringify(outcome.value);
+    if (outcome.status === "conflict" && !unchanged && outcome.revision !== undefined) {
+      draft.foreign = { baseline, revision: outcome.revision };
+      return;
+    }
+    draft.baseline = baseline;
     draft.revision = outcome.revision;
     draft.held = outcome.status === "conflict";
     if (outcome.status === "saved" && unchanged) draft.value = parse(draft.baseline);
@@ -152,6 +159,7 @@ export function createSettingsDraft<T>(options: Options<T>) {
         revision: stored.revision,
         version: 0,
         held: false,
+        foreign: undefined,
         running: undefined,
         scheduler: createCoalescedAsyncScheduler(() => saveWaiting(created), options.delayMs ?? 400),
       };
@@ -164,11 +172,19 @@ export function createSettingsDraft<T>(options: Options<T>) {
       return;
     }
     const same = JSON.stringify(draft.value) === baseline;
-    // Unsaved text stays on the value it was made on, so the host can notice a conflict.
-    if (!same && (draft.running || edited(draft))) return;
+    if (!same && (draft.running || edited(draft))) {
+      // Unsaved text stays on the value it was made on. Where the host counts revisions,
+      // a save replaces the whole value, so it waits for the person's decision.
+      if (draft.running || stored.revision === undefined || draft.foreign?.baseline === baseline) return;
+      draft.scheduler.cancel();
+      draft.foreign = { baseline, revision: stored.revision };
+      publish();
+      return;
+    }
     draft.baseline = baseline;
     draft.revision = stored.revision;
     draft.held = false;
+    draft.foreign = undefined;
     if (!same) draft.value = parse(baseline);
     publish();
   };
@@ -228,11 +244,32 @@ export function createSettingsDraft<T>(options: Options<T>) {
       publish();
       if (draft.running || needsSave(draft)) draft.scheduler.schedule();
     },
-    /** Drops the unsaved text of the scope on screen. */
+    /** Whether the host holds a newer value than the one the unsaved text was made on. */
+    changedElsewhere: () => {
+      const draft = current();
+      return draft !== undefined && !draft.running && draft.foreign !== undefined;
+    },
+    /** Saves the text on screen over the value stored elsewhere. */
+    replaceForeign() {
+      const draft = untrack(current);
+      if (!draft?.foreign) return;
+      draft.baseline = draft.foreign.baseline;
+      draft.revision = draft.foreign.revision;
+      draft.foreign = undefined;
+      draft.held = false;
+      publish();
+      proceed(draft);
+    },
+    /** Drops the unsaved text of the scope on screen for the newest stored value. */
     discard() {
       const draft = untrack(current);
       if (!draft) return;
       draft.scheduler.cancel();
+      if (draft.foreign) {
+        draft.baseline = draft.foreign.baseline;
+        draft.revision = draft.foreign.revision;
+        draft.foreign = undefined;
+      }
       draft.value = parse(draft.baseline);
       draft.version += 1;
       draft.held = false;
