@@ -144,7 +144,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       expect(settingsStore.state.review?.revision).toBe("rev-after-skip");
       expect(settingsStore.state.error).toContain("review settings changed");
     });
-    // The other window's rules are the new baseline, not a replacement for the typed text.
+    // The other window's rules do not replace the typed text; the person decides.
+    expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
     expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/edited.ts");
   });
 
@@ -1234,7 +1235,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       await vi.advanceTimersByTimeAsync(450);
       expect(updateReviewSettings).toHaveBeenCalledTimes(1);
 
-      // Conflict refresh finishes with rev-2 -> subsequent edit saves with rev-2 (not stale rev-1).
+      // Conflict refresh finishes with rev-2 -> the person's rules replace rev-2 (not stale rev-1).
       releaseRefresh({
         scope: "project",
         review_paths: [{ tool: "write", path: "src/remote.ts" }],
@@ -1246,6 +1247,10 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       await vi.advanceTimersByTimeAsync(50);
 
       fireEvent.input(screen.getByTestId("edit-review-path-0"), { target: { value: "src/c.ts" } });
+      flush();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(updateReviewSettings).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("edit-review-save-mine"));
       flush();
       await vi.advanceTimersByTimeAsync(500);
 
@@ -1261,9 +1266,11 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
   });
 
   it.each([
-    { choice: "edit-review-use-saved", kept: "src/foreign.ts" },
-    { choice: "edit-review-save-mine", kept: "src/mine.ts" },
-  ])("says when rules changed under a draft and lets the person decide ($choice)", async ({ choice, kept }) => {
+    { choice: "edit-review-use-saved", kept: "src/foreign.ts", noticed: "refresh" },
+    { choice: "edit-review-save-mine", kept: "src/mine.ts", noticed: "refresh" },
+    { choice: "edit-review-use-saved", kept: "src/foreign.ts", noticed: "refused save" },
+    { choice: "edit-review-save-mine", kept: "src/mine.ts", noticed: "refused save" },
+  ])("says when rules changed under a draft and lets the person decide ($choice after a $noticed)", async ({ choice, kept, noticed }) => {
     vi.useFakeTimers();
     try {
       const review = (path: string, revision: string): ReviewSettingsResponse => ({
@@ -1305,10 +1312,11 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       expect(screen.queryByTestId("edit-review-changed-elsewhere")).toBeNull();
 
       host = review("src/foreign.ts", "rev-2");
-      settingsStore.actions.setReview(host, "proj-1");
+      if (noticed === "refresh") settingsStore.actions.setReview(host, "proj-1");
       flush();
       await vi.advanceTimersByTimeAsync(1000);
-      expect(updateReviewSettings).not.toHaveBeenCalled();
+      flush();
+      expect(updateReviewSettings).toHaveBeenCalledTimes(noticed === "refresh" ? 0 : 1);
       expect(screen.getByTestId("edit-review-changed-elsewhere")).toBeTruthy();
       expect(path()).toBe("src/mine.ts");
 

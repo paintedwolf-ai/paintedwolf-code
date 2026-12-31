@@ -18,7 +18,10 @@ const stored = (projectId: string, command: string, revision = `${command}-rev`)
   revision,
 });
 
-function draftFixture(initial?: StoredSettings<Command>) {
+function draftFixture(
+  initial?: StoredSettings<Command>,
+  rebase?: (value: Command, from: Command, onto: Command) => Command,
+) {
   type Pending = {
     request: SettingsSaveRequest<Command>;
     reply: (outcome: SettingsSaveOutcome<Command>) => Promise<void>;
@@ -34,6 +37,7 @@ function draftFixture(initial?: StoredSettings<Command>) {
         return id === undefined ? undefined : storedSettingsScope(id);
       },
       stored: host,
+      ...(rebase ? { rebase } : {}),
       save: (request) => new Promise((resolve) => {
         saves.push({
           request,
@@ -134,18 +138,50 @@ describe("settings drafts", () => {
     expect(f.sent()[1]).toEqual(["a", "typed again", "A-rev"]);
   });
 
-  it("keeps the typed text on a conflict and sends the next edit on the new baseline", async () => {
+  it.each([
+    { host: "whole values", rebase: undefined },
+    { host: "single fields", rebase: (value: Command) => value },
+  ])("asks after a conflict with nothing typed meanwhile and acts on the answer's revision ($host)", async ({ rebase }) => {
+    const theirs = stored("a", "theirs");
+    const conflicted = async () => {
+      const f = draftFixture(stored("a", "A"), rebase);
+      f.type("mine");
+      await vi.advanceTimersByTimeAsync(400);
+      await f.saves[0]!.reply({ status: "conflict", value: theirs.value, revision: theirs.revision });
+      f.host(theirs);
+      expect(f.draft.changedElsewhere()).toBe(true);
+      f.type("mine too");
+      await vi.advanceTimersByTimeAsync(800);
+      expect(f.text()).toBe("mine too");
+      expect(f.saves).toHaveLength(1);
+      return f;
+    };
+
+    const replaced = await conflicted();
+    replaced.draft.replaceForeign();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(replaced.sent()[1]).toEqual(["a", "mine too", "theirs-rev"]);
+    expect(replaced.saves[1]!.request.baseline).toEqual({ command: "theirs" });
+
+    const discarded = await conflicted();
+    discarded.draft.discard();
+    flush();
+    expect(discarded.text()).toBe("theirs");
+    expect(discarded.draft.changedElsewhere()).toBe(false);
+    discarded.type("next");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(discarded.sent()[1]).toEqual(["a", "next", "theirs-rev"]);
+  });
+
+  it("is settled when a conflict answers with the text on screen", async () => {
     const f = draftFixture(stored("a", "A"));
-    f.type("mine");
+    f.type("same");
     await vi.advanceTimersByTimeAsync(400);
-    await f.saves[0]!.reply({ status: "conflict", value: { command: "theirs" }, revision: "theirs-rev" });
-    expect(f.text()).toBe("mine");
-    await vi.advanceTimersByTimeAsync(800);
-    expect(f.saves).toHaveLength(1);
-    f.type("mine too");
+    await f.saves[0]!.reply({ status: "conflict", value: { command: "same" }, revision: "theirs-rev" });
+    expect(f.draft.changedElsewhere()).toBe(false);
+    f.type("next");
     await vi.advanceTimersByTimeAsync(400);
-    expect(f.sent()[1]).toEqual(["a", "mine too", "theirs-rev"]);
-    expect(f.saves[1]!.request.baseline).toEqual({ command: "theirs" });
+    expect(f.sent()[1]).toEqual(["a", "next", "theirs-rev"]);
   });
 
   it("never sends text over a revision stored elsewhere until the person decides", async () => {

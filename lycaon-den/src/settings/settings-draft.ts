@@ -95,11 +95,12 @@ export function createSettingsDraft<T>(options: Options<T>) {
   const advance = (draft: ScopeDraft<T>, next: Snapshot): boolean => {
     const text = JSON.stringify(draft.value);
     if (draft.base.json === next.json) {
-      if (!draft.foreign && sameSnapshot(draft.base, next)) return false;
+      if (draft.foreign) draft.held = false;
+      else if (sameSnapshot(draft.base, next)) return false;
     } else if (text === draft.base.json || text === next.json) {
       draft.value = parse(next.json);
       draft.held = false;
-    } else if (options.rebase) {
+    } else if (options.rebase && !draft.foreign) {
       draft.value = options.rebase(draft.value, parse(draft.base.json), parse(next.json));
     } else {
       // Without revisions the text stays on the value it was made on.
@@ -125,11 +126,12 @@ export function createSettingsDraft<T>(options: Options<T>) {
     }
     const answer: Snapshot = { json: JSON.stringify(outcome.value), revision: outcome.revision };
     if (outcome.status === "conflict") {
-      if (!unchanged && answer.revision !== undefined) {
+      draft.held = JSON.stringify(draft.value) !== answer.json;
+      if (draft.held && answer.revision !== undefined) {
         draft.foreign = answer;
         return;
       }
-      draft.held = true;
+      draft.foreign = undefined;
     } else {
       draft.held = false;
       if (unchanged) draft.value = parse(answer.json);
