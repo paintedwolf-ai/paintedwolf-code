@@ -664,6 +664,10 @@ func TestCardCoversOnlyTheStagesItShowed(t *testing.T) {
 		// A stage belongs to the directory its text gives.
 		"written directory":         {"cat a.txt; cd sub; cat a.txt; cd ..; cat a.txt", 1},
 		"subshell directory":        {"(cd sub; cat a.txt); D=$(cd sub && pwd); cat a.txt | cat -n; cat a.txt", 1},
+		"pipeline sides":            {"cd sub | cat a.txt; cat a.txt | cd sub; cat a.txt", 1},
+		"background directory":      {"cd sub & wait; cat a.txt", 1},
+		"words from a directory":    {"for i in $(cd sub; pwd); do cat a.txt; done", 1},
+		"function not yet called":   {"f() { cd sub; }; cat a.txt", 1},
 		"back to the last one":      {"cd sub; cat a.txt; cd -; cat a.txt", 1},
 		"directory from a variable": {`cat a.txt; D=sub; cd "$D"; cat a.txt`, 2},
 		"directory after a loop":    {"for i in 1 2; do cat a.txt; cd sub; done; cat a.txt", 1},

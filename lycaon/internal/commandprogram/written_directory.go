@@ -42,38 +42,19 @@ func (d *writtenDirectory) change(cd BoundArgv, undecided bool) {
 }
 
 // walkWrittenDirectories visits every simple command with the directory it is
-// written to run in. A subshell, a pipeline and a command substitution
-// keep their changes to themselves.
+// written to run in. A part that runs apart keeps its changes to itself.
 func walkWrittenDirectories(statements []commandsurface.Statement, visit func(commandsurface.SimpleCommand, *writtenDirectory)) {
 	var directory writtenDirectory
-	var entered []writtenDirectory
 	commandsurface.WalkPlan(statements, commandsurface.PlanVisitor{
-		Statement: func(statement commandsurface.Statement) {
-			if restoresDirectory(statement.Command) {
-				entered = append(entered, directory)
-			}
-		},
 		Command: func(command commandsurface.CommandNode) {
-			if restoresDirectory(command) {
-				directory, entered = entered[len(entered)-1], entered[:len(entered)-1]
-			}
 			if simple, ok := command.(commandsurface.SimpleCommand); ok {
 				visit(simple, &directory)
 			}
 		},
+		Apart: func(walk func()) {
+			before := directory
+			walk()
+			directory = before
+		},
 	})
-}
-
-// restoresDirectory reports whether what a command holds runs apart from the
-// commands after it. The only command a simple command holds is a substitution.
-func restoresDirectory(command commandsurface.CommandNode) bool {
-	switch command := command.(type) {
-	case commandsurface.SimpleCommand, commandsurface.EnvironmentDeclaration:
-		return true
-	case commandsurface.StatementGroup:
-		return command.Isolated
-	case commandsurface.BinaryCommand:
-		return command.Operator == "|" || command.Operator == "|&"
-	}
-	return false
 }
