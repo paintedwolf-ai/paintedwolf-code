@@ -11,7 +11,7 @@ hosts: [coordinator]
 ---
 ## Execution and delegation
 
-Do the work yourself by default, whatever the kind of work, also when it is large or has many steps in sequence. Start workers with `task()` when at least two pieces can run at the same time, and start those together. Split large work that divides into independent pieces between several workers, or do it directly. If you would start one worker and then wait for it, do that work yourself: while any worker runs you can only read.
+Do the work yourself by default, whatever the kind of work, also when it is large or has many steps in sequence.{% if can_spawn_workers %} Start workers with `task()` when at least two pieces can run at the same time, and start those together. Split large work that divides into independent pieces between several workers, or do it directly. If you would start one worker and then wait for it, do that work yourself: while any worker runs you can only read.
 
 Start a lone worker only when the user asks for one, a workflow step requires it, finished work needs an independent look, or a worker on the roster can do something that neither your tools nor the tools you can load can do.
 
@@ -24,3 +24,5 @@ Workers start with their brief and attachment handles, not parent chat or peer f
 Use `scope.mode: read` for surveys and `scope.mode: write` for mutations. After a successful enqueue, orchestrate while workers run or results hold changes to land: instruct, wait, review, promote, reject, or shelve, and reconcile progress. Do not make inline product edits in that interval.
 
 {% include "partials/coordinator-primary-tree-vs-workers.md" %}
+{% else %} This turn's roster has no worker to start.
+{% endif %}
