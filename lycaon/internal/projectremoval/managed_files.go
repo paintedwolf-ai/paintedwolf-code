@@ -13,9 +13,14 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+var errLifecycleBusy = errors.New("managed project cleanup deferred while backup or publication is active")
+
 // ManagedFiles binds cleanup to an operation marker inside the original managed directory.
 // The moved directory remains operation-owned even if deleting its leaves is interrupted.
-type ManagedFiles struct{ DataDir string }
+type ManagedFiles struct {
+	DataDir   string
+	removeAll func(*os.Root, string) error
+}
 
 func (m ManagedFiles) paths(projectID, operationID string) (string, string, error) {
 	if _, err := uuid.Parse(operationID); err != nil || !filepath.IsLocal(projectID) || filepath.Base(projectID) != projectID || projectID == "." {
@@ -48,9 +53,6 @@ func (m ManagedFiles) Prepare(ctx context.Context, projectID, operationID string
 	if err != nil {
 		return err
 	}
-	lock := bloblifecycle.ForDevice(base)
-	lock.Lock()
-	defer lock.Unlock()
 	info, err := root.Lstat(original)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -103,44 +105,66 @@ func (m ManagedFiles) Remove(ctx context.Context, projectID, operationID string,
 	if err != nil {
 		return wire.ManagedFilesStatePending, err
 	}
-	lock := bloblifecycle.ForDevice(base)
-	lock.Lock()
-	defer lock.Unlock()
 	if _, err := root.Lstat(staged); errors.Is(err, os.ErrNotExist) {
 		if !projectDeleted {
 			return wire.ManagedFilesStateRetained, nil
 		}
-		info, err := root.Lstat(original)
-		if errors.Is(err, os.ErrNotExist) {
+		if _, err := root.Lstat(original); errors.Is(err, os.ErrNotExist) {
 			return wire.ManagedFilesStateRemoved, nil
-		}
-		if err != nil {
+		} else if err != nil {
 			return wire.ManagedFilesStatePending, err
-		}
-		if !info.IsDir() {
-			return wire.ManagedFilesStateRetained, nil
-		}
-		marker, err := root.Lstat(filepath.Join(original, ".removal-"+operationID))
-		if errors.Is(err, os.ErrNotExist) {
-			return wire.ManagedFilesStateRetained, nil
-		}
-		if err != nil {
-			return wire.ManagedFilesStatePending, err
-		}
-		if !marker.Mode().IsRegular() {
-			return wire.ManagedFilesStateRetained, nil
 		}
 		if err := root.MkdirAll(filepath.Dir(staged), 0700); err != nil {
 			return wire.ManagedFilesStatePending, err
 		}
-		if err := root.Rename(original, staged); err != nil {
-			return wire.ManagedFilesStatePending, err
+		lock := bloblifecycle.ForDevice(base)
+		if !lock.TryLock() {
+			return wire.ManagedFilesStatePending, errLifecycleBusy
+		}
+		state, stageErr := stageForRemovalLocked(root, original, staged, operationID)
+		lock.Unlock()
+		if stageErr != nil || state != wire.ManagedFilesStatePending {
+			return state, stageErr
 		}
 	} else if err != nil {
 		return wire.ManagedFilesStatePending, err
 	}
-	if err := root.RemoveAll(staged); err != nil {
+	if err := m.deleteStaged(root, staged); err != nil {
 		return wire.ManagedFilesStatePending, err
 	}
 	return wire.ManagedFilesStateRemoved, nil
+}
+
+func stageForRemovalLocked(root *os.Root, original, staged, operationID string) (wire.ManagedFilesState, error) {
+	info, err := root.Lstat(original)
+	if errors.Is(err, os.ErrNotExist) {
+		return wire.ManagedFilesStateRemoved, nil
+	}
+	if err != nil {
+		return wire.ManagedFilesStatePending, err
+	}
+	if !info.IsDir() {
+		return wire.ManagedFilesStateRetained, nil
+	}
+	marker, err := root.Lstat(filepath.Join(original, ".removal-"+operationID))
+	if errors.Is(err, os.ErrNotExist) {
+		return wire.ManagedFilesStateRetained, nil
+	}
+	if err != nil {
+		return wire.ManagedFilesStatePending, err
+	}
+	if !marker.Mode().IsRegular() {
+		return wire.ManagedFilesStateRetained, nil
+	}
+	if err := root.Rename(original, staged); err != nil {
+		return wire.ManagedFilesStatePending, err
+	}
+	return wire.ManagedFilesStatePending, nil
+}
+
+func (m ManagedFiles) deleteStaged(root *os.Root, staged string) error {
+	if m.removeAll != nil {
+		return m.removeAll(root, staged)
+	}
+	return root.RemoveAll(staged)
 }
