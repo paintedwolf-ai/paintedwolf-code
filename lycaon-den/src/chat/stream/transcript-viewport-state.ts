@@ -30,6 +30,13 @@ function notifyViewportRetirement(target: TranscriptViewportRetirement): void {
 }
 
 let windowLabel = "main";
+let lastTouchedAt = 0;
+
+function nextTouchedAt(): number {
+  const now = Date.now();
+  lastTouchedAt = now > lastTouchedAt ? now : lastTouchedAt + 1;
+  return lastTouchedAt;
+}
 
 export async function resolveTranscriptViewportWindowLabel(): Promise<void> {
   if (!isTauriRuntime()) {
@@ -269,7 +276,7 @@ export function persistTranscriptViewportSnapshot(
   ) {
     return;
   }
-  const touchedAt = Date.now();
+  const touchedAt = nextTouchedAt();
   const bySession = newest(
     {
       ...(current?.byWindow[windowLabel]?.bySession ?? {}),
