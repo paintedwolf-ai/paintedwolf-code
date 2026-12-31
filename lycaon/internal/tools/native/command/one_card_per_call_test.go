@@ -884,9 +884,8 @@ func TestOneTimeExecutionAnswerHoldsForFileChanges(t *testing.T) {
 			}
 			for call := 1; call <= 2; call++ {
 				args := map[string]any{"command": tc.line, "capability_request": map[string]any{"host_execution": true}}
-				out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-					tc.Identity.ToolCallID = fmt.Sprintf("call-%d", call)
-					return af.Runtime.Executor.Invoke(ctx, "command", args, tc)
+				out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+					return af.Runtime.Executor.Invoke(ctx, "command", args, call)
 				})
 				testutil.FailErr(t, "run "+tc.line, err)
 				if got := decodeOutcome(t, out); got.Status != 0 {

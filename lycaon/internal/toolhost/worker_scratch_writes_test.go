@@ -185,6 +185,10 @@ func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
 		}
 		source := strings.ReplaceAll(form, "%", target)
 		out, err := f.Call(t, t.Context(), source)
+		// A wait that ran out ends the program, and the call fails with it.
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(cause, context.DeadlineExceeded) {
+			return source, "", command.ProgramOutcome{Status: 1, Stderr: err.Error()}
+		}
 		testutil.FailErr(t, "run program", err)
 		return source, filepath.Join(f.api.Path, target), decodeProgramOutcome(t, out)
 	}
