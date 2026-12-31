@@ -8,6 +8,10 @@ import (
 )
 
 func uniqueReviewKeys(raw []byte) error {
+	return validateStrictJSONKeys(raw, nil)
+}
+
+func validateStrictJSONKeys(raw []byte, allowedTopLevel map[string]bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	var objects []map[string]bool
 	var keys []bool
@@ -45,10 +49,13 @@ func uniqueReviewKeys(raw []byte) error {
 		if keys[last] {
 			key, ok := token.(string)
 			if !ok {
-				return fmt.Errorf("review key is not a string")
+				return fmt.Errorf("json key is not a string")
+			}
+			if last == 0 && allowedTopLevel != nil && !allowedTopLevel[key] {
+				return fmt.Errorf("unknown or invalid key %q", key)
 			}
 			if objects[last][key] {
-				return fmt.Errorf("duplicate review key %q", key)
+				return fmt.Errorf("duplicate key %q", key)
 			}
 			objects[last][key] = true
 		}

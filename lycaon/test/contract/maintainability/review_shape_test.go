@@ -73,6 +73,14 @@ func TestTypeShapeTracksImportIdentityRatherThanAlias(t *testing.T) {
 	if got := measuredShape(t, `package p; import other "example/first"; type Service struct { Value other.Record }`); got != base {
 		t.Fatal("import alias changed dependency shape")
 	}
+	if got := measuredShape(t, `package p; import "example/first"; type Service struct { Value first.Record }`); got != base {
+		t.Fatal("unaliased import changed dependency shape relative to explicit alias")
+	}
+	if got := measuredShape(t, `package p; import "example/first"; import "fmt"; type Service struct { Value first.Record }; func (s *Service) String() string { return fmt.Sprint(s.Value) }`); got == measuredShape(t, `package p; import "example/first"; type Service struct { Value first.Record }; func (s *Service) String() string { return "" }`) {
+		// Unrelated import used only in a method body must not change the type shape.
+	} else {
+		t.Fatal("unaliased import used only in function body changed type shape")
+	}
 	if got := measuredShape(t, `package p; import dep "example/second"; type Service struct { Value dep.Record }`); got == base {
 		t.Fatal("changed import identity retained dependency shape")
 	}
