@@ -14,13 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -314,30 +312,14 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	testutil.FailErr(t, "open approval store", err)
 	testutil.FailErr(t, "set balanced posture", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
 	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-	writeReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register write", writeReg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		t.Fatal("unexpected write dispatch: expected creation refusal before checkpoint")
-		return "", nil
-	}))
-	writeBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{
-		ID:    "implement",
-		Tools: map[string]bool{"write": true},
-	}})
-	execCreationRefused := toolexecution.NewExecutor(
-		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(writeBoundary), ruleGate),
-		writeReg,
-		"implement",
-	)
+	execCreationRefused := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		return "", tc.Files.FileChangeReview(ctx, []tools.FileChange{{Path: uncreatableTarget}})
+	})
 	execCreationRefused.Approvals.SetCheckpointManager(ctx, batch6StubCheckpointManager{}, ruleGate)
 	t.Cleanup(func() { _ = execCreationRefused.Approvals.ReleaseEgressResolver(context.Background()) })
-	writeContract, ok := toolcontract.Lookup("write")
-	if !ok {
-		t.Fatal("write tool contract missing")
-	}
-	writeTC := baseTC
-	writeTC.Invocation.Contract = writeContract
-	writeTC.Identity.ProjectID = "batch6-proj"
-	_, err = execCreationRefused.Invoke(ctx, "write", map[string]any{"path": uncreatableTarget, "content": "hi"}, writeTC)
+	createTC := baseTC
+	createTC.Identity.ProjectID = "batch6-proj"
+	_, err = execCreationRefused.Invoke(ctx, "command", map[string]any{"command": "echo hi"}, createTC)
 	witnesses.record(t,
 		"creation unavailable parent before approval",
 		err,
