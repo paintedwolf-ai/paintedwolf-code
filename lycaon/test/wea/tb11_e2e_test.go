@@ -109,7 +109,6 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
 	return nil
 }
-func (s *stubMergeStore) ClearWorkerWorkspace(context.Context, string) error { return nil }
 
 // tb11ApprovalGate requires human tool_approval on every evaluated action so the
 // real toolexecution.Executor -> hitl.Checkpoints -> ResolveApprovalOption ->
