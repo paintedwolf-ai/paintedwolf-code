@@ -122,7 +122,6 @@ func TestTaskStacksOnTheRoundThatDeliveredTheResult(t *testing.T) {
 	f.run("instruct_worker", map[string]any{"worker": "producer", "instructions": "Correct the source."})
 	f.drain()
 	second := f.result("producer", 2)
-	f.account("Corrected the source.")
 	if first.ResultID == second.ResultID || first.JobID == second.JobID {
 		t.Fatalf("rounds share a result: first %+v, second %+v", first, second)
 	}
@@ -141,7 +140,6 @@ func TestTaskStacksOnTheRoundThatDeliveredTheResult(t *testing.T) {
 		f.scripts.Push("implementer", read, delivers("complete", "Read source."))
 		f.run("task", args)
 		f.drain()
-		f.account("Read the source.")
 		child := f.worker(name).Worker.ChildSessionID
 		if out := f.readOutcome(child, read.ID); out.Status != 0 || out.Stdout != start.want {
 			t.Fatalf("worker on the %s result read %+v, want %q", name, out, start.want)
@@ -153,6 +151,7 @@ func TestWorkerRowStacksOnTheNamedResult(t *testing.T) {
 	f, first := pendingSource(t, "stacked-row")
 	wiring.AttachDefaultAmbient(t, f.h, f.ctx, f.sess.ID)
 	testutil.FailErr(t, "orient coordinator", f.h.Workflows.Manager.Fanout.RecordBoardOrientReady(f.ctx, f.sess.ID, "stacked-row"))
+	f.run("update_progress", f.h.ProgressUpdateArgs(t, f.ctx, f.sess.ID, "## Progress\n- [x] Changed the source.\n- [ ] Copy the source.\n"))
 	insert := func(handle string) string {
 		return `sqlite3 "$db/records.db" "INSERT INTO workers(name,agent_type,brief,scope) VALUES ('consumer','implementer','{\"goal\":\"Copy the source.\",\"done_when\":[\"copy.txt has the source.\"]}','{\"mode\":\"write\",\"paths\":[\"copy.txt\"],\"base_overlay_id\":\"` + handle + `\"}')"`
 	}
