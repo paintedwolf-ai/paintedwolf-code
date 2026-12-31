@@ -3,8 +3,8 @@
 
 Product read/write on the project tree.
 
-- **Read:** `{{ read_globs|join:"`, `" }}`
-- **Write:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 - Project instruction, skill, prompt, rule, workflow, and settings files are writable under approval; they ask before they change.
 
 ### Rules

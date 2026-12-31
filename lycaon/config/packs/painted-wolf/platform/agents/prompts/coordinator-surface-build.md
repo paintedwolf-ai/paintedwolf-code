@@ -1,8 +1,8 @@
 {% if has_file_tools %}
 ## Path scopes (build posture)
 
-- **Read:** `{{ read_globs|join:"`, `" }}`
-- **Write:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 
 ### Discovery
 

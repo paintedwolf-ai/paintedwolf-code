@@ -2,7 +2,7 @@
 
 Read-heavy coordinator path policy for specify-mode chat.
 
-- **Read paths:** `{{ read_globs|join:"`, `" }}`
-- **Write paths:** `{{ write_globs|join:"`, `" }}`
+{% include "partials/coordinator-read-scope.md" %}
+{% include "partials/coordinator-write-scope.md" %}
 
 Spec posture blocks delegation and state tools until plan workflow gates allow — branch on `SPEC_POSTURE_*` codes.
