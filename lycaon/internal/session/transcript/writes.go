@@ -38,11 +38,22 @@ func (m *Service) AppendOnce(ctx context.Context, sessionID string, msg api.Mess
 	if readErr != nil {
 		return errors.Join(err, readErr)
 	}
-	if stored.Role != msg.Role || stored.Kind != msg.Kind || stored.HostSignalID != msg.HostSignalID ||
+	if stored.Role != msg.Role || !sameAppendOnceKind(msg.Role, stored.Kind, msg.Kind) || stored.HostSignalID != msg.HostSignalID ||
 		stored.Content != m.ScreenSessionText(ctx, sessionID, msg.Content) {
 		return fmt.Errorf("a different message is stored: %w", err)
 	}
 	return nil
+}
+
+func sameAppendOnceKind(role api.MessageRole, stored, incoming api.MessageKind) bool {
+	if stored == incoming {
+		return true
+	}
+	if role != api.MessageRoleUser {
+		return false
+	}
+	return (stored == "" && incoming == api.MessageKindUserContinuation) ||
+		(stored == api.MessageKindUserContinuation && incoming == "")
 }
 
 func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {

@@ -2,10 +2,13 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/enginepaths"
+	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -35,6 +38,11 @@ func (b *branchWorkspace) ValidateMeta(ctx context.Context) error {
 		return err
 	}
 	_, err := workspace.LoadBranchLayout(b.branchRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Stat(b.branchRoot); statErr == nil {
+			return fmt.Errorf("branch metadata missing for %s", b.branchRoot)
+		}
+	}
 	return err
 }
 

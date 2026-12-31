@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -263,6 +264,7 @@ func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps 
 	mgr := session.NewHost(st, session.Models{Client: client, Limits: limits}, reg)
 	mgr.SetProjectRegistry(project.NewSQLRegistry(sqlDB))
 	mgr.SetProgressStore(prog)
+	mgr.SetWorkerQueue(worker.NewSQLServices(sqlDB, 1).Tasks, nil, nil)
 	mgr.Workers.State.SetWorkerFacts(workeroutcomes.WorkerFactsPort{Records: workerrecords.New(sqlDB)})
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true

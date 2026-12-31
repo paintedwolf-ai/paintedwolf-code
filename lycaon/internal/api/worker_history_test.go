@@ -182,7 +182,7 @@ func (e *workerHistoryTestEnv) enqueueHistoryJob(t *testing.T, jobID string, sta
 	ctx := t.Context()
 	t.Helper()
 	var res *wire.WorkerResult
-	if status == wire.WorkerStatusComplete {
+	if status == wire.WorkerStatusComplete || len(private.ChangedPaths) > 0 {
 		res = &wire.WorkerResult{
 			Status:           "complete",
 			ChangeReport:     &private,

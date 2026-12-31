@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestReleasedWorkerHistoryAndDecisions(t *testing.T) {
@@ -25,6 +27,12 @@ func TestReleasedWorkerHistoryAndDecisions(t *testing.T) {
 		reg := tools.NewDefaultRegistry()
 		testutil.FailErr(t, "register worker tools", worker.RegisterWorkerTools(reg, worker.WorkerToolDeps{
 			Ops: ops, Queue: services.Queue, Tasks: services.Tasks, Plan: plantest.New(t, plantest.Deps(records)),
+			ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief wire.WorkerTaskCharter, task *wire.WorkerTask) (string, error) {
+				if task != nil && task.Prompt != "" {
+					return task.Prompt, nil
+				}
+				return brief.Goal, nil
+			},
 		}))
 		actor := workerrecords.Actor{SessionID: "coord", PrincipalID: "coord", Role: workerrecords.RoleCoordinator}
 		workers, err := records.Workers(ctx, actor)
