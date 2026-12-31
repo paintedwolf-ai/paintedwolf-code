@@ -71,6 +71,7 @@ func (r errorReader) Read([]byte) (int, error) { return 0, r.err }
 
 func TestExplicitDriverSelectionDoesNotCreateVendorEnvironment(t *testing.T) {
 	root := configFixture(t, `{"format_version":1,"mesa_icds":["/nix/mesa.json"]}`)
+	missingMarker := filepath.Join(t.TempDir(), "opengl-driver")
 	for _, test := range []struct {
 		name, current, alternate, want string
 	}{
@@ -82,7 +83,7 @@ func TestExplicitDriverSelectionDoesNotCreateVendorEnvironment(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("VK_DRIVER_FILES", test.current)
 			t.Setenv("VK_ICD_FILENAMES", test.alternate)
-			values, cleanup, err := Prepare(root)
+			values, cleanup, err := prepare(root, missingMarker)
 			testutil.FailErr(t, "preserve explicit driver selection", err)
 			cleanup()
 			if (test.want == "" && len(values) != 0) ||
@@ -91,6 +92,17 @@ func TestExplicitDriverSelectionDoesNotCreateVendorEnvironment(t *testing.T) {
 			}
 		})
 	}
+	t.Run("opengl_driver_marker_present", func(t *testing.T) {
+		presentMarker := t.TempDir()
+		t.Setenv("VK_DRIVER_FILES", "")
+		t.Setenv("VK_ICD_FILENAMES", "/custom/driver.json")
+		values, cleanup, err := prepare(root, presentMarker)
+		testutil.FailErr(t, "skip vendor environment when opengl-driver marker exists", err)
+		cleanup()
+		if len(values) != 0 {
+			t.Fatalf("driver environment with present marker = %v; want empty", values)
+		}
+	})
 }
 
 func TestDriverTrustRejectsUserFilesAndLinks(t *testing.T) {
