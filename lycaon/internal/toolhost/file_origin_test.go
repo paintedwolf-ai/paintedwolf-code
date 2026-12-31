@@ -69,12 +69,20 @@ func startOriginRepository(t *testing.T, f *programtest.Fixture) {
 	gittest.Run(t, f.Dir, "commit", "-q", "-m", "start")
 }
 
+// originFile names a file of the project's folder or of the session's own.
+func originFile(f *programtest.Fixture, path string) evidence.OriginFile {
+	if strings.HasPrefix(path, "@scratch") {
+		return evidence.FileInSession(f.Session, path, "")
+	}
+	return evidence.FileInRoot("r1", path)
+}
+
 // recordOrigin leaves what an earlier download, or for a folder a clone, recorded.
 func recordOrigin(t *testing.T, f *programtest.Fixture, path, url string, folder bool) {
 	t.Helper()
 	_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
-		SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
-	}, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: path, Folder: folder, URLs: []string{url}}}})
+		SessionID: f.Session, ChatSessionID: f.Session,
+	}, evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: originFile(f, path), Folder: folder, URLs: []string{url}}}})
 	testutil.FailErr(t, "record the origin of "+path, err)
 }
 
@@ -437,9 +445,9 @@ func TestOriginsStagedBeforeARestartAreRecorded(t *testing.T) {
 	if len(keys) != 1 || keys[0].State != "staged" {
 		t.Fatalf("pending publications = %v, want one staged move", keys)
 	}
-	before, err := f.Runtime.Provenance.ExternalCustody(t.Context(), f.Session, f.Dir, keys[0].ProgramID)
+	before, err := f.Runtime.Provenance.ExternalCustody(t.Context(), f.Session, keys[0].ProgramID)
 	testutil.FailErr(t, "read origins excluding pending move", err)
-	if before.Of("moved/code.txt", nil).Held || !slices.Equal(before.Of("repo/code.txt", nil).URLs, []string{repoURL}) {
+	if before.Of(originFile(f, "moved/code.txt"), nil).Held || !slices.Equal(before.Of(originFile(f, "repo/code.txt"), nil).URLs, []string{repoURL}) {
 		t.Fatal("move already visible without the staged publication")
 	}
 	f.Runtime.Provenance = sessionstore.NewSQL(f.Database).Evidence
@@ -494,10 +502,10 @@ func TestArchiveStopInStagingReopensWithDatabaseAndFilesOnly(t *testing.T) {
 
 func assertFileOrigins(t *testing.T, f *programtest.Fixture, want map[string]string) {
 	t.Helper()
-	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, origin := range want {
-		if urls := slices.Sorted(slices.Values(custody.Of(path, nil).URLs)); strings.Join(urls, " ") != origin {
+		if urls := slices.Sorted(slices.Values(custody.Of(originFile(f, path), nil).URLs)); strings.Join(urls, " ") != origin {
 			t.Errorf("origin of %s = %v, want %q", path, urls, origin)
 		}
 	}
@@ -507,7 +515,7 @@ type unreadableOrigins struct{ command.ProgramProvenance }
 
 var errOriginsUnreadable = errors.New("origins cannot be read")
 
-func (unreadableOrigins) ExternalCustody(context.Context, string, string, string) (evidence.RecordedOrigins, error) {
+func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
 	return nil, errOriginsUnreadable
 }
 
@@ -591,10 +599,10 @@ func projectFiles(t *testing.T, dir string) map[string]string {
 
 func assertFileExternalContent(t *testing.T, f *programtest.Fixture, want map[string]evidence.ExternalContent) {
 	t.Helper()
-	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, f.Dir, "")
+	custody, err := sessionstore.NewSQL(f.Database).Evidence.ExternalCustody(t.Context(), f.Session, "")
 	testutil.FailErr(t, "read the origins", err)
 	for path, expected := range want {
-		got := custody.Of(path, nil)
+		got := custody.Of(originFile(f, path), nil)
 		gotURLs := slices.Sorted(slices.Values(got.URLs))
 		wantURLs := slices.Sorted(slices.Values(expected.URLs))
 		if got.Held != expected.Held || !slices.Equal(gotURLs, wantURLs) {
@@ -623,11 +631,11 @@ func TestMoveAndCopyRealOperandsPreserveExternalContentWithAndWithoutURL(t *test
 				testutil.FailErr(t, "write marked/clean.txt", os.WriteFile(filepath.Join(f.Dir, "marked", "clean.txt"), []byte("clean\n"), 0o600))
 				testutil.FailErr(t, "write src.txt", os.WriteFile(filepath.Join(f.Dir, "src.txt"), []byte("src\n"), 0o600))
 				_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{
-					SessionID: f.Session, ChatSessionID: f.Session, ProjectDir: f.Dir,
+					SessionID: f.Session, ChatSessionID: f.Session,
 				}, evidence.ProgramHTTPProvenance{
 					Origins: []evidence.FileOrigin{
-						{Path: "src.txt", External: variant.content.Held, URLs: variant.content.URLs},
-						{Path: "marked/ext.txt", External: variant.content.Held, URLs: variant.content.URLs},
+						{File: originFile(f, "src.txt"), External: variant.content.Held, URLs: variant.content.URLs},
+						{File: originFile(f, "marked/ext.txt"), External: variant.content.Held, URLs: variant.content.URLs},
 					},
 				})
 				testutil.FailErr(t, "record origins", err)

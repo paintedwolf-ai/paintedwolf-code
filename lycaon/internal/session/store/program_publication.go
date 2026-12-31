@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 const (
@@ -55,8 +56,8 @@ func (i programPublicationIntent) requireStatedOrigins() error {
 		return fmt.Errorf("program publication intent has no list of file origins")
 	}
 	for _, origin := range i.Provenance.Origins {
-		if origin.Path == "" || origin.URLs == nil {
-			return fmt.Errorf("program publication intent has an incomplete origin for %q", origin.Path)
+		if !origin.File.Named() || origin.URLs == nil {
+			return fmt.Errorf("program publication intent has an incomplete origin for %q", origin.File)
 		}
 	}
 	return nil
@@ -97,6 +98,9 @@ func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evide
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
+	if err := requirePlacedOrigins(ctx, q, target.SessionID, prov); err != nil {
+		return err
+	}
 	key := db.GetProgramPublicationParams{SessionID: target.SessionID, ProgramID: prov.ProgramID}
 	row, err := q.GetProgramPublication(ctx, key)
 	if err != nil {
@@ -201,6 +205,9 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 	}
 	if intent.Target.SessionID != sessionID || intent.Provenance.ProgramID != programID {
 		return fmt.Errorf("program publication intent belongs to another program")
+	}
+	if err := intent.placeOrigins(ctx, s.queries); err != nil {
+		return err
 	}
 	unlock := intent.lock(s)
 	defer unlock()
@@ -311,24 +318,61 @@ func (ev *sqlEvidence) ListRecoverableProgramPublications(ctx context.Context, a
 // Both the pre-write journal and the staged publication page the entire
 // payload, including addresses. An archive can name one source many times.
 type programPublicationHeader struct {
-	Target           evidence.ProgramProvenanceTarget `json:"target"`
-	ProgramID        string                           `json:"program_id,omitempty"`
-	DirectWriteID    string                           `json:"direct_write_id,omitempty"`
-	Tool             string                           `json:"tool,omitempty"`
-	UntrustedContent bool                             `json:"untrusted_content,omitempty"`
-	PageCount        int                              `json:"page_count"`
-	OriginCount      int                              `json:"origin_count"`
+	Target           storedProvenanceTarget `json:"target"`
+	ProgramID        string                 `json:"program_id,omitempty"`
+	DirectWriteID    string                 `json:"direct_write_id,omitempty"`
+	Tool             string                 `json:"tool,omitempty"`
+	UntrustedContent bool                   `json:"untrusted_content,omitempty"`
+	PageCount        int                    `json:"page_count"`
+	OriginCount      int                    `json:"origin_count"`
+}
+
+type storedProvenanceTarget struct {
+	evidence.ProgramProvenanceTarget
+	// ProjectDir is in rows whose files are named from the writer's own folder.
+	ProjectDir string `json:",omitempty"`
 }
 
 type publicationPayload struct {
-	ObservedURLs []string                       `json:"observed_urls,omitempty"`
-	URLSets      [][]string                     `json:"url_sets,omitempty"`
-	Origins      []compactFileOrigin            `json:"origins"`
-	Announced    []evidence.AnnouncedUnpackFile `json:"announced,omitempty"`
+	ObservedURLs []string            `json:"observed_urls,omitempty"`
+	URLSets      [][]string          `json:"url_sets,omitempty"`
+	Origins      []compactFileOrigin `json:"origins"`
+	Announced    []storedUnpackFile  `json:"announced,omitempty"`
+}
+
+// storedOriginFile is an evidence.OriginFile whose session is the publication's own.
+type storedOriginFile struct {
+	Path     string `json:"p"`
+	RootID   string `json:"r,omitempty"`
+	AreaPath string `json:"a,omitempty"`
+}
+
+func storeOriginFile(file evidence.OriginFile) (storedOriginFile, error) {
+	stored := storedOriginFile{Path: file.String(), RootID: file.RootID(), AreaPath: file.AreaPath()}
+	for _, value := range []string{stored.Path, stored.RootID, stored.AreaPath} {
+		if len(value) > maxProgramPublicationOriginPageBytes || !utf8.ValidString(value) {
+			return storedOriginFile{}, fmt.Errorf("invalid publication path")
+		}
+	}
+	return stored, nil
+}
+
+func (f storedOriginFile) file(sessionID string) evidence.OriginFile {
+	if _, _, area := projectroot.SessionAddress(f.Path); area && f.RootID == "" {
+		return evidence.FileInSession(sessionID, f.Path, f.AreaPath)
+	}
+	return evidence.FileInRoot(f.RootID, f.Path)
+}
+
+type storedUnpackFile struct {
+	evidence.AnnouncedUnpackFile
+	Path     string `json:"path"`
+	RootID   string `json:"root_id,omitempty"`
+	AreaPath string `json:"area_path,omitempty"`
 }
 
 type compactFileOrigin struct {
-	Path                string         `json:"p"`
+	storedOriginFile
 	URLSet              *int           `json:"u"`
 	Folder              bool           `json:"f,omitempty"`
 	External            bool           `json:"e,omitempty"`
@@ -340,26 +384,31 @@ func (i programPublicationIntent) encode() (string, []string, string, error) {
 		return "", nil, "", err
 	}
 	p := i.Provenance
-	for _, value := range []string{i.Target.SessionID, i.Target.ChatSessionID, i.Target.ProjectDir, p.ProgramID, p.DirectWriteID, p.Tool} {
+	for _, value := range []string{i.Target.SessionID, i.Target.ChatSessionID, p.ProgramID, p.DirectWriteID, p.Tool} {
 		if !utf8.ValidString(value) {
 			return "", nil, "", fmt.Errorf("invalid publication identity")
 		}
 	}
 	payload := publicationPayload{
-		ObservedURLs: p.ObservedURLs, Announced: p.AnnouncedFiles,
-		Origins: make([]compactFileOrigin, 0, len(p.Origins)),
+		ObservedURLs: p.ObservedURLs,
+		Origins:      make([]compactFileOrigin, 0, len(p.Origins)),
 	}
-	for _, file := range payload.Announced {
-		if !utf8.ValidString(file.AbsPath) || !utf8.ValidString(file.Path) || !validAddresses(file.URLs) {
+	for _, file := range p.AnnouncedFiles {
+		stored, err := storeOriginFile(file.File)
+		if err != nil || !utf8.ValidString(file.AbsPath) || !validAddresses(file.URLs) {
 			return "", nil, "", fmt.Errorf("invalid unpack destination or addresses")
 		}
+		payload.Announced = append(payload.Announced, storedUnpackFile{
+			AnnouncedUnpackFile: file, Path: stored.Path, RootID: stored.RootID, AreaPath: stored.AreaPath,
+		})
 	}
 	if !validAddresses(p.ObservedURLs) {
 		return "", nil, "", fmt.Errorf("invalid observed addresses")
 	}
 	sets := make(map[string]int)
 	for _, origin := range p.Origins {
-		if len(origin.Path) > maxProgramPublicationOriginPageBytes || !utf8.ValidString(origin.Path) || !validAddresses(origin.URLs) {
+		stored, err := storeOriginFile(origin.File)
+		if err != nil || !validAddresses(origin.URLs) {
 			return "", nil, "", fmt.Errorf("invalid publication path or addresses")
 		}
 		key, err := json.Marshal(origin.URLs)
@@ -373,7 +422,7 @@ func (i programPublicationIntent) encode() (string, []string, string, error) {
 			sets[string(key)] = idx
 		}
 		payload.Origins = append(payload.Origins, compactFileOrigin{
-			Path: origin.Path, URLSet: &idx, Folder: origin.Folder, External: origin.External, ObservedCustodySeqs: origin.ObservedCustodySeqs,
+			storedOriginFile: stored, URLSet: &idx, Folder: origin.Folder, External: origin.External, ObservedCustodySeqs: origin.ObservedCustodySeqs,
 		})
 	}
 	body, err := json.Marshal(payload)
@@ -389,7 +438,7 @@ func (i programPublicationIntent) encode() (string, []string, string, error) {
 		pages = append(pages, string(page))
 	}
 	header, err := json.Marshal(programPublicationHeader{
-		Target: i.Target, ProgramID: p.ProgramID, DirectWriteID: p.DirectWriteID, Tool: p.Tool,
+		Target: storedProvenanceTarget{ProgramProvenanceTarget: i.Target}, ProgramID: p.ProgramID, DirectWriteID: p.DirectWriteID, Tool: p.Tool,
 		UntrustedContent: p.UntrustedContent, OriginCount: len(p.Origins), PageCount: len(pages),
 	})
 	if err != nil || len(header) > maxProgramPublicationIntentBytes {
@@ -452,31 +501,61 @@ func readPublication(headerJSON string, pages []string, digest string) (programP
 			return programPublicationIntent{}, fmt.Errorf("missing program publication address set")
 		}
 		origins = append(origins, evidence.FileOrigin{
-			Path: entry.Path, URLs: payload.URLSets[*entry.URLSet], Folder: entry.Folder,
+			File: entry.file(header.Target.SessionID), URLs: payload.URLSets[*entry.URLSet], Folder: entry.Folder,
 			External: entry.External, ObservedCustodySeqs: entry.ObservedCustodySeqs,
 		})
 	}
+	var announced []evidence.AnnouncedUnpackFile
+	for _, entry := range payload.Announced {
+		file := entry.AnnouncedUnpackFile
+		file.File = storedOriginFile{Path: entry.Path, RootID: entry.RootID, AreaPath: entry.AreaPath}.file(header.Target.SessionID)
+		announced = append(announced, file)
+	}
 	intent := programPublicationIntent{
-		Target: header.Target,
+		Target: header.Target.ProgramProvenanceTarget,
 		Provenance: evidence.ProgramHTTPProvenance{
 			ProgramID: header.ProgramID, DirectWriteID: header.DirectWriteID, Tool: header.Tool,
 			UntrustedContent: header.UntrustedContent, ObservedURLs: payload.ObservedURLs,
-			Origins: origins, AnnouncedFiles: payload.Announced,
+			Origins: origins, AnnouncedFiles: announced,
 		},
 	}
 	return intent, intent.requireStatedOrigins()
 }
 
+// placeOrigins names the folder of each file in a row that was written from its
+// session's own folder.
+func (i programPublicationIntent) placeOrigins(ctx context.Context, q *db.Queries) error {
+	if !i.Provenance.UnplacedFile().Named() {
+		return nil
+	}
+	roots, err := evidenceCitationRoots(ctx, q, i.Target.SessionID)
+	if err != nil {
+		return err
+	}
+	place := func(file *evidence.OriginFile) {
+		if file.Unplaced() {
+			*file = roots.OriginFile(i.Target.SessionID, file.String())
+		}
+	}
+	for at := range i.Provenance.Origins {
+		place(&i.Provenance.Origins[at].File)
+	}
+	for at := range i.Provenance.AnnouncedFiles {
+		place(&i.Provenance.AnnouncedFiles[at].File)
+	}
+	return nil
+}
+
 // Read the journal, staged publications and committed rows at the same
 // snapshot. Otherwise a transition between them can hide both records.
-func (ev *sqlEvidence) readOrigins(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.LedgerOrigins, error) {
+func (ev *sqlEvidence) readOrigins(ctx context.Context, sessionID, excludeWrite string) (evidence.LedgerOrigins, error) {
 	tx, err := ev.core.db.BeginReadTx(ctx)
 	if err != nil {
 		return evidence.LedgerOrigins{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := ev.core.queries.WithTx(tx)
-	roots, err := sessionCitationRoots(ctx, q, sessionID, projectDir)
+	roots, err := evidenceCitationRoots(ctx, q, sessionID)
 	if err != nil {
 		return evidence.LedgerOrigins{}, err
 	}
@@ -500,10 +579,13 @@ func addPendingOrigins(ctx context.Context, q *db.Queries, sessionID, excludeWri
 		if intent == nil {
 			continue
 		}
-		ledger.IncludePending(roots, intent.Provenance.Origins)
+		if err := intent.placeOrigins(ctx, q); err != nil {
+			return err
+		}
+		ledger.IncludePending(roots, sessionID, intent.Provenance.Origins)
 		for _, file := range intent.Provenance.AnnouncedFiles {
-			ledger.IncludePending(roots, []evidence.FileOrigin{{
-				Path: file.Path, External: true, URLs: intent.Provenance.ObservedURLs,
+			ledger.IncludePending(roots, sessionID, []evidence.FileOrigin{{
+				File: file.File, External: true, URLs: intent.Provenance.ObservedURLs,
 			}})
 		}
 	}
@@ -525,7 +607,10 @@ func addPendingOrigins(ctx context.Context, q *db.Queries, sessionID, excludeWri
 		if err != nil {
 			return err
 		}
-		ledger.IncludePending(roots, intent.Provenance.Origins)
+		if err := intent.placeOrigins(ctx, q); err != nil {
+			return err
+		}
+		ledger.IncludePending(roots, sessionID, intent.Provenance.Origins)
 	}
 	return nil
 }

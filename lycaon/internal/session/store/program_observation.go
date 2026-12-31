@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -121,7 +120,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 	if err != nil {
 		return writes, err
 	}
-	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, target.ProjectDir, prov, reservation.primary)
+	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, prov, reservation.primary)
 	if err != nil || !intent.sharesCustody() {
 		return writes, err
 	}
@@ -133,7 +132,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 		return writes, fmt.Errorf("program provenance spans different projects")
 	}
 	prov.UntrustedContent, prov.ObservedURLs = false, nil
-	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target.ProjectDir, prov, reservation.shared)
+	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, prov, reservation.shared)
 	return writes, err
 }
 
@@ -157,24 +156,11 @@ func (s *sqlCore) lockProvenanceTarget(sessionID, chatID string, shared bool) fu
 	}
 }
 
-func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID, projectDir string, prov evidence.ProgramHTTPProvenance, custodySeq int) ([]evidence.Record, error) {
-	roots, err := sessionCitationRoots(ctx, q, sessionID, projectDir)
-	if err != nil {
+func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID string, prov evidence.ProgramHTTPProvenance, custodySeq int) ([]evidence.Record, error) {
+	if err := requirePlacedOrigins(ctx, q, sessionID, prov); err != nil {
 		return nil, err
 	}
-	if len(prov.Origins) > 0 {
-		paths := make([]string, len(prov.Origins))
-		for i, origin := range prov.Origins {
-			paths[i] = origin.Path
-		}
-		translated := pathsFromFolder(roots, projectDir, paths)
-		origins := slices.Clone(prov.Origins)
-		for i := range origins {
-			origins[i].Path = translated[i]
-		}
-		prov.Origins = origins
-	}
-	recs := evidence.BuildProgramProvenanceRecordsForSession(roots, sessionID, prov)
+	recs := evidence.BuildProgramProvenanceRecordsForSession(sessionID, prov)
 	var inserted []evidence.Record
 	for i := range recs {
 		rec := &recs[i]
@@ -203,6 +189,20 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 		}
 	}
 	return inserted, nil
+}
+
+// requirePlacedOrigins refuses a file of which nothing says in which folder of the
+// project it is. Each session would take it for a file of its own folder.
+func requirePlacedOrigins(ctx context.Context, q *db.Queries, sessionID string, prov evidence.ProgramHTTPProvenance) error {
+	unplaced := prov.UnplacedFile()
+	if !unplaced.Named() {
+		return nil
+	}
+	roots, err := evidenceCitationRoots(ctx, q, sessionID)
+	if err != nil || len(roots.Roots) == 0 {
+		return err
+	}
+	return fmt.Errorf("the origin of %q names no folder", unplaced)
 }
 
 // EvidenceVersion must see the journal, staged writes and committed sequence
@@ -237,45 +237,8 @@ func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID, excludeWr
 }
 
 // ExternalCustody reads the session's record of files that came from outside.
-// Each spelling of a path finds its own folder's record and no other's.
-func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, projectDir, excludeWrite string) (evidence.RecordedOrigins, error) {
-	return ev.readOrigins(ctx, sessionID, projectDir, excludeWrite)
-}
-
-// ExternalCustodyForPaths returns the external content any of paths holds in sessionID.
-func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, projectDir string, paths []string) (evidence.ExternalContent, error) {
-	if len(paths) == 0 {
-		return evidence.ExternalContent{}, nil
-	}
-	origins, err := ev.readOrigins(ctx, sessionID, projectDir, "")
-	if err != nil {
-		return evidence.ExternalContent{}, err
-	}
-	var content evidence.ExternalContent
-	for _, path := range pathsFromFolder(origins.Roots, projectDir, paths) {
-		content.Add(origins.Of(path, nil))
-	}
-	return content, nil
-}
-
-// pathsFromFolder spells paths that are relative to projectDir for a session that
-// may work in another project folder, as a chat does for its worker. Absolute and
-// labeled paths already name their folder.
-func pathsFromFolder(roots evidence.CitationRoots, projectDir string, paths []string) []string {
-	folder := slices.IndexFunc(roots.Roots, func(root projectroot.RootRef) bool {
-		return filepath.Clean(root.Path) == filepath.Clean(projectDir)
-	})
-	if folder < 0 || roots.Roots[folder].ID == roots.ActiveRootID {
-		return paths
-	}
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "@") {
-			p = projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, roots.Roots[folder].ID, evidence.NormalizeLedgerPath(p))
-		}
-		out = append(out, p)
-	}
-	return out
+func (ev *sqlEvidence) ExternalCustody(ctx context.Context, sessionID, excludeWrite string) (evidence.RecordedOrigins, error) {
+	return ev.readOrigins(ctx, sessionID, excludeWrite)
 }
 
 // AbandonProgramPublication is the single operation for giving up a preparing
@@ -338,6 +301,9 @@ func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, tar
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.queries.WithTx(tx)
+	if err := requirePlacedOrigins(ctx, q, target.SessionID, prov); err != nil {
+		return err
+	}
 	if (prov.ProgramID == "") == (prov.DirectWriteID == "") {
 		return fmt.Errorf("file publication needs one write identity")
 	}
@@ -415,14 +381,14 @@ func (r *journalReader) finish() error {
 
 func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigin {
 	type originKey struct {
-		path   string
+		file   evidence.OriginFile
 		folder bool
 	}
 	merged := make([]evidence.FileOrigin, 0, len(prev)+len(next))
 	index := make(map[originKey]int, len(prev)+len(next))
 	add := func(entries []evidence.FileOrigin) {
 		for _, entry := range entries {
-			key := originKey{path: entry.Path, folder: entry.Folder}
+			key := originKey{file: entry.File, folder: entry.Folder}
 			if idx, ok := index[key]; ok {
 				merged[idx].External = merged[idx].External || entry.External
 				for _, u := range entry.URLs {
@@ -436,7 +402,7 @@ func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigi
 			}
 			index[key] = len(merged)
 			merged = append(merged, evidence.FileOrigin{
-				Path:                entry.Path,
+				File:                entry.File,
 				External:            entry.External,
 				URLs:                urls,
 				Folder:              entry.Folder,
@@ -465,8 +431,8 @@ func appendUniqueURL(dst []string, u string) []string {
 // syscall.ENOTDIR both prove the path does not exist; any other stat error
 // fails recovery so the fallback rows and preparing publication stay intact.
 func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.FileOrigin, error) {
-	var order []string
-	winner := make(map[string][]string)
+	var order []evidence.OriginFile
+	winner := make(map[evidence.OriginFile][]string)
 	for _, portion := range portions {
 		for _, af := range portion.Provenance.AnnouncedFiles {
 			urls := af.URLs
@@ -474,7 +440,7 @@ func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.F
 				urls = portion.Provenance.ObservedURLs
 			}
 			external := portion.Provenance.UntrustedContent || len(urls) > 0
-			if af.AbsPath == "" || af.Path == "" || !external {
+			if af.AbsPath == "" || !af.File.Named() || !external {
 				continue
 			}
 			info, err := os.Lstat(af.AbsPath)
@@ -482,21 +448,21 @@ func resolveAnnouncedPortions(portions []programPublicationIntent) ([]evidence.F
 				if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 					continue
 				}
-				return nil, fmt.Errorf("stat announced unpack path %s: %w", af.Path, err)
+				return nil, fmt.Errorf("stat announced unpack path %s: %w", af.File, err)
 			}
 			if af.PreExists && samePreExtractionFile(info, af) {
 				continue
 			}
-			if _, seen := winner[af.Path]; !seen {
-				order = append(order, af.Path)
+			if _, seen := winner[af.File]; !seen {
+				order = append(order, af.File)
 			}
-			winner[af.Path] = append([]string(nil), urls...)
+			winner[af.File] = append([]string(nil), urls...)
 		}
 	}
 	out := make([]evidence.FileOrigin, 0, len(order))
 	for _, p := range order {
 		out = append(out, evidence.FileOrigin{
-			Path:     p,
+			File:     p,
 			Folder:   false,
 			External: true,
 			URLs:     winner[p],
@@ -531,6 +497,9 @@ func (ev *sqlEvidence) recoverFileWrites(ctx context.Context, sessionID, program
 		}
 		if portion == nil {
 			continue
+		}
+		if err := portion.placeOrigins(ctx, ev.core.queries); err != nil {
+			return err
 		}
 		if len(portions) == 0 {
 			combined.Target = portion.Target

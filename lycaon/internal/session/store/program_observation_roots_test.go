@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +30,7 @@ func custodyRootsFixture(t *testing.T) (sessions *Repositories, sess *api.Sessio
 		testutil.FailErr(t, "mkdir root", os.MkdirAll(dir, 0o755))
 	}
 	database := testdbfixture.OpenPath(t, filepath.Join(base, "custody-roots.db"))
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, session)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, testFolder, session)
 	otherID = testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "vendor", other)
 	sessions = NewSQL(database)
 	sessions.SetDataDir(base)
@@ -46,16 +48,16 @@ func TestEveryOriginOfACommandIsFoundAgain(t *testing.T) {
 	const url = "https://downloads.example/payload.tar"
 	for _, urls := range [][]string{{url}, {}} {
 		var origins []evidence.FileOrigin
-		for _, path := range paths {
-			origins = append(origins, evidence.FileOrigin{Path: path, URLs: urls})
+		for _, file := range []evidence.OriginFile{inFolder("payload.tar"), evidence.FileInRoot("vendor", "payload.tar"), evidence.FileOutside(elsewhere)} {
+			origins = append(origins, evidence.FileOrigin{File: file, URLs: urls})
 		}
-		_, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, evidence.ProgramHTTPProvenance{ProgramID: "program:custody", Origins: origins})
+		_, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID}, evidence.ProgramHTTPProvenance{ProgramID: "program:custody", Origins: origins})
 		testutil.FailErr(t, "record the origins", err)
 		for _, path := range paths {
-			got, err := externalCustody(t.Context(), sessions, sess.ID, session, path)
+			got, err := externalCustody(t.Context(), sessions, sess.ID, path)
 			testutil.FailErr(t, "look up "+path, err)
-			if !slices.Equal(got, urls) {
-				t.Errorf("origin of %s = %q, want %q", path, got, urls)
+			if !slices.Equal(got.URLs, urls) {
+				t.Errorf("origin of %s = %q, want %q", path, got.URLs, urls)
 			}
 		}
 	}
@@ -67,9 +69,9 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	sessions, sess, session, other, otherID := custodyRootsFixture(t)
 
 	const url = "https://downloads.example/payload.tar"
-	handle, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: session}, evidence.ProgramHTTPProvenance{
+	handle, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: sess.ID}, evidence.ProgramHTTPProvenance{
 		ProgramID: "program:custody",
-		Origins:   []evidence.FileOrigin{{Path: "@vendor/payload.tar", URLs: []string{url}}},
+		Origins:   []evidence.FileOrigin{{File: evidence.FileInRoot(otherID, "payload.tar"), URLs: []string{url}}},
 	})
 	testutil.FailErr(t, "commit program custody", err)
 
@@ -84,7 +86,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 
 	for _, spelling := range []string{"@vendor/payload.tar", filepath.Join(other, "payload.tar")} {
-		urls, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), sess.ID, session, []string{spelling})
+		urls, err := externalCustody(t.Context(), sessions, sess.ID, spelling)
 		testutil.FailErr(t, "custody lookup", err)
 		if len(urls.URLs) != 1 || urls.URLs[0] != url {
 			t.Fatalf("custody for %q = %v, want [%s]", spelling, urls.URLs, url)
@@ -92,7 +94,7 @@ func TestProgramCustodyKeepsRootIdentityOutsideSessionFolder(t *testing.T) {
 	}
 	// The same relative path in the session folder is a different file.
 	for _, spelling := range []string{"payload.tar", filepath.Join(session, "payload.tar")} {
-		urls, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), sess.ID, session, []string{spelling})
+		urls, err := externalCustody(t.Context(), sessions, sess.ID, spelling)
 		testutil.FailErr(t, "session-folder custody lookup", err)
 		if len(urls.URLs) != 0 {
 			t.Fatalf("custody for %q = %v, want none", spelling, urls.URLs)
@@ -130,10 +132,10 @@ func (originsWithoutWriter) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, e
 func TestOriginReadersSeePendingAndCommittedFilesWithoutAWriter(t *testing.T) {
 	st, sess, root, _, _ := custodyRootsFixture(t)
 	ctx := t.Context()
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: root}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	change := evidence.ProgramHTTPProvenance{
 		DirectWriteID: "save", Tool: "python",
-		Origins: []evidence.FileOrigin{{Path: "out", External: true, URLs: []string{}}},
+		Origins: []evidence.FileOrigin{{File: inFolder("out"), External: true, URLs: []string{}}},
 	}
 	read := NewSQL(originsWithoutWriter{st.core.db})
 	testutil.FailErr(t, "announce file", st.Evidence.RecordProgramPublicationFallback(ctx, target, change))
@@ -144,48 +146,78 @@ func TestOriginReadersSeePendingAndCommittedFilesWithoutAWriter(t *testing.T) {
 		}
 		version, err := read.Evidence.EvidenceVersion(ctx, sess.ID, "")
 		testutil.FailErr(t, "load version without a writer", err)
-		origins, err := read.Evidence.ExternalCustody(ctx, sess.ID, root, "")
+		origins, err := read.Evidence.ExternalCustody(ctx, sess.ID, "")
 		testutil.FailErr(t, "load origins without a writer", err)
-		if version.HasStaged != pending || !origins.Of("out", nil).Held || origins.Of("sibling", nil).Held {
-			t.Fatalf("pending=%t, version=%+v file=%+v sibling=%+v", pending, version, origins.Of("out", nil), origins.Of("sibling", nil))
+		if version.HasStaged != pending || !origins.Of(inFolder("out"), nil).Held || origins.Of(inFolder("sibling"), nil).Held {
+			t.Fatalf("pending=%t, version=%+v file=%+v sibling=%+v", pending, version, origins.Of(inFolder("out"), nil), origins.Of(inFolder("sibling"), nil))
 		}
 	}
 }
 
-// A worker in another project folder names its files relative to that folder. The
-// chat's ledger keeps the custody on those files, not on its own of the same name.
-func TestSharedCustodyKeepsTheWorkersFolder(t *testing.T) {
-	base := t.TempDir()
-	chatDir, workerDir := filepath.Join(base, "app"), filepath.Join(base, "vendor")
-	for _, dir := range []string{chatDir, workerDir} {
-		testutil.FailErr(t, "mkdir root", os.MkdirAll(dir, 0o755))
+// A path of which nothing says in which folder it is would be another file for a
+// session that works elsewhere.
+func TestAnOriginThatNamesNoFolderIsRefused(t *testing.T) {
+	sessions, sess, _, _, _ := custodyRootsFixture(t)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
+	prov := evidence.ProgramHTTPProvenance{DirectWriteID: "save", Tool: "python", Origins: []evidence.FileOrigin{{File: evidence.FileInRoot("", "page.txt"), External: true, URLs: []string{}}}}
+	if err := sessions.Evidence.RecordProgramPublicationFallback(t.Context(), target, prov); err == nil {
+		t.Error("announced a file that names no folder")
 	}
-	database := testdbfixture.OpenPath(t, filepath.Join(base, "shared-custody.db"))
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, chatDir)
-	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "vendor", workerDir)
-	sessions := NewSQL(database)
-	sessions.SetDataDir(base)
-	chat, err := sessions.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create chat", err)
+	if _, err := sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), target, prov); err == nil {
+		t.Error("recorded a file that names no folder")
+	}
+}
 
-	_, err = sessions.Evidence.CommitProgramHTTPProvenance(t.Context(), evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: workerDir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: []string{"https://downloads.example/payload.tar"},
-		Origins:      []evidence.FileOrigin{{Path: "payload.tar", External: true, URLs: []string{"https://downloads.example/payload.tar"}}},
-	})
-	testutil.FailErr(t, "share worker custody", err)
-
-	for _, tc := range []struct {
-		dir, path string
-		held      bool
-	}{
-		{workerDir, "payload.tar", true},
-		{chatDir, "@vendor/payload.tar", true},
-		{chatDir, "payload.tar", false},
-	} {
-		got, err := sessions.Evidence.ExternalCustodyForPaths(t.Context(), chat.ID, tc.dir, []string{tc.path})
-		testutil.FailErr(t, "custody lookup", err)
-		if got.Held != tc.held {
-			t.Fatalf("custody of %s seen from %s = %+v, want held %v", tc.path, filepath.Base(tc.dir), got, tc.held)
-		}
+// A worker in another folder than its chat announces a file and stops. Both find it
+// where it is before and after recovery, also from a row that names no folder, which
+// was written from the worker's. A file in the worker's own scratch folder is not in
+// the chat's.
+func TestAnUnfinishedWriteKeepsItsFolderInEverySession(t *testing.T) {
+	for _, rooted := range []bool{true, false} {
+		t.Run(fmt.Sprintf("names its folder %t", rooted), func(t *testing.T) {
+			ctx := t.Context()
+			sessions, chat, _, _, otherID := custodyRootsFixture(t)
+			worker, err := sessions.Sessions.CreateChild(ctx, chat, api.SpawnChildRequest{AgentType: "implementer"})
+			testutil.FailErr(t, "create worker", err)
+			_, err = sessions.DB().ExecContext(ctx, `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, otherID, worker.ID)
+			testutil.FailErr(t, "move the worker to its folder", err)
+			page := evidence.FileInRoot(otherID, "page.txt")
+			scratch := evidence.FileInSession(worker.ID, "@scratch/page.txt", "/scratch/worker/page.txt")
+			intent := programPublicationIntent{
+				Target: evidence.ProgramProvenanceTarget{SessionID: worker.ID, ChatSessionID: chat.ID},
+				Provenance: evidence.ProgramHTTPProvenance{DirectWriteID: "save", Tool: "python", Origins: []evidence.FileOrigin{
+					{File: page, External: true, URLs: []string{}}, {File: scratch, External: true, URLs: []string{}},
+				}},
+			}
+			if !rooted {
+				intent.Provenance.Origins[0].File = evidence.FileInRoot("", "page.txt")
+			}
+			header, pages, digest, err := intent.encode()
+			testutil.FailErr(t, "encode", err)
+			for i, data := range pages {
+				part, err := json.Marshal(journalPage{Header: json.RawMessage(header), Index: i, Data: json.RawMessage(data)})
+				testutil.FailErr(t, "encode page", err)
+				testutil.FailErr(t, "store page", sessions.core.queries.AppendProgramPublicationFallback(ctx, db.AppendProgramPublicationFallbackParams{
+					WriteID: "save", SessionID: worker.ID, ChatSessionID: chat.ID, FallbackJson: string(part), FallbackDigest: digest,
+				}))
+			}
+			for _, phase := range []string{"unfinished", "recovered"} {
+				if phase == "recovered" {
+					testutil.FailErr(t, "recover", sessions.Evidence.RecoverDirectWrites(ctx))
+				}
+				for _, session := range []string{worker.ID, chat.ID} {
+					origins, err := sessions.Evidence.ExternalCustody(ctx, session, "")
+					testutil.FailErr(t, "read origins", err)
+					for file, want := range map[evidence.OriginFile]bool{
+						page: true, inFolder("page.txt"): false, scratch: true,
+						evidence.FileInSession(chat.ID, "@scratch/page.txt", "/scratch/chat/page.txt"): false,
+					} {
+						if got := origins.Of(file, nil).Held; got != want {
+							t.Errorf("%s, worker's record %t: %+v external %v, want %v", phase, session == worker.ID, file, got, want)
+						}
+					}
+				}
+			}
+		})
 	}
 }

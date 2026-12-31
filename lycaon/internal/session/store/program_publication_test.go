@@ -20,7 +20,7 @@ func TestProgramPublicationRecovery(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "publication.db")
 	database := testdbfixture.OpenPath(t, path)
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, testFolder, t.TempDir())
 	st := NewSQL(database)
 	chat, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create chat", err)
@@ -28,13 +28,13 @@ func TestProgramPublicationRecovery(t *testing.T) {
 	testutil.FailErr(t, "create child", err)
 	const programID = "first-program"
 	seedPublicationProgram(t, st, child.ID, programID)
-	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID, ProjectDir: child.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID}
 	const url = "https://example.invalid/custody"
 	prov := evidence.ProgramHTTPProvenance{ProgramID: programID, ObservedURLs: []string{url},
 		UntrustedContent: true, Origins: []evidence.FileOrigin{
-			{Path: "repo", Folder: true, URLs: []string{url}},
-			{Path: "repo/own.txt", URLs: []string{}},
-			{Path: "report.txt", URLs: []string{url}},
+			{File: inFolder("repo"), Folder: true, URLs: []string{url}},
+			{File: inFolder("repo/own.txt"), URLs: []string{}},
+			{File: inFolder("report.txt"), URLs: []string{url}},
 		}}
 
 	if err := st.Evidence.BeginProgramPublication(ctx, chat.ID, programID); err == nil {
@@ -97,9 +97,9 @@ func TestProgramPublicationRecovery(t *testing.T) {
 			t.Fatalf("settlement created %d records in %s, want %d", len(ledger.Handles), sessionID, records)
 		}
 		for path, want := range map[string][]string{"report.txt": {url}, "repo/src/main.go": {url}, "repo/own.txt": nil, "other.txt": nil} {
-			urls, err := externalCustody(ctx, st, sessionID, target.ProjectDir, path)
+			urls, err := externalCustody(ctx, st, sessionID, path)
 			testutil.FailErr(t, "read committed custody", err)
-			if !slices.Equal(urls, want) {
+			if !slices.Equal(urls.URLs, want) {
 				t.Errorf("custody of %s for %s = %v, want %v", path, sessionID, urls, want)
 			}
 		}
@@ -117,7 +117,7 @@ func TestProgramPublicationRecoveryPagesAndIntentLimits(t *testing.T) {
 	st := newSQLTestStore(t)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	for _, programID := range []string{"a-committed", "b-staged", "c-preparing"} {
 		seedPublicationProgram(t, st, sess.ID, programID)
 		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
@@ -139,7 +139,7 @@ func TestProgramPublicationRecoveryPagesAndIntentLimits(t *testing.T) {
 		t.Fatal("invalid recovery page was accepted")
 	}
 	for _, value := range []string{strings.Repeat("x", maxProgramPublicationIntentBytes), strings.Repeat("\"", maxProgramPublicationIntentBytes/2), "\xff"} {
-		prov := evidence.ProgramHTTPProvenance{ProgramID: "c-preparing", Origins: []evidence.FileOrigin{{Path: value, URLs: []string{}}}}
+		prov := evidence.ProgramHTTPProvenance{ProgramID: "c-preparing", Origins: []evidence.FileOrigin{{File: inFolder(value), URLs: []string{}}}}
 		if err := st.Evidence.StageProgramPublication(ctx, target, prov); err == nil {
 			t.Fatal("oversized or non-UTF-8 publication intent was accepted")
 		}
@@ -154,7 +154,7 @@ func TestDelayedProgramPublicationPreservesCustodyOrder(t *testing.T) {
 	testutil.FailErr(t, "create chat", err)
 	child, err := st.Sessions.CreateChild(ctx, chat, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
-	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID, ProjectDir: child.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: child.ID, ChatSessionID: chat.ID}
 
 	for _, input := range []struct{ id, url string }{
 		{"z-older", "https://example.invalid/older"},
@@ -164,27 +164,27 @@ func TestDelayedProgramPublicationPreservesCustodyOrder(t *testing.T) {
 		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, child.ID, input.id))
 		testutil.FailErr(t, "stage custody paths", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
 			ProgramID: input.id, Origins: []evidence.FileOrigin{
-				{Path: "replaced.txt", URLs: []string{input.url}},
-				{Path: "shared.txt", URLs: []string{input.url}},
+				{File: inFolder("replaced.txt"), URLs: []string{input.url}},
+				{File: inFolder("shared.txt"), URLs: []string{input.url}},
 			},
 		}))
 	}
 	_, _, err = st.Evidence.CommitEvidenceToolOutput(ctx, child.ID, target.ProjectDir, "write",
 		map[string]any{"path": "replaced.txt"}, evidence.ToolOutput{Body: "wrote replaced.txt"}, "", nil)
 	testutil.FailErr(t, "record child replacement ahead of delayed publications", err)
-	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chat.ID, ProjectDir: target.ProjectDir},
-		evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "replaced.txt"}}})
+	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chat.ID},
+		evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{File: inFolder("replaced.txt")}}})
 	testutil.FailErr(t, "record chat replacement ahead of delayed publications", err)
 
 	testutil.FailErr(t, "commit newer staged publication first", st.Evidence.CommitProgramPublication(ctx, child.ID, "a-newer"))
 	testutil.FailErr(t, "commit older staged publication last", st.Evidence.CommitProgramPublication(ctx, child.ID, "z-older"))
 	for _, sessionID := range []string{chat.ID, child.ID} {
-		urls, err := st.Evidence.ExternalCustodyForPaths(ctx, sessionID, target.ProjectDir, []string{"shared.txt"})
+		urls, err := externalCustody(ctx, st, sessionID, "shared.txt")
 		testutil.FailErr(t, "read final staged custody", err)
 		if !slices.Equal(urls.URLs, []string{"https://example.invalid/newer"}) {
 			t.Fatalf("staged custody order for %s = %v", sessionID, urls.URLs)
 		}
-		urls, err = st.Evidence.ExternalCustodyForPaths(ctx, sessionID, target.ProjectDir, []string{"replaced.txt"})
+		urls, err = externalCustody(ctx, st, sessionID, "replaced.txt")
 		testutil.FailErr(t, "read final replacement custody", err)
 		if len(urls.URLs) != 0 {
 			t.Fatalf("delayed publication replaced later local custody for %s: %v", sessionID, urls.URLs)
@@ -202,14 +202,14 @@ func TestStagedPublicationWithoutStatedOriginsIsRefused(t *testing.T) {
 	const programID = "program"
 	seedPublicationProgram(t, st, sess.ID, programID)
 	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
-	for _, unstated := range [][]evidence.FileOrigin{nil, {{Path: "page.txt"}}, {{URLs: []string{}}}} {
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
+	for _, unstated := range [][]evidence.FileOrigin{nil, {{File: inFolder("page.txt")}}, {{URLs: []string{}}}} {
 		if err := st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{ProgramID: programID, Origins: unstated}); err == nil {
 			t.Fatalf("staged unstated origins %#v", unstated)
 		}
 	}
 	testutil.FailErr(t, "stage publication", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
-		ProgramID: programID, Origins: []evidence.FileOrigin{{Path: "page.txt", URLs: []string{"https://example.invalid/"}}},
+		ProgramID: programID, Origins: []evidence.FileOrigin{{File: inFolder("page.txt"), URLs: []string{"https://example.invalid/"}}},
 	}))
 	for _, origins := range []string{
 		`"CustodyPaths":["page.txt"]`,
@@ -268,7 +268,7 @@ func TestProgramPublicationPagedArchiveAtEntryLimit(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "paged-archive.db")
 	projectDir := t.TempDir()
 	database := testdbfixture.OpenPath(t, dbPath)
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, projectDir)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, testFolder, projectDir)
 	st := NewSQL(database)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
@@ -279,12 +279,12 @@ func TestProgramPublicationPagedArchiveAtEntryLimit(t *testing.T) {
 		downloadURL = "https://downloads.example.invalid/release/archive-25k.tar.gz"
 	)
 	seedPublicationProgram(t, st, sess.ID, programID)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	longPrefix := "unpacked/" + strings.Repeat("nested-segment/", 8)
 	origins := make([]evidence.FileOrigin, entryCount)
 	for i := range entryCount {
 		origins[i] = evidence.FileOrigin{
-			Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+			File: inFolder(fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i)),
 			URLs: []string{downloadURL},
 		}
 	}
@@ -328,10 +328,10 @@ func TestProgramPublicationPagedArchiveAtEntryLimit(t *testing.T) {
 	testutil.FailErr(t, "close store after commit", database.Close())
 	database = testdbfixture.OpenPath(t, dbPath)
 	st = NewSQL(database)
-	for _, checkPath := range []string{origins[0].Path, origins[entryCount-1].Path} {
-		urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, checkPath)
+	for _, checkPath := range []string{origins[0].File.String(), origins[entryCount-1].File.String()} {
+		urls, err := externalCustody(ctx, st, sess.ID, checkPath)
 		testutil.FailErr(t, "read custody for "+checkPath, err)
-		if !slices.Equal(urls, []string{downloadURL}) {
+		if !slices.Equal(urls.URLs, []string{downloadURL}) {
 			t.Fatalf("custody of %s = %v, want [%s]", checkPath, urls, downloadURL)
 		}
 	}
@@ -345,7 +345,7 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 		origins := make([]evidence.FileOrigin, n)
 		for i := range n {
 			origins[i] = evidence.FileOrigin{
-				Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+				File: inFolder(fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i)),
 				URLs: []string{downloadURL},
 			}
 		}
@@ -356,13 +356,13 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 	t.Run("stop_between_two_pages_rolls_back_and_retries_whole", func(t *testing.T) {
 		dbPath := filepath.Join(t.TempDir(), "stop-between-pages.db")
 		database := testdbfixture.OpenPath(t, dbPath)
-		testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, testFolder, t.TempDir())
 		st := NewSQL(database)
 		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create session", err)
 		const programID = "stop-mid-stage"
 		seedPublicationProgram(t, st, sess.ID, programID)
-		target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+		target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 		prov := evidence.ProgramHTTPProvenance{ProgramID: programID, ObservedURLs: []string{downloadURL}, UntrustedContent: true, Origins: origins}
 
 		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
@@ -391,10 +391,10 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 		database = testdbfixture.OpenPath(t, dbPath)
 		st = NewSQL(database)
 		testutil.FailErr(t, "commit retried publication", st.Evidence.CommitProgramPublication(ctx, sess.ID, programID))
-		for _, checkPath := range []string{origins[0].Path, origins[len(origins)-1].Path} {
-			urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, checkPath)
+		for _, checkPath := range []string{origins[0].File.String(), origins[len(origins)-1].File.String()} {
+			urls, err := externalCustody(ctx, st, sess.ID, checkPath)
 			testutil.FailErr(t, "read custody", err)
-			if !slices.Equal(urls, []string{downloadURL}) {
+			if !slices.Equal(urls.URLs, []string{downloadURL}) {
 				t.Fatalf("custody of %s = %v, want [%s]", checkPath, urls, downloadURL)
 			}
 		}
@@ -406,7 +406,7 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 		testutil.FailErr(t, "create session", err)
 		const programID = "missing-page"
 		seedPublicationProgram(t, st, sess.ID, programID)
-		target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+		target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 		prov := evidence.ProgramHTTPProvenance{ProgramID: programID, ObservedURLs: []string{downloadURL}, UntrustedContent: true, Origins: origins}
 
 		testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
@@ -417,13 +417,13 @@ func TestProgramPublicationStopBetweenPagesNeverSilentlyShort(t *testing.T) {
 		if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
 			t.Fatal("commit silently succeeded with a missing page")
 		}
-		if _, err := st.Evidence.ExternalCustody(ctx, sess.ID, target.ProjectDir, ""); err == nil {
+		if _, err := st.Evidence.ExternalCustody(ctx, sess.ID, ""); err == nil {
 			t.Fatal("an incomplete staged publication yielded an answer about the files")
 		}
-		committed, err := st.Evidence.ExternalCustody(ctx, sess.ID, target.ProjectDir, programID)
+		committed, err := st.Evidence.ExternalCustody(ctx, sess.ID, programID)
 		testutil.FailErr(t, "read committed records without the damaged stage", err)
-		for _, checkPath := range []string{origins[0].Path, origins[len(origins)-1].Path} {
-			if got := committed.Of(checkPath, nil); got.Held {
+		for _, checkPath := range []string{origins[0].File.String(), origins[len(origins)-1].File.String()} {
+			if got := committed.Of(inFolder(checkPath), nil); got.Held {
 				t.Fatalf("failed commit leaked custody for %s: %+v", checkPath, got)
 			}
 		}
@@ -437,10 +437,10 @@ func TestProgramPublicationRefusesMissingURLSetIndexAndNullURLSet(t *testing.T) 
 	testutil.FailErr(t, "create session", err)
 	const programID = "bad-url-set"
 	seedPublicationProgram(t, st, sess.ID, programID)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
 	testutil.FailErr(t, "stage valid baseline", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
-		ProgramID: programID, Origins: []evidence.FileOrigin{{Path: "a.txt", URLs: []string{"https://example.invalid/a"}}},
+		ProgramID: programID, Origins: []evidence.FileOrigin{{File: inFolder("a.txt"), URLs: []string{"https://example.invalid/a"}}},
 	}))
 
 	for _, tc := range []struct {
@@ -478,12 +478,12 @@ func TestProgramPublicationConcurrentPublishersCommitCleanly(t *testing.T) {
 		downloadURL = "https://downloads.example.invalid/concurrent.tar.gz"
 	)
 	seedPublicationProgram(t, st, sess.ID, programID)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	longPrefix := "unpacked/" + strings.Repeat("nested-segment/", 8)
 	origins := make([]evidence.FileOrigin, 3000)
 	for i := range origins {
 		origins[i] = evidence.FileOrigin{
-			Path: fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i),
+			File: inFolder(fmt.Sprintf("%sdir-%03d/entry-%05d.txt", longPrefix, i/100, i)),
 			URLs: []string{downloadURL},
 		}
 	}
@@ -507,9 +507,9 @@ func TestProgramPublicationConcurrentPublishersCommitCleanly(t *testing.T) {
 			t.Fatalf("publisher %d failed: %v", i, err)
 		}
 	}
-	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, origins[len(origins)-1].Path)
+	urls, err := externalCustody(ctx, st, sess.ID, origins[len(origins)-1].File.String())
 	testutil.FailErr(t, "read custody after concurrent commit", err)
-	if !slices.Equal(urls, []string{downloadURL}) {
+	if !slices.Equal(urls.URLs, []string{downloadURL}) {
 		t.Fatalf("custody = %v, want [%s]", urls, downloadURL)
 	}
 }
@@ -521,7 +521,7 @@ func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	const programID = "merge-two-archives"
 	seedPublicationProgram(t, st, sess.ID, programID)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	testutil.FailErr(t, "begin publication", st.Evidence.BeginProgramPublication(ctx, sess.ID, programID))
 
 	const urlA = "https://a.example/one.tar"
@@ -530,13 +530,13 @@ func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
 		ProgramID:        programID,
 		ObservedURLs:     []string{urlA},
 		UntrustedContent: true,
-		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlA}}},
+		Origins:          []evidence.FileOrigin{{File: inFolder("out"), Folder: true, URLs: []string{urlA}}},
 	}))
 	testutil.FailErr(t, "record second archive fallback into same folder", st.Evidence.RecordProgramPublicationFallback(ctx, target, evidence.ProgramHTTPProvenance{
 		ProgramID:        programID,
 		ObservedURLs:     []string{urlB},
 		UntrustedContent: true,
-		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlB}}},
+		Origins:          []evidence.FileOrigin{{File: inFolder("out"), Folder: true, URLs: []string{urlB}}},
 	}))
 
 	// Commit without staging must fail; abandoning settles fallback origins while marking output abandoned.
@@ -544,11 +544,11 @@ func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
 		t.Fatal("expected CommitProgramPublication to reject preparing publication")
 	}
 	testutil.FailErr(t, "recover fallback on abandon", st.Evidence.AbandonProgramPublication(ctx, sess.ID, programID))
-	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, "out/file.txt")
+	urls, err := externalCustody(ctx, st, sess.ID, "out/file.txt")
 	testutil.FailErr(t, "read recovered custody", err)
 	slices.Sort(urls)
 	want := []string{urlA, urlB}
-	if !slices.Equal(urls, want) {
+	if !slices.Equal(urls.URLs, want) {
 		t.Fatalf("recovered custody for out/file.txt = %v, want %v", urls, want)
 	}
 }
@@ -592,13 +592,13 @@ func TestEvidenceVersionUsesCoveringIndexPlan(t *testing.T) {
 
 	const progID = "prog-ver-check"
 	seedPublicationProgram(t, st, sess.ID, progID)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	testutil.FailErr(t, "begin", st.Evidence.BeginProgramPublication(ctx, sess.ID, progID))
 	testutil.FailErr(t, "stage", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
 		ProgramID:        progID,
 		ObservedURLs:     []string{"https://example.test/doc"},
 		UntrustedContent: true,
-		Origins:          []evidence.FileOrigin{{Path: "doc.txt", URLs: []string{"https://example.test/doc"}}},
+		Origins:          []evidence.FileOrigin{{File: inFolder("doc.txt"), URLs: []string{"https://example.test/doc"}}},
 	}))
 
 	verStaged, err := st.Evidence.EvidenceVersion(ctx, sess.ID, "")
@@ -623,7 +623,7 @@ func TestMarkProgramPublicationDamaged(t *testing.T) {
 
 	progID := "prog-damaged-1"
 	seedPublicationProgram(t, st, sess.ID, progID)
-	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	testutil.FailErr(t, "begin", st.Evidence.BeginProgramPublication(ctx, sess.ID, progID))
 	if err := st.Evidence.MarkProgramPublicationDamaged(ctx, sess.ID, progID, "corrupt"); err == nil {
 		t.Fatal("expected MarkProgramPublicationDamaged to reject preparing publication")
@@ -654,26 +654,26 @@ func TestOriginAddressesSurviveJournalAndPublicationBoundaries(t *testing.T) {
 			st := newSQLTestStore(t)
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
-			target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+			target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 			const id = "addresses"
 			seedPublicationProgram(t, st, sess.ID, id)
 			testutil.FailErr(t, "prepare", st.Evidence.BeginProgramPublication(ctx, sess.ID, id))
 			prov := evidence.ProgramHTTPProvenance{ProgramID: id, Origins: []evidence.FileOrigin{
-				{Path: "download", URLs: urls},
-				{Path: "folder", URLs: urls, Folder: true},
-				{Path: "unknown", External: true, URLs: []string{}},
+				{File: inFolder("download"), URLs: urls},
+				{File: inFolder("folder"), URLs: urls, Folder: true},
+				{File: inFolder("unknown"), External: true, URLs: []string{}},
 			}}
 			testutil.FailErr(t, "announce", st.Evidence.RecordProgramPublicationFallback(ctx, target, prov))
 			check := func() {
 				t.Helper()
-				ledger, err := st.Evidence.ExternalCustody(ctx, sess.ID, sess.WorkspacePath, "")
+				ledger, err := st.Evidence.ExternalCustody(ctx, sess.ID, "")
 				testutil.FailErr(t, "read origins", err)
 				for _, name := range []string{"download", "folder/item"} {
-					if got := ledger.Of(name, nil); !got.Held || !slices.Equal(got.URLs, urls) {
+					if got := ledger.Of(inFolder(name), nil); !got.Held || !slices.Equal(got.URLs, urls) {
 						t.Fatalf("%s held=%t with %d addresses, want all %d", name, got.Held, len(got.URLs), len(urls))
 					}
 				}
-				if got := ledger.Of("unknown", nil); !got.Held || len(got.URLs) != 0 {
+				if got := ledger.Of(inFolder("unknown"), nil); !got.Held || len(got.URLs) != 0 {
 					t.Fatalf("outside content without an address: %+v", got)
 				}
 			}
@@ -688,7 +688,7 @@ func TestOriginAddressesSurviveJournalAndPublicationBoundaries(t *testing.T) {
 			case "torn journal":
 				_, err := st.DB().ExecContext(ctx, `DELETE FROM invocation_program_publication_fallbacks WHERE write_id=? AND portion_index=1`, id)
 				testutil.FailErr(t, "interrupt journal", err)
-				if _, err := st.Evidence.ExternalCustody(ctx, sess.ID, sess.WorkspacePath, ""); err == nil {
+				if _, err := st.Evidence.ExternalCustody(ctx, sess.ID, ""); err == nil {
 					t.Fatal("read partial addresses")
 				}
 				if err := st.Evidence.AbandonProgramPublication(ctx, sess.ID, id); err == nil {
@@ -720,11 +720,11 @@ func TestRecoverDirectWritesSkipsDamagedRecordAndRecoversLaterChat(t *testing.T)
 	// Record a healthy direct-write fallback row in a second chat.
 	testutil.FailErr(t, "record healthy direct write", st.Evidence.RecordProgramPublicationFallback(
 		ctx,
-		evidence.ProgramProvenanceTarget{SessionID: chatHealthy.ID, ProjectDir: chatHealthy.WorkspacePath},
+		evidence.ProgramProvenanceTarget{SessionID: chatHealthy.ID},
 		evidence.ProgramHTTPProvenance{
 			DirectWriteID: "02-healthy-direct",
 			Tool:          "python",
-			Origins:       []evidence.FileOrigin{{Path: "out.txt", External: true, URLs: []string{"https://example.test/data"}}},
+			Origins:       []evidence.FileOrigin{{File: inFolder("out.txt"), External: true, URLs: []string{"https://example.test/data"}}},
 		},
 	))
 
@@ -732,15 +732,15 @@ func TestRecoverDirectWritesSkipsDamagedRecordAndRecoversLaterChat(t *testing.T)
 	testutil.FailErr(t, "RecoverDirectWrites", st.Evidence.RecoverDirectWrites(ctx))
 
 	// Healthy chat recovered its origin.
-	healthyOrigins, err := st.Evidence.ExternalCustody(ctx, chatHealthy.ID, chatHealthy.WorkspacePath, "")
+	healthyOrigins, err := st.Evidence.ExternalCustody(ctx, chatHealthy.ID, "")
 	testutil.FailErr(t, "healthy ExternalCustody", err)
-	got := healthyOrigins.Of("out.txt", nil)
+	got := healthyOrigins.Of(inFolder("out.txt"), nil)
 	if !got.Held || len(got.URLs) != 1 || got.URLs[0] != "https://example.test/data" {
 		t.Fatalf("healthy recovered origin = %+v, want https://example.test/data", got)
 	}
 
 	// Damaged chat kept its record so reads still fail closed (FILE_ORIGIN_UNREADABLE).
-	if _, err := st.Evidence.ExternalCustody(ctx, chatDamaged.ID, chatDamaged.WorkspacePath, ""); err == nil {
+	if _, err := st.Evidence.ExternalCustody(ctx, chatDamaged.ID, ""); err == nil {
 		t.Fatal("damaged chat ExternalCustody succeeded; want error because damaged record must remain")
 	}
 }
