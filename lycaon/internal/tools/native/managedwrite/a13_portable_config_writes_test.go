@@ -252,7 +252,7 @@ func (h *a13Harness) wireProgramOwners(t *testing.T) {
 			},
 			Natives: map[string]command.NativeOperation{
 				"sed": {
-					Tool: "sed", ClosedForms: true,
+					Tool: "sed",
 					SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 						return tScoped.SelectMode(ctx, memory, argv)
 					},

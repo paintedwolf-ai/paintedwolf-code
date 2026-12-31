@@ -30,9 +30,7 @@ func (d *ProgramDispatcher) installedLaunchable(request commandprogram.Operation
 		}
 	}
 	name := request.Argv[0].Value
-	native := d.natives[name]
-	// A closed owner or a policy-barred argv refuses wherever it is bound.
-	if native.ClosedForms || (native.DisallowGap != nil && native.DisallowGap(request.Argv)) {
+	if native := d.natives[name]; native.DisallowGap != nil && native.DisallowGap(request.Argv) {
 		return false
 	}
 	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.launch.environment}).Installed(name, request.Environment)
