@@ -111,7 +111,7 @@ func TestWorkerTaskRowsSayWhetherTheWorkerCarriesOn(t *testing.T) {
 			VALUES (?, ?, 'coord-1', 'implementer', ?, ?, 'work', 'work', '2026-05-01T10:00:00Z')`, round.job, testdbseed.DefaultProjectID, round.status, round.result)
 		testutil.FailErr(t, "insert "+round.job, err)
 		var settled, cp any
-		if round.settled != "" {
+		if round.settled != nil {
 			settled, cp = round.settled, ""
 		}
 		_, err = store.ExecContext(ctx, `
