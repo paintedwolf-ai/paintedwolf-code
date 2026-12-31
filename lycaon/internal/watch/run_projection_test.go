@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -31,6 +33,59 @@ func TestActiveRunSelectionRanksEveryUnsettledStatus(t *testing.T) {
 			if active == nil || active.RunID != waiting.RunID {
 				t.Fatalf("owner attention lost among %+v: active run %+v", runs, active)
 			}
+		}
+	}
+}
+
+// The interface answers the same cases in lycaon-den/src/watches/run-window.test.ts.
+func TestActiveRunMatchesCasesSharedWithTheInterface(t *testing.T) {
+	ctx := t.Context()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "fixtures", "watch-active-run-cases.json"))
+	testutil.FailErr(t, "read shared cases", err)
+	var fixture struct {
+		Cases []struct {
+			Name string `json:"name"`
+			Runs []struct {
+				RunID       string  `json:"run_id"`
+				Status      string  `json:"status"`
+				ScheduledAt string  `json:"scheduled_at"`
+				CreatedAt   string  `json:"created_at"`
+				EndedAt     *string `json:"ended_at"`
+			} `json:"runs"`
+			ExpectedActiveRunID string `json:"expected_active_run_id"`
+		} `json:"cases"`
+	}
+	testutil.FailErr(t, "decode shared cases", json.Unmarshal(raw, &fixture))
+
+	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	h := newWW07StandingHarness(t, start)
+	for _, tc := range fixture.Cases {
+		for _, run := range tc.Runs {
+			_, err := h.db.ExecContext(ctx, `INSERT INTO watch_runs(run_id,watch_id,project_id,run_key,status,scheduled_for,created_at,ended_at)
+ VALUES(?,?,?,?,?,?,?,?)`, run.RunID, tc.Name, h.projectID, "timer:"+run.RunID, run.Status, run.ScheduledAt, run.CreatedAt, run.EndedAt)
+			testutil.FailErr(t, "store run of "+tc.Name, err)
+		}
+	}
+	groups, err := ListWatchRunsWindow(ctx, h.store, h.projectID, start.Add(-RecentRunWindow))
+	testutil.FailErr(t, "read run window", err)
+
+	leads := map[WatchRunStatus]bool{}
+	for _, tc := range fixture.Cases {
+		if got := len(groups[tc.Name]); got != len(tc.Runs) {
+			t.Errorf("%s: window holds %d runs, want %d", tc.Name, got, len(tc.Runs))
+		}
+		var got string
+		if active := StandingWatchToWire(StandingWatch{}, groups[tc.Name]).ActiveRun; active != nil {
+			got = active.RunID
+			leads[WatchRunStatus(active.Status)] = true
+		}
+		if got != tc.ExpectedActiveRunID {
+			t.Errorf("%s: active run %q, want %q", tc.Name, got, tc.ExpectedActiveRunID)
+		}
+	}
+	for _, status := range WatchRunStatusUnsettledValues() {
+		if !leads[status] {
+			t.Errorf("no shared case has an active run that is %s", status)
 		}
 	}
 }
