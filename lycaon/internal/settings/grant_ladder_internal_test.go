@@ -594,16 +594,16 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	canonRel := pathgrant.Canonical(relDir)
 	for _, g := range []hitl.ApprovalGrant{
 		{
-			ID: "grant-typed-alias", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "sess-disp", ProjectID: "proj-disp",
+			ID: "grant-typed-alias", Title: "grant-typed-alias", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "sess-disp", ProjectID: "proj-disp",
 			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Path: &pathgrant.Path{Path: aliasDir, Access: pathgrant.AccessRead, Tree: true}},
 		},
 		{
-			ID: "grant-legacy-rel", Scope: hitl.ApprovalGrantScopeDevice, ProjectID: "proj-disp", ProjectDir: realDir,
+			ID: "grant-legacy-rel", Title: "grant-legacy-rel", Scope: hitl.ApprovalGrantScopeDevice, ProjectID: "proj-disp", ProjectDir: realDir,
 			Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: "rel-sub"},
 			GrantedByPersonID: testutil.HostOwner().ID,
 		},
 		{
-			ID: "grant-explicit-display", Scope: hitl.ApprovalGrantScopeDevice, ProjectID: "proj-disp",
+			ID: "grant-explicit-display", Title: "grant-explicit-display", Scope: hitl.ApprovalGrantScopeDevice, ProjectID: "proj-disp",
 			Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Path: &pathgrant.Path{Path: aliasDir, Access: pathgrant.AccessWrite, Tree: false}},
 			ApprovedPath:      "custom-display/cache",
 			GrantedByPersonID: testutil.HostOwner().ID,
