@@ -171,14 +171,17 @@ func captureOrPreserveBeforeRelease(
 	if err != nil {
 		return nil, nil, err
 	}
-	if inspection.proof == nil {
-		if inspection.deletionsOnly {
+	if !inspection.leavesNothing() {
+		diagnostic := "unsealed working data preserved on cancellation"
+		if inspection.proof != nil {
+			backingDir, inspection.paths, diagnostic = "", inspection.specials, onlySpecialsDiagnostic
+		} else if inspection.deletionsOnly {
 			backingDir = ""
 		}
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
 			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
-			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, false,
-			"unsealed working data preserved on cancellation",
+			PhaseRelease, "cancel_preserve_unsealed", inspection.paths, inspection.specials, false,
+			diagnostic,
 		)
 		if qErr != nil {
 			return nil, nil, qErr

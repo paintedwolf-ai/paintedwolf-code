@@ -17,10 +17,12 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -303,19 +305,93 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 	}
 }
 
-// A worker can leave a pipe where the project already had a folder, so no change implies it.
-func TestCancelNamesAPipeInAFolderThatAlreadyExisted(t *testing.T) {
-	f := newEngineFixture(t)
-	writeTreeFile(t, f.project, "old/inner.txt", "unchanged\n")
+// claimEarlierVersionWorker gives the worker a folder as releases before the pristine tree left it: a
+// record without a selection, and its base in a separate baseline.
+func (f *engineFixture) claimEarlierVersionWorker() *api.WorkerTask {
+	f.t.Helper()
 	task := f.claimMaterializedWorker()
-	testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(task.WorkspaceRoot, "old", "pipe"), 0o600))
+	baseline, err := workspacebaseline.ID(testbaseline.Durable(f.t, fixtureRootID, f.database, task.ID, task.WorkspaceRoot))
+	testutil.FailErr(f.t, "baseline identity", err)
+	_, err = f.database.ExecContext(f.t.Context(), `UPDATE worker_jobs SET workspace_baseline_id = ? WHERE id = ?`, baseline, task.ID)
+	testutil.FailErr(f.t, "record baseline", err)
+	testutil.FailErr(f.t, "remove pristine tree", os.RemoveAll(enginepaths.PristineTreeForBranchRoot(task.WorkspaceRoot)))
+	testutil.FailErr(f.t, "remove stat manifest", os.Remove(enginepaths.StatManifestForBranchRoot(task.WorkspaceRoot)))
+	testbaseline.RecordBranch(f.t, fixtureRootID, f.project, task.WorkspaceRoot)
+	return task
+}
 
-	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+// Nothing of a pipe can be kept, so a record that does not name it reads as if the worker never made
+// it, or as if it deleted the file the pipe replaced. A pipe can also lie where the project already had a
+// folder, so no change implies it.
+func TestTheRecordOfAStoppedWorkerNamesItsPipes(t *testing.T) {
+	cancel := func(t *testing.T, f *engineFixture, task *api.WorkerTask) recovery.InterruptedWorkingRecord {
+		testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+		return onlyRecord(t, f.engine, task.ID)
+	}
+	restart := func(t *testing.T, f *engineFixture, task *api.WorkerTask) recovery.InterruptedWorkingRecord {
+		if report := f.boot().Recovery.RecoverWorkerRuntime(t.Context(), task.ID); report.Interrupted == nil {
+			t.Fatalf("report %+v", report)
+		}
+		return onlyRecord(t, f.engine, task.ID)
+	}
+	for name, kind := range map[string]struct {
+		claim   func(*engineFixture) *api.WorkerTask
+		mounted bool
+		stop    func(*testing.T, *engineFixture, *api.WorkerTask) recovery.InterruptedWorkingRecord
+	}{
+		"copied, canceled":                       {(*engineFixture).claimMaterializedWorker, false, cancel},
+		"copied by an earlier version, canceled": {(*engineFixture).claimEarlierVersionWorker, false, cancel},
+		"mounted, canceled":                      {(*engineFixture).claimMountedWorker, true, cancel},
+		"mounted, engine restarted":              {(*engineFixture).claimMountedWorker, true, restart},
+	} {
+		for _, edited := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, edited %v", name, edited), func(t *testing.T) {
+				f := newEngineFixture(t)
+				writeTreeFile(t, f.project, "old/inner.txt", "unchanged\n")
+				writeTreeFile(t, f.project, "old/replaced", "replaced by a pipe\n")
+				task := kind.claim(f)
+				want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "old/pipe"}}
+				if edited {
+					want = append(want, layeredfs.QualifiedPath{RootID: fixtureRootID, Rel: "old/replaced"})
+				}
+				if kind.mounted {
+					core := f.liveView(task.WorkspaceRoot).Core
+					if edited {
+						mutate(t, f.liveView(task.WorkspaceRoot), "unpromoted edit\n")
+						testutil.FailErr(t, "remove", core.Unlink(want[1], false))
+					}
+					for _, pipe := range want {
+						_, err := core.Mknod(pipe, os.ModeNamedPipe|0o600)
+						testutil.FailErr(t, "make pipe", err)
+					}
+				} else {
+					if edited {
+						writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+						testutil.FailErr(t, "remove", os.Remove(filepath.Join(task.WorkspaceRoot, "old", "replaced")))
+					}
+					for _, pipe := range want {
+						testutil.FailErr(t, "make pipe", syscall.Mkfifo(filepath.Join(task.WorkspaceRoot, pipe.Rel), 0o600))
+					}
+				}
 
-	record := onlyRecord(t, f.engine, task.ID)
-	want := []layeredfs.QualifiedPath{{RootID: fixtureRootID, Rel: "old/pipe"}}
-	if !slices.Equal(record.UnkeptPaths, want) || !slices.Equal(record.AffectedPaths, want) || len(record.LinkedPaths) != 0 {
-		t.Fatalf("record %+v, want only %+v", record, want)
+				record := kind.stop(t, f, task)
+
+				affected := slices.Clone(want)
+				if edited {
+					affected = append(affected, primaryPath)
+					if !quarantineHolds(t, record.QuarantineDir, "unpromoted edit\n") {
+						t.Fatal("the edit was not kept")
+					}
+				}
+				byPath := func(a, b layeredfs.QualifiedPath) int { return strings.Compare(a.Rel, b.Rel) }
+				slices.SortFunc(affected, byPath)
+				slices.SortFunc(record.UnkeptPaths, byPath)
+				slices.SortFunc(record.AffectedPaths, byPath)
+				if !slices.Equal(record.UnkeptPaths, want) || !slices.Equal(record.AffectedPaths, affected) || len(record.LinkedPaths) != 0 || record.UnknownScope {
+					t.Fatalf("record %+v, want unkept %+v and affected %+v", record, want, affected)
+				}
+			})
+		}
 	}
 }
 

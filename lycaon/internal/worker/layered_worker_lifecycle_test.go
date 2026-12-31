@@ -735,9 +735,9 @@ func TestAWorkerRepositoryIsPrivateAndLeavesTheCheckpoint(t *testing.T) {
 	if !errors.Is(err, workspace.ErrBranchRetained) {
 		t.Fatalf("destroy private repository: %v", err)
 	}
-	changes, _, err := layeredfs.ReadWorkingChanges(view.BackingDir)
+	working, err := layeredfs.ReadWorkingChanges(view.BackingDir)
 	testutil.FailErr(t, "read retained repository", err)
-	for _, change := range changes {
+	for _, change := range working.Changes {
 		if change.Path.Rel == "nested/.git/HEAD" && change.Final.SHA256 == fmt.Sprintf("%x", sha256.Sum256([]byte("ref: refs/heads/main\n"))) {
 			return
 		}
