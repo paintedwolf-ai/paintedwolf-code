@@ -177,6 +177,8 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 	return certainty
 }
 
+// jobResult names no shown ends: a job whose end the program waited for stays
+// owed until a result names it.
 func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	outcome := e.settlement.outcome
 	status := outcome.Status

@@ -167,6 +167,7 @@ func (j *SessionJobs) BeginProgram(ctx context.Context, origin ProgramJobOrigin)
 		}
 	}
 	ctx = context.WithValue(ctx, programJobsKey{}, &programJobs{})
+	ctx = tools.WithResult(ctx, origin.ToolContext.Effects.Out)
 	return context.WithValue(ctx, sessionJobsKey{}, programJobsBinding{owner: j, origin: origin}), nil
 }
 
@@ -209,6 +210,8 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, rest *jobRe
 			ctx, cancel := context.WithCancelCause(jobCtx)
 			defer cancel(nil)
 			ctx = context.WithValue(ctx, jobProcessKey{}, tracker)
+			// A job whose end this one waits for stays owed until a result names it.
+			ctx = tools.WithResult(ctx, &tools.ToolInvocationOut{})
 			ctx = programstages.WithTracker(ctx, stages)
 			stopAfter := context.AfterFunc(stopCtx, func() { cancel(context.Cause(stopCtx)) })
 			defer stopAfter()
@@ -530,7 +533,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 			return toolcontract.ProducerResult{}, err
 		}
 	}
-	tc.Effects.Out.AddShownEnd(owedresults.KindProcess.End(handle))
+	tools.ResultOf(ctx).AddShownEnd(owedresults.KindProcess.End(handle))
 	if outcome == nil {
 		return heldJobResult(exitCode, stopped), nil
 	}
