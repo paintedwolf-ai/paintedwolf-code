@@ -111,13 +111,14 @@ func inventoryPathWithinRoot(root, relSlash string) bool {
 }
 
 func directoryMayContainReadMatch(patterns []string, relSlash string) bool {
-	dir := strings.Trim(strings.TrimSpace(strings.ReplaceAll(relSlash, "\\", "/")), "/")
+	dir := strings.Trim(strings.TrimSpace(filepath.ToSlash(relSlash)), "/")
 	if dir == "." {
 		dir = ""
 	}
 	for _, pattern := range patterns {
-		pattern = strings.Trim(strings.TrimSpace(strings.ReplaceAll(pattern, "\\", "/")), "/")
-		wildcard := strings.IndexAny(pattern, "*?[")
+		pattern = strings.Trim(strings.TrimSpace(filepath.ToSlash(pattern)), "/")
+		// An escaped character ends the literal prefix as a wildcard does.
+		wildcard := strings.IndexAny(pattern, "*?[\\")
 		if wildcard < 0 {
 			if dir == "" || strings.HasPrefix(pattern, dir+"/") {
 				return true

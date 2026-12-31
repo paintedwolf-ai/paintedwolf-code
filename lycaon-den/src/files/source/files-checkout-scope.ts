@@ -1,5 +1,6 @@
 import type { CheckoutWriteTarget } from "../../api/http.ts";
 import { findInventoryWorktree, worktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 export type { CheckoutWriteTarget };
 import { recoverPickRefusal, WORKTREE_KIND_LABELS } from "../../components/git/git-worktree-inspection.ts";
 import { projectFilesStateIfPresent, type FileBuffer, type WorkspaceRootCheckout } from "../documents/files-buffer-state.ts";
@@ -66,8 +67,8 @@ export function resolveCheckoutRootPath(
   if (!fallbackRootPath) return path;
   const projectEntry = found.view.worktrees.find((w) => w.is_project_checkout && w.path);
   if (projectEntry) {
-    const normRoot = fallbackRootPath.replace(/\\/g, "/").replace(/\/+$/, "");
-    const normTop = projectEntry.path.replace(/\\/g, "/").replace(/\/+$/, "");
+    const normRoot = slashPath(fallbackRootPath).replace(/\/+$/, "");
+    const normTop = slashPath(projectEntry.path).replace(/\/+$/, "");
     if (normRoot === normTop) return path;
     if (normRoot.startsWith(`${normTop}/`)) {
       return `${path.replace(/\/+$/, "")}/${normRoot.slice(normTop.length + 1)}`;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -118,7 +119,7 @@ func ResolveProjectSourceDefinitions(
 }
 
 func filepathToSlash(p string) string {
-	s := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	s := filepath.ToSlash(strings.TrimSpace(p))
 	s = strings.TrimPrefix(s, "/")
 	s = path.Clean("/" + s)
 	s = strings.TrimPrefix(s, "/")

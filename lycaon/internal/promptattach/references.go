@@ -183,7 +183,7 @@ func ingestPathFileRef(deps ReferenceDeps, previewBudget *TurnPreviewBudget, i i
 	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, nil, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	rel = path.Clean(filepath.ToSlash(rel))
 	display := rel
 	if start := ref.StartLine; start >= 1 {
 		end := ref.EndLine
@@ -433,7 +433,7 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 	if strings.TrimSpace(rel) == "" {
 		return FramedPart{}, attacherr.OutOfJail(fmt.Sprintf("references[%d]: unresolved path", i))
 	}
-	rel = path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	rel = path.Clean(filepath.ToSlash(rel))
 	name := path.Base(rel)
 	if name == "." || name == "/" || name == "" {
 		name = rel
@@ -457,7 +457,7 @@ func ingestPathFolderRef(deps ReferenceDeps, i int, ref api.PromptReferencePathF
 func replayableDisplayPath(displayRel, locationPath string) string {
 	loc := locationPath
 	if strings.TrimSpace(loc) != "" {
-		loc = path.Clean(strings.ReplaceAll(loc, "\\", "/"))
+		loc = path.Clean(filepath.ToSlash(loc))
 	} else {
 		loc = ""
 	}

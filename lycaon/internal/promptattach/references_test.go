@@ -254,6 +254,27 @@ func TestIngestReferences_pathFolderFence(t *testing.T) {
 	}
 }
 
+func TestIngestReferences_pathKeepsBackslashInName(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("a backslash separates directories on this host")
+	}
+	const name = `docs/a\b`
+	res, err := ingestReferences(t, promptattach.ReferenceDeps{
+		SessionProjectID: "proj",
+		ResolvePath: func(_, _, path string) (string, api.NavigationTarget, error) {
+			return path, api.NavigationTarget{ProjectID: "proj", RootID: "root-1", Path: path}, nil
+		},
+	}, []api.PromptReferencePart{apitest.NewPromptReferencePathFolder(api.PromptReferencePathFolderPart{
+		ProjectID: "proj",
+		RootID:    "root-1",
+		Path:      name,
+	})})
+	testutil.FailErr(t, "ingest folder reference", err)
+	if res.Parts[0].Path != name || !strings.Contains(res.Fences()[0], "[User attached folder: "+name+"]") {
+		t.Fatalf("folder path = %q, fence = %q", res.Parts[0].Path, res.Fences()[0])
+	}
+}
+
 func TestIngestReferences_pathOutOfJail(t *testing.T) {
 	_, err := ingestReferences(t, promptattach.ReferenceDeps{
 		SessionProjectID: "proj",
