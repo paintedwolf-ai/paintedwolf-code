@@ -473,7 +473,7 @@ func (s ShownFile) covers(file ShownFile, onlyReads bool) bool {
 	case s.Result != "":
 		return false
 	case s.Change == FileContent || s.Change == FileNamed:
-		return file.Change == FileContent || file.Change == FileStaging
+		return file.Change == FileContent || file.Change == FileMetadata || file.Change == FileStaging
 	}
 	return false
 }
