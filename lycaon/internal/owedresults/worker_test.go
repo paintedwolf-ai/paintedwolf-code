@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -114,8 +115,7 @@ func TestJobEndsLeaveTheirSessionOwed(t *testing.T) {
 				case "failed":
 					_, err = queue.Fail(ctx, claimed, fmt.Errorf("model refused"))
 				case "stopped by the coordinator":
-					_, err = database.ExecContext(ctx, `UPDATE workers SET stopped_by_coordinator = 1
-						WHERE id = (SELECT worker_id FROM worker_rounds WHERE job_id = ?)`, jobID)
+					_, err = queue.RequestCancellation(ctx, jobID, workerrecords.NewStop(workerrecords.StopByCoordinator, "no longer needed"))
 					testutil.FailErr(t, "record the coordinator's stop", err)
 					fallthrough
 				case "stopped by a person":
