@@ -80,6 +80,7 @@ const (
 	ReceiptTailCutoffAdvanced PromptChangeReceiptKind = "tail_cutoff_advanced"
 	ReceiptToolBodyProjected  PromptChangeReceiptKind = "tool_body_projected"
 	ReceiptOmissionInterval   PromptChangeReceiptKind = "omission_interval"
+	ReceiptAnchorMoved        PromptChangeReceiptKind = "anchor_moved"
 	ReceiptLineageChanged     PromptChangeReceiptKind = "lineage_changed"
 	ReceiptConfigChanged      PromptChangeReceiptKind = "config_changed"
 	ReceiptStateRebuilt       PromptChangeReceiptKind = "state_rebuilt"
@@ -112,6 +113,7 @@ func IsValidReceiptKind(k PromptChangeReceiptKind) bool {
 		ReceiptTailCutoffAdvanced,
 		ReceiptToolBodyProjected,
 		ReceiptOmissionInterval,
+		ReceiptAnchorMoved,
 		ReceiptLineageChanged,
 		ReceiptConfigChanged,
 		ReceiptStateRebuilt,
@@ -131,6 +133,7 @@ func IsValidReceiptKind(k PromptChangeReceiptKind) bool {
 func ReceiptKindAllowsReorder(k PromptChangeReceiptKind) bool {
 	switch k {
 	case ReceiptSummaryPublished,
+		ReceiptAnchorMoved,
 		ReceiptLineageChanged,
 		ReceiptStateRebuilt,
 		ReceiptConfigChanged:
@@ -157,6 +160,7 @@ func ReceiptKindAllowsTier(k PromptChangeReceiptKind, tier PromptSourceTier) boo
 		ReceiptTailCutoffAdvanced,
 		ReceiptToolBodyProjected,
 		ReceiptOmissionInterval,
+		ReceiptAnchorMoved,
 		ReceiptLineageChanged,
 		ReceiptStateRebuilt,
 		ReceiptRecoveryChanged:

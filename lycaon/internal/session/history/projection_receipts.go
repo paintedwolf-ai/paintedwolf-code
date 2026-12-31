@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // disjointOmissionIntervals computes the exact contiguous omitted canonical
@@ -64,6 +65,26 @@ func snapshotCoverageNotices(rows []api.Message) []modelcall.HistoryCoverageNoti
 			Through:  through,
 			Digest:   digest,
 		})
+	}
+	return out
+}
+
+func snapshotAnchored(rows []api.Message) []modelcall.HistoryAnchoredState {
+	var out []modelcall.HistoryAnchoredState
+	var after int64
+	for _, row := range rows {
+		if row.Ord > 0 {
+			after = row.Ord
+		}
+		switch row.RequestAssembly.Role {
+		case requestframe.SkillProcedure, requestframe.SkillPointer:
+			digest, _ := fittedMessageDigest(row)
+			out = append(out, modelcall.HistoryAnchoredState{
+				SourceID: modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, row),
+				AfterOrd: after,
+				Digest:   digest,
+			})
+		}
 	}
 	return out
 }

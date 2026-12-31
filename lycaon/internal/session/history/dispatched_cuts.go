@@ -75,6 +75,7 @@ func buildHistoryCutState(
 		FitOmissions:                fitOmissions,
 		Omissions:                   omissions,
 		Notices:                     notices,
+		Anchored:                    snapshotAnchored(fitted),
 		Summaries:                   snapshotSummaries(fitted),
 		ShortenedOrds:               slices.Clone(build.shortenedOrds),
 		MaxCanonicalOrd:             maxCanonicalOrd(fitted),
