@@ -69,7 +69,12 @@ describe("CacheSettingsPanel", () => {
     fireEvent.click(getByTestId("cache-clear-web_index"));
 
     await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalled();
+      expect(confirmSpy).toHaveBeenCalledWith(
+        expect.stringContaining(cacheBucketCopy("web_index").label),
+      );
+      expect(confirmSpy).toHaveBeenCalledWith(
+        expect.stringContaining("This can be rebuilt later."),
+      );
       expect(clearLocalData).toHaveBeenCalledWith({ buckets: ["web_index"] });
     });
 
@@ -94,7 +99,15 @@ describe("CacheSettingsPanel", () => {
     fireEvent.click(getByTestId("cache-clear-all"));
 
     await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalled();
+      expect(confirmSpy).toHaveBeenCalledWith(
+        expect.stringContaining(CACHE_SETTINGS_COPY.clearAllLabel),
+      );
+      expect(confirmSpy).toHaveBeenCalledWith(
+        expect.stringContaining(cacheBucketCopy("web_index").label),
+      );
+      expect(confirmSpy).toHaveBeenCalledWith(
+        expect.stringContaining(cacheBucketCopy("debug_logs").label),
+      );
     });
     expect(clearLocalData).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
@@ -132,7 +145,102 @@ describe("CacheSettingsPanel", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     document.querySelector(".den-dialog-backdrop")?.remove();
+  });
+
+  it("reports per-bucket clear failures, reloads the list, and re-enables the button", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const clearLocalData = vi
+      .fn()
+      .mockResolvedValueOnce({
+        results: [{ id: "web_index", ok: false, message: "disk busy" }],
+      })
+      .mockResolvedValueOnce({
+        results: [{ id: "web_index", ok: true }],
+      });
+    const getLocalData = vi
+      .fn()
+      .mockResolvedValueOnce(sampleStatus())
+      .mockResolvedValueOnce(sampleStatus())
+      .mockResolvedValueOnce({
+        buckets: sampleStatus().buckets.map((b) =>
+          b.id === "web_index" ? { ...b, present: false, bytes: 0 } : b,
+        ),
+      });
+    const client = { getLocalData, clearLocalData };
+
+    const { getByTestId, queryByTestId } = render(() => (
+      <CacheSettingsPanel client={client as never} />
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-web_index")).toBeTruthy();
+    });
+    fireEvent.click(getByTestId("cache-clear-web_index"));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-error").textContent).toContain("disk busy");
+      expect(getLocalData).toHaveBeenCalledTimes(2);
+    });
+    expect(queryByTestId("cache-clear-status")).toBeNull();
+    const retryButton = getByTestId("cache-clear-web_index") as HTMLButtonElement;
+    expect(retryButton.disabled).toBe(false);
+
+    fireEvent.click(retryButton);
+    await waitFor(() => {
+      expect(clearLocalData).toHaveBeenCalledTimes(2);
+      expect(getByTestId("cache-clear-status").textContent).toContain(
+        CACHE_SETTINGS_COPY.cleared,
+      );
+    });
+  });
+
+  it("reports rejected clear calls and keeps the button usable for retry", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const clearLocalData = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("host unreachable"))
+      .mockResolvedValueOnce({
+        results: [{ id: "web_index", ok: true }],
+      });
+    const getLocalData = vi
+      .fn()
+      .mockResolvedValueOnce(sampleStatus())
+      .mockResolvedValueOnce({
+        buckets: sampleStatus().buckets.map((b) =>
+          b.id === "web_index" ? { ...b, present: false, bytes: 0 } : b,
+        ),
+      });
+    const client = { getLocalData, clearLocalData };
+
+    const { getByTestId, queryByTestId } = render(() => (
+      <CacheSettingsPanel client={client as never} />
+    ));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-web_index")).toBeTruthy();
+    });
+    fireEvent.click(getByTestId("cache-clear-web_index"));
+
+    await waitFor(() => {
+      expect(getByTestId("cache-clear-error").textContent).toContain(
+        "host unreachable",
+      );
+    });
+    expect(queryByTestId("cache-clear-status")).toBeNull();
+    expect(getLocalData).toHaveBeenCalledTimes(1);
+    const retryButton = getByTestId("cache-clear-web_index") as HTMLButtonElement;
+    expect(retryButton.disabled).toBe(false);
+
+    fireEvent.click(retryButton);
+    await waitFor(() => {
+      expect(clearLocalData).toHaveBeenCalledTimes(2);
+      expect(getLocalData).toHaveBeenCalledTimes(2);
+      expect(getByTestId("cache-clear-status").textContent).toContain(
+        CACHE_SETTINGS_COPY.cleared,
+      );
+    });
   });
 
   it("clear-all dialog names the exact rebuildable and non-rebuildable kinds sent", async () => {
