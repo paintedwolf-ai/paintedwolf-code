@@ -557,6 +557,10 @@ func TestReleaseForestReducerClearsRetainedSlices(t *testing.T) {
 	backingChildren := fr.emitChildren[:cap(fr.emitChildren)]
 	backingEmits := fr.emits[:cap(fr.emits)]
 
+	// A reduction truncates the slices before the parse releases them.
+	fr.path, fr.rev = fr.path[:0], fr.rev[:1]
+	fr.emitChildren, fr.emits = fr.emitChildren[:0], fr.emits[:0]
+
 	releaseForestReducer(fr)
 
 	if len(fr.path) != 0 || len(fr.rev) != 0 || len(fr.emitChildren) != 0 || len(fr.emits) != 0 {
