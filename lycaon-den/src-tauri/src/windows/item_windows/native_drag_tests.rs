@@ -210,50 +210,114 @@ fn interleaving_cancel_abandon_and_window_close_during_unlocked_promote_produces
         assert_eq!(got[0].settled, Settled::Committed);
     }
 
-    // 2. abandon() during unlocked promote settles once as Cancelled; post-promote torn_off is a no-op.
+    // 2. abandon_transfer_with() during unlocked promote is refused (OutOfOrder) so promotion
+    //    leaves one consistent result in the real registries: committed notice and promoted view.
     {
+        struct RegistryCleanup(&'static str);
+        impl Drop for RegistryCleanup {
+            fn drop(&mut self) {
+                if let Ok(mut pending) = super::super::PENDING_ITEM_WINDOW_DRAGS.lock() {
+                    pending.remove(self.0);
+                }
+                if let Ok(mut views) = super::super::ITEM_WINDOW_VIEWS.lock() {
+                    views.remove(self.0);
+                }
+            }
+        }
+
+        const LABEL: &str = "carried-abandon-promote-t741";
+        let _cleanup = RegistryCleanup(LABEL);
         let transfers = Mutex::new(Transfers::default());
         let torn_off = Mutex::new(HashMap::new());
         let token = "tok-interleave-abandon";
+        let mut start_view = sample_file_view("b.rs");
+        start_view.label = String::new();
+        start_view.view_number = 0;
+        let pending_view = ItemWindowView {
+            label: LABEL.into(),
+            view_number: 4,
+            ..start_view.clone()
+        };
+        super::super::PENDING_ITEM_WINDOW_DRAGS
+            .lock()
+            .unwrap()
+            .insert(
+                LABEL.into(),
+                super::super::PendingItemWindowDrag {
+                    initiator_label: "main".into(),
+                    view: pending_view.clone(),
+                    hovered_target: None,
+                },
+            );
         transfers
             .lock()
             .unwrap()
-            .begin(token.into(), "main", sample_file_view("b.rs"))
+            .begin(token.into(), "main", start_view)
             .unwrap();
         let notices: RefCell<Vec<Notice>> = RefCell::new(Vec::new());
+        let closed: RefCell<Vec<String>> = RefCell::new(Vec::new());
         ready_transfer_with(&transfers, token, "main", |_, _| panic!("unexpected early deliver")).unwrap();
         settle_live_with(
             &transfers,
             &torn_off,
             token,
-            "carried-2",
+            LABEL,
             LiveOutcome::TornOff,
-            |_| true,
-            |_| panic!("unexpected close"),
+            |label| super::pending_view(label).is_some(),
+            |label| closed.borrow_mut().push(label.to_string()),
             |tok, delivery| {
                 assert!(transfers.try_lock().is_ok(), "TRANSFERS must be unlocked on entry to deliver");
-                let Delivery::TearOff { view } = delivery else {
-                    panic!("expected tear-off");
-                };
-                deliver_carried_tear_off_with(
+                assert!(matches!(delivery, Delivery::TearOff { .. }));
+                let handled = deliver_carried_tear_off_with(
                     &transfers,
                     &torn_off,
                     tok,
-                    |label| Some(ItemWindowView { label: label.into(), view_number: 4, ..view.clone() }),
-                    |_, _| {
-                        let abandoned = transfers.lock().unwrap().abandon(tok, "main").unwrap();
-                        notices.borrow_mut().push(abandoned);
+                    super::pending_view,
+                    |label, promoted_view| {
+                        let abandon_err = abandon_transfer_with(
+                            &transfers,
+                            &torn_off,
+                            tok,
+                            "main",
+                            |closed_label| closed.borrow_mut().push(closed_label.to_string()),
+                            |notice| notices.borrow_mut().push(notice),
+                        )
+                        .unwrap_err();
+                        assert!(abandon_err.contains("OutOfOrder"), "unexpected abandon error: {abandon_err}");
+                        super::super::PENDING_ITEM_WINDOW_DRAGS
+                            .lock()
+                            .unwrap()
+                            .remove(label);
+                        super::super::ITEM_WINDOW_VIEWS
+                            .lock()
+                            .unwrap()
+                            .insert(label.to_string(), promoted_view.clone());
                         Ok(())
                     },
-                    |_| panic!("unexpected close"),
+                    |label| closed.borrow_mut().push(label.to_string()),
                     |notice| notices.borrow_mut().push(notice),
                 );
+                assert!(handled);
             },
             |notice| notices.borrow_mut().push(notice),
         );
         let got = notices.borrow();
-        assert_eq!(got.len(), 1, "abandon during promote must not combine with torn_off for two notices");
-        assert_eq!(got[0].settled, Settled::Cancelled);
+        assert_eq!(got.len(), 1, "abandon during promote must leave exactly one settlement notice");
+        assert_eq!(got[0].settled, Settled::Committed, "completed promotion must commit consistently");
+        assert!(closed.borrow().is_empty(), "promoted window must not be closed");
+        assert!(
+            !super::super::PENDING_ITEM_WINDOW_DRAGS
+                .lock()
+                .unwrap()
+                .contains_key(LABEL),
+            "promoted window must leave PENDING_ITEM_WINDOW_DRAGS",
+        );
+        assert_eq!(
+            super::super::ITEM_WINDOW_VIEWS.lock().unwrap().get(LABEL),
+            Some(&pending_view),
+            "promoted window must be registered in ITEM_WINDOW_VIEWS",
+        );
+        assert!(torn_off.lock().unwrap().is_empty());
     }
 
     // 3. window_destroyed(initiator) during unlocked promote removes token; post-promote torn_off emits nothing.

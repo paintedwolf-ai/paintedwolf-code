@@ -191,7 +191,15 @@ impl Transfers {
 
     /// The initiator could not publish its draft; nothing leaves it.
     pub fn abandon(&mut self, token: &str, caller: &str) -> Result<Notice, Refusal> {
-        self.owned_by_initiator(token, caller)?;
+        let transfer = self.owned_by_initiator(token, caller)?;
+        if transfer.ready
+            && matches!(
+                transfer.stage,
+                Stage::TearingOff | Stage::Dropped { delivered: true, .. }
+            )
+        {
+            return Err(Refusal::OutOfOrder);
+        }
         self.settle(token, Settled::Cancelled).ok_or(Refusal::UnknownToken)
     }
 
@@ -326,6 +334,18 @@ mod tests {
         let mut abandoned = dragging();
         assert_eq!(abandoned.abandon("t1", "file:a:2"), Err(Refusal::WrongWindow));
         assert!(abandoned.abandon("t1", "main").is_ok_and(|notice| notice.settled == Settled::Cancelled));
+
+        // Abandoning before ready still succeeds even if tear-off already arrived.
+        let mut pre_ready = dragging();
+        assert_eq!(pre_ready.tear_off("t1"), Ok(None));
+        assert!(pre_ready.abandon("t1", "main").is_ok_and(|notice| notice.settled == Settled::Cancelled));
+
+        // Once ready and tearing off (promotion underway), abandon is refused so ownership stays coherent.
+        let mut promoting = dragging();
+        assert_eq!(promoting.ready("t1", "main"), Ok(None));
+        assert!(matches!(promoting.tear_off("t1"), Ok(Some(Delivery::TearOff { .. }))));
+        assert_eq!(promoting.abandon("t1", "main"), Err(Refusal::OutOfOrder));
+        assert_eq!(promoting.torn_off("t1", true).map(|notice| notice.settled), Some(Settled::Committed));
     }
 
     #[test]
