@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 457f88847b06668c4fea244da53027dd16440bf3dd9b604c36ff039f15000045
+DDL SHA-256 d6de4c3c75234a8fc6c36a1b83d47a7282d42d15967fa2f7faa3333b16042ea4
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -639,6 +639,24 @@ CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NUL
 
 ```sql
 CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, subject TEXT, state TEXT NOT NULL, reason TEXT);
+```
+
+## records.plan
+
+```sql
+CREATE TABLE plan(id INTEGER NOT NULL PRIMARY KEY, label TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'done', 'na', 'optional')), position INTEGER);
+```
+
+## records.plan_checks
+
+```sql
+CREATE TABLE plan_checks(id INTEGER NOT NULL PRIMARY KEY, plan_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('page_count', 'transition', 'suite', 'exit_status')), artifact_kind TEXT NOT NULL CHECK(artifact_kind IN ('file', 'source_tree', 'deployment')), artifact_identity TEXT NOT NULL, artifact_version TEXT NOT NULL, selector TEXT, checker TEXT, action_selector TEXT, expected TEXT, minimum INTEGER, maximum INTEGER, superseded_by INTEGER, decision TEXT NOT NULL DEFAULT 'unverified' CHECK(decision IN ('verified', 'failed', 'unverified', 'skipped')), reason TEXT, receipt_id TEXT);
+```
+
+## records.result_acknowledgements
+
+```sql
+CREATE TABLE result_acknowledgements(task_id TEXT NOT NULL PRIMARY KEY);
 ```
 
 ## records.worker_details

@@ -512,6 +512,9 @@ type table struct {
 	rel   relation
 }
 
+// rowidColumn is the number SQLite gives the rowid in a constraint.
+const rowidColumn = -1
+
 // costMissing keeps a plan without a required value last. When SQLite has
 // no other plan, Filter reports the missing value instead of reading.
 const costMissing = 1e12
@@ -545,8 +548,19 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 	pinned := map[int]bool{}
 	var plan readPlan
 	arg := 0
+	_, writable := t.writable()
 	for i, c := range info.Constraints {
-		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column < 0 || c.Column >= len(t.rel.object.Columns) {
+		if !c.Usable || c.Op != vtab.OpEQ || pinned[c.Column] || c.Column >= len(t.rel.object.Columns) {
+			continue
+		}
+		if c.Column == rowidColumn && writable {
+			pinned[c.Column] = true
+			info.Constraints[i].ArgIndex = arg
+			arg++
+			plan.Equal = append(plan.Equal, c.Column)
+			continue
+		}
+		if c.Column < 0 {
 			continue
 		}
 		if t.rel.object.Columns[c.Column].Type == "TEXT" && c.Collation != "" && c.Collation != "BINARY" {
@@ -844,6 +858,29 @@ func (t *table) request(encoded string, vals []vtab.Value) (recordrelations.Requ
 		req.First.By = append(req.First.By, recordrelations.Order{Column: cols[by.Column].Name, Desc: by.Desc})
 	}
 	return req, nil
+}
+
+// showInserted makes the row that this transaction inserted under rowid the only
+// one. Looking it up reads no saved row.
+func (c *cursor) showInserted(rowid int64) bool {
+	t := c.t
+	at := slices.IndexFunc(t.m.staging.mutations, func(r stagedRow) bool {
+		return r.on(t, rowid) && r.Op == recordrelations.RequestInsert
+	})
+	if at < 0 {
+		return false
+	}
+	row := t.m.staging.mutations[at]
+	if row.fromSaved {
+		t.m.savedReadCount[strings.ToLower(t.rel.object.Name)]++
+	}
+	values := make([]any, len(t.rel.catalog.Columns))
+	for i, col := range t.rel.catalog.Columns {
+		values[i] = recordrelations.CloneScalar(row.Values[col])
+	}
+	c.rows, c.rowIDs = []recordrelations.ReadRow{{Values: values}}, []int64{rowid}
+	c.offset, c.args, c.untrustedEligible = 0, nil, false
+	return true
 }
 
 func (t *table) hasUntrustedRead() bool {

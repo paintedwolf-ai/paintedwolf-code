@@ -1,22 +1,22 @@
 spec_version: "1.0"
 id: PROGRESS_SYNTHESIS_RECONCILE_ONLY
-kind: invariant
-on: coordinator.pre_invoke
+kind: schema
+on: tool.rejected
 selector:
-  tools: [update_progress]
-requires_facts: [paintedwolf.progress_reconcile_needed, paintedwolf.surface, paintedwolf.surface_execution_mode]
-when: paintedwolf.surface_execution_mode == "wrapup" && paintedwolf.progress_reconcile_needed
+  tools:
+    - update_progress
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "PROGRESS_SYNTHESIS_RECONCILE_ONLY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: Report-turn update_progress may only reconcile existing rows
-what: You called **`update_progress`** on **`{{ paintedwolf.surface }}`**, but the call attempted `replace`, `add`, `remove`, row relabeling, or reopening a finished row.
-cause: On the read-only report turn, update_progress may only update existing pending rows to done or na — not replace, add, remove, relabel, or reopen rows
+message: Report-turn update_progress may only close existing rows
+what: This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of an open one.
+cause: On the report turn, update_progress may only set existing rows to done or na and acknowledge worker results.
 why: New plan scope belongs to the investigation turn before the report turn; the report turn holds the report once the plan is terminal
 fix: Update existing rows with `update` (`state` set to `"done"` or `"na"`) only — omit `replace`, `add`, `remove`, and `label`, and do not reopen terminal rows — then deliver the final report
-instead: Reconcile existing rows in place with `update` (`state` set to `"done"` or `"na"` only), then deliver the final report
+instead: Close existing rows in place with `update` (`state` set to `"done"` or `"na"` only), then deliver the final report
 x-paintedwolf-scenarios:
-  - id: new_scope
+  - id: default
     vars:
-      surface: implement_synthesis
-      surface_execution_mode: wrapup
+      tool: update_progress

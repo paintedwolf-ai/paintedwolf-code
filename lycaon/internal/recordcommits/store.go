@@ -5,10 +5,11 @@
 // A commit that also changes a root, or that asks for work at the end of the
 // call, leaves a record between its steps, and recovery finishes it from there.
 //
-// Lock order is the root's writer lease, then a service's gate, then the main
-// database, in every path including recovery. A commit that changes a root
-// holds the gate until its requests are settled. Nothing here waits for another
-// commit while it holds a gate or a main-database transaction.
+// Lock order is the root's writer lease, then a service's gate, then its hold on
+// the session's rows, then the main database, in every path including recovery.
+// A commit that changes a root keeps gate and hold until its requests are
+// settled. Nothing here waits for another commit while it holds a gate or a
+// main-database transaction.
 package recordcommits
 
 import (
@@ -32,23 +33,35 @@ import (
 // requests against the same service and has not finished.
 const HoldWait = 5 * time.Second
 
-// Service owns the rows of one or more writable relations. Both methods run
+// Service owns the rows of one or more writable relations. Validate and Apply run
 // inside the store's transaction, and the store writes the outcome in the same
 // transaction. A typed refusal (recordrelations.RequestInvalidError,
 // HostOwnedError or RequestRefusedError) is a decision about the request. Any
 // other error decides nothing.
 //
-// A request that was prepared carries its complete form. Both methods may find
-// that something changed since and refuse, and neither works it out again.
+// A request that was prepared carries its complete form. Validate and Apply may
+// find that something changed since and refuse, and neither works it out again.
 //
 // A service with an effect outside the main database records the intent through
 // tx, keyed on the commit, and delivers it afterwards.
 type Service interface {
+	// Act says what a person's approval rules judge a request as.
+	Act(r recordrelations.WriteRequest) (Act, error)
 	// Validate checks requests in statement order without changing a row. owed is
 	// what the session's earlier commits have yet to apply through this service.
 	Validate(ctx context.Context, tx *sql.Tx, c Commit, owed Owed, requests []recordrelations.WriteRequest) error
 	// Apply changes the rows and returns one result for each request, in order.
 	Apply(ctx context.Context, tx *sql.Tx, c Commit, requests []recordrelations.WriteRequest) ([]RowResult, error)
+}
+
+// Act is a request as the call of the tool that its operation is declared to
+// stand for. It states exactly one field.
+type Act struct {
+	// Args are the arguments of the call, which its approval shows.
+	Args map[string]any
+	// Unjudged says why an operation that is declared to stand for no tool needs
+	// none, so that no rule can speak of it.
+	Unjudged string
 }
 
 // Owed is what earlier commits of a session still ask of one service.
@@ -79,11 +92,15 @@ type Gated interface {
 	Enter(ctx context.Context, c Commit, requests []recordrelations.WriteRequest) (leave func(), err error)
 }
 
-// Acting is a Service with requests that a person's approval rules judge.
-type Acting interface {
-	// Act names the tool that a request stands for and the arguments its approval
-	// shows. An empty name is a request that no rule judges.
-	Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error)
+// Exclusive is a Service that judges a commit by the rows it leaves. Apply gets
+// all of the service's requests in the commit at once, at the place of the first.
+//
+// Hold keeps every other writer of the session's rows waiting. The store takes
+// it after the gates, for as long as it holds them, so that no writer comes
+// between a root and the requests that belong to it. The service must not take it
+// again.
+type Exclusive interface {
+	Hold(ctx context.Context, sessionID string) (release func(), err error)
 }
 
 // Notified is a Service that wakes what works on its rows once they are
@@ -222,17 +239,24 @@ func (s *Store) Services() []string { return slices.Sorted(maps.Keys(s.services)
 // Serves reports whether the service of that name is bound.
 func (s *Store) Serves(name string) bool { return s.services[name] != nil }
 
-// Act returns the tool that approval rules judge a request by, or no name when
-// its service has none.
+// Act returns the tool that approval rules judge a request by and its arguments,
+// or no name when the operation is declared to stand for none and its service says
+// why. An answer that does not match the declaration is an error.
 func (s *Store) Act(r recordrelations.WriteRequest) (tool string, args map[string]any, err error) {
 	service, ok := s.services[r.Service]
 	if !ok {
 		return "", nil, &ServiceError{Service: r.Service}
 	}
-	if acting, ok := service.(Acting); ok {
-		return acting.Act(r)
+	act, err := service.Act(r)
+	switch {
+	case err != nil:
+		return "", nil, err
+	case r.Tool != "" && act.Args != nil && act.Unjudged == "":
+		return r.Tool, act.Args, nil
+	case r.Tool == "" && act.Args == nil && act.Unjudged != "":
+		return "", nil, nil
 	}
-	return "", nil, nil
+	return "", nil, fmt.Errorf("%s of %s stands for tool %q, and its service answers otherwise", r.Op, r.Relation, r.Tool)
 }
 
 // leaveToCall hands a record's end part to its call when that call is running.
@@ -307,6 +331,18 @@ func (s *Store) enter(ctx context.Context, c Commit, requests []recordrelations.
 			continue
 		}
 		release, err := gated.Enter(ctx, c, ofService(requests, name))
+		if err != nil {
+			leave()
+			return leave, err
+		}
+		held = append(held, release)
+	}
+	for _, name := range slices.Sorted(slices.Values(servicesOf(requests))) {
+		exclusive, ok := s.services[name].(Exclusive)
+		if !ok {
+			continue
+		}
+		release, err := exclusive.Hold(ctx, c.SessionID)
 		if err != nil {
 			leave()
 			return leave, err

@@ -55,6 +55,13 @@ func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.Cre
 	}
 }
 
+// coordinates makes the session a coordinator, which has the tools for workers
+// and the plan. The default implementer has neither, nor their rows.
+func (s *commandProgramSession) coordinates(t *testing.T) {
+	t.Helper()
+	testutil.FailErr(t, "set agent type", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, orchestration.ProfileCoordinator))
+}
+
 const readScope = `{"mode":"read"}`
 
 // startedWorkers names the session's workers in the order they were started.
@@ -157,9 +164,9 @@ func TestRowsThatStartWorkersFollowTheTaskRules(t *testing.T) {
 	}
 }
 
-// An editor action has a profile without the tools for workers, so its rows
-// neither start a worker nor stop one of the same chat.
-func TestAnEditorActionWritesNoWorkers(t *testing.T) {
+// An editor action has a profile without the tools for workers and the plan, so
+// its rows change neither, also not those of the same chat.
+func TestAnEditorActionWritesNoWorkersAndNoPlan(t *testing.T) {
 	p := newProgramHost(t)
 	s := p.startsWorkers(t, insertsWorkers("path-explorer", readScope, "one"), wire.CreateSessionRequest{},
 		"  - category: tool\n    pattern: task\n    effect: allow\n  - category: tool\n    pattern: worker_cancel\n    effect: allow\n")
@@ -174,7 +181,10 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 	}
 	for id, program := range map[string]string{
 		"start": insertsWorkers("path-explorer", readScope, "two"),
-		"stop":  `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`,
+		"stop":  recordsProgram("UPDATE workers SET stop = 'requested' WHERE name = 'one'"),
+		"plan":  recordsProgram("INSERT INTO plan(label) VALUES ('from the editor')"),
+		"done":  recordsProgram("UPDATE plan SET state = 'done' WHERE id = 1"),
+		"check": recordsProgram("INSERT INTO plan_checks(plan_id, kind, artifact_kind, artifact_identity, artifact_version, selector, expected) VALUES (1, 'suite', 'source_tree', 'tree', '1', './...', 'pass')"),
 	} {
 		p.models.use(s.session, llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
 			Pattern:      "edit with " + id,
@@ -191,6 +201,9 @@ func TestAnEditorActionWritesNoWorkers(t *testing.T) {
 	}
 	if got := s.startedWorkers(t); !slices.Equal(got, []string{"one"}) {
 		t.Errorf("workers = %v, want only the one that the chat started", got)
+	}
+	if got := s.plan(t); !slices.Equal(got, []string{seededPlan}) {
+		t.Errorf("plan = %v, want the chat's own", got)
 	}
 }
 
@@ -509,4 +522,44 @@ func TestWorkerFocusApproval(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A command that has read records may still stop a worker or change how far it
+// runs ahead: neither value can carry what was read.
+func TestACommandReadsRecordsAndThenStopsAWorker(t *testing.T) {
+	const (
+		reads  = `SELECT id FROM tasks; SELECT brief FROM workers; SELECT name, outcome FROM workers; `
+		bounds = `UPDATE workers SET results_ahead = 3 WHERE name = 'helper'`
+		stops  = `UPDATE workers SET stop = 'requested' WHERE name = 'helper'`
+	)
+	stopped := func(t *testing.T, s *commandProgramSession, result string) {
+		t.Helper()
+		if got := s.column(t, `SELECT results_ahead || ' ' || (stop_requested_at IS NOT NULL) FROM workers WHERE session_id = ?`); !slices.Equal(got, []string{"3 1"}) {
+			t.Errorf("the worker is %v: %s", got, result)
+		}
+	}
+	t.Run("shell", func(t *testing.T) {
+		p := newProgramHost(t)
+		s := p.startsWorkers(t, recordsProgram(reads+bounds+"; "+stops), wire.CreateSessionRequest{}, "")
+		s.helper(t, false)
+		testutil.FailErr(t, "prompt", s.prompt(t.Context()))
+		stopped(t, s, s.toolText(t))
+	})
+	t.Run("python", func(t *testing.T) {
+		run, _ := newSecretSinkRun(t)
+		requirePythonHTTPRuntime(t, run)
+		s := &commandProgramSession{h: run.h, session: run.session}
+		s.coordinates(t)
+		s.helper(t, false)
+		results := runRecordSteps(t, run, recordScript(fmt.Sprintf(`import os, sqlite3
+con = sqlite3.connect(os.environ["db"] + "/records.db")
+for sql in %q.split(";")[:3]:
+    con.execute(sql).fetchall()
+for sql in (%q, %q):
+    con.execute("BEGIN")
+    con.execute(sql)
+    con.execute("COMMIT")
+`, reads, bounds, stops)))
+		stopped(t, s, results[0].Content)
+	})
 }

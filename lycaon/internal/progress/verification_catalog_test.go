@@ -44,11 +44,11 @@ func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 // The tool offers exactly the kinds the host declares how to decide.
 func TestObjectiveSchemaOffersDeclaredKinds(t *testing.T) {
 	artifacts, predicates := objectiveSchemaEnums(t)
-	if len(artifacts) == 0 || len(predicates) == 0 || len(verificationArtifactKinds) == 0 || len(verificationPredicates) == 0 {
+	if len(artifacts) == 0 || len(predicates) == 0 || len(AllVerificationArtifactKindValues()) == 0 || len(verificationPredicates) == 0 {
 		t.Fatal("schema and host must offer artifact and predicate kinds")
 	}
 	var declaredArtifacts, declaredPredicates []string
-	for _, kind := range verificationArtifactKinds {
+	for _, kind := range AllVerificationArtifactKindValues() {
 		declaredArtifacts = append(declaredArtifacts, string(kind))
 	}
 	for kind := range verificationPredicates {

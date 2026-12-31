@@ -457,7 +457,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 		}))
 	}()
 	s.result.Ran = true
-	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
+	rows, err := s.store.query(ctx, p, s.records, s.arguments)
 	if err != nil {
 		return false, err
 	}

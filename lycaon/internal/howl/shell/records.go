@@ -29,6 +29,8 @@ type RecordRequestHost struct {
 	// Admission decides one commit. A transaction that also changes a root keeps
 	// its writer lease while a person answers. A typed refusal refuses the commit.
 	Admission func() recordcommits.Admission
+	// Applied is told of each commit that changed records.
+	Applied func(recordcommits.Record)
 }
 
 // AdmitsWrites reports whether the session's mode and the kind of call allow
@@ -222,7 +224,7 @@ func (s *session) beginRequests(p *admit.Plan, nonPersistable []string) error {
 	}
 	s.records.SetStatement(recordsql.StatementWrite{Form: p.RequestForm, Columns: written, Untrusted: s.result.Untrusted || s.copyState.Untrusted()})
 	s.records.SetCopyCheck(func(relation string, cols []string, vals map[string]any) error {
-		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, nil, sources)
+		return s.copyState.CheckHostRequest(HostRequest{Table: relation, Columns: cols, Payload: vals}, sources)
 	})
 	s.records.BeginStatementWrite()
 	return nil
@@ -304,6 +306,9 @@ func (s *session) keepRecord(record *recordcommits.Record, err error) error {
 		return recordFailure(err)
 	}
 	s.result.Records = append(s.result.Records, *record)
+	if record.Changed() && s.store.in.Records != nil && s.store.in.Records.host.Applied != nil {
+		s.store.in.Records.host.Applied(*record)
+	}
 	return recordFailure(record.Err())
 }
 
