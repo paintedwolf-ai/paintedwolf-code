@@ -117,6 +117,18 @@ func (p *pass) recordReads(sql string) {
 // read where a reachable function loads the variable.
 func collectEmbeddedStrings(fset *token.FileSet, files []*ast.File, info *types.Info, out map[types.Object]string) error {
 	readEmbed := func(dir string, comments []*ast.Comment, specs []ast.Spec) error {
+		// Only a string or []byte variable holds one file's text; an embed.FS holds a tree.
+		var holders []types.Object
+		for _, spec := range specs {
+			for _, id := range spec.(*ast.ValueSpec).Names {
+				if object := info.Defs[id]; object != nil && object.Type().String() != "embed.FS" {
+					holders = append(holders, object)
+				}
+			}
+		}
+		if len(holders) == 0 {
+			return nil
+		}
 		for _, comment := range comments {
 			name, ok := strings.CutPrefix(comment.Text, "//go:embed ")
 			if !ok {
@@ -130,10 +142,8 @@ func collectEmbeddedStrings(fset *token.FileSet, files []*ast.File, info *types.
 			if err != nil {
 				return fmt.Errorf("read //go:embed %q in %s: %w", name, dir, err)
 			}
-			for _, spec := range specs {
-				for _, id := range spec.(*ast.ValueSpec).Names {
-					out[info.Defs[id]] = string(body)
-				}
+			for _, object := range holders {
+				out[object] = string(body)
 			}
 		}
 		return nil
