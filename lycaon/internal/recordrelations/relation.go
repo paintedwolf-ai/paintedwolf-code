@@ -78,6 +78,7 @@ type Relation struct {
 	Name                Name
 	Database            Database
 	Kind                Kind
+	FurtherKinds        []Kind
 	Owner               string
 	ExecutionCapability ExecutionCapability
 	RequiresTool        string
