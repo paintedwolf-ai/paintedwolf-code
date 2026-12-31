@@ -33,7 +33,7 @@ func (f *reconcileFixture) GetMessages(context.Context, string) ([]api.Message, 
 func (f *reconcileFixture) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
 	return workeroutcomes.SessionReading{
 		State:  f.state,
-		Parent: workeroutcomes.ParentReading{Known: !f.state.WorkerReadUnknown, Workers: f.workers},
+		Parent: workeroutcomes.ParentReading{Known: f.state.WorkersUnread == nil, Workers: f.workers},
 	}
 }
 func (f *reconcileFixture) ApplyCoordinatorBatchEvent(_ context.Context, id string, event batch.Event, seq int) error {
