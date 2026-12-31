@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -545,7 +544,6 @@ func FreezeTurnAuthorityWithResources(
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
-			RecordsDatabase:  recordsOperand,
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -709,10 +707,6 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 	return out
 }
 
-// recordsOperand is how a turn without a renamed namespace addresses the
-// session records.
-var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
-
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -723,7 +717,6 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 	}
 	host, err := readerfacts.Derive(readerfacts.Observation{
 		Session:               sess,
-		RecordsDatabase:       recordsOperand,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,
 		Profiles:              profiles,
@@ -732,7 +725,6 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
-
 		SessionScratchDir:     state.SessionScratchDir,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),

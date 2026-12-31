@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -26,10 +25,6 @@ func (p programEffectPolicy) Evaluate(context.Context, platform.PolicyContext) (
 }
 func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
 	return ctx, p.effects, nil
-}
-
-func (programEffectPolicy) ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool) {
-	return recordrelations.Reach{}, true
 }
 
 func (programEffectPolicy) CommandOperationAllowed(context.Context, string, string, string) (bool, error) {

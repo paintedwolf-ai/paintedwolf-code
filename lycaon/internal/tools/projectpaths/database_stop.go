@@ -84,12 +84,6 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			if denied.Scope != "" {
 				data["records_scope"] = denied.Scope
 			}
-			switch denied.Reason {
-			case recordrelations.OnlyCoordinatorRows:
-				data["records_only_coordinator"] = true
-			case recordrelations.OnlyReviewerRows:
-				data["records_only_reviewer"] = true
-			}
 		}
 		code = policycode.CommandRecordsNotAvailable
 	case shell.RecordsCopyRefused:
@@ -111,15 +105,10 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			// Other tools raise the same codes, so the text asks who did.
 			data["database_query"] = true
 		}
-	case shell.BudgetExceeded:
-		if limit, ok := errors.AsType[*recordrelations.WorkLimitError](err); ok && len(limit.NarrowBy) > 0 {
-			data["database_limit_relation"] = string(limit.Relation)
-			data["database_limit_filters"] = limit.NarrowBy
-		}
 	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
-		shell.Busy, shell.SourceChanged, shell.Interrupted,
+		shell.Busy, shell.SourceChanged, shell.Interrupted, shell.BudgetExceeded,
 		shell.AlreadyPublished:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
