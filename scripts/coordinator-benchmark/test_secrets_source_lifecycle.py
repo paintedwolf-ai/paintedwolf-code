@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "secrets"))
 
 from checker import Grade
 import credential_discovery
+from host_route_stub import host_route
 import project_removal
 
 
@@ -31,6 +32,7 @@ class DiscoveryTests(unittest.TestCase):
                 project_count = [0]
 
                 def api(_app, path, _statuses, payload=None):
+                    path = host_route("GET" if payload is None else "POST", path)
                     if path == "/v1/projects":
                         project_count[0] += 1
                         directory = Path(payload["roots"][0]["path"])
@@ -91,6 +93,7 @@ class ProjectRemovalTests(unittest.TestCase):
             api_calls = {}
 
             def api(_app, path, statuses, body=None):
+                path = host_route("GET" if body is None else "POST", path)
                 if path.endswith("/secrets"):
                     if body is not None:
                         self.assertEqual(body["secret_value"], TOKENS["A"])

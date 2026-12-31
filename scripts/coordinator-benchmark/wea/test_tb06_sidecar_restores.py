@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from capture_storage import ledger_path
+from host_route_stub import host_route
 from wea import tb06_sidecar_runner as tb06
 
 
@@ -55,6 +56,7 @@ class TestTB06SidecarRestores(unittest.TestCase):
                     return "tool", {"outcome": "completed"}, {}
 
                 def api(_app, path, body, *, method):
+                    path = host_route(method, path)
                     self.assertEqual(variant, "git_produced_version_restore")
                     if method == "PUT":
                         self.assertEqual(body["base_sha256"], tb06.sha256_bytes(target.read_bytes()))
@@ -129,6 +131,7 @@ class TestTB06SidecarRestores(unittest.TestCase):
                     versions["initial"] = initial
 
                 def api(_app, path, body=None, *, method=None):
+                    path = host_route(method, path)
                     nonlocal initial
                     if not initial:
                         initial = original_path.read_bytes()

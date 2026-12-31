@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from host_route_stub import host_route
 from portable_command import cancel_witness, lifecycle_oracles, live_witness_driver as live
 from portable_command.test_portable_command_harness import create_audit_db
 
@@ -37,6 +38,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
             ]
 
             def respond(_, method, path, payload=None):
+                path = host_route(method, path)
                 if method == 'GET':
                     return {'checkpoints': [{'id': 'old', 'resolved_at': 'earlier'}, {
                         'id': 'current', 'kind': 'tool_approval', 'approval_plan': {'options': options},
@@ -76,6 +78,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
             visits = []
 
             def respond(_, method, path, payload=None):
+                path = host_route(method, path)
                 if method == 'PUT':
                     visits.append((path, payload['expected_revision'], payload['content']))
                     return {'revision': 5}
@@ -128,6 +131,7 @@ class LiveWitnessDriverTests(unittest.TestCase):
                 return [(str(len(commands)), {'outcome': 'completed', 'content': 'owned-listener\n'})]
 
             def respond(_, method, path, payload=None):
+                path = host_route(method, path)
                 if method == 'GET':
                     if len(commands) == 3 and not (root / 'owned_srv.py').exists():
                         return [{'id': 'rebound', 'status': 'pending'}]
