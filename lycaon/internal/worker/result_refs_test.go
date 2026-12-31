@@ -62,7 +62,7 @@ func TestMergeResultNamesChildrenByHandle(t *testing.T) {
 	out := api.WorkerMergeResult{
 		Rebased: []api.OverlayRebaseOutcome{{OverlayID: "job-1", Status: api.WorkerMergeStatusRebasing}},
 	}
-	s.nameRebasedChildren(t.Context(), &out)
+	nameRebasedChildren(s, t.Context(), &out)
 	if out.Rebased[0].OverlayID != "result-1" {
 		t.Fatalf("rebased child = %q, want its result handle", out.Rebased[0].OverlayID)
 	}

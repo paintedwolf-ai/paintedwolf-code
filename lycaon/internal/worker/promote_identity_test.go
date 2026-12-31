@@ -81,7 +81,7 @@ func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) 
 	testutil.FailErr(t, "capture sibling", err)
 	svc := &MergeService{Sessions: pendingInspection{sibling: api.WorkerTask{ID: "pending", WorkerFolders: testbaseline.Folders(t, branch), WorkspaceRootID: roots[1].ID, WorkspaceBaselinePath: manifest}}}
 	return func() promotionSiblings {
-		got, err := svc.promotionSiblings(t.Context(), "project", "parent", "selected", nil)
+		got, err := loadPromotionSiblings(svc, t.Context(), "project", "parent", "selected", nil)
 		testutil.FailErr(t, "inspect pending sibling", err)
 		return got
 	}
