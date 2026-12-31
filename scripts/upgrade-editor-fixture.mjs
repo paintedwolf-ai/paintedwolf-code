@@ -201,7 +201,15 @@ if (mode === "seed") {
       replica_id: pending.replicaId, epoch: pending.epoch, operation_id: pending.operationId,
       update: pending.update, session_id: pending.sessionId });
     const first = await submit(), duplicate = await submit();
-    if (first.accepted_operation_id !== pending.operationId || duplicate.accepted_revision !== first.accepted_revision) {
+    if (
+      !pending?.operationId ||
+      pending.operationId !== evidence.pending_operation_id ||
+      first.accepted_operation_id !== pending.operationId ||
+      duplicate.accepted_operation_id !== pending.operationId ||
+      !Number.isInteger(first.accepted_revision) ||
+      first.accepted_revision <= 0 ||
+      duplicate.accepted_revision !== first.accepted_revision
+    ) {
       throw new Error("Restored update replay lost its acknowledgement identity");
     }
     const saved = await request(endpoint + "/save", command.request);
