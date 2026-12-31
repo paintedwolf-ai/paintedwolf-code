@@ -1663,7 +1663,7 @@ func newOverlapBrokerWithAuthority(t *testing.T) (*WriteRootCheckpointBroker, *c
 	testutil.FailErr(t, "resolve project dir", err)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve outside dir", err)
-	broker := &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt, ReadRuntime: readRT, Authority: authority}
+	broker := &WriteRootCheckpointBroker{Store: testutil.StandaloneChats{}, Checkpoints: cp, Runtime: rt, ReadRuntime: readRT, Authority: authority}
 	return broker, cp, authority, projectDir, outsideDir
 }
 
