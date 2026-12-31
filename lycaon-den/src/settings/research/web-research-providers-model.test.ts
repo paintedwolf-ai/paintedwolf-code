@@ -221,13 +221,21 @@ describe("web-research-providers-model", () => {
     expect(directStatusLabel(true)).toBe("Ready");
   });
 
-  it("status provider ids align with generated catalog", () => {
-    const status = sampleStatus();
-    expect(status.providers).toHaveLength(WEB_RESEARCH_CATALOG.length);
-    expect(status.providers.map((p) => p.id)).toEqual(WEB_RESEARCH_PROVIDER_IDS);
-    for (const row of status.providers) {
-      expect(row.id).not.toBe("direct");
-      expect(row.id).not.toBe("docs");
-    }
+  it("generated catalog ids are unique and exclude direct and docs", () => {
+    const ids = WEB_RESEARCH_CATALOG.map((entry) => entry.id);
+    expect(ids).toEqual(WEB_RESEARCH_PROVIDER_IDS);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).not.toContain("direct");
+    expect(ids).not.toContain("docs");
+
+    const subsetStatus = sampleStatus({
+      providers: sampleStatus().providers.filter((p) => p.id === "brave" || p.id === "serper"),
+      enabled_providers: ["direct", "brave", "docs", "tavily"],
+    });
+    const enabled = enabledWebResearchProviders(
+      subsetStatus.providers,
+      resolveInitialEnabledProviderIds(subsetStatus),
+    );
+    expect(enabled.map((p) => p.id)).toEqual(["brave"]);
   });
 });
