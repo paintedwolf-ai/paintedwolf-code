@@ -161,7 +161,7 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 			testutil.FailErr(t, "append unrelated worker summary", sessStore.Transcript.AppendMessages(ctx, sess.ID, api.Message{
 				ID:      "msg-unrelated-worker",
 				Role:    api.MessageRoleSystem,
-				Content: "UNRELATED_CHAT_WORKER_OUTPUT",
+				Content: "UNRELATED_CHAT_WORKER_OUTPUT [cite:unrelated/file.go:42]",
 				WorkerSummary: &api.WorkerSummaryMeta{
 					WorkerID:  "job-unrelated",
 					AgentType: "repo-researcher",
@@ -214,6 +214,9 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 			}
 			if strings.Contains(got, "UNRELATED_CHAT_WORKER_OUTPUT") {
 				t.Fatalf("judge topology output leaked unrelated worker: %q", got)
+			}
+			if digest, _ := vars["evidence_digest"].(string); strings.Contains(digest, "UNRELATED_CHAT_WORKER_OUTPUT") || strings.Contains(digest, "job-unrelated") || strings.Contains(digest, "unrelated/file.go") {
+				t.Fatalf("judge evidence_digest leaked unrelated cited worker summary: %q", digest)
 			}
 		})
 	}

@@ -84,10 +84,16 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	testutil.FailErr(t, "stamp cross-phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, crossVars))
 	run, err = wfStore.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "reload cross-phase run", err)
-	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
+	crossOutcome, err := workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{EntryID: run.Revision, NudgeCoordinator: true})
 	testutil.FailErr(t, "ensure cross-phase run", err)
+	if crossOutcome != workflow.WakeOutcomeWoken {
+		t.Fatalf("cross-phase outcome = %v, want WakeOutcomeWoken", crossOutcome)
+	}
 
 	nudges := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Nudges
+	if !nudges.HasPendingLoopWakes(sess.ID) {
+		t.Fatal("cross-phase host advance did not queue a pending coordinator wake")
+	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 	initVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
 		EntryID: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand",
@@ -303,6 +309,14 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	testutil.FailErr(t, "render durable phase evidence", err)
 	if !ok || !strings.Contains(text, "retained-evidence-identity") {
 		t.Fatalf("phase handoff lost retained evidence:%q,%v", text, ok)
+	}
+	persistedVars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "read persisted handoff vars", err)
+	if persistedVars["evidence_digest"] != "retained-evidence-identity" {
+		t.Fatalf("persisted evidence_digest = %v, want retained-evidence-identity", persistedVars["evidence_digest"])
+	}
+	if opts, _ := persistedVars["options"].(map[string]any); opts == nil || opts["criterion"] != "explicit-selection-criterion" {
+		t.Fatalf("persisted options criterion lost on handoff: %+v", persistedVars["options"])
 	}
 }
 
