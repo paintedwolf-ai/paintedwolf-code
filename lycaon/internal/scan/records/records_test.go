@@ -445,7 +445,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		testutil.FailErr(t, tc.name+" pushed", pErr)
 		unpushedOut, uErr := runSQL(ctx, readers, false, tc.unpushed)
 		testutil.FailErr(t, tc.name+" unpushed", uErr)
-		if pushedOut != unpushedOut {
+		if pushedOut == "" || pushedOut != unpushedOut {
 			t.Fatalf("%s pushdown mismatch:\npushed:\n%s\nunpushed:\n%s", tc.name, pushedOut, unpushedOut)
 		}
 	}
