@@ -2098,6 +2098,7 @@
       "functions": [
         "normalizePowerShellProgramShape",
         "normalizePowerShellErrorProgramRoot",
+        "normalizePowerShellCommentOnlyProgram",
         "normalizePowerShellPathCommandNameVariables",
         "normalizePowerShellEnumStatementKeywordSpans"
       ],
@@ -2107,7 +2108,7 @@
       "languages": [
         "powershell"
       ],
-      "purpose": "Reconcile PowerShell recovery, command-name variables, and enum keyword spans.",
+      "purpose": "Reconcile PowerShell recovery, comment-only programs, command-name variables, and enum keyword spans.",
       "authoritative_owner": "scheduler_action_semantics",
       "witnesses": [
         "cgo_harness/parity_cgo_test.go"

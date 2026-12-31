@@ -26,6 +26,17 @@ every non-whitespace byte belongs to a clean comment. Missing nodes, executable
 tokens, unterminated comments, and uncovered non-whitespace bytes retain their
 errors. Regression cases live in
 [`comments_test.go`](../lycaon/internal/scan/sourceview/comments_test.go).
+The compatibility ownership registry lists that pass under the PowerShell
+dispatcher arm.
+
+Two upstream tests depend on process-wide state, so they pass alone but can
+fail after other tests. The GLR stack-ceiling override test resets the
+memoized parser environment after setting its override. The warm forest
+decline test compares runtime counters that include scratch capacity, so its
+parsers take empty scratch instead of pooled scratch through a parser field
+that only tests set. The
+retired-entry provenance test checks ancestry against the vendored release
+commit, which contains every recorded retirement.
 
 TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser

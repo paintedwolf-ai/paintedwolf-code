@@ -92,3 +92,139 @@
  	if !parseTypeScriptLazyResultCompatibilityEnabled() {
  		return false
  	}
+--- a/compat_ownership_provenance_test.go
++++ b/compat_ownership_provenance_test.go
+@@ -10,7 +10,8 @@
+ 	"testing"
+ )
+ 
+-const resultCompatAuthoritativeMainCommit = "cca7215444b29aea8a7046406a928a263fddde0f"
++// Retired entries must be ancestors of the vendored release commit.
++const resultCompatAuthoritativeMainCommit = "2295871057f860598a006d6068588a6303fefb02"
+ 
+ // These are zero-based registry indexes. Keep this map explicit so a later
+ // ledger regeneration cannot silently restore a parallel retirement commit.
+--- a/glr_forest_decline_memo_test.go
++++ b/glr_forest_decline_memo_test.go
+@@ -224,6 +224,9 @@
+ 	// against production, and observes production-internal decline-memo state.
+ 	productionParser := NewParser(lang)
+ 	productionParser.SetAdmissionCandidateRoute(false)
++	// Pooled scratch keeps capacity from earlier parses, which would reach the
++	// compared runtime counters. Both compared parsers use empty scratch.
++	productionParser.unpooledParseScratch = true
+ 	production, err := productionParser.Parse(source)
+ 	if err != nil || production == nil || production.RootNode() == nil {
+ 		t.Fatalf("production parse: tree_nil=%t err=%v", production == nil, err)
+@@ -237,6 +240,7 @@
+ 	// Pin to production: this test observes production-internal forest decline
+ 	// reason and memo state, which the compact candidate route does not produce.
+ 	parser.SetAdmissionCandidateRoute(false)
++	parser.unpooledParseScratch = true
+ 	first, err := parser.Parse(source)
+ 	if err != nil || first == nil || first.RootNode() == nil {
+ 		t.Fatalf("first automatic parse: tree_nil=%t err=%v", first == nil, err)
+--- a/parser.go
++++ b/parser.go
+@@ -455,7 +455,11 @@
+ 	pendingForkStacks          []glrStack
+ 	pendingFrontierForkStacks  []glrStack
+ 	disablePostReduceForkMerge bool
+-	stopActionDiag             *parseStopActionDiagnostic
++	// unpooledParseScratch gives each parse empty scratch instead of pooled
++	// scratch. Tests set it to compare runtime counters across parses. It sits
++	// in the padding after the preceding bool, so Parser keeps its size.
++	unpooledParseScratch bool
++	stopActionDiag       *parseStopActionDiagnostic
+ 	// forestDeclineMemo is the lazy parser cold sidecar. It stores the forest
+ 	// memo, recovery state, telemetry, and bounded pending-stack reserves.
+ 	// Parsers that use none of these features pay no sidecar allocation.
+@@ -4621,10 +4625,10 @@
+ 		p.logf(ParserLogParse, "start len=%d incremental=%t", len(source), reuse != nil || oldTree != nil)
+ 	}
+ 	deferParentLinks := reuse == nil && oldTree == nil
+-	scratch := acquireParserScratch()
++	scratch := p.acquireParseScratch()
+ 	transientReduceParents := p.configureParseScratch(scratch, source, reuse, oldTree, arenaClass, deferParentLinks)
+ 	scratch.merge.gssOwner = &scratch.gss
+-	defer releaseParserScratch(scratch, deferParentLinks)
++	defer p.releaseParseScratch(scratch, deferParentLinks)
+ 	prevReduceScratch := p.reduceScratch
+ 	prevMergeScratch := p.mergeScratch
+ 	prevGoCompatFrames := p.goCompatFrames
+--- a/parser_api_internal_test.go
++++ b/parser_api_internal_test.go
+@@ -1332,6 +1332,9 @@
+ 			t.Setenv("GOT_GLR_MAX_STACKS", "")
+ 			t.Setenv("GOT_GLR_MAX_MERGE_PER_KEY", "")
+ 			t.Setenv(env, "14")
++			// Any earlier parse in this process has already memoized the GLR limits.
++			ResetParseEnvConfigCacheForTests()
++			t.Cleanup(ResetParseEnvConfigCacheForTests)
+ 			if certifiedAcceptedErrorRetryUsesInitialStackCeiling(tree, sourceLen, 14) {
+ 				t.Fatalf("certified policy ignored explicit %s", env)
+ 			}
+--- a/parser_scratch.go
++++ b/parser_scratch.go
+@@ -143,10 +143,36 @@
+ 	s.relexSnapshotInUse = false
+ }
+ 
++// acquireParseScratch returns pooled scratch unless the parser is set to start
++// each parse from empty scratch, which keeps its runtime counters independent
++// of capacity that other parses left in the pool.
++func (p *Parser) acquireParseScratch() *parserScratch {
++	if p.unpooledParseScratch {
++		return &parserScratch{}
++	}
++	return acquireParserScratch()
++}
++
++func (p *Parser) releaseParseScratch(s *parserScratch, skipGSSClear bool) {
++	if p.unpooledParseScratch {
++		resetParserScratch(s, skipGSSClear)
++		return
++	}
++	releaseParserScratch(s, skipGSSClear)
++}
++
+ func releaseParserScratch(s *parserScratch, skipGSSClear bool) {
+ 	if s == nil {
+ 		return
+ 	}
++	resetParserScratch(s, skipGSSClear)
++	parserScratchPool.Put(s)
++}
++
++func resetParserScratch(s *parserScratch, skipGSSClear bool) {
++	if s == nil {
++		return
++	}
+ 	s.merge.reset()
+ 	if cap(s.tmpEntries) > 0 {
+ 		buf := s.tmpEntries[:cap(s.tmpEntries)]
+@@ -234,5 +260,4 @@
+ 	s.gss.reset()
+ 	s.audit.reset()
+ 	s.clearBudget()
+-	parserScratchPool.Put(s)
+ }
+--- a/testdata/result_compat_ownership_v1.json
++++ b/testdata/result_compat_ownership_v1.json
+@@ -2098,6 +2098,7 @@
+       "functions": [
+         "normalizePowerShellProgramShape",
+         "normalizePowerShellErrorProgramRoot",
++        "normalizePowerShellCommentOnlyProgram",
+         "normalizePowerShellPathCommandNameVariables",
+         "normalizePowerShellEnumStatementKeywordSpans"
+       ],
+@@ -2107,7 +2108,7 @@
+       "languages": [
+         "powershell"
+       ],
+-      "purpose": "Reconcile PowerShell recovery, command-name variables, and enum keyword spans.",
++      "purpose": "Reconcile PowerShell recovery, comment-only programs, command-name variables, and enum keyword spans.",
+       "authoritative_owner": "scheduler_action_semantics",
+       "witnesses": [
+         "cgo_harness/parity_cgo_test.go"
