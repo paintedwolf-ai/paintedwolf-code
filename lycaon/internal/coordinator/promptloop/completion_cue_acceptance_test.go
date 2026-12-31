@@ -129,7 +129,6 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	}
 
 	reg := toolstest.NewRegistry()
-	scopeKey := func(_ context.Context, id string) string { return id }
 	progressHandler := reporting.ProgressHandler(prog, nil)
 	_ = reg.Register("update_progress", progressHandler)
 	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
