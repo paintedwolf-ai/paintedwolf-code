@@ -526,10 +526,14 @@ func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonr
 	return slices.DeleteFunc(entries, func(entry pythonruntime.DirEntry) bool {
 		child := resolved
 		child.RelPath = path.Join(cleanRelPath(resolved.RelPath), entry.Name)
-		if _, changed := a.overlay[a.mounts.canonicalKey(child)]; changed {
-			return false
+		if node, inOverlay := a.overlay[a.mounts.canonicalKey(child)]; inOverlay {
+			untouched := node.untouched()
+			if untouched == nil {
+				return false
+			}
+			child = *untouched
 		}
-		return a.hostContent.hides(a.mounts.root(resolved.RootID, resolved.Branch).hostPath(child.RelPath))
+		return a.hostContent.hides(a.mounts.root(child.RootID, child.Branch).hostPath(child.RelPath))
 	}), errno
 }
 

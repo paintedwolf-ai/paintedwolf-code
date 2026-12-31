@@ -304,6 +304,7 @@ func renameWorkspaceLocked(a *OverlayAdapter, ctx context.Context, parentOpID st
 
 	oldNode.mu.Lock()
 	oldNode.target = newTarget
+	oldNode.named = true
 	if parentOpID != "" {
 		oldNode.parentOpID = parentOpID
 	}
