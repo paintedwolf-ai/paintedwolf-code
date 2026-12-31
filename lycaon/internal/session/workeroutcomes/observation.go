@@ -88,9 +88,9 @@ func (r StateReader) Observe(ctx context.Context, actor workerrecords.Actor, w w
 			break
 		}
 	}
-	if w.ClosedReason == workerrecords.CloseChatDeleted {
-		f.SessionUnusable = true
-	}
+	// A settled round without a chat leaves nothing to instruct.
+	lostChat := standalone == nil && w.ChildSessionID == "" && summary.LatestRound != nil && summary.LatestRound.SettledAt != ""
+	f.SessionUnusable = w.ClosedReason == workerrecords.CloseChatDeleted || lostChat
 	if summary.LatestRound != nil {
 		latest := *summary.LatestRound
 
@@ -103,7 +103,7 @@ func (r StateReader) Observe(ctx context.Context, actor workerrecords.Actor, w w
 	if f.Latest != nil && f.Latest.Settled && summary.LatestRound.ResultID != "" {
 		f.Latest.Unaccounted = summary.LatestResultDisp.AccountedAt == ""
 	}
-	if standalone == nil && r.Readiness != nil && !f.Closed {
+	if standalone == nil && r.Readiness != nil && !f.Closed && !f.SessionUnusable {
 		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
 			return Observation{}, err
 		}

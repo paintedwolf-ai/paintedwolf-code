@@ -463,6 +463,17 @@ func TestLostChildSessionMakesTheWorkerUnusable(t *testing.T) {
 	}
 }
 
+// A round can end before its chat exists. Its worker cannot be instructed.
+func TestASettledRoundWithoutAChatMakesTheWorkerUnusable(t *testing.T) {
+	f := newFixture(t)
+	f.round(t, "job-1", "complete", "")
+	_, err := f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
+	testutil.FailErr(t, "remove the chat", err)
+	if v := f.state(t); v.State != workerstate.Closed || v.Reason != workerstate.ReasonSessionUnusable {
+		t.Fatalf("worker without a chat = %+v", v)
+	}
+}
+
 func (f *fixture) deleteChat(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "delete the worker's chat", store.NewSQL(f.db).Sessions.Delete(t.Context(), "child"))

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -45,7 +46,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 	var (
 		resumed     []string
 		stop        []string
-		settledJobs = map[string]bool{}
+		resumedJobs []string
 	)
 	notify := func() {
 		if len(resumed) > 0 {
@@ -61,6 +62,10 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 			if len(resumed) > 0 {
 				loop.Resumed(ctx, resumed)
 			}
+		}
+		// A paused run holds a job the moment it is runnable again.
+		for _, jobID := range resumedJobs {
+			q.notifyHeldByPause(ctx, jobID)
 		}
 	}
 
@@ -83,7 +88,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 			if won {
 				q.damaged.Read(wait.WorkerJobID)
 				resumed = append(resumed, wait.SessionID)
-				settledJobs[wait.WorkerJobID] = true
+				resumedJobs = append(resumedJobs, wait.WorkerJobID)
 			}
 			continue
 		}
@@ -119,7 +124,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 		if won {
 			q.damaged.Read(wait.WorkerJobID)
 			resumed = append(resumed, wait.SessionID)
-			settledJobs[wait.WorkerJobID] = true
+			resumedJobs = append(resumedJobs, wait.WorkerJobID)
 		}
 	}
 
@@ -129,7 +134,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 		return len(resumed), err
 	}
 	for _, job := range ready {
-		if settledJobs[job.WorkerJobID] {
+		if slices.Contains(resumedJobs, job.WorkerJobID) {
 			continue
 		}
 		won, err := q.settleAndResumeWait(ctx, job.WorkerJobID, "", "", awaitstore.Condition{})
@@ -145,6 +150,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 		if won {
 			q.damaged.Read(job.WorkerJobID)
 			resumed = append(resumed, job.SessionID)
+			resumedJobs = append(resumedJobs, job.WorkerJobID)
 		}
 	}
 	notify()

@@ -35,6 +35,7 @@ var ErrTaskUnavailable = errors.New("worker task unavailable")
 
 // ErrTaskUnread marks a failed task read that another attempt can retry.
 var ErrTaskUnread = errors.New("worker task could not be read")
+
 // heldReviewAssignments lists the review assignments of one worker job.
 func (m *Service) heldReviewAssignments(ctx context.Context, jobID string) (map[string]bool, error) {
 	if m.reviewAssignments == nil {

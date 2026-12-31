@@ -466,6 +466,47 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	}
 }
 
+// A change stays available to land until it is landed or rejected. Shelving it
+// or closing its worker decides nothing about it.
+func TestLatestResultsKeepEveryUndecidedChange(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change string
+		closed bool
+		listed bool
+	}{
+		"open":             {listed: true},
+		"shelved":          {change: workerrecords.ChangeShelved, listed: true},
+		"closed":           {closed: true, listed: true},
+		"shelved, closed":  {change: workerrecords.ChangeShelved, closed: true, listed: true},
+		"rejected":         {change: workerrecords.ChangeRejected},
+		"rejected, closed": {change: workerrecords.ChangeRejected, closed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			workerID := f.worker(t, "writer", "implementer")
+			f.admit(t, workerID, "job", api.WorkerStatusRunning)
+			f.settle(t, workerID, "job", "checkpoint", []string{"a.go"})
+			if tc.change != "" {
+				change := workerrecords.Change{State: tc.change}
+				if tc.change == workerrecords.ChangeShelved {
+					change.ShelveReason = "later"
+				}
+				_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "change"}, "result-job", change)
+				testutil.FailErr(t, "set change", err)
+			}
+			if tc.closed {
+				_, err := f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close"}, workerID, workerrecords.CloseWithdrawn)
+				testutil.FailErr(t, "close", err)
+			}
+			latest, err := f.source.LatestResults(t.Context(), "coord")
+			testutil.FailErr(t, "latest results", err)
+			if got, ok := latest["job"]; ok != tc.listed || ok && !got.CanPromote {
+				t.Fatalf("latest result = %+v (listed %t), want listed %t", got, ok, tc.listed)
+			}
+		})
+	}
+}
+
 // A worker shows that its saved changes are damaged while its result waits for a decision, and no
 // longer once a new round replaces it or the result is decided.
 func TestADamagedResultShowsOnItsWorkerUntilItIsReplacedOrDecided(t *testing.T) {

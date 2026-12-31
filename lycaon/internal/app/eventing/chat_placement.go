@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +40,7 @@ func (c *presenceChats) Chat(ctx context.Context, sessionID string) (agentpresen
 		}
 		ref = agentpresence.ChatRef{ProjectID: sess.ProjectID, SessionID: sess.ID, Title: sess.Title}
 		if sess.IsWorkerChild() {
-			chat, err := c.store.Get(ctx, sess.RootSessionID)
+			chat, err := c.store.Get(ctx, sessiontree.Root(sess))
 			if err != nil || chat == nil {
 				return agentpresence.ChatRef{}, false
 			}

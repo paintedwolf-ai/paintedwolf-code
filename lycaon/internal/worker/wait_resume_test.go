@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -128,6 +129,57 @@ func TestSQLQueueExpiresWorkerWaitDeadlineAtomically(t *testing.T) {
 	testutil.FailErr(t, "read timeout winner", err)
 	if !ok || winner.Kind != "timer" {
 		t.Fatalf("timeout winner = %+v ok=%v", winner, ok)
+	}
+}
+
+// A paused run holds each job that comes back from its wait, however the wait
+// ended, and hears of every one.
+func TestAPausedRunHearsOfWorkersBackFromTheirWaits(t *testing.T) {
+	database := testdbfixture.Open(t, "wait_resume_paused.db")
+	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+	now := timelayout.Format(time.Now().UTC())
+	_, err := database.ExecContext(t.Context(), `INSERT INTO workflow_runs (id, session_id, project_id, workflow_id, workflow_version, status, current_phase, holds_workers, created_at, updated_at)
+		VALUES ('run', 'parent', ?, 'test', '1', 'paused', 'work', 1, ?, ?)`, testdbseed.DefaultProjectID, now, now)
+	testutil.FailErr(t, "insert paused run", err)
+	queue := NewSQLServices(database, 3).Queue
+	waits := &awaitstore.Store{DB: database}
+	records := workerrecords.New(database)
+	held := map[string]string{}
+	queue.SetOnJobHeldByPause(func(_ context.Context, jobID, runID string) error {
+		held[jobID] = runID
+		return nil
+	})
+
+	want := map[string]string{}
+	for child, end := range map[string]struct {
+		deadline time.Duration
+		finish   func(jobID string, lease awaitstore.Lease)
+	}{
+		"expired": {deadline: -time.Second, finish: func(string, awaitstore.Lease) {}},
+		"instructed": {deadline: time.Minute, finish: func(jobID string, _ awaitstore.Lease) {
+			seedUnreadInstruction(t, records, "parent", "instructed", jobID)
+		}},
+		"resolved": {deadline: time.Minute, finish: func(_ string, lease awaitstore.Lease) {
+			_, err := waits.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{Kind: "process_done"})
+			testutil.FailErr(t, "resolve wait", err)
+		}},
+	} {
+		insertChildSession(t, database, "parent", child)
+		jobID, lease := parkWorkerOnWait(t, queue, waits, "parent", child, time.Now().UTC().Add(end.deadline), nil)
+		_, err := database.ExecContext(t.Context(), `UPDATE worker_jobs SET workflow_run_id = 'run' WHERE id = ?`, jobID)
+		testutil.FailErr(t, "bind job to run", err)
+		end.finish(jobID, lease)
+		want[jobID] = "run"
+	}
+	_, err = queue.ResumeReadyWaits(t.Context())
+	testutil.FailErr(t, "resume waits", err)
+	if !maps.Equal(held, want) {
+		t.Fatalf("run heard of held jobs %v, want %v", held, want)
+	}
+	for jobID := range want {
+		if got := jobStatus(t, queue, jobID); got != api.WorkerStatusHeld {
+			t.Fatalf("job %s = %s, want held", jobID, got)
+		}
 	}
 }
 

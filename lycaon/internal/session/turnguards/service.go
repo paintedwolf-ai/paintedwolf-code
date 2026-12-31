@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -81,7 +80,6 @@ type PlanCloseoutChecker interface {
 }
 
 type Service struct {
-	PythonSource        func(context.Context, *api.Session) toolcontract.PythonSource
 	RecordTopology      func(context.Context, *api.Session) (recordrelations.Topology, error)
 	store               Sessions
 	progress            Progress
