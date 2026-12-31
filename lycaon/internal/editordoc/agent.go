@@ -45,9 +45,6 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 	if s == nil || s.store == nil {
 		return nil, false, nil
 	}
-	// ResolveSourceSnapshot may create or sync the document row before reading
-	// it back, so it must not read from an older statement-pinned snapshot.
-	ctx = storedb.WithoutReadScope(ctx)
 	p, err := s.projectBranch(ctx, projectID, branch)
 	if err != nil {
 		return nil, false, err
@@ -60,6 +57,32 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 		return nil, false, err
 	}
 	d := snapshot.Document
+	if d == nil || (d.Absent && !d.HoldsDraft()) {
+		return nil, false, nil
+	}
+	return d, true, nil
+}
+
+// ReadOpenText returns the already-open document at path without creating,
+// syncing, or modifying editor_documents. It reads inside ctx's statement
+// snapshot when one is active. A deleted path is returned only while a draft
+// is held for it.
+func (s *Service) ReadOpenText(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (*Document, bool, error) {
+	if s == nil || s.store == nil {
+		return nil, false, nil
+	}
+	p, err := s.projectBranch(ctx, strings.TrimSpace(projectID), branch)
+	if err != nil {
+		return nil, false, err
+	}
+	rootID = strings.TrimSpace(rootID)
+	d, err := s.store.GetByIdentity(ctx, p.ID, p.BranchForRoot(rootID), rootID, path)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
 	if d == nil || (d.Absent && !d.HoldsDraft()) {
 		return nil, false, nil
 	}
