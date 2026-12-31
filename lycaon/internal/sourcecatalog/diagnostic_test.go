@@ -564,11 +564,11 @@ func (b *workBarrier) awaitDiagnostic(t *testing.T, store *indexStore) {
 func endDiscovery(store *indexStore) {
 	<-store.pass()
 	store.mu.Lock()
-	inventory := store.inventory
+	cancel, done := store.inventory.cancel, store.inventory.done
 	store.mu.Unlock()
-	if inventory.cancel != nil {
-		inventory.cancel()
-		<-inventory.done
+	if cancel != nil {
+		cancel()
+		<-done
 	}
 }
 
