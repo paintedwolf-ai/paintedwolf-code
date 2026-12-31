@@ -986,6 +986,14 @@ assert_static "{target}"
             ok = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
             self.assertEqual(ok.returncode, 0, f"static binary should pass assert_static: {ok.stdout + ok.stderr}")
 
+            # A program interpreter means the engine is dynamically linked.
+            fake_readelf.write_text(
+                "#!/usr/bin/env bash\necho '  INTERP         0x000318 0x0000000000400318 0x0000000000400318'\nexit 0\n")
+            fake_readelf.chmod(0o755)
+            dynamic = subprocess.run(["bash", "-c", harness], capture_output=True, text=True)
+            self.assertNotEqual(dynamic.returncode, 0, "assert_static must refuse a dynamically linked program")
+            self.assertIn("is dynamically linked", dynamic.stderr)
+
             # Failure stage: non-zero readelf exit must fail assert_static.
             fake_readelf.write_text("#!/usr/bin/env bash\necho 'readelf: Not an ELF file' >&2\nexit 1\n")
             fake_readelf.chmod(0o755)
