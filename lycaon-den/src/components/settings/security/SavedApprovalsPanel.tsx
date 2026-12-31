@@ -86,6 +86,7 @@ export function SavedApprovalsPanel(props: Props) {
   const [summaryRevision, setSummaryRevision] = createSignal(0);
   const [actionNotice, setActionNotice] = createSignal<string>();
   let socketInputGeneration = 0;
+  let projectsGeneration = 0;
   let resolvedForGeneration = -1;
   let resolvedForPath = "";
   let summaryGeneration = 0;
@@ -332,14 +333,17 @@ export function SavedApprovalsPanel(props: Props) {
     setResolveBusy(false);
     setActionError(undefined);
     setResolved(undefined);
+    const generation = ++projectsGeneration;
     void props.client
       .listProjects()
       .then((list) => {
-        if (!createOpen()) return;
+        if (generation !== projectsGeneration || !createOpen()) return;
         setProjects(list);
         if (!projectId() && list[0]) setProjectId(list[0].id);
       })
-      .catch(() => setProjects([]));
+      .catch(() => {
+        if (generation === projectsGeneration) setProjects([]);
+      });
   };
 
   const closeCreate = () => {

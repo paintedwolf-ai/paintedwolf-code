@@ -3,7 +3,7 @@ import { stubClient } from "../../../test/client-fixture.ts";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../../api/client.ts";
-import type { ApprovalGrant, ApprovalSubject } from "../../../api/types.ts";
+import type { ApprovalGrant, ApprovalSubject, Project } from "../../../api/types.ts";
 import { hasGrant, invalidateApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
 import { SAVED_APPROVALS_COPY } from "../../../settings/security/saved-approvals-copy.ts";
 import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
@@ -787,6 +787,48 @@ describe("SavedApprovalsPanel", () => {
         socket_path: "/synthetic/a.sock",
         project_id: "proj-1",
       }),
+    );
+  });
+
+  it("keeps the projects of the reopened form when an earlier list arrives late", async () => {
+    const answers: Array<(projects: Project[]) => void> = [];
+    const listProjects = vi.fn(() => new Promise<Project[]>((resolve) => answers.push(resolve)));
+    const project = (id: string) => ({ id, name: id, roots: [] }) as unknown as Project;
+    const createApprovalGrant = vi.fn().mockResolvedValue({ id: "grant-synth" });
+    const client = mockClient({
+      listApprovalGrants: vi.fn().mockResolvedValue({ grants: [] }),
+      listProjects,
+      resolveSocketGrant: vi.fn().mockResolvedValue({
+        approved_path: "/synthetic/a.sock",
+        resolved_path: "/synthetic/a.sock",
+        effective_authority: "outside_sandbox_daemon",
+        authority_warning: "synthetic warning",
+      }),
+      createApprovalGrant,
+    });
+    render(() => <SavedApprovalsPanel client={client} />);
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-empty")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
+    fireEvent.click(screen.getByText("Cancel"));
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-add-socket"));
+    flush();
+    expect(answers).toHaveLength(2);
+    answers[0]!([project("proj-old")]);
+    await Promise.resolve();
+    answers[1]!([project("proj-new")]);
+    await Promise.resolve();
+    flush();
+
+    fireEvent.input(screen.getByTestId("saved-approvals-socket-path"), { target: { value: "/synthetic/a.sock" } });
+    flush();
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-resolve"));
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-socket-confirm")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("saved-approvals-socket-confirm-create"));
+    await waitFor(() =>
+      expect(createApprovalGrant).toHaveBeenCalledWith(expect.objectContaining({ project_id: "proj-new" })),
     );
   });
 });
