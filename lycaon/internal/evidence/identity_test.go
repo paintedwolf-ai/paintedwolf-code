@@ -132,3 +132,22 @@ func TestLegacyRowStillResolvesViaRootScan(t *testing.T) {
 		t.Fatalf("path outside every root keyed %q", outside)
 	}
 }
+
+func TestScanEvidenceKeepsTheFolderItsRowNames(t *testing.T) {
+	refs, _, _ := twoRoots(t)
+	roots := evidence.CitationRoots{Roots: refs, ActiveRootID: "root-p"}
+	for name, tc := range map[string]struct{ body, rootID string }{
+		"finding":          {`{"findings":[{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`, "root-s"},
+		"guidance":         {`{"guidance_preview":[{"root_id":"root-s","file":"main.go"}]}`, "root-s"},
+		"per scan preview": {`{"per_scan":[{"root_id":"root-s","guidance_preview":[{"file":"main.go"}]}]}`, "root-s"},
+		"no folder named":  {`{"findings":[{"locations":[{"uri":"main.go"}]}]}`, "root-p"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := evidence.BuildEvidenceRecordRooted(roots, "scan_query", nil, tc.body)
+			ids := evidence.PathIdentitiesForRecord(rec)
+			if want := (evidence.PathIdentity{RootID: tc.rootID, ScopeRel: "main.go"}); len(ids) != 1 || ids[0] != want {
+				t.Fatalf("flagged files = %+v, want %+v", ids, want)
+			}
+		})
+	}
+}
