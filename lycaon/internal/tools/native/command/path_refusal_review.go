@@ -63,15 +63,6 @@ func reviewSettledPathRefusals(ctx context.Context, reviewer PathRefusalReviewer
 	})
 }
 
-func (r *ProgramRuntime) reviewProgramPathRefusals(ctx context.Context, run *programRun) {
-	if run.tc.Effects.Out == nil {
-		return
-	}
-	var observation confine.Observation
-	run.tc.Effects.Out.WithLock(func(result *tools.ToolInvocationOut) { observation = result.Facts.Confine })
-	r.reviewPathRefusals(ctx, run.tc, run.tool, run.source, observation)
-}
-
 func (e *programEvaluation) observeRunningConfinement() {
 	if out := e.callTC.Effects.Out; out != nil {
 		e.run.tc.Effects.Out.WithLock(func(child *tools.ToolInvocationOut) {

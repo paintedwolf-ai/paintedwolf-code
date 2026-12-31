@@ -681,10 +681,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					return ownerFailure(err), err
 				}
 				return d.runProducer(ctx, request, tc, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					return d.run.invokeWithFileCustody(ctx, spec.Name, actual.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
-						noteJobNative(ctx, request.Argv.Values())
-						return actual.Invoke(ctx, tc, streams)
-					})
+					noteJobNative(ctx, request.Argv.Values())
+					return actual.Invoke(ctx, tc, streams)
 				})
 			}}, nil
 		},
