@@ -309,4 +309,44 @@ describe("createBoardCoalescer", () => {
     expect(appStore.state.activeWorkflowRun?.revision).toBe(3);
     expect(appStore.state.activeWorkflowRun?.status).toBe("completed");
   });
+
+  describe("a workflow refetch while a board waits", () => {
+    const run = (id: string, revision = 1) =>
+      ({ id, session_id: "sess-1", revision, status: "running" }) as never;
+    const board = (activeRun: unknown) => ({
+      snapshot: {
+        project_id: "proj-1", session_id: "sess-1", pack_content_hash: "waited",
+        active_workflow_run: activeRun,
+      },
+    }) as never;
+    const setup = () => {
+      const appStore = createAppStore();
+      appStore.actions.setCurrentSession({ id: "sess-1", project_id: "proj-1" } as never);
+      const refetch = (active: unknown, runs: unknown[]) =>
+        appStore.actions.setWorkflowState("sess-1", appStore.state.sessionViewEpoch, {
+          activeWorkflowRun: active as never, workflowRuns: runs as never,
+          workflowCatalog: [], blueprints: [],
+        });
+      refetch(run("run-a"), [run("run-a")]);
+      return { appStore, refetch, coalescer: createStoreBoardCoalescer(appStore.actions, appStore.state) };
+    };
+
+    it("keeps the run it selected and still takes the rest of the board", () => {
+      const { appStore, refetch, coalescer } = setup();
+      coalescer.schedule(board(run("run-a", 2)));
+      refetch(run("run-b"), [run("run-a", 2), run("run-b")]);
+      vi.advanceTimersByTime(BOARD_COALESCE_MS);
+      expect(appStore.state.activeWorkflowRun?.id).toBe("run-b");
+      expect(appStore.state.board?.pack_content_hash).toBe("waited");
+      expect(appStore.state.board?.active_workflow_run?.id).toBe("run-b");
+    });
+
+    it("still takes a run that the refetch did not know yet", () => {
+      const { appStore, refetch, coalescer } = setup();
+      coalescer.schedule(board(run("run-c")));
+      refetch(run("run-b"), [run("run-a"), run("run-b")]);
+      vi.advanceTimersByTime(BOARD_COALESCE_MS);
+      expect(appStore.state.activeWorkflowRun?.id).toBe("run-c");
+    });
+  });
 });
