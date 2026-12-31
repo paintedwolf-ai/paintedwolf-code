@@ -3,6 +3,7 @@ package repoinfo
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -126,7 +127,7 @@ func layoutTopLevelNames(layout api.RepoLayout) []string {
 	}
 	seen := map[string]struct{}{}
 	for _, f := range layout.Files {
-		parts := strings.SplitN(strings.ReplaceAll(f, "\\", "/"), "/", 2)
+		parts := strings.SplitN(filepath.ToSlash(f), "/", 2)
 		if len(parts) == 1 {
 			seen[parts[0]] = struct{}{}
 		} else {

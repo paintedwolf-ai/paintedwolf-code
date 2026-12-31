@@ -466,6 +466,24 @@ describe("live file references", () => {
     ]);
   });
 
+  it("adds a file whose name holds a backslash under its own name", async () => {
+    vi.mocked(readPathBytes).mockResolvedValue(new TextEncoder().encode("%PDF-1.4\n"));
+    upload.mockImplementation(async (_projectId, filename, _mime, body: File) => ({
+      blob_id: "a".repeat(64), filename, kind: "document", mime: "application/pdf", bytes: body.size,
+    }));
+    const added = await addToChat(
+      { kind: "path-file", projectId: "project", rootId: "root-a", path: "docs/a\\b.pdf", name: "" },
+      { destination, roots: [{ id: "root-a", path: "/repo" }] },
+    );
+    expect(added).toEqual({ ok: true, destination });
+    expect(readPathBytes).toHaveBeenCalledWith("/repo/docs/a\\b.pdf", "project", mockAttachmentCapabilities.max_upload_bytes);
+    const staged = pendingAttachmentsForSession("chat");
+    expect(staged.find((item) => item.kind === "path-file")).toMatchObject({ path: "docs/a\\b.pdf", name: "a\\b.pdf" });
+    expect(promptPartsFromPendingAttachments(staged).references).toEqual([
+      { kind: "path-file", project_id: "project", root_id: "root-a", path: "docs/a\\b.pdf" },
+    ]);
+  });
+
   it("sends the exact bytes and reference path of brief.pdf with trailing space instead of sibling brief.pdf", async () => {
     const trimmedBytes = new TextEncoder().encode("%PDF-1.4\nTRIMMED-SIBLING-BYTES\n");
     const trailingBytes = new TextEncoder().encode("%PDF-1.4\nTRAILING-SPACE-BYTES\n");

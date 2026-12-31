@@ -1,6 +1,7 @@
 package editorconfig
 
 import (
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,7 +11,7 @@ import (
 // config directory. Slash-free patterns match basenames; a leading slash or
 // any other slash anchors the pattern to the config directory.
 func MatchPattern(pattern, rel string) bool {
-	path := strings.ReplaceAll(rel, "\\", "/")
+	path := filepath.ToSlash(rel)
 	name := path
 	if i := strings.LastIndexByte(path, '/'); i >= 0 {
 		name = path[i+1:]

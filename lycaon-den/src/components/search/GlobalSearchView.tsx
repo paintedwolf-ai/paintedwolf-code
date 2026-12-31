@@ -30,6 +30,7 @@ import { bindFindableView } from "../../find/use-findable-view.ts";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { SEARCH_REPLACE_PREVIEW_STATE } from "../../api/vocab.generated.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 type Props = {
   originProjectId: string | null;
@@ -138,8 +139,7 @@ export function GlobalSearchView(props: Props) {
       for (const root of project.roots ?? []) {
         if (seenIds.has(root.id)) continue;
         seenIds.add(root.id);
-        const trimmed = root.path.replace(/[\\/]+$/, "");
-        const segments = trimmed.split(/[\\/]+/).filter((part) => part.length > 0);
+        const segments = slashPath(root.path).split("/").filter((part) => part.length > 0);
         const depth = segments.length > 0 ? 1 : 0;
         const label = segments[segments.length - 1] ?? root.id;
         entries.push({ id: root.id, segments, depth, label });

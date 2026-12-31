@@ -3,6 +3,8 @@
  * En-dash in the visible label; wire/fence use ASCII `start-end`.
  */
 
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
+
 export type PathFileLineRange = {
   startLine: number;
   endLine: number;
@@ -33,7 +35,7 @@ export function pathFileChipLabel(args: {
 }): string {
   const base =
     (args.name ?? "").trim() ||
-    args.path.replace(/\\/g, "/").split("/").filter(Boolean).pop() ||
+    slashPath(args.path).split("/").filter(Boolean).pop() ||
     args.path ||
     "file";
   const range = normalizeLineRange(args.startLine, args.endLine);

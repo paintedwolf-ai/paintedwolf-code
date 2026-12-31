@@ -2,6 +2,7 @@ package symbolsearch
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -99,7 +100,7 @@ func (p *Progress) DropAndRequeueFiles(stale map[projectsource.DeclarationFileKe
 	for _, hit := range p.pending {
 		alreadyPending[projectsource.DeclarationFileKey{
 			RootID: hit.RootID,
-			Path:   strings.ReplaceAll(strings.TrimSpace(hit.Path), "\\", "/"),
+			Path:   filepath.ToSlash(strings.TrimSpace(hit.Path)),
 		}] = true
 	}
 	requeued := make([]projectsource.DeclarationSearchHit, 0, len(stale))
@@ -267,7 +268,7 @@ func (r *symbolSearchRun) outlinePending(ctx context.Context, state *Progress) {
 	}
 	pending := state.pending[:0]
 	for _, hit := range state.pending {
-		if !consumed[projectsource.DeclarationFileKey{RootID: hit.RootID, Path: strings.ReplaceAll(strings.TrimSpace(hit.Path), "\\", "/")}] {
+		if !consumed[projectsource.DeclarationFileKey{RootID: hit.RootID, Path: filepath.ToSlash(strings.TrimSpace(hit.Path))}] {
 			pending = append(pending, hit)
 		}
 	}
