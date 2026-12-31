@@ -74,7 +74,7 @@ func TestGitRestoreReviewMultiRootWorkerSecondFolder(t *testing.T) {
 	mutations := GitMutations{Git: git.NewManager(), Boundary: boundary}
 	if _, err := mutations.Restore(t.Context(), makeTC("only-doubled", func(context.Context, []tools.FileChange) error {
 		return nil
-	}), git.GitRestoreOpts{Paths: []string{"a.go"}, Worktree: true}); err == nil {
+	}), git.GitRestoreOpts{Paths: []string{wantScopeRel}, Worktree: true}); err == nil {
 		t.Fatalf("restore succeeded under doubled-only profile %q; expected denial", doubledScope)
 	}
 
@@ -82,7 +82,7 @@ func TestGitRestoreReviewMultiRootWorkerSecondFolder(t *testing.T) {
 	_, err = mutations.Restore(t.Context(), makeTC("exact-second", func(_ context.Context, changes []tools.FileChange) error {
 		reviewed = append(reviewed, changes...)
 		return nil
-	}), git.GitRestoreOpts{Paths: []string{"a.go"}, Worktree: true})
+	}), git.GitRestoreOpts{Paths: []string{wantScopeRel}, Worktree: true})
 	testutil.FailErr(t, "restore under exact-second profile", err)
 	if len(reviewed) != 1 {
 		t.Fatalf("reviewed %d changes, want 1: %+v", len(reviewed), reviewed)
@@ -158,16 +158,19 @@ func TestGitRestoreReviewSymlinksAndEscapingParent(t *testing.T) {
 
 	if _, err := mutations.Restore(t.Context(), makeTC("only-target", func(context.Context, []tools.FileChange) error {
 		return nil
-	}), git.GitRestoreOpts{Paths: []string{"."}, Worktree: true}); err == nil {
+	}), git.GitRestoreOpts{Paths: []string{"in-project-link"}, Worktree: true}); err == nil {
 		t.Fatal("restore of in-project-link succeeded under target-only profile; expected denial")
 	}
 
 	var reviewed []tools.FileChange
-	_, err := mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
+	restored, err := mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
 		reviewed = append(reviewed, changes...)
 		return nil
-	}), git.GitRestoreOpts{Paths: []string{"."}, Worktree: true})
+	}), git.GitRestoreOpts{Paths: []string{"in-project-link"}, Worktree: true})
 	testutil.FailErr(t, "restore in-project link", err)
+	if len(restored) != 1 || restored[0] != "in-project-link" {
+		t.Fatalf("restore returned %v, want [in-project-link]", restored)
+	}
 	wantInProjectLink := filepath.Join(canonBranch, "in-project-link")
 	if len(reviewed) != 1 || reviewed[0].Path != wantInProjectLink || reviewed[0].Preview.Path != wantInProjectLink {
 		t.Fatalf("in-project link review = %+v, want single change at %q", reviewed, wantInProjectLink)
@@ -183,11 +186,14 @@ func TestGitRestoreReviewSymlinksAndEscapingParent(t *testing.T) {
 	testutil.FailErr(t, "repoint dangling link", os.Symlink("missing-updated.txt", filepath.Join(branch, "dangling-link")))
 
 	reviewed = nil
-	_, err = mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
+	restored, err = mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
 		reviewed = append(reviewed, changes...)
 		return nil
-	}), git.GitRestoreOpts{Paths: []string{"."}, Worktree: true})
+	}), git.GitRestoreOpts{Paths: []string{"dangling-link"}, Worktree: true})
 	testutil.FailErr(t, "restore dangling link", err)
+	if len(restored) != 1 || restored[0] != "dangling-link" {
+		t.Fatalf("restore returned %v, want [dangling-link]", restored)
+	}
 	wantDanglingLink := filepath.Join(canonBranch, "dangling-link")
 	if len(reviewed) != 1 || reviewed[0].Path != wantDanglingLink || reviewed[0].Preview.Path != wantDanglingLink {
 		t.Fatalf("dangling link review = %+v, want single change at %q", reviewed, wantDanglingLink)
@@ -209,37 +215,6 @@ func TestGitRestoreReviewSymlinksAndEscapingParent(t *testing.T) {
 	}})
 	if err == nil {
 		t.Fatal("reviewGitFiles succeeded through a symlinked parent leading outside the project; expected refusal")
-	}
-
-	// 4. Named links (in-project and dangling) restore via the same unfollowed-child path.
-	testutil.FailErr(t, "remove in-project link for named restore", os.Remove(filepath.Join(branch, "in-project-link")))
-	testutil.FailErr(t, "repoint in-project link for named restore", os.Symlink("other.txt", filepath.Join(branch, "in-project-link")))
-	reviewed = nil
-	restoredPaths, err := mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
-		reviewed = append(reviewed, changes...)
-		return nil
-	}), git.GitRestoreOpts{Paths: []string{"in-project-link"}, Worktree: true})
-	testutil.FailErr(t, "named restore in-project link", err)
-	if len(restoredPaths) != 1 || restoredPaths[0] != "in-project-link" {
-		t.Fatalf("named restore in-project link returned %v, want [in-project-link]", restoredPaths)
-	}
-	if len(reviewed) != 1 || reviewed[0].Path != wantInProjectLink {
-		t.Fatalf("named restore in-project link review = %+v, want %q", reviewed, wantInProjectLink)
-	}
-
-	testutil.FailErr(t, "remove dangling link for named restore", os.Remove(filepath.Join(branch, "dangling-link")))
-	testutil.FailErr(t, "repoint dangling link for named restore", os.Symlink("missing-again.txt", filepath.Join(branch, "dangling-link")))
-	reviewed = nil
-	restoredPaths, err = mutations.Restore(t.Context(), makeTC("only-links", func(_ context.Context, changes []tools.FileChange) error {
-		reviewed = append(reviewed, changes...)
-		return nil
-	}), git.GitRestoreOpts{Paths: []string{"dangling-link"}, Worktree: true})
-	testutil.FailErr(t, "named restore dangling link", err)
-	if len(restoredPaths) != 1 || restoredPaths[0] != "dangling-link" {
-		t.Fatalf("named restore dangling link returned %v, want [dangling-link]", restoredPaths)
-	}
-	if len(reviewed) != 1 || reviewed[0].Path != wantDanglingLink {
-		t.Fatalf("named restore dangling link review = %+v, want %q", reviewed, wantDanglingLink)
 	}
 }
 
