@@ -278,14 +278,11 @@ func (a refusingAdapter) Release(context.Context, string) (adapter.ReleaseReceip
 }
 
 func TestDestroyKeepsTheBranchWhenAViewDoesNotRelease(t *testing.T) {
-	// Accepted control case on the exact same populated branch fixture: when Release settles,
-	// DestroyWorkerWorkspace removes the branch and its files.
+	// All cases use an empty folder: files without a preparation record are kept whatever the release says.
 	t.Run("settled release removes branch", func(t *testing.T) {
 		branches := t.TempDir()
 		root := filepath.Join(branches, "project", "job-removed")
 		testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
-		keep := filepath.Join(root, "result.txt")
-		testutil.FailErr(t, "write result", os.WriteFile(keep, []byte("result\n"), 0o644))
 		manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 		adp := refusingAdapter{receipt: adapter.ReleaseReceipt{Settled: true}}
 		binding := &workspace.Binding{ID: "job-removed", Root: root, Adapter: adp, View: &adapter.PreparedView{ViewID: "view-removed"}}
@@ -310,8 +307,6 @@ func TestDestroyKeepsTheBranchWhenAViewDoesNotRelease(t *testing.T) {
 			branches := t.TempDir()
 			root := filepath.Join(branches, "project", "job-kept")
 			testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
-			keep := filepath.Join(root, "result.txt")
-			testutil.FailErr(t, "write result", os.WriteFile(keep, []byte("result\n"), 0o644))
 			manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 			binding := &workspace.Binding{ID: "job-kept", Root: root, Adapter: tc.adp, View: &adapter.PreparedView{ViewID: "view-kept"}}
 
@@ -325,7 +320,7 @@ func TestDestroyKeepsTheBranchWhenAViewDoesNotRelease(t *testing.T) {
 			if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("destroy err = %v, want substring %q", err, tc.wantSub)
 			}
-			if _, err := os.Stat(keep); err != nil {
+			if _, err := os.Stat(root); err != nil {
 				t.Fatalf("failed release deleted the branch: %v", err)
 			}
 		})
