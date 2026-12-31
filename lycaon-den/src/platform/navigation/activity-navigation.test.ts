@@ -13,9 +13,9 @@ describe("Activity session handoff", () => {
       draft.submitting();
       const displaced = navigateSessionFromActivity(ignored);
       navigateFromActivity(opening);
-      await displaced;
+      expect(await displaced).toBe(false);
       expect(ignored).not.toHaveBeenCalled();
-      await navigateSessionFromActivity(hydrate, "current");
+      expect(await navigateSessionFromActivity(hydrate, "current")).toBe(true);
       expect(hydrate).toHaveBeenCalledOnce();
       expect(discard).not.toHaveBeenCalled();
 
@@ -30,7 +30,7 @@ describe("Activity session handoff", () => {
       expect(completed).not.toHaveBeenCalled();
       finish();
       await visit;
-      expect(completed).toHaveBeenCalledOnce();
+      expect(completed).toHaveBeenCalledExactlyOnceWith(true);
     } finally {
       draft.retire();
     }
@@ -44,12 +44,13 @@ describe("Activity session handoff", () => {
       .mockResolvedValueOnce(true));
     try {
       const open = vi.fn(async () => {});
-      await navigateSessionFromActivity(open);
+      expect(await navigateSessionFromActivity(open)).toBe(false);
       expect(open).not.toHaveBeenCalled();
       expect(discard).not.toHaveBeenCalled();
       const failure = new Error("hydration failed");
       await expect(navigateSessionFromActivity(() => { throw failure; })).rejects.toBe(failure);
       expect(discard).toHaveBeenCalledOnce();
+      expect(await navigateSessionFromActivity(async () => false)).toBe(false);
     } finally {
       restore();
       draft.retire();
