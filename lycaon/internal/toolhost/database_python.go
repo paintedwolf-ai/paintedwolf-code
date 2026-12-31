@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -111,6 +112,12 @@ func grantDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolConte
 	grant.Budget = budget
 	grant.Broker = broker
 	grant.OperationID = execution
+	writes := recordrelations.WriteContextForegroundPython
+	if commandprogram.InBackgroundJob(ctx) {
+		writes = recordrelations.WriteContextBackgroundJob
+	}
+	grant.RecordRequests = tc.Host.RecordRequests.In(writes)
+	grant.ToolCallID = tc.Identity.ToolCallID
 	return nil
 }
 

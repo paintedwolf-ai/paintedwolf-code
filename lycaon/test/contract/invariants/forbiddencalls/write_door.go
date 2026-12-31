@@ -115,6 +115,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-record-relations/main.go", Reason: "generates the compiled record relations as a Go source file in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-theme-tokens/main.go", Reason: "generates theme token definitions in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-tool-command-equivalence/paths.go", Reason: "generates command equivalence mappings in the checkout"},
+	{Call: "check", Finding: "violation", Key: "cmd/codegen-released-inventory/main.go", Reason: "generates the released tool list in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-tool-presentation/main.go", Reason: "generates tool presentation definitions in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-toolchain-catalog/main.go", Reason: "generates the toolchain catalog in the checkout"},
 	{Call: "check", Finding: "violation", Key: "cmd/codegen-vocabulary-catalog/main.go", Reason: "generates vocabulary catalog in the checkout"},

@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -26,6 +27,9 @@ type Invocation struct {
 	// CopyState optionally shares host-invocation copy-refusal and untrusted
 	// state across multiple connections or readers in one invocation.
 	CopyState *CopyState
+	// Records makes record relations writable for the tool call. Nil leaves
+	// every record relation read-only.
+	Records *RecordRequests
 }
 
 // Broker resolves operands by identity and supplies private, non-agent paths.
@@ -171,7 +175,10 @@ type Result struct {
 	LimitedFiles    int64
 	LimitedUnscoped bool
 	Commits         []Commit
-	Evidence        []Source
+	// Records holds what became of each commit's record requests. A part that
+	// waits for the end of the call has no outcome here.
+	Records  []recordcommits.Record
+	Evidence []Source
 	// Ran distinguishes an admission refusal from a stop during execution,
 	// including read-only and rolled-back work.
 	Ran bool
@@ -258,6 +265,18 @@ func (r Result) Reads() *api.CommandDatabaseReads {
 		out.Statements = append(out.Statements, stmt.Read)
 	}
 	return out
+}
+
+// Confirmed counts the commits that must not be replayed: saved root commits,
+// and record commits that changed a row or wait for the end of the call.
+func (r Result) Confirmed() int {
+	n := len(r.Commits)
+	for _, rec := range r.Records {
+		if rec.RootID == "" && (rec.Changed() || rec.State == recordcommits.Committed) {
+			n++
+		}
+	}
+	return n
 }
 
 type Commit struct {

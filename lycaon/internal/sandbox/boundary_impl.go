@@ -102,6 +102,11 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	if !ok {
 		return ctx, fmt.Errorf("unknown tool profile %q", profileID)
 	}
+	// A nested capture must preserve the identity of the original lookup,
+	// even if the caller has since changed its context session.
+	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
+		return ctx, nil
+	}
 	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof.clone()}), nil
 }
 

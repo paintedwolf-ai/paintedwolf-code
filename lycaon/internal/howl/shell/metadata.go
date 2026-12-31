@@ -100,7 +100,8 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 		if err != nil {
 			return err
 		}
-		return s.execute(ctx, p, deps, nil)
+		_, err = s.execute(ctx, p, deps, nil)
+		return err
 	})
 }
 

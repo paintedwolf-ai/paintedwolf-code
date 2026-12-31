@@ -44,8 +44,16 @@ const (
 type WorkerMessageReadState string
 
 const (
-	WorkerMessageReadStateRead   WorkerMessageReadState = "read"
-	WorkerMessageReadStateUnread WorkerMessageReadState = "unread"
+	WorkerMessageReadStateRead    WorkerMessageReadState = "read"
+	WorkerMessageReadStateUnread  WorkerMessageReadState = "unread"
+	WorkerMessageReadStateBlocked WorkerMessageReadState = "blocked"
+)
+
+// WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
+type WorkerMessageBlockReason string
+
+const (
+	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
 )
 
 // WorkerRoundStartedBy names what caused a worker round to start.

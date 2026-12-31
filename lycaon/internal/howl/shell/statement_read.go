@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// readRelations derives the card and citation candidates from the same
-// bound tables. A saved namesake is never a host record.
+// readRelations returns the bound relations p reads, from which its card, its
+// citations and its message reads all follow. A saved namesake is never one.
 func readRelations(p *admit.Plan, shape admit.SelectShape, servedBy func(string) []string, read *api.CommandDatabaseStatement) []evidenceRead {
 	var relations []evidenceRead
 	nonRecordRead := map[string]bool{}
@@ -56,7 +56,7 @@ func readRelations(p *admit.Plan, shape admit.SelectShape, servedBy func(string)
 		read.Reshaped = !slices.ContainsFunc(read.Relations, shape.SuppliesRows)
 		read.Limited = shape.Limited
 	}
-	return slices.DeleteFunc(relations, func(item evidenceRead) bool { return !item.relation.Evidence.Carried() })
+	return relations
 }
 
 // missingEvidence joins the gaps the record readers counted with the gaps the
@@ -108,11 +108,11 @@ func planTally(rel recordrelations.Relation, columns map[string]int) *recordTall
 }
 
 // tallyRow adds one delivered row to the statement's total, when it has one.
-func (c *rowCreditPlan) tallyRow(values []any) {
-	if c == nil || c.tally == nil {
+func (r *rowPlans) tallyRow(values []any) {
+	if r == nil || r.credit.tally == nil {
 		return
 	}
-	t := c.tally
+	t := r.credit.tally
 	n, counted := values[t.sum].(int64)
 	whole, _ := values[t.whole].(int64)
 	if !counted || whole != 1 {
