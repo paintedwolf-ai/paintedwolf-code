@@ -112,7 +112,7 @@ class SimulatedProcess:
 class InstalledScenario:
     """Retain real driver I/O. Substitute only external process and sidecar boundaries."""
 
-    def __init__(self, root, driver, result=None, windows=True, verified=True):
+    def __init__(self, root, driver, result=None, windows=True, verified=True, pending_checkpoint=None):
         self.driver = driver
         self.out = root / "evidence"
         self.engine_root = root / "engine-root"
@@ -123,6 +123,20 @@ class InstalledScenario:
         self.result = RESULT.copy() if result is None else result
         self.windows = windows
         self.verified = verified
+        self.pending_checkpoint = (
+            {
+                "id": "checkpoint",
+                "kind": "tool_approval",
+                "status": "pending",
+                "tool_approval": {
+                    "plan": {
+                        "options": [{"decision_action": "approve", "id": "selected"}],
+                    }
+                },
+            }
+            if pending_checkpoint is None
+            else pending_checkpoint
+        )
         self.processes = []
         self.invocations = []
         self.approvals = []
@@ -231,12 +245,15 @@ class InstalledScenario:
             self.write_execution_evidence()
             return 200, {}
         if path.endswith("/checkpoints?status=pending"):
-            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"decision_action": "approve", "id": "selected"}]}}]
+            pending = [self.pending_checkpoint]
             return 200, {"checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/bootstrap"):
-            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"decision_action": "approve", "id": "selected"}]}}]
+            pending = [self.pending_checkpoint]
             return 200, {"pending_checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/checkpoints/checkpoint"):
+            assert method == "POST"
+            if body.get("kind") == "tool_approval" and body.get("action") == "approve":
+                assert body.get("option_id"), f"missing option_id in checkpoint approval: {body}"
             self.approvals.append(body)
             return 200, {}
         if path.endswith("/messages"):
@@ -304,8 +321,39 @@ class InstalledQualificationTest(unittest.TestCase):
         self.assertEqual(verdict["tool_invocation"]["receipt_profile"], "implement")
         self.assertEqual(verdict["workbook_readback"]["split_totals"], {"train": 13, "holdout": 3})
         self.assertEqual(scenario.prompt_ids, [scenario.prompt_ids[0]] * 2)
-        self.assertEqual(scenario.approvals[0]["option_id"], "selected")
+        self.assertEqual(
+            scenario.approvals,
+            [{"kind": "tool_approval", "action": "approve", "option_id": "selected"}],
+        )
         self.assertTrue(all(proc.stopped for proc in scenario.processes))
+
+    def test_installed_probe_rejects_unresolved_tool_approval_checkpoint(self):
+        for label, checkpoint in (
+            (
+                "no_approve_option",
+                {
+                    "id": "checkpoint",
+                    "kind": "tool_approval",
+                    "status": "pending",
+                    "tool_approval": {"plan": {"options": [{"decision_action": "deny", "id": "deny-only"}]}},
+                },
+            ),
+            (
+                "flattened_plan_shape",
+                {
+                    "id": "checkpoint",
+                    "kind": "tool_approval",
+                    "status": "pending",
+                    "plan": {"options": [{"decision_action": "approve", "id": "selected"}]},
+                },
+            ),
+        ):
+            with self.subTest(case=label):
+                scenario = self.scenario("verify-build-to-tool", pending_checkpoint=checkpoint)
+                with self.assertRaisesRegex(RuntimeError, "no approve option_id"):
+                    scenario.run_main()
+                self.assertEqual(scenario.approvals, [])
+                self.assertFalse((scenario.out / "staged-verdict.json").exists())
 
     def test_installed_probe_rejects_failed_pin_check_before_boot(self):
         scenario = self.scenario("verify-build-to-tool", verified=False)
