@@ -322,6 +322,7 @@ func (m *Service) requestView(ctx context.Context, sess *api.Session) *store.Com
 // requestOmission is what later fitting needs to name an interval unchanged:
 // the coverage it starts after and any row a held cut already removed.
 type requestOmission struct {
+	source         []modelcall.HistoryOmissionInterval
 	view           *store.CompactionView
 	firstDropped   int64
 	throughDropped int64
@@ -330,7 +331,7 @@ type requestOmission struct {
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
 func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, cutoffMark, int64, error) {
-	omission := requestOmission{view: view}
+	omission := requestOmission{view: view, source: historySpans(rows, nil)}
 	if m == nil || sess == nil || len(rows) == 0 {
 		return rows, omission, cutoffMark{}, 0, nil
 	}
@@ -417,7 +418,7 @@ func withOmissionNotice(ctx context.Context, kept []api.Message, omission reques
 	if from > through {
 		return kept, nil
 	}
-	notices, err := omissionNoticesInRange(ctx, from-1, through+1, kept)
+	notices, err := omissionNoticesInSourceRange(ctx, omission.source, from-1, through+1, kept)
 	if err != nil || len(notices) == 0 {
 		return kept, err
 	}
@@ -568,13 +569,13 @@ func fitWithOmissionNotice(
 		var notices []api.Message
 		if ivFrom > 0 && ivFrom <= ivThrough {
 			var err error
-			notices, err = omissionNoticesInRange(ctx, ivFrom-1, ivThrough+1, keptAPI)
+			notices, err = omissionNoticesInSourceRange(ctx, omission.source, ivFrom-1, ivThrough+1, keptAPI)
 			if err != nil {
 				return nil, err
 			}
 		}
 		if len(notices) == 0 {
-			notice, err := omissionNotice(ctx, historyCoverageNoticeID, from, through)
+			notice, err := omissionFallbackNotice(ctx, historyCoverageNoticeID, 0)
 			if err != nil {
 				return nil, err
 			}

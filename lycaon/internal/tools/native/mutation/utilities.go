@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/errornode"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -292,7 +293,7 @@ func runTouch(inv *invocation) error {
 		if err != nil {
 			return 0, err
 		}
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}, evidence.FileChange{Kind: evidence.FileWritten}); err != nil {
 			return 0, err
 		}
 		if explicit {
@@ -481,7 +482,7 @@ func runTee(inv *invocation) error {
 	if standaloneStructuredCandidate {
 		isTextPayload := utf8.Valid(data) && !bytes.ContainsRune(data, 0)
 		if isTextPayload {
-			res, err := inv.owners.Operations.Write.Apply(inv.ctx, native.WriteInput{
+			res, err := inv.owners.applyWrite(inv.ctx, inv.tc, native.WriteInput{
 				Operation:  inv.owners.ops[inv.name()],
 				Path:       boundFiles[0],
 				Content:    string(data),
@@ -489,7 +490,7 @@ func runTee(inv *invocation) error {
 				Memory:     inv.owners.Revisions.Memory,
 				Admission:  native.WriteConversational,
 				RecordBase: inv.recordPin,
-			}, inv.tc)
+			}, &evidence.FileChange{Kind: evidence.FileWritten, Program: true})
 			if err != nil {
 				return err
 			}
@@ -504,7 +505,7 @@ func runTee(inv *invocation) error {
 			return err
 		}
 		target.append = appendMode
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, Program: true}); err != nil {
 			return err
 		}
 		inv.effects++
@@ -512,7 +513,7 @@ func runTee(inv *invocation) error {
 	}
 
 	for _, target := range targets {
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, data, evidence.FileChange{Kind: evidence.FileWritten, Program: true}); err != nil {
 			return err
 		}
 		inv.effects++
@@ -568,7 +569,7 @@ func runMktemp(inv *invocation) error {
 		}
 		// A temporary file is private to its owner, as mktemp creates it.
 		target.mode = 0o600
-		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}); err != nil {
+		if _, err := inv.owners.publish(inv.ctx, inv.tc, target, []byte{}, evidence.FileChange{Kind: evidence.FileWritten}); err != nil {
 			return err
 		}
 		inv.effects++

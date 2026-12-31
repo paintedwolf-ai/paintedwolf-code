@@ -1,6 +1,9 @@
 package toolcontract
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestHyphenatedCommandFormsInAdmitsDeclaredAliases(t *testing.T) {
 	corpus := "Run `repo-map` or its `survey-repo` spelling; `not-a-form` is undeclared."
@@ -61,4 +64,37 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 		}
 	}
 
+}
+
+// A search capability holds while every command declared in its
+// group is reachable, so refusing any one of their policy identities removes it.
+func TestSearchGroupsFollowPolicyIdentities(t *testing.T) {
+	for _, group := range []string{CapabilityFileSearch, CapabilityProjectTags} {
+		t.Run(group, func(t *testing.T) { groupFollowsPolicyIdentities(t, group) })
+	}
+}
+
+func groupFollowsPolicyIdentities(t *testing.T, group string) {
+	t.Helper()
+	programs := CapabilityGroupCommands(group)
+	if len(programs) == 0 {
+		t.Fatal("catalog declares no search command")
+	}
+	reachable := func(held map[string]bool) bool {
+		return !slices.ContainsFunc(programs, func(name string) bool { return !CommandLanguageReachable(name, held) })
+	}
+	if !reachable(map[string]bool{"command": true}) {
+		t.Fatal("read-only command surface should reach every search command")
+	}
+	identities, err := policyIdentitiesByCommand()
+	if err != nil {
+		t.Fatalf("policy identities by command: %v", err)
+	}
+	for _, name := range programs {
+		for _, identity := range policyIdentities(identities, name) {
+			if reachable(map[string]bool{"command": true, ReachCommandDeniedPrefix + identity: true}) {
+				t.Fatalf("denying %s identity %s kept the search reachable", name, identity)
+			}
+		}
+	}
 }

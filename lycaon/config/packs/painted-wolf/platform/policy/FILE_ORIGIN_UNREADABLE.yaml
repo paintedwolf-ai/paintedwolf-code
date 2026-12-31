@@ -1,0 +1,24 @@
+spec_version: "1.0"
+id: FILE_ORIGIN_UNREADABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.rejection_code, paintedwolf.worker_leg]
+when: paintedwolf.rejection_code == "FILE_ORIGIN_UNREADABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:tool
+message: The record of where files came from cannot be read
+what: This operation changed nothing, because the chat's record of files that came from outside cannot be read.
+cause: Reading the chat's stored records failed; the cause is in the host log.
+why: A file that came from outside keeps that record wherever it is copied or moved, so the operation needs it first.
+fix: Run the operation again. If it is refused again, tell the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} that this chat's records cannot be read, and continue with work that does not copy, move, or remove files.
+instead: Do not make the same change in another way
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: worker_leg
+    vars:
+      tool: command
+      worker_leg: true

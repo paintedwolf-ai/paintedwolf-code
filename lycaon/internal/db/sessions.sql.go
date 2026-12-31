@@ -1492,6 +1492,54 @@ func (q *Queries) ListCommittedRewindOperationsForSweep(ctx context.Context) ([]
 	return items, nil
 }
 
+const listEarlierMessageSpans = `-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = ?1 AND ord > 0 AND ord < ?2
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord
+`
+
+type ListEarlierMessageSpansParams struct {
+	SessionID string `json:"session_id"`
+	BeforeOrd int64  `json:"before_ord"`
+}
+
+type ListEarlierMessageSpansRow struct {
+	FirstOrd int64 `json:"first_ord"`
+	LastOrd  int64 `json:"last_ord"`
+}
+
+// A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+// preceding the bounded tail and return one row per surviving run.
+func (q *Queries) ListEarlierMessageSpans(ctx context.Context, arg ListEarlierMessageSpansParams) ([]ListEarlierMessageSpansRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEarlierMessageSpans, arg.SessionID, arg.BeforeOrd)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEarlierMessageSpansRow
+	for rows.Next() {
+		var i ListEarlierMessageSpansRow
+		if err := rows.Scan(&i.FirstOrd, &i.LastOrd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLatestFinishedTurns = `-- name: ListLatestFinishedTurns :many
 SELECT session_id, CAST(MAX(completed_at) AS TEXT) AS last_finished_at
 FROM turns
@@ -3612,6 +3660,31 @@ func (q *Queries) SessionHasMessageBeforeOrd(ctx context.Context, arg SessionHas
 	var has_more int64
 	err := row.Scan(&has_more)
 	return has_more, err
+}
+
+const sessionHoldsToolCall = `-- name: SessionHoldsToolCall :one
+SELECT CAST(EXISTS (
+    SELECT 1 FROM messages result
+    WHERE result.session_id = ?1 AND result.tool_result_call_id = ?2
+) OR EXISTS (
+    SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+    WHERE assistant.session_id = ?1
+      AND assistant.role = 'assistant'
+      AND assistant.tool_calls_json <> ''
+      AND json_extract(call.value, '$.id') = ?2
+) AS INTEGER) AS held
+`
+
+type SessionHoldsToolCallParams struct {
+	SessionID  string         `json:"session_id"`
+	ToolCallID sql.NullString `json:"tool_call_id"`
+}
+
+func (q *Queries) SessionHoldsToolCall(ctx context.Context, arg SessionHoldsToolCallParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, sessionHoldsToolCall, arg.SessionID, arg.ToolCallID)
+	var held int64
+	err := row.Scan(&held)
+	return held, err
 }
 
 const sessionScratchName = `-- name: SessionScratchName :one

@@ -111,6 +111,16 @@ type DeclarationRow struct {
 	RevisionKey string
 }
 
+// DeclarationFileGapKind describes how a file's state leaves its declarations
+// incomplete or missing.
+type DeclarationFileGapKind string
+
+const (
+	DeclarationFileGapNone    DeclarationFileGapKind = ""
+	DeclarationFileGapPartial DeclarationFileGapKind = "partial"
+	DeclarationFileGapMissing DeclarationFileGapKind = "missing"
+)
+
 // DeclarationFileError names an admitted file or directory whose declarations
 // are not all known. The message does not repeat the path.
 type DeclarationFileError struct {
@@ -119,6 +129,17 @@ type DeclarationFileError struct {
 	// rows, and otherwise says why it has none.
 	State DeclarationState
 	Error string
+}
+
+// GapSummary classifies the error and formats a concise diagnostic summary.
+func (e DeclarationFileError) GapSummary() (DeclarationFileGapKind, string) {
+	if e.Error == "" {
+		return DeclarationFileGapNone, ""
+	}
+	if e.State == DeclarationStatePartial {
+		return DeclarationFileGapPartial, fmt.Sprintf("%s: partial declarations: %s", e.Path, e.Error)
+	}
+	return DeclarationFileGapMissing, fmt.Sprintf("%s: no declarations: %s", e.Path, e.Error)
 }
 
 // DeclarationResult is the output of Enumerate. A file that cannot be used takes
@@ -289,6 +310,7 @@ type Query struct {
 	Extractor        DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
+	AdmitsCacheKey   string
 	Boundary         Boundary
 	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
 	WatchState       func(ctx context.Context) WatchProof

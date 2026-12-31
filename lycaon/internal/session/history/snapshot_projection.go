@@ -243,7 +243,7 @@ func projectViewTail(ctx context.Context, sessionID string, cutoffs *cutoffTrack
 		retained := make([]api.Message, 0, len(out)+len(tail))
 		retained = append(retained, out...)
 		retained = append(retained, tail...)
-		notices, err := omissionNoticesInRange(ctx, covered, oldest, retained)
+		notices, err := tailOmissionNotices(ctx, snap, covered, oldest, retained)
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -280,7 +280,7 @@ func projectCanonicalTail(ctx context.Context, sessionID string, cutoffs *cutoff
 	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
 		history = messageview.PreserveRequestIntent(history, []api.Message{*currentIntent})
 	}
-	notices, err := omissionNoticesInRange(ctx, 0, firstTailOrd, history)
+	notices, err := tailOmissionNotices(ctx, snap, 0, firstTailOrd, history)
 	if err != nil || len(notices) == 0 {
 		return history, tailAdvanced, true, err
 	}

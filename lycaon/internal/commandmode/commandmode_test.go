@@ -73,10 +73,15 @@ func TestHostSelectedModesResolve(t *testing.T) {
 		{[]string{"sed", "w out", "file.txt"}, "w-command"},
 		{[]string{"curl", "https://example.test"}, "request"},
 		{[]string{"curl", "-o", "page.html", "https://example.test"}, "-o--D--c-to-file"},
+		{[]string{"fzf", "--preview", "cat"}, "effect"},
 	} {
 		if got, ok := Resolve(t.Context(), tc.words); !ok || got.Mode != tc.mode {
 			t.Errorf("Resolve(%v) = (%+v, %t), want mode %q", tc.words, got, ok, tc.mode)
 		}
+	}
+	// Defaults the resolver cannot see could give fzf an effect.
+	if got, ok := Resolve(t.Context(), []string{"fzf", "-f", "alpha"}); ok {
+		t.Errorf("fzf with unknown defaults resolved to %+v", got)
 	}
 	if KnownMode("sed", "unknown-mode") || KnownMode("unknown-cmd", "always") {
 		t.Fatal("KnownMode admitted undeclared mode")

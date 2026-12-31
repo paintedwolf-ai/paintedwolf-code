@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -50,6 +51,10 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		msg, _ := optionValue(p.Argv, "-m")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "save", Message: msg, IncludeUntracked: includeUntracked, Paths: paths})
+		if res.Attempted {
+			// The files it puts back come from the store it has just filled.
+			reportStoredFiles(ctx, res.Paths)
+		}
 		if err == nil && res.Status == git.OperationCompleted {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 			if !quiet && strings.TrimSpace(res.Diagnostics) == "" {
@@ -180,6 +185,9 @@ func runWorktree(ctx context.Context, p Prepared, tc tools.ToolContext, dir stri
 			baseRef = ops[2]
 		}
 		addErr := p.owners.Git.AddWorktree(ctx, repo.Root, bound.Resolved.Abs, branch, baseRef)
+		if fseffect.OutcomeOf(addErr) != fseffect.NotMade {
+			reportPlacedTree(ctx, bound.Resolved.Abs)
+		}
 		failed = addErr != nil
 		if addErr != nil {
 			return settleGitError(addErr, stderr, toolcontract.EffectNone)
