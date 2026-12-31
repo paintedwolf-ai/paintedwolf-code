@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -119,6 +120,9 @@ var producerFacts = map[string]bool{
 // loopguard.ObserveDoomLoopRepeat inside FormatDoomLoopReject, and the
 // unloaded deferred tools by ObserveDeferredUnactivated.
 var DoomFacts = []string{"paintedwolf.repeat_count", "paintedwolf.repeated_rejection_code", "paintedwolf.deferred_unactivated"}
+
+// fruitlessSearchFact counts the searches for one question that found nothing.
+const fruitlessSearchFact = "paintedwolf.fruitless_search_run"
 
 // confineFacts are the execution facts ObserveConfine publishes from a
 // confined invocation's observation.
@@ -450,6 +454,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 	case entryAfterTool:
 		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
+			casegen.Knob{Name: "fruitless_searches", Facts: []string{fruitlessSearchFact}, Values: []any{0, 3}},
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
 				Name: "worktree", Facts: []string{"paintedwolf.worktree_stale_paths", "paintedwolf.worktree_leftover_paths", "paintedwolf.worktree_conflict_paths"},
@@ -514,6 +519,10 @@ func (p *CaseProducer) toolKnob(rule *oar.Rule, fallback string, sources []strin
 	add(firstOf(rule.Tools())...)
 	add(firstOf(oarcore.ConjunctValues(rule.When, "tool"))...)
 	add(firstOf(rule.Operations())...)
+	if slices.Contains(p.references(sources...), fruitlessSearchFact) {
+		// Only a search tool has a run of searches that found nothing.
+		add(toolcontract.ToolGrep)
+	}
 	add(fallback, "command", "recall", "task", "verify")
 	add(rule.Tools()...)
 	add(literals("tool", sources...)...)
@@ -791,6 +800,7 @@ type occurrence struct {
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
 	count                 int
+	fruitlessSearches     int
 	content               string
 	harvested             bool
 	ignored               bool
@@ -871,6 +881,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "session":
 			o.noSession = !v.(bool)
 
+		case name == "fruitless_searches":
+			o.fruitlessSearches = v.(int)
 		case name == "count":
 			o.count = v.(int)
 		case name == "args":
@@ -1053,7 +1065,14 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			}
 			facts.IndexWatch = snap
 		}
-		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", o.count, facts)
+		args := maps.Clone(o.args)
+		for range o.fruitlessSearches {
+			args["query"], args["pattern"] = "x", "x"
+			if _, err := h.DoomLoop.RecordSearchOutcome(cctx, o.sessID, o.tool, args, false); err != nil {
+				return err
+			}
+		}
+		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, args, "ok", o.count, facts)
 	case entryPublication:
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", 1, PublicationFacts(o.referenceStream))
 	case entryCredential:
