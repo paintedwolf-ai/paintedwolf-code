@@ -30,7 +30,8 @@ type VerdictGroundingEval struct {
 	UngroundedSample []string
 	UncitedReviewers []string
 	ObservedHandles  []string
-	Uncredited       evidence.ResolvedUncreditedCitation
+	UncreditedReason string
+	UncreditedQuery  string
 }
 
 // EvaluateVerdictGrounding validates a terminal verdict's citations against the

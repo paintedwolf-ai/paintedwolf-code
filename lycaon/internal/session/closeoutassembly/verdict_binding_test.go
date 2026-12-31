@@ -76,16 +76,14 @@ func TestBindReviewerVerdictEvidenceFallsBackToCoordinatorLedger(t *testing.T) {
 
 func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	const sessID = "verdict-uncredited-scope"
-	const citedQuery = `SELECT message_id, body FROM messages WHERE message_id = 'm1'`
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
 	evidence.ClearUncreditedRecords(sessID)
 	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
 	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
 		Relation:     "messages",
 		EvidenceKind: "recall",
 		Reason:       "transformed",
-		RecordID:     "m1",
-		Database:     `"$db/records.db"`,
-		Query:        citedQuery,
+		DirectQuery:  directQuery,
 		ProgramID:    "prog-1",
 		Turn:         1,
 	})
@@ -103,8 +101,8 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &eval)
-	if eval.Uncredited.Reason != "transformed" || eval.Uncredited.Query != citedQuery {
-		t.Fatalf("authorized verdict eval = %+v want transformed + citedQuery", eval)
+	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
+		t.Fatalf("authorized verdict eval = %+v want transformed + directQuery", eval)
 	}
 
 	narrowed := guidance.VerdictGroundingEval{
@@ -112,7 +110,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(narrowedCtx, sessID, 1, visibleRoots, &narrowed)
-	if narrowed.Uncredited.Reason != "transformed" || narrowed.Uncredited.Query != "" {
+	if narrowed.UncreditedReason != "transformed" || narrowed.UncreditedQuery != "" {
 		t.Fatalf("narrowed verdict eval = %+v want empty query", narrowed)
 	}
 
@@ -122,7 +120,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 			UngroundedSample: []string{h},
 		}
 		attachVerdictUncredited(authCtx, sessID, 1, visibleRoots, &unrelated)
-		if unrelated.Uncredited.Reason != "" || unrelated.Uncredited.Query != "" {
+		if unrelated.UncreditedReason != "" || unrelated.UncreditedQuery != "" {
 			t.Fatalf("unrelated %s verdict eval = %+v want omitted", h, unrelated)
 		}
 	}
@@ -132,7 +130,7 @@ func TestVerdictGroundingScopesUncreditedRecordReasonAndReach(t *testing.T) {
 		UngroundedSample: []string{"command#1"},
 	}
 	attachVerdictUncredited(authCtx, sessID, 2, visibleRoots, &laterTurn)
-	if laterTurn.Uncredited.Reason != "" || laterTurn.Uncredited.Query != "" {
+	if laterTurn.UncreditedReason != "" || laterTurn.UncreditedQuery != "" {
 		t.Fatalf("later turn verdict eval = %+v want omitted", laterTurn)
 	}
 }

@@ -109,7 +109,8 @@ func attachVerdictUncredited(ctx context.Context, sessionID string, currentTurn 
 	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, eval.UngroundedSample, func(relation, rootID string) bool {
 		return reach.RecordRelation(relation, rootID, visibleRoots)
 	}); ok {
-		eval.Uncredited = resolved
+		eval.UncreditedReason = resolved.Reason
+		eval.UncreditedQuery = resolved.DirectQuery
 	}
 }
 
