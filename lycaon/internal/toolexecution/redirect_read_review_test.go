@@ -3,16 +3,21 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -107,5 +112,100 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 				t.Fatalf("approved access = %+v", got.Files)
 			}
 		})
+	}
+}
+
+// The answer about a redirect opens its file again within the statement, unless
+// it was a lasting approval, which can be taken back meanwhile.
+func TestRepeatedRedirectAsksTheGateForALastingApproval(t *testing.T) {
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("command contract missing")
+	}
+	for name, grants := range map[string][]string{"once": nil, "lasting": {"grant"}} {
+		t.Run(name, func(t *testing.T) {
+			root, path := shortTempDir(t), filepath.Join(fspath.CanonicalPath(shortTempDir(t)), "input.txt")
+			testutil.FailErr(t, "write input", os.WriteFile(path, []byte("x"), 0o600))
+			var seen hitl.ProposedAction
+			cards := &invariantCheckpointMgr{status: api.CheckpointStatusApproved, result: &hitl.DecisionResult{Approved: true, GrantIDs: grants}}
+			e := NewExecutor(nil, nil, "implement")
+			e.Approvals.checkpointMgr = cards
+			e.Approvals.approvalGate = redirectReadGate{seen: &seen, result: &hitl.ApprovalResult{Decision: &gate.Decision{
+				Primary: api.GateOutsideRootsRead, File: &gate.FileTarget{Path: path, Mode: gate.ModeRead, OutsideRoots: true},
+			}}}
+			tc := tools.ToolContext{
+				Invocation: tools.Invocation{Contract: contract},
+				Identity:   tools.InvocationIdentity{SessionID: "chat", ToolCallID: "call-1"},
+				Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
+			}
+			tc.BeginInvocation()
+			read := tools.RedirectRead{Operator: "<", Path: path, At: "loop"}
+			_, err := e.Boundary.ReviewRedirectRead(t.Context(), tc, read)
+			testutil.FailErr(t, "open the first time", err)
+			if cards.req.Kind == "" {
+				t.Fatal("the first opening raised no card")
+			}
+			if opened := tc.Files.AdoptProgramReads("loop", toolcontract.ReadUse{}); opened != (grants == nil) {
+				t.Errorf("the next opening is allowed without the gate = %v", opened)
+			}
+		})
+	}
+}
+
+type ruledReadGate struct {
+	redirectReadGate
+	covers func(projectroot.FilePlaces) bool
+}
+
+func (g ruledReadGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
+	return &hitl.ReadHolds{Ruled: true, Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
+		held := g.covers(file.Places)
+		return hitl.HeldRead{Rule: "rule"}, held
+	}}
+}
+
+// An approved file answers for itself, not for a link that leads to it.
+func TestOpenedLinkIsJudgedByItsOwnName(t *testing.T) {
+	root := fspath.CanonicalPath(shortTempDir(t))
+	target, link := filepath.Join(root, "target"), filepath.Join(root, "link")
+	testutil.FailErr(t, "write target", os.WriteFile(target, []byte("x"), 0o600))
+	testutil.FailErr(t, "write link", os.Symlink(target, link))
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"}}
+	approved := []pathgrant.Path{{Path: target, Access: pathgrant.AccessRead}}
+	for _, test := range []struct {
+		ruled, opened string
+		asks          bool
+	}{{"link", link, true}, {"target", link, false}, {"target", target, false}, {"other", link, false}} {
+		var seen hitl.ProposedAction
+		e := NewExecutor(nil, nil, "implement")
+		e.Approvals.approvalGate = ruledReadGate{
+			redirectReadGate: redirectReadGate{result: &hitl.ApprovalResult{}, seen: &seen},
+			covers: func(places projectroot.FilePlaces) bool {
+				return slices.ContainsFunc(places.Own, func(place projectroot.Place) bool { return place.Rel == test.ruled })
+			},
+		}
+		testutil.FailErr(t, "review", e.Boundary.fileReadReview(t.Context(), "python", nil, tc)(t.Context(), approved, []string{test.opened}))
+		if asked := len(seen.Invocation.Files) > 0; asked != test.asks {
+			t.Errorf("a rule on %s asks when %s is opened = %v, want %v", test.ruled, filepath.Base(test.opened), asked, test.asks)
+		}
+	}
+}
+
+// A redirect that reads a repository's stored object, by name or through a
+// link, may read any file of it.
+func TestRedirectOfAStoredObjectBelongsToNoKnownFile(t *testing.T) {
+	root := fspath.CanonicalPath(shortTempDir(t))
+	object := gitrepo.StoredObjectFile(root, strings.Repeat("a", 40))
+	testutil.FailErr(t, "make storage", os.MkdirAll(filepath.Dir(object), 0o700))
+	testutil.FailErr(t, "write object", os.WriteFile(object, []byte("x"), 0o600))
+	link := filepath.Join(root, "link")
+	testutil.FailErr(t, "write link", os.Symlink(object, link))
+	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"}}
+	e := NewExecutor(nil, nil, "implement")
+	for _, path := range []string{object, link} {
+		action := e.Boundary.outsideFileAction(t.Context(), tc, "action", "<", hitl.NativePathTarget{Path: path})
+		if places := action.Invocation.Places[0]; places.Within == nil {
+			t.Errorf("a read of %s is placed as %+v", path, places.Own)
+		}
 	}
 }

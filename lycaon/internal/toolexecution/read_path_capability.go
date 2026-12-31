@@ -101,8 +101,9 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 			continue
 		}
 		named := hitl.NamedReadsForStatement(action, result.Decision)
-		_, err = e.Approvals.awaitActionApproval(ctx, action, action.Invocation.Args, tc, result)
-		if err == nil && read.At != "" {
+		final, err := e.Approvals.awaitActionApproval(ctx, action, action.Invocation.Args, tc, result)
+		// Taking a lasting approval back must stop the next opening too.
+		if err == nil && read.At != "" && final.Result != nil && len(final.Result.GrantIDs) == 0 {
 			tc.Files.ProgramReads.OpenAt(named, read.At)
 		}
 		answered()
@@ -184,7 +185,11 @@ func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, 
 	action.Presentation.Command = operator + " " + target.Path
 	action.Invocation.Files = []string{target.Path}
 	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
-	action.Invocation.Places = []projectroot.FilePlaces{{Own: tools.NewFilePlacer(tc).Of(target.Path)}}
+	places := projectroot.FilePlaces{Own: tools.NewFilePlacer(tc).Of(target.Path)}
+	if !target.Write {
+		places = placesOfRead(target.Path, tools.NewFilePlacer(tc).Of)
+	}
+	action.Invocation.Places = []projectroot.FilePlaces{places}
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
 	return action
 }
