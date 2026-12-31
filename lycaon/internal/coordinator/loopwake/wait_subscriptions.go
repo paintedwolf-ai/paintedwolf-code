@@ -197,7 +197,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 						return true, true
 					}
 				}
-				res, err := l.interruptParkedProgramResult(ctx, sessionID, true, true)
+				res, err := l.interruptParkedProgramResult(ctx, sessionID, true, false)
 				if err != nil {
 					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 					return true, true
@@ -207,7 +207,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 					return false, false
 				}
 				if res == parkAcceptDeferred {
-					pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
+					l.Nudges.deferForPromoteWait(ctx, sessionID, pending)
 					return true, true
 				}
 			}

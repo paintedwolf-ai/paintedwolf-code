@@ -969,3 +969,253 @@ func TestFailedLeaseLookupTimerSkipsAlreadySettledWaitBeforeRetry(t *testing.T) 
 		}
 	})
 }
+
+func TestSettleDurableWaitWakeDeferredDuringLongPromotePreservesOriginalWake(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
+			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
+		})
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		var exhausted atomic.Int32
+		deps.OnReadRecoveryExhausted = func(context.Context, string, error) {
+			exhausted.Add(1)
+		}
+		var receivedWakes []HostWakeActionableInput
+		deps.RunPrompt = func(_ context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
+			receivedWakes = append(receivedWakes, in)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-long-promote", "partial-result")
+		promoteStarted := make(chan struct{})
+		releasePromote := make(chan struct{})
+		promoteDone := make(chan error, 1)
+		go func() {
+			promoteDone <- call.parked.Promote(ctx, func() (tools.PromotedProgram, error) {
+				close(promoteStarted)
+				<-releasePromote
+				return tools.PromotedProgram{Result: "promoted", Handle: "cmd-1"}, nil
+			})
+		}()
+		<-promoteStarted
+
+		// Send a non-timer wake with content while Promote is in flight.
+		origEnv := anchor.Envelope{Subject: "leg-42", Vars: map[string]any{"leg_id": "leg-42"}}
+		f.loop.Nudges.deliverNudge(ctx, parkSession, pendingLoopWake{
+			wake:   anchor.LegFinished,
+			inform: anchor.LegFinished,
+			legID:  "leg-42",
+			env:    origEnv,
+		})
+
+		// Advance fake time well past 5 retry attempts while Promote is still running.
+		for range 8 {
+			time.Sleep(defaultReadRetryBaseDelay * 2)
+			synctest.Wait()
+		}
+		if exhausted.Load() != 0 {
+			t.Fatalf("long Promote exhausted retry attempts: %d", exhausted.Load())
+		}
+		if len(receivedWakes) != 0 {
+			t.Fatalf("wakes delivered before Promote finished: %+v", receivedWakes)
+		}
+
+		// Finish Promote; the original wake must be delivered intact (not a bare WaitTimerFired).
+		close(releasePromote)
+		testutil.FailErr(t, "Promote", <-promoteDone)
+		synctest.Wait()
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		if len(receivedWakes) != 1 {
+			t.Fatalf("received wakes = %d, want 1 (%+v)", len(receivedWakes), receivedWakes)
+		}
+		got := receivedWakes[0]
+		if got.Wake != anchor.LegFinished || got.Inform != anchor.LegFinished || got.Env.Subject != "leg-42" {
+			t.Fatalf("delivered wake = %+v, want original LegFinished with Subject=leg-42", got)
+		}
+	})
+}
+
+func TestStopSleepRetriesParkedSettleWhileExplicitlyStoppedWithoutStartingTurn(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		defer f.loop.ForgetSession(context.Background(), parkSession)
+		ctx := t.Context()
+		deps := loopDepsForTest()
+		deps.GetSession = func(context.Context, string) (*api.Session, error) {
+			return &api.Session{ID: parkSession, Status: api.SessionStatusIdle}, nil
+		}
+		deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return "" }
+		var prompts atomic.Int32
+		deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
+			prompts.Add(1)
+			return &promptresult.Result{}, nil
+		}
+		f.loop.SetDeps(deps)
+
+		call := f.park(t, "program-stop-sleep-retry", "partial-stop")
+		leaseID := call.parked.LeaseID()
+
+		_, err := f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_stop_sleep_settle
+			BEFORE UPDATE ON wait_leases
+			BEGIN
+				SELECT RAISE(ABORT, 'injected stopSleep settle failure');
+			END;
+		`)
+		testutil.FailErr(t, "create fail trigger", err)
+
+		f.loop.Waits.StopSleep(ctx, parkSession)
+		if !f.loop.Waits.isExplicitlyStopped(parkSession) {
+			t.Fatal("expected session to be marked explicitly stopped")
+		}
+		status, _ := f.lease(t, leaseID)
+		if status != "armed" {
+			t.Fatalf("lease status while SettleLease failing = %q, want armed", status)
+		}
+
+		_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_stop_sleep_settle`)
+		testutil.FailErr(t, "drop fail trigger", err)
+
+		time.Sleep(defaultReadRetryBaseDelay * 2)
+		synctest.Wait()
+
+		status, winner := f.lease(t, leaseID)
+		if status != "interrupted" || winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != "partial-stop" {
+			t.Fatalf("lease after StopSleep retry = (%q, %+v), want interrupted with partial-stop", status, winner)
+		}
+		if prompts.Load() != 0 {
+			t.Fatalf("prompts started by StopSleep settle retry = %d, want 0", prompts.Load())
+		}
+	})
+}
+
+func TestStopSleepTimersSkipsCancelledContextRetryAndStopsPendingRetryTimers(t *testing.T) {
+	t.Run("cancelled_timer_callback_does_not_schedule_retry", func(t *testing.T) {
+		f := newParkFixture(t)
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			lease, err := f.store.Arm(ctx, awaitstore.Lease{
+				SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+				ToolCallID: "call-shutdown-open", Reason: "wait across restart",
+				Deadline: time.Now().UTC().Add(50 * time.Millisecond),
+			})
+			testutil.FailErr(t, "arm lease", err)
+
+			// Inject a trigger that fails SettleLease, then arm the timer and stop timers.
+			_, err = f.database.ExecContext(ctx, `
+				CREATE TRIGGER fail_shutdown_timer_settle
+				BEFORE UPDATE ON wait_leases
+				BEGIN
+					SELECT RAISE(ABORT, 'injected timer settle failure');
+				END;
+			`)
+			testutil.FailErr(t, "create fail trigger", err)
+
+			f.loop.Waits.enterSleep(ctx, parkSession, sleepArm{
+				until:    lease.Deadline,
+				reason:   "wait across restart",
+				triggers: []WaitTrigger{WaitTriggerTimer},
+				mover:    SleepMoverHost,
+				holdKind: SleepHoldExplicitWait,
+				leaseID:  lease.ID,
+			})
+
+			// Fire the timer so it schedules a retry timer, then close the app via StopSleepTimers.
+			time.Sleep(60 * time.Millisecond)
+			synctest.Wait()
+
+			f.loop.Waits.StopSleepTimers()
+
+			// Even after the DB recovers and fake time advances, the stopped retry timer must not fire.
+			_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_shutdown_timer_settle`)
+			testutil.FailErr(t, "drop fail trigger", err)
+
+			time.Sleep(maxReadRetryDelay * 2)
+			synctest.Wait()
+
+			status, _ := f.lease(t, lease.ID)
+			if status != "armed" {
+				t.Fatalf("lease status after StopSleepTimers = %q, want armed (left open for next start)", status)
+			}
+		})
+	})
+
+	t.Run("cancelled_context_error_returns_without_retry", func(t *testing.T) {
+		f := newParkFixture(t)
+		synctest.Test(t, func(t *testing.T) {
+			ctx := t.Context()
+			lease, err := f.store.Arm(ctx, awaitstore.Lease{
+				SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+				ToolCallID: "call-cancel-ctx", Reason: "wait",
+				Deadline: time.Now().UTC().Add(50 * time.Millisecond),
+			})
+			testutil.FailErr(t, "arm lease", err)
+
+			cancelCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			_, settleErr := f.loop.Waits.settleExpiredTimer(cancelCtx, parkSession, lease.ID, false, lease.Deadline)
+			if settleErr == nil {
+				t.Fatal("expected error from canceled context in settleExpiredTimer")
+			}
+
+			// Verify StopSleepTimers prevents any retry from firing even if deferred.
+			f.loop.Waits.StopSleepTimers()
+			time.Sleep(maxReadRetryDelay * 2)
+			synctest.Wait()
+
+			status, _ := f.lease(t, lease.ID)
+			if status != "armed" {
+				t.Fatalf("lease status after canceled shutdown = %q, want armed", status)
+			}
+		})
+	})
+}
+
+func TestReleaseSessionDropsFailedParkedProgramAndRetiresLeaseWithoutRetry(t *testing.T) {
+	f := newParkFixture(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		call := f.park(t, "program-release-fail", "partial-release")
+		leaseID := call.parked.LeaseID()
+
+		// Fail only SettleLease (which updates status = 'interrupted'), while allowing
+		// RetireSession (which updates status = 'canceled') to succeed.
+		_, err := f.database.ExecContext(ctx, `
+			CREATE TRIGGER fail_release_interrupt_only
+			BEFORE UPDATE ON wait_leases
+			WHEN NEW.status = 'interrupted'
+			BEGIN
+				SELECT RAISE(ABORT, 'injected interruptParkedProgram failure');
+			END;
+		`)
+		testutil.FailErr(t, "create selective fail trigger", err)
+
+		f.loop.ForgetSession(ctx, parkSession)
+		synctest.Wait()
+
+		if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
+			t.Fatal("parkedPrograms retained entry after failed interruptParkedProgram in releaseSession")
+		}
+		status, _ := f.lease(t, leaseID)
+		if status != "canceled" {
+			t.Fatalf("lease status after releaseSession = %q, want canceled via interruptUnownedLeases", status)
+		}
+
+		// Ensure no retry timer fires for the closed chat.
+		time.Sleep(maxReadRetryDelay * 2)
+		synctest.Wait()
+		if f.loop.Nudges.HasPendingLoopWakes(parkSession) {
+			t.Fatal("closed chat retained pending retry wakes")
+		}
+	})
+}

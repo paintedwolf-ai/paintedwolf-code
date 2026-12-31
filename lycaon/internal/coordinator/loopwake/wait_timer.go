@@ -136,6 +136,9 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		}
 		shouldWake, settleErr := l.settleExpiredTimer(wakeCtx, sessionID, armedLeaseID, leaseLookupFailed, until)
 		if settleErr != nil {
+			if wakeCtx.Err() != nil {
+				return
+			}
 			if l.Nudges != nil {
 				pending := pendingLoopWake{
 					wake:              anchor.WaitTimerFired,
