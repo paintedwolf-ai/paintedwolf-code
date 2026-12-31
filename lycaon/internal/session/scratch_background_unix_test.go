@@ -106,7 +106,7 @@ func TestFailedScratchMigrationProtectsLegacyAndDestination(t *testing.T) {
 }
 
 // Whoever deletes a chat or a project gets that at the first try. A program that
-// could not be ended keeps only the scratch folder of its own chat. Clearing the
+// could not be ended keeps only the scratch folder of its own session. Clearing the
 // scratch of all chats by hand keeps that folder too, and says so.
 func TestADeletedChatLeavesOnlyTheScratchThatAProgramMayUse(t *testing.T) {
 	for name, remove := range map[string]func(*testing.T, scratchFixture){
@@ -154,8 +154,9 @@ func TestADeletedChatLeavesOnlyTheScratchThatAProgramMayUse(t *testing.T) {
 				if _, err := os.Stat(used); errors.Is(err, os.ErrNotExist) != complete {
 					t.Errorf("its scratch folder reads as %v", err)
 				}
-				if _, err := os.Stat(other); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("the scratch folder of a chat without a program reads as %v", err)
+				// A living chat and its workers keep their folders together.
+				if _, err := os.Stat(other); errors.Is(err, os.ErrNotExist) == (remove == nil && !complete) {
+					t.Errorf("the scratch folder of its worker reads as %v", err)
 				}
 			})
 		}

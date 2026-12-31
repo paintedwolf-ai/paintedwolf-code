@@ -28,6 +28,8 @@ func (j settledJob) ReadTask(context.Context, string) (*api.WorkerTask, bool, er
 	return j.task, true, nil
 }
 
+func (settledJob) ParentGeneration(context.Context, string) (int64, error) { return 0, nil }
+
 // One notice stands for every round of a worker that its session was not shown.
 // Whatever the worker ran as, the notice carries the standing read with those
 // rounds, and its text names each of them.

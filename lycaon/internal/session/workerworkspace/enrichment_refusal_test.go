@@ -109,7 +109,7 @@ func TestReviewRequiresItsSealedFolder(t *testing.T) {
 	t.Cleanup(service.Close)
 	child := &api.Session{ID: "child", ParentSessionID: "parent"}
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "review"}}
-	task := api.WorkerTask{ID: "review", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable}
+	task := api.WorkerTask{ID: "review", ParentSessionID: "parent", ChildSessionID: "child", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable}
 	jobs := &enrichmentJobs{task: &task}
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
@@ -160,7 +160,7 @@ func TestIsolatedReadOnlyAndUnreadableNeverFallBackToProject(t *testing.T) {
 
 	// Isolated read-only job with empty root from ClaimWorkerBranch must fail both Enrich and EnsureBranch.
 	task := api.WorkerTask{
-		ID:            "iso-read",
+		ID: "iso-read", ParentSessionID: "parent", ChildSessionID: "child",
 		Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
 		WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true},
 		WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,

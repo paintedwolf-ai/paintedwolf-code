@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -12,8 +13,9 @@ import (
 // owedLedger stands in for the stored rows: a result stays owed until a turn or
 // a resumed wait shows it.
 type owedLedger struct {
-	mu   sync.Mutex
-	open map[string][]OwedResult
+	mu    sync.Mutex
+	open  map[string][]OwedResult
+	shown []string
 }
 
 // trackOwed adds a ledger to deps whose turns are already set.
@@ -42,7 +44,20 @@ func trackOwed(deps *LoopDeps) *owedLedger {
 func (l *owedLedger) show(sessionID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	for _, result := range l.open[sessionID] {
+		l.shown = append(l.shown, result.Subject)
+	}
 	delete(l.open, sessionID)
+}
+
+// assertShown fails unless exactly the subjects were shown, each once.
+func (l *owedLedger) assertShown(t *testing.T, subjects ...string) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Equal(l.shown, subjects) {
+		t.Fatalf("shown %v, want %v", l.shown, subjects)
+	}
 }
 
 func (l *owedLedger) finish(t *testing.T, loop *LoopEngine, sessionID string, result OwedResult) {

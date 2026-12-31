@@ -569,6 +569,7 @@ func runRealLoopCheckScenario(
 	testutil.FailErr(t, "create session", err)
 	exec, err := repos.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 

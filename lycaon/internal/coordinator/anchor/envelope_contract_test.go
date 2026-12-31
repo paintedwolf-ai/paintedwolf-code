@@ -190,6 +190,7 @@ var (
 	pongoForRe      = regexp.MustCompile(`\{%\s*for\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s*,\s*([a-zA-Z_][a-zA-Z0-9_]*))?\s+in\s+([a-zA-Z_][a-zA-Z0-9_]*)`)
 	pongoSetRe      = regexp.MustCompile(`\{%\s*with\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=`)
 	pongoQuotedRe   = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	pongoFilterRe   = regexp.MustCompile(`\|\s*[a-zA-Z_]+`)
 	pongoIdentRe    = regexp.MustCompile(`(^|[^a-zA-Z0-9_.])([a-zA-Z_][a-zA-Z0-9_]*)`)
 	pongoIfKeywords = map[string]bool{
 		"and": true, "or": true, "not": true, "in": true,
@@ -268,7 +269,7 @@ func TestKickTemplateVarsSubsetOfEnvelopeKeys(t *testing.T) {
 			checkVar(m[1], "{{ }}")
 		}
 		for _, m := range pongoIfRe.FindAllStringSubmatch(src, -1) {
-			expr := pongoQuotedRe.ReplaceAllString(m[1], " ")
+			expr := pongoFilterRe.ReplaceAllString(pongoQuotedRe.ReplaceAllString(m[1], " "), " ")
 			for _, id := range pongoIdentRe.FindAllStringSubmatch(expr, -1) {
 				checkVar(id[2], "{% if %}")
 			}

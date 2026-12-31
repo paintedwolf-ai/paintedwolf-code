@@ -153,22 +153,22 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 }
 
 // endSettledWorkerWait ends the session's wait on a settled job that no owed
-// row covers, such as one its coordinator stopped. A row decides for its own job.
+// row covers, such as one its coordinator stopped. A row decides for its own
+// job, but it may be closed or acted on before the host settles the job, so a
+// wait whose whole set has finished ends here as well.
 func (l *WorkerCycles) endSettledWorkerWait(ctx context.Context, sessionID string, settled pendingLoopWake) {
 	if strings.TrimSpace(settled.completingJobID) == "" {
 		return
 	}
+	owed := false
 	if read := l.loopDeps().JobOwed; read != nil {
-		owed, err := read(ctx, sessionID, settled.completingJobID)
-		if err != nil {
+		var err error
+		if owed, err = read(ctx, sessionID, settled.completingJobID); err != nil {
 			l.Nudges.holdUnread(ctx, sessionID, settled, err)
 			return
 		}
-		if owed {
-			return
-		}
 	}
-	l.Subscriptions.resolveSubscribedWait(ctx, sessionID, settled)
+	l.Subscriptions.resolveSubscribedWait(ctx, sessionID, settled, owed)
 }
 
 func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, completingJobID string) {
