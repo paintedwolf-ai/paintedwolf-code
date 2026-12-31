@@ -185,7 +185,16 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 	testutil.FailErr(t, "interrupt prior wait", store.RetireSession(t.Context(), id, "interrupted", "session interruption"))
 
 	loop := NewLoopEngine()
-	loop.SetDeps(busyWaitLoopDeps())
+	deps := busyWaitLoopDeps()
+	deps.ParentWorkerReading = func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+		r, err := busyParentReading(ctx, sess)
+		if err != nil {
+			return r, err
+		}
+		_ = f.db.QueryRowContext(ctx, `SELECT worker_generation FROM sessions WHERE id = ?`, id).Scan(&r.Generation)
+		return r, nil
+	}
+	loop.SetDeps(deps)
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{

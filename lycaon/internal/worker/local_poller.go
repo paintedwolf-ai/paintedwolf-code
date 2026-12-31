@@ -313,7 +313,7 @@ func (p *LocalWorkerPoller) Abort(ctx context.Context, taskID string) error {
 			return err
 		}
 	}
-	task, found, err := p.Tasks.ReadTask(context.WithoutCancel(ctx), taskID)
+	task, found, err := readTaskForCancel(context.WithoutCancel(ctx), p.Tasks, taskID)
 	if err != nil {
 		return fmt.Errorf("read worker job %s to release its runtime: %w", taskID, err)
 	}

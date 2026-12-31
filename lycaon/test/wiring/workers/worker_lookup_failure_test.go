@@ -52,7 +52,7 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	if task == nil || task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		t.Fatal("expected a claimed read-scoped task")
 	}
-	reader := &failFirstWorkspaceTaskRead{TaskReads: f.h.Workers.Tasks, job: task.ID}
+	reader := &failFirstWorkspaceTaskRead{TaskReads: f.h.Workers.Tasks, job: task.ID, afterSpawn: true}
 	f.h.Sessions.Manager.Workers.Workspaces.SetTasks(reader)
 	_, runErr := wiring.WiringWorkerExecutor(f.h).Execute(f.ctx, *task, worker.RunContextForTask(*task, f.dir))
 	if runErr == nil || reader.reads != 1 {

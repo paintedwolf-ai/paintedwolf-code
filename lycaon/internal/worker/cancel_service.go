@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -30,6 +31,20 @@ type CancelService struct {
 	OnJobSettled func(ctx context.Context, childSessionID, jobID string) error
 }
 
+type damagedTaskIdentityReader interface {
+	ReadTaskIdentity(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
+}
+
+func readTaskForCancel(ctx context.Context, tasks WorkerTasks, jobID string) (*api.WorkerTask, bool, error) {
+	task, ok, err := tasks.ReadTask(ctx, jobID)
+	if err != nil && errors.Is(err, db.ErrDamaged) {
+		if idReader, has := tasks.(damagedTaskIdentityReader); has {
+			return idReader.ReadTaskIdentity(ctx, jobID)
+		}
+	}
+	return task, ok, err
+}
+
 // CancelJob is a person's stop from the worker pane: it fences at once with
 // no model call.
 func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (api.WorkerCancelResult, error) {
@@ -37,7 +52,7 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readTaskForCancel(context.WithoutCancel(ctx), s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -59,7 +74,7 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	if s == nil || s.Queue == nil || s.Tasks == nil {
 		return api.WorkerCancelResult{}, fmt.Errorf("worker cancel not configured")
 	}
-	task, ok, err := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readTaskForCancel(context.WithoutCancel(ctx), s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}

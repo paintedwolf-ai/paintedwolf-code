@@ -397,7 +397,11 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 				f.touches[jobID] = []string{"recent/round45.go"}
 			}
 		}
-		f.settle(t, longW, jobID, "", nil)
+		cp := ""
+		if i == 45 {
+			cp = "cp-lh-45"
+		}
+		f.settle(t, longW, jobID, cp, nil)
 		if i < 45 {
 			_, _ = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("acct-lh-%02d", i)}, "result-"+jobID)
 		}
@@ -684,7 +688,7 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 		})
 		testutil.FailErr(t, "create worker", err)
 		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES ('job-iso-done', ?, 'coord', ?, 'explorer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, child, now())
+			VALUES ('job-iso-done', ?, 'coord', ?, 'explorer', 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, child, now())
 		testutil.FailErr(t, "insert job", err)
 		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-iso-done", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit round", err)

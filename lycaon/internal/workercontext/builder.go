@@ -187,7 +187,8 @@ func (c *CompositeWorkerContext) instructions(ctx context.Context, sess *api.Ses
 		}
 		// Admission applied the plan default. An empty job list is final.
 		files = task.Files
-		out.RequiresIsolation = out.RequiresIsolation || task.EffectiveScope().IsWrite()
+		out.WorkspaceKind = workerrecords.WorkspaceKindOf(task)
+		out.RequiresIsolation = out.RequiresIsolation || task.EffectiveScope().IsWrite() || task.IsolatedWorkspace
 		if c.ReviewSubject != nil {
 			worker, handle, reviewer, err := c.ReviewSubject(ctx, task.ID)
 			if err != nil {

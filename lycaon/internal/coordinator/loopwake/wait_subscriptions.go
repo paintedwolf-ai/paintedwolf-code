@@ -141,6 +141,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		// The durable subscription exists before its sleep projection is armed.
 		triggers, processHandles := triggersFromConditions(lease.Conditions)
 		in := l.matchInput(ctx, sessionID, pending)
+		in.Conditions = lease.Conditions
 		in.ProcessHandles, in.WorkerHandles = processHandles, conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter()
 		in.RefusalHandles = l.Waits.activeRefusalHandles(sessionID)
 		condition, matched := waitConditionForWake(triggers, in)
@@ -277,6 +278,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		}
 		triggers, _ := triggersFromConditions(lease.Conditions)
 		in := l.matchInput(ctx, sessionID, delivered)
+		in.Conditions = lease.Conditions
 		in.WorkerHandles = conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter()
 		winner, matched := waitConditionForWake(triggers, in)
 		if in.undecided(triggers, matched) {
@@ -396,6 +398,7 @@ func (l *WaitSubscriptions) matchInput(ctx context.Context, sessionID string, pe
 // activeMatchInput is matchInput for the wait that holds the session now.
 func (l *WaitSubscriptions) activeMatchInput(ctx context.Context, sessionID string, pending pendingLoopWake) waitMatchInput {
 	in := l.matchInput(ctx, sessionID, pending)
+	in.Conditions = l.Waits.sleep.activeConditions(sessionID)
 	in.ProcessHandles, in.WorkerHandles = l.Waits.ActiveProcessHandles(sessionID), l.Waits.activeWorkerHandles(sessionID)
 	in.RefusalHandles = l.Waits.activeRefusalHandles(sessionID)
 	owed, err := l.checkWorkerCompletion(ctx, sessionID, pending.wake, pending.completingJobID)

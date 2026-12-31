@@ -426,7 +426,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 }
 
 func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot, latestJob *api.WorkerTask) (api.WorkerRosterWorkspaceState, error) {
-	if snap.Facts.Recovery != workerstate.NoRecovery || snap.View.State == workerstate.Recovering {
+	if snap.Facts.Recovery != workerstate.NoRecovery {
 		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
 	prep, hadPrep, err := s.Reader.Records.LatestPreparation(ctx, actor, snap.Worker.ID)

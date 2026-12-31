@@ -158,7 +158,7 @@ func (evidenceJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, boo
 }
 
 func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testing.T) {
-	sess := &api.Session{ID: "child", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", WorkspacePath: "parent-root"}
+	sess := &api.Session{ID: "child", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", RootSessionID: "parent", AgentType: "implementer", WorkspacePath: "parent-root"}
 	m := New(nil, nil, nil, nil)
 	m.SetWorkers(evidenceJobs{})
 	m.SetDataDir(t.TempDir())
