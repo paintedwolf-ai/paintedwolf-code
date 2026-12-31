@@ -28,7 +28,12 @@ func (m *Service) KeepUserMessage(ctx context.Context, sessionID string, in prom
 	if settle == nil {
 		return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
 	}
-	if err := m.AppendWith(ctx, sessionID, settle, acceptedPrompt(in, author)); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
+	err = m.AppendWith(ctx, sessionID, settle, acceptedPrompt(in, author))
+	if errors.Is(err, store.ErrDuplicateMessageID) {
+		// The chat has the message, and refusing it again undid settle.
+		_, err = m.transcriptStore.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) { return nil, settle(tx) })
+	}
+	if err != nil {
 		return fmt.Errorf("retain accepted prompt: %w", err)
 	}
 	return nil
