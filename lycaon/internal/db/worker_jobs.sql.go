@@ -1012,6 +1012,26 @@ func (q *Queries) InsertWorkerResult(ctx context.Context, arg InsertWorkerResult
 	return err
 }
 
+const jobHasUnboundChat = `-- name: JobHasUnboundChat :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs j
+    JOIN sessions s ON s.id = ?1 AND s.parent_session_id = j.parent_session_id
+    WHERE j.id = ?2 AND j.child_session_id IS NULL
+)
+`
+
+type JobHasUnboundChatParams struct {
+	ChatID string `json:"chat_id"`
+	JobID  string `json:"job_id"`
+}
+
+func (q *Queries) JobHasUnboundChat(ctx context.Context, arg JobHasUnboundChatParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, jobHasUnboundChat, arg.ChatID, arg.JobID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const latestAcceptedWorkerReport = `-- name: LatestAcceptedWorkerReport :one
 SELECT CAST(json_extract(m.tool_result_json,'$.worker_report') AS TEXT) AS acceptance, m.ts AS accepted_at
 FROM messages m JOIN worker_jobs w ON m.session_id = w.child_session_id AND m.worker_job_id = w.id

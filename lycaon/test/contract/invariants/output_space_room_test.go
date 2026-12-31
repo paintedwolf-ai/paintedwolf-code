@@ -40,8 +40,8 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
-type sorter struct{ admit tooloutput.SpillHold }
-func (s *sorter) newRun(ctx context.Context, size int64) {
+type ExternalSort struct{ admit tooloutput.SpillHold }
+func (s *ExternalSort) newRun(ctx context.Context, size int64) {
 	_ = s.admit.ReserveSpill(ctx, size)
 }
 `

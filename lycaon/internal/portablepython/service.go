@@ -891,10 +891,10 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 	if resp.Stop != nil || resp.ExitCode != 0 || report == nil {
 		return
 	}
-	unsaved, reason := report.Discarded, ""
+	unsaved, reason := missingChanges(report), ""
 	switch {
 	case report.PartialFailure != nil:
-		unsaved, reason = report.Unsaved, report.PartialFailure.Error()
+		reason = report.PartialFailure.Error()
 		// The operating system's own words, without the host's file steps.
 		var errno syscall.Errno
 		if errors.As(report.PartialFailure, &errno) {
@@ -912,6 +912,22 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 		resp.Stderr += "\n"
 	}
 	resp.Stderr += pythoncatalog.ChangesNotSaved(changedNames(unsaved, roots), changedNames(saved, roots), reason) + "\n"
+}
+
+// missingChanges names every change that is not on disk now: dropped with the
+// whole settlement, failed, or still owed.
+func missingChanges(report *pythonruntime.SettlementReport) []pythonruntime.CanonicalTarget {
+	missing := slices.Clone(report.Discarded)
+	for _, failed := range report.Failed {
+		// A move can write its destination and then fail to remove its source.
+		written := failed.Operation == pythonruntime.WorkspaceMove && slices.ContainsFunc(report.Published, func(change pythonruntime.PublishedChange) bool {
+			return change.Target == failed.Target
+		})
+		if !written {
+			missing = append(missing, failed.Target)
+		}
+	}
+	return append(missing, report.Waiting...)
 }
 
 // changedNames lists changed files as the program can open them: relative in
