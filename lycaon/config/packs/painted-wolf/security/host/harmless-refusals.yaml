@@ -19,19 +19,6 @@ refusals:
     targets:
       - /var/run/syslog
       - /private/var/run/syslog
-  - reason: AppKit processes register accessibility and input services at startup and run without them.
-    operation: mach-register
-    targets:
-      - com.apple.axserver
-      - com.apple.axserver (per-pid)
-      - com.apple.coredrag
-      - com.apple.coredrag (per-pid)
-      - com.apple.tsm.portname
-      - com.apple.tsm.portname (per-pid)
-  - reason: AppKit processes read input-source preferences at startup and run without them.
-    operation: user-preference-read
-    targets:
-      - com.apple.hitoolbox
   - reason: Git asks its file watcher for changes and reads the files itself without an answer.
     operation: network-outbound
     targets:
