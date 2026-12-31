@@ -110,6 +110,17 @@ type topologyAdvanceFixture struct {
 	queue worker.WorkerQueue
 }
 
+// waitPastTriage waits until the run has left hunt and triage. The host can
+// advance expand within milliseconds, so a poll may never see that phase. The
+// run then stays in approve, which waits for a person.
+func (f *topologyAdvanceFixture) waitPastTriage(t *testing.T, what, runID string) {
+	t.Helper()
+	testutil.WaitFor(t, what, func() bool {
+		cur, err := f.handler.RunControl.Workflows.Store.Runs.Get(t.Context(), runID)
+		return err == nil && cur != nil && (cur.CurrentPhase == "expand" || cur.CurrentPhase == "approve")
+	})
+}
+
 func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvanceFixture {
 	t.Helper()
 	f := newRoutesFixture(t, nil)
@@ -285,10 +296,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	}
 
 	// Wait for triage pipeline (started by PhaseEnterHook on advance) to finish and move to expand.
-	testutil.WaitFor(t, "triage pipeline completes and advances run to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage pipeline completes and advances run to expand", run.ID)
 
 	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "get final scaffold vars", err)
@@ -479,10 +487,7 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
-	testutil.WaitFor(t, "triage pipeline runs after post-commit hook error and advances to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage pipeline runs after post-commit hook error and advances to expand", run.ID)
 
 	mu.Lock()
 	gotNudged, gotPrompted := nudged, prompted
