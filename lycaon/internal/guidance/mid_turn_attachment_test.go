@@ -51,7 +51,7 @@ func (n *noteTranscript) run() *noteTranscript {
 }
 
 func (n *noteTranscript) reported(child string) *noteTranscript {
-	return n.add(api.Message{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, WorkerSummary: &api.WorkerSummaryMeta{WorkerID: child, ChildSessionID: child}})
+	return n.add(api.Message{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Visibility: api.MessageVisibilityInternal, WorkerSummary: &api.WorkerSummaryMeta{WorkerID: child, ChildSessionID: child}})
 }
 
 // An update that cites nothing stands on what the model received since it last
