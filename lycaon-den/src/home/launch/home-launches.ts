@@ -181,13 +181,18 @@ async function persistSubmission(launchId: string, settle: () => void): Promise<
   return winner;
 }
 
+/** A record saved without a mode is an agent draft. */
+function compositionMode(record: Pick<CompositionRecord, "mode">): SessionMode {
+  return record.mode === undefined ? "agent" : record.mode;
+}
+
 function sameSentCompositionContent(
   a: Pick<CompositionRecord, "text" | "mode" | "chips">,
   b: Pick<CompositionRecord, "text" | "mode" | "chips">,
 ): boolean {
   return (
     a.text.trim() === b.text.trim() &&
-    (a.mode ?? "agent") === (b.mode ?? "agent") &&
+    compositionMode(a) === compositionMode(b) &&
     JSON.stringify(a.chips) === JSON.stringify(b.chips)
   );
 }
@@ -198,7 +203,7 @@ function sameExactCompositionContent(
 ): boolean {
   return (
     a.text === b.text &&
-    (a.mode ?? "agent") === (b.mode ?? "agent") &&
+    compositionMode(a) === compositionMode(b) &&
     JSON.stringify(a.chips) === JSON.stringify(b.chips)
   );
 }
