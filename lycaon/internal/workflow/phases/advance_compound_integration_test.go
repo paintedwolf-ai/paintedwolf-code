@@ -56,7 +56,7 @@ func TestAdvanceCompoundGateUnmetListsLeaves(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:           "check",
-				CompleteWhen: "all(plan_stub_valid, human_approval)",
+				CompleteWhen: "plan_stub_valid and human_approval",
 				Gates:        []string{"plan_stub_valid", "human_approval"},
 				Next:         "done",
 			},
