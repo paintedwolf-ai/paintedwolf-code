@@ -132,15 +132,6 @@ func AttachFollow(llmPath, sessionsPath string, maxPrimeBytes int64) (*FollowEng
 	return eng, llmTail, sessTail
 }
 
-// AttachFollowFromStart opens live tailers for llmPath and sessionsPath at byte 0
-// with an engine configured to emit all records from the start of the capture,
-// used when a running live feed rotates to a newly created capture.
-func AttachFollowFromStart(llmPath, sessionsPath string) (*FollowEngine, *Tailer[LLMRecord], *Tailer[SessionRecord]) {
-	eng := NewFollowEngine()
-	eng.PrimeLLM(nil, true, time.Time{})
-	return eng, NewTailer[LLMRecord](llmPath, true), NewTailer[SessionRecord](sessionsPath, true)
-}
-
 // PrimeSessions marks pre-attach session IDs as already seen without emitting
 // session/spawn events.
 func (e *FollowEngine) PrimeSessions(recs []SessionRecord) {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -330,30 +329,14 @@ func runSession(out *bufio.Writer, capt *logview.Capture, d logview.Display) err
 func runFollow(out *bufio.Writer, f flags, d logview.Display, hooks followHooks) error {
 	hooks = hooks.withDefaults()
 	enc := json.NewEncoder(out)
-	eng := logview.NewFollowEngine()
-	var (
-		curDir   string
-		llmTail  *logview.Tailer[logview.LLMRecord]
-		sessTail *logview.Tailer[logview.SessionRecord]
-	)
+	live := logview.NewLiveFollow()
+	announce := live.Capture() != nil
 	for {
-		if newest, err := logview.NewestCapture(); err == nil && newest.Dir != curDir {
-			curDir = newest.Dir
-			eng, llmTail, sessTail = logview.AttachFollow(newest.LLMPath, newest.SessionsPath, logview.DefaultPrimeBytes)
-			fmt.Fprintf(os.Stderr, "— following %s (Ctrl-C to stop) —\n", filepathBaseCLI(newest.Dir))
+		if live.Refresh() || announce {
+			announce = false
+			fmt.Fprintf(os.Stderr, "— following %s (Ctrl-C to stop) —\n", filepathBaseCLI(live.Capture().Dir))
 		}
-
-		var events []logview.Event
-		if sessTail != nil {
-			if recs, err := sessTail.Poll(); err == nil {
-				events = append(events, eng.SessionEvents(recs)...)
-			}
-			if recs, err := llmTail.Poll(); err == nil {
-				events = append(events, eng.LLMEvents(recs)...)
-			}
-		}
-		sort.SliceStable(events, func(i, j int) bool { return events[i].Time.Before(events[j].Time) })
-		for _, ev := range events {
+		for _, ev := range live.Poll() {
 			if f.agent != "" && ev.Agent != f.agent {
 				continue
 			}
