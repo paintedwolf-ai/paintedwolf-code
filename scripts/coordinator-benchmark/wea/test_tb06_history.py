@@ -28,7 +28,6 @@ from wea.tb06_history import (
     evaluate_e09_worktrees_and_outside,
     observe_attribution_state,
     observe_files_marks_counts,
-    parse_go_tb06_receipts,
     run_tb06_qualification_controls,
     snapshot_rewind_boundary,
 )
@@ -216,18 +215,6 @@ class TestTB06ObserversAndEvaluators(unittest.TestCase):
             set(res["failed_rule_ids"]),
             {"e09_checkout_branch_mismatch", "e09_outside_not_refused", "e09_outside_mutated"},
         )
-
-    def test_parse_go_tb06_receipts(self) -> None:
-        sample = "\n".join([
-            "=== RUN   TestWEATB06E04AttributionAndBranchIdentity",
-            '    tb06_history_test.go:100: WEA_TB06_RECEIPT:{"family":"E04","head_sha256":"abc"}',
-            "--- PASS: TestWEATB06E04AttributionAndBranchIdentity (0.12s)",
-            '    tb06_history_test.go:200: WEA_TB06_RECEIPT:{"family":"E05","disk_conflict_refused":true}',
-        ])
-        parsed = parse_go_tb06_receipts(sample)
-        self.assertEqual(sorted(parsed.keys()), ["E04", "E05"])
-        self.assertEqual(parsed["E04"]["head_sha256"], "abc")
-        self.assertTrue(parsed["E05"]["disk_conflict_refused"])
 
 
 class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):

@@ -3,23 +3,18 @@
 Provides:
   - Read-only SQLite (`?mode=ro`) + SHA-256 filesystem observers for TB06 state.
   - Deterministic, fail-closed evaluators for E04, E05, E06, E07, and E09.
-  - Go in-process lane runner and `WEA_TB06_RECEIPT:` parser for `lycaon/test/wea/tb06_history_test.go`.
   - Self-contained qualification controls (healthy, injected-defect, missing-instrumentation).
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 import pathlib
 import sqlite3
-import subprocess
 from typing import Any
 
 from wea.checker import record_failure
 from wea.observers import hash_tree, sha256_bytes
-
-RECEIPT_PREFIX = "WEA_TB06_RECEIPT:"
 
 REWIND_TRACKED_TABLES = (
     "messages",
@@ -509,43 +504,6 @@ def evaluate_e09_worktrees_and_outside(evidence: dict[str, Any]) -> dict[str, An
             })
 
     return _verdict(failures, missing)
-
-
-def parse_go_tb06_receipts(test_output: str) -> dict[str, dict[str, Any]]:
-    """Parse `WEA_TB06_RECEIPT:{...}` JSON lines from `go test -v` output keyed by family."""
-    receipts: dict[str, dict[str, Any]] = {}
-    for line in test_output.splitlines():
-        idx = line.find(RECEIPT_PREFIX)
-        if idx == -1:
-            continue
-        raw = line[idx + len(RECEIPT_PREFIX):].strip()
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(parsed, dict) and parsed.get("family"):
-            receipts[str(parsed["family"])] = parsed
-    return receipts
-
-
-def run_go_tb06_suite(lycaon_dir: str | pathlib.Path) -> dict[str, Any]:
-    """Run the real in-process Go TB06 suite (`go test -v -race -count=1 -run TestWEATB06 ./test/wea`)."""
-    proc = subprocess.run(
-        ["go", "test", "-v", "-race", "-count=1", "-run", "TestWEATB06", "./test/wea"],
-        cwd=str(pathlib.Path(lycaon_dir).resolve()),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    combined = proc.stdout + ("\n" + proc.stderr if proc.stderr else "")
-    receipts = parse_go_tb06_receipts(combined)
-    return {
-        "returncode": proc.returncode,
-        "passed": proc.returncode == 0,
-        "families": sorted(receipts.keys()),
-        "receipts": receipts,
-        "output": combined,
-    }
 
 
 def run_tb06_qualification_controls() -> dict[str, Any]:
