@@ -82,8 +82,11 @@ func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID st
 	if err != nil {
 		return err
 	}
-	phase, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || phase.ReviewLoop == nil {
+	phase, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return err
+	}
+	if phase.ReviewLoop == nil {
 		return nil
 	}
 	vars, err := m.Runs.GetScaffoldVars(ctx, run.ID)

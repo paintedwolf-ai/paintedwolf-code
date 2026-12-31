@@ -95,8 +95,13 @@ func (m *Journal) Finish(
 		failure = runErr.Error()
 		if source := lifecycle.CancellationSource(runErr); source != "" {
 			status = store.TurnStatusInterrupted
+			gateStopping := false
+			if m.gate != nil {
+				stopping, err := m.gate.InProgress(ctx, execution.Turn.SessionID)
+				gateStopping = err != nil || stopping
+			}
 			userStopped := source == api.TurnCancellationSourceUser ||
-				(m.gate != nil && m.gate.InProgress(ctx, execution.Turn.SessionID)) ||
+				gateStopping ||
 				(m.lifetime != nil && m.lifetime.UserStoppedTurn(execution.Turn.SessionID))
 			if lifecycle.IsHostContinuation(runErr) && !userStopped {
 				continuationHandoff = true

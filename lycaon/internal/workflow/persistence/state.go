@@ -121,7 +121,7 @@ func (s *State) UpdateTopologyVars(
 				break
 			}
 			if err != nil {
-				return err
+				return runstate.NotWritten(err)
 			}
 		}
 		if closed {

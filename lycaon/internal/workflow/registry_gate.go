@@ -31,9 +31,9 @@ func (e RegistryGateEvaluator) PhaseGateMet(ctx context.Context, manifest workfl
 	if run == nil {
 		return true, workflowgates.GateCheckResult{}, nil
 	}
-	def, ok := manifest.PhaseForRun(run, run.CurrentPhase)
-	if !ok {
-		return true, workflowgates.GateCheckResult{}, nil
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return false, workflowgates.GateCheckResult{}, err
 	}
 	if gate := uncommittedReviewGate(def, vars); gate != "" {
 		return false, workflowgates.GateCheckResult{Reason: vocabulary.CompleteWhenGatesSatisfied, FailedGate: gate, FailedLeaves: []string{gate}, Leaves: []workflowgates.GateLeaf{{Name: gate}}}, nil

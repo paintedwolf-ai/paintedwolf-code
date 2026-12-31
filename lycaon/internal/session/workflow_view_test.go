@@ -61,9 +61,9 @@ func (r *recordingWorkflowView) ResolvedRequest(ctx context.Context, sessionID s
 	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
-func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) bool {
+func (r *recordingWorkflowView) ActivePhaseHasReviewLoop(ctx context.Context, sessionID string) (bool, error) {
 	r.record("ActivePhaseHasReviewLoop")
-	return false
+	return false, nil
 }
 
 func (r *recordingWorkflowView) ReportPhase(ctx context.Context, sessionID string) (workflowfacts.ReportPhase, error) {
@@ -76,34 +76,19 @@ func (r *recordingWorkflowView) PendingObligations(ctx context.Context, sessionI
 	return workflowfacts.PendingObligations{Phase: "phase-a"}, nil
 }
 
-func (r *recordingWorkflowView) AllowedAgents(ctx context.Context, sessionID string) []string {
-	r.record("AllowedAgents")
-	return []string{"coordinator"}
-}
-
-func (r *recordingWorkflowView) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, bool) {
+func (r *recordingWorkflowView) ActiveManifest(ctx context.Context, sessionID string) (workflowfacts.ActiveWorkflowManifest, error) {
 	r.record("ActiveManifest")
-	return workflowfacts.ActiveWorkflowManifest{Rules: []string{"manifest-rules.yaml"}, Archive: r.archive}, true
+	return workflowfacts.ActiveWorkflowManifest{Rules: []string{"manifest-rules.yaml"}, Archive: r.archive}, nil
 }
 
-func (r *recordingWorkflowView) ParallelTaskMaxWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxWorkers")
-	return 0
+func (r *recordingWorkflowView) ParallelTaskLimits(ctx context.Context, sessionID string) (workflowfacts.ParallelTaskLimits, error) {
+	r.record("ParallelTaskLimits")
+	return workflowfacts.ParallelTaskLimits{}, nil
 }
 
-func (r *recordingWorkflowView) ParallelTaskMaxReadWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxReadWorkers")
-	return 0
-}
-
-func (r *recordingWorkflowView) ParallelTaskMaxWriteWorkers(ctx context.Context, sessionID string) int {
-	r.record("ParallelTaskMaxWriteWorkers")
-	return 0
-}
-
-func (r *recordingWorkflowView) PhaseTouchPaths(ctx context.Context, sessionID string) []string {
+func (r *recordingWorkflowView) PhaseTouchPaths(ctx context.Context, sessionID string) ([]string, error) {
 	r.record("PhaseTouchPaths")
-	return nil
+	return nil, nil
 }
 
 func (r *recordingWorkflowView) ScaffoldVarsForSession(ctx context.Context, sessionID string) (map[string]any, error) {
