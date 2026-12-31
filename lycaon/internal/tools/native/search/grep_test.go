@@ -393,5 +393,5 @@ func TestRgSmartCaseFixedRecognizesUppercaseAfterBackslash(t *testing.T) {
 	h.exec("", "rg", "-S", "-F", `\Ä`, "multibyte.txt").expect(t, "fixed smart-case multibyte uppercase after backslash", "\\Ä\n", "", 0)
 	h.exec("", "rg", "-S", "-F", `\a`, "ascii.txt").expect(t, "fixed smart-case lowercase stays case-insensitive", "\\A\n\\a\n", "", 0)
 	h.exec("", "rg", "-S", "-F", "-s", `\a`, "ascii.txt").expect(t, "trailing -s forces case-sensitive", "\\a\n", "", 0)
-	h.exec("", "rg", "-S", `\Aa`, "regex.txt").expect(t, "regex smart-case ignores escape sequence \\A", "A\n", "", 0)
+	h.exec("", "rg", "-S", `\Aa`, "regex.txt").expect(t, "regex smart-case ignores escape sequence \\A", "A\na\n", "", 0)
 }

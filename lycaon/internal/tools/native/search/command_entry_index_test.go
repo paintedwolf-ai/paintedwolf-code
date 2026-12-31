@@ -47,11 +47,11 @@ func TestProgramEntrySearchesIndexedAndLiveSource(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "drain command source catalog", catalog.Drain(context.Background())) })
 	_, _, err := catalog.ObserveWithin(t.Context(), testdbseed.DefaultProjectID, []sourcecatalog.Root{{ID: "r1", Path: f.Dir}}, time.Minute)
 	testutil.FailErr(t, "observe partial index", err)
-	warmedStatus, err := catalog.Trees.IndexStatus(t.Context(), testdbseed.DefaultProjectID, sourcecatalog.Root{ID: "r1", Path: f.Dir})
-	testutil.FailErr(t, "read warmed index status", err)
-	if warmedStatus.Revision == 0 {
-		t.Fatalf("warmed catalog index has zero revision: %+v", warmedStatus)
-	}
+	testutil.WaitFor(t, "the catalog index is published", func() bool {
+		status, err := catalog.Trees.IndexStatus(t.Context(), testdbseed.DefaultProjectID, sourcecatalog.Root{ID: "r1", Path: f.Dir})
+		testutil.FailErr(t, "read catalog index status", err)
+		return status.Revision != 0
+	})
 	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, nil)
 	testutil.FailErr(t, "prepare search operations", err)
 	searches.Catalog = catalog

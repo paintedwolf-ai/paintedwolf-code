@@ -605,13 +605,13 @@ func TestStoreQueryCompatibleKindCanonicalCaseAndNegatedPath(t *testing.T) {
 		{name: "post_filtered", flags: MatchFlags{CaseSensitive: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			hits := runStoreQuery(t, sqlDB, "-path:vendor sharedtok", tc.flags)
+			hits := runStoreQuery(t, sqlDB, "NOT path:vendor sharedtok", tc.flags)
 			if containsSnippet(hits, "sharedtok vendor file") {
-				t.Fatalf("-path:vendor returned vendor row: %v", storeSnippets(hits))
+				t.Fatalf("NOT path:vendor returned vendor row: %v", storeSnippets(hits))
 			}
 			for _, want := range []string{"sharedtok web page", "sharedtok chat msg", "sharedtok src file"} {
 				if !containsSnippet(hits, want) {
-					t.Fatalf("-path:vendor dropped %q; got %v", want, storeSnippets(hits))
+					t.Fatalf("NOT path:vendor dropped %q; got %v", want, storeSnippets(hits))
 				}
 			}
 		})

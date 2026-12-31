@@ -65,10 +65,12 @@ func TestCatalogProviderProjectsSharedGeneration(t *testing.T) {
 	_, _, err := catalog.ObserveWithin(context.Background(), "p1", []sourcecatalog.Root{{ID: "r1", Path: root}}, time.Minute)
 	testutil.FailErr(t, "warm catalog", err)
 	warmedStatus, err := catalog.Trees.IndexStatus(t.Context(), "p1", sourcecatalog.Root{ID: "r1", Path: root})
-	testutil.FailErr(t, "read warmed index status", err)
-	if warmedStatus.Revision == 0 {
-		t.Fatalf("warmed status has zero revision: %+v", warmedStatus)
-	}
+	testutil.FailErr(t, "start the shared index", err)
+	testutil.WaitFor(t, "the shared index is published", func() bool {
+		warmedStatus, err = catalog.Trees.IndexStatus(t.Context(), "p1", sourcecatalog.Root{ID: "r1", Path: root})
+		testutil.FailErr(t, "read warmed index status", err)
+		return warmedStatus.Revision != 0
+	})
 	provider := repoinfo.NewProvider(catalog.Trees, func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
 		return repoinfo.CatalogRoot{ProjectID: "p1", RootID: "r1"}, true, nil
 	}, "")

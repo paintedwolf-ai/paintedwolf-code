@@ -492,7 +492,7 @@ func TestCompileRoutesNegatedStoreFilterToStore(t *testing.T) {
 	if plan.Store == nil {
 		t.Fatal("negated store filter must retain the store executor")
 	}
-	if !strings.Contains(plan.Store.SQL, "NOT ((e.hit_kind = ?))") {
+	if !strings.Contains(plan.Store.SQL, "NOT COALESCE(((e.hit_kind = ?)), 0)") {
 		t.Fatalf("store SQL does not preserve negation: %s", plan.Store.SQL)
 	}
 }
@@ -587,7 +587,7 @@ func TestCompileNegatedFreeTextExcludesOnBothLegs(t *testing.T) {
 	if plan.Store == nil || plan.Code == nil {
 		t.Fatalf("plan legs = store %v code %v, want both", plan.Store != nil, plan.Code != nil)
 	}
-	if !strings.Contains(plan.Store.SQL, "NOT (EXISTS") {
+	if !strings.Contains(plan.Store.SQL, "NOT COALESCE((EXISTS") {
 		t.Fatalf("store SQL does not exclude the negated term: %s", plan.Store.SQL)
 	}
 	// Only the positive term is scored and highlighted.
@@ -617,10 +617,10 @@ func TestCompileNegatedFreeTextUnderFlagsLeavesExclusionToTheRowPass(t *testing.
 		t.Fatalf("CompileQuery: %v", err)
 	}
 	// FTS folds case, so SQL must not drop rows the flag would keep.
-	if strings.Contains(plan.Store.SQL, "NOT (EXISTS") {
+	if strings.Contains(plan.Store.SQL, "NOT COALESCE((EXISTS") {
 		t.Fatalf("store SQL excludes on folded FTS candidates: %s", plan.Store.SQL)
 	}
-	if !strings.Contains(plan.Store.SQL, "NOT (0)") {
+	if !strings.Contains(plan.Store.SQL, "NOT COALESCE((0), 0)") {
 		t.Fatalf("store SQL should admit every candidate for the negated term: %s", plan.Store.SQL)
 	}
 	post := plan.Store.Post
