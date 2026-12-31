@@ -18,7 +18,7 @@ fix: >-
 instead: Keep completed investigations and their evidence. Do not rename a question, drop its scope, or mark it covered to make the transition pass.
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [assessment_required, claim_outcome_required, coverage_required, current_review_required, investigation_required, investigations_exhausted, open_question_covered, open_question_required, question_fields_required, registration_required, scope_changed, unknown_obligation, work_active]
+  values: [assessment_required, claim_outcome_required, coverage_required, investigations_exhausted, open_question_covered, open_question_required, question_fields_required, registration_required, scope_changed, unknown_obligation]
   words:
     assessment_required:
       cause: An unanswered question needs an impact assessment (immaterial, material_open, or essential_open).
@@ -26,10 +26,6 @@ x-paintedwolf-reasons:
       cause: Every registered question needs an outcome in the verdict's claims.
     coverage_required:
       cause: A terminal verdict needs a coverage assessment for every question.
-    current_review_required:
-      cause: The question needs current review evidence before the verdict can close.
-    investigation_required:
-      cause: The question requires a completed investigation before closing.
     investigations_exhausted:
       cause: The investigation allowance for follow-up questions is exhausted.
     open_question_covered:
@@ -44,8 +40,6 @@ x-paintedwolf-reasons:
       cause: A registered question's scope cannot be changed.
     unknown_obligation:
       cause: The question names an obligation id that does not exist in the current set.
-    work_active:
-      cause: Investigation or review work for this question is still active.
 x-paintedwolf-scenarios:
   - id: review_required
     vars:

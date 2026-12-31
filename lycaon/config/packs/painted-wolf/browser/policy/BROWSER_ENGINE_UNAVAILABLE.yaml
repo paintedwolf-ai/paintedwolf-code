@@ -16,14 +16,10 @@ fix: The user or host must repair the browser installation; development setup ma
 instead: Report the missing browser prerequisite without claiming the page was tested or starting an unrelated server.
 x-paintedwolf-reasons:
   fact: paintedwolf.rejection_reason
-  values: [no_browser, no_bundled_browser, provision_failed]
+  values: [no_bundled_browser]
   words:
-    no_browser:
-      cause: No usable browser binary is installed on this host.
     no_bundled_browser:
       cause: The bundled browser is not installed and automatic download is disabled.
-    provision_failed:
-      cause: Provisioning the host-managed browser failed.
 x-paintedwolf-scenarios:
   - id: missing_browser
     vars:

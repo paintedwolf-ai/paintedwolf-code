@@ -8,8 +8,8 @@ when: paintedwolf.tool_is_task && paintedwolf.base_overlay_checked && paintedwol
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '`task()` scope.base_overlay_id={{ paintedwolf.base_overlay_id }} names no live write overlay on this session{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}{% endif %}'
-what: 'Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}'
+message: '`task()` scope.base_overlay_id={{ paintedwolf.base_overlay_id }} names no live write overlay on this session'
+what: 'Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }}{% else %}The requested base was not found as a write overlay owned by this session.{% endif %}'
 why: A stacked worker must start from the intended base; silently substituting primary would change its inputs.
 fix: Check the current worker roster for an eligible write overlay and correct scope.base_overlay_id, or instruct the waiting worker that already owns the intended workspace. Drop the field only if the work should start from primary without the requested base.

@@ -11,7 +11,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:view_video
 message: view_video could not decode the video
-what: '{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}'
+what: '{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}.'
 cause: '{% if paintedwolf.reason_cause %}{{ paintedwolf.reason_cause }} {% endif %}The managed browser has no decoder for this file''s codec, or the file is truncated. H.264, VP8, VP9, and AV1 decode; HEVC does not.'
 why: Frames come from the browser's own decoders, so a video it cannot play has no frames to show.
 fix: Ask for the recording in MP4 (H.264) or WebM, or re-encode it with a tool in the project, then view the new file.
