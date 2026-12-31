@@ -33,7 +33,7 @@ func (e *UnsavedTextError) Unwrap() error { return ErrSourceExists }
 // yet, for the first request and for each repetition.
 func (s *SourceMutationService) admitMove(ctx context.Context, row *sourceMutationRow) error {
 	records := row.Plan.ledgerInputs(row.ID)
-	if err := s.requireSettledPaths(ctx, row.ID, row.ProjectID, records); err != nil {
+	if err := s.requireSettledPaths(ctx, row, records); err != nil {
 		return err
 	}
 	for _, record := range records {
@@ -129,13 +129,13 @@ func (s *SourceMutationService) settleStoppedMoves(ctx context.Context, projectI
 
 // requireSettledPaths refuses an operation on paths that an earlier one still
 // moves.
-func (s *SourceMutationService) requireSettledPaths(ctx context.Context, operationID, projectID string, records []sourceledger.RecordInput) error {
-	rows, err := s.unsettledMoves(ctx, projectID)
+func (s *SourceMutationService) requireSettledPaths(ctx context.Context, incoming *sourceMutationRow, records []sourceledger.RecordInput) error {
+	rows, err := s.unsettledMoves(ctx, incoming.ProjectID)
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		if row.ID == operationID {
+		if row.ID == incoming.ID {
 			continue
 		}
 		for _, in := range records {
@@ -144,6 +144,10 @@ func (s *SourceMutationService) requireSettledPaths(ctx context.Context, operati
 				from = in.RootID
 			}
 			if row.Plan.movesEntry(in.BranchID, in.RootID, in.Path) || in.FromPath != "" && row.Plan.movesEntry(in.BranchID, from, in.FromPath) {
+				if incoming.Plan.Kind == sourcePlanRestore && row.Plan.Kind == sourcePlanRestore &&
+					incoming.Plan.HistoryEntryID != "" && row.Plan.HistoryEntryID == incoming.Plan.HistoryEntryID {
+					return ErrSourceHistoryChanged
+				}
 				return ErrSourceBusy
 			}
 		}
