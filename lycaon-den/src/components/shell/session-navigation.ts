@@ -82,8 +82,8 @@ export function createSessionNavigation(options: Pick<ShellScope,
       options.shell.clearToHome();
       options.showProjects();
     },
-    clearChatForSessionSwitch: (hydrationLock) =>
-      options.appStore.actions.clearChatForSessionSwitch(hydrationLock),
+    clearChatForSessionSwitch: (hydrationLock, projectId) =>
+      options.appStore.actions.clearChatForSessionSwitch(hydrationLock, projectId),
     beginSessionResumeSwitch: (hydrationLock, projectId) =>
       options.appStore.actions.beginSessionResumeSwitch(hydrationLock, projectId),
     completeChatSessionHydration: () =>

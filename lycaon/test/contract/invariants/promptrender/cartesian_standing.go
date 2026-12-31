@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -126,11 +125,7 @@ func engineForOverlay(s *Stock, overlay hoststate.PackOverlay) *prompts.FileTemp
 	if overlay.Catalog != nil {
 		cat = overlay.Catalog
 	}
-	return prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
-		ModuleRoot: configlayout.FindModuleRoot(),
-		Site:       s.Site,
-		Catalog:    cat,
-	})
+	return templateEngine(s.Site, cat)
 }
 
 func renderAndCheckCoordinatorStandingPrompt(
