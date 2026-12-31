@@ -186,8 +186,8 @@ func TestParallelBatchLiveHistoryMatchesReload(t *testing.T) {
 	ctx := t.Context()
 	mem := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := StoreDeps(mem)
-	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
-		return mem.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID)
+	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+		return mem.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID, check)
 	}
 	loop := NewPromptLoopForTest(deps)
 	sess, err := mem.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)

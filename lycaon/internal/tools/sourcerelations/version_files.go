@@ -106,7 +106,7 @@ func (e *VersionNotRetainedError) ToolReject(tool string) *toolrejection.ToolRej
 //
 // Authority rules (fail-closed):
 //   - A nil auth.Reach or a failed profile resolution fails closed with COMMAND_RECORDS_NOT_AVAILABLE.
-//   - If Reach.CanReadObject(source_changes, true) denies or RootKind needs approval,
+//   - If Reach.CanReadObject(source_changes, true) denies access,
 //     returns COMMAND_RECORDS_NOT_AVAILABLE.
 //   - The root must be positively present in BOTH tctx.Source.Roots and
 //     auth.Reach.Topology.VisibleRoots (an explicit empty set withholds all roots).

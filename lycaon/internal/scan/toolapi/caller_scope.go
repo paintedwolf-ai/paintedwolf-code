@@ -27,6 +27,9 @@ type CallerScope struct {
 	Enforced  bool
 	ProjectID string
 	Folders   []AuthorizedFolder
+	workerID  string
+	parentID  string
+	sessionID string
 }
 
 func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolContext) (CallerScope, error) {
@@ -38,6 +41,9 @@ func (v ResultViews) resolveCallerScope(ctx context.Context, tctx tools.ToolCont
 		return CallerScope{}, err
 	}
 	scope.Enforced = true
+	scope.workerID = tctx.Identity.WorkerRecordID
+	scope.parentID = tctx.Identity.ParentSessionID
+	scope.sessionID = tctx.Identity.SessionID
 	return scope, nil
 }
 
@@ -66,6 +72,10 @@ func (s CallerScope) FolderForPath(canonicalPath string) (AuthorizedFolder, bool
 // AuthorizeScan reports whether rec is readable by this invocation and returns
 // its matched AuthorizedFolder. An explicit foreign scan ID cannot confer access.
 func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPassStore, rec *api.CodeScan) (AuthorizedFolder, bool, error) {
+	if rec != nil && rec.WorkerSource != nil {
+		folder, ok := s.workerFolder(rec.WorkerSource)
+		return folder, ok, nil
+	}
 	if !s.Enforced {
 		return AuthorizedFolder{}, rec != nil, nil
 	}
@@ -77,12 +87,21 @@ func (s CallerScope) AuthorizeScan(ctx context.Context, passes *scanbase.FullPas
 		return AuthorizedFolder{}, false, nil
 	}
 	if passes != nil && s.ProjectID != "" && folder.RootID != "" {
-		_, allowed, err := passes.ResolveScanPassForScope(ctx, s.ProjectID, folder.RootID, folder.Incarnation, folder.CanonicalPath, rec.ID)
+		passID, allowed, err := passes.ResolveScanPassForScope(ctx, s.ProjectID, folder.RootID, folder.Incarnation, folder.CanonicalPath, rec.ID)
 		if err != nil {
 			return AuthorizedFolder{}, false, err
 		}
 		if !allowed {
 			return AuthorizedFolder{}, false, nil
+		}
+		if passID != "" {
+			pass, err := passes.FullPass(ctx, passID)
+			if err != nil || pass == nil {
+				return AuthorizedFolder{}, false, err
+			}
+			_, _, accepted := s.ScopeFullPass(*pass)
+			folder, ok = accepted[normalizeScopePath(rec.CanonicalPath)]
+			return folder, ok, nil
 		}
 	}
 	return folder, true, nil
@@ -166,6 +185,12 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		scoped.FindingsByLevel = nil
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
+	}
+	if withheld || folder.Inventory.Limited() {
+		scoped.Error = ""
+		scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+		scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		scoped.FindingsMerged = 0
 	}
 	if withheld || !counts.Known {
 		// Never expose raw unscoped result JSON alongside narrowed or unverified data.

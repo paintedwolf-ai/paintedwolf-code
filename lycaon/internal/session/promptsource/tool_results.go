@@ -70,10 +70,10 @@ func (m *ToolResults) EnrichTool(
 	raised guidance.ToolResultFacts,
 	completion *api.ToolCompletion,
 	doomCompletionCountAfter int,
-) guidance.EnrichResult {
+) (string, guidance.ToolResultFacts) {
 	facts := raised
 	if m == nil || sess == nil {
-		return guidance.EnrichResult{Output: output, Body: output, Facts: facts}
+		return output, facts
 	}
 	if m.Policy.Pipeline != nil && m.Policy.Pipeline.AnchorEnforced(oar.AnchorToolPost) {
 		var postFacts guidance.ToolResultFacts
@@ -84,12 +84,12 @@ func (m *ToolResults) EnrichTool(
 	}
 	// A parked call still crosses post-tool policy, but its operation is unfinished.
 	if !facts.Succeeded() || m.Enricher == nil || loopwake.ParkedCompletionEndsCycle(completion) {
-		return guidance.EnrichResult{Output: output, Body: output, Facts: facts}
+		return output, facts
 	}
 	eval, err := toolpolicy.BuildEvalContext(ctx, m.Guards.PolicyDependencies(), sess, tool, args)
 	if err != nil {
 		slog.ErrorContext(ctx, "tool output policy facts unavailable", "session_id", sess.ID, "tool", tool, "err", err)
-		return guidance.EnrichResult{Output: output, Body: output, Facts: facts}
+		return output, facts
 	}
 	hostArgs := make(map[string]any, len(args)+1)
 	for key, value := range args {
@@ -113,9 +113,10 @@ func (m *ToolResults) EnrichTool(
 		PlanProgress: eval.PlanProgress, PlanContent: eval.PlanContent, BlueprintPath: eval.BlueprintPath,
 		Workflow: wfEval, BatchPhase: batchPhase, Facts: facts,
 	})
-	if enriched.Facts.HasCode(policycode.WorkflowGateBlocked) {
+	merged := enriched.Facts
+	if merged.HasCode(policycode.WorkflowGateBlocked) {
 		m.Guidance.Emit(ctx, sess.ID, anchor.GateBlocked, anchor.Envelope{})
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})
 	}
-	return enriched
+	return enriched.Body, merged
 }

@@ -229,7 +229,7 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 // CommitEvidenceToolOutput persists the observation from a tool's unenriched
 // body and optional structured protocol payload, and optionally stamps the
 // minted handle onto the result's stored artifact in the same transaction.
-func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 	s := ev.core
 	artifactID = strings.TrimSpace(artifactID)
 	content := output.Body
@@ -303,6 +303,11 @@ func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, 
 		}
 	}
 	rec.Handle = handle
+	if check != nil {
+		if err := check(handle, patched); err != nil {
+			return "", content, err
+		}
+	}
 	if len(highlightRecs) > 0 {
 		if !metaLoaded {
 			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots)

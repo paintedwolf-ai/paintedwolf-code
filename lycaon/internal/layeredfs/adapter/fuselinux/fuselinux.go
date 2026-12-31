@@ -2,7 +2,7 @@
 
 // Package fuselinux implements the Linux unprivileged FUSE3 worker workspace adapter.
 //
-// It mounts an engine-served FUSE v7.31 filesystem onto a user-owned directory
+// It mounts an engine-served FUSE filesystem onto a user-owned directory
 // under the worker runtime root using fusermount3 without allow_other, root
 // elevation, or /etc/fuse.conf edits.
 package fuselinux
@@ -45,8 +45,8 @@ const (
 	DefaultMaxWrite = 131072
 	// FUSEProtocolMajor is the pinned Linux FUSE kernel ABI major version.
 	FUSEProtocolMajor = 7
-	// FUSEProtocolMinor is the pinned Linux FUSE kernel ABI minor version.
-	FUSEProtocolMinor = 31
+	// FUSEProtocolMinor requires FOPEN_NOFLUSH for the server's own files.
+	FUSEProtocolMinor = 35
 )
 
 // Config configures the Linux FUSE worker workspace adapter.

@@ -59,7 +59,7 @@ func populateReadRecord(roots CitationRoots, rec *Record, args map[string]any, c
 		}
 		return
 	}
-	body := strings.TrimSpace(content)
+	body := content
 	offset := intArg(args, "offset", 1)
 	if offset <= 0 {
 		offset = 1

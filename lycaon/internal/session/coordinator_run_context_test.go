@@ -89,7 +89,7 @@ func TestImplementModeWorkerSummaryUsesCompletionEnvelope(t *testing.T) {
 		},
 		{Role: wire.MessageRoleTool, WorkerID: jobID, Content: "Wrote game.py", ToolResult: &wire.ToolResult{ToolCallID: "tc1", Outcome: wire.ToolResultOutcomeCompleted}},
 	}
-	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, sess.WorkspacePath, "write", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: "Wrote game.py"}, "")
+	handle, _, err := store.Evidence.CommitEvidenceToolOutput(ctx, child.ID, sess.WorkspacePath, "write", map[string]any{"path": "game.py"}, evidence.ToolOutput{Body: "Wrote game.py"}, "", nil)
 	testutil.FailErr(t, "CommitEvidenceToolResult", err)
 	childMsgs[1].EvidenceHandles = []string{handle}
 	for i, msg := range childMsgs {

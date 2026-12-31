@@ -101,7 +101,7 @@ func (d rootDispatcher) dispatchRoot(ctx context.Context, canonical string) ([]*
 		records  []*api.CodeScan
 		failures []dispatchFailure
 	)
-	for _, cohort := range dispatchCohorts(claimed) {
+	for _, cohort := range dispatchCohorts(claimed, selections) {
 		enqueued, failed := d.enqueueCohort(ctx, generation, cohort)
 		records = append(records, enqueued...)
 		failures = append(failures, failed...)

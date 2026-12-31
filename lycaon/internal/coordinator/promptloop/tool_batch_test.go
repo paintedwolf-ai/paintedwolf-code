@@ -25,12 +25,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func commitEvidenceFromStore(store *store.Repositories) func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string) (string, string, error) {
-	return func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+func commitEvidenceFromStore(store *store.Repositories) func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
+	return func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		if sess == nil {
 			return "", output.Body, nil
 		}
-		return store.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID)
+		return store.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID, check)
 	}
 }
 
@@ -397,9 +397,9 @@ func TestLoopStoresClassifiedResultWithItsEvidence(t *testing.T) {
 		}
 		return sessionStore.Transcript.AppendMessages(ctx, sessionID, msgs...)
 	}
-	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string) (string, string, error) {
+	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 		note("evidence")
-		return sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID)
+		return sessionStore.Evidence.CommitEvidenceToolOutput(ctx, sessionID, sess.WorkspacePath, toolName, args, output, artifactID, check)
 	}
 	loop := promptloop.NewPromptLoopForTest(deps)
 	ctx := context.Background()

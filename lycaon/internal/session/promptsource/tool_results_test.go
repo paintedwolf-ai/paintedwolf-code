@@ -65,8 +65,7 @@ func TestToolResultsWithoutSessionOrRuntimePreserveProducerFacts(t *testing.T) {
 		{nil, &api.Session{ID: "session"}},
 		{&ToolResults{}, nil},
 	} {
-		res := tc.results.EnrichTool(t.Context(), tc.session, "task", nil, "producer output", facts, nil, 0)
-		output, got := res.Output, res.Facts
+		output, got := tc.results.EnrichTool(t.Context(), tc.session, "task", nil, "producer output", facts, nil, 0)
 		if output != "producer output" || !reflect.DeepEqual(got, facts) {
 			t.Fatalf("unavailable enrichment changed producer result: %q %+v", output, got)
 		}
@@ -77,8 +76,7 @@ func TestParkedToolResultKeepsPostPolicyFactsWithoutCompletionEnrichment(t *test
 	results := &ToolResults{Policy: &policyfacts.Service{}, Enricher: &guidance.ToolOutputEnricher{}}
 	facts := guidance.ToolResultFacts{}.WithCode(policycode.ToolOutputTruncated)
 	completion := &api.ToolCompletion{Operation: "command", State: "parked", ResourceKind: "wait", ResourceID: "lease-1"}
-	res := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
-	output, got := res.Output, res.Facts
+	output, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "waiting for program", facts, completion, 0)
 	if output != "waiting for program" || !reflect.DeepEqual(got, facts) {
 		t.Fatalf("parked result changed: %q %+v", output, got)
 	}
@@ -117,7 +115,7 @@ func TestEnrichToolDoesNotDoubleCountPythonOutsidePathsOrRefusals(t *testing.T) 
 		},
 	}.WithPythonOutsidePaths(outside)
 
-	got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "command output", raised, nil, 0).Facts
+	_, got := results.EnrichTool(t.Context(), &api.Session{ID: "session"}, "command", nil, "command output", raised, nil, 0)
 	if got.PythonOutsidePaths == nil || got.PythonOutsidePaths.Summary == nil {
 		t.Fatalf("PythonOutsidePaths lost during EnrichTool: %+v", got)
 	}

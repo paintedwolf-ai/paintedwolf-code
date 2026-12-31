@@ -3,52 +3,123 @@
 package git
 
 import (
-	"bufio"
-	"io/fs"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// dropDuringDrop drops the entry $1 for another command while Git drops one,
-// after Git has looked its own entry up. Git reads refs/stash again once it has
-// locked the list. The reference is a pipe until then, so this read waits until
-// the other command is done. Each read gets its own pipe, and so cannot meet what
-// the last one left. A shell holds the pipe, because the Go runtime interrupts
-// its threads with signals: the reader of an interrupted open finds the pipe empty.
-const dropDuringDrop = `
-trap '' PIPE
-ref=refs/stash log=logs/refs/stash next=stash.next
-read -r oid <$ref
-mkfifo $next && mv $next $ref && echo ready || exit
-while exec 3>$ref; do
-	if [ -e $ref.lock ]; then
-		sed "/^[0-9a-f]* $1 /d" $log >$next && cat $next >$log || exit
-		oid=$(tail -n 1 $next | cut -d ' ' -f 2)
-		echo "$oid" >$next && mv $next $ref && echo "$oid" >&3
-		exit
-	fi
-	mkfifo $next && mv $next $ref || exit
-	echo "$oid" >&3
-	exec 3>&-
-done
-`
+// overlapStashDrop drops the entry taken for another command while Git drops one,
+// after Git has looked its own entry up. Git reads refs/stash again once it
+// has locked the list. The reference is a pipe until then, so this read waits
+// until the other command is done.
+func overlapStashDrop(ctx context.Context, dir, taken string) (func() error, error) {
+	ref, next := filepath.Join(dir, ".git", "refs", "stash"), filepath.Join(dir, ".git", "stash.next")
+	log := filepath.Join(dir, ".git", "logs", "refs", "stash")
+	oid, err := os.ReadFile(ref)
+	if err != nil {
+		return nil, err
+	}
+	// Each read gets its own pipe, and so cannot meet what the last one left.
+	pipe := func() error {
+		if err := syscall.Mkfifo(next, 0o600); err != nil {
+			return err
+		}
+		return os.Rename(next, ref)
+	}
+	serve := func(writer *os.File) (locked bool, err error) {
+		defer func() { err = errors.Join(err, writer.Close()) }()
+		_, lockErr := os.Lstat(ref + ".lock")
+		if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
+			return false, lockErr
+		}
+		if locked = lockErr == nil; locked {
+			if err := changeStashList(log, taken, next, ref); err != nil {
+				return true, err
+			}
+			oid, err = os.ReadFile(ref)
+			if err != nil {
+				return true, err
+			}
+		} else if err := pipe(); err != nil {
+			return false, err
+		}
+		if _, err := writer.Write(oid); err != nil {
+			return locked, err
+		}
+		return locked, nil
+	}
+	if err := pipe(); err != nil {
+		return nil, err
+	}
+	return func() error {
+		for reads := 0; ; {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("Git stopped before locking the stash after %d reads: %w", reads, err)
+			}
+			// A blocking open cannot observe that Git has stopped reading.
+			writer, err := os.OpenFile(ref, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+			if errors.Is(err, syscall.ENXIO) {
+				runtime.Gosched()
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			reads++
+			if locked, err := serve(writer); locked || err != nil {
+				return err
+			}
+		}
+	}, nil
+}
 
-func startDropDuringDrop(other *exec.Cmd) error {
-	ready, err := other.StdoutPipe()
+func changeStashList(log, taken, next, ref string) error {
+	var oid []byte
+	entries, err := os.ReadFile(log)
 	if err != nil {
 		return err
 	}
-	if err := other.Start(); err != nil {
+	// The second field of a line is the object of its entry.
+	var left []byte
+	removed := 0
+	for _, line := range bytes.SplitAfter(entries, []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		fields := bytes.Fields(line)
+		if len(fields) < 2 {
+			return errors.New("malformed stash log")
+		}
+		if string(fields[1]) == taken {
+			removed++
+			continue
+		}
+		left = append(left, line...)
+		oid = []byte(string(fields[1]) + "\n")
+	}
+	if removed != 1 || len(left) == 0 {
+		return fmt.Errorf("removed %d entries, left %d log bytes", removed, len(left))
+	}
+	if err := os.WriteFile(log, left, 0o600); err != nil {
 		return err
 	}
-	_, err = bufio.NewReader(ready).ReadString('\n')
-	return err
+	if err := os.WriteFile(next, oid, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(next, ref); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Git names the entry it looked up and removes a position. If an entry of the
@@ -91,15 +162,31 @@ func TestStashOperationNamesTheEntriesThatGoDuringItsDrop(t *testing.T) {
 					}
 					return oids
 				}
-				other := exec.CommandContext(t.Context(), "sh", "-c", dropDuringDrop, "sh", entries[tc.taken].OID)
-				other.Dir = filepath.Join(dir, ".git")
-				result, err := operateWithSteps(t.Context(), t, dir, OperationRequest{Kind: "stash", Action: action, Ref: "stash@{" + strconv.Itoa(own-tc.top) + "}"},
-					gitStep{before: "stash drop", act: func() error { return startDropDuringDrop(other) }})
-				testutil.FailErr(t, action, err)
-				if info, err := os.Lstat(filepath.Join(dir, ".git", "refs", "stash")); err == nil && info.Mode()&fs.ModeNamedPipe != 0 {
-					t.Fatalf("Git did not read the reference under its lock: %+v", result)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var done chan error
+				start := func() error {
+					serve, err := overlapStashDrop(ctx, dir, entries[tc.taken].OID)
+					if err != nil {
+						return err
+					}
+					done = make(chan error, 1)
+					go func() {
+						err := serve()
+						if err != nil {
+							cancel()
+						}
+						done <- err
+					}()
+					return nil
 				}
-				testutil.FailErr(t, "drop an entry meanwhile", other.Wait())
+				result, err := operateWithSteps(ctx, t, dir, OperationRequest{Kind: "stash", Action: action, Ref: "stash@{" + strconv.Itoa(own-tc.top) + "}"},
+					gitStep{before: "stash drop", act: start})
+				cancel()
+				if done != nil {
+					err = errors.Join(err, <-done)
+				}
+				testutil.FailErr(t, action, err)
 
 				if result.Status != tc.status || result.Stash.Step != tc.step || result.Stash.PutBack != "" || !slices.Equal(stashObjects(result.Stash.Lost), objects(tc.lost)) {
 					t.Fatalf("result = %s %+v, want %s %q, lost %v: %s", result.Status, result.Stash, tc.status, tc.step, objects(tc.lost), result.Diagnostics)

@@ -22,6 +22,23 @@ func (b *Boundary) ProfileRecordsReach(
 	return ProfileReach(live, frozen, topology), true
 }
 
+// PinnedRecordsReach returns records reach from the snapshot already pinned on
+// ctx; it describes what a turn is shown and grants nothing.
+func (b *Boundary) PinnedRecordsReach(
+	ctx context.Context,
+	session, profile string,
+	topology recordrelations.Topology,
+) (recordrelations.Reach, bool) {
+	if b == nil {
+		return recordrelations.Reach{}, false
+	}
+	snap, pinned := toolProfileSnapshotFromContext(ctx)
+	if !pinned || snap.boundary != b || snap.profile.ID != profile || snap.missing || snap.session != session {
+		return recordrelations.Reach{}, false
+	}
+	return ProfileReach(snap.profile, &snap.profile, topology), true
+}
+
 // ProfileReach narrows the live profile by the frozen one.
 func ProfileReach(
 	live ToolProfile,
@@ -66,7 +83,7 @@ func ProfileReach(
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
-		LoopbackProbe:    loopbackProbe,
+		LoopbackProbe:    len(kinds) > 0 && loopbackProbe,
 		Topology:         topology,
 	}
 }
