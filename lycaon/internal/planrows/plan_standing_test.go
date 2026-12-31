@@ -158,7 +158,7 @@ func (m *standingModel) read() (requirements map[string][2]string, runs map[stri
 		},
 	}
 	got := map[string][2]string{}
-	rows, err := questionrelations.ReadRequirements(m.t.Context(), rc, recordrelations.Request{})
+	rows, _, err := questionrelations.ReadRequirements(m.t.Context(), rc, recordrelations.Request{})
 	testutil.FailErr(m.t, "read requirements", err)
 	for _, row := range rows {
 		if row.Kind == "scans_settled" {
@@ -193,7 +193,7 @@ func (m *standingModel) wantRuns() map[string][2]string {
 
 func (m *standingModel) readRuns(rc questionrelations.ReaderContext) map[string][2]string {
 	m.t.Helper()
-	tasks, err := questionrelations.ReadTasks(m.t.Context(), rc, recordrelations.Request{Equal: map[string]any{"kind": "verification"}})
+	tasks, _, err := questionrelations.ReadTasks(m.t.Context(), rc, recordrelations.Request{Equal: map[string]any{"kind": "verification"}})
 	testutil.FailErr(m.t, "read tasks", err)
 	details, err := questionrelations.ReadVerificationDetails(m.t.Context(), rc, recordrelations.Request{})
 	testutil.FailErr(m.t, "read details", err)

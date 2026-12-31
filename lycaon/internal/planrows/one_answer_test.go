@@ -25,7 +25,7 @@ import (
 
 // tool calls update_progress for the session's plan.
 func (f *fixture) tool(args map[string]any) error {
-	handler := reporting.ProgressHandler(f.plans, func(_ context.Context, id string) string { return id }, nil)
+	handler := reporting.ProgressHandler(f.plans, nil)
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session}}
 	tc.Turn.UserIntentID, tc.Turn.TurnSurfaceID = f.turn, f.surface
 	_, err := handler(f.t.Context(), args, tc)

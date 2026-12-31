@@ -51,7 +51,7 @@ func readCheckContent(ctx context.Context, boundary *sandbox.Boundary, tctx tool
 		if isProtectedCheckPath(declared.Identity) {
 			return checkedContent{}, nil
 		}
-		ctx = tools.WithCommandReadObserver(ctx, func(context.Context, string, string) error { return nil })
+		ctx = tools.WithCommandReadObserver(ctx, func(context.Context, string) error { return nil })
 		resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, declared.Identity)
 		if err != nil {
 			reject := toolrejection.AsToolReject(err)

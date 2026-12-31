@@ -403,7 +403,7 @@ func TestAReceiptDecidesARowsCheck(t *testing.T) {
 	})
 	rows, _, err := readers.PlanChecks(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read plan_checks", err)
-	if len(rows) != 1 || rows[0].Decision != string(api.VerificationDecisionVerified) || rows[0].ReceiptId == nil || *rows[0].ReceiptId != "receipt" {
+	if len(rows) != 1 || rows[0].Decision != api.VerificationDecisionVerified || rows[0].ReceiptId == nil || *rows[0].ReceiptId != "receipt" {
 		t.Fatalf("plan_checks %+v", rows)
 	}
 }
@@ -456,7 +456,7 @@ func TestAPlanCommitIsAppliedOnce(t *testing.T) {
 		t.Fatal("a commit took no durable step")
 	}
 	for at := 1; at <= steps; at++ {
-		for _, fault := range recordcommitstest.AllFaults {
+		for _, fault := range recordcommitstest.AllFaults() {
 			t.Run(fmt.Sprintf("%s step %d", fault, at), func(t *testing.T) {
 				f := newFixture(t)
 				item := f.item("work", "pending", nil)
