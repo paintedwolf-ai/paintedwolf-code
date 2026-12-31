@@ -211,7 +211,7 @@ func (r *Reader) stepManyLocked(ctx context.Context, p *admit.Plan, params Param
 		return err
 	}
 	s.arguments, s.bindings = args, named
-	if _, _, err := s.executeBound(ctx, p); err != nil {
+	if _, _, err := s.executeBound(ctx, p, nil); err != nil {
 		return err
 	}
 	*changes = s.connected.changes
