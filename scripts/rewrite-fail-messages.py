@@ -234,6 +234,12 @@ def _nesting(line: str) -> int:
     return sum(line.count(c) for c in ")}]") - sum(line.count(c) for c in "({[")
 
 
+def _line_end(orig: str, masked: str) -> str:
+    """Return what follows the code on a line: its trailing comment and newline."""
+    tail = orig[len(masked.rstrip()) :].rstrip()
+    return f"{tail}\n"
+
+
 def transform(content: str, call: str) -> tuple[str, int]:
     """Replace labeled failures with calls to the selected helper."""
     orig_lines = content.splitlines(keepends=True)
@@ -256,7 +262,12 @@ def transform(content: str, call: str) -> tuple[str, int]:
                 i += 1
                 continue
             indent = BLOCK_IF_RE.match(lines[i]).group(1)
-            out.append(f'{indent}{call}(t, "{step}", err)\n')
+            if _line_end(orig_lines[i], lines[i]) == _line_end(orig_lines[i + 2], lines[i + 2]) == "\n":
+                out.append(f'{indent}{call}(t, "{step}", err){_line_end(orig_lines[i + 1], lines[i + 1])}')
+            else:  # The check stays where its own lines carry a comment.
+                out.append(orig_lines[i])
+                out.append(f'{indent}\t{call}(t, "{step}", err){_line_end(orig_lines[i + 1], lines[i + 1])}')
+                out.append(orig_lines[i + 2])
             i += 3
             changes += 1
             continue
@@ -277,7 +288,7 @@ def transform(content: str, call: str) -> tuple[str, int]:
                 i += 1
                 continue
             out.append(orig_lines[i])  # keep: if err := foo(); err != nil {
-            out.append(f'{indent}\t{call}(t, "{step}", err)\n')
+            out.append(f'{indent}\t{call}(t, "{step}", err){_line_end(orig_lines[i + 1], lines[i + 1])}')
             out.append(orig_lines[i + 2])  # keep: }
             i += 3
             changes += 1
@@ -289,15 +300,12 @@ def transform(content: str, call: str) -> tuple[str, int]:
             lines[i],
         )
         if m:
-            m_orig = re.match(
-                r"^(\s*)\} else if (.+) \{\s*t\.Fatal\(err\)\s*\}\s*$",
-                orig_lines[i],
-            )
-            indent, cond = (m_orig or m).group(1), (m_orig or m).group(2)
+            # Masking keeps columns, so the condition is read back with its literals.
+            indent, cond = m.group(1), orig_lines[i][m.start(2) : m.end(2)]
             out.append(
                 f'{indent}}} else if {cond} {{\n'
                 f'{indent}\t{call}(t, "unexpected stat error", err)\n'
-                f'{indent}}}\n'
+                f'{indent}}}{_line_end(orig_lines[i], lines[i])}'
             )
             i += 1
             changes += 1
@@ -308,7 +316,7 @@ def transform(content: str, call: str) -> tuple[str, int]:
         if m and m.group(2) != "log":
             step = enclosing_step(lines, i)
             if step != UNKNOWN_STEP:
-                out.append(f'{m.group(1)}{call}({m.group(2)}, "{step}", err)\n')
+                out.append(f'{m.group(1)}{call}({m.group(2)}, "{step}", err){_line_end(orig_lines[i], lines[i])}')
                 i += 1
                 changes += 1
                 continue

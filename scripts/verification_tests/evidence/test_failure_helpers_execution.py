@@ -168,6 +168,36 @@ func fixture(t *testing.T) {
                 self.assertIn(labeled, result)
                 self.assertEqual(rewrite.bare_failures(result), [])
 
+    def test_rewrite_keeps_comments(self):
+        sources = {
+            "folded check": (
+                "\terr := os.WriteFile(path, nil, 0o600)\n\tif err != nil {\n\t\tt.Fatal(err) // disk full\n\t}\n",
+                '\terr := os.WriteFile(path, nil, 0o600)\n\ttestutil.FailErr(t, "write file", err) // disk full\n',
+            ),
+            "comments on the check's own lines": (
+                "\terr := os.WriteFile(path, nil, 0o600)\n\tif err != nil { // first\n\t\tt.Fatal(err)\n\t} // last\n",
+                "\terr := os.WriteFile(path, nil, 0o600)\n\tif err != nil { // first\n"
+                '\t\ttestutil.FailErr(t, "write file", err)\n\t} // last\n',
+            ),
+            "check with its own initializer": (
+                "\tif err := queue.Append(ctx); err != nil {\n\t\tt.Fatal(err) /* closed */\n\t}\n",
+                "\tif err := queue.Append(ctx); err != nil {\n"
+                '\t\ttestutil.FailErr(t, "queue.Append failed", err) /* closed */\n\t}\n',
+            ),
+            "else-if on one line": (
+                '\t} else if !missing(err, "a b") { t.Fatal(err) } // stat\n',
+                '\t} else if !missing(err, "a b") {\n\t\ttestutil.FailErr(t, "unexpected stat error", err)\n\t} // stat\n',
+            ),
+            "another receiver": (
+                "\tif err := queue.Append(ctx); err != nil {\n\t\tb.Fatal(err) // closed\n\t}\n",
+                "\tif err := queue.Append(ctx); err != nil {\n"
+                '\t\ttestutil.FailErr(b, "queue.Append failed", err) // closed\n\t}\n',
+            ),
+        }
+        for name, (source, want) in sources.items():
+            with self.subTest(form=name):
+                self.assertEqual(rewrite.transform(source, "testutil.FailErr"), (want, 1))
+
     def test_rewrite_leaves_a_failure_that_is_not_a_plain_err_check(self):
         sources = {
             "no err check": "\tswitch {\n\tcase failed:\n\t\tt.Fatal(err)\n\t}\n",
