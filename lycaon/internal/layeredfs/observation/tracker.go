@@ -216,6 +216,12 @@ func (t *Tracker) RecordNegativeLookup(qpath layeredfs.QualifiedPath) {
 
 // ObserveLookupResult records either a negative lookup on fs.ErrNotExist or a positive lookup observation.
 func (t *Tracker) ObserveLookupResult(qpath layeredfs.QualifiedPath, attr layeredfs.EntryAttr, err error) {
+	t.ObserveLookupResultWithEpoch(qpath, attr, err, "", 0, false)
+}
+
+// ObserveLookupResultWithEpoch records a lookup result attributed to the watch
+// epoch captured before the lookup access began.
+func (t *Tracker) ObserveLookupResultWithEpoch(qpath layeredfs.QualifiedPath, attr layeredfs.EntryAttr, err error, bootID string, value uint64, hasEpoch bool) {
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			t.RecordNegativeLookup(qpath)
@@ -223,14 +229,17 @@ func (t *Tracker) ObserveLookupResult(qpath layeredfs.QualifiedPath, attr layere
 		return
 	}
 	t.RecordServerFSObservation(layeredfs.ObservationEvent{
-		ViewID:     t.viewID,
-		Path:       qpath,
-		Layer:      attr.Layer,
-		NodeID:     attr.NodeID,
-		Generation: attr.Generation,
-		Kind:       layeredfs.ObserveLookup,
-		Size:       attr.Size,
-		ModTimeNS:  attr.ModTime.UnixNano(),
+		ViewID:           t.viewID,
+		Path:             qpath,
+		Layer:            attr.Layer,
+		NodeID:           attr.NodeID,
+		Generation:       attr.Generation,
+		Kind:             layeredfs.ObserveLookup,
+		Size:             attr.Size,
+		ModTimeNS:        attr.ModTime.UnixNano(),
+		WatchEpochBootID: bootID,
+		WatchEpochValue:  value,
+		HasWatchEpoch:    hasEpoch,
 	})
 }
 

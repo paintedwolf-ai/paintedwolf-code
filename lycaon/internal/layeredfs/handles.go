@@ -87,6 +87,7 @@ func openAdmitted(c *Core, qpath QualifiedPath, flags OpenFlags, mode os.FileMod
 }
 
 func openReadOnlyTarget(c *Core, targetPath QualifiedPath, flags OpenFlags) (HandleID, EntryAttr, error) {
+	openBoot, openVal, hasOpenEpoch := snapshotWatchEpoch(c, targetPath.RootID)
 	followFinal := flags&OpenNoFollow == 0
 	res, err := resolveWith(c, targetPath, followFinal, false, false)
 	if err != nil {
@@ -139,15 +140,18 @@ func openReadOnlyTarget(c *Core, targetPath QualifiedPath, flags OpenFlags) (Han
 	}
 	hid := c.state.allocHandleID()
 	c.state.handles[hid] = &openHandle{
-		id:       hid,
-		viewID:   c.cfg.ViewID,
-		nodeID:   res.attr.NodeID,
-		gen:      res.attr.Generation,
-		qpath:    res.qpath,
-		layer:    res.layer,
-		flags:    flags,
-		refs:     1,
-		roReader: roReader,
+		id:            hid,
+		viewID:        c.cfg.ViewID,
+		nodeID:        res.attr.NodeID,
+		gen:           res.attr.Generation,
+		qpath:         res.qpath,
+		layer:         res.layer,
+		flags:         flags,
+		refs:          1,
+		roReader:      roReader,
+		openEpochBoot: openBoot,
+		openEpochVal:  openVal,
+		hasOpenEpoch:  hasOpenEpoch,
 	}
 	c.mu.Unlock()
 	return hid, res.attr, nil

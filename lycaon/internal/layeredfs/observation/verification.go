@@ -206,14 +206,23 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 		if reason, stale := t.coherence.staleObsIDs[obs.ObservationID]; stale {
 			if reason == StaleReasonWatcherOverflowUncertain {
 				hasOverflow = true
-			} else {
-				hasObservedChange = true
+				invalidPathsMap[qpath] = struct{}{}
+				obsRefsMap[obs.ObservationID] = struct{}{}
+				continue
 			}
+			// For live views, a change recorded at or before the check's start generation
+			// is part of the start reference; only a later change invalidates this check.
+			if t.facts.UntouchedVisibility != VisibilityFixed {
+				if st, ok := t.coherence.trunkState[qpath]; ok && st.generation <= bindingRootGen(binding, qpath.RootID) {
+					continue
+				}
+			}
+			hasObservedChange = true
 			invalidPathsMap[qpath] = struct{}{}
 			obsRefsMap[obs.ObservationID] = struct{}{}
 			continue
 		}
-		if trunkChangedSinceObservationLocked(t, qpath, obs) {
+		if trunkChangedSinceObservationLocked(t, qpath, obs, bindingRootGen(binding, qpath.RootID)) {
 			hasObservedChange = true
 			invalidPathsMap[qpath] = struct{}{}
 			obsRefsMap[obs.ObservationID] = struct{}{}
@@ -263,9 +272,15 @@ func (v *VerificationTracker) EvaluateReceiptFreshness(
 	return res
 }
 
-func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPath, obs SourceObservation) bool {
+func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPath, obs SourceObservation, boundRootGen uint64) bool {
 	st, ok := t.coherence.trunkState[qpath]
 	if !ok {
+		return false
+	}
+	if t.facts.UntouchedVisibility == VisibilityFixed && st.generation > 1 {
+		return true
+	}
+	if t.facts.UntouchedVisibility != VisibilityFixed && boundRootGen > 0 && st.generation <= boundRootGen {
 		return false
 	}
 	if st.deleted {
@@ -278,9 +293,6 @@ func trunkChangedSinceObservationLocked(t *Tracker, qpath layeredfs.QualifiedPat
 		return true
 	}
 	if obs.Size != st.size {
-		return true
-	}
-	if t.facts.UntouchedVisibility == VisibilityFixed && st.generation > 1 {
 		return true
 	}
 	return st.generation > obs.SourceGeneration

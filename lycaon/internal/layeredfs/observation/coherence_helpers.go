@@ -88,6 +88,24 @@ func isPrivateOrRetainedPathLocked(t *Tracker, qpath layeredfs.QualifiedPath) bo
 	return false
 }
 
+// recordParentFolderChangeLocked records a trunk directory mutation in trunkState
+// and marks prior directory observations stale when an entry is created, deleted,
+// or renamed in that folder.
+func recordParentFolderChangeLocked(t *Tracker, child layeredfs.QualifiedPath, ev TrunkChangeEvent, gen uint64) {
+	if child.Rel == "" || child.Rel == "." {
+		return
+	}
+	parentDir, _ := splitParentAndName(child)
+	t.coherence.trunkState[parentDir] = recordedTrunkState{
+		kind:       ev.Kind,
+		generation: gen,
+		updatedAt:  t.clock(),
+	}
+	if !isPrivateOrRetainedPathLocked(t, parentDir) {
+		markTrunkPathObservationsStaleLocked(t, parentDir, ev)
+	}
+}
+
 // markTrunkPathObservationsStaleLocked checks prior trunk observations for qpath against ev.
 // It never uses timestamp equality alone as proof that an observed version is unchanged.
 func markTrunkPathObservationsStaleLocked(t *Tracker, qpath layeredfs.QualifiedPath, ev TrunkChangeEvent) {
@@ -221,14 +239,19 @@ func rootGenLocked(t *Tracker, rootID string) uint64 {
 }
 
 func watchEpochLocked(t *Tracker, rootID string) WatchEpoch {
-	if t == nil || t.watchEpoch == nil {
+	if t == nil {
 		return WatchEpoch{}
 	}
-	trunkPath := ""
-	if spec, ok := t.rootsByID[rootID]; ok {
-		trunkPath = spec.TrunkPath
+	if t.watchEpoch != nil {
+		trunkPath := ""
+		if spec, ok := t.rootsByID[rootID]; ok {
+			trunkPath = spec.TrunkPath
+		}
+		if ep := t.watchEpoch(rootID, trunkPath); ep.Valid() {
+			return ep
+		}
 	}
-	return t.watchEpoch(rootID, trunkPath)
+	return t.coherence.openingEpochByRoot[rootID]
 }
 
 func normalizeQPath(qp layeredfs.QualifiedPath) layeredfs.QualifiedPath {

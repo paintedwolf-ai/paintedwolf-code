@@ -20,15 +20,37 @@ type resolvedLayerEntry struct {
 	lowerEntry  *LowerEntry
 }
 
-func snapshotWatchEpoch(c *Core, rootID string) (string, uint64) {
+func snapshotWatchEpoch(c *Core, rootID string) (string, uint64, bool) {
 	if c.cfg.ObservationSink == nil {
-		return "", 0
+		return "", 0, false
 	}
 	snap, ok := c.cfg.ObservationSink.(WatchEpochSnapshotting)
 	if !ok {
-		return "", 0
+		return "", 0, false
 	}
-	return snap.WatchEpochForRoot(rootID)
+	boot, val := snap.WatchEpochForRoot(rootID)
+	return boot, val, true
+}
+
+// olderWatchEpoch picks the earlier of an open-time epoch and a read-time epoch.
+func olderWatchEpoch(openBoot string, openVal uint64, hasOpen bool, readBoot string, readVal uint64, hasRead bool) (string, uint64, bool) {
+	if !hasOpen {
+		return readBoot, readVal, hasRead
+	}
+	if !hasRead {
+		return openBoot, openVal, true
+	}
+	// An uninitialized (zero) epoch precedes every established watch opening.
+	if openBoot == "" || openVal == 0 {
+		return openBoot, openVal, true
+	}
+	if readBoot == "" || readVal == 0 {
+		return readBoot, readVal, true
+	}
+	if openBoot == readBoot && readVal < openVal {
+		return readBoot, readVal, true
+	}
+	return openBoot, openVal, true
 }
 
 // Stat resolves a path following symlinks within the root boundary and returns its attributes.
@@ -37,7 +59,7 @@ func (c *Core) Stat(qpath QualifiedPath) (EntryAttr, error) {
 		return EntryAttr{}, err
 	}
 	defer c.barrier.leaveOp()
-	startEpochBoot, startEpochVal := snapshotWatchEpoch(c, qpath.RootID)
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolvePath(c, qpath, true, false)
 	if err != nil {
 		return EntryAttr{}, err
@@ -54,6 +76,7 @@ func (c *Core) Stat(qpath QualifiedPath) (EntryAttr, error) {
 	if res.layer == LayerTrunk {
 		ev.WatchEpochBootID = startEpochBoot
 		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
 	}
 	emitObservation(c, ev)
 	return res.attr, nil
@@ -65,7 +88,7 @@ func (c *Core) Lstat(qpath QualifiedPath) (EntryAttr, error) {
 		return EntryAttr{}, err
 	}
 	defer c.barrier.leaveOp()
-	startEpochBoot, startEpochVal := snapshotWatchEpoch(c, qpath.RootID)
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolvePath(c, qpath, false, false)
 	if err != nil {
 		return EntryAttr{}, err
@@ -82,6 +105,7 @@ func (c *Core) Lstat(qpath QualifiedPath) (EntryAttr, error) {
 	if res.layer == LayerTrunk {
 		ev.WatchEpochBootID = startEpochBoot
 		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
 	}
 	emitObservation(c, ev)
 	return res.attr, nil
@@ -94,7 +118,7 @@ func (c *Core) LstatAttrs(qpath QualifiedPath) (EntryAttr, error) {
 		return EntryAttr{}, err
 	}
 	defer c.barrier.leaveOp()
-	startEpochBoot, startEpochVal := snapshotWatchEpoch(c, qpath.RootID)
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolveWith(c, qpath, false, false, false)
 	if err != nil {
 		return EntryAttr{}, err
@@ -111,6 +135,7 @@ func (c *Core) LstatAttrs(qpath QualifiedPath) (EntryAttr, error) {
 	if res.layer == LayerTrunk {
 		ev.WatchEpochBootID = startEpochBoot
 		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
 	}
 	emitObservation(c, ev)
 	return res.attr, nil
@@ -122,7 +147,7 @@ func (c *Core) Readlink(qpath QualifiedPath) (string, error) {
 		return "", err
 	}
 	defer c.barrier.leaveOp()
-	startEpochBoot, startEpochVal := snapshotWatchEpoch(c, qpath.RootID)
+	startEpochBoot, startEpochVal, hasEpoch := snapshotWatchEpoch(c, qpath.RootID)
 	res, err := resolveWith(c, qpath, false, false, false)
 	if err != nil {
 		return "", err
@@ -140,6 +165,7 @@ func (c *Core) Readlink(qpath QualifiedPath) (string, error) {
 	if res.layer == LayerTrunk {
 		ev.WatchEpochBootID = startEpochBoot
 		ev.WatchEpochValue = startEpochVal
+		ev.HasWatchEpoch = hasEpoch
 	}
 	emitObservation(c, ev)
 	return res.attr.LinkTarget, nil

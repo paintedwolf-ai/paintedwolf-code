@@ -55,7 +55,7 @@ func buildBaseObservationLocked(
 		layer = layeredfs.LayerTrunk
 	}
 	watchEpoch := watchEpochLocked(t, qpath.RootID)
-	if ev.WatchEpochBootID != "" && ev.WatchEpochValue != 0 {
+	if ev.HasWatchEpoch || (ev.WatchEpochBootID != "" && ev.WatchEpochValue != 0) {
 		watchEpoch = WatchEpoch{BootID: ev.WatchEpochBootID, Value: ev.WatchEpochValue}
 	}
 	obs := SourceObservation{
