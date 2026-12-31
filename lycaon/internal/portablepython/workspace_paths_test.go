@@ -201,14 +201,15 @@ print("list-ok")
 		t.Fatalf("authorized listdir/scandir checks failed: exit=%d stop=%+v stdout=%q stderr=%q", listOkOut.ExitCode, listOkOut.Stop, listOkOut.Stdout, listOkOut.Stderr)
 	}
 
+	// The host takes the database away on the first request, and the program reads the host's own reason.
+	const revoked = "the database is no longer available to this run"
 	listErrCode := `
-import os, stat
-assert stat.S_ISDIR(os.stat("$db").st_mode)
+import os
 try:
     got = os.listdir("$db")
     print("unexpected:", got)
-except OSError:
-    print("list-error-ok")
+except OSError as e:
+    print(type(e).__name__, e)
 `
 	var calls atomic.Int32
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
@@ -229,12 +230,12 @@ except OSError:
 					}
 					return ctx.Err()
 				},
-				Refusal: func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
+				Refusal: func(err error) (string, string) { return string(shell.Kind(err)), revoked },
 			}
 		}},
 	})
 	testutil.FailErr(t, "list error execute", err)
-	if resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "list-error-ok" {
+	if resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "OSError "+revoked {
 		t.Fatalf("list error did not propagate as OSError: exit=%d stdout=%q stderr=%q", resp.ExitCode, resp.Stdout, resp.Stderr)
 	}
 }
