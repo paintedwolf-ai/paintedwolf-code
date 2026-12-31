@@ -213,6 +213,7 @@ func EncodeCommandRunning(tctx tools.ToolContext, outcome RunOutcome, budget tim
 			MediatedNetwork:        outcome.Network,
 			RemotePackageExecution: report.RemotePackageExecution,
 			Running:                true,
+			RunningHandle:          outcome.Handle,
 			Refusals:               outcome.Refusals,
 		})
 		report.BoundaryRefusal = string(stamped.Attribution)

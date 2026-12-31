@@ -382,10 +382,14 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					if rIdx == len(refusalSets)-1 && slices.Contains(cell.Auth.Offered, "command_output") {
 						toolName = "command_output"
 					}
+					handle := ""
+					if running {
+						handle = runningJob
+					}
 					_ = h.takeAdvisories()
 					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
 						Confine: confine.Observation{
-							Applied: true, Running: running, FailedStages: []string{"run"},
+							Applied: true, Running: running, RunningHandle: handle, FailedStages: []string{"run"},
 							Refusals: confine.SandboxRefusals{Refusals: refs},
 						},
 					})

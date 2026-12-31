@@ -75,6 +75,7 @@ func (r *Output) publishRefusalSnapshot(ctx context.Context, proc *Process, refu
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
 		Running:                true,
+		RunningHandle:          notice.Handle,
 		Refusals:               refusals,
 	}).Observation
 	publish(ctx, notice)

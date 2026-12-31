@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 )
@@ -31,6 +32,8 @@ type Observation struct {
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
 	Running bool
+	// RunningHandle names the session job of a running command; a terminal has none.
+	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
 	// SettledProcesses counts live processes the host ended when the launch
@@ -87,6 +90,7 @@ func (o Observation) Merge(other Observation) Observation {
 		}
 	}
 	merged.Running = o.Running || other.Running
+	merged.RunningHandle = cmp.Or(o.RunningHandle, other.RunningHandle)
 	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {
 		merged.TerminationReason = other.TerminationReason

@@ -149,6 +149,9 @@ var confineFacts = []string{
 	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
 }
 
+// runningJob is the session job of an invocation observed while it runs.
+const runningJob = "cmd-1"
+
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
 // invocation.
 func ConfineFacts() []string { return slices.Clone(confineFacts) }
@@ -879,7 +882,9 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "confine.applied":
 			o.confine.Applied = v.(bool)
 		case name == "confine.running":
-			o.confine.Running = v.(bool)
+			if o.confine.Running = v.(bool); o.confine.Running {
+				o.confine.RunningHandle = runningJob
+			}
 		case name == "confine.settled_processes":
 			o.confine.SettledProcesses = v.(int)
 		case name == "confine.failed":
