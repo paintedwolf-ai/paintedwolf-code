@@ -24,6 +24,109 @@ func location(root, path string) (fseffect.Location, error) {
 	return fseffect.Location{Root: root, Rel: rel}, nil
 }
 
+func endpointsAreOneFile(root, beforePath, afterPath string) (bool, error) {
+	if beforePath == afterPath {
+		return true, nil
+	}
+	if !strings.EqualFold(beforePath, afterPath) {
+		return false, nil
+	}
+	bLoc, err := location(root, beforePath)
+	if err != nil {
+		return false, err
+	}
+	aLoc, err := location(root, afterPath)
+	if err != nil {
+		return false, err
+	}
+	rootHandle, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rootHandle.Close() }()
+	bInfo, bErr := rootHandle.Lstat(bLoc.Rel)
+	aInfo, aErr := rootHandle.Lstat(aLoc.Rel)
+	if bErr != nil || aErr != nil {
+		return false, nil
+	}
+	return os.SameFile(bInfo, aInfo), nil
+}
+
+// exactEntryExists reports whether the exact case-sensitive directory entry for
+// relPath exists under root by comparing directory entry names through os.Root
+// rather than relying on case-insensitive Lstat.
+func exactEntryExists(root, relPath string) (bool, error) {
+	loc, err := location(root, relPath)
+	if err != nil {
+		return false, err
+	}
+	rootHandle, err := os.OpenRoot(root)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rootHandle.Close() }()
+	parentFile, err := rootHandle.Open(filepath.Dir(loc.Rel))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = parentFile.Close() }()
+	entries, err := parentFile.ReadDir(-1)
+	if err != nil {
+		return false, err
+	}
+	base := filepath.Base(loc.Rel)
+	for _, entry := range entries {
+		if entry.Name() == base {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func renameCaseOnly(root, beforePath, afterPath string) (*fseffect.PublicationState, error) {
+	bLoc, err := location(root, beforePath)
+	if err != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	aLoc, err := location(root, afterPath)
+	if err != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	rootHandle, err := os.OpenRoot(root)
+	if err != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	defer func() { _ = rootHandle.Close() }()
+	if err := rootHandle.Rename(bLoc.Rel, aLoc.Rel); err != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	if err := syncRootParentDir(rootHandle, aLoc.Rel); err != nil {
+		return pubStatePtr(fseffect.PublicationReplaced), err
+	}
+	if filepath.Dir(bLoc.Rel) != filepath.Dir(aLoc.Rel) {
+		if err := syncRootParentDir(rootHandle, bLoc.Rel); err != nil {
+			return pubStatePtr(fseffect.PublicationReplaced), err
+		}
+	}
+	return pubStatePtr(fseffect.PublicationDurable), nil
+}
+
+func syncRootParentDir(rootHandle *os.Root, rel string) error {
+	dir, err := rootHandle.Open(filepath.Dir(rel))
+	if err != nil {
+		return err
+	}
+	syncErr := dir.Sync()
+	closeErr := dir.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
 func matchState(root string, v sourceledger.RestorableVersion) error {
 	loc, err := location(root, v.Path)
 	if err != nil {
@@ -54,8 +157,14 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("rewind refuses a replaced symlink: %s", v.Path)
 	}
-	if v.State == api.SourceVersionStateAbsent && errors.Is(statErr, os.ErrNotExist) {
-		return nil
+	if v.State == api.SourceVersionStateAbsent {
+		if errors.Is(statErr, os.ErrNotExist) {
+			return nil
+		}
+		exists, dirErr := exactEntryExists(root, v.Path)
+		if dirErr == nil && !exists {
+			return nil
+		}
 	}
 	if statErr != nil {
 		return statErr
@@ -189,6 +298,32 @@ func transition(f File, before, after sourceledger.RestorableVersion) (*fseffect
 	}
 	if before.State != after.State || !before.State.IsContentBearing() {
 		return pubStatePtr(fseffect.PublicationNotCommitted), fmt.Errorf("rewind location transition requires content at both endpoints")
+	}
+	sameFile, err := endpointsAreOneFile(f.RootPath, before.Path, after.Path)
+	if err != nil {
+		return pubStatePtr(fseffect.PublicationNotCommitted), err
+	}
+	if sameFile {
+		beforeExists, err := exactEntryExists(f.RootPath, before.Path)
+		if err != nil {
+			return pubStatePtr(fseffect.PublicationNotCommitted), err
+		}
+		afterExists, err := exactEntryExists(f.RootPath, after.Path)
+		if err != nil {
+			return pubStatePtr(fseffect.PublicationNotCommitted), err
+		}
+		if afterExists && !beforeExists {
+			if err := matchState(f.RootPath, after); err != nil {
+				return pubStatePtr(fseffect.PublicationNotCommitted), err
+			}
+			return pubStatePtr(fseffect.PublicationDurable), nil
+		}
+		if beforeExists {
+			if err := matchState(f.RootPath, before); err != nil {
+				return pubStatePtr(fseffect.PublicationNotCommitted), err
+			}
+			return renameCaseOnly(f.RootPath, before.Path, after.Path)
+		}
 	}
 	absent := after
 	absent.State = api.SourceVersionStateAbsent
