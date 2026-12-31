@@ -790,6 +790,7 @@ ORDER BY dependency.worker_job_id;
 -- its latest result that changed anything was rejected/orphaned, or when its
 -- latest round settled complete/open and its latest changed result is shelved.
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
+    upstream.id AS blocking_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
         WHEN origin.job_id IS NULL AND (

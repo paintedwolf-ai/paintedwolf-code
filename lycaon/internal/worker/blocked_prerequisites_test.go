@@ -41,7 +41,7 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 			return []BlockedPrerequisite{{ConsumerJobID: "consumer", ProducerJobID: "producer", Reason: "closed"}}, nil
 		},
 		Jobs: &unreadableOnce{blockedJobs: blockedJobs{"consumer": {ID: "consumer", ParentSessionID: "coord", Status: api.WorkerStatusPending}}},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
+		Notify: func(_ context.Context, parent, consumer, producer, _, reason string) error {
 			if fail {
 				fail = false
 				return errors.New("not recorded")
@@ -71,7 +71,7 @@ func TestBlockedPrerequisitesResetsWhenUnblockedAndKeysByDependentAndReason(t *t
 			"consumer-1": {ID: "consumer-1", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 			"consumer-2": {ID: "consumer-2", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 		},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
+		Notify: func(_ context.Context, parent, consumer, producer, _, reason string) error {
 			got = append(got, notice{parent, consumer, producer, reason})
 			return nil
 		},

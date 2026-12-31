@@ -1036,6 +1036,7 @@ func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) 
 
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
+    upstream.id AS blocking_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
         WHEN origin.job_id IS NULL AND (
@@ -1137,6 +1138,7 @@ ORDER BY consumer.id
 type ListBlockedWorkerPrerequisitesRow struct {
 	ConsumerID    string `json:"consumer_id"`
 	ProducerJobID string `json:"producer_job_id"`
+	BlockingJobID string `json:"blocking_job_id"`
 	Reason        string `json:"reason"`
 }
 
@@ -1154,7 +1156,12 @@ func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlo
 	var items []ListBlockedWorkerPrerequisitesRow
 	for rows.Next() {
 		var i ListBlockedWorkerPrerequisitesRow
-		if err := rows.Scan(&i.ConsumerID, &i.ProducerJobID, &i.Reason); err != nil {
+		if err := rows.Scan(
+			&i.ConsumerID,
+			&i.ProducerJobID,
+			&i.BlockingJobID,
+			&i.Reason,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
