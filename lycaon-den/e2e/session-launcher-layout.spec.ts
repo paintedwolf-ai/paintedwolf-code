@@ -75,7 +75,7 @@ function expectSingleRowWithoutOverflow(m: LauncherMeasurement): void {
   expect(m.tiles.length).toBeGreaterThanOrEqual(2);
   expect(m.launcherOverflow).toBe(false);
   expect(m.gridOverflow).toBe(false);
-  const firstTop = m.tiles[0].top;
+  const firstTop = m.tiles[0]!.top;
   let prevRight = m.launcherLeft - 1;
   for (const tile of m.tiles) {
     expect(Math.abs(tile.top - firstTop)).toBeLessThanOrEqual(1);
@@ -129,7 +129,7 @@ webE2e("new chat workflow launcher tiles adapt across wide, narrow, and very nar
   const narrow = await measureLauncher(launcher);
   expectSingleRowWithoutOverflow(narrow);
   for (let i = 0; i < count; i++) {
-    await expect(tileLocators.nth(i)).toHaveAccessibleName(accessibleNames[i]);
+    await expect(tileLocators.nth(i)).toHaveAccessibleName(accessibleNames[i]!);
   }
 
   // Very narrow container: each tile drops below 6.5rem so its own container query
@@ -146,7 +146,7 @@ webE2e("new chat workflow launcher tiles adapt across wide, narrow, and very nar
     expect(tile.labelDisplay).toBe("none");
   }
   for (let i = 0; i < count; i++) {
-    await expect(tileLocators.nth(i)).toHaveAccessibleName(accessibleNames[i]);
+    await expect(tileLocators.nth(i)).toHaveAccessibleName(accessibleNames[i]!);
   }
 
   // Widening again restores labels.
