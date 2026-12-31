@@ -6,17 +6,6 @@ import (
 	"path/filepath"
 )
 
-// LstatInRoot stats path relative to root without following a symlink in any
-// path component (neither parent directories nor the leaf).
-func LstatInRoot(root *os.Root, path string) (os.FileInfo, error) {
-	if root == nil {
-		return nil, &os.PathError{Op: "lstat", Path: path, Err: os.ErrInvalid}
-	}
-	o := newRootFileOpener(root)
-	defer func() { _ = o.Close() }()
-	return lstatInRoot(root, o, path)
-}
-
 // lstatInRootWalk stats path relative to root without following a symlink in
 // any path component by lstat'ing each parent prefix before the leaf.
 func lstatInRootWalk(root *os.Root, path string) (os.FileInfo, error) {

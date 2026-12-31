@@ -20,7 +20,7 @@ type HeadSHAReader interface {
 
 // EnqueueRequest is input for ScanCoordinator.Enqueue.
 type EnqueueRequest struct {
-	WorkerSource         *api.ScanWorkerSource
+	WorkerSource         *WorkerSource
 	BaseSnapshotID       string
 	Assessment           *AssessmentDraft
 	ProjectDir           string
@@ -174,8 +174,7 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		}
 	}
 	if req.ExecutionManifest == nil && c.Registry != nil {
-		source := api.CodeScan{ScanSource: api.ScanSource{WorkerSource: req.WorkerSource}, CanonicalPath: canonicalPath}
-		contract, contractErr := SelectedScannerContract(ctx, c.Registry, source.ScanPolicyRoot(), scannerID, categories...)
+		contract, contractErr := SelectedScannerContract(ctx, c.Registry, PolicyRoot(canonicalPath, req.WorkerSource), scannerID, categories...)
 		if contractErr != nil {
 			return nil, contractErr
 		}
@@ -196,11 +195,10 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		return nil, fmt.Errorf("worker scans require named targets on a published snapshot without a baseline")
 	}
 	reuseKey, err := scanReuseKey(api.CodeScan{
-		ScanSource: api.ScanSource{WorkerSource: req.WorkerSource},
-		ScannerID:  scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
+		ScannerID: scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
 		DeletedPaths: req.DeletedPaths, ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme: api.ScanFingerprintScheme,
-	}, req.BaseSnapshotID)
+	}, req.BaseSnapshotID, req.WorkerSource)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +274,6 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		return existing, err
 	}
 	rec := api.CodeScan{
-		ScanSource:           api.ScanSource{HeadSHA: headSHA, SourceSnapshotID: queueIdentity, WorkerSource: req.WorkerSource, SourceCaptureQuality: string(snapshot.Quality), SourceAdmissionMode: string(snapshot.AdmissionMode)},
 		ID:                   uuid.NewString(),
 		CanonicalPath:        canonicalPath,
 		Categories:           categories,
@@ -286,15 +283,19 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		DelegationID:         delegationID,
 		WorkflowRunID:        workflowRunID,
 		SessionID:            sessionID,
+		HeadSHA:              headSHA,
+		SourceSnapshotID:     queueIdentity,
 		Trigger:              trigger,
 		AssessmentID:         req.AssessmentID,
 		TargetKind:           req.TargetKind,
 		DeletedPaths:         req.DeletedPaths,
+		SourceCaptureQuality: string(snapshot.Quality),
+		SourceAdmissionMode:  string(snapshot.AdmissionMode),
 		ExecutionManifest:    req.ExecutionManifest,
 		ExecutionFingerprint: req.ExecutionFingerprint,
 		FingerprintScheme:    api.ScanFingerprintScheme,
 	}
-	if err := c.runs.Insert(ctx, rec, req.Paths, req.BaseSnapshotID); err != nil {
+	if err := c.runs.InsertForWorker(ctx, rec, req.Paths, req.BaseSnapshotID, req.WorkerSource); err != nil {
 		// The unique index resolves concurrent inserts to one scan.
 		if existing, dedupErr := c.reuseDedup(ctx, delegationID, canonicalPath, queueIdentity, scannerID, categories, req.Paths, reuseKey, strings.TrimSpace(req.SupersedesScanID), req.AssessmentID, workflowRunID, sessionID); dedupErr == nil && existing != nil {
 			return existing, nil
@@ -355,7 +356,6 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		return nil, err
 	}
 	rec := api.CodeScan{
-		ScanSource:           api.ScanSource{HeadSHA: draft.headSHA, SourceSnapshotID: api.SourceSnapshotWarming},
 		ID:                   uuid.NewString(),
 		CanonicalPath:        draft.canonicalPath,
 		Categories:           draft.categories,
@@ -365,6 +365,8 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		DelegationID:         draft.delegationID,
 		WorkflowRunID:        draft.workflowRunID,
 		SessionID:            draft.sessionID,
+		HeadSHA:              draft.headSHA,
+		SourceSnapshotID:     api.SourceSnapshotWarming,
 		Trigger:              draft.trigger,
 		AssessmentID:         draft.assessmentID,
 		TargetKind:           draft.targetKind,

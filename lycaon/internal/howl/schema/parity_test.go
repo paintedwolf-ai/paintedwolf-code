@@ -3,6 +3,7 @@ package schema
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -69,6 +70,19 @@ func TestProviderConstraintParity(t *testing.T) {
 	}
 }
 
+// texts returns two values a text column accepts.
+func texts(c Column) (string, string) {
+	if c.domain == nil {
+		return "a", "b"
+	}
+	var allowed []string
+	for v := range c.domain {
+		allowed = append(allowed, v.(string))
+	}
+	slices.Sort(allowed)
+	return allowed[0], allowed[1]
+}
+
 // Exercise every graph column, including a conflict in one key while the
 // remaining columns differ. SQLite itself resolves constraints for the oracle.
 func TestAllProviderConstraints(t *testing.T) {
@@ -92,10 +106,7 @@ func TestAllProviderConstraints(t *testing.T) {
 		for i, col := range o.Columns {
 			switch col.Type {
 			case "TEXT":
-				base[i], alt[i] = "a", "b"
-				if col.Name == "support" {
-					base[i], alt[i] = "partial", "supported"
-				}
+				base[i], alt[i] = texts(col)
 			case "INTEGER":
 				base[i], alt[i] = int64(1), int64(0)
 			default:

@@ -133,9 +133,11 @@ func TestWorkerScanRemainsPrivateAfterLanding(t *testing.T) {
 		}
 		rec, err := coord.Get(ctx, receipt.PerScan[0].ScanID)
 		testutil.FailErr(t, "load private scan", err)
-		if rec == nil || rec.WorkerSource == nil || rec.WorkerSource.WorkerID != "worker" || rec.WorkerSource.JobID != worker.Identity.WorkerJobID ||
-			rec.WorkerSource.RootID != "r1" || rec.TargetKind != api.ScanTargetPaths || len(rec.Findings) != 1 || rec.Findings[0].Message != "private r1" {
-			t.Fatalf("worker record = %+v", rec)
+		workerSource, err := store.Reads.WorkerSource(ctx, rec.ID)
+		testutil.FailErr(t, "load private scan worker source", err)
+		if rec == nil || workerSource == nil || workerSource.WorkerID != "worker" || workerSource.JobID != worker.Identity.WorkerJobID ||
+			workerSource.RootID != "r1" || rec.TargetKind != api.ScanTargetPaths || len(rec.Findings) != 1 || rec.Findings[0].Message != "private r1" {
+			t.Fatalf("worker record = %+v workerSource = %+v", rec, workerSource)
 		}
 		return rec
 	}

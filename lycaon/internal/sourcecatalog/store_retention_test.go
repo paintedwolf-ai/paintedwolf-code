@@ -67,12 +67,12 @@ func TestVacuumPreservesIdleStoreLastUse(t *testing.T) {
 	lastUsed := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "mark old store idle", os.Chtimes(old, lastUsed, lastUsed))
 	lastUsed = mustLastTreeUse(t, old)
-	_, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	_, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reclaim idle stores without eviction", err)
 	if got := mustLastTreeUse(t, old); !got.Equal(lastUsed) {
 		t.Fatalf("vacuum renewed idle store use: got %s, want %s", got, lastUsed)
 	}
-	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: mustTreeStoreBytes(t, recent), vacuumPages: 2048})
+	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: mustTreeStoreBytes(t, recent), vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile old and recent stores", err)
 	if removed != 1 {
 		t.Fatalf("removed=%d, want one oldest idle store", removed)
@@ -344,9 +344,9 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 		})
 		testutil.FailErr(t, "warm declarations for "+root.ID, err)
 	}
-	detachedStore, err := cat1.Trees.declManager().StoreFor(ctx, rootKey("p1", rootDetached), "p1", rootDetached.ID, rootDetached.Path)
+	detachedStore, err := cat1.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("p1", rootDetached), ProjectID: "p1", RootID: rootDetached.ID, RootPath: rootDetached.Path})
 	testutil.FailErr(t, "detached decl store", err)
-	activeStore, err := cat1.Trees.declManager().StoreFor(ctx, rootKey("p1", rootActive), "p1", rootActive.ID, rootActive.Path)
+	activeStore, err := cat1.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("p1", rootActive), ProjectID: "p1", RootID: rootActive.ID, RootPath: rootActive.Path})
 	testutil.FailErr(t, "active decl store", err)
 	detachedFile := detachedStore.File()
 	activeFile := activeStore.File()
@@ -383,7 +383,7 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 		t.Fatalf("active declaration DB mtime not stamped on use: got %s, old %s", got, old)
 	}
 
-	removed, err := cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	removed, err := cat2.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile aged declaration stores", err)
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1", removed)
@@ -398,13 +398,19 @@ func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testi
 	// Even after parking cat2, the freshly stamped active declaration DB stays
 	// within retention.
 	cat2.Trees.SuspendProjectStores(ctx, "p1")
-	removed, err = cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	removed, err = cat2.Trees.reconcileTreeStores(ctx, []string{rootActive.Path}, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile recently-used parked declaration store", err)
 	if removed != 0 {
 		t.Fatalf("removed = %d, want 0 for recently-stamped declaration DB", removed)
 	}
 	if _, statErr := os.Stat(activeFile); statErr != nil {
 		t.Fatalf("recently-stamped declaration DB was removed: %v", statErr)
+	}
+
+	removed, err = cat2.Trees.ReconcileTreeStores(ctx, nil)
+	testutil.FailErr(t, "reconcile after last attachment leaves", err)
+	if _, statErr := os.Stat(activeFile); removed != 1 || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("detached store: removed=%d stat=%v", removed, statErr)
 	}
 }
 
@@ -430,7 +436,7 @@ func TestReconcileEvictsTreeAndDeclarationStoresUnderOneSizeBudget(t *testing.T)
 	testutil.FailErr(t, "timestamp newer tree", os.Chtimes(treeFile, newer, newer))
 
 	// Single combined size budget fits only the newer tree store.
-	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 		retention:   24 * time.Hour,
 		maxBytes:    mustTreeStoreBytes(t, treeFile),
 		vacuumPages: 2048,
@@ -524,7 +530,7 @@ func TestConcurrentDeclarationEnumerateAndReleaseOrReconcileDoNotDeadlock(t *tes
 			if ctx.Err() != nil {
 				return
 			}
-			if _, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+			if _, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 				retention:   time.Nanosecond,
 				maxBytes:    1,
 				vacuumPages: 2048,
@@ -584,7 +590,7 @@ func TestReconcileKeepsStatFailureAndRemovesOldPeerForTreeAndDeclarationStores(t
 		testutil.FailErr(t, "create symlink loop "+bad, os.Symlink(filepath.Base(bad), bad))
 	}
 
-	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 		retention:   24 * time.Hour,
 		maxBytes:    1 << 30,
 		vacuumPages: 2048,
@@ -631,7 +637,7 @@ func TestCheckpointTreeStoreHandlesStatErrorsAndFailedCheckpointDoesNotExemptSiz
 
 	corrupt := filepath.Join(catalog.Trees.treeDir, "corrupt"+treeFileSuffix)
 	testutil.FailErr(t, "write corrupt store", os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600))
-	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, nil, treeStorePolicy{
 		retention:   24 * time.Hour,
 		maxBytes:    1,
 		vacuumPages: 2048,
@@ -664,7 +670,7 @@ func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
 	if len(resB.Rows) != 1 || resB.Rows[0].Name != "Alpha" {
 		t.Fatalf("project B rows = %+v, want [Alpha]", resB.Rows)
 	}
-	storeB, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-b", rootB), "project-b", rootB.ID, rootB.Path)
+	storeB, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project-b", rootB), ProjectID: "project-b", RootID: rootB.ID, RootPath: rootB.Path})
 	testutil.FailErr(t, "store B", err)
 
 	// Project A attaches and detaches the same folder three times while Project B
@@ -680,7 +686,7 @@ func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
 		if len(resA.Rows) != 1 {
 			t.Fatalf("project A attach %d rows = %+v, want 1", i, resA.Rows)
 		}
-		storeA, storeErr := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-a", rootA), "project-a", rootA.ID, rootA.Path)
+		storeA, storeErr := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project-a", rootA), ProjectID: "project-a", RootID: rootA.ID, RootPath: rootA.Path})
 		testutil.FailErr(t, "store A", storeErr)
 		detachedFiles = append(detachedFiles, storeA.File())
 
@@ -708,7 +714,7 @@ func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
 	}
 	testutil.FailErr(t, "age project B file", os.Chtimes(storeB.File(), old, old))
 
-	removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+	removed, err := catalog.Trees.ReconcileTreeStores(ctx, []string{sharedDir})
 	testutil.FailErr(t, "reconcile aged stores", err)
 	if removed != len(detachedFiles) {
 		t.Fatalf("reconcile removed = %d, want %d detached leftovers", removed, len(detachedFiles))
@@ -741,7 +747,7 @@ func TestWarmDeclarationsHeldDuringDetachDoesNotReRegister(t *testing.T) {
 	// Start an in-flight warm-up on the binding and hold it open until canceled.
 	started, stopped := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { _ = catalog.Trees.Drain(context.Background()) })
-	catalog.Trees.declManager().Warm(ctx, rootKey("project-a", root), "project-a", root.ID, root.Path, ext, func(runCtx context.Context) {
+	catalog.Trees.declManager().Warm(ctx, declindex.Tree{Key: rootKey("project-a", root), ProjectID: "project-a", RootID: root.ID, RootPath: root.Path}, ext, func(runCtx context.Context) {
 		close(started)
 		<-runCtx.Done()
 		close(stopped)
@@ -800,7 +806,7 @@ func TestFailedDetachLeavesDeclarationStoreUsable(t *testing.T) {
 	if len(first.Rows) != 1 || first.Rows[0].Name != "Gamma" {
 		t.Fatalf("initial rows = %+v, want [Gamma]", first.Rows)
 	}
-	store, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	store, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 	testutil.FailErr(t, "store before failed detach", err)
 	dbFile := store.File()
 
@@ -861,7 +867,7 @@ func TestFenceLastReleaseResumeRemovesBothTreeAndDeclarationFiles(t *testing.T) 
 	if len(res.Rows) != 1 || res.Rows[0].Name != "Last" {
 		t.Fatalf("rows = %+v, want [Last]", res.Rows)
 	}
-	declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	declStore, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 	testutil.FailErr(t, "decl store", err)
 	declFile := declStore.File()
 
@@ -969,7 +975,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 				runtime.Gosched()
 			}
 
-			removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile while tree writer held", err)
 			if removed != 0 {
 				t.Fatalf("ReconcileTreeStores removed %d files while tree writer was held, want 0", removed)
@@ -985,7 +991,7 @@ func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
 			}
 			ageSQLiteFiles(treeFile)
 
-			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile after tree retirement finished", err)
 			if removedAfter == 0 {
 				t.Fatalf("aged tree file %s was not cleaned after retirement finished", treeFile)
@@ -1012,7 +1018,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
 			})
 			testutil.FailErr(t, "seed declarations", err)
-			declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+			declStore, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 			testutil.FailErr(t, "decl store", err)
 			declFile := declStore.File()
 			testutil.FailErr(t, "modify source for re-scan", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
@@ -1055,7 +1061,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 				runtime.Gosched()
 			}
 
-			removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile while decl lease held", err)
 			if removed != 0 {
 				t.Fatalf("ReconcileTreeStores removed %d files while declaration store was draining, want 0", removed)
@@ -1071,7 +1077,7 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 			}
 			// Re-age after DB close (WAL checkpoint on close may bump mtime).
 			testutil.FailErr(t, "re-age decl file", os.Chtimes(declFile, old, old))
-			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
+			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx, nil)
 			testutil.FailErr(t, "reconcile after decl retirement finished", err)
 			if removedAfter != 1 {
 				t.Fatalf("aged declaration file %s was not cleaned after retirement finished: removed=%d", declFile, removedAfter)
@@ -1185,7 +1191,7 @@ func TestRetiredDeclarationWaitsOnSuspension(t *testing.T) {
 		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
 	})
 	testutil.FailErr(t, "seed declarations", err)
-	declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	declStore, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", root), ProjectID: "project", RootID: root.ID, RootPath: root.Path})
 	testutil.FailErr(t, "decl store", err)
 
 	testutil.FailErr(t, "modify source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
@@ -1475,7 +1481,7 @@ func TestSuspendSkipsFencedFolderAndSuspendsUnfencedFolder(t *testing.T) {
 	}
 	fencedTree, err := catalog.Trees.indexStore(ctx, "project", rootFenced)
 	testutil.FailErr(t, "fenced tree store", err)
-	fencedDecl, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", rootFenced), "project", rootFenced.ID, rootFenced.Path)
+	fencedDecl, err := catalog.Trees.declManager().StoreFor(ctx, declindex.Tree{Key: rootKey("project", rootFenced), ProjectID: "project", RootID: rootFenced.ID, RootPath: rootFenced.Path})
 	testutil.FailErr(t, "fenced decl store", err)
 
 	resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dirFenced})
@@ -1509,5 +1515,39 @@ func TestSuspendSkipsFencedFolderAndSuspendsUnfencedFolder(t *testing.T) {
 		if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s deleted after ReleaseTreeRoot, stat err=%v", file, statErr)
 		}
+	}
+}
+
+func TestRetentionReclaimsClosedDeclarationsWithoutLosingLiveRoots(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	var roots []string
+	var first DeclarationQuery
+	var oldest string
+	for i := range defaultRootRecordLimit + 1 {
+		root := Root{ID: fmt.Sprint(i), Path: t.TempDir()}
+		roots = append(roots, root.Path)
+		writeDeclFile(t, root.Path, "a.go", "DECL function Saved\n")
+		q := DeclarationQuery{Root: root, ProjectID: "p", Extractor: &stubDeclExtractor{version: "retention"}}
+		_, err := catalog.Trees.EnumerateDeclarations(ctx, q)
+		testutil.FailErr(t, "read source", err)
+		if i == 0 {
+			store, err := catalog.Trees.declManager().StoreFor(ctx, declarationTree("p", root))
+			testutil.FailErr(t, "find oldest store", err)
+			first, oldest = q, store.File()
+		}
+	}
+	aged := time.Now().Add(-48 * time.Hour)
+	testutil.FailErr(t, "age closed database", os.Chtimes(oldest, aged, aged))
+	n, err := catalog.Trees.reconcileTreeStores(ctx, roots, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30})
+	testutil.FailErr(t, "reclaim", err)
+	if _, statErr := os.Stat(oldest); n != 1 || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("reclaimed %d stores, oldest stat %v", n, statErr)
+	}
+	writeDeclFile(t, first.Root.Path, "a.go", "DECL function Current\n")
+	res, err := catalog.Trees.EnumerateDeclarations(ctx, first)
+	testutil.FailErr(t, "reopen", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "Current" || res.FilesScanned != 1 {
+		t.Fatalf("reopened declarations = %+v", res)
 	}
 }

@@ -85,7 +85,11 @@ func (scope CallerScope) resolvePackRootIDs(ctx context.Context, passes *scanbas
 	rootIDs := make(map[string]string, len(records))
 	if scope.Enforced {
 		for _, rec := range records {
-			if folder, ok := scope.FolderForPath(rec.ScanPolicyRoot()); ok {
+			worker, err := passes.WorkerSource(ctx, rec.ID)
+			if err != nil {
+				return nil, err
+			}
+			if folder, ok := scope.FolderForPath(scanbase.PolicyRoot(rec.CanonicalPath, worker)); ok {
 				rootIDs[rec.CanonicalPath] = folder.RootID
 			}
 		}

@@ -30,8 +30,8 @@ def run_s04_sidecar(
     base_seed: str = BASE_SEED_PRIMARY,
     instances: int = 200,
 ) -> FamilySummary:
-    """Run S04 file lookup differential (default 200 generated instances + 4 hand-written edges)."""
-    summary = FamilySummary(family_id="S04", lane="sidecar", planned=instances, edges_planned=4)
+    """Run S04 file lookup differential (default 200 generated instances + 5 hand-written edges)."""
+    summary = FamilySummary(family_id="S04", lane="sidecar", planned=instances, edges_planned=5)
     cdir = work_root / "s04_lookup_tree"
     dirs = ("src", "pkg/api", "internal/search", "docs", "cmd/app")
     stems = ("router", "catalog", "alpha", "search", "index", "config", "handler", "model")
@@ -42,6 +42,12 @@ def run_s04_sidecar(
         p = cdir / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x\n", encoding="utf-8")
+        paths.append(rel)
+    crossbar_targets = ["d0001/crossbar_target_00.go", "d0003/crossbar_target_01.go"]
+    for rel in crossbar_targets:
+        p = cdir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("package target\n", encoding="utf-8")
         paths.append(rel)
     paths.sort()
 
@@ -96,6 +102,11 @@ def run_s04_sidecar(
     e3 = driver.file_lookup(pid, f"ci/runner/checkout/{paths[0]}", root_id=roots[0], limit=10)
     e3_paths = [str(m.get("path") or "") for m in (e3.get("matches") or []) if isinstance(m, dict)]
     summary.record_edge(bool(e3_paths) and e3_paths[0] == paths[0], {"edge": "s04_3_dir_relaxation", "top": e3_paths[:2]})
+
+    # Edge 5: A name shared by files of different folders returns every one of them.
+    e5 = driver.file_lookup(pid, "crossbar_target", root_id=roots[0], limit=10)
+    e5_paths = [str(m.get("path") or "") for m in (e5.get("matches") or []) if isinstance(m, dict)]
+    summary.record_edge(all(t in e5_paths for t in crossbar_targets), {"edge": "s04_5_crossbar_targets", "got": e5_paths[:4], "want": crossbar_targets})
 
     # Edge 4: Multi-root with a healthy root and a second root returns healthy root matches.
     cdir2 = work_root / "s04_second_root"

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -290,7 +291,16 @@ func (op *CopyOperation) copyFileWithinLimit(ctx context.Context, tc tools.ToolC
 		return result, err
 	}
 	defer staged.Close()
-	return staged.Commit(ctx, tc)
+	change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, From: []string{source.Abs}}
+	record, err := evidence.BeginFileChanges(ctx, change)
+	if err != nil {
+		return result, err
+	}
+	result, err = staged.Commit(ctx, tc)
+	if result.Publication.Committed() {
+		record(change)
+	}
+	return result, err
 }
 
 // retainResult admits result backing overlap and retained path bytes before the
