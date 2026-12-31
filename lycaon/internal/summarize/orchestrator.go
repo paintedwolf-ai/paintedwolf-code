@@ -106,11 +106,11 @@ func (e *Engine) initialPackBudget() int {
 		return 0
 	}
 	packBudget := wireBudget - e.WireEnvelopeTokens
-	if packBudget > configured {
-		packBudget = configured
-	}
 	if packBudget < wireFitMinPackBudget {
 		packBudget = wireFitMinPackBudget
+	}
+	if packBudget > configured {
+		packBudget = configured
 	}
 	return packBudget
 }
