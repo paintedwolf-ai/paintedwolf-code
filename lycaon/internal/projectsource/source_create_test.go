@@ -1,12 +1,17 @@
 package projectsource
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -295,6 +300,61 @@ func TestCreateRecoveryActsOnlyOnItsOwnEntry(t *testing.T) {
 			testutil.FailErr(t, "read history", err)
 			if history.Undo != nil {
 				t.Fatalf("unowned entry gained Undo: %+v", history.Undo)
+			}
+		})
+	}
+}
+
+// Once the entry has its name, a failed cleanup or sync is reported as an error
+// of a change that did take place, with its place in the history.
+func TestPublishedEntryIsSettledDespiteALaterFailure(t *testing.T) {
+	for _, kind := range []string{"create", "copy", "restore", "restore from Trash"} {
+		t.Run(kind, func(t *testing.T) {
+			service, p, root, _ := sourceMutationFixture(t)
+			testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(root, "source"), []byte("content"), 0o600))
+			output, id := "output", uuid.NewString()
+			if kind == "restore" {
+				output = "source"
+				testutil.FailErr(t, "delete with retained recovery", legacyTrash(t, service, "deleted", p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "source"}))
+			}
+			if kind == "restore from Trash" {
+				output = "source"
+				testutil.FailErr(t, "delete", service.Delete(t.Context(), "deleted", p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "source"}))
+				service.Effects.trashRestore = func(ctx context.Context, receipt desktoptrash.Receipt, to fseffect.Location, relocate func(fseffect.Location, fseffect.Location, string) error) error {
+					testutil.FailErr(t, "restore file", desktoptrash.RestoreWith(ctx, receipt, to, relocate))
+					return &fseffect.PublicationError{Result: fseffect.Result{Publication: fseffect.PublicationReplaced}, Cause: syscall.EIO}
+				}
+			}
+			ctx := WithSourceEffect(t.Context(), func() error {
+				if kind == "restore from Trash" {
+					return nil
+				}
+				return os.WriteFile(filepath.Join(root, ".paintedwolf-copy-"+id, "foreign"), nil, 0o600)
+			})
+			var err error
+			switch kind {
+			case "create":
+				_, err = service.Create(ctx, id, p, SourceEntryCreateRequest{RootID: p.Roots[0].ID, Path: output, Kind: SourceEntryFile, Content: strPtr("content"), Encoding: "utf-8"})
+			case "copy":
+				_, err = service.Copy(ctx, id, p, SourceCopyRequest{RootID: p.Roots[0].ID, From: "source", To: output})
+			default:
+				_, err = service.Undo(ctx, id, p, SourceHistoryMutationRequest{ExpectedEntryID: "deleted"})
+			}
+			var applied *sourceeffect.AppliedError
+			if !errors.As(err, &applied) {
+				t.Fatalf("%s error = %v, want *sourceeffect.AppliedError", kind, err)
+			}
+			assertSourceHistoryFile(t, root, output, "content")
+			row, _, err := service.Journal.load(t.Context(), id)
+			testutil.FailErr(t, "load settled change", err)
+			history, err := service.History.State(t.Context(), p.ID)
+			testutil.FailErr(t, "read history", err)
+			offered := history.Undo
+			if output == "source" {
+				offered = history.Redo
+			}
+			if row.Status != SourceMutationCommitted || offered == nil {
+				t.Fatalf("published %s settled as %s with history %+v", kind, row.Status, history)
 			}
 		})
 	}

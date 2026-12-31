@@ -502,11 +502,14 @@ func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutat
 		}
 		return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
 	}
-	if err != nil && plan.Disposal == sourceDisposalDiscard {
+	if err != nil {
 		current, currentErr := fspath.EntryIdentity(plan.NativeTrash.Receipt.Path)
 		published, publishedErr := fspath.EntryIdentity(plan.AbsPath)
 		if publishedErr == nil && fspath.SameEntryAcrossRestart(plan.DestinationIdentity, published) && (os.IsNotExist(currentErr) || (currentErr == nil && !fspath.SameEntryAcrossRestart(plan.DestinationIdentity, current))) {
 			return &sourceeffect.AppliedError{OperationID: row.ID, Cause: err}
+		}
+		if plan.Disposal != sourceDisposalDiscard {
+			return err
 		}
 		if errors.Is(err, fseffect.ErrPostcondition) || os.IsExist(err) {
 			return errors.Join(ErrSourceMutationDiverged, err)

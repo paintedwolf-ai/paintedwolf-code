@@ -66,7 +66,8 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.Journal.update(ctx, current)
 	}
 	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
-		if err := s.Effects.publishSourceMove(ctx, current); err != nil {
+		var applied *sourceeffect.AppliedError
+		if err := s.Effects.publishSourceMove(ctx, current); err != nil && !errors.As(err, &applied) {
 			current.Status, current.Error = SourceMutationFailed, err.Error()
 			return s.Journal.update(ctx, current)
 		}
