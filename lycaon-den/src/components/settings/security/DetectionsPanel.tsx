@@ -14,6 +14,7 @@ import { DetectionPackImportDialog } from "./DetectionPackImportDialog.tsx";
 
 type Props = {
   client: LycaonClient;
+  approvalsOff?: boolean;
 };
 
 /** Bundled egress pack — holds CONNECT, not command asks. */
@@ -170,6 +171,9 @@ export function DetectionsPanel(props: Props) {
 
   return (
     <div class="den-detections-panel" data-testid="detections-panel">
+      <Show when={props.approvalsOff}>
+        <p class="den-settings-warn" data-testid="detections-approvals-off">{DETECTIONS_COPY.approvalsOff}</p>
+      </Show>
       <p class="den-settings-hint">{DETECTIONS_COPY.intro}</p>
       <p class="den-settings-hint">{DETECTIONS_COPY.limits}</p>
       <p class="den-settings-hint">{DETECTIONS_COPY.levelNote}</p>

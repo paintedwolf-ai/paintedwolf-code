@@ -236,14 +236,6 @@ func cloneToolArgs(args map[string]any) map[string]any {
 
 // Resync closes every MCP session and re-registers tools.
 func (r *ToolDiscovery) Resync(ctx context.Context) error {
-	r.mu.RLock()
-	refs := make([]sessionRef, 0, len(r.Connections.sessions))
-	for ref := range r.Connections.sessions {
-		refs = append(refs, ref)
-	}
-	r.mu.RUnlock()
-	for _, ref := range refs {
-		r.Connections.closeSessionRef(ref)
-	}
+	r.Connections.closeSessions(func(sessionRef) bool { return true })
 	return r.SyncTools(ctx)
 }
