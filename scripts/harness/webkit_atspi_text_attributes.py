@@ -227,16 +227,64 @@ def run_scan(url: str) -> int:
                 return child
         return None
 
-    def collect(node, depth, out):
+    def collect(node, depth, path, out, errors):
         if node is None or depth > 120:
             return
         try:
             if node.get_text_iface() is not None:
-                out.append(node)
-            for i in range(node.get_child_count()):
-                collect(node.get_child_at_index(i), depth + 1, out)
+                out.append((path, node))
+            count = node.get_child_count()
+        except Exception as error:  # noqa: BLE001
+            errors.append(f"path={path}: {error}")
+            return
+        for i in range(count):
+            try:
+                child = node.get_child_at_index(i)
+            except Exception as error:  # noqa: BLE001
+                errors.append(f"path={path + (i,)}: {error}")
+                continue
+            collect(child, depth + 1, path + (i,), out, errors)
+
+    def lookup(path):
+        node = application()
+        if node is None:
+            return None
+        for idx in path:
+            try:
+                if idx >= node.get_child_count():
+                    return None
+                node = node.get_child_at_index(idx)
+            except Exception:  # noqa: BLE001
+                return None
+            if node is None:
+                return None
+        try:
+            if node.get_text_iface() is None:
+                return None
         except Exception:  # noqa: BLE001
-            pass
+            return None
+        return node
+
+    def probe_text_node(node):
+        call = "GetText"
+        label = describe(node)
+        calls = 0
+        try:
+            text = node.get_text_iface()
+            count = Atspi.Text.get_character_count(text)
+            label = f"{label} text={Atspi.Text.get_text(text, 0, -1)!r}"
+            for offset in range(0, count + 1):
+                for defaults in (True, False):
+                    call = f"GetAttributeRun({offset}, include_defaults={defaults})"
+                    Atspi.Text.get_attribute_run(text, offset, defaults)
+                    calls += 1
+            call = "GetDefaultAttributes"
+            Atspi.Text.get_default_attributes(text)
+            call = "GetNSelections"
+            Atspi.Text.get_n_selections(text)
+            return calls, None
+        except Exception as error:  # noqa: BLE001
+            return calls, (call, label, error)
 
     try:
         if not await_line(("loaded", "terminated"), 120).startswith("loaded"):
@@ -260,38 +308,43 @@ def run_scan(url: str) -> int:
             if app is None:
                 return unverified("the page is not on the accessibility bus")
             objects = []
-            collect(app, 0, objects)
-            if not any(o.get_role() == Atspi.Role.LIST_ITEM for o in objects):
+            collect_errors = []
+            collect(app, 0, (), objects, collect_errors)
+            if collect_errors:
+                return unverified(f"{surface}: could not read accessibility subtree: {collect_errors[0]}")
+            if not any(o.get_role() == Atspi.Role.LIST_ITEM for _, o in objects):
                 return unverified(f"{surface}: no list items reached the accessibility bus")
             stale = 0
-            for node in objects:
-                call = "GetText"
+            for path, node in objects:
                 # Read before the calls: a crash leaves nothing to ask.
-                label = describe(node)
                 inside = ancestry(node)
-                try:
-                    text = node.get_text_iface()
-                    count = Atspi.Text.get_character_count(text)
-                    label = f"{label} text={Atspi.Text.get_text(text, 0, -1)!r}"
-                    for offset in range(0, count + 1):
-                        for defaults in (True, False):
-                            call = f"GetAttributeRun({offset}, include_defaults={defaults})"
-                            Atspi.Text.get_attribute_run(text, offset, defaults)
-                            totals["calls"] += 1
-                    call = "GetDefaultAttributes"
-                    Atspi.Text.get_default_attributes(text)
-                    call = "GetNSelections"
-                    Atspi.Text.get_n_selections(text)
-                except Exception as error:  # noqa: BLE001
-                    ended = web_process_ended()
-                    if ended is None:
-                        # The page re-rendered this object away; a live web process answered for the rest.
-                        stale += 1
-                        continue
+                calls, failure = probe_text_node(node)
+                totals["calls"] += calls
+                if failure is None:
+                    continue
+                call, label, error = failure
+                ended = web_process_ended()
+                if ended is not None:
                     print(f"failed: {surface}: {call} on {label}: {error}", file=sys.stderr)
                     print(f"  inside: {inside}", file=sys.stderr)
                     print(f"  web process: {ended}", file=sys.stderr)
                     return 1
+                refreshed = lookup(path)
+                if refreshed is None:
+                    # The page removed this object while the web process stayed live.
+                    stale += 1
+                    continue
+                retry_calls, retry_failure = probe_text_node(refreshed)
+                totals["calls"] += retry_calls
+                if retry_failure is None:
+                    stale += 1
+                    continue
+                retry_call, retry_label, retry_error = retry_failure
+                ended = web_process_ended()
+                print(f"failed: {surface}: {retry_call} on {retry_label}: {retry_error}", file=sys.stderr)
+                print(f"  inside: {inside}", file=sys.stderr)
+                print(f"  web process: {ended or 'still running'}", file=sys.stderr)
+                return 1
             if stale * 2 > len(objects):
                 return unverified(f"{surface}: {stale} of {len(objects)} text objects went away during the scan")
             totals["stale"] += stale
