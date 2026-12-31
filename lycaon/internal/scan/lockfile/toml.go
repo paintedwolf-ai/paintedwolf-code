@@ -16,7 +16,7 @@ type tomlPackage struct {
 }
 
 type tomlGraph struct {
-	*Graph
+	graph  *Graph
 	byName map[string][]string
 	source map[string]map[string]string
 }
@@ -27,7 +27,7 @@ func newTOMLGraph() *tomlGraph {
 
 func (g *tomlGraph) register(i int, p tomlPackage) {
 	id := strconv.Itoa(i)
-	g.add(id, Package{p.Name, p.Version})
+	g.graph.add(id, Package{p.Name, p.Version})
 	g.byName[p.Name] = append(g.byName[p.Name], id)
 	g.source[id] = p.Source
 }
@@ -36,7 +36,7 @@ func (g *tomlGraph) connect(i int, own bool, dep tomlPackage) error {
 	from := strconv.Itoa(i)
 	var to string
 	for _, id := range g.byName[dep.Name] {
-		if dep.Version != "" && dep.Version != g.nodes[id].Version {
+		if dep.Version != "" && dep.Version != g.graph.nodes[id].Version {
 			continue
 		}
 		if len(dep.Source) != 0 && !maps.Equal(g.source[id], dep.Source) {
@@ -48,12 +48,12 @@ func (g *tomlGraph) connect(i int, own bool, dep tomlPackage) error {
 		to = id
 	}
 	if to == "" {
-		return unknown(g.nodes[from].Name, dep.Name)
+		return unknown(g.graph.nodes[from].Name, dep.Name)
 	}
 	if own {
-		g.require(to, dep.Name)
+		g.graph.require(to, dep.Name)
 	} else {
-		g.link(from, to)
+		g.graph.link(from, to)
 	}
 	return nil
 }
@@ -103,7 +103,7 @@ func readCargo(text []byte) (*Graph, error) {
 			}
 		}
 	}
-	return g.Graph, nil
+	return g.graph, nil
 }
 
 func readUV(text []byte) (*Graph, error) {
@@ -137,5 +137,5 @@ func readUV(text []byte) (*Graph, error) {
 			}
 		}
 	}
-	return g.Graph, nil
+	return g.graph, nil
 }
