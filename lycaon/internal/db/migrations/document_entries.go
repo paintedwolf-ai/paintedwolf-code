@@ -72,7 +72,8 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 	type docKey struct{ project, branch, root, path string }
 	type docRow struct {
 		id, project, branch, root, origPath, curPath, createdAt string
-		moved                                                   int
+		moved, lastStep                                         int
+		placed                                                  bool
 	}
 	docRows, err := tx.QueryContext(ctx, `SELECT id, project_id, branch_id, root_id, path, created_at FROM editor_documents ORDER BY rowid`)
 	if err != nil {
@@ -95,13 +96,12 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 
-	// Advance each document across chained committed renames before checking
-	// final occupancy, so a document opened later at an intermediate path does
-	// not block an earlier document from reaching its final destination.
+	// Compute each document's final path across chained committed renames first.
 	for i := range docs {
 		d := &docs[i]
+		d.lastStep = -1
 		dCreated := strings.TrimRight(d.createdAt, "Z")
-		for _, r := range retargets {
+		for step, r := range retargets {
 			if d.project != r.project || d.branch != r.branch || d.root != r.root {
 				continue
 			}
@@ -111,31 +111,57 @@ func settleEditorRetargets(ctx context.Context, tx *sql.Tx) error {
 			if d.curPath == r.from {
 				d.curPath = r.to
 				d.moved++
+				d.lastStep = step
 			} else if strings.HasPrefix(d.curPath, r.from+"/") {
 				d.curPath = r.to + d.curPath[len(r.from):]
 				d.moved++
+				d.lastStep = step
 			}
 		}
 	}
 
-	occupied := make(map[docKey]int, len(docs))
-	for _, d := range docs {
-		occupied[docKey{d.project, d.branch, d.root, d.origPath}]++
-	}
+	// When two moving documents compute the same final path, only the one whose
+	// file arrived there last takes it; the displaced document stays put.
+	winner := make(map[docKey]int, len(docs))
 	for i := range docs {
 		d := &docs[i]
 		if d.moved == 0 || d.curPath == d.origPath {
 			continue
 		}
 		dst := docKey{d.project, d.branch, d.root, d.curPath}
-		if occupied[dst] > 0 {
-			continue
+		if prev, ok := winner[dst]; !ok || d.lastStep > docs[prev].lastStep {
+			winner[dst] = i
 		}
-		src := docKey{d.project, d.branch, d.root, d.origPath}
-		occupied[src]--
-		occupied[dst]++
-		if _, err := tx.ExecContext(ctx, `UPDATE editor_documents SET path=?, revision=revision+? WHERE id=?`, d.curPath, d.moved, d.id); err != nil {
-			return fmt.Errorf("settle a renamed editor document: %w", err)
+	}
+
+	// Place documents repeatedly until nothing more moves, so chains like
+	// b.txt -> c.txt then a.txt -> b.txt settle regardless of row order.
+	occupied := make(map[docKey]int, len(docs))
+	for _, d := range docs {
+		occupied[docKey{d.project, d.branch, d.root, d.origPath}]++
+	}
+	for {
+		progressed := false
+		for i := range docs {
+			d := &docs[i]
+			if d.placed || d.moved == 0 || d.curPath == d.origPath {
+				continue
+			}
+			dst := docKey{d.project, d.branch, d.root, d.curPath}
+			if winner[dst] != i || occupied[dst] > 0 {
+				continue
+			}
+			src := docKey{d.project, d.branch, d.root, d.origPath}
+			occupied[src]--
+			occupied[dst]++
+			d.placed = true
+			progressed = true
+			if _, err := tx.ExecContext(ctx, `UPDATE editor_documents SET path=?, revision=revision+? WHERE id=?`, d.curPath, d.moved, d.id); err != nil {
+				return fmt.Errorf("settle a renamed editor document: %w", err)
+			}
+		}
+		if !progressed {
+			break
 		}
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE editor_mutations SET path=(SELECT path FROM editor_documents WHERE id=document_id)

@@ -19,6 +19,8 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 		{"file-2", "committed", "second.txt", "third.txt"},
 		{"folder", "committed", "früher", "später"},
 		{"refused", "failed", "kept.txt", "other.txt"},
+		{"shift-1", "committed", "b.txt", "c.txt"},
+		{"shift-2", "committed", "a.txt", "b.txt"},
 	}
 	documents := []struct{ id, path, created, want string }{
 		{"twice", "first.txt", early, "third.txt"},
@@ -28,6 +30,8 @@ func TestUpgradeSettlesInterruptedDocumentMoves(t *testing.T) {
 		{"blocked", "früher/taken.txt", early, "früher/taken.txt"},
 		{"holder", "später/taken.txt", early, "später/taken.txt"},
 		{"refused", "kept.txt", early, "kept.txt"},
+		{"shift-a", "a.txt", early, "b.txt"},
+		{"shift-b", "b.txt", early, "c.txt"},
 	}
 	upgraded := 0
 	for _, path := range retirementCorpusStores(t) {

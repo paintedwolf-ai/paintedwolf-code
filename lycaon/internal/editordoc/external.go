@@ -2,6 +2,7 @@ package editordoc
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,10 +159,13 @@ func (r externalReconciler) reconcileObservedDocument(ctx context.Context, d *Do
 	foreignFile := false
 	if rebound && d.HoldsDraft() && s.store != nil && s.store.db != nil {
 		var other int
-		if err := s.store.db.QueryRowContext(ctx,
+		err := s.store.db.QueryRowContext(ctx,
 			`SELECT 1 FROM editor_documents WHERE project_id=? AND branch_id=? AND file_id=? AND id!=? LIMIT 1`,
-			d.ProjectID, d.BranchID.String(), fileID, d.ID).Scan(&other); err == nil {
+			d.ProjectID, d.BranchID.String(), fileID, d.ID).Scan(&other)
+		if err == nil {
 			foreignFile = true
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check editor document file ownership: %w", err)
 		}
 	}
 	if rebound && !foreignFile {

@@ -291,6 +291,9 @@ describe("buffer-live lifecycle + divergence", () => {
   it("moves a dirty buffer to the destination root", () => {
     const key = openLoaded("src/old.ts", "body");
     applyFilesBufferDraft(PROJECT, key, "unsaved");
+    scheduleFilesDraftSync(PROJECT, key, () => {
+      applyFilesBufferDraft(PROJECT, key, "latest unsaved");
+    });
     applyBufferSourceChanged(
       PROJECT,
       evt({ op: "rename", root_id: "r2", path: "moved.ts", from_root_id: "r1", from_path: "src/old.ts" }),
@@ -300,7 +303,7 @@ describe("buffer-live lifecycle + divergence", () => {
     expect(state.byKey[key]).toBeUndefined();
     const [moved] = Object.values(state.byKey);
     expect(moved).toMatchObject({ rootId: "r2", path: "moved.ts", dirty: true });
-    expect(filesBufferText(moved!)).toBe("unsaved");
+    expect(filesBufferText(moved!)).toBe("latest unsaved");
   });
 
   it("foreign delete with dirty buffers calls guarded close handler", () => {
