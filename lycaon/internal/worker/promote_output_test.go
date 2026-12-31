@@ -10,6 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -24,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -145,13 +148,17 @@ func TestPreviewForSessionFullIncludesBodies(t *testing.T) {
 }
 
 type rejectReleaseFixture struct {
-	database *db.Store
-	store    *worker.SQLStore
-	records  *workerrecords.Store
-	closure  *progressclosure.Service
-	merge    *worker.MergeService
-	coord    workerrecords.Actor
-	workerID string
+	database      *db.Store
+	store         *worker.SQLStore
+	records       *workerrecords.Store
+	closure       *progressclosure.Service
+	merge         *worker.MergeService
+	coord         workerrecords.Actor
+	workerID      string
+	cpStore       *checkpoint.Store
+	cpStoreDir    string
+	lastByWorker  map[string]string
+	cpByJob       map[string]string
 }
 
 func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
@@ -172,6 +179,9 @@ func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
 	closure.SetProgress(progStore)
 	closure.SetNames(records)
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	cpStoreDir := filepath.Join(enginepaths.WorkerRecoveryRootUnder(testbaseline.DataDir(t, database)), "checkpoints")
+	cpStore, err := checkpoint.NewStore(cpStoreDir)
+	testutil.FailErr(t, "open checkpoint store", err)
 	f := &rejectReleaseFixture{
 		database: database,
 		store:    worker.NewSQLStore(database),
@@ -185,7 +195,11 @@ func newRejectReleaseFixture(t *testing.T) *rejectReleaseFixture {
 			DataDir:   t.TempDir(),
 			Accounted: closure.Release,
 		},
-		coord: coord,
+		coord:        coord,
+		cpStore:      cpStore,
+		cpStoreDir:   cpStoreDir,
+		lastByWorker: map[string]string{},
+		cpByJob:      map[string]string{},
 	}
 	f.workerID = f.createWorker(t, "surveyor", "child", workerrecords.ScopeWrite)
 	return f
@@ -205,7 +219,7 @@ func (f *rejectReleaseFixture) createWorker(t *testing.T, name, childSession, sc
 	return w.WorkerID
 }
 
-func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession, jobID, checkpoint, baseOverlayID string) {
+func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession, jobID, cpID, baseOverlayID string) {
 	t.Helper()
 	var scope *api.TaskScope
 	if baseOverlayID != "" {
@@ -225,6 +239,27 @@ func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession
 	if err != nil || !bound {
 		t.Fatalf("bind workspace %s: bound=%v err=%v", jobID, bound, err)
 	}
+	if cpID != "" {
+		var parents []string
+		if prev := f.lastByWorker[workerID]; prev != "" {
+			parents = append(parents, prev)
+		} else if baseOverlayID != "" {
+			if baseCP := f.cpByJob[baseOverlayID]; baseCP != "" {
+				parents = append(parents, baseCP)
+			}
+		}
+		testutil.FailErr(t, "publish checkpoint "+cpID, f.cpStore.PublishComposedManifest(t.Context(), checkpoint.Manifest{
+			FormatVersion: checkpoint.FormatVersion, CheckpointID: cpID, WorkerID: workerID,
+			ParentCheckpoints: parents,
+		}, nil))
+		testutil.FailErr(t, "write job meta "+jobID, workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
+			Roots:                     []workspace.JobMetaRoot{{ID: "root", Path: t.TempDir(), Label: "root", IsPrimary: true}},
+			CheckpointStoreDir:        f.cpStoreDir,
+			LastPublishedCheckpointID: cpID,
+		}))
+		f.lastByWorker[workerID] = cpID
+		f.cpByJob[jobID] = cpID
+	}
 	report, _ := json.Marshal(api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}})
 	now := timelayout.Format(time.Now().UTC())
 	_, err = f.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', merge_status = 'pending', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
@@ -232,7 +267,7 @@ func (f *rejectReleaseFixture) deliverRound(t *testing.T, workerID, childSession
 	_, err = f.database.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
 	testutil.FailErr(t, "insert result "+jobID, err)
 	n, err := db.New(f.database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(now), CheckpointID: checkpoint, JobID: jobID,
+		SettledAt: db.NullString(now), CheckpointID: cpID, JobID: jobID,
 	})
 	if err != nil || n != 1 {
 		t.Fatalf("settle round %s: n=%d err=%v", jobID, n, err)

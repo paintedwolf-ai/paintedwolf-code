@@ -266,13 +266,12 @@ func TestUnreadOrderingEvidenceClearsToolCacheAndPlan(t *testing.T) {
 			cache := promotionstate.New()
 			f.merge.Reconcile = cache
 			latest := map[string]overlayplan.LatestResult{"chosen": {Handle: "z", CanPromote: true}, id: {Handle: "a", CanPromote: true}}
-			sequence := []string{"a", "z"}
+			sequence := []string{"z"}
 			if id == "sibling" {
 				f.seedPendingWorker(t, "unavailable", []string{"other"}, map[string][]byte{"other": []byte("new\n")}, nil)
 				missing := readBoundWorker(t, f.svcs.Queue.reads, "unavailable")
 				testutil.FailErr(t, "disconnect worker capture", os.Remove(missing.WorkspaceOverlayPath))
 				latest["unavailable"] = overlayplan.LatestResult{Handle: "missing", CanPromote: true}
-				sequence = []string{"a", "missing", "z"}
 			}
 			out, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
 			testutil.FailErr(t, "preview with partial evidence", err)

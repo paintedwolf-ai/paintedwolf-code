@@ -816,8 +816,8 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1", CanPromote: true},
+			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2", CanPromote: true},
 		}
 		plan, err := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, overlayplan.Inputs{
 			Latest: latest,
@@ -956,6 +956,9 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 					t.Fatal("SetWorkerWorkspace returned false")
 				}
 				overlayWriteFiles(t, branch, map[string][]byte{"main.go": []byte(editedMain)})
+				testutil.FailErr(t, "publish result", h.checkpoints.PublishComposedManifest(ctx, checkpoint.Manifest{
+					CheckpointID: "chk-" + jobID, FormatVersion: checkpoint.FormatVersion, WorkerID: jobID, TaskID: jobID, ProjectID: testdbseed.DefaultProjectID,
+				}, nil))
 				claimed.WorkspaceRoot = branch
 				claimed.WorkspaceBaselinePath = baseline
 
