@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal, flush } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { WorklogPanel } from "./WorklogPanel.tsx";
 import { loadFailed, loaded, loading, unloaded } from "../../store/load-state.ts";
+import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { ContextDrawerHost } from "../shell/ContextDrawer.tsx";
 import type { BoardView, Message } from "../../api/types.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
@@ -243,6 +245,23 @@ describe("WorklogPanel", () => {
       expect(findingsSection.textContent?.includes("Score class lives in score.py") ?? false, tc.label).toBe(tc.expectRow);
       expect(Boolean(screen.queryByTestId("worklog-findings-load-error")), tc.label).toBe(tc.expectError);
       unmount();
+    }
+  });
+
+  it("announces a findings refresh that fails while the panel is open", async () => {
+    const prior = loaded(findings);
+    const [value, setValue] = createSignal(prior);
+    renderInChatStage(() => <WorklogPanel open findings={value()} onClose={() => undefined} />);
+    const announce = vi.fn();
+    const stop = installLiveRegionBridge(document.body, announce);
+    try {
+      setValue(loadFailed("refresh failed", prior));
+      flush();
+      await vi.waitFor(() => expect(announce).toHaveBeenCalledWith(
+        expect.stringContaining("refresh findings"), "polite",
+      ));
+    } finally {
+      stop();
     }
   });
 

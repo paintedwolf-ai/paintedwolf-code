@@ -165,17 +165,19 @@ export function WorklogPanel(props: WorklogPanelProps) {
               No worker findings yet.
             </p>
           </Show>
-          <Show when={findingsError() !== undefined}>
-            <p
-              class="den-worker-transcript-empty den-worker-transcript-empty--inline"
-              data-testid="worklog-findings-load-error"
-              role="status"
-            >
-              {findings().length > 0
-                ? "Couldn’t refresh findings. Showing the last loaded findings until the next update."
-                : "Couldn’t load findings. They’ll refresh with the next update."}
-            </p>
-          </Show>
+          {/* Stays mounted: a polite region inserted together with its text is not announced. */}
+          <div role="status">
+            <Show when={findingsError() !== undefined}>
+              <p
+                class="den-worker-transcript-empty den-worker-transcript-empty--inline"
+                data-testid="worklog-findings-load-error"
+              >
+                {findings().length > 0
+                  ? "Couldn’t refresh findings. Showing the last loaded findings until the next update."
+                  : "Couldn’t load findings. They’ll refresh with the next update."}
+              </p>
+            </Show>
+          </div>
           <Show when={findings().length > 0}>
             <ul class="worklog-panel__findings">
               <For each={findings()}>
