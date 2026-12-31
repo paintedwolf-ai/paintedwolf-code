@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
@@ -169,5 +172,55 @@ func TestPromotionWritesCommitWithTheirEventAndOnlyInTheirState(t *testing.T) {
 		if event := afterCancel.events[len(afterCancel.events)-1]; strings.Contains(event, identity) {
 			t.Fatalf("cancel at position %d announced a folder's identity: %s", cancelAt, event)
 		}
+	}
+}
+
+func TestPatchAndSetCoverPreserveLeftoverDraftNotice(t *testing.T) {
+	configDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", configDir)
+	ctx := t.Context()
+	store := testdbfixture.Open(t, "leftover-notice.db")
+	reg := project.NewSQLRegistry(store)
+	outbox := &failableProjectOutbox{Outbox: eventoutbox.New(store, events.NewMemoryHub())}
+	reg.SetEventOutbox(outbox)
+
+	workspaceDir := t.TempDir()
+	created, err := reg.Create(ctx, project.CreateParams{
+		Name:  "original",
+		Roots: []project.AttachRootParams{{Path: workspaceDir}},
+	})
+	testutil.FailErr(t, "create project", err)
+
+	// Seed a leftover file in the project's old draft folder so Get/List report LeftoverDraft.
+	draftDir := filepath.Join(configDir, "drafts", created.ID)
+	testutil.FailErr(t, "mkdir leftover draft", os.MkdirAll(draftDir, 0o700))
+	testutil.FailErr(t, "write leftover file", os.WriteFile(filepath.Join(draftDir, "notes.txt"), []byte("left"), 0o600))
+
+	got, err := reg.Get(ctx, created.ID)
+	testutil.FailErr(t, "get project", err)
+	if got.LeftoverDraft == "" {
+		t.Fatal("expected Get to report LeftoverDraft")
+	}
+	wantLeftover := got.LeftoverDraft
+
+	renamed := "renamed"
+	starred := true
+	patched, err := reg.Patch(ctx, created.ID, project.PatchParams{Name: &renamed, Starred: &starred})
+	testutil.FailErr(t, "patch project", err)
+	if patched.LeftoverDraft != wantLeftover {
+		t.Fatalf("Patch LeftoverDraft = %q, want %q", patched.LeftoverDraft, wantLeftover)
+	}
+	var latestEvent string
+	testutil.FailErr(t, "read latest patch event", store.QueryRowContext(ctx,
+		`SELECT data_json FROM event_outbox WHERE project_id = ? AND topic = 'project' ORDER BY id DESC LIMIT 1`,
+		created.ID).Scan(&latestEvent))
+	if !strings.Contains(latestEvent, wantLeftover) {
+		t.Fatalf("Patch event dropped leftover_draft %q: %s", wantLeftover, latestEvent)
+	}
+
+	covered, err := reg.SetCover(ctx, created.ID, "art-1", "sess-root", "capture", time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC))
+	testutil.FailErr(t, "set cover", err)
+	if covered.LeftoverDraft != wantLeftover {
+		t.Fatalf("SetCover LeftoverDraft = %q, want %q", covered.LeftoverDraft, wantLeftover)
 	}
 }
