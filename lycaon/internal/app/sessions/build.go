@@ -144,7 +144,11 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	if deps.Settings.Service != nil && deps.Settings.Service.Approvals != nil {
 		folderCtx := context.WithoutCancel(ctx)
 		deps.Settings.Service.Approvals.SetProjectFolders(func(projectID string) []projectroot.RootRef {
-			return mgr.Workspace.ProjectRoots(folderCtx, projectID)
+			roots, err := mgr.Workspace.ProjectRoots(folderCtx, projectID)
+			if err != nil {
+				return nil
+			}
+			return roots
 		})
 	}
 	mgr.SetDataDir(deps.Storage.Directory)
