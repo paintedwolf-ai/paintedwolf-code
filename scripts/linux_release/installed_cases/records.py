@@ -44,6 +44,10 @@ def launch_observation(health, revision, pid):
     return {'health_status': health.get('status'), 'store_revision': revision, 'engine_pid': pid}
 
 
+def capture_observation(exit_code, output_limit, complete) -> dict:
+    return {"exit_code": exit_code, "output_limit": output_limit, "capture_complete": complete}
+
+
 def capture_complete(app, *, require_exit_code: bool = False) -> bool:
     """Return True only when an installed app stopped with complete, non-overflowed stream capture."""
     obs = getattr(app, "observations", None)
@@ -65,11 +69,8 @@ def require_complete_capture(
         obs = getattr(app, "observations", None)
         failure = CaseFailed(message)
         if isinstance(obs, dict):
-            failure.observations = {
-                "exit_code": obs.get("exit_code"),
-                "capture_complete": obs.get("capture_complete"),
-                "output_limit": obs.get("output_limit"),
-            }
+            failure.observations = capture_observation(
+                obs.get("exit_code"), obs.get("output_limit"), obs.get("capture_complete"))
         raise failure
     return app.streams()
 
