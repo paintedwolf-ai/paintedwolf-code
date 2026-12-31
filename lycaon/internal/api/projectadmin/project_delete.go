@@ -175,7 +175,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 	s.finishProjectDeletion(commitCtx, p, finalDependents, removedRootPaths)
 	if secretCleanupErr != nil {
 		return &projectremoval.Failure{
-			Code:    projectremoval.FailureCodeProjectRemovalFailed,
+			Code:    wire.ApiErrorCodeProjectRemovalFailed,
 			Message: "Project removed, but some managed secrets could not be deleted: " + secretCleanupErr.Error(),
 		}
 	}
