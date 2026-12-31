@@ -2,7 +2,6 @@ package sqlshape
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -77,20 +76,16 @@ func SplitCompound(sql string) (Compound, bool) {
 // Branches returns how many SELECTs the compound joins.
 func (c Compound) Branches() int { return len(c.branches) }
 
-// Only writes the statement with these branches alone, and picks their values
-// from those of the whole. An empty first row set keeps the result's column names,
-// which ORDER BY may use.
+// Only writes the statement with these branches alone, and picks a value for each
+// of their placeholders from those of the whole. An empty first row set keeps the
+// result's column names, which ORDER BY may use.
 func (c Compound) Only(columns []string, params []ParamValue, keep ...int) (string, []ParamValue) {
 	var out strings.Builder
 	var values []ParamValue
-	renumbered := map[int]int{}
 	write := func(p compoundPart) {
 		for i, number := range p.params {
-			if renumbered[number] == 0 {
-				values = append(values, params[number-1])
-				renumbered[number] = len(values)
-			}
-			out.WriteString(p.texts[i] + "?" + strconv.Itoa(renumbered[number]))
+			values = append(values, params[number-1])
+			out.WriteString(p.texts[i] + "?")
 		}
 		out.WriteString(p.texts[len(p.params)])
 	}

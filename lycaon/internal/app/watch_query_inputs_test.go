@@ -285,6 +285,8 @@ func seedWatchedRows(t *testing.T, app *ServeApp, sess *wire.Session, root strin
 	exec(`INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at, brief)
 		VALUES ('worker-watched-job', 2, 'watched-next', 'local', 'round-watched-next', ?1, 'work')`, at)
 	exec(`INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at) VALUES ('watched-child', 'watched-next', '{"decision_id":"d-1","worker_id":"watched-next","child_session_id":"watched-child","question":"which?"}', ?1)`, at)
+	exec(`INSERT INTO worker_decision_log (decision_id, transition, parent_session_id, child_session_id, job_id, question, created_at)
+		VALUES ('d-1', 'opened', ?1, 'watched-child', 'watched-next', 'which?', ?2)`, sess.ID, at)
 	for seq, role := range []string{"coordinator", "worker"} {
 		exec(`INSERT INTO worker_messages (id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, needs_reply, operation_id, created_at)
 			VALUES ('watched-message-' || ?1, 'worker-watched-job', ?1, ?2, 'sender', ?3, 2, 'text', 0, 'message-' || ?1, ?4)`,

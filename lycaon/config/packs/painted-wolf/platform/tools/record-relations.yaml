@@ -404,6 +404,7 @@ relations:
         - { store: main, table: worker_jobs, contract: transactional }
         - { store: main, table: worker_results, contract: transactional }
         - { store: main, table: worker_result_dispositions, contract: transactional }
+        - { store: main, table: landed_changes, contract: transactional }
       keys:
         - { columns: [epoch, seq], stability: stable, disclosure: retained }
   source_lines:
@@ -816,6 +817,8 @@ relations:
         - { store: main, table: security_full_passes, contract: transactional }
         - { store: main, table: assessment_scan_bindings, contract: transactional }
         - { store: main, table: history_pruned_bodies, contract: transactional }
+        - { store: main, table: scan_finding_entries, contract: transactional }
+        - { store: main, table: scan_finding_events, contract: transactional }
       keys:
         - { columns: [scan_id], stability: stable, disclosure: retained }
   scan_findings:
@@ -1440,6 +1443,10 @@ relations:
         - { store: main, table: scan_run_facts, contract: transactional }
         - { store: main, table: scan_finding_sets, contract: transactional }
         - { store: main, table: scan_finding_entries, contract: transactional }
+        - { store: main, table: scan_finding_rollups, contract: transactional }
+        - { store: main, table: session_source_turns, contract: transactional }
+        - { store: main, table: project_promotions, contract: transactional }
+        - { store: main, table: history_pruned_bodies, contract: transactional }
       keys:
         - { columns: [id], stability: stable, disclosure: retained }
   decision_details:

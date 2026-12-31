@@ -509,14 +509,15 @@ func TestWatchRefusesFunctionsOutsideTheRevisions(t *testing.T) {
 	}
 }
 
-// A host snapshot stays true after a later commit. A changed observation or
-// replaced database invalidates its read.
+// A read of host tables alone stays true after a later commit. One that also
+// observes another store does not, and neither does one of a replaced database.
 func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 	ctx := t.Context()
 	f := newWatchReadFixture(t, oneRowReaders(false, nil), everyRecordKind()...)
 	advances := int64(0)
 	for _, relation := range snapshotRelations() {
 		sub := f.subscription(t, f.request(f.operand(relation), f.rowsOf(relation, "*")))
+		observed := slices.ContainsFunc(sub.Analysis.RevisionInputs, func(in sqlshape.RevisionInput) bool { return in.Contract == sqlshape.ContractObserved })
 		for _, input := range sub.Analysis.RevisionInputs {
 			if input.Contract == sqlshape.ContractClock {
 				continue
@@ -537,7 +538,7 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				}
 				f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: []string{"", f.route.SessionID}[advances%2]}, advances)
 			}
-			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok != (input.Contract == sqlshape.ContractTransactional) {
+			if ok, err := f.evaluator.ValidateBasis(ctx, f.route, snap); err != nil || ok == observed {
 				t.Errorf("%s: basis after %s%s advanced = %v, %v", relation.Name, input.Store, input.Table, ok, err)
 			}
 		}
