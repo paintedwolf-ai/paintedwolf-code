@@ -345,10 +345,11 @@ func rejectUndiffableSide(name string, side sourceledger.ComparisonSide) error {
 		return &toolrejection.ToolReject{
 			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
-				"version_id": side.VersionID,
-				"side":       name,
-				"state":      string(side.Availability),
-				"detail":     fmt.Sprintf("version %s has no text to diff", side.VersionID),
+				"version_id":     side.VersionID,
+				"side":           name,
+				"state":          string(side.Availability),
+				"version_binary": side.Availability == api.SourceContentAvailabilityBinary,
+				"detail":         fmt.Sprintf("version %s has no text to diff", side.VersionID),
 			},
 		}
 	case api.SourceContentAvailabilityAvailable, api.SourceContentAvailabilityAbsent, api.SourceContentAvailabilityDirectory:
