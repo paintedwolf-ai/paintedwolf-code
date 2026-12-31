@@ -227,15 +227,6 @@ impl DesktopSettingsState {
         self.refresh()
     }
 
-    /// Applies one `SettingChanged` signal.
-    pub fn apply_change(&mut self, namespace: &str, key: &str, value: SettingValue) -> Vec<Emission> {
-        self.snapshot
-            .entry(namespace.to_string())
-            .or_default()
-            .insert(key.to_string(), value);
-        self.refresh()
-    }
-
     fn refresh(&mut self) -> Vec<Emission> {
         let previous_text = self.text_size_payload();
         let previous_appearance = self.appearance_payload();

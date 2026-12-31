@@ -72,6 +72,9 @@ func TestMissingRepositorySuppliesRecoveryLocations(t *testing.T) {
 	if out.Code != generic.Code || out.Message == generic.Message || out.Message != want.Message || out.SuggestedAction != want.SuggestedAction {
 		t.Fatalf("missing repository rendered as %+v, want %+v", out, want)
 	}
+	if !strings.Contains(out.Message, repo) || !strings.Contains(out.Message, root) {
+		t.Fatalf("missing repository notice omitted recovery locations: message=%q repo=%q folder=%q", out.Message, repo, root)
+	}
 }
 
 func TestRenderExecuteFailureWorkspaceStorageFull(t *testing.T) {
@@ -108,5 +111,23 @@ func TestRenderExecuteFailureNamesTheFolderOfAWorkerThatCannotBeReadBack(t *test
 	out := renderer.RenderExecuteFailure(fmt.Errorf("publish: %w", &workspace.BranchUnreadableError{Root: "/workers/job", Err: errors.New("damaged")}))
 	if out.Code != "worker_workspace_unavailable" || !strings.Contains(out.Message, "/workers/job") {
 		t.Fatalf("the folder with the worker's files is not named: %+v", out)
+	}
+}
+
+func TestRenderExecuteFailureInspectionDistinguishesFoundAndUnavailableFolder(t *testing.T) {
+	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
+
+	found := renderer.RenderExecuteFailure(&worker.UnsavedChangesError{
+		Folder: "/workers/found", Inspection: true, FolderFound: true,
+	})
+	if !strings.Contains(found.Message, "remain in /workers/found") {
+		t.Fatalf("found folder message = %q, want files remain in folder", found.Message)
+	}
+
+	missing := renderer.RenderExecuteFailure(&worker.UnsavedChangesError{
+		Folder: "/workers/gone", Inspection: true, FolderFound: false,
+	})
+	if !strings.Contains(missing.Message, "/workers/gone") || strings.Contains(missing.Message, "remain in") {
+		t.Fatalf("unavailable folder message = %q, want last known path without claiming files remain", missing.Message)
 	}
 }

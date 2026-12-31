@@ -30,20 +30,45 @@ def rejection(event):
 
 
 
+def _locked_packages(raw: str) -> dict[str, str]:
+    """Each registry package bun.lock selects, as name@version with its integrity."""
+    # bun.lock is JSON with trailing commas. Strings are kept as they are.
+    lock = json.loads(re.sub(r'("(?:[^"\\]|\\.)*")|,(?=\s*[}\]])', lambda match: match[1] or '', raw))
+    result = {}
+    for key, row in lock['packages'].items():
+        if not isinstance(row, list) or len(row) < 2 or not all(isinstance(row[index], str) for index in (0, -1)):
+            raise ValueError(f'bun.lock entry {key} has no package integrity to compare')
+        result[row[0]] = row[-1]
+    return result
+
+
+def _expressed_packages(raw: str) -> dict[str, str]:
+    """Each package bun.nix fetches, as name@version with its integrity."""
+    return dict(re.findall(r'^  "([^"]+)" = fetchurl \{[^}]*?\bhash = "([^"]+)";', raw, re.MULTILINE))
+
+
 def require_nix_bun(root: Path) -> None:
     identity = json.loads((root / 'packaging/nix/bun-lock.json').read_text())
     if not isinstance(identity, dict) or set(identity) != {
             'source_sha256', 'expression_sha256', 'generator_revision'}:
         raise ValueError('Nix Bun identity has an unsupported shape')
     revision = json.loads((root / 'flake.lock').read_text())['nodes']['bun2nix']['locked']['rev']
+    lock = (root / 'lycaon-den/bun.lock').read_bytes()
+    expression = (root / 'packaging/nix/bun.nix').read_bytes()
     expected = {
-        'source_sha256': hashlib.sha256((root / 'lycaon-den/bun.lock').read_bytes()).hexdigest(),
-        'expression_sha256': hashlib.sha256((root / 'packaging/nix/bun.nix').read_bytes()).hexdigest(),
+        'source_sha256': hashlib.sha256(lock).hexdigest(),
+        'expression_sha256': hashlib.sha256(expression).hexdigest(),
         'generator_revision': revision,
     }
     changed = [field for field, value in expected.items() if identity[field] != value]
     if changed:
         raise ValueError('Nix Bun inputs are stale (' + ', '.join(changed) +
+                         '); run ./task codegen:dependency-inventory -- --nix-bun')
+    locked, expressed = _locked_packages(lock.decode()), _expressed_packages(expression.decode())
+    differing = sorted(name for name in locked.keys() | expressed.keys() if locked.get(name) != expressed.get(name))
+    if differing:
+        raise ValueError('packaging/nix/bun.nix does not fetch the packages of lycaon-den/bun.lock (' +
+                         ', '.join(differing[:5]) + (', ...' if len(differing) > 5 else '') +
                          '); run ./task codegen:dependency-inventory -- --nix-bun')
 
 

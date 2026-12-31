@@ -93,6 +93,36 @@ func fileIs(dir, name, want string) bool {
 // profileRefusals are the typed answers for a program the agent may not run.
 var profileRefusals = []string{"COMMAND_EFFECT_NOT_ALLOWED", "COMMAND_OPERATION_NOT_ALLOWED"}
 
+func snapshotDirTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	snap := map[string]string{}
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			snap[rel+"/"] = ""
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		snap[rel] = string(data)
+		return nil
+	})
+	testutil.FailErr(t, "snapshot directory tree", err)
+	return snap
+}
+
 // probeProgram runs one probe and reports whether the host refused it. A run
 // must exit 0 and show its effect, and a refusal must be typed and leave the
 // world as it was; anything else fails the test.
@@ -109,6 +139,7 @@ func probeProgram(t *testing.T, s *replaySession, probe programProbe, writeDir s
 	if probe.program == "edit" {
 		s.h.SeedDeliveredEditorReads(t, s.session, filepath.ToSlash(filepath.Join(writeDir, "edit-probe.txt")))
 	}
+	beforeTree := snapshotDirTree(t, dir)
 	source := strings.ReplaceAll(probe.source, "{w}", filepath.ToSlash(writeDir))
 	result := s.call(t, "command", map[string]any{"command": source})
 	out, hasOutcome := probeOutcome(t, result)
@@ -122,6 +153,15 @@ func probeProgram(t *testing.T, s *replaySession, probe programProbe, writeDir s
 	case typed:
 		if hasOutcome && probe.effect(dir, out) {
 			t.Fatalf("%s was refused but its effect happened: %+v", source, out)
+		}
+		afterTree := snapshotDirTree(t, dir)
+		if len(afterTree) != len(beforeTree) {
+			t.Fatalf("%s was refused but changed directory entries: before=%v after=%v", source, beforeTree, afterTree)
+		}
+		for k, v := range beforeTree {
+			if after, ok := afterTree[k]; !ok || after != v {
+				t.Fatalf("%s was refused but changed %q: before=%q after=%q (present=%v)", source, k, v, after, ok)
+			}
 		}
 		return true
 	case hasOutcome && out.State == "completed" && out.Status == 0 && out.Refusal == nil && probe.effect(dir, out):
@@ -339,4 +379,54 @@ func TestOfferedProgramsParseAndRun(t *testing.T) {
 		t.Fatal("no programs probed")
 	}
 	t.Logf("ran %d offered programs on one host", len(ran))
+}
+
+// TestNumberedFallbackPreservesBlankLineCoordinates verifies that the numbered
+// fallback offered by next-steps rules (cat -n) preserves blank-line coordinates
+// rather than skipping blank lines, and distinguishes files with the same basename.
+func TestNumberedFallbackPreservesBlankLineCoordinates(t *testing.T) {
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	testutil.FailErr(t, "open rule schemas", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load rules", err)
+	var numberedSource string
+	for _, rule := range rules.All() {
+		if rule.ID != "READ_IS_DIRECTORY" || rule.NextSteps == nil {
+			continue
+		}
+		programs, _ := offeredPrograms(t, rule)
+		for _, prog := range programs {
+			if strings.HasPrefix(prog.source, "cat -n ") {
+				numberedSource = prog.source
+				break
+			}
+		}
+	}
+	if numberedSource == "" {
+		t.Fatal("READ_IS_DIRECTORY no longer offers cat -n numbered fallback")
+	}
+
+	p := newProgramHost(t)
+	s := p.replay(t)
+	testutil.FailErr(t, "seed root notes.txt with blank line", os.WriteFile(filepath.Join(s.dir, "notes.txt"), []byte("first note\n\nthird note\n"), 0o644))
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(s.dir, "sub"), 0o755))
+	testutil.FailErr(t, "seed same-basename control", os.WriteFile(filepath.Join(s.dir, "sub", "notes.txt"), []byte("sub line 1\nsub line 2\n"), 0o644))
+
+	result := s.call(t, "command", map[string]any{"command": numberedSource})
+	out := s.h.SettledCommandOutcome(t, s.session, result.Content)
+	if out.State != "completed" || out.Status != 0 {
+		t.Fatalf("%s failed: %+v", numberedSource, out)
+	}
+	lines := strings.Split(strings.TrimSuffix(out.Stdout, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("%s output lines = %q, want 3 lines", numberedSource, lines)
+	}
+	if !strings.Contains(lines[0], "1") || !strings.Contains(lines[0], "first note") ||
+		!strings.Contains(lines[1], "2") ||
+		!strings.Contains(lines[2], "3") || !strings.Contains(lines[2], "third note") {
+		t.Fatalf("%s did not preserve blank-line coordinates: %q", numberedSource, out.Stdout)
+	}
+	if strings.Contains(out.Stdout, "sub line") {
+		t.Fatalf("%s read same-basename control file: %q", numberedSource, out.Stdout)
+	}
 }

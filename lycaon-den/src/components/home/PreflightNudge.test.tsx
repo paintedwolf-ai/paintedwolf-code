@@ -277,4 +277,22 @@ describe("PreflightNudge", () => {
     await findByTestId(second.baseElement as HTMLElement, "preflight-nudge");
     expect(second.getByText("Low disk space")).toBeTruthy();
   });
+
+  it("reveals the next non-catastrophic probe after dismissing the first one", async () => {
+    setPreflightReport(
+      report(
+        { id: "git_engine", status: "degraded", tier: "non_catastrophic", code: "GIT_ENGINE_UNAVAILABLE", title: "Bundled git engine unavailable", message: "m1" },
+        { id: "disk_space", status: "degraded", tier: "non_catastrophic", code: "DISK_SPACE_LOW", title: "Low disk space", message: "m2" },
+      ),
+    );
+    const view = render(() => <PreflightNudge />);
+    const card = await findByTestId(view.baseElement as HTMLElement, "preflight-nudge");
+    expect(card.textContent).toContain("Bundled git engine unavailable");
+
+    card.querySelector<HTMLElement>('[data-testid="system-nudge-dismiss"]')?.click();
+    await waitFor(() => {
+      const next = view.baseElement.querySelector('[data-testid="preflight-nudge"]');
+      expect(next?.textContent).toContain("Low disk space");
+    });
+  });
 });

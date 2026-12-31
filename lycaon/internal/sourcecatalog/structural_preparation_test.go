@@ -152,11 +152,7 @@ func TestRecursiveWaitRetainsCompletionSupersededBeforeHandoff(t *testing.T) {
 	waiting := &structuralWaitingContext{Context: deadline, waiting: make(chan struct{})}
 	result := make(chan error, 1)
 	go func() { result <- catalog.observeSubtree(waiting, "p", root, ".") }()
-	select {
-	case <-waiting.waiting:
-	case <-deadline.Done():
-		t.Fatal("recursive waiter did not start")
-	}
+	testutil.AwaitClosed(t, "recursive waiter did not start", waiting.waiting)
 	publish := func(names []string, directories bool) {
 		t.Helper()
 		pin, err := store.retainGeneration(headGeneration, true)

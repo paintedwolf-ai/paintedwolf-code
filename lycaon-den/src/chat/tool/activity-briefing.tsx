@@ -16,7 +16,16 @@ import { BRIEFING_ATTEMPT_STATUS, COMMAND_ACTIVITY_STATE } from "../../api/vocab
 export function activityBriefingTarget(part: ToolPartView, sessionId: string | undefined): BriefingTarget | null {
   if (!sessionId) return null;
   const activity = part.commandActivity;
-  if (!activity) return { profileId: "tool_activity", ref: { session_id: sessionId, tool_call_ids: [part.toolCallId] } };
+  if (!activity) {
+    return {
+      profileId: "tool_activity",
+      ref: {
+        session_id: sessionId,
+        tool_call_ids: [part.toolCallId],
+        ...(part.status ? { activity_revision: part.status } : {}),
+      },
+    };
+  }
   const members: { program_id: string; activity_id: string }[] = [];
   let index = 0;
   for (const call of activity.calls) {

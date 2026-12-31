@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -330,7 +331,7 @@ func (l *toolInvocations) toolResultMessage(toolName, toolCallID, assistantMessa
 	toolResult.Tool = toolName
 	toolResult.ToolCallID = strings.TrimSpace(toolCallID)
 	toolResult.AssistantMessageID = strings.TrimSpace(assistantMessageID)
-	toolResult.ToolArgs = toolArgs
+	toolResult.ToolArgs = jsonvalue.CloneMap(toolArgs)
 	return api.Message{
 		ID:         uuid.NewString(),
 		Role:       api.MessageRoleTool,

@@ -131,6 +131,7 @@ class CoverProfileMergeTests(unittest.TestCase):
                 f"{MODULE}/internal/prompts/render.go:10.1,15.2 4 3\n"
                 f"{MODULE}/internal/prompts/render.go:20.1,25.2 3 1\n"
                 f"{MODULE}/internal/prompts/render.go:30.1,35.2 5 0\n"
+                f"{MODULE}/internal/prompts/linked_only.go:1.1,9.2 20 1\n"
                 f"{MODULE}/test/contract/invariants/helper.go:1.1,2.1 2 1\n",
                 encoding="utf-8",
             )
@@ -139,14 +140,15 @@ class CoverProfileMergeTests(unittest.TestCase):
             )
             self.assertEqual(summary["baseline_total"], 12)
             self.assertEqual(summary["baseline_covered"], 4)
-            self.assertEqual(summary["merged_total"], 12)
-            self.assertEqual(summary["merged_covered"], 7)
-            self.assertEqual(summary["snib_incremental_statements"], 3)
+            self.assertEqual(summary["merged_total"], 32)
+            self.assertEqual(summary["merged_covered"], 27)
+            self.assertEqual(summary["snib_incremental_statements"], 23)
             pkg = summary["packages"][f"{MODULE}/internal/prompts"]
-            self.assertEqual(pkg["total"], 12)
+            self.assertEqual(pkg["total"], 32)
             self.assertEqual(pkg["baseline_covered"], 4)
-            self.assertEqual(pkg["merged_covered"], 7)
-            self.assertEqual(pkg["snib_delta"], 3)
+            self.assertEqual(pkg["merged_covered"], 27)
+            self.assertEqual(pkg["snib_delta"], 23)
+            self.assertEqual(pkg["merged_percent"], 84.38)
             # Zero-hit block is preserved in merged output; out-of-scope test package is excluded.
             merged_text = out.read_text(encoding="utf-8")
             self.assertIn("render.go:30.1,35.2 5 0", merged_text)
@@ -165,6 +167,11 @@ class CoverProfileMergeTests(unittest.TestCase):
             empty.write_text("", encoding="utf-8")
             with self.assertRaises(ValueError):
                 snib_coverage.merge_coverprofiles(base, [empty], out)
+
+            header_only = Path(tmp) / "header_only.out"
+            header_only.write_text("mode: atomic\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                snib_coverage.merge_coverprofiles(base, [header_only], out)
 
             conflict = Path(tmp) / "conflict.out"
             conflict.write_text(f"mode: atomic\n{MODULE}/internal/p/a.go:1.1,2.1 5 1\n", encoding="utf-8")

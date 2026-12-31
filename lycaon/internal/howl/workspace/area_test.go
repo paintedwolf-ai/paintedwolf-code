@@ -142,6 +142,11 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 	if listed, err := moving.Visible(t.Context()); err != nil || !slices.Equal(listed[1:], moving.Entries()) || len(listed) != 3 {
 		t.Fatalf("listed while a folder moves %+v: %v", listed, err)
 	}
+	r.Roots[1].Visible = false
+	if listed, err := moving.Visible(t.Context()); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("listed a moving folder after it was taken away %+v: %v", listed, err)
+	}
+	r.Roots[1].Visible = true
 	r.Roots[1].Frozen = false
 	r.Roots[1].Authority = "other path"
 	if err := f.Guard(t.Context(), []string{first}, publish); !errors.Is(err, workspace.ErrStale) {
@@ -464,5 +469,23 @@ func TestFrameReorderAndStaleAuthority(t *testing.T) {
 	r.Namespace = "db_2"
 	if err := f.Guard(t.Context(), all, func() error { t.Fatal("stale namespace"); return nil }); err == nil {
 		t.Fatal("accepted reassigned namespace")
+	}
+
+	// A folder taken away (Visible=false) must not be listed by Visible(ctx),
+	// whereas a frozen or unread folder remains listed.
+	r.Namespace = ""
+	r.Roots = []workspace.Root{a, b}
+	r.Generation++
+	fVisible := captureWith(t, l, r)
+	r.Roots[0].Visible = false
+	r.Generation++
+	if listed, err := fVisible.Visible(t.Context()); err == nil {
+		t.Fatalf("Visible listed a taken-away folder: %+v", listed)
+	}
+	r.Roots[0].Visible = true
+	r.Roots[0].Unread = "permission denied"
+	r.Generation++
+	if listed, err := fVisible.Visible(t.Context()); err != nil || len(listed) != 3 {
+		t.Fatalf("Visible failed for unread folder: listed=%+v err=%v", listed, err)
 	}
 }

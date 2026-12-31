@@ -263,19 +263,18 @@ var templates = []invariants.Invariant{{
 					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos()) + ":Compile"}, "pongoplain.Compile is handed assembled template source; pass the authored body and branch in Go")
 				}
 			}, compileTarget)
-			if !hasPongo {
-				continue
+			if hasPongo {
+				r.PackageRefs(f, f.Syntax(), pongoPkg, func(ref invariants.Reference) {
+					if ref.ObjKind == invariants.ObjType {
+						return
+					}
+					switch pongo.Scope().Lookup(ref.Object.Name).(type) {
+					case *types.TypeName, *types.Const:
+						return
+					}
+					r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "pongo2.%s bypasses the template ceiling", ref.Object.Name)
+				})
 			}
-			r.PackageRefs(f, f.Syntax(), pongoPkg, func(ref invariants.Reference) {
-				if ref.ObjKind == invariants.ObjType {
-					return
-				}
-				switch pongo.Scope().Lookup(ref.Object.Name).(type) {
-				case *types.TypeName, *types.Const:
-					return
-				}
-				r.ReportAt(ref.Pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(ref.Pos) + ":" + ref.Object.Name}, "pongo2.%s bypasses the template ceiling", ref.Object.Name)
-			})
 			r.CallsTo(f, f.Syntax(), invariants.ReportUse("template method used as a value, its arguments cannot be checked"), func(call *ast.CallExpr, id invariants.Identity) {
 				key := f.Site(call.Pos()) + ":" + id.Name
 				switch id.Recv {

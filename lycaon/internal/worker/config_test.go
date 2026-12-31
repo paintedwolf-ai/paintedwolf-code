@@ -130,6 +130,15 @@ func TestDraftScratchEnqueuePersistsWorkspaceRootID(t *testing.T) {
 	if err := store.InsertTask(context.Background(), task); err != nil {
 		testutil.FailErr(t, "InsertTask", err)
 	}
+	reloaded, found, err := NewSQLServices(sqlDB, 1).Tasks.ReadTask(t.Context(), task.ID)
+	testutil.FailErr(t, "ReadTask after InsertTask", err)
+	if !found || reloaded == nil {
+		t.Fatalf("ReadTask(%q) not found", task.ID)
+	}
+	if reloaded.WorkspaceRootID != rootID || reloaded.WorkspacePath != scratch {
+		t.Fatalf("reloaded task = (root_id=%q, path=%q), want (%q, %q)",
+			reloaded.WorkspaceRootID, reloaded.WorkspacePath, rootID, scratch)
+	}
 }
 
 func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {

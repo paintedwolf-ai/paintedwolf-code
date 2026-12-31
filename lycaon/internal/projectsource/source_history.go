@@ -461,9 +461,13 @@ func nativeCreationHistory(original sourceMutationPlan) (sourceHistoryPlans, err
 	if target == "" {
 		target = original.ToAbs
 	}
-	identity, err := fspath.EntryIdentity(target)
-	if err != nil {
-		return sourceHistoryPlans{}, err
+	// Undo moves the entry this operation published, never a later occupant.
+	identity := original.DestinationIdentity
+	if identity == "" {
+		var err error
+		if identity, err = fspath.EntryIdentity(target); err != nil {
+			return sourceHistoryPlans{}, err
+		}
 	}
 	undo := sourceMutationPlan{
 		sourceMutationAttribution: sourceMutationAttribution{ProjectID: original.ProjectID, WorkspaceID: original.WorkspaceID, BranchID: original.BranchID},

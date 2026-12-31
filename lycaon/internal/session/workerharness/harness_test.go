@@ -2,6 +2,7 @@ package workerharness
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -260,8 +261,11 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		rec := &fakeInvocationRecorder{beginErr: context.DeadlineExceeded}
 		svc := f.service()
 		svc.SetInvocations(rec)
-		if _, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check"); err == nil {
-			t.Fatal("expected Begin error")
+		if _, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected Begin error wrapping DeadlineExceeded, got %v", err)
+		}
+		if f.call.Identity.WorkerJobID != "" || len(rec.settled) != 0 {
+			t.Fatalf("tool ran or settled despite Begin failure: call=%+v settled=%+v", f.call, rec.settled)
 		}
 	})
 }

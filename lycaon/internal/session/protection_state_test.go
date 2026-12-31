@@ -83,6 +83,31 @@ func TestBuildProtectionStateNamesTheActiveDirectJob(t *testing.T) {
 	if prot.BackgroundDirect[0].ToolCallID != "call-direct-1" {
 		t.Fatalf("tool_call_id = %q", prot.BackgroundDirect[0].ToolCallID)
 	}
+
+	unknownProt := protection.BuildProtectionState("sess-unknown", unknownDirectIPJobsStub{})
+	if unknownProt == nil || len(unknownProt.BackgroundDirect) != 1 {
+		t.Fatalf("unknown liveness prot = %+v", unknownProt)
+	}
+	if unknownProt.BackgroundDirect[0].Status != api.SessionBackgroundDirectStatusUnknown {
+		t.Fatalf("unknown liveness status = %q, want %q", unknownProt.BackgroundDirect[0].Status, api.SessionBackgroundDirectStatusUnknown)
+	}
+	if unknownProt.BackgroundDirect[0].ProcessID != "h-unknown" || unknownProt.BackgroundDirect[0].ToolCallID != "call-unknown" {
+		t.Fatalf("unknown liveness job = %+v", unknownProt.BackgroundDirect[0])
+	}
+}
+
+type unknownDirectIPJobsStub struct{}
+
+func (unknownDirectIPJobsStub) ActiveExecutionJobs(string) []bgprocess.ActiveExecutionJob {
+	return nil
+}
+
+func (unknownDirectIPJobsStub) ActiveDirectIPJobs(string) []bgprocess.ActiveDirectIPJob {
+	return []bgprocess.ActiveDirectIPJob{{
+		Handle:     "h-unknown",
+		ToolCallID: "call-unknown",
+		Status:     api.JobLivenessUnknown,
+	}}
 }
 
 func TestProtectionStateReconstructEmitsOnceWithoutDestinations(t *testing.T) {

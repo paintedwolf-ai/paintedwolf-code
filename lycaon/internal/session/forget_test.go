@@ -89,8 +89,15 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
 
 	progress.TurnStarted(sid)
+	m.Runner.SubmissionState.LeaveOpen(sid, "receipt", func(context.Context) error { return context.DeadlineExceeded })
+	if _, err := m.Runner.SubmissionState.PromptOpen(t.Context(), sid); err == nil {
+		t.Fatal("a receipt that cannot close was not reported before disposal")
+	}
 
 	testutil.FailErr(t, "dispose the chat", m.Resources.Registry.Dispose(t.Context(), resourcelifecycle.SessionScope(sid)))
+	if open, err := m.Runner.SubmissionState.PromptOpen(t.Context(), sid); open || err != nil {
+		t.Errorf("a left open receipt survived disposal: open %v, err %v", open, err)
+	}
 
 	m.Chats.Captures.Capture.RecordPath(t.Context(), checkpoints, sid, "", "after.go")
 	manifest, err := checkpoints.Load(t.Context(), sid, "anchor")

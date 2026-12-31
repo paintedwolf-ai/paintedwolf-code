@@ -466,8 +466,8 @@ func TestRefusedOperationsLeaveTheWorldUnchanged(t *testing.T) {
 
 type toolRecordingClient struct {
 	*llm.MockProvider
-	mu      sync.Mutex
-	offered []string
+	mu       sync.Mutex
+	requests [][]string
 }
 
 func (c *toolRecordingClient) record(req modelcall.CompletionRequest) {
@@ -477,19 +477,24 @@ func (c *toolRecordingClient) record(req modelcall.CompletionRequest) {
 	for _, tool := range req.Tools {
 		names = append(names, tool.Name)
 	}
-	c.offered = names
+	c.requests = append(c.requests, names)
 }
 
 func (c *toolRecordingClient) resetOffered() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.offered = nil
+	c.requests = nil
 }
 
-func (c *toolRecordingClient) lastOffered() []string {
+// witnessOffered returns the tools offered on the first request of the witness
+// turn — the request the refused tool call actually answered.
+func (c *toolRecordingClient) witnessOffered() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]string(nil), c.offered...)
+	if len(c.requests) == 0 {
+		return nil
+	}
+	return append([]string(nil), c.requests[0]...)
 }
 
 func (c *toolRecordingClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -534,7 +539,7 @@ func runWitness(t *testing.T, host *programHost, w refusalWitness, mode refusalM
 	recorder.resetOffered()
 	config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: "witness-1", Name: w.tool, Args: w.args}}
 	promptDeciding(t, s, mode.decide)
-	return before, probe.read(t), s, recorder.lastOffered()
+	return before, probe.read(t), s, recorder.witnessOffered()
 }
 
 // promptDeciding runs one turn and answers every approval card it raises.
@@ -569,6 +574,15 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 	}
 }
 
+// readOnlyUnofferedTools are the witness tools that the read-only profile
+// (path-explorer / explore_readonly) must omit from the model's tool surface.
+var readOnlyUnofferedTools = map[string]bool{
+	"restore_version": true,
+	"code_rewrite":    true,
+	"verify":          true,
+	"terminal_open":   true,
+}
+
 // requireRefusalEvidence shows the cell reached the refusal it names, so an
 // unchanged world is not explained by a witness that never ran.
 func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusalMode, w refusalWitness, offeredTools []string) {
@@ -591,9 +605,9 @@ func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusal
 	}
 	offered := slices.Contains(offeredTools, w.tool)
 	result, ok := findWitnessResult(t, s)
-	if !offered {
-		if !mode.readOnly {
-			t.Fatalf("%s under %s: tool %q was not offered in request (offered=%v)", w.covers, mode.name, w.tool, offeredTools)
+	if mode.readOnly && readOnlyUnofferedTools[w.tool] {
+		if offered {
+			t.Fatalf("%s under %s: read-only profile must omit tool %q from offered tools (offered=%v)", w.covers, mode.name, w.tool, offeredTools)
 		}
 		if ok {
 			t.Fatalf("%s under %s: unoffered tool %q unexpectedly produced a result: %s", w.covers, mode.name, w.tool, describeWitness(t, s, w))
@@ -605,6 +619,9 @@ func requireRefusalEvidence(t *testing.T, s *commandProgramSession, mode refusal
 			t.Fatalf("%s under %s left %d receipts for unoffered tool", w.covers, mode.name, receipts)
 		}
 		return
+	}
+	if !offered {
+		t.Fatalf("%s under %s: tool %q was not offered in the witness request (offered=%v)", w.covers, mode.name, w.tool, offeredTools)
 	}
 	if !ok {
 		t.Fatalf("%s under %s: tool %q was offered in request but witness-1 produced no result", w.covers, mode.name, w.tool)

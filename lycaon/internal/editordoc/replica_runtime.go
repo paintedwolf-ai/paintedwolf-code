@@ -16,11 +16,17 @@ import (
 
 const replicaCacheCapacity = 32
 
+type replicaEngine interface {
+	Call(ctx context.Context, request documentcore.Request) (documentcore.Snapshot, error)
+	Closed() bool
+	Close(context.Context) error
+}
+
 // Replica runtime state is speculative until its matching document revision
 // commits. A mismatch reloads the accepted checkpoint and journal.
 type replicaRuntime struct {
 	mu        sync.Mutex
-	engine    *documentcore.Engine
+	engine    replicaEngine
 	newEngine func(context.Context) (*documentcore.Engine, error)
 	next      uint32
 	entries   map[string]*replicaEntry

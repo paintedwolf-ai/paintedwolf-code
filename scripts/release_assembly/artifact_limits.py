@@ -13,7 +13,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "scripts"))
 from release_distribution_contract.platforms import supported_platforms
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 LIMITS = Path(__file__).resolve().parents[2] / "packaging/update-limits.json"
 

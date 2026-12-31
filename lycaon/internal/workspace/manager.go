@@ -193,6 +193,7 @@ type Preparation struct {
 type branchViewState struct {
 	selection WorkspaceStrategySelection
 	views     []*adapter.PreparedView
+	losses    releaseLosses
 	// writers records processes for a mounted view, whose settlement names them.
 	writers *recovery.Coordinator
 }
@@ -301,7 +302,7 @@ func (m *Manager) forgetBranchViews(branchRoot string) {
 
 // releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
 // A view that fails stays recorded with its data in custody, and the caller keeps the branch.
-func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string) (map[string]bool, error) {
+func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string, losses *releaseLosses) (map[string]bool, error) {
 	key := filepath.Clean(branchRoot)
 	m.viewsMu.Lock()
 	st, ok := m.views[key]
@@ -310,13 +311,17 @@ func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string) (ma
 	if !ok || st.selection.Adapter == nil {
 		return settled, nil
 	}
+	// The binding can still name a view released before a sibling failed.
+	for _, receipt := range st.losses {
+		settled[receipt.ViewID] = true
+	}
 	remaining := make([]*adapter.PreparedView, 0, len(st.views))
 	var errs []error
 	for _, v := range st.views {
 		if v == nil {
 			continue
 		}
-		if err := releaseAdapterView(ctx, st.selection.Adapter, v.ViewID); err != nil {
+		if err := releaseAdapterView(ctx, st.selection.Adapter, v.ViewID, &st.losses); err != nil {
 			errs = append(errs, err)
 			remaining = append(remaining, v)
 			continue
@@ -330,6 +335,7 @@ func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string) (ma
 	}
 	m.viewsMu.Lock()
 	defer m.viewsMu.Unlock()
+	*losses = append(*losses, st.losses...)
 	if len(remaining) > 0 {
 		st.views = remaining
 		m.views[key] = st
@@ -343,7 +349,7 @@ func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string) (ma
 
 // releaseAdapterView releases one view and requires proof it settled. A view the adapter no longer
 // holds has nothing left to release.
-func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string) error {
+func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string, losses *releaseLosses) error {
 	receipt, err := adp.Release(context.WithoutCancel(ctx), viewID)
 	var adapterErr *adapter.AdapterError
 	if errors.As(err, &adapterErr) && adapterErr.ReasonCode == adapter.ReasonViewNotFound {
@@ -355,6 +361,7 @@ func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string)
 	if !receipt.Settled {
 		return fmt.Errorf("adapter %s left view %s unsettled: %s", adp.ID(), viewID, receipt.ReasonCode)
 	}
+	losses.record(receipt)
 	return nil
 }
 

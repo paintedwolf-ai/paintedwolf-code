@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,8 +72,8 @@ func (s *Service) PlanFromBlueprint(ctx context.Context, req SeedRequest) (SeedR
 	if err != nil {
 		return SeedResult{}, err
 	}
-	legs, err := ParseBlueprintLegs(planDoc)
-	var graph *GraphError
+	legs, err := ParseBlueprintLegsApproved(planDoc)
+	var graph *plantasks.GraphError
 	if errors.As(err, &graph) {
 		reject := blueprintReject(tool, graph.Reason, path)
 		if graph.Task != "" {
@@ -106,7 +107,7 @@ func (s *Service) reconcileBlueprintLegs(
 	ctx context.Context,
 	req SeedRequest,
 	blueprintPath, revision, baseSHA, runID, phase string,
-	legs []LegSpec,
+	legs []plantasks.LegSpec,
 	existing []workerrecords.Worker,
 ) (SeedResult, error) {
 	sessionWorkers, err := s.records.Workers(ctx, req.Actor)
@@ -117,7 +118,7 @@ func (s *Service) reconcileBlueprintLegs(
 	for _, w := range sessionWorkers {
 		takenNames[w.Name] = true
 	}
-	wantByWorkID := make(map[string]LegSpec, len(legs))
+	wantByWorkID := make(map[string]plantasks.LegSpec, len(legs))
 	for _, leg := range legs {
 		wantByWorkID[leg.WorkID] = leg
 	}
@@ -188,20 +189,40 @@ func (s *Service) reconcileBlueprintLegs(
 		w := openByWorkID[leg.WorkID]
 		rounds := roundsByWorker[w.ID]
 		afterNames := make([]string, 0, len(leg.DependsOn))
+		afterIDs := make([]string, 0, len(leg.DependsOn))
 		for _, depID := range leg.DependsOn {
 			if producer, ok := openByWorkID[depID]; ok {
 				afterNames = append(afterNames, producer.Name)
+				afterIDs = append(afterIDs, producer.ID)
 			}
 		}
 		slices.Sort(afterNames)
-		if len(rounds) == 0 && !unchanged[w.ID] && len(afterNames) > 0 {
-			spec := legWorkerSpec(leg, blueprintPath, revision, baseSHA, runID, phase)
-			op := workerrecords.Op{ID: fmt.Sprintf("%s:deps:%s", req.OperationID, leg.WorkID)}
-			updated, uErr := s.records.UpdatePlanned(ctx, req.Actor, op, w.ID, spec, afterNames)
-			if uErr != nil {
-				return SeedResult{}, uErr
+		slices.Sort(afterIDs)
+		if len(rounds) == 0 && len(afterNames) > 0 {
+			needsDeps := !unchanged[w.ID]
+			if !needsDeps {
+				deps, dErr := s.records.Dependencies(ctx, req.Actor, w.ID)
+				if dErr != nil {
+					return SeedResult{}, dErr
+				}
+				haveIDs := make([]string, 0, len(deps))
+				for _, d := range deps {
+					if d.ProducerWorkerID != "" {
+						haveIDs = append(haveIDs, d.ProducerWorkerID)
+					}
+				}
+				slices.Sort(haveIDs)
+				needsDeps = !slices.Equal(haveIDs, afterIDs)
 			}
-			w = updated
+			if needsDeps {
+				spec := legWorkerSpec(leg, blueprintPath, revision, baseSHA, runID, phase)
+				op := workerrecords.Op{ID: fmt.Sprintf("%s:deps:%s", req.OperationID, leg.WorkID)}
+				updated, uErr := s.records.UpdatePlanned(ctx, req.Actor, op, w.ID, spec, afterNames)
+				if uErr != nil {
+					return SeedResult{}, uErr
+				}
+				w = updated
+			}
 		}
 		outLegs = append(outLegs, SeededLeg{
 			WorkID:       leg.WorkID,
@@ -225,7 +246,7 @@ func (s *Service) reconcileBlueprintLegs(
 	}, nil
 }
 
-func legWorkerSpec(leg LegSpec, blueprintPath, revision, baseSHA, runID, phase string) workerrecords.WorkerSpec {
+func legWorkerSpec(leg plantasks.LegSpec, blueprintPath, revision, baseSHA, runID, phase string) workerrecords.WorkerSpec {
 	return workerrecords.WorkerSpec{
 		AgentType:         leg.AgentType,
 		ScopeMode:         leg.ScopeMode,

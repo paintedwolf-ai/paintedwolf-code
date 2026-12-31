@@ -135,3 +135,37 @@ func TestBlueprintDeleteRefusesSwappedAncestorSymlink(t *testing.T) {
 		t.Fatalf("sentinel missing after leaf symlink delete: %v", statErr)
 	}
 }
+
+func TestUnreadableFolderHidesOnlyItsOwnBlueprints(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("folder permissions do not bind root")
+	}
+	projectDir := t.TempDir()
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	ctx := t.Context()
+	locked, err := mgr.Create(ctx, "p1", "Locked", ConventionPath("a-locked/plan.md"), "", "# Locked\n")
+	testutil.FailErr(t, "create blueprint in the folder to lock", err)
+	lockedDir := filepath.Join(projectDir, filepath.FromSlash(BlueprintsDir()), "a-locked")
+	t.Cleanup(func() { testutil.FailErr(t, "unlock folder", os.Chmod(lockedDir, 0o700)) })
+	testutil.FailErr(t, "lock folder", os.Chmod(lockedDir, 0))
+
+	// With nothing else to show, an empty list would claim there are no blueprints.
+	if items, _, err := mgr.List(ctx, "p1"); !errors.Is(err, ErrFolderUnread) {
+		t.Fatalf("List with only an unreadable folder = (%+v, %v), want ErrFolderUnread", items, err)
+	}
+
+	open, err := mgr.Create(ctx, "p1", "Open", ConventionPath("open.md"), "", "# Open\n")
+	testutil.FailErr(t, "create readable blueprint", err)
+	items, _, err := mgr.List(ctx, "p1")
+	testutil.FailErr(t, "list beside an unreadable folder", err)
+	if len(items) != 1 || items[0].Path != open.Path {
+		t.Fatalf("List = %+v, want only %s", items, open.Path)
+	}
+	if got, err := mgr.PathForID(ctx, "p1", open.ID); err != nil || got != open.Path {
+		t.Fatalf("PathForID(readable) = (%q, %v), want %q", got, err, open.Path)
+	}
+	if _, err := mgr.PathForID(ctx, "p1", locked.ID); !errors.Is(err, ErrFolderUnread) {
+		t.Fatalf("PathForID(unreadable) error = %v, want ErrFolderUnread instead of not found", err)
+	}
+}

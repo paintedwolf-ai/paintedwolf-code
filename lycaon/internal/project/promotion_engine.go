@@ -527,8 +527,12 @@ func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *P
 		return false, nil
 	}
 	if err := e.remove(tree, survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
-		if errors.Is(err, fseffect.ErrPostcondition) || errors.Is(err, fseffect.ErrUnsupported) {
-			return false, nil
+		// A refusal alone leaves the draft in place. A joined restore or
+		// rescue error also tells the user where their changes ended up.
+		for _, refusal := range []error{fseffect.ErrPostcondition, fseffect.ErrUnsupported} {
+			if errorTreeAll(err, nil, func(leaf error) bool { return errors.Is(leaf, refusal) }) {
+				return false, nil
+			}
 		}
 		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
@@ -614,6 +618,9 @@ func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(promotion *Pro
 	if destinationExists {
 		return fmt.Errorf("both promotion destination and reservation exist")
 	}
+	if err := verifyReservedDestinationIdentity(promotion); err != nil {
+		return err
+	}
 	if err := e.files.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
 		return fmt.Errorf("restore promotion destination: %w", err)
 	}
@@ -645,6 +652,9 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 		}
 		if stageExists && destinationExists {
 			return fmt.Errorf("installed promotion cannot restore its destination")
+		}
+		if err := verifyReservedDestinationIdentity(promotion); err != nil {
+			return err
 		}
 		if destinationExists {
 			if err := e.files.Rename(promotion.DestinationPath, promotion.StagePath); err != nil {
@@ -681,6 +691,24 @@ func preparedCopyRemovedForCancel(p *Promotion) bool {
 	state, err := loadStageState(p)
 	return err == nil && state != nil && state.Removal != nil &&
 		filepath.Clean(state.StagePath) == filepath.Clean(p.StagePath)
+}
+
+// verifyReservedDestinationIdentity confirms that the folder waiting at the
+// reservation path is still the original chosen folder recorded before the
+// first rename. Without a matching stored identity, recovery refuses rather
+// than moving an unrelated folder into the chosen destination.
+func verifyReservedDestinationIdentity(promotion *Promotion) error {
+	if promotion.DestinationIdentity == "" {
+		return fmt.Errorf("reserved folder %s cannot be verified for %s without stored destination identity; both paths were preserved", promotion.ReservationPath, promotion.DestinationPath)
+	}
+	identity, err := fspath.EntryIdentity(promotion.ReservationPath)
+	if err != nil {
+		return fmt.Errorf("inspect reserved folder %s for %s: %w", promotion.ReservationPath, promotion.DestinationPath, err)
+	}
+	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
+		return fmt.Errorf("reserved folder %s does not match original destination %s; both paths were preserved", promotion.ReservationPath, promotion.DestinationPath)
+	}
+	return nil
 }
 
 // requireChosenFolderRestored confirms that the chosen empty folder from before

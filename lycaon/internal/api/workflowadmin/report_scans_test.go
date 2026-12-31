@@ -2,9 +2,12 @@ package workflowadmin
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/project"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,7 +31,7 @@ func TestSummarizeScans_RulesAndCoverage(t *testing.T) {
 		},
 	}}
 
-	rows, rules, scan, head := summarizeScans(scans)
+	rows, rules, scan, head := summarizeScans(scans, nil)
 	// The info row falls below the listing floor: it is counted, not listed.
 	if len(rows) != 2 || head != "a1b2c3d" {
 		t.Fatalf("rows = %+v head = %q, want only the rows at or above the floor", rows, head)
@@ -74,7 +77,7 @@ func TestSummarizeScans_BudgetTakesTheMostSevereAcrossScans(t *testing.T) {
 		}}},
 	}
 
-	rows, rules, scan, _ := summarizeScans(scans)
+	rows, rules, scan, _ := summarizeScans(scans, nil)
 	if len(rows) != maxListedScanGroups {
 		t.Fatalf("rows = %d, want the budget exactly", len(rows))
 	}
@@ -106,7 +109,7 @@ func TestSummarizeScans_RuleDescriptionIsOneSentenceOnOneLine(t *testing.T) {
 				"```\nfunc SafeTransport() {}\n```",
 			Locations: []wire.SecurityFindingLocation{{URI: "a.go", StartLine: 1}},
 		}},
-	}})
+	}}, nil)
 	if len(rules) != 1 {
 		t.Fatalf("rules = %+v, want one", rules)
 	}
@@ -130,11 +133,55 @@ func TestSummarizeScans_NoSharedDescriptionWhenMessagesDiffer(t *testing.T) {
 			{RuleID: "sca.advisory", Level: wire.FindingLevelHigh, Message: "CVE-2026-2 in libbar",
 				Locations: []wire.SecurityFindingLocation{{URI: "go.mod", StartLine: 9}}},
 		},
-	}})
+	}}, nil)
 	if len(rules) != 1 || rules[0].Description != "" {
 		t.Fatalf("rules = %+v, want no shared description when the rows differ", rules)
 	}
 	if rules[0].Scanner != "osv" {
 		t.Fatalf("rule scanner = %q, want the scan's scanner when the finding names none", rules[0].Scanner)
+	}
+}
+
+// One finding in two folders is listed once per folder, with the folder named.
+func TestSummarizeScans_NamesTheFolderOfEachRule(t *testing.T) {
+	finding := wire.SecurityFinding{RuleID: "rule", Level: wire.FindingLevelHigh,
+		Locations: []wire.SecurityFindingLocation{{URI: "main.go", StartLine: 1}}}
+	_, rules, _, _ := summarizeScans([]wire.CodeScan{
+		{ScannerID: "opengrep", CanonicalPath: "/work/api", Findings: []wire.SecurityFinding{finding}},
+		{ScannerID: "opengrep", CanonicalPath: "/work/web", Findings: []wire.SecurityFinding{finding}},
+	}, nil)
+	if len(rules) != 2 {
+		t.Fatalf("rules = %+v, want one per folder", rules)
+	}
+	folders := []string{rules[0].Folder, rules[1].Folder}
+	slices.Sort(folders)
+	if !slices.Equal(folders, []string{"api", "web"}) {
+		t.Fatalf("folders = %v, want api and web", folders)
+	}
+}
+
+func TestScannedFolderNamesTellFoldersOfOneNameApart(t *testing.T) {
+	roots := []project.Root{{Path: "/work/one/api", Label: "api"}, {Path: "/work/two/api", Label: "api-2"}}
+	for _, tc := range []struct {
+		name    string
+		folders []string
+		roots   []project.Root
+		want    []string
+	}{
+		{"one folder", []string{"/work/one/api"}, roots, []string{""}},
+		{"attached", []string{"/work/one/api", "/work/two/api"}, roots, []string{"api", "api-2"}},
+		{"one detached", []string{"/work/one/api", "/old/two/api"}, roots, []string{"api", "two/api"}},
+		{"both detached", []string{"/old/x/src/api", "/old/y/src/api"}, nil, []string{"x/src/api", "y/src/api"}},
+	} {
+		var folders []scanfindings.FolderFindings
+		for _, folder := range tc.folders {
+			folders = append(folders, scanfindings.FolderFindings{Folder: folder})
+		}
+		names := scannedFolderNames(folders, tc.roots)
+		for i, folder := range tc.folders {
+			if names[folder] != tc.want[i] {
+				t.Errorf("%s: %s is named %q, want %q", tc.name, folder, names[folder], tc.want[i])
+			}
+		}
 	}
 }

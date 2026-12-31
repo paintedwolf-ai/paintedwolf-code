@@ -1050,4 +1050,37 @@ func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarnes
 			t.Fatalf("primary main.go = %q, want %q", string(raw), origMain)
 		}
 	}
+
+	// Verify the decision persisted and settled the superseded worker on the roster.
+	wantState := workerrecords.ChangeLanded
+	if action == "reject" {
+		wantState = workerrecords.ChangeRejected
+	}
+	disps, err := h.records.Dispositions(ctx, h.coord, h.recordsWorkerIDForJob(t, jobID))
+	testutil.FailErr(t, "read dispositions after decision", err)
+	matchedDisp := false
+	for _, d := range disps {
+		if d.ResultID == handle && d.ChangeState == wantState {
+			matchedDisp = true
+		}
+	}
+	if !matchedDisp {
+		t.Fatalf("persisted dispositions = %+v, want %s=%s", disps, handle, wantState)
+	}
+	afterRoster, err := rosterSrc.Build(ctx, h.parent)
+	testutil.FailErr(t, "build roster after decision", err)
+	for _, row := range afterRoster.Rows {
+		if row.Name == "builder" && row.Result != nil && row.Result.Handle == handle && row.Result.Disposition != wantState {
+			t.Fatalf("roster row not settled after %s: %+v", action, row.Result)
+		}
+	}
+}
+
+func (h *overlayDispositionHarness) recordsWorkerIDForJob(t *testing.T, jobID string) string {
+	t.Helper()
+	var workerID string
+	testutil.FailErr(t, "lookup worker_id for job", h.sqlDB.QueryRowContext(
+		t.Context(), `SELECT worker_id FROM worker_rounds WHERE job_id = ? LIMIT 1`, jobID,
+	).Scan(&workerID))
+	return workerID
 }

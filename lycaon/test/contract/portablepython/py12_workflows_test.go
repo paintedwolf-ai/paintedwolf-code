@@ -883,7 +883,11 @@ assert m is not None and m["status"] == 504
 			t.Fatalf("parsing evidence visited embedded trap URL (%d hits)", trapHits.Load())
 		}
 
-		// 2. Denied workspace read -> DecisionDeny recorded, guest fails cleanly.
+		// 2. Denied workspace read -> DecisionDeny recorded, guest fails cleanly,
+		// and the exact same read succeeds when allowed.
+		const deniedSentinel = "py12-secret-sentinel-value"
+		contractcheck.FailErr(t, "seed secret_denied.txt", os.WriteFile(filepath.Join(ws, "secret_denied.txt"), []byte(deniedSentinel), 0o600))
+		const readSecretCode = `print(open("secret_denied.txt", "r").read())`
 		roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: ws}}
 		respDenied, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 			ExecutionID:  "py12-denied-read",
@@ -892,7 +896,7 @@ assert m is not None and m["status"] == 504
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": `open("secret_denied.txt", "r").read()`},
+			RawArgs:      map[string]any{"code": readSecretCode},
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
@@ -905,6 +909,30 @@ assert m is not None and m["status"] == 504
 		contractcheck.FailErr(t, "execute denied read", err)
 		if respDenied.CleanCompletion {
 			t.Fatalf("denied workspace read unexpectedly completed cleanly")
+		}
+		if strings.Contains(respDenied.Stdout, deniedSentinel) || strings.Contains(respDenied.Stderr, deniedSentinel) {
+			t.Fatalf("denied workspace read leaked file contents")
+		}
+		if respDenied.AdmissionEvidence == nil {
+			t.Fatal("denied workspace read produced no admission evidence")
+		}
+		deniedRecorded := false
+		for _, rec := range respDenied.AdmissionEvidence.Admissions() {
+			if rec.Target.RelPath == "secret_denied.txt" &&
+				rec.Decision == pythonruntime.DecisionDeny &&
+				rec.Reason == "py12_denied_workspace_read" {
+				deniedRecorded = true
+				break
+			}
+		}
+		if !deniedRecorded {
+			t.Fatalf("expected recorded DecisionDeny for secret_denied.txt (reason py12_denied_workspace_read), got %+v", respDenied.AdmissionEvidence.Admissions())
+		}
+
+		// Allowed control: the exact same read succeeds when the policy allows it.
+		respAllowed := runPY12Code(t, svc, ws, "py12-allowed-read", readSecretCode, nil)
+		if !strings.Contains(respAllowed.Stdout, deniedSentinel) {
+			t.Fatalf("allowed read of secret_denied.txt did not return expected content: %q", respAllowed.Stdout)
 		}
 
 		// 3. Recovery: subsequent fresh guest on same Service succeeds cleanly.

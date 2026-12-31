@@ -56,17 +56,17 @@ type recordPathIndex struct {
 	grepLines    map[string]map[int]string // grep kind: path → line → content
 	pathsTouched []string                  // additional normalized paths for ByPath index
 	pathTiers    map[string]string         // normalized path → trust tier at capture
-	rooted       recordPathRoots           // root identity of indexed paths beyond RootID
+	rooted       recordPathRoots           // folders of the indexed paths
 }
 
 // recordPathRoots is the root identity of a record's indexed paths.
 type recordPathRoots struct {
-	// owners maps a stored key to its root when that differs from RootID;
-	// absent entries share RootID and empty values mark unrooted tokens.
-	owners map[string]string
-	// display is each stored key's session-folder token, stamped at write
-	// and load time against the session's active root.
-	display map[string]string
+	// owners maps a stored key to every root it was observed under, unless that
+	// is RootID alone; an empty root marks an unrooted token.
+	owners map[string][]string
+	// display is each file's session-folder token, stamped at write and load
+	// time against the session's active root.
+	display map[PathIdentity]string
 }
 
 // recordURLs is the addresses a result carried beyond its primary URL.

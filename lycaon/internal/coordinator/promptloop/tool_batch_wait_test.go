@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,8 +53,13 @@ func TestSanitizeToolCallsForExecutionPreservesRepeatableStatefulCalls(t *testin
 		{ID: "wo2", Name: "write", Args: map[string]any{"path": "out.txt", "content": "same"}},
 	}
 	got := sanitizeToolCallsForExecution(calls)
-	if len(got) != 7 {
-		t.Fatalf("calls = %d want 7 (distinct stateful calls kept, duplicate ID ts2 and overwrite wo2 dropped): %+v", len(got), got)
+	gotIDs := make([]string, len(got))
+	for i, c := range got {
+		gotIDs[i] = c.ID
+	}
+	wantIDs := []string{"ts1", "ts2", "pa1", "pa2", "w1", "w2", "wo1"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("sanitized IDs = %v, want %v (duplicate ID ts2 and overwrite wo2 dropped)", gotIDs, wantIDs)
 	}
 }
 
@@ -145,15 +151,16 @@ func (s *midTurnLedgerStub) WatchMatches(context.Context, string, time.Time) ([]
 }
 
 type midTurnHarness struct {
-	loop     *PromptLoop
-	ledger   *midTurnLedgerStub
-	appended []api.Message
-	order    []string
-	appendFn func(api.Message) error
-	notices  []string
-	friction int
-	kick     string
-	sess     *api.Session
+	loop           *PromptLoop
+	ledger         *midTurnLedgerStub
+	appended       []api.Message
+	order          []string
+	appendFn       func(api.Message) error
+	notices        []string
+	lastRejectData map[string]map[string]any
+	friction       int
+	kick           string
+	sess           *api.Session
 	// refuseTask makes the dispatch fail its own validation.
 	refuseTask bool
 	// budget is the real grounding budget when a test needs its arithmetic.
@@ -204,6 +211,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 
 			EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
 				h.notices = append(h.notices, gc.Rejection.RejectObservation)
+				h.lastRejectData = gc.RejectData
 				return nil
 			}, CloseoutTrackingDeps: CloseoutTrackingDeps{RecordGroundingFriction: func(context.Context, string) guidance.GroundingFriction {
 				h.friction++
@@ -509,6 +517,41 @@ func TestPendingDispatchCannotBeCitedBesideItsOwnCall(t *testing.T) {
 	}
 	if !guard.DeriveWaitVisibility(out).Unpublished {
 		t.Fatal("withheld text left no debt")
+	}
+}
+
+func TestMidTurnNoteAttachesSameTurnUncreditedReasonAndQuery(t *testing.T) {
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	h := newMidTurnHarness(t, publishingSurface)
+	h.sess.CurrentTurn = 1
+	evidence.ClearUncreditedRecords(h.sess.ID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(h.sess.ID) })
+	evidence.RecordUncreditedRecord(h.sess.ID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "aggregated",
+		DirectQuery:  directQuery,
+		ProgramID:    "prog-mid-1",
+		Turn:         1,
+	})
+	evidence.BindUncreditedCommandHandle(h.sess.ID, "prog-mid-1", "command#1")
+
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	st := midTurnState(t, publishingSurface)
+	st.turnToolPlan = st.turnToolPlan.Promote("command")
+	st.offeredToolNames = append(st.offeredToolNames, "command")
+	st.turnPrograms = basePrograms.WithRecordRelations(func(string, string) bool { return true })
+	toolCalls := []api.ToolCall{{ID: "c1-a", Name: "recall", Args: map[string]any{"path": "a.go"}}}
+	history := []api.Message{midTurnUser(), {
+		ID: "c1", Role: api.MessageRoleAssistant, Visibility: api.MessageVisibilityInternal, Content: "Observed [command#1].", ToolCalls: toolCalls,
+	}}
+	_, err := h.loop.Batch.executeToolCallsInTurn(context.Background(), h.sess, h.sess.ID, toolCalls,
+		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}}, history, "go", "c1", publishingSurface, st)
+	testutil.FailErr(t, "execute batch with uncredited mid-turn note", err)
+
+	data := h.lastRejectData[policycode.MidTurnNoteHandleUnground.String()]
+	if data["citation_uncredited_reason"] != "aggregated" || data["citation_uncredited_query"] != directQuery {
+		t.Fatalf("mid-turn note reject data = %+v, want aggregated + directQuery", data)
 	}
 }
 

@@ -106,7 +106,11 @@ func attachVerdictUncredited(ctx context.Context, sessionID string, currentTurn 
 		return
 	}
 	reach := toolreach.FromContext(ctx)
-	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, eval.UngroundedSample, func(relation, rootID string) bool {
+	candidates := eval.UngroundedHandles
+	if len(candidates) == 0 {
+		candidates = eval.UngroundedSample
+	}
+	if resolved, ok := evidence.ResolveUncreditedCitation(sessionID, currentTurn, candidates, func(relation, rootID string) bool {
 		return reach.RecordRelation(relation, rootID, visibleRoots)
 	}); ok {
 		eval.UncreditedReason = resolved.Reason

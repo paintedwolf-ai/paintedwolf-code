@@ -168,9 +168,16 @@ type InterruptedWorkingRecord struct {
 	InterruptedPhase TransitionPhase           `json:"interrupted_phase"`
 	InterruptedOp    string                    `json:"interrupted_op,omitempty"`
 	AffectedPaths    []layeredfs.QualifiedPath `json:"affected_paths,omitempty"`
-	UnknownScope     bool                      `json:"unknown_scope"`
-	Diagnostic       string                    `json:"diagnostic,omitempty"`
-	CreatedAt        time.Time                 `json:"created_at"`
+	// LinkedPaths names retained files that are the worker's own file under a second name, because no
+	// copy could be made. Until the worker's folder is deleted, a write there changes them too. In a
+	// tree kept whole, RootID is empty and Rel starts at the tree.
+	LinkedPaths []layeredfs.QualifiedPath `json:"linked_paths,omitempty"`
+	// UnkeptPaths names paths where the worker left a socket, pipe or device, of which nothing can be
+	// kept. Paths are given as in LinkedPaths.
+	UnkeptPaths  []layeredfs.QualifiedPath `json:"unkept_paths,omitempty"`
+	UnknownScope bool                      `json:"unknown_scope"`
+	Diagnostic   string                    `json:"diagnostic,omitempty"`
+	CreatedAt    time.Time                 `json:"created_at"`
 }
 
 // MountIdentityRecord binds runtime mount and process facts to a specific worker view.

@@ -399,7 +399,7 @@ func (s *ApprovalStore) grantsLocked(projectID string) []ApprovalGrant {
 		if grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) {
 			continue
 		}
-		if grant.Scope == hitl.ApprovalGrantScopeProject && grant.ProjectID != projectID {
+		if !grant.ToDomain().AppliesInProject(projectID) {
 			continue
 		}
 		out = append(out, grant)

@@ -179,6 +179,7 @@ func (s *Store) openPage(ctx context.Context, actor Actor, workerID string, gene
 	// missed its round stays undelivered and is reported as not applied.
 	var round sql.NullInt64
 	after := int64(0)
+	deliveryGen := generation
 	if recipient == RoleWorker {
 		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
 		if db.IsNoRows(err) {
@@ -188,8 +189,9 @@ func (s *Store) openPage(ctx context.Context, actor Actor, workerID string, gene
 			return Page{}, err
 		}
 		round, after = sql.NullInt64{Int64: r.Ordinal, Valid: true}, r.InstructionLastSeq.Int64
+		deliveryGen = workerDeliveryGeneration(r.Ordinal, generation)
 	}
-	key := db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation}
+	key := db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen}
 	state, err := q.GetWorkerMessageDelivery(ctx, key)
 	if err != nil && !db.IsNoRows(err) {
 		return Page{}, err
@@ -248,12 +250,18 @@ func (s *Store) openPage(ctx context.Context, actor Actor, workerID string, gene
 	}
 	lastSeq := page.Messages[len(page.Messages)-1].Seq
 	if _, err := q.OpenWorkerMessagePage(ctx, db.OpenWorkerMessagePageParams{
-		WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation, PageID: page.ID,
+		WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen, PageID: page.ID,
 		PageFirstSeq: nullInt(rows[0].Seq), PageLastSeq: nullInt(lastSeq), UpdatedAt: s.stamp(),
 	}); err != nil {
 		return Page{}, err
 	}
 	return page, tx.Commit()
+}
+
+const workerDeliveryRoundStride int64 = 1 << 32
+
+func workerDeliveryGeneration(roundOrdinal, generation int64) int64 {
+	return roundOrdinal*workerDeliveryRoundStride + generation
 }
 
 func pageMessages(ctx context.Context, q *db.Queries, workerID string, recipient Role, round sql.NullInt64, after, last int64) ([]Message, bool, error) {
@@ -291,18 +299,29 @@ func (s *Store) CommitPage(ctx context.Context, actor Actor, workerID string, ge
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	w, _, err := loadWorker(ctx, q, actor, workerID)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return err
 	}
+	deliveryGen := generation
+	if sd == sideWorker {
+		r, err := q.GetUnsettledWorkerRound(ctx, w.ID)
+		if db.IsNoRows(err) {
+			return ErrPageStale
+		}
+		if err != nil {
+			return err
+		}
+		deliveryGen = workerDeliveryGeneration(r.Ordinal, generation)
+	}
 	n, err := q.CommitWorkerMessagePage(ctx, db.CommitWorkerMessagePageParams{
-		UpdatedAt: s.stamp(), WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation, PageID: strings.TrimSpace(pageID),
+		UpdatedAt: s.stamp(), WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen, PageID: strings.TrimSpace(pageID),
 	})
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		state, err := q.GetWorkerMessageDelivery(ctx, db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: generation})
+		state, err := q.GetWorkerMessageDelivery(ctx, db.GetWorkerMessageDeliveryParams{WorkerID: w.ID, RecipientSessionID: actor.SessionID, Generation: deliveryGen})
 		if err != nil && !db.IsNoRows(err) {
 			return err
 		}

@@ -1279,12 +1279,6 @@ END;
 
 CREATE INDEX IF NOT EXISTS idx_projects_storage_tier_idle
     ON projects(storage_tier, last_opened_at) WHERE storage_tier = 'hot';
-CREATE INDEX IF NOT EXISTS idx_sessions_active_title
-    ON sessions(project_id, lower(COALESCE(title, '')), id)
-    WHERE parent_session_id IS NULL AND archived_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_sessions_archived_title
-    ON sessions(project_id, lower(COALESCE(title, '')), id)
-    WHERE parent_session_id IS NULL AND archived_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sessions_workspace_root ON sessions(workspace_root_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);
 

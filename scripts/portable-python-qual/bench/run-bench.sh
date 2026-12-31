@@ -66,10 +66,14 @@ CC_VER="$(cc --version 2>/dev/null | head -n 1 || echo none)"
 TOOLCHAIN="${GO_VER}; ${CC_VER}"
 REVISION="$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || echo unknown)"
 if git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if [[ -n "$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)" ]]; then
-    GIT_DIRTY="true"
+  if GIT_STATUS_OUT="$(git -C "${REPO_ROOT}" status --porcelain 2>/dev/null)"; then
+    if [[ -n "${GIT_STATUS_OUT}" ]]; then
+      GIT_DIRTY="true"
+    else
+      GIT_DIRTY="false"
+    fi
   else
-    GIT_DIRTY="false"
+    GIT_DIRTY="true"
   fi
 else
   GIT_DIRTY="true"

@@ -45,6 +45,7 @@ type SQLQueue struct {
 	reads             *TaskReads
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
+	cancelWriteLosses map[string][]string
 	runnable          *runnableSignal
 	changes           *jobChanges
 }
@@ -54,6 +55,41 @@ func (q *SQLQueue) SetCancellationReports(deps ChangeReportDeps) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.cancelReports = deps
+}
+
+func (q *SQLQueue) recordCancelWriteLoss(jobID string, observed []string) []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	existing := q.cancelWriteLosses[jobID]
+	for _, detail := range observed {
+		detail = strings.TrimSpace(detail)
+		if detail == "" {
+			continue
+		}
+		dup := false
+		for _, prev := range existing {
+			if prev == detail {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			existing = append(existing, detail)
+		}
+	}
+	if len(existing) > 0 {
+		if q.cancelWriteLosses == nil {
+			q.cancelWriteLosses = make(map[string][]string)
+		}
+		q.cancelWriteLosses[jobID] = existing
+	}
+	return append([]string(nil), existing...)
+}
+
+func (q *SQLQueue) clearCancelWriteLoss(jobID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.cancelWriteLosses, jobID)
 }
 
 // SetSessionAdmission wires session admission.

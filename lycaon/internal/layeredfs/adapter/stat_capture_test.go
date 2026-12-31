@@ -494,3 +494,115 @@ func TestCancellationStopsACopyInsideAFile(t *testing.T) {
 		t.Fatalf("canceled tree remains: %v", statErr)
 	}
 }
+
+func TestNextCaptureGivesBackModesADeadEngineLent(t *testing.T) {
+	t.Run("nothing given back", func(t *testing.T) { giveBackAfterDeadEngine(t, false, false) })
+	t.Run("folder closed over a lent file", func(t *testing.T) { giveBackAfterDeadEngine(t, true, false) })
+	t.Run("after an engine that died writing its record", func(t *testing.T) { giveBackAfterDeadEngine(t, false, true) })
+}
+
+func giveBackAfterDeadEngine(t *testing.T, folderClosed, cutLine bool) {
+	t.Helper()
+	base := t.TempDir()
+	viewID := "lent-" + filepath.Base(base)
+	request := PrepareRequest{
+		ViewID: viewID, RuntimeDir: filepath.Join(base, "rt"), BackingDir: filepath.Join(base, "backing"),
+		StatManifestPath: filepath.Join(base, "stat-manifest"), PristineDir: filepath.Join(base, "pristine"), CloneFile: copyingClone,
+		TargetRootDirs: map[string]string{"repo": filepath.Join(base, "tree")},
+		Grants:         []RootGrant{{RootID: "repo", Label: "repo", SourcePath: agedTree(t, 2), IsPrimary: true}},
+	}
+	view, err := NewEagerCopyAdapter().Prepare(t.Context(), request)
+	testutil.FailErr(t, "Prepare", err)
+	dir := filepath.Join(view.PrimaryWorkPath, "dir")
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	testutil.FailErr(t, "close file", os.Chmod(filepath.Join(dir, "f00.txt"), 0))
+	testutil.FailErr(t, "close folder", os.Chmod(dir, 0))
+
+	// The engine dies between lending the modes and giving them back.
+	state, _ := lookupEagerViewState(viewID)
+	if cutLine {
+		testutil.FailErr(t, "leave a line cut short", os.WriteFile(state.capture.lentModes, []byte(`{"root":"re`), 0o600))
+	}
+	_, err = state.capture.lendReads(view.Roots)
+	testutil.FailErr(t, "lend reads", err)
+	for _, rel := range []string{"dir", "dir/f00.txt"} {
+		info, err := os.Lstat(filepath.Join(view.PrimaryWorkPath, rel))
+		testutil.FailErr(t, "stat "+rel, err)
+		testutil.FailErr(t, "open "+rel, state.capture.reading.open(layeredfs.QualifiedPath{RootID: "repo", Rel: rel}, info))
+	}
+	if folderClosed {
+		testutil.FailErr(t, "close folder again", os.Chmod(dir, 0))
+	}
+	copyReads.Delete(state.capture.lentModes)
+	sharedEagerViews.Delete(viewID)
+	testutil.FailErr(t, "release core", view.Core.ReleaseView())
+	testutil.FailErr(t, "clear backing", os.RemoveAll(request.BackingDir))
+
+	reopen := ReopenRequest{ViewID: viewID, RuntimeDir: request.RuntimeDir, BackingDir: request.BackingDir, StatManifestPath: request.StatManifestPath}
+	if _, err := ReadCopyChanges(t.Context(), reopen, view.Roots); err == nil {
+		t.Error("an inspection took the lent modes for the worker's")
+	}
+	next := NewEagerCopyAdapter()
+	reopened, err := next.Reopen(t.Context(), reopen)
+	testutil.FailErr(t, "Reopen", err)
+	t.Cleanup(func() { _, _ = next.Release(context.Background(), viewID) })
+	captureView(t, next, viewID)
+	for _, rel := range []string{"dir", "dir/f00.txt"} {
+		attr, err := reopened.Core.Lstat(layeredfs.QualifiedPath{RootID: "repo", Rel: rel})
+		testutil.FailErr(t, "captured "+rel, err)
+		if attr.Mode.Perm() != 0 {
+			t.Errorf("captured %s with mode %o", rel, attr.Mode.Perm())
+		}
+	}
+	info, err := os.Lstat(dir)
+	testutil.FailErr(t, "stat folder", err)
+	if info.Mode().Perm() != 0 {
+		t.Errorf("folder kept mode %o", info.Mode().Perm())
+	}
+	if _, err := os.Lstat(state.capture.lentModes); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("record of lent modes stayed: %v", err)
+	}
+}
+
+func TestInterruptedCaptureGivesBackFoldersItHadNotReached(t *testing.T) {
+	adp, view := prepareClonedView(t, "interrupted", agedTree(t, 1))
+	outer := filepath.Join(view.PrimaryWorkPath, "dir")
+	inner := filepath.Join(outer, "inner")
+	testutil.FailErr(t, "make inner folder", os.Mkdir(inner, 0o755))
+	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(outer, "f00.txt"), []byte("edited\n"), 0o644))
+	t.Cleanup(func() { _, _ = os.Chmod(outer, 0o700), os.Chmod(inner, 0o700) })
+	testutil.FailErr(t, "close inner folder", os.Chmod(inner, 0))
+	testutil.FailErr(t, "close outer folder", os.Chmod(outer, 0))
+
+	// The capture stops at the file between the two folders.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	saved := contentOpen
+	contentOpen = func(path string) (*os.File, error) {
+		cancel()
+		return saved(path)
+	}
+	t.Cleanup(func() { contentOpen = saved })
+	_, _, err := adp.CheckpointBarrier(ctx, "interrupted")
+	contentOpen = saved
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted capture = %v", err)
+	}
+
+	captureView(t, adp, "interrupted")
+	for _, rel := range []string{"dir", "dir/inner"} {
+		attr, err := view.Core.Lstat(layeredfs.QualifiedPath{RootID: "repo", Rel: rel})
+		testutil.FailErr(t, "captured "+rel, err)
+		if attr.Mode.Perm() != 0 {
+			t.Errorf("captured %s with mode %o", rel, attr.Mode.Perm())
+		}
+	}
+	info, err := os.Lstat(outer)
+	testutil.FailErr(t, "stat outer folder", err)
+	testutil.FailErr(t, "open outer folder", os.Chmod(outer, 0o700))
+	below, err := os.Lstat(inner)
+	testutil.FailErr(t, "stat inner folder", err)
+	if info.Mode().Perm() != 0 || below.Mode().Perm() != 0 {
+		t.Errorf("folders kept modes %o and %o", info.Mode().Perm(), below.Mode().Perm())
+	}
+}

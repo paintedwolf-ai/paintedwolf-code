@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -890,8 +891,8 @@ func assertOutboxFailureRollsBackStarts(
 		"scope":      map[string]any{"mode": "read"},
 	}, false)
 	outbox.failNext.Store(false)
-	if err == nil {
-		t.Fatal("task succeeded despite outbox staging failure")
+	if err == nil || !strings.Contains(err.Error(), "simulated outbox staging failure") {
+		t.Fatalf("task err = %v, want simulated outbox staging failure", err)
 	}
 
 	outbox.failNext.Store(true)
@@ -900,8 +901,8 @@ func assertOutboxFailureRollsBackStarts(
 		"instructions": "should roll back round 3",
 	}, false)
 	outbox.failNext.Store(false)
-	if err == nil {
-		t.Fatal("instruct_worker succeeded despite outbox staging failure")
+	if err == nil || !strings.Contains(err.Error(), "simulated outbox staging failure") {
+		t.Fatalf("instruct_worker err = %v, want simulated outbox staging failure", err)
 	}
 
 	var workersAfter, jobsAfter, roundsAfter int

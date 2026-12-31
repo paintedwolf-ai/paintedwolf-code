@@ -196,6 +196,8 @@ func (f *canceledRun) requireNothingLeft() {
 	claimed, err := f.sql.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	if err == nil {
 		f.t.Errorf("job %s of a canceled run was claimed", claimed.ID)
+	} else if !errors.Is(err, worker.ErrNoPendingJobs) {
+		f.t.Errorf("ClaimNext after cancel = %v, want ErrNoPendingJobs", err)
 	}
 	workers, err := f.records.ByWorkflowRun(ctx, f.run.ID)
 	testutil.FailErr(f.t, "list the workers of the run", err)
@@ -254,12 +256,17 @@ func TestDispatchBetweenTheStepsOfACancelLeavesNothing(t *testing.T) {
 		asked, cleaning, dispatched := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		f.gate.after = func() { close(asked); <-cleaning }
 		f.stop.between = func() { close(cleaning); <-dispatched }
+		var dispatchErr error
 		go func() {
 			defer close(dispatched)
-			_, _ = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
+			_, dispatchErr = f.rt.DispatchUnit(t.Context(), f.batch.ID, f.units[0].ID)
 		}()
 		<-asked
 		end(f)
+		<-dispatched
+		if !isEnded(dispatchErr) && !errors.Is(dispatchErr, workerrecords.ErrWorkerClosed) {
+			t.Errorf("dispatch during the cancel = %v, want it refused because the run ended", dispatchErr)
+		}
 		f.requireNothingLeft()
 	})
 }
@@ -356,8 +363,8 @@ func TestFailedCleanupOfACanceledRunIsFinished(t *testing.T) {
 				testutil.FailErr(t, "dispatch", err)
 				f.stop.broken = errors.New("store unavailable")
 				end(f)
-				if claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal}); err == nil {
-					t.Errorf("job %s was claimed before the cleanup was finished", claimed.ID)
+				if claimed, err := f.sql.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, worker.ErrNoPendingJobs) {
+					t.Errorf("claim before the cleanup was finished = %+v, %v; want no pending job", claimed, err)
 				}
 				if unit, err := f.rt.GetUnit(t.Context(), f.batch.ID, f.units[1].ID); err != nil || unit.Status != api.LegStatusCanceled {
 					t.Errorf("planned unit before the cleanup = %+v, %v; want it canceled with the run", unit, err)

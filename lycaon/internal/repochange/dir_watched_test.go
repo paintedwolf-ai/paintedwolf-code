@@ -145,3 +145,15 @@ func TestDirWatchedAcceptsTheWireSpellingOfADirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchTargetPreservesTrailingSpaceDirectory(t *testing.T) {
+	root := t.TempDir()
+	wantTrimmed := filepath.Join(root, "src")
+	wantSpaced := filepath.Join(root, "src ")
+	if got := watchTarget(root, "src"); got != wantTrimmed {
+		t.Fatalf("watchTarget(root, %q) = %q, want %q", "src", got, wantTrimmed)
+	}
+	if got := watchTarget(root, "src "); got != wantSpaced {
+		t.Fatalf("watchTarget(root, %q) = %q, want %q", "src ", got, wantSpaced)
+	}
+}

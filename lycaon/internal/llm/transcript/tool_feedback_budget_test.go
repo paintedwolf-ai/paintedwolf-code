@@ -32,6 +32,10 @@ func TestFirstFeedbackBudgetMatchesProjectionEnvelope(t *testing.T) {
 	if len(parts) != 1 || strings.Contains(parts[0].Content, "details_omitted") || len(parts[0].Content) > maxToolFeedbackBytes {
 		t.Fatal("predicate disagreed with actual first-entry projection")
 	}
+	wantData := strings.Repeat("x", remaining)
+	if !strings.Contains(parts[0].Content, "TOOL_NOT_OFFERED") || !strings.Contains(parts[0].Content, wantData) {
+		t.Fatalf("projected feedback envelope omitted exact-fit entry data: len=%d", len(parts[0].Content))
+	}
 	feedback.Details["data"] = strings.Repeat("x", remaining+1)
 	if ToolFeedbackFitsFirst(feedback) {
 		t.Fatal("oversized feedback promised delivery")

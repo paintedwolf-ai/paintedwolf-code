@@ -704,6 +704,29 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 			testutil.FailErr(t, "commit child txn", childTxn.Commit())
 			testutil.FailErr(t, "settle stacked child", coord.SettleStackedPromotion("cp-child"))
 
+			// Verify child landing receipt and trunk files BEFORE any later edits.
+			childReceipt, hasChildReceipt, err := coord.LoadLandingReceipt("cp-child")
+			testutil.FailErr(t, "load child landing receipt before later edits", err)
+			if !hasChildReceipt || childReceipt.CheckpointID != "cp-child" {
+				t.Fatalf("child landing receipt before later edits = (%+v, ok=%v), want cp-child", childReceipt, hasChildReceipt)
+			}
+			for rel, want := range map[string]string{
+				"a.txt": "parent-a\n",
+				"b.txt": func() string {
+					if tc.dropFileB {
+						return "base-b\n"
+					}
+					return "parent-b\n"
+				}(),
+				"c.txt": "child-c\n",
+			} {
+				got, err := os.ReadFile(filepath.Join(primary, rel))
+				testutil.FailErr(t, "read "+rel+" before later edits", err)
+				if string(got) != want {
+					t.Fatalf("%s before later edits = %q, want %q", rel, got, want)
+				}
+			}
+
 			if !tc.dropFileB {
 				testutil.FailErr(t, "revert a.txt", os.WriteFile(filepath.Join(primary, "a.txt"), []byte("base-a\n"), 0o644))
 				testutil.FailErr(t, "revert b.txt", os.WriteFile(filepath.Join(primary, "b.txt"), []byte("base-b\n"), 0o644))
@@ -741,12 +764,20 @@ func TestApplyTaskCheckpointWritesParentAfterChildReceipt(t *testing.T) {
 			if string(gotB) != "parent-b\n" {
 				t.Fatalf("b.txt = %q, want %q", gotB, "parent-b\n")
 			}
-			if !tc.dropFileB {
-				gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
-				testutil.FailErr(t, "read a.txt", err)
-				if string(gotA) != "parent-a\n" {
-					t.Fatalf("a.txt = %q, want %q", gotA, "parent-a\n")
-				}
+			gotA, err := os.ReadFile(filepath.Join(primary, "a.txt"))
+			testutil.FailErr(t, "read a.txt", err)
+			if string(gotA) != "parent-a\n" {
+				t.Fatalf("a.txt = %q, want %q", gotA, "parent-a\n")
+			}
+			gotC, err := os.ReadFile(filepath.Join(primary, "c.txt"))
+			testutil.FailErr(t, "read c.txt", err)
+			if string(gotC) != "child-c\n" {
+				t.Fatalf("c.txt = %q, want %q", gotC, "child-c\n")
+			}
+			childReceiptAfter, hasChildReceiptAfter, err := coord.LoadLandingReceipt("cp-child")
+			testutil.FailErr(t, "load child landing receipt after parent apply", err)
+			if !hasChildReceiptAfter || childReceiptAfter.CheckpointID != "cp-child" {
+				t.Fatalf("child landing receipt after parent apply = (%+v, ok=%v), want cp-child", childReceiptAfter, hasChildReceiptAfter)
 			}
 
 			// RevalidateTaskCheckpointPreview must return ErrStalePreviewCheckpointChanged when the task has no checkpoint (!ok).

@@ -45,6 +45,11 @@ type pendingLoopWake struct {
 	settlementContinuation bool
 	workflowRelease        bool
 	recoverOwedOnRetry     bool
+	retryTimerSettle       bool
+	retryParkedSettle      bool
+	leaseLookupFailed      bool
+	timerReason            string
+	timerUntil             time.Time
 	retryEpisode           uint64
 	// budgeted is set once the wake has spent its place in the budget.
 	budgeted bool

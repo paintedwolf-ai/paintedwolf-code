@@ -12,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -71,6 +73,54 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 		recallAvailable: func(context.Context, *api.Session) bool { return true },
 	}
 
+	// Seed a valid newer compaction view (generation 1) and a staged pending enrichment
+	// while the caller still holds generation 0.
+	covered := rows[3]
+	view := store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: covered.Ord,
+		CoveredThroughID:  covered.ID,
+		SourceSeq:         covered.Seq,
+		Messages: []api.Message{
+			{ID: "summary-1", Role: api.MessageRoleAssistant, Content: "Earlier summary.", ContentParts: []api.MessageContentPart{{Content: "Earlier summary.", Source: "compaction_summary"}}},
+		},
+		Continuation: &messageview.Continuation{
+			Format:            messageview.ContinuationFormat,
+			Window:            cfg.ModelContextWindow,
+			ThroughOrd:        covered.Ord,
+			SummaryThroughOrd: covered.Ord,
+		},
+	}
+	testutil.FailErr(t, "save newer compaction view", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, view))
+	staged, err := sessionStore.Compaction.StagePendingCompactionEnrichment(t.Context(), sess.ID, store.PendingCompactionEnrichment{
+		SourceGeneration:  1,
+		EpisodeID:         "preview-ep",
+		ChunkRevision:     1,
+		CoveredThroughOrd: covered.Ord,
+		CoveredThroughID:  covered.ID,
+		SourceSeq:         covered.Seq,
+		Messages:          view.Messages,
+		Continuation:      view.Continuation,
+	})
+	testutil.FailErr(t, "stage pending enrichment", err)
+	if !staged {
+		t.Fatal("failed to stage pending enrichment")
+	}
+
+	// Read-only Project on an idle session must not mutate shared cutoffs, caller generation, or pending enrichment.
+	if _, err := svc.Project(t.Context(), sess); err != nil {
+		t.Fatalf("Project() = %v, want nil", err)
+	}
+	if sess.CompactionGeneration != 0 {
+		t.Fatalf("Project mutated caller generation to %d, want 0", sess.CompactionGeneration)
+	}
+	if svc.cutoffs.hasSession(sess.ID) {
+		t.Fatal("Project mutated shared cutoff tracker state")
+	}
+	if _, hasPending, err := sessionStore.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || !hasPending {
+		t.Fatalf("Project consumed pending enrichment: ok=%v err=%v", hasPending, err)
+	}
+
 	tightBudgets := fixedWindowBudgets{window: 1200, output: 512, headroom: 128}
 	if err := svc.PreviewFitRequest(t.Context(), sess, rows, req, tightBudgets); err != nil {
 		t.Fatalf("PreviewFitRequest(tight) = %v, want nil", err)
@@ -82,6 +132,12 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if svc.cutoffs.hasSession(sess.ID) {
 		t.Fatal("PreviewFitRequest mutated cutoff tracker state")
 	}
+	if sess.CompactionGeneration != 0 {
+		t.Fatalf("PreviewFitRequest(tight) mutated caller generation to %d, want 0", sess.CompactionGeneration)
+	}
+	if _, hasPending, err := sessionStore.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || !hasPending {
+		t.Fatalf("PreviewFitRequest(tight) consumed pending enrichment: ok=%v err=%v", hasPending, err)
+	}
 
 	impossibleBudgets := fixedWindowBudgets{window: 200, output: 128, headroom: 64}
 	var tooSmall *failure.ProviderContextTooSmallError
@@ -91,10 +147,27 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if held, bodies := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord != 0 || bodies != 0 {
 		t.Fatalf("failed PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held.ord, bodies)
 	}
+	if svc.cutoffs.hasSession(sess.ID) || sess.CompactionGeneration != 0 {
+		t.Fatalf("failed PreviewFitRequest mutated state: hasSession=%v gen=%d", svc.cutoffs.hasSession(sess.ID), sess.CompactionGeneration)
+	}
+	if _, hasPending, err := sessionStore.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || !hasPending {
+		t.Fatalf("failed PreviewFitRequest consumed pending enrichment: ok=%v err=%v", hasPending, err)
+	}
 
+	// Real Load + FitRequest adopts the newer view and pending enrichment.
+	if _, err := svc.Load(t.Context(), sess); err != nil {
+		t.Fatalf("Load() = %v, want nil", err)
+	}
+	if sess.CompactionGeneration == 0 {
+		t.Fatal("Load did not adopt newer compaction generation")
+	}
+	if _, hasPending, err := sessionStore.Compaction.GetPendingCompactionEnrichment(t.Context(), sess.ID); err != nil || hasPending {
+		t.Fatalf("Load did not promote pending enrichment on cold open: ok=%v err=%v", hasPending, err)
+	}
 	fitted, err := svc.FitRequest(t.Context(), sess, rows, req, tightBudgets, nil)
 	testutil.FailErr(t, "FitRequest(tight)", err)
-	if held, _ := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord == 0 {
+	fitKey := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), svc.requestView(t.Context(), sess))
+	if held, _ := svc.cutoffs.peekHeldFitMark(fitKey, sess.ID, rows); held.ord == 0 {
 		t.Fatal("FitRequest did not record expected fit cut for tight window")
 	}
 	if reflect.DeepEqual(fitted.Debug.HistoryCut, modelcall.HistoryCutFacts{}) {

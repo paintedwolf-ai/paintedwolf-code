@@ -133,6 +133,40 @@ func wireRecordsSQLiteFixture(t *testing.T, readers *recordrelations.Readers) *p
 	return f
 }
 
+// The other tests here replace the sqlite3 operation to feed it fixture rows. This one
+// keeps the real operation, so the credit it records itself is what is checked.
+func TestRealSQLiteCommandRecordsItsOwnCredit(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, nil)
+	evidence.ClearUncreditedRecords(f.Session)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(f.Session) })
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Host.RecordReaders = &recordrelations.Readers{
+			Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+				return []recordrelations.MessagesRow{
+					{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line"},
+				}, nil, nil
+			},
+		}
+	}
+
+	_, delivered := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`)
+	if len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != "record:messages/m1" {
+		t.Fatalf("delivered records = %+v, want record:messages/m1", delivered)
+	}
+
+	out, delivered := runRecordsCommand(t, f, `sqlite3 -readonly "$db/records.db" "SELECT count(*) FROM messages"`)
+	if len(delivered) != 0 {
+		t.Fatalf("a count delivered %+v", delivered)
+	}
+	evidence.BindUncreditedCommandHandle(f.Session, out.ProgramID, "command#1")
+	got, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true })
+	if !ok || got.Reason != "aggregated" || got.Relation != "messages" {
+		t.Fatalf("uncredited read = %+v ok=%v, want an aggregated read of messages", got, ok)
+	}
+}
+
 func runRecordsCommand(t *testing.T, f *programtest.Fixture, script string) (command.ProgramOutcome, []evidence.Record) {
 	t.Helper()
 	before := len(f.Delivered())
@@ -206,9 +240,38 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		{"scan_findings", `sqlite3 -readonly "$db/root.db" "SELECT scan_id, fingerprint, rule_id, summary FROM scan_findings"`, "scan", "record:scan_findings/scan-1/fp-1", "G101"},
 	}
 	for _, tc := range cases {
-		_, del := runRecordsCommand(t, f, tc.sql)
+		out, del := runRecordsCommand(t, f, tc.sql)
+		if !strings.Contains(out.Stdout, tc.wantBody) {
+			t.Fatalf("%s: stdout %q missing expected body %q", tc.name, out.Stdout, tc.wantBody)
+		}
 		if len(del) != 1 || del[0].Kind != tc.wantKind || del[0].SourceDelivery == nil || del[0].SourceDelivery.Source.SourceID != tc.wantSource {
 			t.Fatalf("%s: deliveries=%+v want 1 %s/%s", tc.name, del, tc.wantKind, tc.wantSource)
+		}
+		if tc.name == "messages_multiline" {
+			sd := del[0].SourceDelivery
+			reloaded, err := sessions.Evidence.LoadLedger(ctx, f.Session)
+			testutil.FailErr(t, "reload ledger for multiline record", err)
+			var matched *evidence.Record
+			for _, rec := range reloaded.Handles {
+				if rec.SourceDelivery != nil && rec.SourceDelivery.Source.SourceID == sd.Source.SourceID && rec.SourceDelivery.DeliveryID == sd.DeliveryID {
+					copyRec := rec
+					matched = &copyRec
+					break
+				}
+			}
+			if matched == nil {
+				t.Fatalf("reloaded ledger missing delivery %s/%s", sd.Source.SourceID, sd.DeliveryID)
+			}
+			if len(matched.Body) < 2 {
+				t.Fatalf("reloaded multiline record body = %q, want >= 2 lines", matched.Body)
+			}
+			joined := strings.Join(matched.Body, "\n")
+			if !strings.Contains(joined, "first line") || !strings.Contains(joined, "second line") {
+				t.Fatalf("reloaded multiline record body = %q, want both lines", joined)
+			}
+			if got := matched.SourceDelivery; got.StartLine != 1 || got.EndLine != len(matched.Body) {
+				t.Fatalf("reloaded multiline record spans lines %d to %d, want 1 to %d", got.StartLine, got.EndLine, len(matched.Body))
+			}
 		}
 	}
 
@@ -391,27 +454,31 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	recBoundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
 		{ID: "records_profile", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
+		{ID: "no_records_profile", Tools: map[string]bool{"command": true}, CommandEffects: readOnly, Records: []recordrelations.Kind{}},
 	})
 	recExec := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(recBoundary), nil),
 		tools.NewDefaultRegistry(),
 		"records_profile",
 	)
-	realUnboundTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_profile"})
+	recordsTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "records_profile"})
 	testutil.FailErr(t, "ProgramTable records_profile", err)
+	withheldTable, err := recExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "no_records_profile"})
+	testutil.FailErr(t, "ProgramTable no_records_profile", err)
 
-	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		realUnboundTable.WithRecordRelations(func(string, string) bool { return true }),
-	)
+	authorizedReach := toolreach.Offered([]string{"command"}).WithProgramTable(recordsTable)
 	// Actual kind denial (RecordsReach denies SessionKind while sqlite3 remains offered).
 	kindDeniedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		realUnboundTable.WithRecordRelations(func(rel, _ string) bool {
+		recordsTable.WithRecordRelations(func(rel, _ string) bool {
 			meta, ok := recordrelations.Lookup(rel)
 			return ok && meta.Kind != recordrelations.SessionKind
 		}),
 	)
-	// Real Metadata.ProgramTable with no records authority bound fails closed.
-	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(realUnboundTable)
+	// The profile withholds every record kind while still offering sqlite3.
+	withheldReach := toolreach.Offered([]string{"command"}).WithProgramTable(withheldTable)
+	if !withheldReach.ProgramMode("sqlite3", "query") {
+		t.Fatal("no_records_profile must still offer sqlite3 queries")
+	}
 	unauthorizedReach := toolreach.Offered([]string{"read_file"})
 	bothRoots := map[string]bool{"root-a": true, "root-b": true}
 	onlyRootB := map[string]bool{"root-b": true}
@@ -452,12 +519,12 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 				t.Fatalf("kind-denied resolution=%+v ok=%v want empty DirectQuery", kindDenied, ok)
 			}
 
-			// Unavailable record authority (real Metadata.ProgramTable, sqlite3 still offered) fails closed.
-			unbound, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
-				return unboundReach.RecordRelation(rel, rootID, bothRoots)
+			// A profile without record access gets the reason but no direct query.
+			withheld, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(rel, rootID string) bool {
+				return withheldReach.RecordRelation(rel, rootID, bothRoots)
 			})
-			if !ok || unbound.Reason != tc.wantReason || unbound.DirectQuery != "" {
-				t.Fatalf("unbound resolution=%+v ok=%v want empty DirectQuery", unbound, ok)
+			if !ok || withheld.Reason != tc.wantReason || withheld.DirectQuery != "" {
+				t.Fatalf("withheld resolution=%+v ok=%v want empty DirectQuery", withheld, ok)
 			}
 
 			// Unauthorized recipient omits the direct query.
@@ -690,6 +757,90 @@ func TestScalarVsAggregateMinMaxRecordCredit(t *testing.T) {
 			res, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"command#1"}, func(string, string) bool { return true })
 			if !ok || res.Reason != "aggregated" {
 				t.Fatalf("%s uncredited provenance = %+v ok=%v, want aggregated", tc.name, res, ok)
+			}
+		})
+	}
+}
+
+func multilineRecordFixture(t *testing.T) *programtest.Fixture {
+	t.Helper()
+	return wireRecordsSQLiteFixture(t, &recordrelations.Readers{
+		Messages: func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.MessagesRow{
+				{MessageId: "m1", Ord: 1, Role: "assistant", CreatedAt: "2026-12-20T00:00:00Z", SourceSeq: 1, Body: "first line\nsecond line"},
+			}, nil, nil
+		},
+	})
+}
+
+const multilineRecordQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+const multilineRecordOutput = "m1|first line\nsecond line\n"
+
+func TestRepeatedRecordRedirectPreservesCutAcrossPipeOrder(t *testing.T) {
+	const pipe = multilineRecordQuery + " | wc -l"
+	const redirect = multilineRecordQuery + " > saved.txt"
+	for _, tc := range []struct {
+		name, script string
+		credited     bool
+	}{
+		{"pipe first", pipe + "; " + redirect, false},
+		{"redirect first", redirect + "; " + pipe, false},
+		{"also shown", pipe + "; " + redirect + "; " + multilineRecordQuery, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := multilineRecordFixture(t)
+			out, delivered := runRecordsCommand(t, f, tc.script)
+			saved, err := os.ReadFile(filepath.Join(f.Dir, "saved.txt"))
+			testutil.FailErr(t, "read redirected record", err)
+			if string(saved) != multilineRecordOutput || strings.TrimSpace(strings.TrimSuffix(out.Stdout, multilineRecordOutput)) != "2" {
+				t.Fatalf("redirected bytes %q, pipeline stdout %q", saved, out.Stdout)
+			}
+			reason, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true })
+			if tc.credited {
+				if ok || len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != "record:messages/m1" || !strings.HasSuffix(out.Stdout, multilineRecordOutput) {
+					t.Fatalf("stdout %q deliveries %+v, uncredited %+v (%v)", out.Stdout, delivered, reason, ok)
+				}
+			} else if len(delivered) != 0 || !ok || reason.Reason != "cut" {
+				t.Fatalf("deliveries %+v, uncredited %+v (%v), want cut", delivered, reason, ok)
+			}
+		})
+	}
+}
+
+func TestDeliveredRecordReceiptFailureDoesNotReportCut(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		failReceipt bool
+		wantLinks   int
+	}{
+		{"linked", false, 1},
+		{"owner committed before receipt fault", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := multilineRecordFixture(t)
+			sessions := store.NewSQL(f.Database)
+			sessions.SetDataDir(t.TempDir())
+			f.Runtime.SourceObserver = sessions.Evidence
+			if tc.failReceipt {
+				_, err := f.Database.ExecContext(t.Context(), `CREATE TRIGGER reject_delivery BEFORE INSERT ON invocation_program_deliveries
+					BEGIN SELECT RAISE(ABORT, 'delivery receipt fault'); END`)
+				testutil.FailErr(t, "install receipt fault", err)
+			}
+			out, _ := runRecordsCommand(t, f, multilineRecordQuery)
+			ledger, err := sessions.Evidence.LoadLedger(t.Context(), f.Session)
+			testutil.FailErr(t, "reload owner evidence", err)
+			fact := ledger.Handles["recall#1"].SourceDelivery
+			if out.Stdout != multilineRecordOutput || fact == nil || fact.Source.SourceID != "record:messages/m1" {
+				t.Fatalf("stdout %q, durable evidence %+v", out.Stdout, ledger.Handles)
+			}
+			var links int
+			err = f.Database.QueryRowContext(t.Context(), `SELECT count(*) FROM invocation_program_deliveries WHERE source_owner_ref = ?`, "recall#1").Scan(&links)
+			testutil.FailErr(t, "read delivery receipts", err)
+			if links != tc.wantLinks {
+				t.Fatalf("owner receipt count %d, want %d", links, tc.wantLinks)
+			}
+			if reason, ok := evidence.ResolveUncreditedCitation(f.Session, 0, []string{"record:messages/m1"}, func(string, string) bool { return true }); ok {
+				t.Fatalf("fully delivered record marked uncredited %+v", reason)
 			}
 		})
 	}

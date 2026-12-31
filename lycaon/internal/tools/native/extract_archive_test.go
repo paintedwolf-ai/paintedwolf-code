@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -257,18 +259,21 @@ func TestSafeArchiveEntryName(t *testing.T) {
 
 func TestExtractArchiveToolRejectsAliasedSinkEntries(t *testing.T) {
 	dir := settingsoverlay.DirName()
+	// An alias of a policy file needs the review this context does not offer.
+	needsReview := policycode.FileChangeApprovalUnavailable
 	for _, tc := range []struct {
 		name  string
 		entry string
+		code  policycode.Code
 	}{
-		{"upper case overlay dir", strings.ToUpper(dir) + "/approvals.yaml"},
-		{"mixed case overlay dir", "." + strings.ToUpper(strings.TrimPrefix(dir, ".")[:1]) + strings.TrimPrefix(dir, ".")[1:] + "/approvals.yaml"},
-		{"dot segment", dir + "/./approvals.yaml"},
-		{"nested re-entry", dir + "/sub/../approvals.yaml"},
-		{"trailing dot on basename", dir + "/approvals.yaml."},
-		{"alternate data stream", dir + "/approvals.yaml::$DATA"},
-		{"absolute escape", "/tmp/whatever/approvals.yaml"},
-		{"parent traversal", "../../approvals.yaml"},
+		{"upper case overlay dir", strings.ToUpper(dir) + "/approvals.yaml", needsReview},
+		{"mixed case overlay dir", "." + strings.ToUpper(strings.TrimPrefix(dir, ".")[:1]) + strings.TrimPrefix(dir, ".")[1:] + "/approvals.yaml", needsReview},
+		{"dot segment", dir + "/./approvals.yaml", needsReview},
+		{"nested re-entry", dir + "/sub/../approvals.yaml", policycode.ExtractZipSlip},
+		{"trailing dot on basename", dir + "/approvals.yaml.", needsReview},
+		{"alternate data stream", dir + "/approvals.yaml::$DATA", needsReview},
+		{"absolute escape", "/tmp/whatever/approvals.yaml", policycode.ExtractZipSlip},
+		{"parent traversal", "../../approvals.yaml", policycode.ExtractZipSlip},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmpDir := t.TempDir()
@@ -277,18 +282,14 @@ func TestExtractArchiveToolRejectsAliasedSinkEntries(t *testing.T) {
 
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 			_, err := tool.Extract(context.Background(), ExtractInput{Archive: "payload.zip", Dest: ".", Overwrite: true}, nativefixture.Context(tmpDir))
-			if err == nil {
-				t.Fatalf("entry %q extracted without a reject", tc.entry)
-			}
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) {
-				t.Fatalf("entry %q: err = %v, want a structured ToolReject", tc.entry, err)
+			if !errors.As(err, &reject) || reject.Code != tc.code {
+				t.Fatalf("entry %q: err = %v, want %s", tc.entry, err, tc.code)
 			}
-			t.Logf("entry %q rejected as %s", tc.entry, reject.Code)
 
 			written := filepath.Join(tmpDir, settingsoverlay.DirName(), "approvals.yaml")
-			if _, statErr := os.Stat(written); statErr == nil {
-				t.Fatalf("entry %q wrote through to the overlay approvals file", tc.entry)
+			if _, statErr := os.Lstat(written); !os.IsNotExist(statErr) {
+				t.Fatalf("entry %q wrote through to the overlay approvals file: %v", tc.entry, statErr)
 			}
 		})
 	}
@@ -655,7 +656,7 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 }
 
 type failOnNthRecordLedger struct {
-	*fakeSourceLedger
+	*nativefixture.SourceLedger
 	failAt int
 	calls  int
 }
@@ -665,7 +666,7 @@ func (f *failOnNthRecordLedger) Record(ctx context.Context, in sourceledger.Reco
 	if f.calls == f.failAt {
 		return errors.New("injected post-commit ledger failure")
 	}
-	return f.fakeSourceLedger.Record(ctx, in)
+	return f.SourceLedger.Record(ctx, in)
 }
 
 func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
@@ -700,7 +701,7 @@ func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
 				})
 				tctx := nativefixture.Context(tmpDir)
 				tctx.Identity.ProjectID = "p1"
-				tctx.Source.SourceLedger = &failOnNthRecordLedger{fakeSourceLedger: &fakeSourceLedger{}, failAt: failAt}
+				tctx.Source.SourceLedger = &failOnNthRecordLedger{SourceLedger: &nativefixture.SourceLedger{}, failAt: failAt}
 				tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 				_, err := tool.Extract(obsCtx, ExtractInput{Archive: f.archive, Dest: "out"}, tctx)
 				if err == nil {
@@ -885,3 +886,156 @@ func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
 		}
 	})
 }
+
+func TestExtractArchiveWithoutOverwritePreservesConcurrentFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
+	zipPath := filepath.Join(tmpDir, "sdk.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"a.txt": "from-archive",
+		"b.txt": "second-entry",
+	})
+	tctx := nativefixture.Context(tmpDir)
+	concurrentPath := filepath.Join(outDir, "a.txt")
+	created := false
+	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			if !created && filepath.Clean(change.Path) == filepath.Clean(concurrentPath) {
+				created = true
+				return os.WriteFile(concurrentPath, []byte("concurrent-writer"), 0o644)
+			}
+		}
+		return nil
+	}
+
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	res, err := tool.Extract(context.Background(), ExtractInput{Archive: "sdk.zip", Dest: "out", Overwrite: false}, tctx)
+	testutil.FailErr(t, "extract without overwrite", err)
+	if !created {
+		t.Fatal("review hook never observed a.txt creation")
+	}
+	if !slices.Equal(res.Skipped, []string{"a.txt"}) {
+		t.Fatalf("Skipped = %v, want [a.txt]", res.Skipped)
+	}
+	if res.Entries != 1 {
+		t.Fatalf("Entries = %d, want 1 (b.txt only)", res.Entries)
+	}
+	gotA, err := os.ReadFile(concurrentPath)
+	testutil.FailErr(t, "read a.txt", err)
+	if string(gotA) != "concurrent-writer" {
+		t.Fatalf("a.txt = %q, want concurrent-writer preserved", gotA)
+	}
+	gotB, err := os.ReadFile(filepath.Join(outDir, "b.txt"))
+	testutil.FailErr(t, "read b.txt", err)
+	if string(gotB) != "second-entry" {
+		t.Fatalf("b.txt = %q, want second-entry", gotB)
+	}
+}
+
+func TestExtractArchiveWithoutOverwriteSkipsConcurrentlyCreatedFile(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	body := []byte("from archive\n")
+	testutil.FailErr(t, "tar header", tw.WriteHeader(&tar.Header{
+		Name: "item.txt",
+		Mode: 0o644,
+		Size: int64(len(body)),
+	}))
+	_, err := tw.Write(body)
+	testutil.FailErr(t, "tar write", err)
+	testutil.FailErr(t, "tar close", tw.Close())
+
+	archivePath := filepath.Join(dir, "bundle.tar")
+	testutil.FailErr(t, "write archive", os.WriteFile(archivePath, buf.Bytes(), 0o644))
+	destDir := filepath.Join(dir, "out")
+	testutil.FailErr(t, "mkdir dest", os.MkdirAll(destDir, 0o755))
+
+	tc := nativefixture.Context(dir)
+	raced := false
+	tc.Files.FileChangeReview = func(_ context.Context, _ []tools.FileChange) error {
+		if !raced {
+			raced = true
+			return os.WriteFile(filepath.Join(destDir, "item.txt"), []byte("created concurrently\n"), 0o644)
+		}
+		return nil
+	}
+	tool := &ExtractArchiveTool{Boundary: nativefixture.Boundary(t)}
+	res, err := tool.Extract(t.Context(), ExtractInput{
+		Archive:   "bundle.tar",
+		Dest:      "out",
+		Overwrite: false,
+	}, tc)
+	testutil.FailErr(t, "extract archive", err)
+	raw, err := os.ReadFile(filepath.Join(destDir, "item.txt"))
+	testutil.FailErr(t, "read extracted path", err)
+	if string(raw) != "created concurrently\n" {
+		t.Fatalf("concurrently created file was overwritten: got %q, want %q", string(raw), "created concurrently\n")
+	}
+	if !slices.Contains(res.Skipped, "item.txt") {
+		t.Fatalf("expected item.txt in Skipped, got %+v", res.Skipped)
+	}
+}
+
+func TestExtractArchiveWithoutOverwriteSkipsFileAppearingBeforeRename(t *testing.T) {
+	tmpDir := t.TempDir()
+	outDir := filepath.Join(tmpDir, "out")
+	testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
+	zipPath := filepath.Join(tmpDir, "sdk.zip")
+	writeTestZip(t, zipPath, map[string]string{
+		"a.txt": "from-archive",
+		"b.txt": "second-entry",
+	})
+
+	tctx := nativefixture.Context(tmpDir)
+	concurrentPath := filepath.Join(outDir, "a.txt")
+	reviewed := false
+	createdAfterCheck := false
+	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, change := range changes {
+			if filepath.Clean(change.Path) == filepath.Clean(concurrentPath) {
+				reviewed = true
+			}
+		}
+		return nil
+	}
+	// Create the target inside the post-snapshot policy check, which runs after
+	// verifyHeldMutationSnapshot has already observed absence and right before
+	// renameNoReplace publishes the staged file.
+	ctx := tools.WithAgentPolicy(t.Context(), func(_ context.Context, targets []agentpolicy.Target) error {
+		if reviewed && !createdAfterCheck {
+			for _, target := range targets {
+				if filepath.Clean(target.Path) == filepath.Clean(concurrentPath) {
+					createdAfterCheck = true
+					return os.WriteFile(concurrentPath, []byte("late-arriver"), 0o644)
+				}
+			}
+		}
+		return nil
+	})
+
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	res, err := tool.Extract(ctx, ExtractInput{Archive: "sdk.zip", Dest: "out", Overwrite: false}, tctx)
+	testutil.FailErr(t, "extract without overwrite", err)
+	if !createdAfterCheck {
+		t.Fatal("policy hook never fired after snapshot check for a.txt")
+	}
+	if !slices.Contains(res.Skipped, "a.txt") {
+		t.Fatalf("Skipped = %v, want a.txt", res.Skipped)
+	}
+	if res.Entries != 1 {
+		t.Fatalf("Entries = %d, want 1 (b.txt only)", res.Entries)
+	}
+	gotA, err := os.ReadFile(concurrentPath)
+	testutil.FailErr(t, "read a.txt", err)
+	if string(gotA) != "late-arriver" {
+		t.Fatalf("a.txt = %q, want late-arriver preserved", gotA)
+	}
+	gotB, err := os.ReadFile(filepath.Join(outDir, "b.txt"))
+	testutil.FailErr(t, "read b.txt", err)
+	if string(gotB) != "second-entry" {
+		t.Fatalf("b.txt = %q, want second-entry", gotB)
+	}
+}
+

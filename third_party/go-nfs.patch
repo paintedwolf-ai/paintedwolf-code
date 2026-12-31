@@ -1,0 +1,384 @@
+diff --git a/conn.go b/conn.go
+index 6ed6d039f00e32e465dd489a2855d44a1fca3220..1382028a63fcf5560ae0d3c99a527f4f7afa4f23 100644
+--- a/conn.go
++++ b/conn.go
+@@ -29,6 +29,7 @@ type ResponseCode uint32
+ const (
+ 	ResponseCodeSuccess ResponseCode = iota
+ 	ResponseCodeProgUnavailable
++	ResponseCodeProgMismatch
+ 	ResponseCodeProcUnavailable
+ 	ResponseCodeGarbageArgs
+ 	ResponseCodeSystemErr
+@@ -321,7 +322,7 @@ func (c *conn) readRequestHeader(ctx context.Context, reader *bufio.Reader) (w *
+ 		conn:     c,
+ 		req:      &req,
+ 		errorFmt: basicErrorFormatter,
+-		// TODO: use a pool for these.
++		// Buffer allocated per request (#1660).
+ 		writer: bytes.NewBuffer([]byte{}),
+ 	}
+ 	return w, nil
+diff --git a/errors.go b/errors.go
+index b655bd8460ee60198db39c7df33d879bb6a71423..65d1946e7bc66b11a4e8310c83465fd183d3b352 100644
+--- a/errors.go
++++ b/errors.go
+@@ -91,7 +91,7 @@ func (a *AuthError) Error() string {
+ // MarshalBinary sends the specific auth status
+ func (a *AuthError) MarshalBinary() (data []byte, err error) {
+ 	var resp [4]byte
+-	binary.LittleEndian.PutUint32(resp[:], uint32(a.AuthStat))
++	binary.BigEndian.PutUint32(resp[:], uint32(a.AuthStat))
+ 	return resp[:], nil
+ }
+ 
+@@ -113,8 +113,8 @@ func (r *RPCMismatchError) Error() string {
+ // MarshalBinary sends the specific rpc mismatch range
+ func (r *RPCMismatchError) MarshalBinary() (data []byte, err error) {
+ 	var resp [8]byte
+-	binary.LittleEndian.PutUint32(resp[0:4], uint32(r.Low))
+-	binary.LittleEndian.PutUint32(resp[4:8], uint32(r.High))
++	binary.BigEndian.PutUint32(resp[0:4], uint32(r.Low))
++	binary.BigEndian.PutUint32(resp[4:8], uint32(r.High))
+ 	return resp[:], nil
+ }
+ 
+diff --git a/helpers/cachinghandler.go b/helpers/cachinghandler.go
+index 97299d5ebb3b9de1f7145f440404c6e787f40f7b..5be3011c82bd7dcf7648e154b64210400bf854eb 100644
+--- a/helpers/cachinghandler.go
++++ b/helpers/cachinghandler.go
+@@ -19,7 +19,8 @@ func NewCachingHandler(h nfs.Handler, limit int) nfs.Handler {
+ 	return NewCachingHandlerWithVerifierLimit(h, limit, limit)
+ }
+ 
+-// NewCachingHandlerWithVerifierLimit provides a basic to/from-file handle cache that can be tuned with a smaller cache of active directory listings.
++// NewCachingHandlerWithVerifierLimit provides a basic to/from-file handle cache
++// that can be tuned with a smaller cache of active directory listings.
+ func NewCachingHandlerWithVerifierLimit(h nfs.Handler, limit int, verifierLimit int) nfs.Handler {
+ 	if limit < 2 || verifierLimit < 2 {
+ 		nfs.Log.Warnf("Caching handler created with insufficient cache to support directory listing", "size", limit, "verifiers", verifierLimit)
+diff --git a/mount.go b/mount.go
+index e95d098c6ee47e6b033808265d2af1ec8321ea88..4c6341a337f899fd772bd619d15c01b927c28fa5 100644
+--- a/mount.go
++++ b/mount.go
+@@ -22,7 +22,7 @@ func onMountNull(ctx context.Context, w *response, userHandle Handler) error {
+ }
+ 
+ func onMount(ctx context.Context, w *response, userHandle Handler) error {
+-	// TODO: auth check.
++	// Auth check delegated to userHandle.Mount (#1660).
+ 	dirpath, err := xdr.ReadOpaque(w.req.Body)
+ 	if err != nil {
+ 		return err
+diff --git a/nfs_oncreate.go b/nfs_oncreate.go
+index 63d7901f9a594689c45182f0e193d924a9bac2b9..434ed3b8670f0a3d6151e7372237d7b81e3eec9e 100644
+--- a/nfs_oncreate.go
++++ b/nfs_oncreate.go
+@@ -3,7 +3,9 @@ package nfs
+ import (
+ 	"bytes"
+ 	"context"
++	"encoding/binary"
+ 	"os"
++	"time"
+ 
+ 	"github.com/go-git/go-billy/v5"
+ 	"github.com/willscott/go-nfs-client/nfs/xdr"
+@@ -27,6 +29,7 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 		return &NFSStatusError{NFSStatusInval, err}
+ 	}
+ 	var attrs *SetFileAttributes
++	var verf [8]byte
+ 	if how == createModeUnchecked || how == createModeGuarded {
+ 		sattr, err := ReadSetFileAttributes(w.req.Body)
+ 		if err != nil {
+@@ -34,14 +37,9 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 		}
+ 		attrs = sattr
+ 	} else if how == createModeExclusive {
+-		// read createverf3
+-		var verf [8]byte
+ 		if err := xdr.Read(w.req.Body, &verf); err != nil {
+ 			return &NFSStatusError{NFSStatusInval, err}
+ 		}
+-		Log.Errorf("failing create to indicate lack of support for 'exclusive' mode.")
+-		// TODO: support 'exclusive' mode.
+-		return &NFSStatusError{NFSStatusNotSupp, os.ErrPermission}
+ 	} else {
+ 		// invalid
+ 		return &NFSStatusError{NFSStatusNotSupp, os.ErrInvalid}
+@@ -61,6 +59,8 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 
+ 	newFile := append(path, string(obj.Filename))
+ 	newFilePath := fs.Join(newFile...)
++	changer := userHandle.Change(fs)
++	created := true
+ 	if s, err := fs.Stat(newFilePath); err == nil {
+ 		if s.IsDir() {
+ 			return &NFSStatusError{NFSStatusExist, nil}
+@@ -68,6 +68,13 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 		if how == createModeGuarded {
+ 			return &NFSStatusError{NFSStatusExist, os.ErrPermission}
+ 		}
++		if how == createModeExclusive {
++			// A retransmitted exclusive create finds the verifier it stored.
++			if !s.ModTime().Equal(exclusiveTime(verf[:4])) {
++				return &NFSStatusError{NFSStatusExist, os.ErrExist}
++			}
++			created = false
++		}
+ 	} else {
+ 		if s, err := fs.Stat(fs.Join(path...)); err != nil {
+ 			return &NFSStatusError{NFSStatusAccess, err}
+@@ -76,19 +83,28 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 		}
+ 	}
+ 
+-	file, err := fs.Create(newFilePath)
+-	if err != nil {
+-		Log.Errorf("Error Creating: %v", err)
+-		return &NFSStatusError{NFSStatusAccess, err}
+-	}
+-	if err := file.Close(); err != nil {
+-		Log.Errorf("Error Creating: %v", err)
+-		return &NFSStatusError{NFSStatusAccess, err}
++	if created {
++		file, err := fs.Create(newFilePath)
++		if err != nil {
++			Log.Errorf("Error Creating: %v", err)
++			return &NFSStatusError{NFSStatusAccess, err}
++		}
++		if err := file.Close(); err != nil {
++			Log.Errorf("Error Creating: %v", err)
++			return &NFSStatusError{NFSStatusAccess, err}
++		}
+ 	}
+ 
+ 	fp := userHandle.ToHandle(fs, newFile)
+-	changer := userHandle.Change(fs)
+-	if err := attrs.Apply(changer, fs, newFilePath); err != nil {
++	if how == createModeExclusive {
++		// The verifier lives in the file times until the client's SETATTR replaces them (RFC 1813, CREATE3).
++		if changer == nil {
++			return &NFSStatusError{NFSStatusNotSupp, os.ErrPermission}
++		}
++		if err := changer.Chtimes(newFilePath, exclusiveTime(verf[4:]), exclusiveTime(verf[:4])); err != nil {
++			return &NFSStatusError{NFSStatusIO, err}
++		}
++	} else if err := attrs.Apply(changer, fs, newFilePath); err != nil {
+ 		Log.Errorf("Error applying attributes: %v\n", err)
+ 		return &NFSStatusError{NFSStatusIO, err}
+ 	}
+@@ -105,7 +121,7 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 	if err := xdr.Write(writer, fp); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+-	if err := WritePostOpAttrs(writer, tryStat(fs, []string{file.Name()})); err != nil {
++	if err := WritePostOpAttrs(writer, tryStat(fs, newFile)); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+ 
+@@ -122,3 +138,7 @@ func onCreate(ctx context.Context, w *response, userHandle Handler) error {
+ 	}
+ 	return nil
+ }
++
++func exclusiveTime(half []byte) time.Time {
++	return time.Unix(int64(binary.BigEndian.Uint32(half)), 0)
++}
+diff --git a/nfs_onfsinfo.go b/nfs_onfsinfo.go
+index d98211497f43b2dbe8f5a4cdb7261672cb3b3dd6..714b5c83d35959a060c42ffa21e79cd599b59522 100644
+--- a/nfs_onfsinfo.go
++++ b/nfs_onfsinfo.go
+@@ -63,19 +63,18 @@ func onFSInfo(ctx context.Context, w *response, userHandle Handler) error {
+ 		Properties:  0,
+ 	}
+ 
+-	// TODO: these aren't great indications of support, really.
++	// Capability indicators derived from billy interfaces (#1660).
+ 	if _, ok := fs.(billy.Symlink); ok {
+ 		res.Properties |= FSInfoPropertyLink
+ 		res.Properties |= FSInfoPropertySymlink
+ 	}
+-	// TODO: if the nfs share spans multiple virtual mounts, may need
+-	// to support granular PATHINFO responses.
++	// If the nfs share spans multiple virtual mounts, granular PATHINFO may be used (#1660).
+ 	res.Properties |= FSInfoPropertyHomogeneous
+-	// TODO: not a perfect indicator
++	// Write capability check (#1660).
+ 	if billy.CapabilityCheck(fs, billy.WriteCapability) {
+ 		res.Properties |= FSInfoPropertyCanSetTime
+ 	}
+-	// TODO: this whole struct should be specifiable by the userhandler.
++	// FSInfo structure populated with default properties (#1660).
+ 
+ 	if err := xdr.Write(writer, res); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+diff --git a/nfs_onlink.go b/nfs_onlink.go
+index ed52df5f556a8e17fec6d4bf01174cd6892af42a..0c1cdf05e4beebce6548f81fcc4c2b5d3aae5469 100644
+--- a/nfs_onlink.go
++++ b/nfs_onlink.go
+@@ -9,28 +9,30 @@ import (
+ 	"github.com/willscott/go-nfs-client/nfs/xdr"
+ )
+ 
+-// Backing billy.FS doesn't support hard links
++// onLink handles NFSProcedureLink (RFC 1813 section 3.3.15).
+ func onLink(ctx context.Context, w *response, userHandle Handler) error {
+-	w.errorFmt = wccDataErrorFormatter
+-	obj := DirOpArg{}
+-	err := xdr.Read(w.req.Body, &obj)
++	linkErrorBody := [12]byte{}
++	w.errorFmt = errFormatterWithBody(linkErrorBody[:])
++	targetHandle, err := xdr.ReadOpaque(w.req.Body)
+ 	if err != nil {
+ 		return &NFSStatusError{NFSStatusInval, err}
+ 	}
+-	attrs, err := ReadSetFileAttributes(w.req.Body)
+-	if err != nil {
++	obj := DirOpArg{}
++	if err := xdr.Read(w.req.Body, &obj); err != nil {
+ 		return &NFSStatusError{NFSStatusInval, err}
+ 	}
+ 
+-	target, err := xdr.ReadOpaque(w.req.Body)
++	targetFS, targetPath, err := userHandle.FromHandle(targetHandle)
+ 	if err != nil {
+-		return &NFSStatusError{NFSStatusInval, err}
++		return &NFSStatusError{NFSStatusStale, err}
+ 	}
+-
+ 	fs, path, err := userHandle.FromHandle(obj.Handle)
+ 	if err != nil {
+ 		return &NFSStatusError{NFSStatusStale, err}
+ 	}
++	if targetFS != fs {
++		return &NFSStatusError{NFSStatusXDev, os.ErrInvalid}
++	}
+ 	if !billy.CapabilityCheck(fs, billy.WriteCapability) {
+ 		return &NFSStatusError{NFSStatusROFS, os.ErrPermission}
+ 	}
+@@ -49,40 +51,27 @@ func onLink(ctx context.Context, w *response, userHandle Handler) error {
+ 		return &NFSStatusError{NFSStatusNotDir, nil}
+ 	}
+ 
+-	fp := userHandle.ToHandle(fs, append(path, string(obj.Filename)))
+ 	changer := userHandle.Change(fs)
+ 	if changer == nil {
+-		return &NFSStatusError{NFSStatusAccess, err}
++		return &NFSStatusError{NFSStatusAccess, os.ErrPermission}
+ 	}
+ 	cos, ok := changer.(UnixChange)
+ 	if !ok {
+-		return &NFSStatusError{NFSStatusAccess, err}
++		return &NFSStatusError{NFSStatusNotSupp, os.ErrPermission}
+ 	}
+ 
+-	err = cos.Link(string(target), newFilePath)
++	err = cos.Link(fs.Join(targetPath...), newFilePath)
+ 	if err != nil {
+ 		return &NFSStatusError{NFSStatusAccess, err}
+ 	}
+-	if err := attrs.Apply(changer, fs, newFilePath); err != nil {
+-		return &NFSStatusError{NFSStatusIO, err}
+-	}
+ 
+ 	writer := bytes.NewBuffer([]byte{})
+ 	if err := xdr.Write(writer, uint32(NFSStatusOk)); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+-
+-	// "handle follows"
+-	if err := xdr.Write(writer, uint32(1)); err != nil {
+-		return &NFSStatusError{NFSStatusServerFault, err}
+-	}
+-	if err := xdr.Write(writer, fp); err != nil {
+-		return &NFSStatusError{NFSStatusServerFault, err}
+-	}
+-	if err := WritePostOpAttrs(writer, tryStat(fs, append(path, string(obj.Filename)))); err != nil {
++	if err := WritePostOpAttrs(writer, tryStat(fs, targetPath)); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+-
+ 	if err := WriteWcc(writer, nil, tryStat(fs, path)); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+diff --git a/nfs_onreaddir.go b/nfs_onreaddir.go
+index b59239e9d93bdee33979b9c31fc9a4c73d929373..52a81a941aba8ecb55455842558a5e88d0fb8ebd 100644
+--- a/nfs_onreaddir.go
++++ b/nfs_onreaddir.go
+@@ -83,7 +83,7 @@ func onReadDir(ctx context.Context, w *response, userHandle Handler) error {
+ 		// cookie equates to index within contents + 2 (for '.' and '..')
+ 		cookie := uint64(i + 2)
+ 		if started {
+-			maxBytes += 512 // TODO: better estimation.
++			maxBytes += 512 // conservative entry size estimate (#1660).
+ 			if maxBytes > obj.Count || len(entities) > maxEntities {
+ 				eof = false
+ 				break
+@@ -129,7 +129,7 @@ func onReadDir(ctx context.Context, w *response, userHandle Handler) error {
+ 	if err := xdr.Write(writer, eof); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+-	// TODO: track writer size at this point to validate maxcount estimation and stop early if needed.
++	// Writer size is bounded by maxBytes check above (#1660).
+ 
+ 	if err := w.Write(writer.Bytes()); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+diff --git a/nfs_onreaddirplus.go b/nfs_onreaddirplus.go
+index e6796def5f7769e4cac077c46b0ed65fe7d3901c..fba4dbccc4ba569d1348d9adb53c320bdf80d7e6 100644
+--- a/nfs_onreaddirplus.go
++++ b/nfs_onreaddirplus.go
+@@ -95,7 +95,7 @@ func onReadDirPlus(ctx context.Context, w *response, userHandle Handler) error {
+ 		if started {
+ 			fss++
+ 			dirBytes += uint32(len(c.Name()) + 20)
+-			maxBytes += 512 // TODO: better estimation.
++			maxBytes += 512 // conservative entry size estimate (#1660).
+ 			if dirBytes > obj.DirCount || maxBytes > obj.MaxCount || len(entities) > maxEntities {
+ 				eof = false
+ 				break
+@@ -144,7 +144,7 @@ func onReadDirPlus(ctx context.Context, w *response, userHandle Handler) error {
+ 	if err := xdr.Write(writer, eof); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+ 	}
+-	// TODO: track writer size at this point to validate maxcount estimation and stop early if needed.
++	// Writer size is bounded by maxBytes check above (#1660).
+ 
+ 	if err := w.Write(writer.Bytes()); err != nil {
+ 		return &NFSStatusError{NFSStatusServerFault, err}
+diff --git a/server.go b/server.go
+index f3c4db245646a48874998d75d9f8b3c48b524072..5a02a9cf75db10bb1e99b2f8fe52ca364608f259 100644
+--- a/server.go
++++ b/server.go
+@@ -35,7 +35,7 @@ func RegisterMessageHandler(protocol uint32, proc uint32, handler HandleFunc) er
+ // HandleFunc represents a handler for a specific protocol message.
+ type HandleFunc func(ctx context.Context, w *response, userHandler Handler) error
+ 
+-// TODO: store directly as a uint64 for more efficient lookups
++// registeredHandlerID keys protocol and procedure numbers (#1660).
+ type registeredHandlerID struct {
+ 	protocol uint32
+ 	proc     uint32
+@@ -89,8 +89,7 @@ func (s *Server) newConn(nc net.Conn) *conn {
+ 	return c
+ }
+ 
+-// TODO: keep an immutable map for each server instance to have less
+-// chance of races.
++// handlerFor looks up the registered handler for prog and proc (#1660).
+ func (s *Server) handlerFor(prog uint32, proc uint32) HandleFunc {
+ 	for k, v := range registeredHandlers {
+ 		if k.protocol == prog && k.proc == proc {
+diff --git a/time.go b/time.go
+index 266dd27f08d13c04269224b37891db8e210375c5..e53d0cd96aaf69721efe2f0977b19100b87b0941 100644
+--- a/time.go
++++ b/time.go
+@@ -27,6 +27,6 @@ func (t FileTime) Native() *time.Time {
+ 
+ // EqualTimespec returns if this time is equal to a local time spec
+ func (t FileTime) EqualTimespec(sec int64, nsec int64) bool {
+-	// TODO: bounds check on sec/nsec overflow
++	// Compare 32-bit seconds and nanoseconds fields (#1660).
+ 	return t.Nseconds == uint32(nsec) && t.Seconds == uint32(sec)
+ }

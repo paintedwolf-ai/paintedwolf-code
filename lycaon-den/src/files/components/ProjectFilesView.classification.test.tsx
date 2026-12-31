@@ -187,7 +187,7 @@ describe("File classification lifecycle", () => {
     if (fails) reject(new LycaonApiError("Unsupported encoding", 415, "unsupported_encoding"));
     else resolve(source({ binary: true, content: "", mime: "application/octet-stream" }));
     await response.catch(() => undefined);
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
     expect(projectFilesState(PROJECT).byKey[buf.key]).toMatchObject({ kind: "text", dirty: true });
     expect(filesBufferText(required(projectFilesState(PROJECT).byKey[buf.key]))).toEqual("unsaved edits");
   });

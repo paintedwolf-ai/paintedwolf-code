@@ -74,6 +74,33 @@ func TestPlanningCreatesOneWorkerPerTaskWithItsPrerequisites(t *testing.T) {
 	}
 }
 
+func TestPlanningRetryRestoresMissingWorkerOrderAfterInterruptedFirstPass(t *testing.T) {
+	env := newPlanEnv(t)
+	env.blueprintWith(featurePlan, featureTasks)
+
+	first, err := env.plan(t, "op-1", featurePlan)
+	testutil.FailErr(t, "initial plan", err)
+	// Simulate an interrupted first pass where leg-2 was created at the target
+	// revision before its dependency update committed.
+	_, err = env.db.ExecContext(t.Context(), `DELETE FROM worker_dependencies`)
+	testutil.FailErr(t, "clear dependencies", err)
+
+	retried, err := env.plan(t, "op-2", featurePlan)
+	testutil.FailErr(t, "retry plan", err)
+	if retried.BlueprintRevision != first.BlueprintRevision {
+		t.Fatalf("revision = %q want %q", retried.BlueprintRevision, first.BlueprintRevision)
+	}
+	leg1, err := env.records.Resolve(t.Context(), env.coord, "leg-1")
+	testutil.FailErr(t, "resolve leg-1", err)
+	leg2, err := env.records.Resolve(t.Context(), env.coord, "leg-2")
+	testutil.FailErr(t, "resolve leg-2", err)
+	deps, err := env.records.Dependencies(t.Context(), env.coord, leg2.ID)
+	testutil.FailErr(t, "leg-2 dependencies", err)
+	if len(deps) != 1 || deps[0].ProducerWorkerID != leg1.ID {
+		t.Fatalf("leg-2 dependencies after retry = %+v, want producer %s", deps, leg1.ID)
+	}
+}
+
 func TestRevisedBlueprintRestagesUnstartedWorkersAndLeavesStartedOnes(t *testing.T) {
 	env := newPlanEnv(t)
 	env.blueprintWith(featurePlan, featureTasks)

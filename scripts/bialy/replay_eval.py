@@ -295,7 +295,8 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
         saved = 0
         for name in qs.get("tools", {}).get("options", {}):
             p, _ = option_answer(answers, "tools", name)
-            p = 0.0 if p is None else p
+            if p is None:
+                raise ValueError(f"engine did not answer tool option {name!r}")
             load = p >= load_at and not vetoed
             if load:
                 loaded.add(name)

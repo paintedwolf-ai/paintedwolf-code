@@ -84,7 +84,7 @@ func TestWorkflowRecommendedApprovalRunsExternalCommand(t *testing.T) {
 func TestWorkflowMoveAcrossAttachedRoots(t *testing.T) {
 	f := newCommandWorkflowFixture(t, []workflowTurn{{
 		callID:  "move-roots",
-		command: `printf 'from scratch\n' > "$SCRATCH_DIR/source.txt"; mv "$SCRATCH_DIR/source.txt" "$assets"/arrived.txt; test ! -e "$SCRATCH_DIR/source.txt"; cat "$assets"/arrived.txt`,
+		command: `printf 'from scratch\n' > "$SCRATCH_DIR/source.txt"; mv "$SCRATCH_DIR/source.txt" "$assets"/arrived.txt; test ! -e "$SCRATCH_DIR/source.txt" && cat "$assets"/arrived.txt`,
 	}})
 	assets := t.TempDir()
 	rootID := testdbseed.InsertProjectRoot(t, f.h.DB, testdbseed.DefaultProjectID, assets)

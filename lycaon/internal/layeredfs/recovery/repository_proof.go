@@ -23,9 +23,13 @@ func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string
 			return err
 		}
 	}
-	dir, common, err := checkpoint.ResolveGitDirs(filepath.Join(source.Path, filepath.FromSlash(rel)), source.Path)
-	if err != nil {
-		return err
+	folder := filepath.Join(source.Path, filepath.FromSlash(rel))
+	dir, common, linked := privategit.LinkedWorktreeGitDirs(folder)
+	if !linked {
+		var err error
+		if dir, common, err = checkpoint.ResolveGitDirs(folder, source.Path); err != nil {
+			return err
+		}
 	}
 	current, err := privategit.ReadRepositoryState(ctx, dir, common, true)
 	if err != nil {

@@ -194,6 +194,27 @@ func TestFormatScansLineCompleteShowsRuleWarning(t *testing.T) {
 	if strings.Contains(line, "scan_summary") {
 		t.Fatalf("line still mentions retired scan_summary: %q", line)
 	}
+
+	withPass := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "pass-42")
+	wantWithPass := "sqlite3 -readonly '$PW_ROOT_DB' 'SELECT c.scan_id, c.scanner, c.warning_kind, c.path, c.line, c.construct, c.detail FROM scan_coverage c JOIN scan_runs r ON r.scan_id = c.scan_id WHERE r.pass_id = '\\''pass-42'\\'''"
+	if withPass != wantWithPass {
+		t.Fatalf("ScanCoverageQuery with pass =\n%q\nwant:\n%q", withPass, wantWithPass)
+	}
+	quotedPass := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "pass'42")
+	if !strings.Contains(quotedPass, `WHERE r.pass_id = '\''pass'\'''\''42'\'''`) {
+		t.Fatalf("ScanCoverageQuery did not SQL+shell escape quote in pass_id: %q", quotedPass)
+	}
+	withoutPass := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "")
+	wantWithoutPass := "sqlite3 -readonly '$PW_ROOT_DB' 'SELECT scan_id, scanner, warning_kind, path, line, construct, detail FROM scan_coverage'"
+	if withoutPass != wantWithoutPass {
+		t.Fatalf("ScanCoverageQuery without pass = %q, want %q", withoutPass, wantWithoutPass)
+	}
+	if got := packboard.ScanCoverageQuery("", "pass-42"); got != "" {
+		t.Fatalf("empty operand returned %q", got)
+	}
+	if got := packboard.ScanCoverageQuery("'$PW_ROOT_DB'", "pass\x00bad"); got != "" {
+		t.Fatalf("NUL pass_id returned %q", got)
+	}
 }
 
 func TestFormatScansLineIncludesHeadAndStaleHint(t *testing.T) {
@@ -434,5 +455,78 @@ func TestEnrichSnapshotOverlayPropagatesMergePlanError(t *testing.T) {
 	}
 	if err := packboard.EnrichSnapshotOverlay(t.Context(), "sess-1", nil, nil, nil); err != nil {
 		t.Fatalf("EnrichSnapshotOverlay(nil) err = %v, want nil", err)
+	}
+}
+
+func TestFormatScansDetailLinesIncludesLatestAttemptWithoutFindingsByKind(t *testing.T) {
+	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
+	completed := now.Add(-10 * time.Minute)
+	failedAt := now.Add(-1 * time.Minute)
+	lines := packboard.FormatScansDetailLines(&api.BoardScansSlice{
+		CurrentAssessment: &api.BoardScanSummary{
+			AssessmentID:  "11111111-1111-1111-1111-111111111111",
+			Status:        api.CodeScanStatusComplete,
+			FindingsCount: 0,
+			CreatedAt:     completed,
+			CompletedAt:   &completed,
+		},
+		LatestAttempt: &api.BoardScanSummary{
+			AssessmentID: "22222222-2222-2222-2222-222222222222",
+			Status:       api.CodeScanStatusFailed,
+			Error:        "scanner timed out",
+			CreatedAt:    failedAt,
+		},
+	}, "", now)
+	if len(lines) != 2 {
+		t.Fatalf("lines = %#v, want 2 (current assessment + latest failed attempt)", lines)
+	}
+	if !strings.Contains(lines[1], "Latest scan attempt:") || !strings.Contains(lines[1], "scanner timed out") {
+		t.Fatalf("latest attempt line = %q, want Latest scan attempt with error", lines[1])
+	}
+}
+
+func TestPulseFingerprintReflectsMergeCountsAndLandingOrder(t *testing.T) {
+	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
+	baseTasks := []api.WorkerTask{
+		{ID: "job-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "job-2", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+	}
+	basePlan := &api.OverlayMergePlan{
+		PendingCount:    2,
+		PromoteSequence: []string{"ov-a", "ov-b"},
+		Entries: []api.OverlayMergePlanEntry{
+			{OverlayID: "ov-a", Worker: "alpha"},
+			{OverlayID: "ov-b", Worker: "beta"},
+		},
+	}
+	makeSnap := func(tasks []api.WorkerTask, plan *api.OverlayMergePlan) api.BoardSnapshot {
+		return api.BoardSnapshot{
+			Workers: &api.BoardWorkersSlice{
+				"tasks":              tasks,
+				"overlay_merge_plan": plan,
+			},
+		}
+	}
+
+	fp1 := packboard.PulseFingerprint(makeSnap(baseTasks, basePlan), now)
+	if fpRepeat := packboard.PulseFingerprint(makeSnap(baseTasks, basePlan), now); fpRepeat != fp1 {
+		t.Fatalf("unchanged board changed fingerprint: %s vs %s", fp1, fpRepeat)
+	}
+
+	mergedTasks := []api.WorkerTask{
+		{ID: "job-1", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged},
+		{ID: "job-2", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+	}
+	if fpMerged := packboard.PulseFingerprint(makeSnap(mergedTasks, basePlan), now); fpMerged == fp1 {
+		t.Fatalf("changing ended worker merge counts did not change PulseFingerprint: %s", fp1)
+	}
+
+	reorderedPlan := &api.OverlayMergePlan{
+		PendingCount:    2,
+		PromoteSequence: []string{"ov-b", "ov-a"},
+		Entries:         basePlan.Entries,
+	}
+	if fpReordered := packboard.PulseFingerprint(makeSnap(baseTasks, reorderedPlan), now); fpReordered == fp1 {
+		t.Fatalf("changing overlay landing order did not change PulseFingerprint: %s", fp1)
 	}
 }

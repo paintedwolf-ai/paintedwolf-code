@@ -296,16 +296,30 @@ func TestLoopSkippedInApprovePhase(t *testing.T) {
 	}
 }
 
-func TestLoopNoKickPlusSentinel(t *testing.T) {
+// TestLoopSkippedInApprovePhase covers the refused neighbor.
+func TestLoopNudgeRunsOneHostTurn(t *testing.T) {
 	fix := setupLoopFixture(t, settings.DefaultSessionLimits())
 	ctx := context.Background()
-	fix.mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, fix.sess.ID, anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{})
+	ticket := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, fix.sess.ID, anchor.LegFinished, anchor.LegFinished, "leg-1", anchor.Envelope{})
+	wake, err := ticket.Await(t.Context())
+	testutil.FailErr(t, "await loop wake", err)
+	if wake.State != api.WakeStateDelivered {
+		t.Fatalf("loop wake = %+v, want delivered", wake)
+	}
 	fix.mgr.Coordinator.WaitForTurns(t.Context())
 	msgs, err := fix.store.Transcript.GetMessages(ctx, fix.sess.ID)
-	testutil.FailErr(t, "fix.store.GetMessages failed", err)
+	testutil.FailErr(t, "read wake transcript", err)
+	wakes := 0
 	for _, msg := range msgs {
-		if msg.Role != api.MessageRoleUser {
-			continue
+		if msg.Kind == api.MessageKindHostLoopWake {
+			wakes++
 		}
+	}
+	if wakes != 1 {
+		t.Fatalf("host loop wake turns = %d, want 1", wakes)
+	}
+	// The one turn may ask again for its closeout, so only delivery is checked here.
+	if len(fix.rec.AllRequests()) == 0 {
+		t.Fatal("the delivered wake never reached the model")
 	}
 }

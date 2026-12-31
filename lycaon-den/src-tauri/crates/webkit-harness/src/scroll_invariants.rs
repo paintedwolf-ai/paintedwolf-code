@@ -106,24 +106,35 @@ pub fn run(url: &str) -> i32 {
     }
 
     require_js_true(&den, "__scrollThread.flapTail(true)", "arm flapTail", &mut failures);
+    let mut saw_remeasure_change = false;
     for round in 0..ROUNDS {
         flick(&den, 8, 1);
-        check_in_sync(&den, &format!("re-measuring tail {round}: glide up"), &mut failures);
+        let j1 = check_in_sync(&den, &format!("re-measuring tail {round}: glide up"), &mut failures);
         flick(&den, FLICK_NOTCHES, -1);
-        check_in_sync(&den, &format!("re-measuring tail {round}: glide into the tail"), &mut failures);
+        let j2 = check_in_sync(&den, &format!("re-measuring tail {round}: glide into the tail"), &mut failures);
+        saw_remeasure_change |= j1.text.contains("range-change") || j2.text.contains("range-change");
     }
     den.eval("__scrollThread.flapTail(false)");
+    if !saw_remeasure_change {
+        failures.push("re-measuring tail: no scroll range change was observed during movement".into());
+    }
 
+    let mut saw_stream_change = false;
     for round in 0..ROUNDS {
         flick(&den, 8, 1);
         check_in_sync(&den, &format!("streaming tail {round}: glide up"), &mut failures);
         // The reply streams in while the glide lands on it and the chat resumes following.
         require_js_true(&den, "__scrollThread.streamTail(1500)", &format!("streaming tail {round}: start"), &mut failures);
         flick(&den, FLICK_NOTCHES, -1);
-        check_in_sync(&den, &format!("streaming tail {round}: glide into the tail"), &mut failures);
+        let j = check_in_sync(&den, &format!("streaming tail {round}: glide into the tail"), &mut failures);
+        saw_stream_change |= j.text.contains("range-change");
+    }
+    if !saw_stream_change {
+        failures.push("streaming tail: no scroll range change was observed during streaming movement".into());
     }
 
     for (name, delta) in [("shorter", -SETTLE_ABOVE_PX), ("taller", SETTLE_ABOVE_PX)] {
+        let mut saw_settle_change = false;
         for round in 0..ROUNDS {
             // Armed at rest, so only the settles under the glide move the reader.
             require_js_true(
@@ -134,10 +145,14 @@ pub fn run(url: &str) -> i32 {
             );
             check_in_sync(&den, &format!("rows above settling {name} {round}: armed"), &mut failures);
             flick(&den, 12, 1);
-            check_in_sync(&den, &format!("rows above settling {name} {round}: glide up"), &mut failures);
+            let j = check_in_sync(&den, &format!("rows above settling {name} {round}: glide up"), &mut failures);
+            saw_settle_change |= j.text.contains("range-change");
             den.eval("__scrollThread.settleAbove(0)");
             flick(&den, FLICK_NOTCHES, -1);
             check_in_sync(&den, &format!("rows above settling {name} {round}: glide into the tail"), &mut failures);
+        }
+        if !saw_settle_change {
+            failures.push(format!("rows above settling {name}: no scroll range change was observed during movement"));
         }
     }
 

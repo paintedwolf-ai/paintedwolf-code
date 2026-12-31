@@ -570,6 +570,7 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
                 jpath.parent.mkdir(parents=True, exist_ok=True)
                 journal = {
                     'format_version': 1, 'source_commit': src, 'artifact': art,
+                    'environment_id': env['id'], 'variant_id': vspec['id'],
                     'capability': row['capability'], 'case': cid, 'status': 'passed', 'observations': {},
                 }
                 raw = (json.dumps(journal, sort_keys=True) + '\n').encode('utf-8')
@@ -597,10 +598,14 @@ class EvidenceAndRestoreGuardTests(unittest.TestCase):
             }]}
             (leaf / 'campaign.json').write_text(json.dumps(campaign))
             (leaf / 'environment-facts.json').write_text('{}')
-            (leaf / 'variant.json').write_text('{}')
+            (leaf / 'variant.json').write_text(json.dumps({'variant': {'id': vspec['id']}}))
             # Target-level execution.json request file (no capability/case fields).
-            (leaf / 'execution.json').write_text(json.dumps({'format_version': 1, 'execution_nonce': '0' * 32}))
-            (output_dir / target_id / 'execution-request.json').write_text(json.dumps({'format_version': 1}))
+            (leaf / 'execution.json').write_text(json.dumps({
+                'format_version': 1, 'execution_nonce': '0' * 32, 'variant_id': vspec['id'],
+            }))
+            (output_dir / target_id / 'execution-request.json').write_text(json.dumps({
+                'format_version': 1, 'variant_id': vspec['id'],
+            }))
             return leaf
 
         # Complete passing target through guests.execute with REAL admit is accepted.

@@ -131,6 +131,18 @@ class SetupReceipt(TypedDict):
     installed_files: list[SetupFile]
 
 
+# Every case the native pacman rehearsal proves without object storage, in the order it reports them.
+PACMAN_FIXTURE_CASES = (
+    "native-makepkg", "signed-database-and-files", "embedded-package-signature",
+    "wrong-key", "production-refuses-fixture", "changed-package", "missing-object",
+    "channel-mismatch", "retained-generations", "native-repository-Syu-upgrade",
+    "actual-pacman-file-ownership",
+    "pacman-database-signature-mismatch-refused", "stale-publisher-refused",
+    "retained-repository-recovery", "withdrawal-preserves-installed-package",
+    "explicit-key-rotation", "installed-successor-key-refusal", "withdrawn-reoffer-refused",
+)
+
+
 class RepositoryRehearsal(TypedDict):
     format_version: int
     rehearsal: bool

@@ -52,18 +52,34 @@ class ArchPackageTests(unittest.TestCase):
                         patch("linux_release.arch.platform.machine", return_value="x86_64"), \
                         patch("linux_release.arch.os.geteuid", return_value=1000), \
                         patch("linux_release.arch.shutil.which", return_value="/usr/bin/makepkg"), \
-                        patch("linux_release.arch.validate_resources"), \
+                        patch("linux_release.arch.validate_resources") as validate, \
                         patch("linux_release.arch.write_payload", side_effect=write_fixture_payload) as payload, \
                         patch("linux_release.arch.recipe", return_value="pkgname=painted-wolf-code\n"), \
                         patch("linux_release.arch.subprocess.check_output", side_effect=checked_output), \
-                        patch("linux_release.arch.subprocess.run", side_effect=run), \
-                        patch("linux_release.arch.build_in_substrate", side_effect=build_fixture_substrate):
+                        patch("linux_release.arch.subprocess.run", side_effect=run) as run_mock, \
+                        patch("linux_release.arch.build_in_substrate", side_effect=build_fixture_substrate) as substrate_mock:
                     candidate = build(root, tree, "x86_64", output, container=container)
+                validate.assert_called_once()
+                self.assertTrue(any("verify-tree" in c.args[0] for c in run_mock.call_args_list), run_mock.call_args_list)
+                if container:
+                    substrate_mock.assert_called_once()
+                    self.assertFalse(any(c.args[0][0] == "makepkg" for c in run_mock.call_args_list), run_mock.call_args_list)
+                else:
+                    substrate_mock.assert_not_called()
+                    self.assertTrue(any(c.args[0] == ["makepkg", "--nodeps", "--noconfirm"] for c in run_mock.call_args_list))
                 self.assertEqual(candidate.read_bytes(), b"native package")
                 self.assertEqual(payload.call_args.args[2], 1234)
                 report = json.loads((output / "pacman-candidate.json").read_text())
                 self.assertEqual(report["source_commit"], "a" * 40)
+                self.assertEqual(report["file"], "painted-wolf-code-1.2.3-2-x86_64.pkg.tar.zst")
+                self.assertEqual(report["sha256"], hashlib.sha256(b"native package").hexdigest())
+                self.assertEqual(report["bytes"], len(b"native package"))
                 self.assertEqual(report["sealed_payload_sha256"], hashlib.sha256(b"sealed fixture").hexdigest())
+                self.assertEqual(
+                    report["substrate"],
+                    {"distribution": "pinned fixture"} if container else
+                    {"distribution": "native host", "native_cpu": "x86_64", "desktop_qualified": False},
+                )
                 self.assertFalse(report["published"])
 
     def test_versions_preserve_release_and_reject_ambiguous_prerelease_ordering(self):
@@ -121,6 +137,7 @@ class ArchPackageTests(unittest.TestCase):
             self.assertEqual((installed / binary.relative_to(tree)).stat().st_mode & 0o777, 0o755)
             self.assertEqual((installed / bootstrap.relative_to(tree)).stat().st_mode & 0o7777, 0o4755)
             self.assertEqual((installed / bootstrap.relative_to(tree)).read_bytes(), bootstrap.read_bytes())
+            self.assertEqual((installed / document.relative_to(tree)).read_bytes(), document.read_bytes())
             self.assertEqual((installed / document.relative_to(tree)).stat().st_mode & 0o777, 0o644)
             self.assertEqual((installed / service.relative_to(tree)).read_bytes(), service.read_bytes())
             self.assertEqual((installed / service.relative_to(tree)).stat().st_mode & 0o777, 0o755)

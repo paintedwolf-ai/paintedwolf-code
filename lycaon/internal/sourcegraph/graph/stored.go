@@ -332,7 +332,7 @@ func (s *Stored) locate(lang, from, written string) importTarget {
 }
 
 func (s *Stored) goPackage(dir string) ([]goFile, certainty, string) {
-	if set, leftOut := s.leftOut.goDirLeftOut(dir, goClause); leftOut {
+	if set, leftOut := s.leftOut.goDirLeftOut(dir, goClause, false); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	return s.goFiles[dir], certain, ""
@@ -342,8 +342,8 @@ func (s *Stored) originStars(origin decl) []filefacts.Star {
 	return s.byPath[origin.file].head.Stars
 }
 
-func (s *Stored) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
-	if set, leftOut := s.leftOut.goDirLeftOut(dir, name); leftOut {
+func (s *Stored) goPackageFunctions(dir, pkg, name string, includeTests bool) ([]decl, certainty, string) {
+	if set, leftOut := s.leftOut.goDirLeftOut(dir, name, includeTests); leftOut {
 		return nil, uncertainLeftOut, set
 	}
 	named, ok := s.goFuncs[name]

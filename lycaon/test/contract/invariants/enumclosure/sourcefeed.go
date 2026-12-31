@@ -15,6 +15,7 @@ type emitSite struct{ dir, function, call string }
 
 var userMutationSites = []emitSite{
 	{"internal/projectsource", "commitSourceMutationTxWithCache", "EmitBatchTx"},
+	{"internal/projectsource", "sourceSettlement.commitPreparedRows", "EmitBatchTx"},
 	{"internal/projectsource", "sourceSettlement.commitWithoutStore", "EmitBatch"},
 }
 

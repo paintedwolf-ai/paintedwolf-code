@@ -146,5 +146,28 @@ func TestFindingExportWritesSARIFAndOpenVEX(t *testing.T) {
 		}
 		var document map[string]any
 		testutil.FailErr(t, "decode "+format, json.Unmarshal(w.Body.Bytes(), &document))
+		switch format {
+		case "sarif":
+			if got, _ := document["version"].(string); got != "2.1.0" {
+				t.Fatalf("sarif version = %q, want 2.1.0", got)
+			}
+			if schema, _ := document["$schema"].(string); !strings.Contains(schema, "sarif") {
+				t.Fatalf("sarif $schema = %q, want sarif schema URI", schema)
+			}
+			runs, ok := document["runs"].([]any)
+			if !ok || len(runs) == 0 {
+				t.Fatalf("sarif runs = %#v, want non-empty runs slice", document["runs"])
+			}
+		case "openvex":
+			if ctxVal, _ := document["@context"].(string); !strings.Contains(ctxVal, "openvex") {
+				t.Fatalf("openvex @context = %q, want openvex context", ctxVal)
+			}
+			if idVal, _ := document["@id"].(string); idVal == "" {
+				t.Fatalf("openvex @id is empty")
+			}
+			if _, ok := document["statements"].([]any); !ok {
+				t.Fatalf("openvex statements = %#v, want statements array", document["statements"])
+			}
+		}
 	}
 }

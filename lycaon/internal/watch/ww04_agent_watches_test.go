@@ -318,44 +318,7 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 	base := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	store, _, owner := openWW04ManualStore(t, base)
 
-	// 1. Immediate match at registration when process is already finished.
-	store.SetProcessLookup(func(_ context.Context, sessionID, handle string) (ProcessCompletionFact, bool, error) {
-		if sessionID == owner.SessionID && handle == "cmd-already-done" {
-			return ProcessCompletionFact{
-				OccurrenceID: "occ-immediate-1",
-				Handle:       "cmd-already-done",
-				Outcome:      "satisfied",
-				Report:       "exit_code=0",
-			}, true, nil
-		}
-		return ProcessCompletionFact{}, false, nil
-	})
-	imm, err := store.Register(t.Context(), RegisterRequest{
-		Owner:      owner,
-		Delivery:   DeliveryCollect,
-		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-already-done"}}},
-	})
-	testutil.FailErr(t, "register immediate watch", err)
-	if imm.State != "matched" || imm.PendingMatches != 1 {
-		t.Fatalf("expected immediate matched receipt, got %+v", imm)
-	}
-	// Inspect must NOT consume the pending match.
-	inspBefore, err := store.Inspect(t.Context(), owner, imm.Handle)
-	testutil.FailErr(t, "inspect immediate before drain", err)
-	if inspBefore.PendingMatches != 1 {
-		t.Fatalf("inspect consumed immediate match: %+v", inspBefore)
-	}
-	batchImm, okImm, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:imm:1"})
-	testutil.FailErr(t, "reserve immediate batch", err)
-	if !okImm || len(batchImm.Matches) != 1 || batchImm.Matches[0].OccurrenceID != "occ-immediate-1" {
-		t.Fatalf("expected immediate match in collect batch, got ok=%v batch=%+v", okImm, batchImm)
-	}
-	testutil.FailErr(t, "commit immediate batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batchImm.DeliveryID))
-	inspAfter, err := store.Inspect(t.Context(), owner, imm.Handle)
-	testutil.FailErr(t, "inspect immediate after commit", err)
-	if inspAfter.PendingMatches != 0 || inspAfter.LastDeliveryRef != batchImm.DeliveryID {
-		t.Fatalf("inspect after commit = %+v, want PendingMatches=0 LastDeliveryRef=%s", inspAfter, batchImm.DeliveryID)
-	}
+	assertImmediateMatchAtRegistration(t, store, owner)
 
 	// 2. 3-way race of normal-turn collection, explicit wait, and idle ambient wake for ONE occurrence.
 	for trial := range 6 {
@@ -423,41 +386,71 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 
 		var collectCount atomic.Int32
 		var waitCount atomic.Int32
+		var collectTimedOut, waitTimedOut, wakeTimedOut atomic.Bool
+		var collectErr, commitErr, selectErr, wakeErr error
 		var wg sync.WaitGroup
 		wg.Add(3)
 
 		go func() {
 			defer wg.Done()
-			startGate.WaitReleased(2 * time.Second)
+			if !startGate.WaitReleased(2 * time.Second) {
+				collectTimedOut.Store(true)
+				return
+			}
 			batch, ok, rErr := ReserveCollectBatch(t.Context(), trialStore, trialOwner, inject.WatchDestination{Key: fmt.Sprintf("req:race:%d", trial)})
-			if rErr == nil && ok && len(batch.Matches) > 0 {
-				if cErr := CommitCollectBatch(t.Context(), trialStore, trialOwner.SessionID, batch.DeliveryID); cErr == nil {
-					collectCount.Add(1)
+			if rErr != nil {
+				collectErr = rErr
+				return
+			}
+			if ok && len(batch.Matches) > 0 {
+				if cErr := CommitCollectBatch(t.Context(), trialStore, trialOwner.SessionID, batch.DeliveryID); cErr != nil {
+					commitErr = cErr
+					return
 				}
+				collectCount.Add(1)
 			}
 		}()
 
 		go func() {
 			defer wg.Done()
-			startGate.WaitReleased(2 * time.Second)
+			if !startGate.WaitReleased(2 * time.Second) {
+				waitTimedOut.Store(true)
+				return
+			}
 			selRes, sErr := trialStore.SelectOrPark(t.Context(), SelectRequest{
 				Owner:     trialOwner,
 				Handles:   []string{rec.Handle},
 				AllowPark: false,
 			})
-			if sErr == nil && !selRes.Parked && len(selRes.Matches) > 0 {
+			if sErr != nil {
+				selectErr = sErr
+				return
+			}
+			if !selRes.Parked && len(selRes.Matches) > 0 {
 				waitCount.Add(1)
 			}
 		}()
 
 		go func() {
 			defer wg.Done()
-			startGate.WaitReleased(2 * time.Second)
-			_, _ = trialStore.TriggerAmbientWake(t.Context(), trialOwner.SessionID)
+			if !startGate.WaitReleased(2 * time.Second) {
+				wakeTimedOut.Store(true)
+				return
+			}
+			_, wakeErr = trialStore.TriggerAmbientWake(t.Context(), trialOwner.SessionID)
 		}()
 
 		startGate.Release()
 		wg.Wait()
+
+		if collectTimedOut.Load() || waitTimedOut.Load() || wakeTimedOut.Load() {
+			t.Fatalf("trial %d: barrier WaitReleased timed out (collect=%t wait=%t wake=%t)",
+				trial, collectTimedOut.Load(), waitTimedOut.Load(), wakeTimedOut.Load())
+		}
+		testutil.FailErr(t, fmt.Sprintf("trial %d: ReserveCollectBatch", trial), collectErr)
+		testutil.FailErr(t, fmt.Sprintf("trial %d: CommitCollectBatch", trial), commitErr)
+		testutil.FailErr(t, fmt.Sprintf("trial %d: SelectOrPark", trial), selectErr)
+		testutil.FailErr(t, fmt.Sprintf("trial %d: TriggerAmbientWake", trial), wakeErr)
 
 		total := collectCount.Load() + waitCount.Load() + wakeCount.Load()
 		if total != 1 {
@@ -471,6 +464,49 @@ func TestWW04_C08_RaceCollectWaitWake(t *testing.T) {
 		if postView.PendingMatches != 0 || postView.LastDeliveryRef == "" {
 			t.Fatalf("trial %d: post-race inspect = %+v, want PendingMatches=0 and non-empty LastDeliveryRef", trial, postView)
 		}
+	}
+}
+
+// assertImmediateMatchAtRegistration watches a process that has already ended: the match is
+// there at once, and only a collection consumes it.
+func assertImmediateMatchAtRegistration(t *testing.T, store *Store, owner Owner) {
+	t.Helper()
+	store.SetProcessLookup(func(_ context.Context, sessionID, handle string) (ProcessCompletionFact, bool, error) {
+		if sessionID == owner.SessionID && handle == "cmd-already-done" {
+			return ProcessCompletionFact{
+				OccurrenceID: "occ-immediate-1",
+				Handle:       "cmd-already-done",
+				Outcome:      "satisfied",
+				Report:       "exit_code=0",
+			}, true, nil
+		}
+		return ProcessCompletionFact{}, false, nil
+	})
+	imm, err := store.Register(t.Context(), RegisterRequest{
+		Owner:      owner,
+		Delivery:   DeliveryCollect,
+		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-already-done"}}},
+	})
+	testutil.FailErr(t, "register immediate watch", err)
+	if imm.State != "matched" || imm.PendingMatches != 1 {
+		t.Fatalf("expected immediate matched receipt, got %+v", imm)
+	}
+	// Inspect must NOT consume the pending match.
+	inspBefore, err := store.Inspect(t.Context(), owner, imm.Handle)
+	testutil.FailErr(t, "inspect immediate before drain", err)
+	if inspBefore.PendingMatches != 1 {
+		t.Fatalf("inspect consumed immediate match: %+v", inspBefore)
+	}
+	batchImm, okImm, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:imm:1"})
+	testutil.FailErr(t, "reserve immediate batch", err)
+	if !okImm || len(batchImm.Matches) != 1 || batchImm.Matches[0].OccurrenceID != "occ-immediate-1" {
+		t.Fatalf("expected immediate match in collect batch, got ok=%v batch=%+v", okImm, batchImm)
+	}
+	testutil.FailErr(t, "commit immediate batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batchImm.DeliveryID))
+	inspAfter, err := store.Inspect(t.Context(), owner, imm.Handle)
+	testutil.FailErr(t, "inspect immediate after commit", err)
+	if inspAfter.PendingMatches != 0 || inspAfter.LastDeliveryRef != batchImm.DeliveryID {
+		t.Fatalf("inspect after commit = %+v, want PendingMatches=0 LastDeliveryRef=%s", inspAfter, batchImm.DeliveryID)
 	}
 }
 
@@ -795,18 +831,25 @@ func checkWW04CancelRacesWithMatch(t *testing.T, store *Store, owner Owner, clk 
 
 	raceGate := newWW02Barrier()
 	var cancelRcpt CancelReceipt
-	var cancelErr error
+	var cancelErr, matchErr error
+	var cancelTimedOut, matchTimedOut atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		raceGate.WaitReleased(2 * time.Second)
+		if !raceGate.WaitReleased(2 * time.Second) {
+			cancelTimedOut.Store(true)
+			return
+		}
 		cancelRcpt, cancelErr = store.Cancel(t.Context(), owner, wRace.Handle)
 	}()
 	go func() {
 		defer wg.Done()
-		raceGate.WaitReleased(2 * time.Second)
-		_, _, _ = store.RecordMatch(t.Context(), wRace.WatchID, MatchInput{
+		if !raceGate.WaitReleased(2 * time.Second) {
+			matchTimedOut.Store(true)
+			return
+		}
+		_, _, matchErr = store.RecordMatch(t.Context(), wRace.WatchID, MatchInput{
 			SourceKind:   ConditionProcessDone,
 			OccurrenceID: "occ-cancel-race",
 			Outcome:      "satisfied",
@@ -815,7 +858,11 @@ func checkWW04CancelRacesWithMatch(t *testing.T, store *Store, owner Owner, clk 
 	}()
 	raceGate.Release()
 	wg.Wait()
+	if cancelTimedOut.Load() || matchTimedOut.Load() {
+		t.Fatalf("cancel-race barrier WaitReleased timed out (cancel=%t match=%t)", cancelTimedOut.Load(), matchTimedOut.Load())
+	}
 	testutil.FailErr(t, "cancel in race", cancelErr)
+	testutil.FailErr(t, "record match in race", matchErr)
 	if cancelRcpt.State != StateTerminal || (cancelRcpt.Outcome != OutcomeCanceled && cancelRcpt.Outcome != OutcomeCompleted) {
 		t.Fatalf("unexpected cancel-race outcome: %+v", cancelRcpt)
 	}

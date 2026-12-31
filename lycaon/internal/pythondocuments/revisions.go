@@ -158,6 +158,18 @@ func (t *RevisionPinTable) AdvanceAfterCommit(target pythonruntime.CanonicalTarg
 	return nil
 }
 
+// dropUnder forgets the pins of what stood inside dir.
+func (t *RevisionPinTable) dropUnder(dir pythonruntime.CanonicalTarget) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	dirKey := t.keyOf(dir)
+	for k := range t.pins {
+		if isDescendantKey(k, dirKey) {
+			delete(t.pins, k)
+		}
+	}
+}
+
 // Snapshot returns all active pins sorted deterministically by canonical key.
 func (t *RevisionPinTable) Snapshot() []RevisionPin {
 	t.mu.Lock()

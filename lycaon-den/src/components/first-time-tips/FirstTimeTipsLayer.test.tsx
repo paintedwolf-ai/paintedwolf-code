@@ -343,6 +343,14 @@ describe("FirstTimeTipsLayer", () => {
   });
 
   it("uses rollout priority before advancing to the next visible tip", async () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+      function (this: HTMLElement) {
+        const anchor = this.getAttribute("data-first-time-tip-anchor");
+        if (anchor === "selected-chat") return rect(40, 60, 20, 20);
+        if (anchor === "files-review-scope") return rect(520, 320, 20, 20);
+        return rect(100, 100, 20, 20);
+      },
+    );
     render(() => (
       <>
         <button data-first-time-tip-anchor="files-review-scope" type="button" />
@@ -353,11 +361,20 @@ describe("FirstTimeTipsLayer", () => {
     requestFirstTimeTip("files-review-scope");
     requestFirstTimeTip("selected-chat");
 
-    await screen.findByTestId("first-time-tip-selected-chat");
+    const firstTip = await screen.findByTestId("first-time-tip-selected-chat");
+    const firstLeft = firstTip.style.left;
+    const firstTop = firstTip.style.top;
+
     fireEvent.click(screen.getByTestId("first-time-tip-dismiss"));
-    expect(
-      await screen.findByTestId("first-time-tip-files-review-scope"),
-    ).toBeTruthy();
+    flush();
+
+    // Before the microtask remeasures the next tip's anchor, it must not mount
+    // at the dismissed tip's stale coordinates.
+    expect(screen.queryByTestId("first-time-tip-files-review-scope")).toBeNull();
+
+    const nextTip = await screen.findByTestId("first-time-tip-files-review-scope");
+    expect(nextTip.style.left).not.toBe(firstLeft);
+    expect(nextTip.style.top).not.toBe(firstTop);
   });
 
   it("keeps a pending tip through a pane change until it is acknowledged", async () => {

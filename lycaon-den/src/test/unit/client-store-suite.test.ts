@@ -54,12 +54,12 @@ describe("client + store suite", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
-        new Response(JSON.stringify([{ id: "scan", enabled: false }]), {
+        new Response(JSON.stringify({ providers: [{ id: "scan", enabled: false }] }), {
           status: 200,
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify([{ provider_id: "scan", ok: true }]), {
+        new Response(JSON.stringify({ providers: [{ provider_id: "scan", ok: true }] }), {
           status: 200,
         }),
       );
@@ -69,12 +69,18 @@ describe("client + store suite", () => {
       baseUrl: "http://127.0.0.1:8787",
       apiToken: "tok",
     });
-    await client.listMcpProviders();
-    await client.checkMcpProviders();
+    const providers = await client.listMcpProviders();
+    const checks = await client.checkMcpProviders();
 
+    expect(providers).toEqual([{ id: "scan", enabled: false }]);
+    expect(checks).toEqual([{ provider_id: "scan", ok: true }]);
     const urls = fetchMock.mock.calls.map((c) => String(c[0]));
     expect(urls[0]).toContain("/v1/mcp/providers");
     expect(urls[1]).toContain("/v1/mcp/providers/check");
+    for (const call of fetchMock.mock.calls) {
+      const headers = new Headers((call[1] as RequestInit | undefined)?.headers);
+      expect(headers.get("authorization")).toBe("Bearer tok");
+    }
   });
 
   it("app store merges session SSE events into current session", () => {

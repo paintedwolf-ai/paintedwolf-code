@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -345,18 +346,28 @@ with sqlite3.connect("$db/src.db") as db:
 func TestWorkspaceGuestRevocation(t *testing.T) {
 	for _, failure := range []string{"query", "settlement"} {
 		t.Run(failure, func(t *testing.T) {
-			h := &guestAuthority{revokeAfterLoad: failure == "query", failClose: failure == "settlement"}
-			resp := runAuthorizedGuest(t, t.TempDir(), `
+			// A program that lost no change ends as it did. One whose file was not saved fails and says so.
+			exit, stdout, stderr := 0, "denied\n", ""
+			if failure == "settlement" {
+				exit, stdout, stderr = 1, "[('src.py',)]\n", pythoncatalog.ChangesNotSaved([]string{"staged.txt"}, nil, "")+"\n"
+			}
+			rootDir := t.TempDir()
+			h := &guestAuthority{writable: true, revokeAfterLoad: failure == "query", failClose: failure == "settlement"}
+			resp := runAuthorizedGuest(t, rootDir, `
 import sqlite3
 db=sqlite3.connect("$db/src.db")
 try:
     print(db.execute("SELECT path FROM calls").fetchall())
+    open("staged.txt", "w").write("unsettled")
 except sqlite3.Error as e:
     assert "private-a" not in str(e) and "/.pw_workspace/query" not in str(e)
     print("denied")
 `, h)
-			if !h.loaded.Load() || resp.CleanCompletion || resp.ExitCode != 0 || (failure == "query" && resp.Stdout != "denied\n") || (failure == "settlement" && resp.Workspace.Rows != 1) {
+			if !h.loaded.Load() || resp.CleanCompletion || resp.ExitCode != exit || resp.Stderr != stderr || resp.Stdout != stdout || (failure == "settlement" && resp.Workspace.Rows != 1) {
 				t.Fatalf("loaded=%v clean=%v exit=%d usage=%+v out=%q stderr=%q", h.loaded.Load(), resp.CleanCompletion, resp.ExitCode, resp.Workspace, resp.Stdout, resp.Stderr)
+			}
+			if _, statErr := os.Stat(filepath.Join(rootDir, "staged.txt")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("%s: staged file leaked to host root on revoked/failed close: err=%v", failure, statErr)
 			}
 		})
 	}

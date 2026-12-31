@@ -472,7 +472,7 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 	}
 	testutil.FailErr(t, "record outcome", err)
 	root := r1.WorkspaceRoot
-	testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, root, nil))
+	testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, root, nil).Report())
 	_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, f.workerID, "done")
 	testutil.FailErr(t, "close after clean round", err)
 	parent := filepath.Dir(root)
@@ -504,8 +504,12 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		testutil.FailErr(t, "resume removal", err)
 	}
 	wantRemoved := mode == "offline" || mode == "clean" || mode == "inherited"
-	if (n == 1) != wantRemoved {
-		t.Fatalf("release after clean round: %d, want removed=%v", n, wantRemoved)
+	wantN := 0
+	if wantRemoved {
+		wantN = 1
+	}
+	if n != wantN {
+		t.Fatalf("release after clean round: %d, want %d", n, wantN)
 	}
 }
 
@@ -535,7 +539,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 		_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = ? WHERE id = ?", api.WorkerMergeStatusRejected, r1.ID)
 		testutil.FailErr(t, "reject round", err)
 		if mode == "settled" {
-			testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, root, nil))
+			testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, root, nil).Report())
 		}
 		testutil.FailErr(t, "release job", services.Promotions.ReleaseDisposedBranch(ctx, r1.ID, manager))
 		if _, err := os.Stat(root); err != nil {
@@ -740,7 +744,7 @@ func (f laneRounds) readTwice(t *testing.T, r1 *api.WorkerTask, name, head strin
 	if head != "" {
 		t.Cleanup(func() {
 			if mounted, err := differentDevice(first.WorkspaceRoot); err == nil && mounted {
-				testutil.FailErr(t, "settle reader", f.manager.SettleBranchRuntime(context.WithoutCancel(ctx), first.WorkspaceRoot, nil))
+				testutil.FailErr(t, "settle reader", f.manager.SettleBranchRuntime(context.WithoutCancel(ctx), first.WorkspaceRoot, nil).Report())
 			}
 		})
 		if mounted, err := differentDevice(first.WorkspaceRoot); !mounted || err != nil {
@@ -772,7 +776,7 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 	var head string
 	if mode == "git-review" || mode == "git-edit" {
 		defer func() {
-			testutil.FailErr(t, "settle writer", f.manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil))
+			testutil.FailErr(t, "settle writer", f.manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil).Report())
 		}()
 		gittest.CommitAll(t, r1.WorkspaceRoot, "review this")
 		head = gittest.Run(t, r1.WorkspaceRoot, "rev-parse", "HEAD")
@@ -962,7 +966,7 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 		if mounted {
 			t.Cleanup(func() {
 				if live, err := differentDevice(root); err == nil && live {
-					testutil.FailErr(t, "disconnect stack", f.manager.SettleBranchRuntime(context.WithoutCancel(ctx), root, nil))
+					testutil.FailErr(t, "disconnect stack", f.manager.SettleBranchRuntime(context.WithoutCancel(ctx), root, nil).Report())
 				}
 			})
 		}

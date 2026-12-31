@@ -34,7 +34,7 @@ type watchIngressProbe struct {
 func (p watchIngressProbe) register(t *testing.T, cond awaitstore.Condition, auth watch.Authority) watch.RegisterReceipt {
 	t.Helper()
 	receipt, err := p.store.Register(t.Context(), watch.RegisterRequest{
-		Owner: p.owner, InvocationID: "ingress-" + cond.Kind,
+		Owner: p.owner, InvocationID: "ingress-" + cond.Kind + "-" + cond.Path,
 		Conditions: []awaitstore.Condition{cond}, Authority: auth,
 	})
 	testutil.FailErr(t, "register ingress watch", err)
@@ -102,15 +102,21 @@ func assertBuiltWatchWorkspaceProducers(t *testing.T, probe watchIngressProbe, r
 	roots := []projectroot.RootRef{{ID: "repo", Label: "repo", Path: root, IsPrimary: true}}
 	auth := watch.Authority{ProjectDir: root, Roots: []watch.WatchRootGrant{{Label: "repo", RootID: "repo", Path: root}}}
 
-	path := filepath.Join(root, "watch-ingress.txt")
-	testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("before\n"), 0o600))
-	file := probe.register(t, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watch-ingress.txt"}, auth)
-	testutil.FailErr(t, "write changed content", os.WriteFile(path, []byte("after\n"), 0o600))
-	published := make(chan error, 1)
-	go func() { published <- sourcefeed.EmitProjectSignal(ctx, probe.owner.ProjectID, roots) }()
+	// Test sourcefeed and repochange independently so neither signal can mask
+	// a broken producer for the other.
+	feedPath := filepath.Join(root, "watch-ingress-feed.txt")
+	testutil.FailErr(t, "seed feed file", os.WriteFile(feedPath, []byte("before\n"), 0o600))
+	feedWatch := probe.register(t, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watch-ingress-feed.txt"}, auth)
+	testutil.FailErr(t, "write changed feed content", os.WriteFile(feedPath, []byte("after\n"), 0o600))
+	testutil.FailErr(t, "publish workspace sourcefeed signal", sourcefeed.EmitProjectSignal(ctx, probe.owner.ProjectID, roots))
+	probe.expectMatch(t, feedWatch, "file_change")
+
+	repoPath := filepath.Join(root, "watch-ingress-repo.txt")
+	testutil.FailErr(t, "seed repochange file", os.WriteFile(repoPath, []byte("before\n"), 0o600))
+	repoWatch := probe.register(t, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watch-ingress-repo.txt"}, auth)
+	testutil.FailErr(t, "write changed repochange content", os.WriteFile(repoPath, []byte("after\n"), 0o600))
 	repochange.Notify(ctx, repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: root})
-	testutil.FailErr(t, "publish workspace signal", <-published)
-	probe.expectMatch(t, file, "file_change")
+	probe.expectMatch(t, repoWatch, "file_change")
 
 	// The ref producer reads loose refs directly. Seed two valid object names
 	// without requiring the bundled Git executable in the short test gate.

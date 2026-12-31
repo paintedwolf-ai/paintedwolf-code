@@ -168,6 +168,8 @@ func (o *Omitted) Merge(edits []api.FileEditSnapshot, omitted int, other *Omitte
 				span.last = otherSpan.last
 			case otherSpan.last == span.first:
 				span.first = otherSpan.first
+			default:
+				continue
 			}
 			if span.first == span.last {
 				delete(o.spans, key)
@@ -178,6 +180,7 @@ func (o *Omitted) Merge(edits []api.FileEditSnapshot, omitted int, other *Omitte
 			continue
 		}
 		combined := otherSpan
+		disconnectedHeld := false
 		for i := range edits {
 			if edits[i].RootID != key.RootID || edits[i].Path != key.Path {
 				continue
@@ -188,9 +191,16 @@ func (o *Omitted) Merge(edits []api.FileEditSnapshot, omitted int, other *Omitte
 				combined = omittedSpan{first: heldSpan.first, last: otherSpan.last}
 			case otherSpan.last == heldSpan.first:
 				combined = omittedSpan{first: otherSpan.first, last: heldSpan.last}
+			default:
+				disconnectedHeld = true
 			}
-			edits = slices.Delete(edits, i, i+1)
+			if !disconnectedHeld {
+				edits = slices.Delete(edits, i, i+1)
+			}
 			break
+		}
+		if disconnectedHeld {
+			continue
 		}
 		if combined.first == combined.last {
 			continue

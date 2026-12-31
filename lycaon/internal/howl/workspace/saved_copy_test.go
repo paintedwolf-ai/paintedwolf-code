@@ -223,6 +223,9 @@ func TestWaitForACopyHoldsNoOtherDatabase(t *testing.T) {
 		} else {
 			d.publishMu.Unlock()
 		}
+		releaseB, err := d.acquire(t.Context(), "b")
+		testutil.FailErr(t, "acquire sibling database b while a is copied", err)
+		releaseB()
 		copied()
 		testutil.FailErr(t, "write a after its copy", <-waiting)
 	})
@@ -254,8 +257,11 @@ func TestCopyKeepsDamagedFiles(t *testing.T) {
 			saveChat(t, filepath.Join(source, "chat"), "a", "b")
 			saveChat(t, filepath.Join(source, "other"), "c")
 			testutil.FailErr(t, "damage", os.WriteFile(filepath.Join(source, "chat", name), damage, 0o600))
-			_, err := copySaved(t.Context(), source, destination)
+			files, err := copySaved(t.Context(), source, destination)
 			testutil.FailErr(t, "copy beside damage", err)
+			if len(files) != 5 {
+				t.Fatalf("copied file count = %d (%v), want 5 (chat ledger/a/b + other ledger/c)", len(files), files)
+			}
 			got, err := os.ReadFile(filepath.Join(destination, "chat", name))
 			testutil.FailErr(t, "read damaged copy", err)
 			if !bytes.Equal(got, damage) {

@@ -54,12 +54,12 @@ func TestBuildAndRestartAlternatingAreNotRepeats(t *testing.T) {
 			tool string
 			args map[string]any
 		}{{"command", buildArgs()}, {"command", run}} {
-			_, count, _, err := g.Check(ctx, "sess", uuid.NewString(), step.tool, step.args, false, nil)
+			allowed, count, code, err := g.Check(ctx, "sess", uuid.NewString(), step.tool, step.args, false, nil)
 			if err != nil {
 				t.Fatalf("round %d check: %v", round, err)
 			}
-			if count != 0 {
-				t.Fatalf("round %d %v counted as repeat %d", round, step.args["command"], count)
+			if !allowed || count != 0 || code != "" {
+				t.Fatalf("round %d %v = (allowed=%v count=%d code=%q), want (true, 0, \"\")", round, step.args["command"], allowed, count, code)
 			}
 			if err := g.RecordAttempt(ctx, "sess", uuid.NewString(), step.tool, step.args, nil, true); err != nil {
 				t.Fatalf("round %d record: %v", round, err)
@@ -88,8 +88,12 @@ func TestUninterruptedRepeatStillBlocks(t *testing.T) {
 			t.Fatalf("attempt %d record: %v", i, err)
 		}
 	}
-	if allowed, count, _, _ := g.Check(ctx, "sess", uuid.NewString(), "command", buildArgs(), false, nil); allowed {
-		t.Fatalf("identical call %d still allowed", count)
+	allowed, count, _, err := g.Check(ctx, "sess", uuid.NewString(), "command", buildArgs(), false, nil)
+	if err != nil {
+		t.Fatalf("cap check error: %v", err)
+	}
+	if allowed || count != DoomLoopMaxAttempts {
+		t.Fatalf("identical call at cap = (allowed=%v count=%d), want (false, %d)", allowed, count, DoomLoopMaxAttempts)
 	}
 }
 
@@ -108,8 +112,12 @@ func TestReadOnlyCallsDoNotClearTheCount(t *testing.T) {
 			t.Fatalf("attempt %d record read: %v", i, err)
 		}
 	}
-	if allowed, count, _, _ := g.Check(ctx, "sess", uuid.NewString(), "write", write, false, nil); allowed {
-		t.Fatalf("repeated write survived %d reads at count %d", DoomLoopMaxAttempts, count)
+	allowed, count, _, err := g.Check(ctx, "sess", uuid.NewString(), "write", write, false, nil)
+	if err != nil {
+		t.Fatalf("read-only check error: %v", err)
+	}
+	if allowed || count != DoomLoopMaxAttempts {
+		t.Fatalf("repeated write after reads = (allowed=%v count=%d), want (false, %d)", allowed, count, DoomLoopMaxAttempts)
 	}
 }
 
@@ -127,8 +135,12 @@ func TestRejectedCallsDoNotClearAnotherBucket(t *testing.T) {
 			t.Fatalf("attempt %d record failed edit: %v", i, err)
 		}
 	}
-	if allowed, count, _, _ := g.Check(ctx, "sess", uuid.NewString(), "command", buildArgs(), false, nil); allowed {
-		t.Fatalf("repeated build laundered by failing edits at count %d", count)
+	allowed, count, _, err := g.Check(ctx, "sess", uuid.NewString(), "command", buildArgs(), false, nil)
+	if err != nil {
+		t.Fatalf("rejected-bucket check error: %v", err)
+	}
+	if allowed || count != DoomLoopMaxAttempts {
+		t.Fatalf("repeated build after failing edits = (allowed=%v count=%d), want (false, %d)", allowed, count, DoomLoopMaxAttempts)
 	}
 }
 
@@ -144,14 +156,21 @@ func TestSameCodeRunResetsAfterAnInterveningEffect(t *testing.T) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
-	if allowed, _, code, _ := g.Check(ctx, "sess", uuid.NewString(), "command", call, false, nil); allowed {
-		t.Fatalf("same-Code run did not block, code %q", code)
+	allowed, count, code, err := g.Check(ctx, "sess", uuid.NewString(), "command", call, false, nil)
+	if err != nil {
+		t.Fatalf("same-code block check error: %v", err)
+	}
+	if allowed || count != DoomLoopMaxSameCodeRejects || code != "SANDBOX_TRY_WRITE_ROOT" {
+		t.Fatalf("same-Code run = (allowed=%v count=%d code=%q), want (false, %d, SANDBOX_TRY_WRITE_ROOT)", allowed, count, code, DoomLoopMaxSameCodeRejects)
 	}
 	if err := g.RecordAttempt(ctx, "sess", uuid.NewString(), "write", map[string]any{"path": "go.mod"}, nil, true); err != nil {
 		t.Fatalf("record intervening write: %v", err)
 	}
-	allowed, count, code, _ := g.Check(ctx, "sess", uuid.NewString(), "command", call, false, nil)
-	if !allowed {
-		t.Fatalf("blocked after the inputs moved (count %d, code %q)", count, code)
+	allowed, count, code, err = g.Check(ctx, "sess", uuid.NewString(), "command", call, false, nil)
+	if err != nil {
+		t.Fatalf("reset check error: %v", err)
+	}
+	if !allowed || count != 0 || code != "" {
+		t.Fatalf("after inputs moved = (allowed=%v count=%d code=%q), want (true, 0, \"\")", allowed, count, code)
 	}
 }

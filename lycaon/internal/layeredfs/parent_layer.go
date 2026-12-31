@@ -3,6 +3,7 @@ package layeredfs
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -128,6 +129,55 @@ func (l *MemoryParentLayer) ListDir(dir QualifiedPath) (map[string]ParentEntry, 
 		out[rest] = cloneParentEntry(entry)
 	}
 	return out, nil
+}
+
+// LookupParents returns what a chain of parent checkpoints, given newest first, has at qpath, and the
+// layer that has it. The newest checkpoint that made or removed the name decides, or that removed or
+// replaced a folder above it. A checkpoint may record a child without its new folder, so a folder
+// known only from its child stands against an older removal or file. Only while the result is still
+// Synthetic may the project have the folder too, with its real mode and attributes.
+func LookupParents(layers []ParentLayer, qpath QualifiedPath) (ParentEntry, ParentLayer, bool, error) {
+	qpath.Rel = cleanRelPath(qpath.Rel)
+	above := QualifiedPath{RootID: qpath.RootID, Rel: path.Dir(qpath.Rel)}
+	var implied ParentEntry
+	var impliedBy ParentLayer
+	for _, layer := range layers {
+		entry, ok, err := layer.Lookup(qpath)
+		if err != nil {
+			return ParentEntry{}, nil, false, err
+		}
+		if entry.Synthetic && impliedBy == nil {
+			implied, impliedBy = entry, layer
+		}
+		if !ok || entry.Synthetic {
+			closed, err := closesFolder(layer, above)
+			if err != nil {
+				return ParentEntry{}, nil, false, err
+			}
+			if !closed {
+				continue
+			}
+			entry = ParentEntry{Kind: EntryAbsent}
+		}
+		if impliedBy != nil && entry.Kind != EntryDirectory {
+			implied.Synthetic = false
+			return implied, impliedBy, true, nil
+		}
+		return entry, layer, true, nil
+	}
+	return implied, impliedBy, impliedBy != nil, nil
+}
+
+// closesFolder reports whether layer removed or replaced dir or a folder above it, so that nothing
+// older is left below. What layer itself has there stays.
+func closesFolder(layer ParentLayer, dir QualifiedPath) (bool, error) {
+	for rel := cleanRelPath(dir.Rel); rel != "."; rel = path.Dir(rel) {
+		entry, ok, err := layer.Lookup(QualifiedPath{RootID: dir.RootID, Rel: rel})
+		if err != nil || ok && (entry.Kind != EntryDirectory || entry.Replaced) {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 type parentLayerSnapshotter interface {

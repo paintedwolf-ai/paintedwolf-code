@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
@@ -56,6 +57,8 @@ type Service struct {
 	database     db.Handle
 	commandEnded func(ctx context.Context, projectID string)
 	Runs         *processruns.Store
+	heldRetryMu  sync.Mutex
+	heldRetries  map[string]struct{}
 }
 
 func New(database db.Handle, sessions Sessions, verification Verification, policy ToolPolicy, guidance Guidance) *Service {

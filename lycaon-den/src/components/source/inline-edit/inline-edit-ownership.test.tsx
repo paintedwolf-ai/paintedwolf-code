@@ -65,6 +65,7 @@ function makeBuffer(rootId: string, path: string, content: string, docId: string
   return {
     key,
     kind: "file",
+    branchId: "",
     rootId,
     rootLabel: "root",
     fileId: `file-${path}`,
@@ -147,6 +148,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       client: clientTracked,
       projectId: "proj-1",
       sessionId: "sess-1",
+      checkoutTarget: "project",
       rootId: "root-1",
       path: "src/alpha.ts",
       bufferKey: fileBufferKey("root-1", "src/alpha.ts"),
@@ -429,6 +431,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       client,
       projectId: "proj-1",
       sessionId: "sess-1",
+      checkoutTarget: "project",
       rootId: "root-1",
       path,
       bufferKey: fileBufferKey("root-1", path),
@@ -519,12 +522,15 @@ describe("inline edit and rename ownership and cancellation", () => {
 
     // Stale success also cannot close a replacement panel
     const afterOkDeferred = deferred<{ content: string; sha256: string; encoding: string }>();
+    const readBeta = vi.fn()
+      .mockResolvedValueOnce({ content: "before\n", sha256: "b1", encoding: "utf-8" })
+      .mockReturnValueOnce(afterOkDeferred.promise);
+    const reviewBeta = vi.fn();
     const staleOkRun = submitInlineEditPanel({
       ...makeCtx("src/beta.ts", viewB),
+      onHunkReview: reviewBeta,
       client: stubClient({
-        getProjectSource: vi.fn()
-          .mockResolvedValueOnce({ content: "before\n", sha256: "b1", encoding: "utf-8" })
-          .mockReturnValueOnce(afterOkDeferred.promise),
+        getProjectSource: readBeta,
         listSessionMessages: vi.fn()
           .mockResolvedValueOnce({ messages: [{ id: "m0", ord: 1, role: "user", parts: [] }] })
           .mockResolvedValueOnce({ messages: [{ id: "m1", ord: 2, role: "user", parts: [] }] }),
@@ -532,7 +538,9 @@ describe("inline edit and rename ownership and cancellation", () => {
         getSession: vi.fn(async () => ({ id: "sess-1", status: "idle" })),
       }),
     }, "edit B");
-    await waitFor(() => expect(inlineEditRunning()).toBe(true));
+    // The action has ended and only its result is still being read.
+    await waitFor(() => expect(readBeta).toHaveBeenCalledTimes(2));
+    expect(inlineEditRunning()).toBe(true);
     expect(flush(() => tryConsumeEscapeLadder())).toBe(true);
 
     // Open replacement panel C
@@ -548,6 +556,7 @@ describe("inline edit and rename ownership and cancellation", () => {
     afterOkDeferred.resolve({ content: "after\n", sha256: "b2", encoding: "utf-8" });
     await staleOkRun;
     flush();
+    expect(reviewBeta).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ before: "before\n", after: "after\n" }));
     // Replacement panel C remains open!
     expect(inlineEditOpen()?.path).toBe("src/gamma.ts");
 
@@ -653,6 +662,7 @@ describe("inline edit and rename ownership and cancellation", () => {
       client,
       projectId: "proj-1",
       sessionId: "sess-1",
+      checkoutTarget: "project",
       rootId: "root-1",
       path: "src/alpha.ts",
       bufferKey: bufA.key,
@@ -686,41 +696,90 @@ describe("inline edit and rename ownership and cancellation", () => {
     view.destroy();
   });
 
-  it("resolves document revision by document identity when two checkouts share a path", async () => {
-    const hostMain = new DocumentFixture("main\n", {
-      id: "doc-main",
-      file_id: "file-main",
-      project_id: "proj-1",
-      root_id: "root-1",
-      path: "src/shared.ts",
-      revision: 2,
-      published_revision: 2,
-    });
-    const hostWorktree = new DocumentFixture("wt\n", {
-      id: "doc-wt",
-      file_id: "file-wt",
-      project_id: "proj-1",
-      root_id: "root-1",
-      path: "src/shared.ts",
-      revision: 9,
-      published_revision: 9,
-    });
+  it.each([
+    { checkout: "linked", revision: 9, worktreeId: "wt-linked" },
+    { checkout: "main", revision: 2, worktreeId: undefined },
+  ])("resolves document revision by document identity when two checkouts share a path ($checkout selected)", async ({ checkout, revision, worktreeId }) => {
+    const projectId = "proj-1";
+    const rootId = "root-1";
+    const path = "src/shared.ts";
+    function checkoutDocument(name: string, branchId: string, rev: number) {
+      const content = name + "\n";
+      const fileId = "file-" + name;
+      const host = new DocumentFixture(content, {
+        id: "doc-" + name, file_id: fileId, workspace_id: "ws-" + name, branch_id: branchId,
+        project_id: projectId, root_id: rootId, path, revision: rev, published_revision: rev,
+      });
+      const buffer: FileBuffer = {
+        ...makeBuffer(rootId, path, content, host.wire.id, rev),
+        key: fileBufferKey(rootId, path, undefined, fileId, branchId),
+        fileId, branchId, workspaceId: host.wire.workspace_id,
+      };
+      return { host, buffer, content };
+    }
+
+    // Register main first so a path-only lookup returns the wrong revision for the linked tab.
+    const main = checkoutDocument("main", "", 2);
+    const linked = checkoutDocument("linked", "worktree:wt-linked", 9);
+    const selected = checkout === "linked" ? linked : main;
+    const { buffer, content } = selected;
+    const invoke = vi.fn<LycaonClient["invokeSessionCommand"]>(async () => ({
+      status: "completed", frame_revision: "1", message_id: "msg-edit",
+    }));
+    const read = vi.fn()
+      .mockResolvedValueOnce({ content, sha256: "before", encoding: "utf-8" })
+      .mockResolvedValueOnce({ content: "edited\n", sha256: "after", encoding: "utf-8" });
     const client = stubClient({
+      invokeSessionCommand: invoke,
+      listSessionMessages: vi.fn()
+        .mockResolvedValueOnce({ messages: [] })
+        .mockResolvedValueOnce({ messages: [{ id: "msg-edit", ord: 1, role: "user", parts: [] }] }),
+      getSession: vi.fn(async () => ({ id: "sess-1", status: "idle" })),
+      listProjectSourceSymbols: vi.fn().mockResolvedValue({ symbols: [] }),
+      getProjectSource: read,
       syncEditorDocument: async (pid: string, docId: string, req: Parameters<DocumentFixture["sync"]>[2]) =>
-        (docId === "doc-main" ? hostMain.sync(pid, docId, req) : hostWorktree.sync(pid, docId, req)),
+        (docId === main.host.wire.id ? main : linked).host.sync(pid, docId, req),
       leaveEditorDocument: async () => undefined,
       replaceEditorDocumentRetention: async () => undefined,
       publishEditorDocumentPresence: async () => undefined,
     });
-    const bufMain = makeBuffer("root-1", "src/shared.ts", "main\n", "doc-main", 2);
-    const bufWt = makeBuffer("root-1", "src/shared.ts", "wt\n", "doc-wt", 9);
-    configureEditorDocuments("proj-1", () => client, () => "sess-1", { all: () => [bufMain, bufWt] } as never);
-    await receiveOpenedEditorDocument("proj-1", client, hostMain.snapshot());
-    await receiveOpenedEditorDocument("proj-1", client, hostWorktree.snapshot());
+    const buffers = [main.buffer, linked.buffer];
+    configureEditorDocuments(projectId, () => client, () => "sess-1", { all: () => buffers } as never);
+    await receiveOpenedEditorDocument(projectId, client, main.host.snapshot());
+    await receiveOpenedEditorDocument(projectId, client, linked.host.snapshot());
 
-    expect(
-      editorDocumentRevisionFor("proj-1", "root-1", "src/shared.ts", "doc-wt"),
-    ).toBe(9);
+    const pane = document.createElement("div");
+    const view = new EditorView({ state: EditorState.create({ doc: content }) });
+    completeFilesEditorAttach({ projectId, key: buffer.key, path, view, handlers: {}, host: pane });
+    const { actions, dispose } = createRoot((dispose) => ({
+      actions: createFilesEditorActions({
+        projectId: () => projectId, client: () => client, sessionId: () => "sess-1",
+        activeBuffer: () => buffer,
+        state: () => ({ byKey: Object.fromEntries(buffers.map((b) => [b.key, b])), activeKey: buffer.key } as never),
+        filesRoots: () => [{ id: rootId, label: "root", path: "/repo", primary: true } as never],
+        versionForBuffer: () => null, editorPaneEl: () => pane,
+        ensureCleanDiskForEditorAction: async () => "proceed",
+        setSaveError: vi.fn(), copyAbsolutePathRef: vi.fn(), copyRelativePathRef: vi.fn(), runGoToDefinition: vi.fn(),
+      }),
+      dispose,
+    }));
+    try {
+      await beginInlineEditPanel(actions.buildEditorActionContext()!);
+      expect(inlineEditOpen()).toMatchObject({ bufferKey: buffer.key, documentRevision: revision });
+      await submitInlineEditPanel(actions.buildEditorActionContext()!, "edit the selected file");
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(invoke.mock.calls[0]?.[2]?.context).toMatchObject({ root_id: rootId, path, document_revision: revision });
+      const selectedCheckout = worktreeId ? { worktreeId } : { checkoutTarget: "project" };
+      expect(invoke.mock.calls[0]?.slice(3)).toEqual([selectedCheckout]);
+      const target = { rootId, sessionId: "sess-1", ...selectedCheckout };
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenNthCalledWith(1, projectId, path, target);
+      expect(read).toHaveBeenNthCalledWith(2, projectId, path, target);
+      expect(actions.hunkReview()).toMatchObject({ path, rootId, checkout: selectedCheckout, before: content, after: "edited\n" });
+    } finally {
+      dispose();
+      view.destroy();
+    }
   });
 
   it("resets dispatched state after a failed attempt so retries start unsent", () => {

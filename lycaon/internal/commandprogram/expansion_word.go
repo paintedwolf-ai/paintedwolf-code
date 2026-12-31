@@ -133,7 +133,7 @@ func (r *expansionRun) documentLiteral(ctx context.Context, text string) error {
 }
 
 func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuotedPart) error {
-	if !r.onlyEmptyPositional(part.Parts) {
+	if !r.onlyAtExpansions(part.Parts) {
 		r.assembly.present = true
 	}
 	for _, inner := range part.Parts {
@@ -157,28 +157,20 @@ func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuo
 	return nil
 }
 
-// onlyEmptyPositional reports "$@" or "${arr[@]}" with no elements, which
-// expands to zero fields rather than one empty field.
-func (r *expansionRun) onlyEmptyPositional(parts []commandsurface.WordNode) bool {
+// onlyAtExpansions reports double-quoted parts consisting solely of @ or
+// array[@] element expansions (with or without slices). In fields mode,
+// emitElements marks a field present only when at least one element is emitted,
+// so empty expansions and empty slices produce zero arguments.
+func (r *expansionRun) onlyAtExpansions(parts []commandsurface.WordNode) bool {
 	if r.mode != modeFields || len(parts) == 0 {
 		return false
 	}
 	for _, part := range parts {
 		p, ok := part.(commandsurface.ParameterPart)
-		if !ok || p.Length || p.Operator != "" || p.Slice != nil {
+		if !ok || p.Length || p.Operator != "" {
 			return false
 		}
-		switch {
-		case p.Name == "@" && p.Subscript == "" && p.Index == nil:
-			if len(r.scope.Positional()) > 0 {
-				return false
-			}
-		case p.Subscript == "@":
-			elems, _ := scopeArrayElements(r.scope, p.Name)
-			if len(elems) > 0 {
-				return false
-			}
-		default:
+		if !((p.Name == "@" && p.Subscript == "" && p.Index == nil) || p.Subscript == "@") {
 			return false
 		}
 	}

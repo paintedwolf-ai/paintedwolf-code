@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func surveyRepoFixture(t *testing.T) (dir string, tool *survey.RepoTool) {
 	files := map[string]string{
 		"main.go":           "package main\nfunc main() { _ = os.Getenv(\"HOME\") }\n",
 		"internal/store.go": "package internal\n// store\n",
-		"internal/api.go":   "package internal\n// GET /v1/health\n",
+		"internal/api.go":   "package internal\nfunc registerRoutes() { r := mux.NewRouter(); r.HandleFunc(\"/v1/health\", nil) }\n",
 	}
 	for rel, body := range files {
 		abs := filepath.Join(dir, rel)
@@ -84,6 +85,7 @@ type repoOut struct {
 	ProbesRun int    `json:"probes_run"`
 	Snapshot  []struct {
 		Path string `json:"path"`
+		Body string `json:"body"`
 	} `json:"snapshot"`
 	Altitude        string `json:"altitude"`
 	Resolution      string `json:"resolution"`
@@ -216,5 +218,25 @@ func TestSurveyRepoProbesRun(t *testing.T) {
 	}
 	if resp.Bundle != "api_routes" {
 		t.Fatalf("bundle = %q", resp.Bundle)
+	}
+	if resp.Total == 0 || len(resp.Snapshot) == 0 {
+		t.Fatalf("api_routes found no route matches: total=%d snapshot=%+v", resp.Total, resp.Snapshot)
+	}
+	sawAPI := false
+	for _, entry := range resp.Snapshot {
+		if entry.Path == "internal/api.go" {
+			sawAPI = true
+		}
+		if entry.Path == "internal/store.go" {
+			t.Fatalf("unrelated file matched api_routes: %+v", entry)
+		}
+	}
+	if !sawAPI {
+		t.Fatalf("api_routes snapshot missed internal/api.go: %+v", resp.Snapshot)
+	}
+	for _, wantClass := range []string{"http_path_literals", "http_handler_regs", "router_constructors"} {
+		if !strings.Contains(resp.Digest, wantClass) {
+			t.Fatalf("api_routes digest missing probe class %q:\n%s", wantClass, resp.Digest)
+		}
 	}
 }

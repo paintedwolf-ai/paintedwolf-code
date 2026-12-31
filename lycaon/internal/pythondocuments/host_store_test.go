@@ -193,7 +193,7 @@ func (d *testMutationDoor) RemovePath(_ context.Context, req PublishDeleteReques
 	if req.IsDir {
 		kind = fseffect.RemoveFolder
 	}
-	if err := fseffect.Remove(fseffect.RemoveRequest{Kind: kind, Location: fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)}}); err != nil {
+	if _, err := fseffect.Remove(fseffect.RemoveRequest{Kind: kind, Location: fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)}}); err != nil {
 		return PublishResult{}, err
 	}
 	d.mu.Lock()

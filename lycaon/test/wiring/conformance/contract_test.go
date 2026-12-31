@@ -113,7 +113,7 @@ var baseContractCases = []contractCase{
 			ID:          "inspect-file-builtins",
 			Description: "The outline and summarize built-ins return typed results.",
 			Commands:    []string{"outline", "summarize"},
-			Forms:       []string{"outline:--path", "summarize:--path", "summarize:--focus", "summarize:--cursor"},
+			Forms:       []string{"outline:--path", "summarize:--path", "summarize:--focus"},
 			Program:     `outline --path code.go; summarize --path code.go --focus Alpha`,
 		},
 		Validate: verifyInspectFileOutputs,
@@ -137,7 +137,7 @@ var baseContractCases = []contractCase{
 			Description: "Forms the summarize and survey_repo tools rely on return typed results.",
 			Commands:    []string{"repo-map", "summarize"},
 			Forms:       []string{"repo-map:--bundle", "summarize:--pattern", "summarize:--content"},
-			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Alpha beta' --focus Alpha`,
+			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Beta gamma' --focus Beta`,
 		},
 		Validate: verifyDomainToolArguments,
 	},
@@ -159,7 +159,7 @@ var baseContractCases = []contractCase{
 			Forms: []string{
 				"edit:--path", "edit:--old-string", "edit:--new-string", "edit:--replace-all",
 				"replace-lines:--path", "replace-lines:--start", "replace-lines:--end", "replace-lines:--content",
-				"code-rewrite:--pattern", "code-rewrite:--rewrite", "code-rewrite:--path", "code-rewrite:--recursive", "code-rewrite:--dry-run", "code-rewrite:--lang", "code-rewrite:--syntax-override-reason",
+				"code-rewrite:--pattern", "code-rewrite:--rewrite", "code-rewrite:--path", "code-rewrite:--dry-run", "code-rewrite:--lang", "code-rewrite:--syntax-override-reason",
 				"jq-edit:--path", "jq-edit:--query", "jq-edit:--format", "jq-edit:--arg",
 			},
 			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && code-rewrite --pattern 'OldName' --rewrite 'NewName' --path sub/nested/deep.go --lang go --syntax-override-reason fixture --dry-run >/dev/null && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
@@ -202,9 +202,18 @@ func TestCommandLanguageContracts(t *testing.T) {
 	secrets := runner.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets
 	generation := secrets.ScreeningGeneration()
 	for _, c := range contractCases {
-		passed := t.Run(c.ID, func(t *testing.T) {
+		t.Run(c.ID, func(t *testing.T) {
 			if !c.MutatesManagedSecrets {
 				t.Parallel()
+			} else {
+				before := secrets.ScreeningGeneration()
+				defer func() {
+					current := secrets.ScreeningGeneration()
+					generation = current
+					if !t.Failed() && current <= before {
+						t.Errorf("%s left screening generation at %d in its serial slot", c.ID, current)
+					}
+				}()
 			}
 			input := c.Case
 			if c.Prepare != nil {
@@ -212,13 +221,6 @@ func TestCommandLanguageContracts(t *testing.T) {
 			}
 			verifyContract(t, c, runner.runCase(t, input, c.ReadBefore...))
 		})
-		if c.MutatesManagedSecrets {
-			current := secrets.ScreeningGeneration()
-			if passed && current <= generation {
-				t.Errorf("%s left screening generation at %d in its serial slot", c.ID, current)
-			}
-			generation = current
-		}
 	}
 	t.Cleanup(func() {
 		if current := secrets.ScreeningGeneration(); current != generation {

@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 	"path"
 )
@@ -30,6 +29,10 @@ type TreeRemoval struct {
 	// BeforeFirstUnlink runs after the first entry is verified, while it can
 	// still be restored. A failure stops removal with the tree intact.
 	BeforeFirstUnlink func() error
+	// VerifyBeforeUnlink, when supplied alongside Entries, runs for each entry
+	// (files, symlinks, and directories) after it is verified (and quarantined
+	// for leaves) and before it is unlinked.
+	VerifyBeforeUnlink func(rel string, entry TreeEntry) error
 }
 
 func (r *TreeRemoval) beforeUnlink() error {
@@ -80,33 +83,6 @@ func (r TreeRemoval) keep(kept *error, err error) error {
 
 func (r TreeRemoval) permitsDirectory(rel string) bool {
 	return r.Entries == nil || r.Entries[rel].Kind == "dir"
-}
-
-func (entry TreeEntry) verifyFile(target Target) error {
-	info, err := target.Lstat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Size() != entry.Size || info.Mode().Perm() != entry.Mode {
-		return ErrPostcondition
-	}
-	f, err := target.Open()
-	if err != nil {
-		return err
-	}
-	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		return errors.Join(ErrPostcondition, err, f.Close())
-	}
-	h := sha256.New()
-	n, readErr := io.Copy(h, f)
-	if err := errors.Join(readErr, f.Close()); err != nil {
-		return err
-	}
-	if n != entry.Size || hex.EncodeToString(h.Sum(nil)) != entry.SHA256 {
-		return ErrPostcondition
-	}
-	return nil
 }
 
 // RemovalPath lets recovery identify an interrupted conditional unlink without

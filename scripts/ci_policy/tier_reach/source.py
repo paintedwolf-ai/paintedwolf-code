@@ -136,7 +136,7 @@ def build_tags(goos, goarch, tags):
 
 
 FUNCTION = re.compile(r"^func (\([^)]*\) )?(\w+)")
-TEST = re.compile(r"^func (Test(?:[^a-z(]\w*)?|Fuzz(?:[^a-z(]\w*)?)\(\w+ \*testing\.([TF])\) \{")
+TEST = re.compile(r"^func (Test(?:[^a-z(]\w*)?|Fuzz(?:[^a-z(]\w*)?)\((?:\w+\s+)?\*testing\.([TF])\) \{")
 IMPORT = re.compile(r'^\s*(?:import\s+)?(?:(\w+|\.)\s+)?"([^"]+)"')
 CONSTANT = re.compile(r'^(?:const\s+|\t)(\w+)(?:\s+string)?\s*=\s*"((?:\\.|[^"\\])*)"\s*(?://.*)?$')
 CALL = re.compile(r"(\w+)\(")

@@ -4,8 +4,9 @@ package sourceledger
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"testing"
 
@@ -22,21 +23,41 @@ func TestStressRecoveryManifestLargeTree(t *testing.T) {
 	defer writer.Close()
 	const files = 15000
 	body := bytes.Repeat([]byte("recovery bytes\n"), 1000)
+	expected := make(map[string]string, files)
 	for i := 0; i < files; i++ {
 		name := fmt.Sprintf("%05d", i)
-		content := append([]byte(name+"\n"), body...)
+		// Repeat identical content on adjacent pairs while varying across pairs so
+		// swapped hashes on later pages fail verification.
+		content := append([]byte(fmt.Sprintf("%05d\n", i/2)), body...)
 		testutil.FailErr(t, "seed file", root.WriteFile(name, content, 0o600))
+		sum := sha256.Sum256(content)
+		expected[name] = hex.EncodeToString(sum[:])
 		_, err := writer.Append(ctx, RecoveryEntry{Path: name, Mode: 0o600}, root, name, nil)
 		testutil.FailErr(t, "capture entry", err)
 	}
 	testutil.FailErr(t, "flush manifest", writer.Flush(ctx))
 	count := 0
 	testutil.FailErr(t, "stream manifest", store.Retention.WalkRecovery(ctx, "p1", "large-tree", files, false, func(entry RecoveryEntry) error {
+		wantSHA, ok := expected[entry.Path]
+		if !ok {
+			return fmt.Errorf("unexpected manifest path %q", entry.Path)
+		}
+		delete(expected, entry.Path)
+		if entry.SHA != wantSHA {
+			return fmt.Errorf("path %q manifest SHA = %s, want %s", entry.Path, entry.SHA, wantSHA)
+		}
+		h := sha256.New()
+		if err := store.Retention.CopyRecoveryFile(ctx, entry.SHA, h); err != nil {
+			return err
+		}
+		if got := hex.EncodeToString(h.Sum(nil)); got != wantSHA {
+			return fmt.Errorf("path %q restored body SHA = %s, want %s", entry.Path, got, wantSHA)
+		}
 		count++
-		return store.Retention.CopyRecoveryFile(ctx, entry.SHA, io.Discard)
+		return nil
 	}))
-	if count != files {
-		t.Fatalf("recovered entries=%d want=%d", count, files)
+	if count != files || len(expected) != 0 {
+		t.Fatalf("recovered entries=%d want=%d missing=%d", count, files, len(expected))
 	}
 	t.Logf("verified %d files and %d logical bytes", files, files*(len(body)+6))
 }

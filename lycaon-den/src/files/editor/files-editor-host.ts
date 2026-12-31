@@ -200,6 +200,8 @@ export function rekeyFilesEditorHostsUnderPath(
   for (const move of moves) {
     live.delete(move.from);
     live.set(move.to, move.entry);
+    const detachedIdx = detachedOrder.indexOf(move.from);
+    if (detachedIdx >= 0) detachedOrder[detachedIdx] = move.to;
     const handlers = handlerBags.get(move.from);
     if (handlers) {
       handlerBags.delete(move.from);

@@ -7,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -157,6 +161,18 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	if err != nil {
 		return nil, err
 	}
+	if len(prov.Origins) > 0 {
+		paths := make([]string, len(prov.Origins))
+		for i, origin := range prov.Origins {
+			paths[i] = origin.Path
+		}
+		translated := pathsFromFolder(roots, projectDir, paths)
+		origins := slices.Clone(prov.Origins)
+		for i := range origins {
+			origins[i].Path = translated[i]
+		}
+		prov.Origins = origins
+	}
 	recs := evidence.BuildProgramProvenanceRecordsForSession(roots, sessionID, prov)
 	var inserted []evidence.Record
 	for i := range recs {
@@ -233,10 +249,30 @@ func (ev *sqlEvidence) ExternalCustodyForPaths(ctx context.Context, sessionID, p
 		return evidence.ExternalContent{}, err
 	}
 	var content evidence.ExternalContent
-	for _, path := range paths {
+	for _, path := range pathsFromFolder(origins.Roots, projectDir, paths) {
 		content.Add(origins.Of(path, nil))
 	}
 	return content, nil
+}
+
+// pathsFromFolder spells paths that are relative to projectDir for a session that
+// may work in another project folder, as a chat does for its worker. Absolute and
+// labeled paths already name their folder.
+func pathsFromFolder(roots evidence.CitationRoots, projectDir string, paths []string) []string {
+	folder := slices.IndexFunc(roots.Roots, func(root projectroot.RootRef) bool {
+		return filepath.Clean(root.Path) == filepath.Clean(projectDir)
+	})
+	if folder < 0 || roots.Roots[folder].ID == roots.ActiveRootID {
+		return paths
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "@") {
+			p = projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, roots.Roots[folder].ID, evidence.NormalizeLedgerPath(p))
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // AbandonProgramPublication is the single operation for giving up a preparing

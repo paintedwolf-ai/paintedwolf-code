@@ -43,25 +43,28 @@ func promptRootsService(t *testing.T, rootCount int) (*scope.Service, *api.Sessi
 
 func TestPromptRootRowsMarkActiveRootByIDForWorkerBranchPath(t *testing.T) {
 	svc, sess, base := promptRootsService(t, 2)
-	draftID := ""
+	var primaryRef, draftRef projectroot.RootRef
 	for _, ref := range mustRootRefs(t, svc, sess) {
+		if ref.Label == "app" {
+			primaryRef = ref
+		}
 		if ref.Label == "root-001" {
-			draftID = ref.ID
+			draftRef = ref
 		}
 	}
-	if draftID == "" {
-		t.Fatal("fixture missing draft root")
+	if draftRef.ID == "" || primaryRef.ID == "" {
+		t.Fatal("fixture missing primary or draft root")
 	}
 	// A worker session's WorkspacePath is a branch directory, not a root path.
-	sess.WorkspaceRootID = draftID
+	sess.WorkspaceRootID = draftRef.ID
 	sess.WorkspacePath = filepath.Join(base, "worker-branches", "root-abc")
 
 	rows, count, activePath, omitted := svc.PromptRootRows(context.Background(), sess)
 	if count != 2 || omitted != 0 {
 		t.Fatalf("count=%d omitted=%d", count, omitted)
 	}
-	if activePath == sess.WorkspacePath || activePath == "" {
-		t.Fatalf("activePath=%q must be the active root path", activePath)
+	if activePath != draftRef.Path || activePath == primaryRef.Path || activePath == sess.WorkspacePath {
+		t.Fatalf("activePath=%q must match selected active root path %q (primary=%q, branch=%q)", activePath, draftRef.Path, primaryRef.Path, sess.WorkspacePath)
 	}
 	if rows[1]["is_active"] != true || rows[0]["is_active"] != false {
 		t.Fatalf("active row mismatch: %+v", rows)
@@ -76,6 +79,7 @@ func TestPromptRootRowsMarkActiveRootByIDForWorkerBranchPath(t *testing.T) {
 
 func TestPromptRootRowsEmptyWorkspaceRootIDFallsBackToPrimary(t *testing.T) {
 	svc, sess, _ := promptRootsService(t, 2)
+	refs := mustRootRefs(t, svc, sess)
 	rows, count, activePath, omitted := svc.PromptRootRows(context.Background(), sess)
 	if count != 2 || omitted != 0 {
 		t.Fatalf("count=%d omitted=%d", count, omitted)
@@ -83,8 +87,8 @@ func TestPromptRootRowsEmptyWorkspaceRootIDFallsBackToPrimary(t *testing.T) {
 	if rows[0]["is_active"] != true || rows[1]["is_active"] != false {
 		t.Fatalf("primary row not active: %+v", rows)
 	}
-	if activePath == "" {
-		t.Fatal("activePath empty")
+	if activePath != refs[0].Path {
+		t.Fatalf("activePath=%q, want primary root path %q", activePath, refs[0].Path)
 	}
 }
 

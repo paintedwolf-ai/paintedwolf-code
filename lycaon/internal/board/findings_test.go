@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,15 +17,21 @@ import (
 
 func TestFindingPagesAndDetailsAreRootScoped(t *testing.T) {
 	store := findingstest.New(t, "root", "other")
+	wantIDs := make([]int64, 0, 19)
+	wantSummaries := make([]string, 0, 19)
 	for i := 0; i < 19; i++ {
-		_, err := store.Append(t.Context(), "root", "peer", fmt.Sprint(i), "source.go", "large private detail")
+		summary := fmt.Sprint(i)
+		_, err := store.Append(t.Context(), "root", "peer", summary, "source.go", "large private detail")
 		testutil.FailErr(t, "append finding", err)
+		wantIDs = append(wantIDs, int64(i+1))
+		wantSummaries = append(wantSummaries, summary)
 	}
 	_, err := store.Append(t.Context(), "other", "peer", "unrelated", "other.go", "unrelated detail")
 	testutil.FailErr(t, "append unrelated finding", err)
 	deps := ToolDeps{Findings: func() findings.Store { return store }, RootSession: func(context.Context, string) string { return "root" }}
 	after := int64(0)
-	total := 0
+	var gotIDs []int64
+	var gotSummaries []string
 	for {
 		raw, err := readFindings(t.Context(), map[string]any{"findings_after": after}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "child"},
@@ -39,17 +46,23 @@ func TestFindingPagesAndDetailsAreRootScoped(t *testing.T) {
 			More     bool          `json:"has_more"`
 		}
 		testutil.FailErr(t, "decode page", json.Unmarshal([]byte(raw), &page))
-		total += len(page.Findings)
-		if len(page.Findings) > 0 && !page.Findings[0].HasBody {
-			t.Fatal("page lost body availability")
+		for _, item := range page.Findings {
+			if !item.HasBody {
+				t.Fatalf("finding %d lost body availability", item.ID)
+			}
+			gotIDs = append(gotIDs, item.ID)
+			gotSummaries = append(gotSummaries, item.Summary)
 		}
 		after = page.Next
 		if !page.More {
 			break
 		}
 	}
-	if total != 19 {
-		t.Fatalf("paged %d findings, want 19", total)
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("paged finding IDs = %v, want %v", gotIDs, wantIDs)
+	}
+	if !slices.Equal(gotSummaries, wantSummaries) {
+		t.Fatalf("paged finding summaries = %v, want %v", gotSummaries, wantSummaries)
 	}
 	raw, err := readFindings(t.Context(), map[string]any{"finding_id": int64(1)}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "child"},

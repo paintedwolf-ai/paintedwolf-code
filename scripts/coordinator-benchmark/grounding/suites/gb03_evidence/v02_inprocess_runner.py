@@ -106,7 +106,7 @@ def run_gb03_v02_inprocess(
                 rec_seed = rec.get("base_seed")
                 rec_idx = rec.get("instance_index")
                 valid_identity = (
-                    (rec_seed is None or rec_seed == base_seed)
+                    rec_seed == base_seed
                     and type(rec_idx) is int
                     and 0 <= rec_idx < count
                 )
@@ -116,7 +116,7 @@ def run_gb03_v02_inprocess(
                     duplicate_indices.append(rec_idx)
                 else:
                     seen_indices.add(rec_idx)
-                if rec.get("passed"):
+                if rec.get("passed") is True:
                     passed_count += 1
                 else:
                     divergences.append(rec)

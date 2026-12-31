@@ -303,9 +303,9 @@ func (r *reach) goPackage(dir string) ([]goFile, certainty, string) {
 	return r.a.goPackage(dir)
 }
 
-func (r *reach) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
+func (r *reach) goPackageFunctions(dir, pkg, name string, includeTests bool) ([]decl, certainty, string) {
 	r.needGoDir(dir)
-	return r.a.goPackageFunctions(dir, pkg, name)
+	return r.a.goPackageFunctions(dir, pkg, name, includeTests)
 }
 
 // A write from another file changes what runs, not what a name refers to, so

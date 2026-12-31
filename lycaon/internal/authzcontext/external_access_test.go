@@ -105,6 +105,17 @@ func TestBuildExternalAccess_roundTripAndSeal(t *testing.T) {
 	})
 	rows, err := ledgerStore.ListEvents(context.Background(), "sess-ea")
 	testutil.FailErr(t, "list", err)
+	if len(rows) != 1 {
+		t.Fatalf("persisted events = %d, want 1", len(rows))
+	}
+	var persisted authzcontext.EventDetail
+	testutil.FailErr(t, "unmarshal persisted detail", json.Unmarshal([]byte(rows[0].DetailJSON), &persisted))
+	if persisted.ExternalAccess == nil {
+		t.Fatalf("persisted event dropped external_access: %s", rows[0].DetailJSON)
+	}
+	if !reflect.DeepEqual(persisted.ExternalAccess, ea) {
+		t.Fatalf("persisted external_access = %+v, want %+v", persisted.ExternalAccess, ea)
+	}
 	if br := authzcontext.VerifyEvents("sess-ea", rows); br != nil {
 		t.Fatalf("verify: %+v", br)
 	}

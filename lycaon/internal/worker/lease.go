@@ -35,7 +35,11 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
-		task, ok := tasks.Get(id)
+		task, ok, err := tasks.ReadTask(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, err))
+			continue
+		}
 		if !ok || task.Status != api.WorkerStatusRunning || isJobCancellationRequested(ctx, queue, tasks, id) || jobstate.LeaseHeld(task.LeaseExpiresAt, time.Now()) {
 			continue
 		}
@@ -53,7 +57,12 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 			continue
 		}
 		if won {
-			if current, ok := tasks.Get(id); ok && current.Status.IsUnsuccessful() {
+			current, ok, err := tasks.ReadTask(ctx, id)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, err))
+				continue
+			}
+			if ok && current.Status.IsUnsuccessful() {
 				recovered = append(recovered, *current)
 			}
 		}
@@ -85,7 +94,12 @@ func recoverCancellationJobs(ctx context.Context, queue WorkerQueue, tasks Worke
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok := tasks.Get(id); ok && task.Status == api.WorkerStatusCanceled {
+		task, ok, err := tasks.ReadTask(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
+			continue
+		}
+		if ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)
 		}
 	}
@@ -129,8 +143,8 @@ func isJobCancellationRequested(ctx context.Context, queue WorkerQueue, tasks Wo
 		if tasks == nil {
 			return false
 		}
-		cur, ok := tasks.Get(jobID)
-		return ok && cur != nil && cur.Status == api.WorkerStatusCanceled
+		cur, ok, err := tasks.ReadTask(ctx, jobID)
+		return err == nil && ok && cur != nil && cur.Status == api.WorkerStatusCanceled
 	}
 }
 

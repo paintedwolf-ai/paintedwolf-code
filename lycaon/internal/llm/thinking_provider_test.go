@@ -400,6 +400,9 @@ func TestSettingsRefuseAndFlagDisabledOverrideForFiveFiveModels(t *testing.T) {
 		}
 	}
 	loaded := mustPolicy(t, store, SettingsScopeGlobal, "")
+	if len(loaded.ThinkingOverrides) != len(saved) {
+		t.Fatalf("loaded thinking overrides = %d, want %d", len(loaded.ThinkingOverrides), len(saved))
+	}
 	for _, override := range loaded.ThinkingOverrides {
 		caps, ok := byID[override.Model]
 		if !ok || caps.State != "supported" || caps.CanDisable {

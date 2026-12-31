@@ -222,3 +222,60 @@ func TestRetargetRollsBackFileAndApprovalWhenRequestContextIsCancelled(t *testin
 		t.Fatalf("approval row was not rolled back to %q under cancelled request context", from)
 	}
 }
+
+// Two chats can choose one title at the same moment. When the approval cannot
+// follow the file, both stay where they were.
+func TestRetargetPutsTheFileBackWhenItsApprovalCannotMove(t *testing.T) {
+	projectDir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, projectDir)
+	approvals := NewApprovalStore(sqlDB, nil)
+	mgr := NewManager(NewFileStoreForTest(projectDir))
+	mgr.Approvals = approvals
+	ctx := t.Context()
+	approve := func(path, digest string) {
+		t.Helper()
+		_, err := sqlDB.ExecContext(ctx, `
+			INSERT INTO blueprint_approvals (project_id, path, content_digest, workflow_revision, status, approved_at, approved_via, approved_by_person_id, session_id)
+			VALUES (?, ?, ?, 0, 'approved', '2026-01-02T00:00:00Z', 'api', (SELECT id FROM people WHERE role = 'owner'), 'sess-approval')`,
+			testdbseed.DefaultProjectID, path, digest)
+		testutil.FailErr(t, "approve "+path, err)
+	}
+
+	bp, err := mgr.Create(ctx, testdbseed.DefaultProjectID, blueprintfile.PlaceholderTitle, "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	digest := ContentDigest(bp.Content)
+	approve(bp.Path, digest)
+	var destination string
+	mgr.BeforeRetarget = func(_ context.Context, _, _, to string) {
+		destination = to
+		approve(to, ContentDigest("another chat"))
+	}
+
+	if _, err := mgr.RetargetToTitle(ctx, testdbseed.DefaultProjectID, bp.Path, "Ship OAuth"); err == nil {
+		t.Fatal("retarget onto an approved path succeeded")
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, bp.Path); err != nil {
+		t.Fatalf("the file is not back at %q: %v", bp.Path, err)
+	}
+	if _, err := mgr.Get(ctx, testdbseed.DefaultProjectID, destination); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("reading %q = %v, want ErrNotFound", destination, err)
+	}
+	ok, err := approvals.Approved(ctx, testdbseed.DefaultProjectID, bp.Path, digest)
+	testutil.FailErr(t, "Approved", err)
+	if !ok {
+		t.Fatal("the blueprint lost its approval")
+	}
+}
+
+// A stopped listing is an error, never a list that merely looks short.
+func TestStoppedListIsAnError(t *testing.T) {
+	store := NewFileStoreForTest(t.TempDir())
+	_, err := NewManager(store).Create(t.Context(), testdbseed.DefaultProjectID, "Add OAuth", "", "plan", "")
+	testutil.FailErr(t, "Create", err)
+	stopped, cancel := context.WithCancel(t.Context())
+	cancel()
+	if items, err := store.List(stopped, testdbseed.DefaultProjectID); !errors.Is(err, context.Canceled) || items != nil {
+		t.Fatalf("List = (%+v, %v), want context.Canceled", items, err)
+	}
+}

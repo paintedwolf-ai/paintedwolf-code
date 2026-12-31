@@ -363,6 +363,9 @@ func comparability(base, cand Capture) []Failure {
 		if s.PostBootBlocked > 0 || s.Boot1PostBootBlocked > 0 || s.Boot2PostBootBlocked > 0 || len(s.BlockedEgress) > 0 {
 			reasons = append(reasons, failure(checkComparable, "%s blocked egress", side.tag))
 		}
+		if len(side.c.Exchanges) == 0 {
+			reasons = append(reasons, failure(checkComparable, "%s recorded zero exchanges", side.tag))
+		}
 		var coord, worker, utility int
 		for _, ex := range side.c.Exchanges {
 			switch ex.Producer {

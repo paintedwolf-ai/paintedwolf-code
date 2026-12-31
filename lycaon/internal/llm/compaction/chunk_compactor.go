@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
@@ -99,13 +100,10 @@ func (c *ChunkCompactor) CompactChunk(ctx context.Context, chunk ContentChunk, c
 
 	switch class.Strategy {
 	case evidence.TranscriptDietPreserveStructure:
-		preserved, ok := TrimOverlayPromoteChunk(content)
+		preserved, ok := TrimOverlayPromoteChunkToBudget(content, c.cfg.ChunkTargetTokens)
 		if ok {
 			meta.Strategy = string(ChunkStrategyOverlayPromotePreserve)
 			out = preserved
-			if tokenest.EstimateDefault(out) > c.cfg.ChunkTargetTokens {
-				out = truncateHeadTail(out, c.cfg.ChunkTargetTokens)
-			}
 			meta.CompactedTokens = tokenest.EstimateDefault(out)
 			return out, meta, nil
 		}
@@ -301,15 +299,6 @@ func truncateHeadTail(content string, targetTokens int) string {
 	if len(content) <= maxChars {
 		return content
 	}
-	head := maxChars / 2
 	middle := "\n..." + hostmarker.CompactionBanner("middle omitted") + "...\n"
-	tail := maxChars - head - len(middle)
-	if tail < 0 {
-		return strings.ToValidUTF8(content[:maxChars], "")
-	}
-	if head+tail >= len(content) {
-		return strings.ToValidUTF8(content[:maxChars], "")
-	}
-	// Both cuts are byte offsets, so either can land mid-rune.
-	return strings.ToValidUTF8(content[:head], "") + middle + strings.ToValidUTF8(content[len(content)-tail:], "")
+	return runeclamp.FitBytesMiddleWithMarker(content, maxChars, middle)
 }

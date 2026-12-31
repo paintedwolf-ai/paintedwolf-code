@@ -18,6 +18,7 @@ import {
   worktreeInventoryView,
 } from "./worktree-inventory.ts";
 import { isApiErrorCodeWorktreeMissing } from "../../api/vocab-groups.generated.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export type WorktreeRowView = {
   entry: GitWorktreeEntry;
@@ -45,7 +46,7 @@ export type RepoWorktreeChoice = {
 };
 
 function pathSegments(rawPath: string): string[] {
-  return rawPath.replace(/\\/g, "/").split("/").filter(Boolean);
+  return slashPath(rawPath).split("/").filter(Boolean);
 }
 
 function formatCheckoutBranchLabel(entry: {

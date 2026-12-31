@@ -28,20 +28,32 @@ def validate_website_receipt(receipt: dict, expected: dict) -> None:
     version = receipt.get("schema_version")
     if type(version) is not int or version not in (1, 2) or "distribution_sha256" in expected and version != 2:
         raise ValueError("website release receipt has an unsupported shape")
-    if receipt.get("channel") not in release_channels():
+    channel = receipt.get("channel")
+    if not isinstance(channel, str) or channel not in release_channels():
         raise ValueError("website receipt requires its typed release channel")
     release = receipt.get("version")
     if release is None:
         if receipt.get("manifest_sha256") is not None or receipt.get("distribution_sha256") is not None:
             raise ValueError("unpublished website receipt cannot retain release identities")
     else:
+        if not isinstance(release, str):
+            raise ValueError("website receipt version must be a string")
         parse(release)
         from release_distribution_contract.document_schema import digest
-        digest(receipt.get("manifest_sha256"))
-        if receipt.get("distribution_sha256") is not None:
-            digest(receipt["distribution_sha256"])
-    if receipt.get("withdrawn_version") is not None:
-        parse(receipt["withdrawn_version"])
+        manifest_sha = receipt.get("manifest_sha256")
+        if not isinstance(manifest_sha, str):
+            raise ValueError("website receipt manifest_sha256 must be a string")
+        digest(manifest_sha)
+        dist_sha = receipt.get("distribution_sha256")
+        if dist_sha is not None:
+            if not isinstance(dist_sha, str):
+                raise ValueError("website receipt distribution_sha256 must be a string")
+            digest(dist_sha)
+    withdrawn = receipt.get("withdrawn_version")
+    if withdrawn is not None:
+        if not isinstance(withdrawn, str):
+            raise ValueError("website receipt withdrawn_version must be a string")
+        parse(withdrawn)
     wanted = {"schema_version": version, **expected}
     if version == 2 and "distribution_sha256" not in expected:
         wanted["distribution_sha256"] = None

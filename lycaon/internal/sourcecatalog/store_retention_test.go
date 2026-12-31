@@ -311,15 +311,22 @@ func TestTruncateTreeWALDoesNotStallWritersBehindAPinnedReader(t *testing.T) {
 	_, err = db.ExecContext(ctx, "INSERT INTO rows_written VALUES (2)")
 	testutil.FailErr(t, "write past the pinned snapshot", err)
 
-	truncateTreeWAL(ctx, file)
-
 	writer, err := openTreeDB(ctx, file)
 	testutil.FailErr(t, "open writer", err)
 	t.Cleanup(func() { _ = writer.Close() })
 	_, err = writer.ExecContext(ctx, "PRAGMA busy_timeout=100")
 	testutil.FailErr(t, "shorten writer wait", err)
+
+	// Run checkpoint concurrently with a writer behind the pinned reader so
+	// a blocking checkpoint would trip the 100ms busy_timeout.
+	checkpointDone := make(chan struct{})
+	go func() {
+		defer close(checkpointDone)
+		truncateTreeWAL(ctx, file)
+	}()
 	_, err = writer.ExecContext(ctx, "INSERT INTO rows_written VALUES (3)")
-	testutil.FailErr(t, "write after the checkpoint", err)
+	testutil.FailErr(t, "write during checkpoint behind pinned reader", err)
+	<-checkpointDone
 }
 
 func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testing.T) {

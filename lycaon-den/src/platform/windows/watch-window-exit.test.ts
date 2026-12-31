@@ -363,8 +363,12 @@ describe("application exit and update preservation", () => {
     expect(flush).toHaveBeenCalledOnce();
     expect(destroy).toHaveBeenCalledOnce();
 
+    // No event announces this exit; only a second query can find it.
+    expect(invoke.mock.calls.filter(([name]) => name === "pending_app_exit")).toHaveLength(1);
+    nativeExit.id = 21;
     await vi.advanceTimersByTimeAsync(1500);
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("pending_app_exit"));
+    await vi.waitFor(() => acknowledged(21));
+    expect(flush).toHaveBeenCalledTimes(2);
     expect(onCloseRequested).toHaveBeenCalledOnce();
     expect(listenHostEvent).toHaveBeenCalledTimes(2);
     expect(disposeClose).not.toHaveBeenCalled();

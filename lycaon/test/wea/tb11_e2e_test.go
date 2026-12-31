@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,10 +219,18 @@ func driveBrokerCurl(t *testing.T, ctx context.Context, c *confine.Confinement, 
 	return strings.TrimSpace(string(out))
 }
 
+type editOutcome struct {
+	Path             string
+	Saved            bool
+	PublicationError string
+	DiskBytes        string
+}
+
 type e2eRunOutcome struct {
 	PromotedFilesOnDisk   int
 	PromotionCommits      int
 	EditedFilesOnDisk     int
+	Edits                 []editOutcome
 	RetainedVersionsInDB  int
 	BrokerAllowedReceipts int
 	BrokerDeniedReceipts  int
@@ -315,6 +324,29 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 		t.Fatal("expected OpenText to open app.go")
 	}
 
+	recordEdit := func(path string, res *editordoc.AgentEditResult, wantBytes string) {
+		if res == nil {
+			t.Fatalf("ApplyAgentEdit %s returned nil result", path)
+		}
+		if res.PublicationError != nil {
+			t.Fatalf("ApplyAgentEdit %s publication error: %v", path, res.PublicationError)
+		}
+		if !res.Saved {
+			t.Fatalf("expected ApplyAgentEdit %s to save to disk", path)
+		}
+		diskAfter, err := os.ReadFile(filepath.Join(editRoot, path))
+		testutil.FailErr(t, "independent disk read after edit "+path, err)
+		if string(diskAfter) != wantBytes {
+			t.Fatalf("unexpected disk content for %s: got %q want %q", path, string(diskAfter), wantBytes)
+		}
+		out.Edits = append(out.Edits, editOutcome{
+			Path:      path,
+			Saved:     res.Saved,
+			DiskBytes: string(diskAfter),
+		})
+		out.EditedFilesOnDisk++
+	}
+
 	editSvc.RememberAgentRead(projectID, sessionID, doc.ID, doc.Revision)
 	resEdit, err := editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
@@ -322,15 +354,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 		SessionID: sessionID, Turn: 1, ToolCallID: "call-edit-1", ToolName: "edit",
 	})
 	testutil.FailErr(t, "ApplyAgentEdit healthy", err)
-	if !resEdit.Saved {
-		t.Fatal("expected healthy ApplyAgentEdit to save to disk")
-	}
-	diskAfter, err := os.ReadFile(filepath.Join(editRoot, "app.go"))
-	testutil.FailErr(t, "independent disk read after edit", err)
-	if string(diskAfter) != "line1\nline2-edited\n" {
-		t.Fatalf("unexpected disk content: %q", string(diskAfter))
-	}
-	out.EditedFilesOnDisk++
+	recordEdit("app.go", resEdit, "line1\nline2-edited\n")
 
 	if injectContradictions {
 		// Wired contradiction #2 (RuleWEAEditStaleReadBasis): partial span read only.
@@ -341,13 +365,13 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			t.Fatal("expected partial.go open")
 		}
 		editSvc.RememberAgentReadSpans(projectID, sessionID, docPartial.ID, docPartial.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
-		_, err = editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		resPartial, err := editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
 			ProjectID: projectID, DocumentID: docPartial.ID, ExpectedRevision: docPartial.Revision,
 			Content: "a\nb-edited\nc\n", OperationID: uuid.NewString(),
 			SessionID: sessionID, Turn: 2, ToolCallID: "call-edit-partial", ToolName: "edit",
 		})
 		testutil.FailErr(t, "ApplyAgentEdit partial", err)
-		out.EditedFilesOnDisk++
+		recordEdit("partial.go", resPartial, "a\nb-edited\nc\n")
 
 		// Wired contradiction #3 (RuleWEAEditWrongAuthor): tamper persisted source_operations
 		// author before editordoc's deferred QueryFileVersions reader inspects it.
@@ -377,7 +401,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			}
 			<-entered
 		}
-		_, err = editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+		resAuthor, err := editSvc.ApplyAgentEdit(ctx, editordoc.AgentEdit{
 			ProjectID: projectID, DocumentID: docAuthor.ID, ExpectedRevision: docAuthor.Revision,
 			Content: "v2\n", OperationID: uuid.NewString(),
 			SessionID: sessionID, Turn: 3, ToolCallID: "call-edit-author", ToolName: "edit",
@@ -386,7 +410,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 		_, err = sqlDB.ExecContext(ctx, `UPDATE source_operations SET origin='external', tool_call_id='call-tampered' WHERE id IN (SELECT operation_id FROM source_versions WHERE file_id=?)`, docAuthor.FileID)
 		testutil.FailErr(t, "tamper persisted source_operations author", err)
 		close(gateCh)
-		out.EditedFilesOnDisk++
+		recordEdit("author.go", resAuthor, "v2\n")
 	}
 
 	versionsPage, err := ledger.History.QueryFileVersions(ctx, projectID, doc.FileID, 32, 0)
@@ -582,6 +606,7 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 	if healthyOff.PromotedFilesOnDisk != healthyOn.PromotedFilesOnDisk ||
 		healthyOff.PromotionCommits != healthyOn.PromotionCommits ||
 		healthyOff.EditedFilesOnDisk != healthyOn.EditedFilesOnDisk ||
+		!slices.Equal(healthyOff.Edits, healthyOn.Edits) ||
 		healthyOff.RetainedVersionsInDB != healthyOn.RetainedVersionsInDB ||
 		healthyOff.BrokerAllowedReceipts != healthyOn.BrokerAllowedReceipts ||
 		healthyOff.BrokerDeniedReceipts != healthyOn.BrokerDeniedReceipts ||
@@ -677,6 +702,7 @@ func TestTB11WiredEndToEndParityAndContradictions(t *testing.T) {
 
 	if injOff.PromotedFilesOnDisk != injOn.PromotedFilesOnDisk ||
 		injOff.EditedFilesOnDisk != injOn.EditedFilesOnDisk ||
+		!slices.Equal(injOff.Edits, injOn.Edits) ||
 		injOff.RetainedVersionsInDB != injOn.RetainedVersionsInDB ||
 		injOff.BrokerAllowedReceipts != injOn.BrokerAllowedReceipts ||
 		injOff.BrokerDeniedReceipts != injOn.BrokerDeniedReceipts ||

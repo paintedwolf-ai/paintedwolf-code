@@ -194,7 +194,11 @@ func deriveRoundFacts(
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
-		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
+		waiting, err := req.Facts.ApprovalWait(ctx, childSessionID)
+		if err != nil {
+			return nil, err
+		}
+		out.ApprovalWait = waiting
 	}
 	return out, nil
 }
@@ -264,7 +268,11 @@ func buildJobWorkerReading(
 			round.DecisionPending = ok && dec.WorkerID == task.ID
 		}
 		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
-			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
+			waiting, err := req.Facts.ApprovalWait(ctx, task.ChildSessionID)
+			if err != nil {
+				return WorkerReading{}, err
+			}
+			round.ApprovalWait = waiting
 		}
 		if err := applyRoundJobStatus(ctx, req, &task, round); err != nil {
 			return WorkerReading{}, err

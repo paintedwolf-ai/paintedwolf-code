@@ -488,7 +488,7 @@ func (s *ProgramSupervisor) DisposeSession(ctx context.Context, sessionID string
 	reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted)
 	s.end(sessionID, ErrProgramStopped, reason)
 	if s.Background != nil {
-		if err := s.Background.Lifecycle.DisposeSession(ctx, sessionID, reason); err != nil {
+		if err := s.Background.Lifecycle.DrainSession(ctx, sessionID, reason); err != nil {
 			return err
 		}
 	}

@@ -1408,7 +1408,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 
 		for len(store.wakes.queue) > 0 {
 			id := <-store.wakes.queue
-			store.runWake(ctx, id)
+			store.wakes.runWake(ctx, id)
 			model.tryAmbientWake(model.Sessions[id])
 		}
 		if divergence := replay.checkStoreParity(ctx, store, model, sessionIDs); divergence != nil {

@@ -215,15 +215,15 @@ func (l *Waits) clearStaleGenuineHoldSleep(ctx context.Context, sessionID string
 	switch kind {
 	case SleepHoldPendingAsk:
 		if !l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
-			l.breakSleep(ctx, sessionID, "pending_ask_released", false)
+			l.BreakSleep(ctx, sessionID, "pending_ask_released", false)
 		}
 	case SleepHoldHumanApproval:
 		if !l.Facts.sessionHumanApprovalAwaiting(ctx, sessionID) {
-			l.breakSleep(ctx, sessionID, "human_approval_released", false)
+			l.BreakSleep(ctx, sessionID, "human_approval_released", false)
 		}
 	case SleepHoldHostObligation:
 		if !l.Facts.sessionHostObligationHeld(ctx, sessionID) {
-			l.breakSleep(ctx, sessionID, "host_obligation_released", false)
+			l.BreakSleep(ctx, sessionID, "host_obligation_released", false)
 		}
 	default:
 	}
@@ -242,7 +242,7 @@ func (l *Waits) cancelIdleAfterHostSleep(ctx context.Context, sessionID, reason 
 	isIdle := st.armed && st.holdKind == SleepHoldIdleAfterHost
 	st.mu.Unlock()
 	if isIdle {
-		l.breakSleep(ctx, sessionID, reason, false)
+		l.BreakSleep(ctx, sessionID, reason, false)
 	}
 }
 

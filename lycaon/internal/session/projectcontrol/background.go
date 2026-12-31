@@ -109,14 +109,18 @@ func (m *Service) ListProjectBackground(
 	if err != nil {
 		return api.ProjectBackgroundProcessListResponse{}, err
 	}
+	return m.listBackgroundOf(ctx, p), nil
+}
+
+func (m *Service) listBackgroundOf(ctx context.Context, p *project.Project) api.ProjectBackgroundProcessListResponse {
 	roots := project.RootRefsFrom(p)
 	if m.processes == nil {
 		return api.ProjectBackgroundProcessListResponse{
 			Processes: []api.ProjectBackgroundProcess{},
 			Revision:  0,
-		}, nil
+		}
 	}
-	rows, rev := m.processes.ListProjectBackground(ctx, projectID)
+	rows, rev := m.processes.ListProjectBackground(ctx, p.ID)
 	sessionCache := make(map[string]hydratedSessionMeta, len(rows))
 	items := make([]api.ProjectBackgroundProcess, 0, len(rows))
 	for _, row := range rows {
@@ -125,20 +129,24 @@ func (m *Service) ListProjectBackground(
 	return api.ProjectBackgroundProcessListResponse{
 		Processes: items,
 		Revision:  rev,
-	}, nil
+	}
 }
 
-// RunningProjectBackground returns only the currently running background commands for projectID.
+// RunningProjectBackground returns the running background commands of a project
+// that is being removed, including one whose earlier removal was interrupted.
 func (m *Service) RunningProjectBackground(
 	ctx context.Context,
 	projectID string,
 ) ([]api.ProjectBackgroundProcess, error) {
-	resp, err := m.ListProjectBackground(ctx, projectID)
+	if m == nil || m.projects == nil {
+		return nil, fmt.Errorf("project registry not configured")
+	}
+	p, err := project.GetForRemoval(ctx, m.projects, strings.TrimSpace(projectID))
 	if err != nil {
 		return nil, err
 	}
 	var running []api.ProjectBackgroundProcess
-	for _, proc := range resp.Processes {
+	for _, proc := range m.listBackgroundOf(ctx, p).Processes {
 		if proc.Running {
 			running = append(running, proc)
 		}
@@ -166,6 +174,23 @@ func (m *Service) StopProjectBackgroundProcess(
 		return nil, bgprocess.ErrProcessNotFound
 	}
 	return m.processes.Lifecycle.StopProjectProcess(projectID, handle, bgprocess.TerminationStoppedByUser)
+}
+
+// FenceProjectBackground blocks new background command starts in projectID until the returned release function runs.
+func (m *Service) FenceProjectBackground(projectID string) func() {
+	if m == nil || m.processes == nil {
+		return func() {}
+	}
+	return m.processes.Lifecycle.FenceProject(strings.TrimSpace(projectID))
+}
+
+// FenceRootBackground blocks new background command starts under rootPath in
+// projectID until the returned release function runs.
+func (m *Service) FenceRootBackground(projectID, rootPath string) func() {
+	if m == nil || m.processes == nil {
+		return func() {}
+	}
+	return m.processes.Lifecycle.FenceRoot(strings.TrimSpace(projectID), strings.TrimSpace(rootPath))
 }
 
 // StopProjectBackground stops and removes all background processes in projectID for project deletion.

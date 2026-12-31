@@ -128,37 +128,55 @@ func verifyMountTargets(root string, meta JobMeta) error {
 	return nil
 }
 
+// A settled view can have lost writes. Keep them separate from failures
+// that require custody until the caller finishes releasing the folder.
+type releaseLosses []adapter.ReleaseReceipt
+
+func (l *releaseLosses) record(receipt adapter.ReleaseReceipt) {
+	if receipt.Settled && len(receipt.LostWrites) != 0 {
+		*l = append(*l, receipt)
+	}
+}
+
+func (l *releaseLosses) finish(err *error) {
+	for _, receipt := range *l {
+		*err = errors.Join(*err, receipt.WriteLoss())
+	}
+}
+
 // FolderRelease binds the settled view to the coordinator that keeps its storage.
 type FolderRelease struct {
 	manager *Manager
 	proof   *recovery.WorkingProof
+	losses  releaseLosses
 }
 
 // PrepareFolderRelease ends access before reading the disconnected view.
 func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (FolderRelease, error) {
 	root := binding.Root
-	if err := m.settleBranchRuntime(ctx, root, binding, nil); err != nil {
-		return FolderRelease{}, &SettlementError{Err: err}
+	release := FolderRelease{manager: m}
+	if err := m.settleBranchRuntime(ctx, root, binding, nil, &release.losses); err != nil {
+		return release, &SettlementError{Err: err}
 	}
 	if err := RefuseMountedBranch(root); err != nil {
-		return FolderRelease{}, &SettlementError{Err: err}
+		return release, &SettlementError{Err: err}
 	}
 	if m.branchRoot == "" {
-		return FolderRelease{manager: m}, nil
+		return release, nil
 	}
 	services, err := m.layered() //nolint:contextcheck // The coordinator is shared across jobs.
 	if err != nil {
-		return FolderRelease{}, err
+		return release, err
 	}
 	if services == nil || services.recovery == nil {
-		return FolderRelease{}, ErrBranchRetained
+		return release, ErrBranchRetained
 	}
-	proof, err := storageForBranch(m.branchRoot, root, services.recovery).checkStorage(ctx)
-	return FolderRelease{manager: m, proof: proof}, err
+	release.proof, err = storageForBranch(m.branchRoot, root, services.recovery).checkStorage(ctx)
+	return release, err
 }
 
 // The caller holds exclusive use through the last reference check and removal.
-func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, settle SandboxSettler, binding *Binding) (metadataResult, error) {
+func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, settle SandboxSettler, binding *Binding, losses *releaseLosses) (metadataResult, error) {
 	root := binding.Root
 	if root == "" || root != strings.TrimSpace(root) {
 		return metadataKept, ErrBranchRetained
@@ -170,6 +188,7 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 	if settle != nil {
 		var err error
 		release, err = settle(ctx, binding)
+		*losses = append(*losses, release.losses...)
 		if err != nil {
 			return metadataKept, err
 		}

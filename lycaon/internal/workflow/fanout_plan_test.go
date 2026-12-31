@@ -21,8 +21,8 @@ func TestValidateFanoutPlan(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 	plan.Legs = append(plan.Legs, runstate.FanoutPlanLeg{AgentType: "path-explorer", Prompt: "extra"})
-	if err := validateFanoutPlan(plan, []string{"path-explorer"}, nil, 2, false); err == nil {
-		t.Fatal("expected leg cap error")
+	if err := validateFanoutPlan(plan, []string{"path-explorer", "repo-researcher"}, nil, 2, false); err == nil || !strings.Contains(err.Error(), "2") {
+		t.Fatalf("expected leg cap error, got %v", err)
 	}
 	if err := validateFanoutPlan(runstate.FanoutPlan{Legs: []runstate.FanoutPlanLeg{
 		{AgentType: "implementer", Prompt: "write stuff", Scope: &api.TaskScope{Mode: "write"}},

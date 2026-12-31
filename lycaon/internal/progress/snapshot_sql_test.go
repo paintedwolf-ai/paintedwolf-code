@@ -169,18 +169,27 @@ func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
 	}, progress.ApplyOptions{})
 	testutil.FailErr(t, "seed v1", err)
 
-	var done atomic.Bool
+	readCtx, cancelReads := context.WithCancel(t.Context())
+	var reads atomic.Int64
+	var maxSeen atomic.Uint64
 	var tear atomic.Value
+	readerReady := make(chan struct{})
+	var readyOnce sync.Once
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for !done.Load() {
-			snap, snapErr := store.Snapshot(t.Context(), "session")
+		for readCtx.Err() == nil {
+			snap, snapErr := store.Snapshot(readCtx, "session")
 			if snapErr != nil {
+				if readCtx.Err() != nil {
+					return
+				}
 				tear.Store(fmt.Sprintf("snapshot error: %v", snapErr))
 				return
 			}
+			reads.Add(1)
+			readyOnce.Do(func() { close(readerReady) })
 			if len(snap.Rows) != 1 {
 				tear.Store(fmt.Sprintf("version %d saw %d rows", snap.DocumentVersion(), len(snap.Rows)))
 				return
@@ -190,10 +199,21 @@ func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
 				tear.Store(fmt.Sprintf("torn snapshot: header version=%d paired with row label=%q", snap.DocumentVersion(), snap.Rows[0].Label))
 				return
 			}
+			for prev := maxSeen.Load(); snap.DocumentVersion() > prev; prev = maxSeen.Load() {
+				if maxSeen.CompareAndSwap(prev, snap.DocumentVersion()) {
+					break
+				}
+			}
 		}
 	}()
+	defer func() {
+		cancelReads()
+		wg.Wait()
+	}()
 
-	for v := 2; v <= 150; v++ {
+	<-readerReady
+	const finalVersion = 200
+	for v := 2; v <= finalVersion; v++ {
 		if msg := tear.Load(); msg != nil {
 			break
 		}
@@ -202,9 +222,20 @@ func TestSQLProgressSnapshotReadsHeaderAndRowsAtomically(t *testing.T) {
 		}, progress.ApplyOptions{})
 		testutil.FailErr(t, "apply version", err)
 	}
-	done.Store(true)
+	cancelReads()
 	wg.Wait()
 	if msg := tear.Load(); msg != nil {
 		t.Fatal(msg)
+	}
+	if reads.Load() == 0 {
+		t.Fatal("concurrent reader never executed a snapshot")
+	}
+	if maxSeen.Load() <= 1 {
+		t.Fatalf("concurrent reader only saw initial version %d across %d reads", maxSeen.Load(), reads.Load())
+	}
+	finalSnap, err := store.Snapshot(t.Context(), "session")
+	testutil.FailErr(t, "read final snapshot", err)
+	if finalSnap.DocumentVersion() != finalVersion || len(finalSnap.Rows) != 1 || finalSnap.Rows[0].Label != fmt.Sprintf("ver-%d", finalVersion) {
+		t.Fatalf("final snapshot = ver %d rows %+v, want ver-%d", finalSnap.DocumentVersion(), finalSnap.Rows, finalVersion)
 	}
 }

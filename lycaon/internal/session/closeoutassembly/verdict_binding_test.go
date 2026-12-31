@@ -214,3 +214,59 @@ func TestEvaluateVerdictGroundingBindsReviewerEvidence(t *testing.T) {
 		t.Fatalf("grounding = %+v want untraced host assembly forced by %s", observed.Grounding, policycode.SubmitVerdictCitationsRequired)
 	}
 }
+
+func TestEvaluateVerdictGroundingAttachesUncreditedReasonForWrongExcerpt(t *testing.T) {
+	const sessID = "verdict-uncredited-excerpt"
+	const directQuery = `sqlite3 -readonly "$db/records.db" "SELECT message_id, body FROM messages"`
+	evidence.ClearUncreditedRecords(sessID)
+	t.Cleanup(func() { evidence.ClearUncreditedRecords(sessID) })
+	evidence.RecordUncreditedRecord(sessID, evidence.UncreditedRecordEntry{
+		Relation:     "messages",
+		EvidenceKind: "recall",
+		Reason:       "transformed",
+		DirectQuery:  directQuery,
+		ProgramID:    "prog-1",
+		Turn:         1,
+	})
+	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
+
+	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
+	authCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithProgramTable(
+		basePrograms.WithRecordRelations(func(string, string) bool { return true }),
+	))
+	narrowedCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithProgramTable(
+		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
+	))
+
+	history := []api.Message{{Role: api.MessageRoleUser, Content: "verify messages"}}
+	ev := groundingEvidence{
+		ledgers: map[string]evidence.Ledger{
+			sessID: evidence.AssembleLedger([]evidence.Record{{
+				Handle: "command#1", Kind: "command", Body: []string{"actual output line"},
+			}}),
+		},
+	}
+	svc := New(closeoutSession{msgs: history}, closeoutSession{msgs: history}, ev, closeoutRoots{t.TempDir()}, ev)
+
+	// A citation with a non-matching excerpt formats UngroundedSample with the excerpt appended;
+	// EvaluateVerdictGrounding must still attach the uncredited reason and permitted query.
+	badExcerpt := []api.CitationGroundingCitedEvidence{{Handle: "command#1", Excerpt: "nonmatching excerpt"}}
+	eval, err := svc.EvaluateVerdictGrounding(authCtx, sessID, badExcerpt, nil, nil)
+	if err != nil {
+		t.Fatalf("EvaluateVerdictGrounding(auth): %v", err)
+	}
+	if eval.Code != policycode.SubmitVerdictCitationUngrounded {
+		t.Fatalf("code = %v want %v", eval.Code, policycode.SubmitVerdictCitationUngrounded)
+	}
+	if eval.UncreditedReason != "transformed" || eval.UncreditedQuery != directQuery {
+		t.Fatalf("auth eval = %+v want UncreditedReason=transformed and UncreditedQuery=%q", eval, directQuery)
+	}
+
+	narrowed, err := svc.EvaluateVerdictGrounding(narrowedCtx, sessID, badExcerpt, nil, nil)
+	if err != nil {
+		t.Fatalf("EvaluateVerdictGrounding(narrowed): %v", err)
+	}
+	if narrowed.UncreditedReason != "transformed" || narrowed.UncreditedQuery != "" {
+		t.Fatalf("narrowed eval = %+v want transformed with empty query", narrowed)
+	}
+}

@@ -316,20 +316,21 @@ func TestPythonApprovalAndExecutionAgreeOnWorkingDirectory(t *testing.T) {
 	runner := &portablePythonRunner{service: &portablepython.Service{}}
 	var detached tools.ToolContext
 	type call struct {
-		name string
-		args map[string]any
+		name         string
+		args         map[string]any
+		wantNeedsCWD bool
 	}
 	var calls []call
 	for _, module := range pythoncatalog.ManifestModules() {
 		calls = append(calls,
-			call{module, map[string]any{"module": module}},
-			call{module + " with cwd", map[string]any{"module": module, "cwd": "."}},
+			call{module, map[string]any{"module": module}, false},
+			call{module + " with cwd", map[string]any{"module": module, "cwd": "."}, true},
 		)
 	}
 	calls = append(calls,
-		call{"project module", map[string]any{"module": "json.tool"}},
-		call{"code", map[string]any{"code": "print(1)"}},
-		call{"script", map[string]any{"script": "run.py"}},
+		call{"project module", map[string]any{"module": "json.tool"}, true},
+		call{"code", map[string]any{"code": "print(1)"}, true},
+		call{"script", map[string]any{"script": "run.py"}, true},
 	)
 	needsCWD := func(err error) bool {
 		r := toolrejection.AsToolReject(err)
@@ -339,7 +340,7 @@ func TestPythonApprovalAndExecutionAgreeOnWorkingDirectory(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			validated, err := projectpaths.ValidatePythonToolArgs(c.args)
 			testutil.FailErr(t, "validate python args", err)
-			want := c.args["cwd"] != nil || !validated.RunsFromManifest()
+			want := c.wantNeedsCWD
 			bound, approvalErr := projectpaths.BindPythonApproval(ctx, detached, validated)
 			if needsCWD(approvalErr) != want {
 				t.Fatalf("approval needed cwd = %t (err=%v), want %t", needsCWD(approvalErr), approvalErr, want)

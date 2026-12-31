@@ -254,6 +254,16 @@ func TestSideReplyAndSettledHostTurnClockExpiry(t *testing.T) {
 			t.Fatalf("idle sleep duration = %v, want full CoordinatorMaxSleep %v", gotDuration, wantLimit)
 		}
 
+		// Observe actual timer absence on the settled idle sleep state.
+		st := h.loop.Waits.sleep.state(h.sessionID)
+		st.mu.Lock()
+		armedTimer := st.timer != nil
+		hasTimerTrigger := hasWaitTrigger(st.waitTriggers, WaitTriggerTimer)
+		st.mu.Unlock()
+		if armedTimer || hasTimerTrigger {
+			t.Fatalf("settled idle sleep must arm no timer: timer=%v hasTimerTrigger=%v", armedTimer, hasTimerTrigger)
+		}
+
 		// Expire the controllable clock past 3 hours: normal settled session stays quiet.
 		h.clock.Advance(wantLimit + time.Hour)
 		h.loop.Turns.WaitForAsyncTurns(t.Context())

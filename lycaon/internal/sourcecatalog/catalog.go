@@ -42,6 +42,8 @@ type rootBuild struct {
 	// snapshot and err are the result, readable once done is closed.
 	snapshot Snapshot
 	err      error
+	// missed is what a revalidating build found and no event had reported.
+	missed []repochange.WorktreeChange
 }
 
 type record struct {
@@ -60,6 +62,10 @@ type record struct {
 	// validatedAt is the last successful filesystem walk. It bounds reuse when
 	// watcher coverage is incomplete and epoch equality cannot prove freshness.
 	validatedAt time.Time
+	// sweptAt is when the last build that read the whole tree began.
+	sweptAt time.Time
+	// recheck means the next whole-tree build looks for changes no event reported.
+	recheck bool
 	// observed is the newest epoch whose change this catalog has classified;
 	// what the change touched is recorded in dirtyPaths or fullReconcile.
 	observed      repochange.Epoch
@@ -502,7 +508,10 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			return nil, false
 		},
 		WatchState: func(watchCtx context.Context) declindex.WatchProof {
-			if watchCtx.Err() != nil || root.OnDemand || capturedOnDemand || capturedScopeErr || c.isRootFenced(req.ProjectID, root.Path) {
+			if capturedOnDemand || capturedScopeErr {
+				return declindex.WatchProof{}
+			}
+			if watchCtx.Err() != nil || c.isRootFenced(req.ProjectID, root.Path) {
 				return declindex.WatchProof{}
 			}
 			curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)

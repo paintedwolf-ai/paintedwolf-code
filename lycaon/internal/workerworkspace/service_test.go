@@ -584,7 +584,7 @@ func (f failingFamilyStore) GetLatestWorkerWorkspacePreparation(ctx context.Cont
 type countingQueue struct {
 	worker.WorkerTasks
 	listCalls atomic.Int64
-	getCalls  atomic.Int64
+	readCalls atomic.Int64
 }
 
 func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
@@ -592,9 +592,9 @@ func (c *countingQueue) List(ctx context.Context, projectID string, statuses ...
 	return c.WorkerTasks.List(ctx, projectID, statuses...)
 }
 
-func (c *countingQueue) Get(id string) (*wire.WorkerTask, bool) {
-	c.getCalls.Add(1)
-	return c.WorkerTasks.Get(id)
+func (c *countingQueue) ReadTask(ctx context.Context, id string) (*wire.WorkerTask, bool, error) {
+	c.readCalls.Add(1)
+	return c.WorkerTasks.ReadTask(ctx, id)
 }
 
 func TestMembershipFailsClosedOnPerson(t *testing.T) {
@@ -815,8 +815,8 @@ func TestFamilyReadScansOnlyFamilyJobsV2(t *testing.T) {
 	if got := cq.listCalls.Load(); got != 0 {
 		t.Fatalf("project-wide workers.List called %d times, want 0", got)
 	}
-	if got := cq.getCalls.Load(); got != 3 {
-		t.Fatalf("workers.Get called %d times, want 3 (only family jobs)", got)
+	if got := cq.readCalls.Load(); got != 3 {
+		t.Fatalf("workers.ReadTask called %d times, want 3 (only family jobs)", got)
 	}
 	stats := svc.Stats()
 	if stats.FamilyLookups != 1 || stats.FamilyJobsRead != 3 {

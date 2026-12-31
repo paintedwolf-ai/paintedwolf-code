@@ -200,6 +200,90 @@ func TestCompactionMultiPageSuffixDetectsEditAndAppendBetweenPages(t *testing.T)
 	}
 }
 
+type compactionWindowHook struct {
+	Transcript
+	before func(messageview.MessageWindow)
+}
+
+func (s *compactionWindowHook) ReadMessageWindow(ctx context.Context, id string, window messageview.MessageWindow) ([]api.Message, error) {
+	s.before(window)
+	return s.Transcript.ReadMessageWindow(ctx, id, window)
+}
+
+// One tool group fills the bounded window and a whole completion page; its last
+// result arrives just before the final page is read.
+func TestCompactionToolGroupCompletionRechecksEveryEarlierRow(t *testing.T) {
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = (UncompactedLimit + 64) * 512
+	windowRows := canonicalTailBounds(cfg).maxRows
+	seededRows := windowRows + UncompactedLimit
+	for _, tc := range []struct {
+		name      string
+		editedRow int
+		wantError bool
+	}{
+		{name: "only the last result arrives", editedRow: -1},
+		{name: "row of the bounded window edited", editedRow: 5, wantError: true},
+		{name: "row of the first completion page edited", editedRow: windowRows + 5, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+			sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			result := func(i int) api.Message {
+				return api.Message{
+					ID: fmt.Sprintf("result-%03d", i), Role: api.MessageRoleTool, Content: "done",
+					ToolResult: &api.ToolResult{ToolCallID: fmt.Sprintf("call-%03d", i), Tool: "read", Content: "done"},
+				}
+			}
+			calls := api.Message{ID: "calls", Role: api.MessageRoleAssistant, Content: "reading"}
+			msgs := make([]api.Message, 1, seededRows)
+			for i := 1; i <= seededRows; i++ {
+				calls.ToolCalls = append(calls.ToolCalls, api.ToolCall{ID: fmt.Sprintf("call-%03d", i), Name: "read"})
+				if i < seededRows {
+					msgs = append(msgs, result(i))
+				}
+			}
+			msgs[0] = calls
+			testutil.FailErr(t, "seed tool group without its last result", sessionStore.Transcript.AppendMessages(ctx, sess.ID, msgs...))
+			seeded, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read seeded transcript", err)
+			lastSeeded := seeded[len(seeded)-1].Ord
+
+			finalPage := false
+			wrapped := &compactionWindowHook{Transcript: sessionStore.Transcript, before: func(window messageview.MessageWindow) {
+				if finalPage || window.AfterOrd != lastSeeded {
+					return
+				}
+				finalPage = true
+				if tc.editedRow >= 0 {
+					edited := seeded[tc.editedRow]
+					edited.Content = "corrected"
+					_, updateErr := sessionStore.Transcript.UpdateMessage(ctx, sess.ID, edited.ID, edited)
+					testutil.FailErr(t, "edit an already read row", updateErr)
+				}
+				testutil.FailErr(t, "append the last result", sessionStore.Transcript.AppendMessages(ctx, sess.ID, result(seededRows)))
+			}}
+			reader := compactionReader{transcript: wrapped, compaction: sessionStore.Compaction}
+			page, _, _, _, _, err := reader.loadPage(ctx, sess, cfg, false)
+			if !finalPage {
+				t.Fatalf("the group was completed without a second completion page (err=%v)", err)
+			}
+			if tc.wantError {
+				if err == nil {
+					t.Fatal("accepted a row that was edited after it was read")
+				}
+				return
+			}
+			testutil.FailErr(t, "load a group whose last result arrived while reading", err)
+			if len(page) != seededRows+1 || page[len(page)-1].ID != result(seededRows).ID {
+				t.Fatalf("completed group has %d rows, want %d ending in its last result", len(page), seededRows+1)
+			}
+		})
+	}
+}
+
 func TestCompactionMultiPageSuffixLoadsWhenEarlierRowEditedBeforeRead(t *testing.T) {
 	ctx := t.Context()
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)

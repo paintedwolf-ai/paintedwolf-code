@@ -47,7 +47,8 @@ type legCloseout struct {
 	legID string
 	title string
 	brief string
-	cited []api.CitationGroundingCitedEvidence
+	// cited are the grounded findings, where a worker report keeps its citations.
+	cited []api.CitationGroundingFinding
 	urls  []string
 }
 
@@ -88,7 +89,7 @@ func terminalWorkerSummaryCloseouts(history []api.Message) []legCloseout {
 			item.legID = strings.TrimSpace(msg.WorkerSummary.ChildSessionID)
 		}
 		if grounding := msg.WorkerSummary.Grounding; grounding != nil {
-			item.cited = append([]api.CitationGroundingCitedEvidence(nil), grounding.CitedEvidence...)
+			item.cited = append([]api.CitationGroundingFinding(nil), grounding.Findings...)
 			item.urls = append([]string(nil), grounding.CitedURLs...)
 		}
 		seen[key] = struct{}{}
@@ -198,7 +199,7 @@ func validatedLegCitations(
 	return cited, urls
 }
 
-func coordinatorCitationFromLeg(legID string, wire api.CitationGroundingCitedEvidence) guidance.CoordinatorCitedEvidence {
+func coordinatorCitationFromLeg(legID string, wire api.CitationGroundingFinding) guidance.CoordinatorCitedEvidence {
 	handle := strings.TrimSpace(wire.Handle)
 	if handle != "" {
 		handle = namespacedLegHandle(legID, handle)

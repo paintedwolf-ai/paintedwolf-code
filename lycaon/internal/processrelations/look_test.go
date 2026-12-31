@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -184,4 +186,214 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	t.Cleanup(end)
 	return end
+}
+
+func TestStatementOutputKeepsHeldValueWhenCommandEndsBetweenReads(t *testing.T) {
+	const secret = "sk-proj-0123456789abcdef0123456789abcdef"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret:         secret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+		}}
+	})
+	f := newFixture(t, bgprocess.DefaultConfig())
+	f.jobs.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+
+	begun := "token " + secret[:20]
+	wrote, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	handle, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "serve",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, begun)
+			close(wrote)
+			<-release
+			return bgprocess.ProgramJobResult{}, err
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	<-wrote
+
+	readers := f.readers("session")
+	statement := recordrelations.WithStatementScope(t.Context())
+
+	// First read in the statement captures the command while still running.
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read process_details", err)
+	if len(details) != 1 || details[0].EndedAt != nil {
+		t.Fatalf("expected running command in process_details, got %+v", details)
+	}
+
+	// Command finishes before the same statement reads output.
+	finish()
+	_, _, err = f.jobs.Lifecycle.Wait(context.WithoutCancel(t.Context()), "session", handle)
+	testutil.FailErr(t, "wait command", err)
+
+	// Output in the same statement must still see the pre-end running state
+	// (holding back the begun value with a settling gap).
+	rows, gaps, err := readers.Output(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read output in same statement", err)
+	if len(rows) != 0 {
+		t.Fatalf("output rows in pre-end statement = %+v, want none (begun value held)", rows)
+	}
+	wantGaps := []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: handle, Count: int64(len(begun))}}
+	if !reflect.DeepEqual(gaps, wantGaps) {
+		t.Fatalf("output gaps in pre-end statement = %+v, want %+v", gaps, wantGaps)
+	}
+}
+
+func TestStatementOutputReportsDroppedCommandBetweenReads(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	handle, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "echo before-drop",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, "before drop\n")
+			return bgprocess.ProgramJobResult{}, err
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", handle)
+	testutil.FailErr(t, "wait program", err)
+
+	readers := f.readers("session")
+	initialRows, _, err := readers.Output(recordrelations.WithStatementScope(t.Context()), recordrelations.Request{})
+	testutil.FailErr(t, "initial output", err)
+	if len(initialRows) == 0 {
+		t.Fatal("expected initial output row")
+	}
+	epoch := initialRows[0].Epoch
+	lastSeq := initialRows[len(initialRows)-1].Seq
+
+	statement := recordrelations.WithStatementScope(t.Context())
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read process_details", err)
+	if len(details) != 1 {
+		t.Fatalf("process_details = %+v, want 1 row", details)
+	}
+
+	// Drop the command between the first and second reads of the same statement.
+	testutil.FailErr(t, "dispose session", f.jobs.Lifecycle.DisposeSession(t.Context(), "session", bgprocess.TerminationWorkerCompleted))
+
+	rows, gaps, err := readers.Output(statement, recordrelations.Request{
+		Equal: map[string]any{"epoch": epoch},
+	})
+	testutil.FailErr(t, "read output with epoch", err)
+	if len(rows) != 0 {
+		t.Fatalf("output rows after drop = %+v, want none", rows)
+	}
+	wantGaps := []recordrelations.Incomplete{{Reason: recordrelations.ReasonUnrecordedHistory, Count: 1}}
+	if !reflect.DeepEqual(gaps, wantGaps) {
+		t.Fatalf("output gaps after drop with epoch = %+v, want %+v", gaps, wantGaps)
+	}
+
+	// Reading strictly after the dropped command's last sequence reports no gap.
+	rows, gaps, err = readers.Output(statement, recordrelations.Request{
+		Equal: map[string]any{"epoch": epoch},
+		Above: map[string]int64{"seq": lastSeq},
+	})
+	testutil.FailErr(t, "read output after last seq", err)
+	if len(rows) != 0 || len(gaps) != 0 {
+		t.Fatalf("output after last seq = rows %+v, gaps %+v, want empty", rows, gaps)
+	}
+}
+
+func TestStatementOutputHidesCommandStartedBetweenReads(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	readers := f.readers("session")
+	statement := recordrelations.WithStatementScope(t.Context())
+
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read initial process_details", err)
+	if len(details) != 0 {
+		t.Fatalf("initial process_details = %+v, want empty", details)
+	}
+
+	handle, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "echo late",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, "late output\n")
+			return bgprocess.ProgramJobResult{}, err
+		},
+	})
+	testutil.FailErr(t, "start late program", err)
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", handle)
+	testutil.FailErr(t, "wait late program", err)
+
+	rows, gaps, err := readers.Output(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read output in earlier statement", err)
+	if len(rows) != 0 || len(gaps) != 0 {
+		t.Fatalf("output in earlier statement = rows %+v, gaps %+v, want empty", rows, gaps)
+	}
+
+	nextRows, _, err := readers.Output(recordrelations.WithStatementScope(t.Context()), recordrelations.Request{})
+	testutil.FailErr(t, "read output in next statement", err)
+	if len(nextRows) != 1 || nextRows[0].TaskId != handle {
+		t.Fatalf("output in next statement = %+v, want row for %s", nextRows, handle)
+	}
+}
+
+func TestStatementOutputKeepsHeldValueWhenRestWrittenBetweenReads(t *testing.T) {
+	const secret = "sk-proj-0123456789abcdef0123456789abcdef"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret:         secret,
+			RuleID:         secretmatch.ManagedRuleID,
+			Title:          secretmatch.ManagedRuleTitle,
+			Source:         secretmatch.SourceRememberedMatch,
+			NonDisclosable: true,
+		}}
+	})
+	f := newFixture(t, bgprocess.DefaultConfig())
+	f.jobs.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
+
+	begun := "token " + secret[:20]
+	wroteFirst, writeRest, wroteRest, release := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	handle, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "serve",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			if _, err := io.WriteString(stdout, begun); err != nil {
+				return bgprocess.ProgramJobResult{}, err
+			}
+			close(wroteFirst)
+			<-writeRest
+			if _, err := io.WriteString(stdout, secret[20:]+"\n"); err != nil {
+				return bgprocess.ProgramJobResult{}, err
+			}
+			close(wroteRest)
+			<-release
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	testutil.AwaitClosed(t, "first chunk written", wroteFirst)
+
+	readers := f.readers("session")
+	statement := recordrelations.WithStatementScope(t.Context())
+	details, _, err := readers.ProcessDetails(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read process_details", err)
+	if len(details) != 1 || details[0].EndedAt != nil {
+		t.Fatalf("expected running command in process_details, got %+v", details)
+	}
+
+	// Write the rest of the held value before the same statement reads output.
+	close(writeRest)
+	testutil.AwaitClosed(t, "rest of value written", wroteRest)
+
+	rows, gaps, err := readers.Output(statement, recordrelations.Request{})
+	testutil.FailErr(t, "read output in same statement", err)
+	if len(rows) != 0 {
+		t.Fatalf("output rows in earlier statement = %+v, want none (begun part still held)", rows)
+	}
+	wantGaps := []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: handle, Count: int64(len(begun))}}
+	if !reflect.DeepEqual(gaps, wantGaps) {
+		t.Fatalf("output gaps in earlier statement = %+v, want %+v", gaps, wantGaps)
+	}
 }

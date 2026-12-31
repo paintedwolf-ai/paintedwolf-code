@@ -447,8 +447,22 @@ func TestSQLCompactionViewCannotRepublishDeletedBoundary(t *testing.T) {
 	}
 	testutil.FailErr(t, "put compaction view", s.Compaction.PutCompactionView(t.Context(), sess.ID, view))
 	rewindFrom(t, s, sess.ID, boundary.ID)
-	if err := s.Compaction.PutCompactionView(t.Context(), sess.ID, view); err == nil {
-		t.Fatal("stale compaction view republished after its boundary was deleted")
+	// Only the deleted boundary is wrong with this view.
+	current, err := s.Sessions.Get(t.Context(), sess.ID)
+	testutil.FailErr(t, "read generation after rewind", err)
+	view.Generation = current.CompactionGeneration + 1
+	view.SourceSeq, err = s.Compaction.TranscriptSeq(t.Context(), sess.ID)
+	testutil.FailErr(t, "read transcript sequence after rewind", err)
+	if err := s.Compaction.PutCompactionView(t.Context(), sess.ID, view); !errors.Is(err, errCompactionSourceChanged) {
+		t.Fatalf("republish over a deleted boundary = %v, want %v", err, errCompactionSourceChanged)
+	}
+	reloaded, err := s.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "reload after rewind", err)
+	if len(reloaded) != 1 || reloaded[0].ID != "before" {
+		t.Fatalf("messages after rewind = %+v, want only [before]", reloaded)
+	}
+	if _, ok, err := s.Compaction.GetCompactionView(t.Context(), sess.ID); err != nil || ok {
+		t.Fatalf("compaction view after deleted boundary = (ok=%v, err=%v), want absent", ok, err)
 	}
 }
 

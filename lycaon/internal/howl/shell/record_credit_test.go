@@ -467,9 +467,13 @@ func TestRecordCreditHeaderOnlyAndPythonReaderEarnNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("python query: %v", err)
 	}
-	// Leave cursor unread and close: earns nothing and does not panic.
+	// Reading a row through the Python reader yields data without emitting StreamSourceMappings.
+	row, err := cursor.Next()
+	if err != nil || len(row) != 2 {
+		t.Fatalf("python cursor.Next = (%v, %v), want 2-column row", row, err)
+	}
 	if err := cursor.Close(); err != nil {
-		t.Fatalf("close unread cursor: %v", err)
+		t.Fatalf("close reader cursor: %v", err)
 	}
 }
 

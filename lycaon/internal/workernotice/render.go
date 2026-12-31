@@ -50,7 +50,11 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	if retained, ok := errors.AsType[*worker.UnsavedChangesError](err); ok {
 		reason := "save_failed"
 		if retained.Inspection {
-			reason = "inspection_failed"
+			if retained.FolderFound {
+				reason = "inspection_failed"
+			} else {
+				reason = "inspection_folder_unavailable"
+			}
 		}
 		context = map[string]any{"reason": reason, "folder": retained.Folder}
 	}

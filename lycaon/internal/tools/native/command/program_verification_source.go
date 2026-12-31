@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -74,4 +75,26 @@ func captureVerificationStart(ctx context.Context, tc tools.ToolContext) tools.V
 		return tools.VerificationStartSnapshot{}
 	}
 	return snap.SnapshotVerificationStart(ctx, tc)
+}
+
+func hostcmdVerificationStart(start tools.VerificationStartSnapshot) hostcmd.VerificationStartSnapshot {
+	var rootGens map[string]uint64
+	if len(start.RootSourceGenerations) > 0 {
+		rootGens = make(map[string]uint64, len(start.RootSourceGenerations))
+		for k, v := range start.RootSourceGenerations {
+			rootGens[k] = v
+		}
+	}
+	var rootEpochs map[string]hostcmd.WatchEpochSnapshot
+	if len(start.RootWatchEpochs) > 0 {
+		rootEpochs = make(map[string]hostcmd.WatchEpochSnapshot, len(start.RootWatchEpochs))
+		for k, ep := range start.RootWatchEpochs {
+			rootEpochs[k] = hostcmd.WatchEpochSnapshot{BootID: ep.BootID, Value: ep.Value}
+		}
+	}
+	return hostcmd.VerificationStartSnapshot{
+		ScopeSourceGeneration: start.ScopeSourceGeneration,
+		RootSourceGenerations: rootGens,
+		RootWatchEpochs:       rootEpochs,
+	}
 }

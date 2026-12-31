@@ -542,6 +542,8 @@ export type DenAppStateV1 = {
   editor?: DenEditorPrefs;
   /** Unsent composer text keyed by session id. */
   composerDrafts?: Record<string, string>;
+  /** Unfinished sent or committed rewinds keyed by session id (metadata only, no message text). */
+  unfinishedRewinds?: Record<string, PersistedUnfinishedRewind>;
   /** Staged reference metadata; validated by composer attachment persistence. */
   composerAttachments?: unknown;
   /** Open Files tabs + dirty text drafts for hot exit (debounced persist). */
@@ -565,6 +567,20 @@ export type DenAppStateV1 = {
   transcriptViewport?: DenTranscriptViewportState;
 };
 
+export type PersistedUnfinishedRewind = {
+  projectId: string;
+  sessionId: string;
+  action: "edit" | "rewind";
+  messageId: string;
+  operationId: string;
+  planDigest: string;
+  autoSendAfterRewind?: boolean;
+  savedAt: number;
+};
+
+/** Per-session unfinished-rewind delta: entry writes, null deletes that session only. */
+export type UnfinishedRewindsPatch = Record<string, PersistedUnfinishedRewind | null>;
+
 /** How the main workspace lays out its foreground context. */
 export type StagePlacement = "inline" | "split";
 
@@ -576,7 +592,9 @@ export type SplitOrder = "context-first" | "chat-first";
 
 /** Slice patch: present replaces, null deletes, and absent leaves unchanged. */
 export type AppStatePatch = {
-  [K in keyof Omit<DenAppStateV1, "version">]?: DenAppStateV1[K] | null;
+  [K in keyof Omit<DenAppStateV1, "version" | "unfinishedRewinds">]?: DenAppStateV1[K] | null;
+} & {
+  unfinishedRewinds?: UnfinishedRewindsPatch | null;
 };
 
 export const EMPTY_APP_STATE_V1: DenAppStateV1 = {

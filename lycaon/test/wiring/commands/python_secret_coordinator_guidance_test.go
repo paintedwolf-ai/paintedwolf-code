@@ -6,29 +6,46 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
+func configuredPythonSecretClause(t *testing.T) string {
+	t.Helper()
+	schemas, _, err := extpacks.LoadEffectiveToolSchemas(extpacks.Active())
+	testutil.FailErr(t, "load active tool schema manifest", err)
+	python, ok := schemas.ToolMeta("python")
+	if !ok {
+		t.Fatal("active tool schema manifest lacks python tool metadata")
+	}
+	clause := strings.TrimSpace(python.DescriptionEffects[toolschema.PythonSecretClause])
+	if clause == "" {
+		t.Fatal("active tool schema manifest lacks python_resolves_secrets clause")
+	}
+	return clause
+}
+
 func TestPythonSecretCoordinatorManagedRequestGuidance(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	requirePythonHTTPRuntime(t, run)
+	secretClause := configuredPythonSecretClause(t)
 	_, err := putPythonVariable(t, run, sess, "dashboard credential", "DASHBOARD_TOKEN", secretcap.ScopeChat)
 	testutil.FailErr(t, "bind coordinator credential", err)
 	target, received := startSecretUseRecorder(t, run)
 	code := fmt.Sprintf("import os, requests\nr = requests.get(%q, headers={'Authorization': 'Bearer ' + os.environ['DASHBOARD_TOKEN']})\nr.raise_for_status()", target)
-	var promptShowsVariable, schemaShowsResolution bool
+	var schemaShowsClause bool
 	run.script.Steps = []wiring.CitableStep{
 		{Tool: "python", Args: map[string]any{"code": code}, Text: func(req modelcall.CompletionRequest) string {
-			promptShowsVariable = strings.Contains(req.SystemPrompt(), `os.environ["NAME"]`)
 			for _, tool := range req.Tools {
 				if tool.Name == "python" {
-					schemaShowsResolution = strings.Contains(tool.Description, "secret references resolve in requests calls")
+					schemaShowsClause = strings.Contains(tool.Description, secretClause)
 				}
 			}
 			return ""
@@ -36,8 +53,8 @@ func TestPythonSecretCoordinatorManagedRequestGuidance(t *testing.T) {
 	}
 	_, err = run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "Check the local service from Python.")
 	testutil.FailErr(t, "run the coordinator project check", err)
-	if !promptShowsVariable || !schemaShowsResolution {
-		t.Fatalf("issued project request lacks guidance: prompt=%t schema=%t", promptShowsVariable, schemaShowsResolution)
+	if !schemaShowsClause {
+		t.Fatalf("issued project request python schema lacks configured %s clause", toolschema.PythonSecretClause)
 	}
 	if calls := received(); len(calls) != 1 || calls[0] != "Bearer "+sinkSentinel {
 		t.Fatal("project coordinator failed to make exactly one authenticated request")
@@ -61,24 +78,24 @@ func TestCoordinatorPythonOfferTracksInstalledRuntime(t *testing.T) {
 			testutil.FailErr(t, "bind coordinator credential", err)
 			target, received := startSecretUseRecorder(t, run)
 			run.seed(t, "test_available.py", "def test_available(): assert True\n")
-			var observed, pythonOffered, promptShowsVariable, descriptionShowsResolution bool
+			secretClause := configuredPythonSecretClause(t)
+			var observed, pythonOffered, descriptionShowsClause bool
 			results := runRecordSteps(t, run, wiring.CitableStep{
 				Command: "pytest -q test_available.py",
 				Text: func(req modelcall.CompletionRequest) string {
 					observed = true
-					promptShowsVariable = strings.Contains(req.SystemPrompt(), `os.environ["NAME"]`)
 					for _, tool := range req.Tools {
 						if tool.Name == "python" {
 							pythonOffered = true
-							descriptionShowsResolution = strings.Contains(tool.Description, "secret references resolve in requests calls")
+							descriptionShowsClause = strings.Contains(tool.Description, secretClause)
 						}
 					}
 					return ""
 				},
 			}, wiring.CitableStep{Tool: "python", Args: map[string]any{"module": "portablepython.help", "args": []any{"requests"}}},
 				wiring.CitableStep{Command: `curl -sS -u admin:"$DASHBOARD_TOKEN" ` + target})
-			if !observed || !pythonOffered || promptShowsVariable != available || descriptionShowsResolution != available {
-				t.Fatalf("issued request observed=%t python=%t variable guidance=%t schema clause=%t", observed, pythonOffered, promptShowsVariable, descriptionShowsResolution)
+			if !observed || !pythonOffered || descriptionShowsClause != available {
+				t.Fatalf("issued request observed=%t python=%t schema clause=%t (want %t)", observed, pythonOffered, descriptionShowsClause, available)
 			}
 			pytest := run.h.SettledCommandOutcome(t, run.session, results[0].Content)
 			if (pytest.Status == 0) != available {

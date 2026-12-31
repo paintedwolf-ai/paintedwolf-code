@@ -24,6 +24,7 @@ type RegistryDeps struct {
 	WorkerCycleIdle  func(projectID, sessionID, completingJobID string) (bool, error)
 	ChildRunStatus   ChildRunStatusReader
 	BlueprintContent func(ctx context.Context, projectDir, relPath string) (string, error)
+	StripTitle       func(string) string
 }
 
 // core selects what the core and scan conditions read.

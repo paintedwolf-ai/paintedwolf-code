@@ -2,14 +2,10 @@ package projectsource
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/sourceblob"
-	"io"
-	"os"
 	"slices"
 	"time"
 
@@ -169,7 +165,7 @@ func (m *agentSourceMutation) Finish(ctx context.Context, publication *fseffect.
 	if m.row.Status == SourceMutationCommitted {
 		return effectErr
 	}
-	if publication != nil && !publication.Committed() {
+	if publication != nil && *publication == fseffect.PublicationNotCommitted {
 		if effectErr == nil {
 			effectErr = errors.New("file publication did not commit")
 		}
@@ -204,7 +200,10 @@ func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sou
 			row.Status, row.Error = SourceMutationDiverged, "interrupted batch file effect could not be confirmed"
 			return s.Journal.update(ctx, row)
 		}
-		if effect := row.Plan.AgentEffect; effect != nil && effect.Record.BeforeSHA256 != "" && effect.Record.BeforeSHA256 == effect.Record.AfterSHA256 {
+		if effect := row.Plan.AgentEffect; effect != nil &&
+			effect.Record.Op != api.SourceChangeOpRename &&
+			effect.Record.BeforeSHA256 != "" &&
+			effect.Record.BeforeSHA256 == effect.Record.AfterSHA256 {
 			row.Status, row.Error = SourceMutationDiverged, "interrupted file effect could not be confirmed: unchanged digest"
 			return s.Journal.update(ctx, row)
 		}
@@ -221,70 +220,46 @@ func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sou
 	return s.settlement.commit(ctx, row)
 }
 
+// observeAgentEffect confirms from the disk alone that a prepared effect is complete.
 func observeAgentEffect(effect *sourceeffect.Plan) error {
 	if effect.MetadataOnly {
 		return fmt.Errorf("metadata effect has no durable completion marker")
 	}
-	if effect.Record.EntryKind == sourceledger.EntryKindLink && effect.Record.Op != api.SourceChangeOpDelete {
-		root, err := os.OpenRoot(effect.Target.Root)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = root.Close() }()
-		target, err := root.Readlink(effect.Target.Rel)
-		if err != nil {
-			return err
-		}
-		digest := sha256.Sum256([]byte(target))
-		if hex.EncodeToString(digest[:]) != effect.Record.AfterSHA256 {
-			return fmt.Errorf("link target differs from the prepared effect")
-		}
+	kind := endpointKind(effect.Record.EntryKind)
+	beforeKind := kind
+	if effect.BeforeEntryKind != "" {
+		beforeKind = endpointKind(effect.BeforeEntryKind)
+	}
+	before := fseffect.Endpoint{Location: effect.Target, Kind: beforeKind, SHA256: effect.Record.BeforeSHA256}
+	after := fseffect.Endpoint{Location: effect.Target, Kind: kind, SHA256: effect.Record.AfterSHA256}
+	switch effect.Record.Op {
+	case api.SourceChangeOpCreate:
+		before.Kind = fseffect.EndpointAbsent
+	case api.SourceChangeOpDelete:
+		after.Kind = fseffect.EndpointAbsent
+	case api.SourceChangeOpRename:
+		before.Location = effect.From
+	case api.SourceChangeOpWrite:
+		// Both versions are at the target.
+	default:
+		return fmt.Errorf("unknown file effect %q", effect.Record.Op)
+	}
+	view := fseffect.LookAtStep(before, after)
+	if view.State == fseffect.StepDone {
 		return nil
 	}
-	if effect.Record.Op == api.SourceChangeOpDelete {
-		file, err := fseffect.OpenRead(effect.Target)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err == nil {
-			_ = file.Close()
-			return fmt.Errorf("deleted path still exists")
-		}
-		return err
+	return errors.Join(errors.New("file effect is not complete on disk"), view.Reason)
+}
+
+func endpointKind(entryKind string) fseffect.EndpointKind {
+	switch entryKind {
+	case sourceledger.EntryKindLink:
+		return fseffect.EndpointLink
+	case sourceledger.EntryKindDirectory:
+		return fseffect.EndpointFolder
+	default:
+		return fseffect.EndpointFile
 	}
-	if effect.Record.Op == api.SourceChangeOpRename {
-		file, err := fseffect.OpenRead(effect.From)
-		if err == nil {
-			_ = file.Close()
-			return fmt.Errorf("rename source still exists")
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	file, err := fseffect.OpenRead(effect.Target)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if effect.Record.EntryKind == sourceledger.EntryKindDirectory && info.IsDir() {
-		return nil
-	}
-	if !info.Mode().IsRegular() || effect.Record.AfterSHA256 == "" {
-		return fmt.Errorf("file effect has no verifiable content fingerprint")
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return err
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != effect.Record.AfterSHA256 {
-		return fmt.Errorf("file content differs from the prepared effect")
-	}
-	return nil
 }
 
 // Attribution and removal of duplicate journal bodies commit in one transaction.

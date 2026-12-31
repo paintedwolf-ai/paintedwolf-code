@@ -30,10 +30,16 @@ func TestDiffScriptComparesTransformedLinesAndBoundsItsStorage(t *testing.T) {
 	}
 	// Unchanged edges do not enter the edit frontier, but the output script still owns capacity.
 	if _, err := Script([]string{"x", "1", "y"}, []string{"x", "2", "y"}, nil, 81); err != nil {
-		t.Fatalf("trimmed comparison refused: %v", err)
+		t.Fatalf("trimmed comparison refused at exact limit: %v", err)
 	}
-	if _, err := Script([]string{"1", "2", "3"}, []string{"4", "5", "6"}, nil, 15); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("table ceiling = %v", err)
+	if _, err := Script([]string{"x", "1", "y"}, []string{"x", "2", "y"}, nil, 80); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("trimmed comparison one cell below limit = %v, want ErrTooLarge", err)
+	}
+	if _, err := Script([]string{"1", "2", "3"}, []string{"4", "5", "6"}, nil, 169); err != nil {
+		t.Fatalf("full edit refused at exact limit: %v", err)
+	}
+	if _, err := Script([]string{"1", "2", "3"}, []string{"4", "5", "6"}, nil, 168); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("full edit one cell below limit = %v, want ErrTooLarge", err)
 	}
 	hunks := Hunks(ops, 0, func(i int) bool { return ops[i].Tag != ' ' && i != 5 })
 	if len(hunks) != 1 || hunks[0].OldStart != 2 || hunks[0].OldCount != 1 || hunks[0].NewCount != 1 {
@@ -92,8 +98,17 @@ func TestDiffScriptScatteredChangesInFiftyThousandLinesStayBounded(t *testing.T)
 }
 
 func TestUnifiedDiffWithinStopsAtItsCeiling(t *testing.T) {
-	if _, err := UnifiedWithin("from", "to", "1\n2\n3\n", "4\n5\n6\n", 3, 100); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("err = %v, want the edit search over its ceiling", err)
+	if _, err := UnifiedWithin("from", "to", "1\n2\n3\n", "4\n5\n6\n", 3, 201); err != nil {
+		t.Fatalf("err at exact edit ceiling = %v, want nil", err)
+	}
+	if _, err := UnifiedWithin("from", "to", "1\n2\n3\n", "4\n5\n6\n", 3, 200); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err one cell below edit ceiling = %v, want ErrTooLarge", err)
+	}
+	if _, err := UnifiedWithin("from", "to", "1\n2\n", "1\n2\n3\n", 3, 70); err != nil {
+		t.Fatalf("err at exact table ceiling = %v, want nil", err)
+	}
+	if _, err := UnifiedWithin("from", "to", "1\n2\n", "1\n2\n3\n", 3, 69); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err one cell below table ceiling = %v, want ErrTooLarge", err)
 	}
 	// Splitting these into lines would itself exceed the ceiling.
 	newlines := strings.Repeat("\n", 2<<20)
@@ -140,12 +155,35 @@ func TestUnifiedDiffWithinRendersHunks(t *testing.T) {
 		{"a\nb\nc\n", "a\nc\n", "--- from\n+++ to\n@@ -1,3 +1,2 @@\n  a\n- b\n  c\n"},
 		{"a\nb\nc\n", "x\nb\ny\n", "--- from\n+++ to\n@@ -1,3 +1,3 @@\n- a\n+ x\n  b\n- c\n+ y\n"},
 		{"1\n2\n3\n4\n5\n6\n7\n8\n9\n", "1\nx\n3\n4\n5\n6\n7\ny\n9\n", "--- from\n+++ to\n@@ -1,9 +1,9 @@\n  1\n- 2\n+ x\n  3\n  4\n  5\n  6\n  7\n- 8\n+ y\n  9\n"},
+		{
+			"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n",
+			"1\na\nb\n3\n4\n5\n6\n7\n8\n9\n10\n13\n14\n",
+			"--- from\n+++ to\n@@ -1,5 +1,6 @@\n  1\n- 2\n+ a\n+ b\n  3\n  4\n  5\n@@ -8,7 +9,5 @@\n  8\n  9\n  10\n- 11\n- 12\n  13\n  14\n",
+		},
 		{"same\n", "same\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  same\n+ \n"},
+		{"\n", "", ""},
+		{"", "\n", ""},
+		{"\n", "\n\n", "--- from\n+++ to\n@@ -1,1 +1,2 @@\n  \n+ \n"},
+		{"\n\n", "\n", "--- from\n+++ to\n@@ -1,2 +1,1 @@\n  \n- \n"},
 	} {
 		got, err := UnifiedWithin("from", "to", c.from, c.to, 3, 1<<20)
 		testutil.FailErr(t, "bounded diff", err)
 		if got != c.want {
 			t.Fatalf("%q to %q = %q, want %q", c.from, c.to, got, c.want)
 		}
+	}
+
+	// Verify exact Hunks coordinates when two far-apart hunks have different sizes.
+	oldLines := SplitLines("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n")
+	newLines := SplitLines("1\na\nb\n3\n4\n5\n6\n7\n8\n9\n10\n13\n14\n")
+	ops, err := Script(oldLines, newLines, nil, 0)
+	testutil.FailErr(t, "script two hunks", err)
+	hunks := Hunks(ops, 3, nil)
+	wantHunks := []Hunk{
+		{OldStart: 1, OldCount: 5, NewStart: 1, NewCount: 6, StartOp: 0, EndOp: 7},
+		{OldStart: 8, OldCount: 7, NewStart: 9, NewCount: 5, StartOp: 9, EndOp: 16},
+	}
+	if len(hunks) != len(wantHunks) || hunks[0] != wantHunks[0] || hunks[1] != wantHunks[1] {
+		t.Fatalf("two-hunk positions = %+v, want %+v", hunks, wantHunks)
 	}
 }

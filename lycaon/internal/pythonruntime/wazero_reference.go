@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -109,13 +111,23 @@ func newProcExitListenerFactory() experimental.FunctionListenerFactory {
 	})
 }
 
+type wasmCompileFlight struct {
+	done     chan struct{}
+	compiled wazero.CompiledModule
+	err      error
+}
+
 // WazeroRuntime caches each requested module variant and creates a fresh guest per execution.
 type WazeroRuntime struct {
 	backend             BackendKind
 	rt                  wazero.Runtime
 	wasmBytes           []byte
 	compiled            wazero.CompiledModule
-	compileMu           sync.Mutex
+	compileSem          chan struct{}
+	compileCtx          context.Context
+	compileCancel       context.CancelFunc
+	compileFlights      [2]*wasmCompileFlight
+	slotMu              sync.Mutex
 	mu                  sync.Mutex
 	drain               sync.WaitGroup
 	active              map[*StopLatch]struct{}
@@ -203,10 +215,15 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		_, _ = CleanOrphanedScratchDirs(cfg.ScratchRoot)
 	}
 
+	compileCtx, compileCancel := context.WithCancel(context.Background())
+
 	return &WazeroRuntime{
 		active:              make(map[*StopLatch]struct{}),
 		closing:             make(chan struct{}),
 		closeDone:           make(chan struct{}),
+		compileSem:          make(chan struct{}, 1),
+		compileCtx:          compileCtx,
+		compileCancel:       compileCancel,
 		backend:             backend,
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
@@ -224,49 +241,148 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	}, nil
 }
 
-// Compile one variant at a time to bound peak memory.
+func (r *WazeroRuntime) compiledSlotLocked(metered bool) wazero.CompiledModule {
+	if metered {
+		return r.compiledMetered
+	}
+	return r.compiled
+}
+
+func compileVariantIndex(metered bool) int {
+	if metered {
+		return 1
+	}
+	return 0
+}
+
+// Compile one variant at a time on the runtime's own lifetime so a caller that
+// leaves only stops waiting and a completed module is kept for later callers.
 func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero.CompiledModule, error) {
-	r.compileMu.Lock()
-	defer r.compileMu.Unlock()
 	select {
 	case <-r.closing:
 		return nil, ErrRuntimeClosed
 	default:
 	}
 	if ctx.Err() != nil {
+		return nil, nil //nolint:nilerr // A canceled caller reports its own cancellation.
+	}
+	idx := compileVariantIndex(metered)
+	r.slotMu.Lock()
+	if cached := r.compiledSlotLocked(metered); cached != nil {
+		r.slotMu.Unlock()
+		return cached, nil
+	}
+	flight := r.compileFlights[idx]
+	if flight == nil {
+		flight = &wasmCompileFlight{done: make(chan struct{})}
+		r.compileFlights[idx] = flight
+		r.drain.Add(1)
+		go r.runCompileFlight(flight, idx, metered) //nolint:gosec,contextcheck // The compile belongs to the runtime and serves later callers.
+	}
+	r.slotMu.Unlock()
+
+	select {
+	case <-r.closing:
+		return nil, ErrRuntimeClosed
+	case <-ctx.Done():
 		return nil, nil
+	case <-flight.done:
+		return flight.compiled, flight.err
 	}
-	slot := &r.compiled
-	if metered {
-		slot = &r.compiledMetered
+}
+
+func (r *WazeroRuntime) runCompileFlight(flight *wasmCompileFlight, idx int, metered bool) {
+	var (
+		compiled   wazero.CompiledModule
+		compileErr error
+	)
+	defer r.drain.Done()
+	defer func() {
+		if rec := recover(); rec != nil {
+			slog.Error("wasm module compilation panicked", "panic", rec, "stack", string(debug.Stack()))
+			compiled = nil
+			compileErr = fmt.Errorf("compile wasm module panicked: %v", rec)
+		}
+		r.slotMu.Lock()
+		if compileErr == nil && compiled != nil {
+			if metered {
+				r.compiledMetered = compiled
+			} else {
+				r.compiled = compiled
+			}
+		}
+		flight.compiled = compiled
+		flight.err = compileErr
+		if r.compileFlights[idx] == flight {
+			r.compileFlights[idx] = nil
+		}
+		close(flight.done)
+		r.slotMu.Unlock()
+	}()
+
+	select {
+	case <-r.closing:
+		compileErr = ErrRuntimeClosed
+		return
+	case r.compileSem <- struct{}{}:
+		defer func() { <-r.compileSem }()
 	}
-	if *slot != nil {
-		return *slot, nil
+
+	select {
+	case <-r.closing:
+		compileErr = ErrRuntimeClosed
+		return
+	default:
 	}
+
+	r.slotMu.Lock()
+	cached := r.compiledSlotLocked(metered)
+	r.slotMu.Unlock()
+	if cached != nil {
+		compiled = cached
+		return
+	}
+
 	raw := r.wasmBytes
 	if metered {
 		instrumented, err := InstrumentWasmFuel(raw)
 		if err != nil {
-			return nil, err
+			compileErr = err
+			return
 		}
 		raw = instrumented
 	}
-	if ctx.Err() != nil {
-		return nil, nil
+
+	select {
+	case <-r.closing:
+		compileErr = ErrRuntimeClosed
+		return
+	default:
 	}
-	compiled, err := r.rt.CompileModule(ctx, raw)
+
+	mod, err := r.rt.CompileModule(r.compileCtx, raw)
 	if err != nil {
-		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-			return nil, nil
+		select {
+		case <-r.closing:
+			compileErr = ErrRuntimeClosed
+		default:
+			compileErr = fmt.Errorf("compile wasm module: %w", err)
 		}
-		return nil, fmt.Errorf("compile wasm module: %w", err)
+		return
 	}
-	if !slices.Equal(compiledImports(compiled), r.imports) {
-		_ = compiled.Close(context.WithoutCancel(ctx))
-		return nil, errors.New("compiled wasm imports differ from audited module")
+	if !slices.Equal(compiledImports(mod), r.imports) {
+		_ = mod.Close(context.Background())
+		compileErr = errors.New("compiled wasm imports differ from audited module")
+		return
 	}
-	*slot = compiled
-	return compiled, nil
+	select {
+	case <-r.closing:
+		_ = mod.Close(context.Background())
+		compileErr = ErrRuntimeClosed
+		return
+	default:
+	}
+	compiled = mod
 }
 
 // Prepare compiles and caches the shared module variant without guest time limits.
@@ -658,10 +774,14 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	if errors.As(runErr, &exitErr) {
 		code := exitErr.ExitCode()
 		if code == sys.ExitCodeDeadlineExceeded || code == sys.ExitCodeContextCanceled {
-			latch.Trigger(TerminalStop{
-				Code:   policycode.PythonCancelled,
-				Reason: runErr.Error(),
-			})
+			if code == sys.ExitCodeDeadlineExceeded {
+				latch.Trigger(TerminalStop{
+					Code:   policycode.PythonCancelled,
+					Reason: "execution timed out",
+				})
+			} else {
+				latch.Trigger(contextEndedStop(execCtx))
+			}
 			res.ExitCode = int(code)
 			res.Stop = latch.Stop()
 			res.CleanCompletion = false
@@ -678,10 +798,14 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 	}
 
 	if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) || execCtx.Err() != nil {
-		latch.Trigger(TerminalStop{
-			Code:   policycode.PythonCancelled,
-			Reason: runErr.Error(),
-		})
+		if errors.Is(runErr, context.DeadlineExceeded) {
+			latch.Trigger(TerminalStop{
+				Code:   policycode.PythonCancelled,
+				Reason: "execution timed out",
+			})
+		} else {
+			latch.Trigger(contextEndedStop(execCtx))
+		}
 		res.ExitCode = 1
 		res.Stop = latch.Stop()
 		res.CleanCompletion = false

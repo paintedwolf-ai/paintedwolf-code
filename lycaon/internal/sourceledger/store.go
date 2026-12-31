@@ -85,7 +85,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.Commands = &Commands{openWindows: make(map[string][]*openCommandWindow), now: time.Now, queries: queries, recordMu: &s.recordMu, retention: &startRetention{objects: blobs, queries: queries, recordMu: &s.recordMu, snapshots: snapshots, sqlDB: sqlDB, files: windowRetainFiles, bytes: windowRetainBytes}, outsideSnapshots: snapshots, sqlDB: sqlDB, startQuietWait: sourcesnapshot.QuietWait, windowSettle: func() <-chan time.Time { return timing.After(commandWindowSettle) }}
 	s.Git = &Git{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.History = &History{queries: queries, sqlDB: sqlDB}
-	s.Walk = &Walk{queries: queries, sqlDB: sqlDB}
+	s.Walk = &Walk{queries: queries, reads: sqlDB}
 	s.Comparisons = &Comparisons{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB, rowReader: sqlDB}
 	s.Checkpoints = &Checkpoints{queries: queries, recordMu: &s.recordMu, sqlDB: sqlDB}
 	s.Retention = &Retention{baselines: baselines, objects: blobs, queries: queries, snapshots: snapshots, sqlDB: sqlDB}
@@ -97,6 +97,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.Git.commands = s.Commands
 	s.Git.inventory = s.Inventory
 	s.History.commands = s.Commands
+	s.History.viewCommands = s.Commands
 	s.History.comparisons = s.Comparisons
 	s.History.viewComparisons = s.Comparisons
 	s.History.git = s.Git
@@ -104,6 +105,7 @@ func New(sqlDB db.Handle, contentDir string, timing Timing) *Store {
 	s.History.retention = s.Retention
 	s.History.viewRetention = s.Retention
 	s.History.walk = s.Walk
+	s.History.viewWalk = s.Walk
 	s.Walk.commands = s.Commands
 	s.Walk.git = s.Git
 	s.Comparisons.history = s.History
@@ -185,13 +187,18 @@ type PromoteRecorder interface {
 	BatchRecorder
 }
 
+// JobPath identifies a changed file within a root in worker first-write order.
+type JobPath struct {
+	RootID, Path string
+}
+
 // JobVersion identifies the worker revision from which a landing derives.
 type JobVersion struct {
 	FileID, VersionID string
 }
 
 type JobHistory interface {
-	JobPathFirstWriteOrder(context.Context, string, string) ([]string, error)
+	JobPathFirstWriteOrder(context.Context, string, string) ([]JobPath, error)
 	JobVersionForPath(context.Context, string, string, string, string) (JobVersion, bool, error)
 }
 

@@ -112,8 +112,26 @@ def scalars(text):
     return out
 
 
+FROZEN_THRESHOLDS = (
+    "turn.tools.load_at",
+    "turn.skills.preload_at",
+    "turn.skills.margin",
+    "request.load_at",
+    "request.max_loads",
+    "request.nearest_loads",
+    "lookup.read_at",
+    "lookup.margin",
+    "tool_event.read_at",
+    "tool_event.pointer_at",
+    "tool_event.margin",
+)
+
+
 def set_thresholds(text, values):
     """decisions.yaml with each dotted threshold set to its value, comments and order kept."""
+    omitted = sorted(set(FROZEN_THRESHOLDS) - set(values))
+    if omitted:
+        raise AdoptionError("policy omits frozen threshold(s): %s" % ", ".join(omitted))
     lines, found = text.split("\n"), set()
     for index, name, match in keys(lines):
         if name in values:

@@ -5,6 +5,7 @@ export type WorkflowSlashSuggestion = {
   label: string;
   description?: string;
   workflow_id: string;
+  workflow_version: string;
   preset_id?: string;
 };
 
@@ -21,6 +22,7 @@ export function workflowSlashSuggestionsFromCatalog(
         label: wf.name ?? wf.id,
         description: wf.description,
         workflow_id: wf.id,
+        workflow_version: wf.version,
       });
     }
     for (const preset of wf.presets ?? []) {
@@ -31,6 +33,7 @@ export function workflowSlashSuggestionsFromCatalog(
         label: preset.name ?? preset.id,
         description: preset.description ?? wf.description,
         workflow_id: wf.id,
+        workflow_version: wf.version,
         preset_id: preset.id,
       });
     }

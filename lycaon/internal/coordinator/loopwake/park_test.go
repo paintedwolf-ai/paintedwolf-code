@@ -369,8 +369,8 @@ func TestParkedPromotionSerializesAnInterruptionOrProgramEnd(t *testing.T) {
 				<-entered
 				switch event {
 				case "interrupt":
-					if !f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true) {
-						t.Fatal("interruption did not recognize the parked program")
+					if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); err != nil || accepted == parkAcceptIgnored {
+						t.Fatalf("interruption did not recognize the parked program: accepted=%v err=%v", accepted, err)
 					}
 				case "end":
 					call.parked.Settle(t.Context(), "complete result", nil)
@@ -564,5 +564,81 @@ func TestParkCacheRefreshTransferAndCancel(t *testing.T) {
 	f.loop.StopSession(t.Context(), parkSession)
 	if mgr.HasActivePark(parkSession, "coordinator") {
 		t.Fatal("expected StopSession to cancel active park on session close")
+	}
+}
+
+func TestParkedInterruptDoesNotClaimWinWhenAlreadySettled(t *testing.T) {
+	f := newParkFixture(t)
+	call := f.park(t, "race", "interrupted result")
+	// Settle the durable lease from another end before interruptParkedProgram runs.
+	won, err := f.store.SettleLease(t.Context(), call.parked.LeaseID(), "resolved", awaitstore.Condition{
+		Kind: string(WaitTriggerProgramDone), ProgramID: "race", Outcome: awaitstore.OutcomeCompleted, Report: "other end won",
+	})
+	testutil.FailErr(t, "settle lease externally", err)
+	if !won {
+		t.Fatal("external settle did not win")
+	}
+	if accepted, err := f.loop.Subscriptions.interruptParkedProgram(t.Context(), parkSession, true); err != nil || accepted != parkAcceptIgnored {
+		t.Fatalf("interruptParkedProgram claimed win even though another end already settled the lease: accepted=%v err=%v", accepted, err)
+	}
+	if ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), parkSession); len(ended) != 0 {
+		t.Fatalf("ended waits = %+v, want empty when another end won", ended)
+	}
+}
+
+func TestParkedPhaseAdvancedLookupFailureRetriesAndOutdatedSkips(t *testing.T) {
+	f := newParkFixture(t)
+	_ = f.park(t, "phase-park", "interrupted")
+
+	lookupErr := true
+	outdated := false
+	f.loop.Subscriptions.Policy.setDeps(HostWakePolicyDeps{
+		HostWakeActionable: func(_ context.Context, _ HostWakeActionableInput) api.WakeReason {
+			if lookupErr {
+				return api.WakeReasonLookupFailed
+			}
+			if outdated {
+				return api.WakeReasonWorkflowTerminal
+			}
+			return ""
+		},
+	})
+
+	// 1. Lookup failure: must defer for retry, NOT drop and NOT interrupt the parked program.
+	handled, preserve := f.loop.Subscriptions.settleDurableWaitWake(t.Context(), parkSession, pendingLoopWake{
+		wake:   anchor.PhaseAdvanced,
+		inform: anchor.PhaseAdvanced,
+	})
+	if !handled || !preserve {
+		t.Fatalf("lookup failure settleDurableWaitWake = (%v, %v), want (true, true)", handled, preserve)
+	}
+	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); !stillParked {
+		t.Fatal("lookup failure unexpectedly interrupted parked program")
+	}
+
+	// 2. Outdated PhaseAdvanced: must skip without interrupting the parked program.
+	lookupErr, outdated = false, true
+	handled, preserve = f.loop.Subscriptions.settleDurableWaitWake(t.Context(), parkSession, pendingLoopWake{
+		wake:   anchor.PhaseAdvanced,
+		inform: anchor.PhaseAdvanced,
+	})
+	if !handled || !preserve {
+		t.Fatalf("outdated PhaseAdvanced settleDurableWaitWake = (%v, %v), want (true, true)", handled, preserve)
+	}
+	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); !stillParked {
+		t.Fatal("outdated PhaseAdvanced unexpectedly interrupted parked program")
+	}
+
+	// 3. Current PhaseAdvanced: interrupts parked program and allows wake to proceed.
+	outdated = false
+	handled, preserve = f.loop.Subscriptions.settleDurableWaitWake(t.Context(), parkSession, pendingLoopWake{
+		wake:   anchor.PhaseAdvanced,
+		inform: anchor.PhaseAdvanced,
+	})
+	if handled || preserve {
+		t.Fatalf("current PhaseAdvanced settleDurableWaitWake = (%v, %v), want (false, false)", handled, preserve)
+	}
+	if _, stillParked := f.loop.Subscriptions.parkedPrograms.Load(parkSession); stillParked {
+		t.Fatal("current PhaseAdvanced did not interrupt parked program")
 	}
 }

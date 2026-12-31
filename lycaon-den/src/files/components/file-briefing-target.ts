@@ -8,11 +8,18 @@ import {
 } from "../history/file-version.ts";
 import { retainedDeletion } from "../history/last-deletion.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import type { CheckoutWriteTarget } from "../../api/http.ts";
+import { bufferCommandCheckout } from "../source/files-checkout-scope.ts";
 import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { sourceContentNotice, type ContentSide } from "../source/source-content-availability.ts";
 
-/** One briefing address: the request fields plus the session that scopes the source read. */
-export type FileBriefingTarget = Omit<FileBriefingRequest, "trigger"> & { session_id?: string };
+/** One briefing address: the request fields plus the session or checkout that scopes the source read. */
+export type FileBriefingTarget = Omit<FileBriefingRequest, "trigger"> & {
+  session_id?: string;
+  checkout?: CheckoutWriteTarget;
+  /** The workspace the text came from. Source changes name the same workspace. */
+  workspace_id?: string;
+};
 type FileBriefingSelectionBase = {
   displayPath: string | null;
   contextLabel: string | null;
@@ -82,7 +89,14 @@ export function briefingSelectionForBuffer(
       ...(incarnation ? { expected_incarnation: incarnation } : {}),
     });
   }
-  return available({ ...base, presentation: "current" });
+  const checkout = bufferCommandCheckout(buffer);
+  if (checkout === null) return unavailable("The file’s checkout is no longer available.", buffer.path);
+  return available({
+    ...base,
+    presentation: "current",
+    ...(checkout ? { checkout } : {}),
+    ...(buffer.workspaceId ? { workspace_id: buffer.workspaceId } : {}),
+  });
 }
 
 function versionSelection(
@@ -176,5 +190,6 @@ export function briefingTargetIdentity(target: FileBriefingTarget): string {
     target.document_id?.trim() ?? "",
     target.document_revision ?? 0,
     target.version_id?.trim() ?? "",
+    target.checkout?.checkoutTarget ?? target.checkout?.worktreeId ?? "",
   ]);
 }

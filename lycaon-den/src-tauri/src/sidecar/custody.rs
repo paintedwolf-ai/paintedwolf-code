@@ -76,14 +76,23 @@ mod tests {
 
     #[test]
     fn reports_parse_from_the_engine_json() {
-        let report = parse_report(&output(
-            0,
-            r#"{"mode":"identity_service","service_verified":true}"#,
-        ))
-        .unwrap();
+        let valid_json = r#"{"mode":"identity_service","service_verified":true}"#;
+        let report = parse_report(&output(0, valid_json)).unwrap();
         assert_eq!(report.mode, "identity_service");
         assert!(report.service_verified);
         assert_eq!(report.detail, None);
+        // Same valid JSON payload with a non-zero exit must still be rejected.
+        let nonzero_err = parse_report(&output(1, valid_json)).unwrap_err();
+        assert!(nonzero_err.contains("exit 1"), "{nonzero_err}");
+        // Optional detail and unverified mode parse cleanly on exit 0.
+        let detailed = parse_report(&output(
+            0,
+            r#"{"mode":"local_key","service_verified":false,"detail":"fallback active"}"#,
+        ))
+        .unwrap();
+        assert_eq!(detailed.mode, "local_key");
+        assert!(!detailed.service_verified);
+        assert_eq!(detailed.detail.as_deref(), Some("fallback active"));
         assert!(parse_report(&output(1, "")).is_err());
         assert!(parse_report(&output(0, "not json")).is_err());
     }

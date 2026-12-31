@@ -66,6 +66,57 @@ func TestWorkEndsWithItsLastCallerAndNoEarlier(t *testing.T) {
 	}
 }
 
+func TestLastCallerWaitBlocksUntilCleanupCompletes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cleanupStarted := make(chan struct{})
+		releaseCleanup := make(chan struct{})
+		cleanupDone := false
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		shared := Start(ctx, func(workCtx context.Context) (int, error) {
+			<-workCtx.Done()
+			close(cleanupStarted)
+			<-releaseCleanup
+			cleanupDone = true
+			return 0, workCtx.Err()
+		})
+
+		waitDone := make(chan error, 1)
+		go func() {
+			_, err := shared.Wait(ctx)
+			waitDone <- err
+		}()
+		synctest.Wait()
+
+		cancel()
+		<-cleanupStarted
+		synctest.Wait()
+
+		select {
+		case err := <-waitDone:
+			close(releaseCleanup)
+			t.Fatalf("last caller Wait returned %v while work cleanup was still running", err)
+		default:
+		}
+		if cleanupDone {
+			t.Fatal("cleanup finished before release")
+		}
+		if shared.Join() {
+			t.Fatal("canceled work admitted a late caller during cleanup")
+		}
+
+		close(releaseCleanup)
+		if err := <-waitDone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("last caller Wait err = %v, want context.Canceled", err)
+		}
+		if !cleanupDone {
+			t.Fatal("last caller Wait returned before cleanup completed")
+		}
+	})
+}
+
 func TestPanicReachesEveryCallerAsAnError(t *testing.T) {
 	shared := Start(t.Context(), func(context.Context) (int, error) { panic("work") })
 	if !shared.Join() {

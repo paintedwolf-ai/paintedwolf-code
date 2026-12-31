@@ -133,6 +133,27 @@ func (b *SessionOutcomeBridge) OnOutcomeDelivered(ctx context.Context, task api.
 	}
 }
 
+// WakeParentForUnclaimedWorker wakes the parent session through the plain
+// worker-outcome path when a failed watch retry later discovers the watch is
+// no longer waiting for jobID.
+func (b *SessionOutcomeBridge) WakeParentForUnclaimedWorker(ctx context.Context, parentSessionID, jobID, status string) error {
+	if b == nil || b.Results == nil || strings.TrimSpace(parentSessionID) == "" || strings.TrimSpace(jobID) == "" {
+		return nil
+	}
+	task, ok, err := b.Results.ReadTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if strings.TrimSpace(task.ParentSessionID) == "" {
+		task.ParentSessionID = strings.TrimSpace(parentSessionID)
+	}
+	b.scheduleParentWake(ctx, task, jobID, status)
+	return nil
+}
+
 func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task workeroutcomes.SummaryInput, jobID, status string) {
 	parentID := strings.TrimSpace(task.ParentSessionID)
 	if parentID == "" || b.Workers == nil {
@@ -223,6 +244,16 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 
 	if p.Outcomes == nil {
 		return errors.New("outcome recorder required")
+	}
+	if p.Tasks != nil {
+		fresh, found, err := p.Tasks.ReadTask(ctx, task.ID)
+		if err != nil {
+			return fmt.Errorf("read worker job %s for outcome delivery: %w", task.ID, err)
+		}
+		if !found {
+			return nil
+		}
+		task = *fresh
 	}
 	if task.Status == api.WorkerStatusHeld && task.HoldReason != string(workerstate.HeldForDecision) {
 		// Its question was answered after the job was listed: it has work left and no outcome.

@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import urllib.parse
 
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 from . import records
 from .admission import STORE_PATH, closure_projection, derivation_projection, inventory, validate_request

@@ -15,7 +15,7 @@ import (
 
 // startSleep starts a real child; a non-nil lineage makes it that lineage's
 // descendant the way a confined launch does.
-func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}) {
+func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}, *error) {
 	t.Helper()
 	child := exec.Command("/bin/sleep", "60")
 	if line != nil {
@@ -28,9 +28,13 @@ func startSleep(t *testing.T, line *lineage.Lineage) (*exec.Cmd, chan struct{}) 
 		line.Started()
 	}
 	done := make(chan struct{})
-	go func() { _ = child.Wait(); close(done) }()
+	var waitErr error
+	go func() {
+		waitErr = child.Wait()
+		close(done)
+	}()
 	t.Cleanup(func() { _ = child.Process.Kill(); <-done })
-	return child, done
+	return child, done, &waitErr
 }
 
 func TestProcessReferenceAndSignal(t *testing.T) {
@@ -43,7 +47,7 @@ func TestProcessReferenceAndSignal(t *testing.T) {
 		t.Fatalf("open lineage: %v", err)
 	}
 	t.Cleanup(func() { _ = line.Close() })
-	child, done := startSleep(t, line)
+	child, done, waitErr := startSleep(t, line)
 	snapshot, err := service.List(t.Context(), "task", child.Process.Pid, 0, 10)
 	if err != nil || snapshot.Unavailable != 0 || len(snapshot.Processes) != 1 || !snapshot.Processes[0].Owned || snapshot.Processes[0].Reference == "" {
 		t.Fatalf("snapshot child: rows=%v unavailable=%d err=%v", snapshot.Processes, snapshot.Unavailable, err)
@@ -77,6 +81,13 @@ func TestProcessReferenceAndSignal(t *testing.T) {
 	case <-done:
 	case <-t.Context().Done():
 		t.Fatal("owned child did not exit")
+	}
+	if *waitErr == nil || child.ProcessState == nil {
+		t.Fatalf("owned child exited without signal error: err=%v state=%v", *waitErr, child.ProcessState)
+	}
+	ws, ok := child.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
+		t.Fatalf("owned child exit status = %v (signaled=%v sig=%v), want SIGTERM", child.ProcessState, ok && ws.Signaled(), ws.Signal())
 	}
 	if _, err := service.Resolve("task", target.Reference); err == nil {
 		t.Fatal("exited reference still resolves")
@@ -112,7 +123,7 @@ func TestProcessSignalRefusesAProcessTheSessionDidNotStart(t *testing.T) {
 	t.Cleanup(func() { _ = other.Close() })
 	for name, line := range map[string]*lineage.Lineage{"host": nil, "other session": other} {
 		t.Run(name, func(t *testing.T) {
-			child, done := startSleep(t, line)
+			child, done, _ := startSleep(t, line)
 			snapshot, err := service.List(t.Context(), "task", child.Process.Pid, 0, 1)
 			if err != nil || len(snapshot.Processes) != 1 {
 				t.Fatalf("inspect unowned child: rows=%v err=%v", snapshot.Processes, err)

@@ -125,28 +125,7 @@ func (r *SQLRegistry) createPromotionLocked(ctx context.Context, projectID, fold
 // SetPromotionOutcome records how the project's last promotion run ended, so that
 // the project does not claim to be saving.
 func (r *SQLRegistry) SetPromotionOutcome(projectID string, outcome PromotionOutcome) {
-	if outcome == (PromotionOutcome{}) {
-		r.promotionOutcomes.Delete(projectID)
-		return
-	}
-	r.promotionOutcomes.Store(projectID, outcome)
-}
-
-func (r *SQLRegistry) promotionOutcome(projectID string) PromotionOutcome {
-	outcome, _ := r.promotionOutcomes.Load(projectID)
-	known, _ := outcome.(PromotionOutcome)
-	return known
-}
-
-func (r *SQLRegistry) promotionOutcomeFor(promotion *Promotion) PromotionOutcome {
-	if promotion == nil {
-		return PromotionOutcome{}
-	}
-	outcome := r.promotionOutcome(promotion.ProjectID)
-	copied := *promotion
-	copied.Outcome = outcome
-	outcome.WaitingFor = copied.WaitingFor()
-	return outcome
+	r.outcomes.set(projectID, outcome)
 }
 
 func (r *SQLRegistry) GetPromotion(ctx context.Context, projectID string) (*Promotion, error) {
@@ -418,7 +397,7 @@ func (r *SQLRegistry) commitPromotionLocked(ctx context.Context, projectID, dest
 	lock.changes.Add(1)
 	r.databases.advanceEpoch(root.ID)
 	if root.Variable != "" && root.Variable != promotedVariable {
-		r.recordRetiredVariable(projectID, root.Variable)
+		r.retired.record(projectID, root.Variable)
 	}
 	return p, after, nil
 }

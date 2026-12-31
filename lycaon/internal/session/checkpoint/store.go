@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/session/store/checkpointrefs"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -309,20 +310,124 @@ func (s *Store) CaptureBlueprintBinding(ctx context.Context, sessionID, anchorMe
 	return s.write(ctx, man)
 }
 
+const truncatedMarkerFile = "truncated"
+
+func (s *Store) truncatedMarkerPath(sessionID, anchorMessageID string) (string, bool) {
+	dir, ok := s.anchorDir(sessionID, anchorMessageID)
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(dir, truncatedMarkerFile), true
+}
+
+func (s *Store) persistTruncatedMarker(sessionID, anchorMessageID string) {
+	if s == nil {
+		return
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return
+	}
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(path),
+		Source:   strings.NewReader("1\n"),
+		Mode:     0o600,
+		DirMode:  checkpointDirPerm,
+	}); err != nil {
+		slog.Warn("write checkpoint truncated marker", "session_id", sessionID, "anchor_message_id", anchorMessageID, "err", err)
+	}
+}
+
+func truncatedMarkerPathAt(stateRoot, projectDir, sessionID, anchorMessageID string) (string, bool) {
+	if strings.TrimSpace(stateRoot) == "" || strings.TrimSpace(projectDir) == "" {
+		return "", false
+	}
+	sess, ok := safeIDSegment(sessionID)
+	if !ok {
+		return "", false
+	}
+	anchor, ok := safeIDSegment(anchorMessageID)
+	if !ok {
+		return "", false
+	}
+	root := filepath.Join(enginepaths.SessionCheckpointsRootUnder(stateRoot), enginepaths.ProjectKey(projectDir))
+	return filepath.Join(root, checkpointAnchorsDirName, sess, anchor, truncatedMarkerFile), true
+}
+
+func hasTruncatedMarkerAt(stateRoot, projectDir, sessionID, anchorMessageID string) bool {
+	path, ok := truncatedMarkerPathAt(stateRoot, projectDir, sessionID, anchorMessageID)
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(path)
+	if err == nil {
+		return true
+	}
+	return !os.IsNotExist(err)
+}
+
+func decodeManifestWithTruncatedMarker(raw, stateRoot, projectDir, sessionID, anchorMessageID string) (*Manifest, error) {
+	var man Manifest
+	if err := json.Unmarshal([]byte(raw), &man); err != nil {
+		return nil, err
+	}
+	if man.Version != ManifestVersion {
+		return nil, fmt.Errorf("checkpoint manifest version %d unsupported", man.Version)
+	}
+	markerProjectDir := projectDir
+	if strings.TrimSpace(markerProjectDir) == "" {
+		markerProjectDir = man.ProjectDir
+	}
+	if !man.Truncated && hasTruncatedMarkerAt(stateRoot, markerProjectDir, sessionID, anchorMessageID) {
+		man.Truncated = true
+	}
+	return &man, nil
+}
+
+func (s *Store) hasTruncatedMarker(sessionID, anchorMessageID string) bool {
+	if s == nil {
+		return false
+	}
+	return hasTruncatedMarkerAt(s.stateRoot, s.projectDir, sessionID, anchorMessageID)
+}
+
+func (s *Store) clearTruncatedMarker(sessionID, anchorMessageID string) {
+	if s == nil {
+		return
+	}
+	path, ok := s.truncatedMarkerPath(sessionID, anchorMessageID)
+	if !ok {
+		return
+	}
+	_ = os.Remove(path)
+}
+
 // MarkTruncated records incomplete path coverage.
 func (s *Store) MarkTruncated(ctx context.Context, sessionID, anchorMessageID string) error {
 	if s == nil {
 		return nil
 	}
-	man, err := s.Load(ctx, sessionID, anchorMessageID)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
 		return err
 	}
-	if man.Truncated {
+	man, err := s.Load(ctx, sessionID, anchorMessageID)
+	if err != nil {
+		if !errors.Is(err, checkpointrefs.ErrMissing) {
+			s.persistTruncatedMarker(sessionID, anchorMessageID)
+		}
+		return err
+	}
+	if man.Truncated && !s.hasTruncatedMarker(sessionID, anchorMessageID) {
 		return nil
 	}
 	man.Truncated = true
-	return s.write(ctx, man)
+	if err := s.write(ctx, man); err != nil {
+		s.persistTruncatedMarker(sessionID, anchorMessageID)
+		return err
+	}
+	s.clearTruncatedMarker(sessionID, anchorMessageID)
+	return nil
 }
 
 func (s *Store) write(ctx context.Context, man *Manifest) error {
@@ -439,15 +544,12 @@ func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*M
 	if err != nil {
 		return nil, err
 	}
-	var man Manifest
-	if err := json.Unmarshal([]byte(raw), &man); err != nil {
+	man, err := decodeManifestWithTruncatedMarker(raw, s.stateRoot, s.projectDir, sessionID, anchorMessageID)
+	if err != nil {
 		return nil, err
 	}
-	if man.Version != ManifestVersion {
-		return nil, fmt.Errorf("checkpoint manifest version %d unsupported", man.Version)
-	}
 	man.ProjectDir = s.projectDir
-	return &man, nil
+	return man, nil
 }
 
 // DropAnchor removes an anchor and releases its shared content references.

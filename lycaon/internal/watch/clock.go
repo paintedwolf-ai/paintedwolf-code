@@ -40,6 +40,10 @@ const (
 	KindStandingRetention
 	KindSamplerProbe
 	KindProducerReplay
+	// KindSessionReplay replays producer facts for all live watches of a session; its ID is the session.
+	KindSessionReplay
+	// KindEventRetry retries a failed watch event delivery; its ID is the dedupe key.
+	KindEventRetry
 	KindWaitDeadline
 )
 

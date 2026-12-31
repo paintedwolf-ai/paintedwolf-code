@@ -74,9 +74,6 @@ function permittedCommands(): Set<string> {
       for (const [, name] of allow.matchAll(/"([^"]+)"/g)) permitted.add(name!);
     }
   }
-  for (const id of granted) {
-    if (id.startsWith("allow-")) permitted.add(id.slice("allow-".length).replaceAll("-", "_"));
-  }
   return permitted;
 }
 
@@ -160,16 +157,34 @@ describe("Tauri IPC parity", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () 
     expect([...registeredCommands()].filter((name) => !permitted.has(name))).toEqual([]);
   });
 
+function rustSerdeVariantNames(body: string, exclude: readonly string[] = []): string[] {
+  const excluded = new Set(exclude);
+  const names: string[] = [];
+  let pendingRename: string | undefined;
+  for (const line of body.split("\n")) {
+    const rename = line.match(/#\[serde\([^)]*rename\s*=\s*"([^"]+)"/)?.[1];
+    if (rename) {
+      pendingRename = rename;
+      continue;
+    }
+    const variant = line.match(/^\s*([A-Z]\w*)\b/)?.[1];
+    if (!variant) continue;
+    const wire =
+      pendingRename ??
+      variant.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase());
+    pendingRename = undefined;
+    if (!excluded.has(variant)) names.push(wire);
+  }
+  return names;
+}
+
   it("the client-notice catalog declares a stop for every coded SidecarStartError variant", () => {
     const sidecar = rustModuleSource(["sidecar"]);
     const body = sidecar.match(/pub enum SidecarStartError \{([^}]*)\}/)?.[1];
     if (body === undefined) throw new Error("SidecarStartError not found in sidecar.rs");
     expect(sidecar).toMatch(/#\[serde\(rename_all = "snake_case"[^\]]*\)\]\s*pub enum SidecarStartError/);
-    const rustCodes = [...body.matchAll(/^\s*(\w+)\(/gm)]
-      .map(([, variant]) => variant!)
-      // Failed carries an uncoded message and shows as a generic start failure.
-      .filter((variant) => variant !== "Failed")
-      .map((variant) => variant.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
+    // Failed carries an uncoded message and shows as a generic start failure.
+    const rustCodes = rustSerdeVariantNames(body, ["Failed"]);
 
     expect(Object.keys(START_FAILURES).sort()).toEqual(rustCodes.sort());
   });
@@ -179,8 +194,7 @@ describe("Tauri IPC parity", { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS }, () 
     expect(supervisor).toMatch(/#\[serde\(tag = "state", rename_all = "snake_case"\)\]\s*pub enum EngineState/);
     const body = supervisor.match(/pub enum EngineState \{([\s\S]*?)\n\}/)?.[1];
     if (body === undefined) throw new Error("EngineState not found in sidecar/supervisor.rs");
-    const rustStates = [...body.matchAll(/^ {4}(\w+)\b/gm)]
-      .map(([, variant]) => variant!.replace(/[A-Z]/g, (c, i: number) => (i > 0 ? "_" : "") + c.toLowerCase()));
+    const rustStates = rustSerdeVariantNames(body);
 
     const supervision = readFileSync(join(denSourceRoot, "platform", "connection", "engine-supervision.ts"), "utf8");
     const union = supervision.match(/export type EngineState =([\s\S]*?)\n\n/)?.[1];

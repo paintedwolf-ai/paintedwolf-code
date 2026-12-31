@@ -79,11 +79,22 @@ func TestRenderTurnStateBlock(t *testing.T) {
 	})
 
 	t.Run("verify required", func(t *testing.T) {
-		_, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-verify", inject.TurnStateInjectInput{
+		withVerify, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-verify", inject.TurnStateInjectInput{
 			VerifyRequired: true,
 			Reader:         withProgress,
 		})
-		testutil.FailErr(t, "RenderTurnStateBlock", err)
+		testutil.FailErr(t, "RenderTurnStateBlock verify_required=true", err)
+		withoutVerify, err := inject.RenderTurnStateBlock(context.Background(), renderer, "sess-verify", inject.TurnStateInjectInput{
+			VerifyRequired: false,
+			Reader:         withProgress,
+		})
+		testutil.FailErr(t, "RenderTurnStateBlock verify_required=false", err)
+		if !strings.Contains(withVerify, "test-evidence gate") {
+			t.Fatalf("verify_required=true omitted verification guidance: %q", withVerify)
+		}
+		if strings.Contains(withoutVerify, "test-evidence gate") || withoutVerify != "" {
+			t.Fatalf("verify_required=false unexpectedly rendered verification guidance: %q", withoutVerify)
+		}
 	})
 }
 

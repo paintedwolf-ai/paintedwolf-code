@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -70,6 +71,29 @@ func TestWorkerBranchWritesReportNoIntent(t *testing.T) {
 	reportTextIntent(tctx, resolved, sourceview.Text{Content: "one\n"}, true, "two\n")
 	if len(recorder.intents) != 0 {
 		t.Fatalf("worker write reported %+v", recorder.intents)
+	}
+}
+
+// A worker reads its own copy, but its activity is shown in the checkout its chat works in.
+func TestActivityNamesTheChatsCheckout(t *testing.T) {
+	linked := sourcebranch.ForWorktree("wt-1")
+	for name, workspace := range map[string]api.SourceWorkspaceKind{"chat": api.SourceWorkspaceKindProject, "worker": api.SourceWorkspaceKindWorker} {
+		t.Run(name, func(t *testing.T) {
+			tctx, recorder := presenceCtx(t, map[string]string{"a.go": "one\n"})
+			root := tctx.Source.Roots[0]
+			tctx.Source.SourceWorkspaceKind = workspace
+			if workspace == api.SourceWorkspaceKindWorker {
+				tctx.Identity.WorkerJobID = "job-1"
+			}
+			tctx.Source.ProjectRootBranches = map[string]sourcebranch.ID{root.ID: linked}
+			resolved := projectpaths.Resolved{Root: root, ScopeRel: "a.go", DisplayPath: "a.go"}
+			if _, ok := sourceview.ReportTarget(tctx, resolved, api.AgentActivityKindReading); !ok {
+				t.Fatal("activity was not reported")
+			}
+			if got := recorder.targets[0].BranchID; got != string(linked) {
+				t.Fatalf("activity names checkout %q, want %q", got, linked)
+			}
+		})
 	}
 }
 

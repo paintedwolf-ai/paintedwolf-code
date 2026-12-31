@@ -392,6 +392,9 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 	policies := &spyRequestPolicies{}
 	standing := api.Message{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("Standing frame. ", 30), ContextPinned: true}
 
+	anchorSentinel := errors.New("content anchor refused test input")
+	anchorCalls := 0
+	rejectContent := true
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy:              registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
@@ -403,7 +406,11 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 		},
 		Closeout: CloseoutDeps{
 			EvaluateContentAnchor: func(_ context.Context, _ *api.Session, _ string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
-				return &guidance.Refusal{Body: "rejected by content anchor"}, true
+				anchorCalls++
+				if !rejectContent {
+					return nil, false
+				}
+				return (&guidance.Refusal{Body: "rejected by content anchor"}).WithCause(anchorSentinel), true
 			},
 		},
 		Model: ModelDeps{
@@ -416,8 +423,12 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 		},
 	})
 
-	if _, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, rows, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{}); err == nil {
-		t.Fatal("expected content anchor refusal")
+	_, err = loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, rows, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
+	if !errors.Is(err, anchorSentinel) {
+		t.Fatalf("buildTurnRequest err = %v, want sentinel %v", err, anchorSentinel)
+	}
+	if anchorCalls != 1 {
+		t.Fatalf("content anchor calls = %d, want 1", anchorCalls)
 	}
 	if policies.groupsCalls != 0 || policies.noticeCalls != 0 {
 		t.Fatalf("rejected input triggered policy side effects: groups=%d notice=%d", policies.groupsCalls, policies.noticeCalls)
@@ -433,5 +444,13 @@ func TestBuildTurnRequestRealHistoryRejectedInputNoSideEffects(t *testing.T) {
 	}
 	if len(fitted.Messages) != len(rows)+1 {
 		t.Fatalf("subsequent request lost canonical rows: got %d messages, want %d", len(fitted.Messages), len(rows)+1)
+	}
+
+	// Same-budget allowed control: when the content anchor allows the request, buildTurnRequest succeeds.
+	rejectContent = false
+	req, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, rows, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
+	testutil.FailErr(t, "same-budget allowed control", err)
+	if anchorCalls != 2 || len(req.Req.Messages) == 0 {
+		t.Fatalf("allowed control anchorCalls=%d messages=%d, want 2 and non-empty", anchorCalls, len(req.Req.Messages))
 	}
 }

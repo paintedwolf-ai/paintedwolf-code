@@ -232,7 +232,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle parent", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), parent.WorkspaceRoot, nil))
+		testutil.FailErr(t, "settle parent", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), parent.WorkspaceRoot, nil).Report())
 	})
 	completed := fixture.completeWithChange(t, parent, func() { write(t, parent, "main.go", "package parent\n") })
 	_, parentManifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
@@ -245,7 +245,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	child := fixture.claimChild(t, parent.ID)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle child", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), child.WorkspaceRoot, nil))
+		testutil.FailErr(t, "settle child", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), child.WorkspaceRoot, nil).Report())
 	})
 	view := requireMountedView(t, fixture.selector, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
@@ -369,7 +369,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	binding, _, err := manager.CreateWorkerBranch(workspace.WithWorkspaceProject(t.Context(), testdbseed.DefaultProjectID), roots, "p", "job-roots")
 	testutil.FailErr(t, "create branch", err)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle worker", manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil))
+		testutil.FailErr(t, "settle worker", manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil).Report())
 	})
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("a host that mounts did not mount this worker: %+v", binding.Selection.Facts)
@@ -460,8 +460,8 @@ func TestRefusedLandingKeepsEarlierFileAcrossRestrictedFolder(t *testing.T) {
 	_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_landing BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status = 'merged' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
 	testutil.FailErr(t, "refuse commit", err)
 	_, err = newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
-	if err == nil {
-		t.Fatal("unexpected commit")
+	if err == nil || !strings.Contains(err.Error(), "refused by the test") {
+		t.Fatalf("PromoteOverlay err = %v, want commit trigger refusal", err)
 	}
 	t.Logf("refusal: %v", err)
 	assertFileHolds(t, filepath.Join(src, "a"), "original")
@@ -967,9 +967,15 @@ func TestStackedOrderAdviceExcludesIncludedAncestorsButKeepsRealSiblings(t *test
 	sibling = f.completeWithChange(t, sibling, func() {
 		testutil.FailErr(t, "sibling s.txt", os.WriteFile(filepath.Join(sibling.WorkspaceRoot, "s.txt"), []byte("sibling s\n"), 0o644))
 	})
+	failedSibling := f.claim(t)
+	failedSibling = f.completeWithChange(t, failedSibling, func() {
+		testutil.FailErr(t, "failed sibling s.txt", os.WriteFile(filepath.Join(failedSibling.WorkspaceRoot, "s.txt"), []byte("failed sibling s\n"), 0o644))
+	})
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(api.WorkerStatusFailed), failedSibling.ID)
+	testutil.FailErr(t, "mark failed sibling status", err)
 
 	svc := newMergeServiceForFixture(t, f)
-	svc.Sessions = overlayPendingSessionLister{queue: f.queue, ids: []string{parent.ID, child.ID, sibling.ID}}
+	svc.Sessions = overlayPendingSessionLister{queue: f.queue, ids: []string{parent.ID, child.ID, sibling.ID, failedSibling.ID}}
 	prev, err := svc.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
 	testutil.FailErr(t, "preview child with sessions", err)
 
@@ -978,6 +984,9 @@ func TestStackedOrderAdviceExcludesIncludedAncestorsButKeepsRealSiblings(t *test
 	}
 	if !slices.Contains(prev.OverlapJobIDs, sibling.ID) {
 		t.Fatalf("real competing sibling %s missing from OverlapJobIDs: %v", sibling.ID, prev.OverlapJobIDs)
+	}
+	if !slices.Contains(prev.OverlapJobIDs, failedSibling.ID) {
+		t.Fatalf("failed sibling with pending checkpoint %s missing from OverlapJobIDs: %v", failedSibling.ID, prev.OverlapJobIDs)
 	}
 	for _, row := range prev.PathStatus {
 		if row.Path == "a.txt" && row.PromoteOrder != "" && row.PromoteOrder != api.WorkerPromoteOrderIndependent {

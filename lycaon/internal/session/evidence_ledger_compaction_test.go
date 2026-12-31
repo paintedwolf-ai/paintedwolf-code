@@ -388,9 +388,19 @@ func TestAppendHostEventUnstampedWhenNoActiveRun(t *testing.T) {
 	}
 	msgs, err := mgr.Runner.Transcript.GetMessages(context.Background(), sessionID)
 	testutil.FailErr(t, "GetMessages failed", err)
+	var found bool
 	for _, m := range msgs {
-		if m.Role == api.MessageRoleTool && m.WorkflowRunID != "" {
+		if m.Role != api.MessageRoleTool {
+			continue
+		}
+		if m.WorkflowRunID != "" {
 			t.Fatalf("host-event workflow_run_id = %q want empty (no active run)", m.WorkflowRunID)
 		}
+		if strings.Contains(m.Content, hostmarker.OverlayRejectEventPrefix) && strings.Contains(m.Content, "o2") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no unstamped host-event tool row matching prefix %q and payload o2 in %d rows", hostmarker.OverlayRejectEventPrefix, len(msgs))
 	}
 }

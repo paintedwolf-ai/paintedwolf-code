@@ -2,6 +2,9 @@ package search
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -88,5 +91,32 @@ func TestReplacementScopeSurvivesPreviewAndApply(t *testing.T) {
 	testutil.FailErr(t, "plan scoped replacement", err)
 	if len(result.Writes) != 1 || result.Writes[0].Path != "a.go" || !result.Files[1].Skipped {
 		t.Fatalf("scoped plan = %+v", result)
+	}
+}
+
+func TestReplacePreviewBoundsLongLineMemoryAndStopsAtLimit(t *testing.T) {
+	p, dir := replaceFixture(t)
+	longLine := strings.Repeat("tok ", 4000) + "\n"
+	testutil.FailErr(t, "write long line", os.WriteFile(filepath.Join(dir, "long.go"), []byte(longLine), 0o600))
+	query, err := ParseQuery(`tok path:long.go kind:code`)
+	testutil.FailErr(t, "parse query", err)
+	preview, err := settledReplacePreview(context.Background(), ReplacePreviewRequest{
+		Query: query, Replacement: "rep",
+		Roots: []CodeRoot{{ProjectID: p.ID, RootID: p.Roots[0].ID, Path: dir}},
+	})
+	testutil.FailErr(t, "preview long line", err)
+	if !preview.Truncated {
+		t.Fatalf("expected truncated preview for long line with 4000 matches")
+	}
+	var totalBytes int
+	for _, f := range preview.Files {
+		for _, h := range f.Hunks {
+			totalBytes += len(h.Before) + len(h.After)
+		}
+	}
+	// Without a preview byte bound, ReplaceMaxHunks * 2 * 16KB exceeds 32MB.
+	const maxAllowed = 4 << 20
+	if totalBytes > maxAllowed {
+		t.Fatalf("preview payload bytes = %d, exceeds bound %d", totalBytes, maxAllowed)
 	}
 }

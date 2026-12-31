@@ -373,7 +373,8 @@ func TestAgentPublicationFailureIsAResultNotARefusal(t *testing.T) {
 		t.Skip("this environment writes into unwritable directories")
 	}
 
-	result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
+	edit := agentEdit(document, "agent\n")
+	result, err := f.service.ApplyAgentEdit(t.Context(), edit)
 	testutil.FailErr(t, "apply", err)
 	if result.Saved || result.PublicationError == nil || result.HeldVersionID == "" {
 		t.Fatalf("publication failure was not reported as a held result: %+v", result)
@@ -386,11 +387,13 @@ func TestAgentPublicationFailureIsAResultNotARefusal(t *testing.T) {
 		t.Fatalf("disk changed despite the failed publication: %q", f.disk(t, "a.txt"))
 	}
 	// Retrying the same operation resumes the receipt rather than applying twice.
-	again, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(document, "agent\n"))
-	if err != nil && !errors.Is(err, ErrRevisionConflict) {
-		t.Fatalf("stale retry after acceptance: %v", err)
+	again, err := f.service.ApplyAgentEdit(t.Context(), edit)
+	testutil.FailErr(t, "retry original operation", err)
+	if again == nil || again.Saved || again.PublicationError == nil || again.HeldVersionID != result.HeldVersionID ||
+		again.Document.Revision != result.Document.Revision || again.Document.Draft != "agent\n" {
+		t.Fatalf("retry did not resume original held receipt: %+v (first=%+v)", again, result)
 	}
-	if again != nil && again.Document.Draft != "agent\n" {
-		t.Fatalf("retry changed the document: %+v", again.Document)
+	if f.disk(t, "a.txt") != "base\n" {
+		t.Fatalf("retry unexpectedly published held edit to disk: %q", f.disk(t, "a.txt"))
 	}
 }

@@ -51,6 +51,9 @@ anchors:
         batch_phase: { type: string }
         pending_overlays: { type: int }
         partial_workers: { type: int }
+        leg_id: { type: string }
+        progress_closure_armed: { type: bool }
+        progress_open_items: { type: int }
     dedup:
       key: leg_finished
       omit_inform_when: [board_reinjected]
@@ -88,6 +91,7 @@ anchors:
         gate_obligations: { type: "object[]" }
         advance_held: { type: bool }
         advance_held_phase: { type: string }
+        current_phase: { type: string }
 
   - id: phase.entered
     title: Phase entered
@@ -228,6 +232,7 @@ anchors:
         held_call_handle: { type: string }
         held_call_tool: { type: string }
         held_call_outcome: { type: string }
+        command_completion: { type: string }
 
   - id: process.refused
     title: Process refused
@@ -236,7 +241,8 @@ anchors:
     surface: coordinator
     planes: [inform]
     envelope:
-      vars: {}
+      vars:
+        command_refusal: { type: string }
 
   - id: worker.round.notice
     title: Worker round notice
@@ -302,7 +308,23 @@ anchors:
     surface: coordinator
     planes: [inform]
     envelope:
-      vars: {}
+      vars:
+        attempt: { type: int }
+        max_attempts: { type: int }
+        can_recall: { type: bool }
+        resume_work_allowed: { type: bool }
+        drafted_synthesis: { type: string }
+        retained_document: { type: string }
+        document_citation_targets: { type: "object[]" }
+        repair_targets: { type: "object[]" }
+        repair_observations: { type: string }
+        offenders_sample: { type: string }
+        observed_handles_sample: { type: string }
+        observed_handles_omitted: { type: int }
+        observed_paths_sample: { type: string }
+        observed_paths_omitted: { type: int }
+        observed_urls_sample: { type: string }
+        observed_urls_omitted: { type: int }
 
   - id: coordinator.report.document
     title: Coordinator report document
@@ -311,7 +333,16 @@ anchors:
     surface: coordinator
     planes: [inform]
     envelope:
-      vars: {}
+      vars:
+        attempt: { type: int }
+        max_attempts: { type: int }
+        resume_work_allowed: { type: bool }
+        run_report: { type: bool }
+        pinned_body_chars: { type: int }
+        retained_document: { type: string }
+        allowed_top_level_keys: { type: "string[]" }
+        offending_keys: { type: "string[]" }
+        document_issues: { type: "object[]" }
 
   - id: coordinator.presentation.repair
     title: Coordinator presentation repair
@@ -320,7 +351,12 @@ anchors:
     surface: coordinator
     planes: [inform]
     envelope:
-      vars: {}
+      vars:
+        attempt: { type: int }
+        max_attempts: { type: int }
+        resume_work_allowed: { type: bool }
+        offenders_sample: { type: string }
+        offenders_omitted: { type: int }
 
   - id: project.roots.changed
     title: Project roots changed
@@ -332,6 +368,14 @@ anchors:
       vars:
         folder: { type: string }
         roots: { type: "object[]" }
+        active_root: { type: object }
+        after_count: { type: int }
+        after_omitted_count: { type: int }
+        changes: { type: "object[]" }
+        changes_omitted: { type: int }
+        new_primary: { type: object }
+        primary_changed: { type: bool }
+        session_folder_changed: { type: object }
 
   - id: project.posture.changed
     title: Project approval posture changed
@@ -352,6 +396,9 @@ anchors:
     envelope:
       vars:
         canceled: { type: "object[]" }
+        label: { type: string }
+        overlays: { type: "object[]" }
+        workers: { type: "object[]" }
 
   - id: worker.closeout
     title: Worker closeout

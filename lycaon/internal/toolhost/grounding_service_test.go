@@ -109,6 +109,65 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 		}
 	})
 
+	t.Run("grounded_finding_resets_only_own_session_consecutive_streak", func(t *testing.T) {
+		rootDir := t.TempDir()
+		ledger := &stubEvidenceLedgerReader{
+			ledger: evidence.Ledger{
+				Handles: map[string]evidence.Record{
+					"read#1": {Handle: "read#1", Kind: "read", Path: "src/observed.go"},
+				},
+			},
+		}
+		nudger := &recordingGuidanceNudger{}
+		store := grounding.NewStateStore()
+		svc := &GroundingService{
+			Config: grounding.GroundingConfig{
+				Write: grounding.GroundingModeConfig{Mode: grounding.ModeWarn},
+				CircuitBreaker: grounding.CircuitBreakerConfig{
+					MaxUngroundedWarnings:    4,
+					MaxConsecutiveUngrounded: 2,
+					EscalateMode:             grounding.EscalateBlock,
+				},
+			},
+			State:  store,
+			Ledger: ledger,
+			Nudger: nudger,
+		}
+		sessA := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-a"},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: rootDir}}},
+		}
+		sessB := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-b"},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: rootDir}}},
+		}
+		// Both sessions record one ungrounded miss (streak=1, total=1).
+		if err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, sessA); err != nil {
+			t.Fatalf("sessA first miss = %v, want warn nil", err)
+		}
+		if err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, sessB); err != nil {
+			t.Fatalf("sessB first miss = %v, want warn nil", err)
+		}
+		// Grounded finding in sessA resets sessA's consecutive streak only.
+		if err := svc.AuditFinding(ctx, "Observed handler [read#1]", "read#1", sessA); err != nil {
+			t.Fatalf("sessA grounded finding = %v, want nil", err)
+		}
+		// sessA can warn once more (streak=1, total=2) without escalating, then next miss hits streak=2 and blocks.
+		if err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, sessA); err != nil {
+			t.Fatalf("sessA post-reset miss = %v, want warn nil", err)
+		}
+		if store.IsEscalated("sess-a") {
+			t.Fatal("sessA escalated too early after grounded reset")
+		}
+		if err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, sessA); toolrejection.AsToolReject(err) == nil {
+			t.Fatalf("sessA second consecutive miss = %v, want escalation block", err)
+		}
+		// sessB's streak was NOT reset by sessA's grounded finding, so its next miss immediately escalates.
+		if err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, sessB); toolrejection.AsToolReject(err) == nil {
+			t.Fatalf("sessB second consecutive miss = %v, want immediate escalation block", err)
+		}
+	})
+
 	t.Run("warn_mode_non_blocking_queues_nudge", func(t *testing.T) {
 		ledger := &stubEvidenceLedgerReader{}
 		nudger := &recordingGuidanceNudger{}

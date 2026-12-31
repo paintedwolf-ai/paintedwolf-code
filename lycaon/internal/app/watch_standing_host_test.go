@@ -91,7 +91,7 @@ func TestStandingWatchHostChecksAndDefaults(t *testing.T) {
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
 		nil, nil, nil, nil,
 	)
-	res := newRuntimeResources()
+	res := newRuntimeResources(t.Context())
 	b := newTestStandingHostBuilder(t, database, repos, subs, rt, res)
 	wireStandingWatchHost(b, ws)
 	if b.watchStore() != ws {
@@ -242,6 +242,7 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 
 type standingBarrierCase struct {
 	name           string
+	existingChat   bool
 	hostBlocked    bool
 	execErr        error
 	openCheckpoint bool
@@ -293,6 +294,37 @@ func TestStandingWatchRunSettlementBarrier(t *testing.T) {
 			hostBlocked:  true,
 			wantExecuted: false,
 			wantStatus:   watch.RunFailed,
+			wantEnded:    true,
+		},
+		{
+			name:         "existing_chat_completed",
+			existingChat: true,
+			wantExecuted: true,
+			wantStatus:   watch.RunCompleted,
+			wantEnded:    true,
+		},
+		{
+			name:         "existing_chat_failed",
+			existingChat: true,
+			execErr:      errors.New("provider boom"),
+			wantExecuted: true,
+			wantStatus:   watch.RunFailed,
+			wantEnded:    true,
+		},
+		{
+			name:         "existing_chat_fenced",
+			existingChat: true,
+			execErr:      spendguard.ErrCeiling,
+			wantExecuted: true,
+			wantStatus:   watch.RunFenced,
+			wantEnded:    true,
+		},
+		{
+			name:         "existing_chat_canceled",
+			existingChat: true,
+			execErr:      lifecycle.ErrStopping,
+			wantExecuted: true,
+			wantStatus:   watch.RunCanceled,
 			wantEnded:    true,
 		},
 	}
@@ -373,6 +405,12 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 		},
 	})
 
+	target := &watch.StandingTarget{Kind: "new_chat"}
+	if tc.existingChat {
+		existingSess, cErr := repos.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create existing target session", cErr)
+		target = &watch.StandingTarget{Kind: "existing_chat", SessionID: existingSess.ID}
+	}
 	sw, err := engine.Create(ctx, ownerPerson.ID, watch.StandingWatchInput{
 		ProjectID: testdbseed.DefaultProjectID,
 		Name:      "barrier-" + tc.name,
@@ -381,7 +419,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 			Kind:         "timer",
 			EveryMinutes: 60,
 		}},
-		Target: &watch.StandingTarget{Kind: "new_chat"},
+		Target: target,
 	})
 	testutil.FailErr(t, "create standing watch", err)
 

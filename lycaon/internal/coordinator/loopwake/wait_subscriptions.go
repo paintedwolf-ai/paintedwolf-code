@@ -171,7 +171,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			}
 			l.settleRefreshLease(lease)
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
-			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+			l.Waits.BreakSleep(ctx, sessionID, string(wake), true)
 			return true, false
 		}
 		if !matched {
@@ -189,13 +189,26 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				}
 				if phaseAdvancedWake(skipIn) && l.Policy != nil {
 					if reason, skip := l.Policy.hostWakeSkipReason(ctx, skipIn); skip {
+						if reason == api.WakeReasonLookupFailed {
+							l.Nudges.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
+							return true, true
+						}
 						pending.recordPolicySkip(reason)
 						return true, true
 					}
 				}
-				if l.interruptParkedProgram(ctx, sessionID, true) {
+				res, err := l.interruptParkedProgram(ctx, sessionID, true)
+				if err != nil {
+					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+					return true, true
+				}
+				if res == parkAcceptSettled {
 					// The wake proceeds; its turn receives the interrupted program's result.
 					return false, false
+				}
+				if res == parkAcceptDeferred {
+					l.Nudges.deferForPromoteWait(ctx, sessionID, pending)
+					return true, true
 				}
 			}
 			// An unrelated wake may be non-actionable, deferred or refused. Keep
@@ -235,7 +248,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
 		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
 		pending.ticket.Routed(lease.ID, &winner.handoff)
-		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
+		l.Waits.BreakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return true, false
 	}
@@ -246,7 +259,8 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if store == nil || strings.TrimSpace(jobID) == "" {
 		return
 	}
-	if owed, err := l.completionOwed(ctx, sessionID, jobID); err != nil || !owed {
+	owed, err := l.completionOwed(ctx, sessionID, jobID)
+	if err != nil {
 		return
 	}
 	for range maxGenerationCommitAttempts {
@@ -256,6 +270,11 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		}
 		triggers, _ := triggersFromConditions(lease.Conditions)
 		proj, hasGen, _ := l.Cycles.WholeSetWait(ctx, sessionID, jobID)
+		// The coordinator can see a result before its delivery is acknowledged.
+		// That result wakes nothing, but a wait whose whole set has finished ends.
+		if !owed && !(proj.Known && proj.Satisfied) {
+			return
+		}
 		winner, matched := waitConditionForWake(triggers, waitMatchInput{
 			Wake: anchor.WorkerTaskFinished, CompletingJobID: jobID,
 			Worker:        l.workerName(ctx, jobID, ""),
@@ -478,7 +497,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 	// leases never classify as stale idle-after-host.
 	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
 		if l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
-			l.Waits.breakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
+			l.Waits.BreakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
 			return false
 		}
 	}
@@ -508,7 +527,7 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 			return true
 		}
 		if !preserveSleep {
-			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
+			l.Waits.BreakSleep(ctx, sessionID, string(wake), true)
 		}
 	}
 	return false
@@ -524,7 +543,7 @@ func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID str
 		return false
 	}
 	pending.ticket.Routed(winner.LeaseID, &winner.handoff)
-	l.Waits.breakSleep(ctx, sessionID, string(pending.wake), false)
+	l.Waits.BreakSleep(ctx, sessionID, string(pending.wake), false)
 	l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 	return true
 }

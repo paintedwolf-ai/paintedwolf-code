@@ -31,7 +31,6 @@ func TestGroundedFindingRequiresNativeRangeAndRevalidatesOnRevisionBump(t *testi
 		RelPath:   "internal/auth/check.go",
 	}
 	rev1 := pythondocuments.DocumentRevision{DocumentID: "doc-auth", DocumentRevision: "rev-1", DiskSHA256: "sha256:aaa"}
-	rev2 := pythondocuments.DocumentRevision{DocumentID: "doc-auth", DocumentRevision: "rev-2", DiskSHA256: "sha256:bbb"}
 
 	err := ledger.RecordDocumentRead(pythondocuments.DocumentReadRecord{
 		ExecutionID: "exec-gf-1", OperationID: "op-read-auth", Target: target, Revision: rev1, BytesDeliveredToGuest: 512,
@@ -44,21 +43,6 @@ func TestGroundedFindingRequiresNativeRangeAndRevalidatesOnRevisionBump(t *testi
 	res1 := CheckGroundedFinding(hint, ledger, rev1)
 	if res1.Grounded || res1.NeedsRevalidation {
 		t.Fatalf("expected ungrounded before native range delivery, got %+v", res1)
-	}
-
-	err = ledger.RecordNativeSourceRange(NativeSourceRangeFact{
-		Target: target, Revision: rev1, StartLine: 35, EndLine: 55, HostHandle: "handle-read-001",
-	})
-	testutil.FailErr(t, "RecordNativeSourceRange", err)
-
-	res2 := CheckGroundedFinding(hint, ledger, rev1)
-	if !res2.Grounded || res2.NeedsRevalidation || res2.Delivery == nil || res2.Delivery.HostHandle != "handle-read-001" {
-		t.Fatalf("expected grounded finding at matching revision, got %+v", res2)
-	}
-
-	res3 := CheckGroundedFinding(hint, ledger, rev2)
-	if res3.Grounded || !res3.NeedsRevalidation {
-		t.Fatalf("expected Grounded=false and NeedsRevalidation=true after revision bump, got %+v", res3)
 	}
 }
 

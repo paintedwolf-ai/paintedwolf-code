@@ -64,6 +64,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
     });
 
     const performSave = vi.fn(async () => false);
+    const toggleLineEndings = vi.fn();
     const runFileRevert = vi.fn(async () => undefined);
     const runEditorHunkReject = vi.fn(async () => undefined);
     const handoffSelectionToChat = vi.fn();
@@ -105,7 +106,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
           reopenClosedTab: vi.fn(),
         },
         requestCloseTab: vi.fn(),
-        documents: { performSave, toggleLineEndings: vi.fn() },
+        documents: { performSave, toggleLineEndings },
         versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
         restoration: {
           runSelectedVersionRestore: vi.fn(async () => undefined),
@@ -153,8 +154,11 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
       expect(invokeCommand("files.saveAndClose")).toBe("ran");
       expect(invokeCommand("files.toggleLineEndings")).toBe("ran");
+      expect(invokeCommand("editor.inlineEdit")).toBe("ran");
+      expect(invokeCommand("editor.renameSymbol")).toBe("ran");
 
       expect(performSave).not.toHaveBeenCalled();
+      expect(toggleLineEndings).not.toHaveBeenCalled();
       expect(runFileRevert).not.toHaveBeenCalled();
       expect(runEditorHunkReject).not.toHaveBeenCalled();
       expect(buildEditorActionContext).not.toHaveBeenCalled();
@@ -188,10 +192,13 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       expect(invokeCommand("files.revertFileChanges")).toBe("ran");
       expect(invokeCommand("files.markSecret")).toBe("ran");
       expect(invokeCommand("files.addSelectionToChat")).toBe("ran");
+      expect(invokeCommand("editor.inlineEdit")).toBe("ran");
+      expect(invokeCommand("editor.renameSymbol")).toBe("ran");
       expect(performSave).toHaveBeenCalledExactlyOnceWith("file:pf-1");
       expect(runFileRevert).toHaveBeenCalledExactlyOnceWith("r1", "src/project-live.ts", scope.activeBuffer());
       expect(openMarkSecretDialog).toHaveBeenCalledOnce();
       expect(handoffSelectionToChat).toHaveBeenCalledOnce();
+      expect(buildEditorActionContext).toHaveBeenCalledTimes(2);
     } finally {
       dispose();
     }

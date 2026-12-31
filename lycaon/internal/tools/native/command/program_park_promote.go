@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, ending *programEnding, parked tools.ParkedProgram) {
+func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, ending *programEnding, parked tools.ParkedProgram) {
 	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
 	if err == nil {

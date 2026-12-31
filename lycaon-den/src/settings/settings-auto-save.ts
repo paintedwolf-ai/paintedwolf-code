@@ -11,20 +11,19 @@ type Options = {
 /** Debounced auto-save for settings editors (no explicit Save button). */
 export function createSettingsAutoSave(options: Options) {
   const [saving, setSaving] = createSignal(false);
-  let syncDepth = 0;
   let scheduled = false;
   let inFlight = false;
   let flushAfterSave = false;
 
   const runSave = async () => {
     if (inFlight) {
-      if (syncDepth === 0 && options.isReady()) {
+      if (options.isReady()) {
         flushAfterSave = true;
       }
       return;
     }
     scheduled = false;
-    if (syncDepth > 0 || !options.isReady() || !options.isDirty()) {
+    if (!options.isReady() || !options.isDirty()) {
       return;
     }
     inFlight = true;
@@ -49,7 +48,7 @@ export function createSettingsAutoSave(options: Options) {
 
   const flush = () => {
     if (inFlight) {
-      if (scheduled || (syncDepth === 0 && options.isReady())) {
+      if (scheduled || options.isReady()) {
         scheduled = false;
         scheduler.cancel();
         flushAfterSave = true;
@@ -66,29 +65,10 @@ export function createSettingsAutoSave(options: Options) {
 
   return {
     saving,
-    hasPending: () => scheduled || flushAfterSave,
     schedule: () => {
-      if (syncDepth > 0 || !options.isReady() || (!inFlight && !options.isDirty())) return;
+      if (!options.isReady() || (!inFlight && !options.isDirty())) return;
       scheduled = true;
       scheduler.schedule();
-    },
-    cancel: () => {
-      scheduled = false;
-      flushAfterSave = false;
-      scheduler.cancel();
-    },
-    flush,
-    /** Apply store/local sync without scheduling a trailing save. */
-    runSynced: (fn: () => void) => {
-      syncDepth++;
-      scheduled = false;
-      flushAfterSave = false;
-      scheduler.cancel();
-      try {
-        fn();
-      } finally {
-        syncDepth--;
-      }
     },
   };
 }

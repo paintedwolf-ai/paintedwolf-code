@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -21,6 +22,9 @@ func TestUntilCompleteParksReleasesTurnAndDeliversOnce(t *testing.T) {
 	clock := programtest.NewManualClock()
 	f := newEntryFixture(t, programtest.NewWaitingProgram(clock, programtest.SleepState(0)))
 	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseEval := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseEval)
 	var runs atomic.Int32
 	f.Runtime.Evaluate = func(_ context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 		runs.Add(1)
@@ -31,45 +35,54 @@ func TestUntilCompleteParksReleasesTurnAndDeliversOnce(t *testing.T) {
 		return commandprogram.ProgramOutcome{Status: 0}, nil
 	}
 
-	done := make(chan string, 1)
+	type callResult struct {
+		content string
+		err     error
+	}
+	done := make(chan callResult, 1)
 	go func() {
 		content, err := f.CallArgs(t, t.Context(), map[string]any{"command": "step1; step2", "until_complete": true})
-		testutil.FailErr(t, "until_complete call", err)
-		done <- content
+		done <- callResult{content: content, err: err}
 	}()
-	<-entered
-	clock.Advance(toolcontract.ProgramInlineWait)
-	content := <-done
-
-	var parked command.ParkedProgramResult
-	testutil.FailErr(t, "decode parked result", json.Unmarshal([]byte(content), &parked))
-	if parked.State != "parked" || !ParkedCompletionEndsCycle(f.out.Completion) {
-		t.Fatalf("unexpected parked result %s completion=%+v", content, f.out.Completion)
-	}
-	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, UserTurnFacts()) != UserTurnContinues {
-		t.Fatal("parked command retained its turn")
-	}
-	// Zero intermediate wakes before the program finishes.
 	select {
-	case delivery := <-f.resumed:
-		t.Fatalf("unexpected intermediate wake: %+v", delivery)
-	default:
-	}
+	case <-entered:
+		clock.Advance(toolcontract.ProgramInlineWait)
+		res := <-done
+		testutil.FailErr(t, "until_complete call", res.err)
+		content := res.content
+		var parked command.ParkedProgramResult
+		testutil.FailErr(t, "decode parked result", json.Unmarshal([]byte(content), &parked))
+		if parked.State != "parked" || !ParkedCompletionEndsCycle(f.out.Completion) {
+			t.Fatalf("unexpected parked result %s completion=%+v", content, f.out.Completion)
+		}
+		if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, UserTurnFacts()) != UserTurnContinues {
+			t.Fatal("parked command retained its turn")
+		}
+		// Zero intermediate wakes before the program finishes.
+		select {
+		case delivery := <-f.resumed:
+			t.Fatalf("unexpected intermediate wake: %+v", delivery)
+		default:
+		}
 
-	close(release)
-	delivery := <-f.resumed
-	outcome := decodeProgram(t, delivery.Condition.Report)
-	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "completed" ||
-		outcome.ProgramID != parked.ProgramID || outcome.Status != 0 || outcome.Stdout != "part1\npart2\n" {
-		t.Fatalf("unexpected delivery %+v outcome %+v", delivery, outcome)
-	}
-	select {
-	case extra := <-f.resumed:
-		t.Fatalf("unexpected second delivery: %+v", extra)
-	default:
-	}
-	if runs.Load() != 1 {
-		t.Fatalf("runs=%d, want 1", runs.Load())
+		releaseEval()
+		delivery := <-f.resumed
+		outcome := decodeProgram(t, delivery.Condition.Report)
+		if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "completed" ||
+			outcome.ProgramID != parked.ProgramID || outcome.Status != 0 || outcome.Stdout != "part1\npart2\n" {
+			t.Fatalf("unexpected delivery %+v outcome %+v", delivery, outcome)
+		}
+		select {
+		case extra := <-f.resumed:
+			t.Fatalf("unexpected second delivery: %+v", extra)
+		default:
+		}
+		if runs.Load() != 1 {
+			t.Fatalf("runs=%d, want 1", runs.Load())
+		}
+	case res := <-done:
+		testutil.FailErr(t, "until_complete call exited before entering program", res.err)
+		t.Fatalf("until_complete call returned before entering program: %s", res.content)
 	}
 }
 
@@ -79,6 +92,9 @@ func TestUntilCompleteReloadDuringSettlementDeliversSettledResult(t *testing.T) 
 	// Hold resume delivery so settlement persists before delivery is acknowledged.
 	f.loop.Deliveries.setDeps(WaitDeliveriesDeps{})
 	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	releaseEval := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseEval)
 	f.Runtime.Evaluate = func(_ context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 		close(entered)
 		<-release
@@ -86,19 +102,30 @@ func TestUntilCompleteReloadDuringSettlementDeliversSettledResult(t *testing.T) 
 		return commandprogram.ProgramOutcome{Status: 0}, nil
 	}
 
-	done := make(chan string, 1)
+	type callResult struct {
+		content string
+		err     error
+	}
+	done := make(chan callResult, 1)
 	go func() {
 		content, err := f.CallArgs(t, t.Context(), map[string]any{"command": "work", "until_complete": true})
-		testutil.FailErr(t, "until_complete call", err)
-		done <- content
+		done <- callResult{content: content, err: err}
 	}()
-	<-entered
-	clock.Advance(toolcontract.ProgramInlineWait)
-	content := <-done
+	var content string
+	select {
+	case <-entered:
+		clock.Advance(toolcontract.ProgramInlineWait)
+		res := <-done
+		testutil.FailErr(t, "until_complete call", res.err)
+		content = res.content
+	case res := <-done:
+		testutil.FailErr(t, "until_complete call exited before entering program", res.err)
+		t.Fatalf("until_complete call returned before entering program: %s", res.content)
+	}
 	var parked command.ParkedProgramResult
 	testutil.FailErr(t, "decode parked result", json.Unmarshal([]byte(content), &parked))
 
-	close(release)
+	releaseEval()
 	testutil.WaitFor(t, "settled lease persists", func() bool {
 		lease, ok, err := f.store.LatestResumeCandidate(t.Context(), f.Session)
 		return err == nil && ok && lease.ID == parked.LeaseID && lease.Status == "resolved"
@@ -125,15 +152,24 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 		return commandprogram.ProgramOutcome{Status: 130}, ctx.Err()
 	}
 
-	done := make(chan string, 1)
+	type callResult struct {
+		content string
+		err     error
+	}
+	done := make(chan callResult, 1)
 	go func() {
 		content, err := f.CallArgs(t, t.Context(), map[string]any{"command": "long-op", "until_complete": true})
-		testutil.FailErr(t, "until_complete call", err)
-		done <- content
+		done <- callResult{content: content, err: err}
 	}()
-	<-entered
-	clock.Advance(toolcontract.ProgramInlineWait)
-	<-done
+	select {
+	case <-entered:
+		clock.Advance(toolcontract.ProgramInlineWait)
+		res := <-done
+		testutil.FailErr(t, "until_complete call", res.err)
+	case res := <-done:
+		testutil.FailErr(t, "until_complete call exited before entering program", res.err)
+		t.Fatalf("until_complete call returned before entering program: %s", res.content)
+	}
 
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
 	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)

@@ -127,7 +127,7 @@ class RunnerCaptureTests(unittest.TestCase):
         self.assertEqual(summary["executed_slots"], 3)
         self.assertEqual(summary["passed_slots"], 2)
         self.assertFalse(summary["passed"])
-        self.assertEqual(summary["per_family"]["V01"], {"executed": 2, "passed": 1, "unavailable": 0, "divergences": 1})
+        self.assertEqual(summary["per_family"]["V01"], {"executed": 2, "passed": 1, "not_observable": 0, "unavailable": 0, "divergences": 1})
         self.assertEqual(json.loads(stdout.getvalue())["divergence_count"], 1)
         divergence = json.loads((output / "gb03-sidecar-divergences.jsonl").read_text())
         self.assertEqual((divergence["selector"], divergence["kind"]), (failure, "runner_exception"))

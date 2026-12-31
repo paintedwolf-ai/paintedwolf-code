@@ -283,7 +283,7 @@ type readerDomainEntry struct {
 func buildReaderDomains(vocab prompts.ReaderFactVocabulary) []readerDomainEntry {
 	return []readerDomainEntry{
 		{Key: "tools", Title: "Tools (`tools`)", Members: sortedBoolKeys(vocab.Tools)},
-		{Key: "receipt_tools", Title: "Receipt-bearing tools (`receipt_kind` subset of `tools`)", Members: sortedBoolKeys(vocab.ReceiptTools)},
+		{Key: "receipt_tools", Title: "Receipt-kind keys (`receipt_tools`)", Members: sortedBoolKeys(vocab.ReceiptTools)},
 		{Key: "evidence_kinds", Title: "Evidence kinds (`evidence_kinds`)", Members: sortedBoolKeys(vocab.EvidenceKinds)},
 		{Key: "skills", Title: "Skills (`skills`)", Members: slices.Clone(vocab.SkillKeys)},
 		{Key: "command_programs", Title: "Command programs (`command_programs`)", Members: toolcontract.DeclaredCommandPrograms()},

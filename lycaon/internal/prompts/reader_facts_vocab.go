@@ -570,7 +570,8 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 				}
 			}
 			for _, ref := range StructuralInjectFragments() {
-				if _, exists := eff.Loaded["guidance/"+ref]; !exists {
+				// A person may turn off the pack that owns an inject.
+				if id := extpacks.GuidanceUnitID(ref); !eff.HasLoaded(id) && !eff.UnitWithheld(id) {
 					return nil, fmt.Errorf("structural inject allowlist ref %q missing from loaded catalog", ref)
 				}
 			}

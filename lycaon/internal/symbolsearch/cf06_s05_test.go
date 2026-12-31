@@ -154,15 +154,28 @@ func TestCF06_S05_SymbolLeg(t *testing.T) {
 			failed++
 			continue
 		}
-		// 2. Exact query must find the target declaration at rank 0 (exact-case tier).
-		if i%4 == 0 {
-			if len(res.Symbols) == 0 || res.Symbols[0].Name != target {
-				failed++
-				if firstFailure == "" {
-					firstFailure = fmt.Sprintf("instance %d exact q=%q top=%+v", i, q, res.Symbols)
-				}
-				continue
+		// 2. Every generated query must find its target declaration; exact queries
+		// must rank the target at index 0 (exact-case tier).
+		foundTarget := false
+		for _, m := range res.Symbols {
+			if m.Name == target {
+				foundTarget = true
+				break
 			}
+		}
+		if !foundTarget {
+			failed++
+			if firstFailure == "" {
+				firstFailure = fmt.Sprintf("instance %d q=%q missing target %q in %+v", i, q, target, res.Symbols)
+			}
+			continue
+		}
+		if i%4 == 0 && res.Symbols[0].Name != target {
+			failed++
+			if firstFailure == "" {
+				firstFailure = fmt.Sprintf("instance %d exact q=%q top=%+v", i, q, res.Symbols)
+			}
+			continue
 		}
 		// 3. Verify returned tier order is monotonically non-decreasing.
 		matcher := newSymbolNameMatcher(q)

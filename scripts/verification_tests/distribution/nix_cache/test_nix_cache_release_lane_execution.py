@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -194,14 +195,28 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
             writes.append(report['request'])
         def exercise(*args):
             return actual(*args, construct=construct, deliver=deliver)
+        stderr = io.StringIO()
         with patch.object(release_lane, 'publish', side_effect=exercise), \
              patch.object(release_distribution, 'read_storage', return_value={'version': '1.2.3', 'withdrawn': True}), \
-             patch.object(release_qualification, 'require') as qualify:
+             patch.object(release_qualification, 'require') as qualify, \
+             patch.object(sys, 'stderr', stderr):
             code = self.run_main(['publish', '--outputs', str(outputs), '--source-commit', SOURCE, '--version', '1.2.3',
                                   '--output', str(self.work / 'forbidden.json')], {'NIX_CACHE_SIGNING_KEY': 'fixture'})
         self.assertEqual((code, writes), (1, []))
+        self.assertIn('withdrawn', stderr.getvalue().lower())
         qualify.assert_not_called()
         self.assertFalse((self.work / 'forbidden.json').exists())
+
+        # Positive control: when not withdrawn, release qualification is checked and publication writes proceed.
+        with patch.object(release_lane, 'publish', side_effect=exercise), \
+             patch.object(release_distribution, 'read_storage', return_value=None), \
+             patch.object(release_qualification, 'require') as qualify_ok:
+            code_ok = self.run_main(['publish', '--outputs', str(outputs), '--source-commit', SOURCE, '--version', '1.2.3',
+                                     '--output', str(self.work / 'allowed.json')], {'NIX_CACHE_SIGNING_KEY': 'fixture'})
+        self.assertEqual(code_ok, 0)
+        self.assertEqual(len(writes), len(nix_systems()))
+        self.assertGreaterEqual(qualify_ok.call_count, 1)
+        self.assertTrue((self.work / 'allowed.json').is_file())
 
     def run_main(self, arguments, environment=None):
         with patch.object(sys, "argv", ["release_lane", *arguments]), patch.dict(os.environ, environment or {}):

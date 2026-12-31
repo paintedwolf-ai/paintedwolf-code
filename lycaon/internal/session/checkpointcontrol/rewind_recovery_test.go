@@ -196,35 +196,27 @@ func TestRewindPreviewDigestRejectedForEarlierMessageLeavingStateUnchanged(t *te
 	testutil.FailErr(t, "resolve project", err)
 	cpStore := sessioncheckpoint.New(rewinds.captures.dataDir, dir, repository.Checkpoints)
 
-	// Turn 1: u-earlier edits file.txt v0 -> v1.
+	// Turn 1: u-earlier opens a checkpoint without editing file.txt so both anchors restore file.txt to v0.
 	testutil.FailErr(t, "append msg1", repository.Transcript.AppendMessages(ctx, sessionID, msg1))
 	_, err = cpStore.Open(t.Context(), sessionID, msg1.ID)
 	testutil.FailErr(t, "open cp1", err)
-	testutil.FailErr(t, "capture cp1", cpStore.CapturePreImage(t.Context(), sessionID, msg1.ID, "file.txt", ""))
-	testutil.FailErr(t, "write v1", os.WriteFile(path, []byte("v1"), 0o640))
-	turn1, err := repository.Transcript.ReadSourceTurn(ctx, sessionID, 0)
-	testutil.FailErr(t, "turn1", err)
-	testutil.FailErr(t, "record turn1", ledger.Record(ctx, sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: proj.Roots[0].ID, Path: "file.txt"},
-		ProjectID:      proj.ID, Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent,
-		SessionID: sessionID, Turn: turn1.Number, Before: []byte("v0"), After: []byte("v1"),
-	}))
 
-	// Turn 2: u-later edits file.txt v1 -> v2.
+	// Turn 2: u-later edits file.txt v0 -> v1.
 	testutil.FailErr(t, "append msg2", repository.Transcript.AppendMessages(ctx, sessionID, msg2))
 	_, err = cpStore.Open(t.Context(), sessionID, msg2.ID)
 	testutil.FailErr(t, "open cp2", err)
 	testutil.FailErr(t, "capture cp2", cpStore.CapturePreImage(t.Context(), sessionID, msg2.ID, "file.txt", ""))
-	testutil.FailErr(t, "write v2", os.WriteFile(path, []byte("v2"), 0o640))
+	testutil.FailErr(t, "write v1", os.WriteFile(path, []byte("v1"), 0o640))
 	turn2, err := repository.Transcript.ReadSourceTurn(ctx, sessionID, 0)
 	testutil.FailErr(t, "turn2", err)
 	testutil.FailErr(t, "record turn2", ledger.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: proj.Roots[0].ID, Path: "file.txt"},
 		ProjectID:      proj.ID, Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent,
-		SessionID: sessionID, Turn: turn2.Number, Before: []byte("v1"), After: []byte("v2"),
+		SessionID: sessionID, Turn: turn2.Number, Before: []byte("v0"), After: []byte("v1"),
 	}))
 
 	// Preview rewinding to u-later, then attempt to apply that digest to u-earlier.
+	// Because both anchors restore file.txt to v0, only binding the anchor ID differentiates the digests.
 	preview, err := rewinds.PreviewRewind(ctx, sessionID, msg2.ID)
 	testutil.FailErr(t, "preview u-later", err)
 	if preview.PlanDigest == "" {
@@ -236,11 +228,11 @@ func TestRewindPreviewDigestRejectedForEarlierMessageLeavingStateUnchanged(t *te
 		t.Fatalf("RewindToPrompt with later-message digest err = %v, want ErrRewindPlanChanged", err)
 	}
 
-	// Nothing changed: file still holds v2 and both messages remain in the transcript.
+	// Nothing changed: file still holds v1 and both messages remain in the transcript.
 	gotBytes, readErr := os.ReadFile(path)
 	testutil.FailErr(t, "read file.txt", readErr)
-	if string(gotBytes) != "v2" {
-		t.Fatalf("file.txt = %q, want v2 unchanged", gotBytes)
+	if string(gotBytes) != "v1" {
+		t.Fatalf("file.txt = %q, want v1 unchanged", gotBytes)
 	}
 	msgsAfter, err := repository.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "get messages after refused rewind", err)

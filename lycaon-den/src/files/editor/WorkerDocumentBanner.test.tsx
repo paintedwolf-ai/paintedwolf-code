@@ -30,7 +30,25 @@ import { openSourceInFilesStage } from "../components/project-files-open.ts";
 
 const copyToClipboard = vi.hoisted(() => vi.fn(async (_text: string) => undefined));
 const writeClipboardText = vi.hoisted(() => vi.fn(async (text: string) => copyToClipboard(text)));
-vi.mock("../../utils/clipboard.ts", () => ({ copyToClipboard, writeClipboardText }));
+vi.mock("../../utils/clipboard.ts", async (original) => {
+  const actual = await original<typeof import("../../utils/clipboard.ts")>();
+  return {
+    ...actual,
+    copyToClipboard,
+    writeClipboardText,
+    createCopyFeedback: (durationMs?: number) =>
+      actual.createCopyFeedback(durationMs, async (text, options) => {
+        try {
+          await writeClipboardText(text);
+          options?.onCopied?.();
+          return true;
+        } catch (error) {
+          options?.onFailed?.(error);
+          return false;
+        }
+      }),
+  };
+});
 
 const addToChat = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../chat/composer/add-to-chat.ts", () => ({ addToChat }));
@@ -137,13 +155,16 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     expect(stale.content).toEqual({ state: "source", text: "export const v = 1;\n", base: "export const v = 1;\n" });
     expect(stale.writable).toBe(false);
 
-    // 410 worker_workspace_cleared marks fault = "cleared" and shows Restore.
+    // 410 worker_workspace_cleared marks fault = "cleared", preserves last bytes, and shows Restore.
     applyProjectSourceLoadFailure(
       "p1",
       buf.key,
       new LycaonApiError("cleared", 410, "worker_workspace_cleared", { details: { restorable: true } }),
     );
-    expect(projectFilesState("p1").byKey[buf.key]!.workerFault).toBe("cleared");
+    const cleared = projectFilesState("p1").byKey[buf.key]!;
+    expect(cleared.workerFault).toBe("cleared");
+    expect(cleared.loadError).toBeNull();
+    expect(cleared.content).toEqual({ state: "source", text: "export const v = 1;\n", base: "export const v = 1;\n" });
 
     const restoreWorkerWorkspace = vi.fn(async (): Promise<RestoreWorkerWorkspaceResponse> => ({
       descriptor: {

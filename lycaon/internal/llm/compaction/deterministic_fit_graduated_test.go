@@ -91,10 +91,13 @@ func TestDeterministicFitKeepsRetainedWindowStableWhileGrowing(t *testing.T) {
 	budget := EstimateMessagesTokens(msgs) - perRow*20
 
 	firstRetained := func(out []ContextMessage) string {
-		if len(out) == 0 {
-			return ""
+		prefix := strings.Repeat("x", 90)
+		for _, m := range out {
+			if strings.HasPrefix(m.Content, prefix) {
+				return m.Content
+			}
 		}
-		return out[0].Content
+		return ""
 	}
 
 	// Give each row distinct content so a moved window is detectable.
@@ -104,6 +107,9 @@ func TestDeterministicFitKeepsRetainedWindowStableWhileGrowing(t *testing.T) {
 
 	base := DeterministicFitWithReserve(cfg, msgs, budget, 0)
 	baseHead := firstRetained(base)
+	if baseHead == "" {
+		t.Fatal("base retained window contained no history row")
+	}
 	moves := 0
 	grown := msgs
 	for turn := 0; turn < 20; turn++ {

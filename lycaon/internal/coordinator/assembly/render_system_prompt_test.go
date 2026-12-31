@@ -59,16 +59,32 @@ func TestReviewEvidenceUnitsRenderOnTheReviewSurface(t *testing.T) {
 	engine := &AssemblyEngine{}
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{Prompts: pe, Selection: &selectionFixture{}}))
 	sess := &api.Session{ID: "review", AgentType: "coordinator", Posture: api.SessionPostureVet, WorkspacePath: t.TempDir()}
-	frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{
+	reviewFrame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{
 		PhaseCoordinatorSurface: "review_adjudicate",
 		AllowedAgents:           []string{"skeptic", "web-researcher"},
 	}}
 	surface := testPromptSurface(engine)
-	_, err := surface.renderCoordinatorStablePrompt(t.Context(), pe, "", sess, frame, nil, nil,
+	reviewOut, err := surface.renderCoordinatorStablePrompt(t.Context(), pe, "", sess, reviewFrame, nil, nil,
 		map[string]any{"project_dir": sess.WorkspacePath})
 	testutil.FailErr(t, "render review evidence units", err)
-	if profile, _ := surface.coordinatorProfile(t.Context(), sess, frame, nil, nil); profile.SurfaceID != "review_adjudicate" {
+	if profile, _ := surface.coordinatorProfile(t.Context(), sess, reviewFrame, nil, nil); profile.SurfaceID != "review_adjudicate" {
 		t.Fatalf("surface = %q, want review_adjudicate", profile.SurfaceID)
+	}
+	// Selected review_adjudicate mode contribution must appear in the rendered prompt.
+	if !strings.Contains(reviewOut, "## Review adjudication") || !strings.Contains(reviewOut, "submit_verdict") {
+		t.Fatalf("review_adjudicate standing prompt missing review mode contribution:\n%s", reviewOut)
+	}
+
+	// Excluded control: implement_investigate does not render the review adjudication mode contribution.
+	investigateSess := &api.Session{ID: "investigate", AgentType: "coordinator", Posture: api.SessionPostureBuild, WorkspacePath: sess.WorkspacePath}
+	investigateFrame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{
+		PhaseCoordinatorSurface: "implement_investigate",
+	}}
+	investigateOut, err := testPromptSurface(engine).renderCoordinatorStablePrompt(t.Context(), pe, "", investigateSess, investigateFrame, nil, nil,
+		map[string]any{"project_dir": investigateSess.WorkspacePath})
+	testutil.FailErr(t, "render investigate control", err)
+	if strings.Contains(investigateOut, "## Review adjudication") {
+		t.Fatalf("implement_investigate control must not include review_adjudicate mode contribution")
 	}
 }
 

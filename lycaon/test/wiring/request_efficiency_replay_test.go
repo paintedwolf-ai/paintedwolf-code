@@ -142,6 +142,7 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 
 	projReq := req
 	projReq.Model = "claude-sonnet-4-5"
+	projReq.MaxTokens = 8192
 	projReq.Debug.SessionID = sessionID
 
 	proj := providerwire.ProjectPromptCacheForRoute("", projReq, policy, modelinfo.ModelCapabilities{})

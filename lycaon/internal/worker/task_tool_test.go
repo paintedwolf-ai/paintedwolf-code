@@ -288,8 +288,8 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 		t.Helper()
 		got, err := records.Worker(ctx, coord, planned.WorkerID)
 		testutil.FailErr(t, "planned worker after "+stage, err)
-		if got.Name != "planned-one" {
-			t.Fatalf("planned worker after %s = %q, want planned-one", stage, got.Name)
+		if got.Name != "planned-one" || got.Charter.Goal != "planned work" || len(got.Charter.DoneWhen) != 1 || got.Charter.DoneWhen[0] != "done" {
+			t.Fatalf("planned worker after %s = %+v, want unchanged name and charter", stage, got)
 		}
 	}
 	callTask := func(callID, name string) (string, error) {

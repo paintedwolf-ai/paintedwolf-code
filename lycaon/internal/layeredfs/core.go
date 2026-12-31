@@ -221,18 +221,21 @@ type deletedState struct {
 }
 
 type openHandle struct {
-	id       HandleID
-	viewID   string
-	nodeID   NodeID
-	gen      Generation
-	qpath    QualifiedPath
-	layer    LayerSource
-	flags    OpenFlags
-	isDir    bool
-	closed   bool
-	refs     int
-	file     *os.File
-	roReader ReadSeekCloser
+	id            HandleID
+	viewID        string
+	nodeID        NodeID
+	gen           Generation
+	qpath         QualifiedPath
+	layer         LayerSource
+	flags         OpenFlags
+	isDir         bool
+	closed        bool
+	refs          int
+	file          *os.File
+	roReader      ReadSeekCloser
+	openEpochBoot string
+	openEpochVal  uint64
+	hasOpenEpoch  bool
 }
 
 type dirCookieState struct {

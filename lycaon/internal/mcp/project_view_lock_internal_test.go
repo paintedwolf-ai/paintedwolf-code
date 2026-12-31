@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
@@ -16,7 +17,7 @@ import (
 // observe the row the rollback removes.
 func TestProjectViewNeverObservesRollbackTransient(t *testing.T) {
 	configtest.Overlay(t, map[config.Rel]string{
-		config.DistroMCP: "providers:\n  - id: p1\n    command: \"true\"\n    args: []\n    enabled: false\n",
+		config.DistroMCP: "providers:\n  - id: p1\n    url: \"https://example.invalid/mcp\"\n    enabled: false\n",
 	})
 
 	statePath := t.TempDir()
@@ -63,6 +64,12 @@ func TestProjectViewNeverObservesRollbackTransient(t *testing.T) {
 		readerResult <- r.Catalog.projectView(context.Background(), projectDir)
 	}()
 	<-readerAboutToRead
+	select {
+	case view := <-readerResult:
+		close(proceedValidate)
+		t.Fatalf("projectView returned before writer released lock (view=%+v)", view)
+	case <-time.After(50 * time.Millisecond):
+	}
 
 	close(proceedValidate) // Let Validate fail and the write roll back.
 

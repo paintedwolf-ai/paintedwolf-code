@@ -67,13 +67,17 @@ fn enumerate(include_software: bool) -> Result<Vec<Gpu>> {
             .unwrap_or_default();
         gpus.push(Gpu {
             index: gpus.len(),
-            key: format!("{} {} {address}", identity.name, identity.fingerprint),
+            key: gpu_hardware_key(&identity.name, &identity.fingerprint, &address),
             name: identity.name,
             pci_address,
             device,
         });
     }
     Ok(gpus)
+}
+
+fn gpu_hardware_key(name: &str, fingerprint: &str, address: &str) -> String {
+    format!("{name} {fingerprint} {address}")
 }
 
 /// Run `f`, turning a Burn panic into an error naming `what`.
@@ -140,24 +144,48 @@ mod tests {
             assert_eq!(gpu.index, i);
             assert!(gpu.key.starts_with(&gpu.name), "{}", gpu.key);
         }
+        // Synthetic identities with identical name must separate changed fingerprint or PCI slot.
+        let base = gpu_hardware_key("RTX 4090", "fp-1", "0000:01:00.0");
+        assert_eq!(base, gpu_hardware_key("RTX 4090", "fp-1", "0000:01:00.0"));
+        assert_ne!(base, gpu_hardware_key("RTX 4090", "fp-2", "0000:01:00.0"));
+        assert_ne!(base, gpu_hardware_key("RTX 4090", "fp-1", "0000:02:00.0"));
+        assert_ne!(base, gpu_hardware_key("RTX 4090", "fp-1", ""));
+        assert_eq!(
+            gpu_hardware_key("RTX 4090", "fp-1", ""),
+            gpu_hardware_key("RTX 4090", "fp-1", "")
+        );
     }
 
     #[test]
     fn devices_can_be_listed_while_one_computes() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
         let gpu = test_gpu();
         let listed = enumerate(true).unwrap().len();
+        let start = Barrier::new(2);
+        let computed = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             let listing = scope.spawn(|| {
+                start.wait();
                 for _ in 0..64 {
                     assert_eq!(enumerate(true).unwrap().len(), listed);
                 }
             });
-            while !listing.is_finished() {
+            start.wait();
+            loop {
                 let one = Tensor::<1>::ones([1], (&gpu.device, DType::F32));
                 let sum = (one.clone() + one).into_data().try_to_vec::<f32>().unwrap();
                 assert_eq!(sum, [2.0]);
+                let done = computed.fetch_add(1, Ordering::Relaxed) + 1;
+                if done >= 1 && listing.is_finished() {
+                    break;
+                }
             }
+            listing.join().unwrap();
         });
+        assert!(computed.load(Ordering::Relaxed) >= 1);
     }
 
     #[test]

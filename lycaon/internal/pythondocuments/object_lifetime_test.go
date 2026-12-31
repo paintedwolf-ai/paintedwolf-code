@@ -317,6 +317,9 @@ func TestOverlayDirFdUtimensAndReadObjectLifetime(t *testing.T) {
 			t.Fatalf("settled %s mtime = %v, want %v", chk.rel, info.ModTime().UTC(), chk.want)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(sub, "empty_dir")); !os.IsNotExist(err) {
+		t.Fatalf("settled rmdir left empty_dir on disk: %v", err)
+	}
 }
 
 func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {

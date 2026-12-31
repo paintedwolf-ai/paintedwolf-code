@@ -64,11 +64,12 @@ func ParseLock(source string, data []byte) (LockFile, error) {
 // DiscoverContentForState builds a candidate from device state and project disables.
 func DiscoverContentForState(device DeviceState, projectDisabled []string) ([]PackContent, DesiredState, DesiredProvenance, error) {
 	merged, prov := MergeDesired(device.Desired, projectDisabled)
-	deviceLock := device.Lock
-	normalizeLock(&deviceLock)
-	if err := ValidateLock(deviceLock); err != nil {
+	if err := ValidateLock(device.Lock); err != nil {
 		return nil, DesiredState{}, DesiredProvenance{}, fmt.Errorf("device lock: %w", err)
 	}
+	deviceLock := device.Lock
+	deviceLock.Packages = append([]LockedPackage(nil), device.Lock.Packages...)
+	normalizeLock(&deviceLock)
 	if err := validateDesiredLock(merged, deviceLock); err != nil {
 		return nil, DesiredState{}, DesiredProvenance{}, err
 	}

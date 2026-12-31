@@ -63,6 +63,24 @@ phases:
     terminal: true
 `
 
+func TestModePathsResolvesExtendsAcrossSiblingPaths(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "base.yaml")
+	childPath := filepath.Join(dir, "child.yaml")
+	testutil.FailErr(t, "write base workflow", os.WriteFile(basePath, []byte(thirdPartyGolden), 0o600))
+	testutil.FailErr(t, "write child workflow", os.WriteFile(childPath, []byte("id: custom-child\nversion: 1.0.0\nname: Custom child\nextends: custom-lite@1.0.0\n"), 0o600))
+
+	diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{
+		ConfigRoot: configlayout.FindModuleRoot(),
+		Mode:       workflowvalidate.ModePaths,
+		Paths:      []string{childPath, basePath},
+	})
+	testutil.FailErr(t, "ValidateCatalog", err)
+	if len(diags) != 0 {
+		t.Fatalf("a workflow could not extend one named beside it: %+v", diags)
+	}
+}
+
 func TestThirdPartyGateKitGoldenPasses(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	dir := t.TempDir()

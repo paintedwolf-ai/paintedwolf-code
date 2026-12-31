@@ -40,7 +40,7 @@ func TestLocalSourceRejectsEdgeWhitespaceBlankAndBareFileWithoutNeighborRedirect
 		"file://" + (&url.URL{Path: filepath.ToSlash(spaced)}).EscapedPath(),
 	} {
 		if _, err := normalizeInstallSource(bad); err == nil {
-			// file:// URLs with %20 pass outer normalizeInstallSource and must fail in fileSourcePath/resolveLinkedLocalSource.
+			// An escaped file URL passes this first check; the resolver below must refuse it.
 			if !strings.HasPrefix(bad, "file://") {
 				t.Fatalf("normalizeInstallSource(%q) unexpectedly succeeded", bad)
 			}

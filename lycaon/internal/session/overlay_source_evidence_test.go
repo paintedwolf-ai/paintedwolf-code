@@ -462,22 +462,8 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		return rev, rootDigest
 	})
 
-	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
-	testutil.FailErr(t, "CreateChild", err)
-	child.WorkspacePath = primary
-	child.ProjectID = testdbseed.DefaultProjectID
-
-	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, ChildSessionID: child.ID,
-		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &scope,
-	})
-	testutil.FailErr(t, "EnqueueWithProjectID", err)
-	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
-	task, ok := qReads.Get(jobID)
-	if !ok || task == nil {
-		t.Fatalf("expected task %s in queue", jobID)
-	}
+	child, task := enqueueOverlayWorker(t, ctx, sessionStore, q, qReads, parent, primary, overlay, scope)
+	jobID := task.ID
 
 	// A second worker on an unrelated root verifies repochange root isolation.
 	other := provisionUnrelatedWorker(t, ctx, sessionStore, mgr, q, qReads, reg, parent, rev, rootDigest)
@@ -520,19 +506,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
-	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
-	testutil.FailErr(t, "load retained source results", err)
-	if len(runs) == 0 {
-		t.Fatal("worker verification was not retained")
-	}
-	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
-	testutil.FailErr(t, "inspect worker proof", err)
-	if proofFresh.Changed == nil || proofFresh.Changed.Empty() {
-		t.Fatal("dirty overlay did not create a validation obligation")
-	}
-	if status, _, _ := workercompletion.SourceEvidenceView(proofFresh); status != workercompletion.EvidenceStatusSatisfied {
-		t.Fatalf("expected unobserved lower change to preserve a satisfied source proof, got %s", status)
-	}
+	assertSourceProofSatisfied(t, workerCtx, mgr, task, childHistory, curRev)
 
 	// 2. Lower source change on a dirty upper override (dirty_upper.py) via repochange.Notify stays pinned and immune.
 	testutil.FailErr(t, "WriteFile dirty lower", os.WriteFile(filepath.Join(primary, "dirty_upper.py"), []byte("x = 999\n"), 0o644))
@@ -548,6 +522,9 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if assembled, err := mgr.Runner.Preparation.Build(workerCtx, child, child.ID, promptinput.Input{TurnKind: turnkind.User}, ""); err != nil || assembled.TrunkNotice != nil {
 		t.Fatalf("expected no trunk.changed notice for unobserved/dirty-upper paths, got err=%v notice=%+v", err, assembled.TrunkNotice)
 	}
+
+	// This check begins before the change below and ends after it.
+	overlapping := mgr.Workers.Workspaces.SnapshotVerificationStart(workerCtx, tctx)
 
 	// 3. Lower source change on observed pkg/dep.py via real repochange.Notify invalidates GateState &
 	// the source proof and queues trunk.changed.
@@ -571,8 +548,12 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		t.Fatalf("worker on unrelated root became stale: %+v", freshness)
 	}
 
-	// A second passing process still saw a stale lower dependency.
-	recordCheck("stale-rerun")
+	// A passing process that began before the change may have seen the old dependency.
+	mgr.Verification.RecordSourceRunEvidence(workerCtx, child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+		CheckID: "overlapping", IsCheck: true, Command: "selected-check", Cwd: ".",
+		Verdict: api.SourceVerdictPassed, SourceRevision: rev, SourceRootDigest: rootDigest,
+		VerificationStart: overlapping,
+	})
 	assertObservedChangeInvalidatesProof(t, workerCtx, mgr, task, childHistory, curRev, depPath)
 	assertTrunkNoticeDeliveredOnce(t, workerCtx, mgr, child)
 
@@ -601,14 +582,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		t.Fatal("private overwrite did not advance worker revision")
 	}
 	recordCheck("fresh-private")
-	runs, err = mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
-	testutil.FailErr(t, "reload worker evidence", err)
-	current := workercompletion.SourceRevision{Revision: rev, RootDigest: rootDigest}
-	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", current)
-	testutil.FailErr(t, "inspect private dependency", err)
-	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
-		t.Fatalf("fresh private verification: %s", status)
-	}
+	assertSourceProofSatisfied(t, workerCtx, mgr, task, childHistory, workercompletion.SourceRevision{Revision: rev, RootDigest: rootDigest})
 	if passed, _, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("fresh private verification did not restore the gate")
 	}
@@ -618,6 +592,62 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if mgr.Workers.Workspaces.TrackerFor(jobID) != nil {
 		t.Fatal("expected ReleaseReservations to clean up scoped tracker for jobID")
 	}
+}
+
+// assertSourceProofSatisfied checks that the retained runs still prove the changed overlay at revision.
+func assertSourceProofSatisfied(
+	t *testing.T,
+	workerCtx context.Context,
+	mgr *session.Host,
+	task *api.WorkerTask,
+	childHistory []api.Message,
+	revision workercompletion.SourceRevision,
+) {
+	t.Helper()
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", revision)
+	testutil.FailErr(t, "inspect worker proof", err)
+	if proof.Changed == nil || proof.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
+	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
+		t.Fatalf("expected a satisfied source proof, got %s", status)
+	}
+}
+
+// enqueueOverlayWorker gives parent a running worker whose private view of primary is overlay.
+func enqueueOverlayWorker(
+	t *testing.T,
+	ctx context.Context,
+	sessionStore *store.Repositories,
+	q *worker.SQLQueue,
+	qReads *worker.TaskReads,
+	parent *api.Session,
+	primary, overlay string,
+	scope api.TaskScope,
+) (*api.Session, *api.WorkerTask) {
+	t.Helper()
+	child, err := sessionStore.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "CreateChild", err)
+	child.WorkspacePath = primary
+	child.ProjectID = testdbseed.DefaultProjectID
+
+	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, ChildSessionID: child.ID,
+		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &scope,
+	})
+	testutil.FailErr(t, "EnqueueWithProjectID", err)
+	bindWorkerFixture(t, sessionStore.DB(), jobID, overlay, primary, "")
+	task, ok := qReads.Get(jobID)
+	if !ok || task == nil {
+		t.Fatalf("expected task %s in queue", jobID)
+	}
+	return child, task
 }
 
 func observeWorkerDependencies(t *testing.T, workerCtx context.Context, mgr *session.Host, jobID string, tctx tools.ToolContext) layeredfs.QualifiedPath {

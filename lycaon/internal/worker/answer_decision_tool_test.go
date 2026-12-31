@@ -28,6 +28,11 @@ func (q *answerStubQueue) Get(id string) (*api.WorkerTask, bool) {
 	return nil, false
 }
 
+func (q *answerStubQueue) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := q.Get(id)
+	return task, ok, nil
+}
+
 type answerStubResolver struct {
 	decisions sessiondecisions.Store
 	sessionID string

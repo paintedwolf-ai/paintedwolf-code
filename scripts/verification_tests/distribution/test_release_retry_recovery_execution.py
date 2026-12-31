@@ -206,29 +206,118 @@ class ReleaseRetryRecoveryTests(unittest.TestCase):
                     second_gen = identity(second_receipt)
                     self.assertEqual(second["generation"], second_gen)
                     self.assertEqual(second["previous"], first_gen)
+                    self.assertEqual(transport.current(state_key)["generation"], second["generation"])
                     pending = transport.current(pending_key)
                     self.assertEqual(pending["state"], "completed")
                     self.assertEqual(pending["plan"]["generation"], second_gen)
                     self.assertEqual(pending["plan"]["expected"], first_gen)
 
+    def run_publish_with_real_companion(self, family: str, version: str, transport: RehearsalOrigin, tag: str,
+                                        catalog: Path, private: Path, inputs_dir: Path):
+        root = self.work / f"staged-real-{family}-{tag}"
+        offer_dir = root / "preview" / family
+        withdrawal_dir = root / "preview" / f"{family}-withdrawal"
+        selected = manifest(family, inputs_dir, version=version)
+        receipt = native_repositories.assemble(
+            family, selected, inputs_dir, offer_dir, "preview",
+            catalog, private, rehearsal=True, package=PACKAGE,
+        )
+        (offer_dir / "generation.json").write_bytes(encoded(receipt))
+        empty_manifest = {**selected, "packages": []}
+        withdrawal_receipt = native_repositories.assemble(
+            family, empty_manifest, inputs_dir, withdrawal_dir, "preview",
+            catalog, private, rehearsal=True, package=PACKAGE, architectures=["amd64"],
+        )
+        (withdrawal_dir / "generation.json").write_bytes(encoded(withdrawal_receipt))
+        index = [
+            {"name": f"preview/{family}", "family": family},
+            {"name": f"preview/{family}-withdrawal", "family": family},
+        ]
+        (root / "generations.json").write_text(json.dumps(index, indent=2) + "\n")
+        artifacts = self.work / f"artifacts-real-{family}-{tag}"
+        artifacts.mkdir(exist_ok=True)
+
+        def fake_public_packages(art_dir, ver, fam, plat=None):
+            if fam != family:
+                return {}
+            result = {}
+            for pkg in receipt["packages"]:
+                name = Path(pkg["file"]).name
+                result[name] = {
+                    "path": offer_dir / pkg["file"],
+                    "sha256": pkg["sha256"],
+                    "goarch": "amd64",
+                    "architecture": "x86_64",
+                }
+            return result
+
+        real_plan = release_repositories.plan
+
+        def single_family_plan(art_dir, ver, src, plat=None, *, read_version=None, families=None):
+            return real_plan(art_dir, ver, src, plat, read_version=read_version, families={family})
+
+        with patch.object(release_repositories, "public_packages", side_effect=fake_public_packages), \
+                patch.object(release_repositories, "plan", side_effect=single_family_plan):
+            return release_repositories.publish(
+                [root],
+                artifacts,
+                version,
+                SOURCE,
+                ["preview"],
+                ORIGIN,
+                lambda _source: None,
+                rehearsal=True,
+                catalog=catalog,
+                storage_prefix=PREFIX,
+                transport=transport,
+            ), receipt, withdrawal_receipt
+
     def test_publish_refuses_foreign_pending_plan_after_current_upload(self):
-        native_tools("rpm", "rpmkeys", "gpg")
+        native_tools("dpkg-deb", "apt-ftparchive", "rpm", "rpmsign", "rpmkeys", "createrepo_c", "gpg", "gpgv")
+        catalog = ephemeral(self.work / "real-trust")
+        private = catalog.parent / "rehearsal-secret.asc"
+        inputs_dir = inputs(self.work / "real-inputs")
         for family in ("deb", "rpm", "pacman"):
             state_key = (f"{PREFIX}/channels/pacman/preview/x86_64/current.json"
                          if family == "pacman" else f"{PREFIX}/channels/{family}/preview/current.json")
             pending_key = state_key.removesuffix("current.json") + "pending.json"
+            channel_prefix = f"{PREFIX}/channels/"
             with self.subTest(family=family):
                 transport = RehearsalOrigin()
                 transport.fail_readback = "/current.json"
                 with self.assertRaises(OSError):
-                    self.run_publish(family, "0.0.1", transport, "foreign-v1-fail")
+                    if family == "pacman":
+                        self.run_publish(family, "0.0.1", transport, "foreign-v1-fail")
+                    else:
+                        self.run_publish_with_real_companion(
+                            family, "0.0.1", transport, "foreign-v1-fail", catalog, private, inputs_dir
+                        )
                 self.assertEqual(transport.current(pending_key)["state"], "pending")
                 self.assertIsNotNone(transport.current(state_key))
                 transport.fail_readback = None
-                before = dict(transport.objects)
+                before_keys = set(transport.objects)
+                before_channels = {k: v for k, v in transport.objects.items() if k.startswith(channel_prefix)}
                 with self.assertRaisesRegex(ValueError, "requires exact operation recovery"):
-                    self.run_publish(family, "0.0.2", transport, "foreign-v2-refused")
-                self.assertEqual(transport.objects, before)
+                    if family == "pacman":
+                        self.run_publish(family, "0.0.2", transport, "foreign-v2-refused")
+                    else:
+                        self.run_publish_with_real_companion(
+                            family, "0.0.2", transport, "foreign-v2-refused", catalog, private, inputs_dir
+                        )
+                after_channels = {k: v for k, v in transport.objects.items() if k.startswith(channel_prefix)}
+                self.assertEqual(after_channels, before_channels)
+                added = set(transport.objects) - before_keys
+                if family == "pacman":
+                    self.assertEqual(added, set())
+                else:
+                    # Immutable companion retention precedes channel activation refusal,
+                    # leaving every protected channel object byte-for-byte unchanged.
+                    self.assertTrue(added)
+                    self.assertTrue(any(k.startswith(f"{PREFIX}/generations/") for k in added))
+                    self.assertTrue(any(k.startswith(f"{PREFIX}/withdrawal-generations/") for k in added))
+                    self.assertTrue(
+                        all(k.startswith((f"{PREFIX}/generations/", f"{PREFIX}/withdrawal-generations/")) for k in added)
+                    )
 
 
 class WithdrawalRetryRecoveryTests(unittest.TestCase):
@@ -837,10 +926,16 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                         )
                         self.assertEqual(s_next["version"], "1.2.4")
                     else:
-                        d_next = self.work / f"eu-next-pacman-{step_index}"
-                        shutil.copytree(d2, d_next)
-                        r_next = {**r2, "version": "0.0.3"}
-                        (d_next / "generation.json").write_bytes(encoded(r_next))
+                        r_next, d_next = self._resign_pacman_fixture(
+                            d2,
+                            self.work / f"eu-next-pacman-{step_index}",
+                            version="0.0.3",
+                            keep_package_sig=True,
+                            gzip_mtime=1700000000 + step_index + 1,
+                        )
+                        next_db = next(d_next.rglob("*.db")).read_bytes()
+                        halted_db = next(d2.rglob("*.db")).read_bytes()
+                        self.assertNotEqual(next_db, halted_db, "next pacman fixture must have distinct signed .db bytes")
                         s_next = pacman_r2.publish_r2(
                             r_next, d_next, catalog, PREFIX, ORIGIN, active["generation"], True, transport=origin
                         )
@@ -922,8 +1017,17 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "retained generation|pending activation"):
             repository_withdrawal.prepare(plan, base_url=ORIGIN, transport=origin, **options)
 
-    def _resign_pacman_fixture(self, source_dir: Path, dest_dir: Path) -> tuple[dict, Path]:
+    def _resign_pacman_fixture(
+        self,
+        source_dir: Path,
+        dest_dir: Path,
+        *,
+        version: str | None = None,
+        keep_package_sig: bool = False,
+        gzip_mtime: int | None = None,
+    ) -> tuple[dict, Path]:
         import base64
+        import gzip
         import io
         import tarfile
         from scripts.linux_release.openpgp import selection
@@ -932,19 +1036,27 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
 
         shutil.copytree(source_dir, dest_dir)
         receipt = json.loads((dest_dir / "generation.json").read_text())
+        if version is not None:
+            receipt["version"] = version
         signer, _ = selection(self.catalog, True)
         repo = receipt["repository"]
 
         pkg_name = receipt["packages"][0]["file"]
         pkg_path = dest_dir / pkg_name
         pkg_sig_path = dest_dir / (pkg_name + ".sig")
-        pacman_repository.binary_signature(pkg_path, pkg_sig_path, self.catalog, self.private, True)
+        if not keep_package_sig:
+            pacman_repository.binary_signature(pkg_path, pkg_sig_path, self.catalog, self.private, True)
         new_pgpsig = base64.b64encode(pkg_sig_path.read_bytes()).decode("ascii")
 
         for suffix in ("db", "files"):
             archive_path = dest_dir / f"{repo}.{suffix}.tar.gz"
             buf = io.BytesIO()
-            with tarfile.open(archive_path, "r:gz") as zin, tarfile.open(fileobj=buf, mode="w:gz") as zout:
+            gz_kwargs = {"filename": "", "mode": "wb", "fileobj": buf}
+            if gzip_mtime is not None:
+                gz_kwargs["mtime"] = gzip_mtime
+            with tarfile.open(archive_path, "r:gz") as zin, \
+                 gzip.GzipFile(**gz_kwargs) as gzout, \
+                 tarfile.open(fileobj=gzout, mode="w") as zout:
                 for member in zin.getmembers():
                     data = zin.extractfile(member).read() if member.isfile() else None
                     if data is not None and member.name.endswith("/desc"):
@@ -1017,6 +1129,16 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
                         self.assertEqual(origin.objects, before)
+                for label, bad_marker in (
+                    ("format_version", {**pending, "format_version": 2}),
+                    ("extra_field", {**pending, "unexpected": True}),
+                ):
+                    with self.subTest(malformed_envelope=label):
+                        origin.objects[pending_key] = encoded(bad_marker)
+                        before = dict(origin.objects)
+                        with self.assertRaises(ValueError):
+                            repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                        self.assertEqual(origin.objects, before)
                 origin.objects[pending_key] = encoded(pending)
                 rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
                 repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
@@ -1024,6 +1146,324 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                 self.assertEqual(origin.current(pending_key)["state"], "completed")
                 self.assertEqual(origin.current(pending_key)["plan"]["operation"], "withdraw")
                 self._public_index_offers_version("rpm", origin, identity(empty), identity(offer))
+
+    def test_halt_refuses_corrupt_pending_marker_on_pre_current_abort_and_rereads_before_writes(self):
+        old_dir, offer_dir = self.work / "abort-old", self.work / "abort-offer"
+        old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                           self.inputs, old_dir, "preview", self.catalog, self.private,
+                                           rehearsal=True, package=PACKAGE)
+        offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                             self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        origin.fail_after_put = pending_key
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                      True, transport=origin)
+        origin.fail_after_put = None
+        pending = origin.current(pending_key)
+        self.assertEqual(pending["state"], "pending")
+
+        # Corrupt activation_sha256 or outer envelope must refuse in prepare with zero writes.
+        for label, bad_marker in (
+            ("activation_sha256", {**pending, "plan": {**pending["plan"], "activation_sha256": "0" * 64}}),
+            ("format_version", {**pending, "format_version": 2}),
+            ("extra_field", {**pending, "extra": 1}),
+        ):
+            with self.subTest(pre_current_corrupt=label):
+                origin.objects[pending_key] = encoded(bad_marker)
+                before = dict(origin.objects)
+                with self.assertRaises(ValueError):
+                    repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                self.assertEqual(origin.objects, before)
+
+        # Valid prepare followed by pending drift before apply must refuse before writing tombstones.
+        origin.objects[pending_key] = encoded(pending)
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        origin.objects[pending_key] = encoded({**pending, "plan": {**pending["plan"], "activation_sha256": "f" * 64}})
+        before_apply = dict(origin.objects)
+        with self.assertRaises(ValueError):
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.objects, before_apply)
+
+    def test_halt_abort_refuses_disappeared_pending_changed_active_before_writes_and_names_damaged_record(self):
+        old_dir, offer_dir, newer_dir = self.work / "ab2-old", self.work / "ab2-offer", self.work / "ab2-newer"
+        old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                           self.inputs, old_dir, "preview", self.catalog, self.private,
+                                           rehearsal=True, package=PACKAGE)
+        offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                             self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        newer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.4"),
+                                             self.inputs, newer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        state_key = f"{PREFIX}/channels/rpm/preview/current.json"
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        origin.fail_after_put = pending_key
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                      True, transport=origin)
+        origin.fail_after_put = None
+        pending = origin.current(pending_key)
+        self.assertEqual(pending["state"], "pending")
+
+        # 1. Damaged pending record (wrong shape, non-JSON, non-object) stops the halt naming the record
+        # without advising removal; foreign origin/prefix is not called damaged.
+        for label, raw_bytes in (
+            ("wrong_format_version", encoded({**pending, "format_version": 2})),
+            ("non_json", b"{not-json"),
+            ("non_object", b"[]\n"),
+        ):
+            with self.subTest(damaged=label):
+                origin.objects[pending_key] = raw_bytes
+                before_damaged = dict(origin.objects)
+                with self.assertRaises(ValueError) as damaged_exc:
+                    repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                self.assertEqual(origin.objects, before_damaged)
+                msg = str(damaged_exc.exception)
+                self.assertIn(pending_key, msg)
+                self.assertIn("damaged", msg.lower())
+                self.assertNotIn("remove", msg.lower())
+
+        for label, foreign_field in (
+            ("other_prefix", {"storage_prefix": "other/prefix"}),
+            ("other_base_url", {"base_url": "https://other.example.invalid"}),
+        ):
+            with self.subTest(foreign=label):
+                origin.objects[pending_key] = encoded({**pending, "plan": {**pending["plan"], **foreign_field}})
+                before_foreign = dict(origin.objects)
+                with self.assertRaises(ValueError) as foreign_exc:
+                    repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+                self.assertEqual(origin.objects, before_foreign)
+                msg = str(foreign_exc.exception)
+                self.assertIn(pending_key, msg)
+                self.assertNotIn("damaged", msg.lower())
+                self.assertNotIn("remove", msg.lower())
+
+        # Restore valid pending and prepare abort rows.
+        origin.objects[pending_key] = encoded(pending)
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        saved_state = origin.objects[state_key]
+
+        # 2. Disappeared pending record between prepare and apply must refuse with "prepare again" and zero writes.
+        del origin.objects[pending_key]
+        before_missing = dict(origin.objects)
+        with self.assertRaises(ValueError) as missing_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.objects, before_missing)
+        self.assertIn(pending_key, str(missing_exc.exception))
+        self.assertIn("prepare again", str(missing_exc.exception))
+        self.assertNotIn("needs a retry", str(missing_exc.exception))
+
+        # 3. Active state changed between prepare and apply must refuse with "prepare again" and zero writes.
+        origin.objects[pending_key] = encoded(pending)
+        newer_active = {
+            **origin.current(state_key),
+            "generation": identity(newer),
+            "version": "1.2.4",
+            "previous": identity(old),
+        }
+        origin.objects[state_key] = encoded(newer_active)
+        before_active_drift = dict(origin.objects)
+        with self.assertRaises(ValueError) as active_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.objects, before_active_drift)
+        self.assertIn(state_key, str(active_exc.exception))
+        self.assertIn("prepare again", str(active_exc.exception))
+        self.assertNotIn("needs a retry", str(active_exc.exception))
+        origin.objects[state_key] = saved_state
+
+    def test_halt_abort_rechecks_after_download_reports_per_family_steps_and_resumes_first_release_after_markers(self):
+        # 1. State changes during download (for both deb and rpm) -> refused before first write.
+        for family in ("deb", "rpm"):
+            with self.subTest(download_drift_family=family):
+                old_dir = self.work / f"dl-old-{family}"
+                offer_dir = self.work / f"dl-offer-{family}"
+                old = native_repositories.assemble(family, manifest(family, self.inputs, version="1.2.2"),
+                                                   self.inputs, old_dir, "preview", self.catalog, self.private,
+                                                   rehearsal=True, package=PACKAGE)
+                offer = native_repositories.assemble(family, manifest(family, self.inputs, version="1.2.3"),
+                                                     self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                                     rehearsal=True, package=PACKAGE)
+                plan = halt_distribution("1.2.3", None, channels=("preview",))
+                pending_key = f"{PREFIX}/channels/{family}/preview/pending.json"
+                origin = RehearsalOrigin()
+                options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+                repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+                origin.fail_after_put = pending_key
+                with self.assertRaises(OSError):
+                    repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                              True, transport=origin)
+                origin.fail_after_put = None
+                rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+
+                mutated = {"done": False}
+                def drifting_fetch(base_url, row, directory):
+                    origin.fetch(base_url, row, directory)
+                    if not mutated["done"]:
+                        mutated["done"] = True
+                        del origin.objects[pending_key]
+
+                with self.assertRaises(ValueError) as exc:
+                    repository_withdrawal.apply(rows, ORIGIN, fetch=drifting_fetch, **options)
+                self.assertIn("prepare again", str(exc.exception))
+                self.assertNotIn(f"{PREFIX}/withdrawn/{identity(offer)}.json", origin.objects)
+
+        # 2. Two families (deb + rpm): one stale, one healthy -> healthy one is stopped;
+        # when one is stale and one has an upload failure, error names both steps.
+        deb_old_dir, deb_offer_dir = self.work / "two-deb-old", self.work / "two-deb-offer"
+        rpm_old_dir, rpm_offer_dir = self.work / "two-rpm-old", self.work / "two-rpm-offer"
+        deb_old = native_repositories.assemble("deb", manifest("deb", self.inputs, version="1.2.2"),
+                                               self.inputs, deb_old_dir, "preview", self.catalog, self.private,
+                                               rehearsal=True, package=PACKAGE)
+        deb_offer = native_repositories.assemble("deb", manifest("deb", self.inputs, version="1.2.3"),
+                                                 self.inputs, deb_offer_dir, "preview", self.catalog, self.private,
+                                                 rehearsal=True, package=PACKAGE)
+        rpm_old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                               self.inputs, rpm_old_dir, "preview", self.catalog, self.private,
+                                               rehearsal=True, package=PACKAGE)
+        rpm_offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                                 self.inputs, rpm_offer_dir, "preview", self.catalog, self.private,
+                                                 rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        deb_pending_key = f"{PREFIX}/channels/deb/preview/pending.json"
+        rpm_pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        for fam, old_rec, old_d, offer_rec, offer_d, p_key in (
+            ("deb", deb_old, deb_old_dir, deb_offer, deb_offer_dir, deb_pending_key),
+            ("rpm", rpm_old, rpm_old_dir, rpm_offer, rpm_offer_dir, rpm_pending_key),
+        ):
+            repository_r2.publish_r2(old_rec, old_d, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+            origin.fail_after_put = p_key
+            with self.assertRaises(OSError):
+                repository_r2.publish_r2(offer_rec, offer_d, self.catalog, PREFIX, ORIGIN, identity(old_rec),
+                                          True, transport=origin)
+            origin.fail_after_put = None
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+        saved_origin = dict(origin.objects)
+
+        # Case 2a: rpm stale (pending gone), deb healthy -> deb is stopped, error says prepare again for rpm.
+        del origin.objects[rpm_pending_key]
+        with self.assertRaises(ValueError) as one_stale_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        self.assertEqual(origin.current(deb_pending_key)["state"], "completed")
+        self.assertIn(f"{PREFIX}/withdrawn/{identity(deb_offer)}.json", origin.objects)
+        self.assertNotIn(f"{PREFIX}/withdrawn/{identity(rpm_offer)}.json", origin.objects)
+        self.assertIn("prepare again", str(one_stale_exc.exception))
+        self.assertIn("rpm preview", str(one_stale_exc.exception))
+        self.assertNotIn("needs a retry", str(one_stale_exc.exception))
+
+        # Case 2b: rpm stale + deb upload error -> error names both steps with their families.
+        origin.objects = dict(saved_origin)
+        del origin.objects[rpm_pending_key]
+        origin.fail_before_put = f"{PREFIX}/withdrawn/{identity(deb_offer)}.json"
+        with self.assertRaises(ValueError) as both_exc:
+            repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+        origin.fail_before_put = None
+        msg = str(both_exc.exception)
+        self.assertIn("prepare again", msg)
+        self.assertIn("retry", msg)
+        self.assertIn("rpm preview", msg)
+        self.assertIn("deb preview", msg)
+
+        # 3. F3: first-release abort breaks off after writing withdrawal markers,
+        # then prepare + apply again finish in the stopped state.
+        for family in ("deb", "rpm"):
+            with self.subTest(first_release_f3=family):
+                f3_origin = RehearsalOrigin()
+                f3_options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=f3_origin)
+                offer_dir = self.work / f"f3-offer-{family}"
+                empty_dir = self.work / f"f3-empty-{family}"
+                offer = native_repositories.assemble(family, manifest(family, self.inputs, version="1.2.3"),
+                                                     self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                                     rehearsal=True, package=PACKAGE)
+                empty = native_repositories.assemble(
+                    family,
+                    {"format_version": 1, "source_commit": offer["source_commit"], "version": "1.2.3", "packages": []},
+                    self.inputs, empty_dir, "preview", self.catalog, self.private,
+                    rehearsal=True, architectures=["amd64"],
+                )
+                release_repositories.retain_withdrawal(
+                    empty, offer, empty_dir, ORIGIN, lambda _s: None, **f3_options
+                )
+                state_key = f"{PREFIX}/channels/{family}/preview/current.json"
+                pending_key = f"{PREFIX}/channels/{family}/preview/pending.json"
+                ver_marker_key = f"{PREFIX}/withdrawn-versions/{family}/preview/all/1.2.3.json"
+                f3_origin.fail_after_put = pending_key
+                with self.assertRaises(OSError):
+                    repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=f3_origin)
+                f3_origin.fail_after_put = None
+                self.assertIsNone(f3_origin.current(state_key))
+
+                rows1 = repository_withdrawal.prepare(plan, base_url=ORIGIN, **f3_options)
+                f3_origin.fail_after_put = ver_marker_key
+                with self.assertRaises(ValueError):
+                    repository_withdrawal.apply(rows1, ORIGIN, fetch=f3_origin.fetch, **f3_options)
+                f3_origin.fail_after_put = None
+                self.assertIn(f"{PREFIX}/withdrawn/{identity(offer)}.json", f3_origin.objects)
+                self.assertIn(ver_marker_key, f3_origin.objects)
+                self.assertIsNone(f3_origin.current(state_key))
+
+                rows2 = repository_withdrawal.prepare(plan, base_url=ORIGIN, **f3_options)
+                repository_withdrawal.apply(rows2, ORIGIN, fetch=f3_origin.fetch, **f3_options)
+                self.assertEqual(f3_origin.current(state_key)["generation"], identity(empty))
+                self.assertEqual(f3_origin.current(state_key)["packages"], [])
+                self.assertEqual(f3_origin.current(pending_key)["state"], "completed")
+                self._public_index_offers_version(family, f3_origin, identity(empty), identity(offer))
+
+    def test_halt_storage_read_error_reports_retry_with_key_and_not_damaged(self):
+        old_dir, offer_dir = self.work / "serr-old", self.work / "serr-offer"
+        old = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.2"),
+                                           self.inputs, old_dir, "preview", self.catalog, self.private,
+                                           rehearsal=True, package=PACKAGE)
+        offer = native_repositories.assemble("rpm", manifest("rpm", self.inputs, version="1.2.3"),
+                                             self.inputs, offer_dir, "preview", self.catalog, self.private,
+                                             rehearsal=True, package=PACKAGE)
+        plan = halt_distribution("1.2.3", None, channels=("preview",))
+        pending_key = f"{PREFIX}/channels/rpm/preview/pending.json"
+        origin = RehearsalOrigin()
+        options = dict(rehearsal=True, catalog=self.catalog, storage_prefix=PREFIX, transport=origin)
+        repository_r2.publish_r2(old, old_dir, self.catalog, PREFIX, ORIGIN, None, True, transport=origin)
+        origin.fail_after_put = pending_key
+        with self.assertRaises(OSError):
+            repository_r2.publish_r2(offer, offer_dir, self.catalog, PREFIX, ORIGIN, identity(old),
+                                      True, transport=origin)
+        origin.fail_after_put = None
+        rows = repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+
+        real_current = origin.current
+        def failing_pending_read(key, directory):
+            if key == pending_key:
+                raise ValueError("cannot establish authenticated repository activation state")
+            return real_current(key, directory)
+
+        with patch.object(origin, "current", side_effect=failing_pending_read):
+            before_prep = dict(origin.objects)
+            with self.assertRaises(ValueError) as prep_exc:
+                repository_withdrawal.prepare(plan, base_url=ORIGIN, **options)
+            self.assertEqual(origin.objects, before_prep)
+            prep_msg = str(prep_exc.exception)
+            self.assertIn(pending_key, prep_msg)
+            self.assertIn("retry", prep_msg.lower())
+            self.assertNotIn("damaged", prep_msg.lower())
+
+            before_apply = dict(origin.objects)
+            with self.assertRaises(ValueError) as apply_exc:
+                repository_withdrawal.apply(rows, ORIGIN, fetch=origin.fetch, **options)
+            self.assertEqual(origin.objects, before_apply)
+            apply_msg = str(apply_exc.exception)
+            self.assertIn(pending_key, apply_msg)
+            self.assertIn("retry", apply_msg.lower())
+            self.assertNotIn("damaged", apply_msg.lower())
 
     def test_halt_withdraws_first_release_interrupted_publish_for_apt_rpm_and_pacman(self):
         for family in ("deb", "rpm", "pacman"):
@@ -1188,10 +1628,23 @@ class WithdrawalRetryRecoveryTests(unittest.TestCase):
                     origin.put = base_put
 
                     if step_index < trigger_idx:
+                        halted_index_bytes = []
+                        if family == "deb":
+                            for rel in ("dists/preview/InRelease", "dists/preview/Release"):
+                                candidate = offer_dir / rel
+                                if candidate.is_file():
+                                    halted_index_bytes.append(candidate.read_bytes())
+                            self.assertTrue(halted_index_bytes, "expected halted deb index bytes")
+                        elif family == "pacman":
+                            halted_index_bytes.extend(p.read_bytes() for p in offer_dir.rglob("*.db"))
+                            self.assertTrue(halted_index_bytes, "expected halted pacman .db bytes")
                         for up_key, up_bytes in halt_uploads:
                             if f"{PREFIX}/channels/" in up_key:
                                 self.assertNotIn(halted_gen.encode(), up_bytes,
                                                  f"first-release halt uploaded halted gen to {up_key}")
+                                for forbidden in halted_index_bytes:
+                                    self.assertNotEqual(up_bytes, forbidden,
+                                                        f"first-release halt uploaded halted index bytes to {up_key}")
 
                     active = origin.current(state_key)
                     self.assertEqual(active["generation"], identity(empty))

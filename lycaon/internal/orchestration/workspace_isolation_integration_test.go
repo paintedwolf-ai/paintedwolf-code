@@ -154,6 +154,26 @@ func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
 	}
 	views = append(views, project)
 	for i, leg := range legs {
+		// Isolate writes to an existing file (seed.txt) across concurrent private views.
+		if err := os.WriteFile(filepath.Join(views[i], "seed.txt"), []byte("mutated-"+leg.ID), 0o600); err != nil {
+			return err
+		}
+		for j, other := range views {
+			if i == j {
+				continue
+			}
+			gotSeed, err := os.ReadFile(filepath.Join(other, "seed.txt"))
+			if err != nil {
+				return fmt.Errorf("leg %s read sibling seed in %q: %w", leg.ID, other, err)
+			}
+			if string(gotSeed) != "v1" {
+				return fmt.Errorf("leg %s write to seed.txt leaked into %q: got %q", leg.ID, other, string(gotSeed))
+			}
+		}
+		if err := os.WriteFile(filepath.Join(views[i], "seed.txt"), []byte("v1"), 0o600); err != nil {
+			return err
+		}
+
 		marker := filepath.Join(views[i], "private.txt")
 		if err := os.WriteFile(marker, []byte(leg.ID), 0o600); err != nil {
 			return err

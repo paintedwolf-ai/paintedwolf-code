@@ -14,7 +14,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
-	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -23,7 +22,6 @@ import (
 )
 
 func TestBranchAndTestWorkflow(t *testing.T) {
-	gittestsetup.Enable()
 	f := programtest.New(t, programtest.Options{})
 	ctx := t.Context()
 	testutil.FailErr(t, "copy branch fixture", os.CopyFS(f.Dir, os.DirFS("testdata/branch-and-test")))

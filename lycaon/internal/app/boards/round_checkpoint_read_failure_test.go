@@ -1,6 +1,7 @@
 package boards
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -163,5 +164,32 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 	}
 	if err := session.RevalidateTaskCheckpointPreview(ctx, round1Task, roots, &checkpoint.PromotionPreview{CheckpointID: "chk-round-1"}); err == nil || !strings.Contains(err.Error(), job1) {
 		t.Fatalf("failed round read revalidated with err=%v, want error naming %s", err, job1)
+	}
+}
+
+func TestSetRoundCheckpointsReleaseClearsOnlyOwnReader(t *testing.T) {
+	firstCalled := false
+	secondCalled := false
+	release1 := session.SetRoundCheckpoints(func(context.Context, string) (workerrecords.Round, bool, error) {
+		firstCalled = true
+		return workerrecords.Round{}, false, nil
+	})
+	release2 := session.SetRoundCheckpoints(func(context.Context, string) (workerrecords.Round, bool, error) {
+		secondCalled = true
+		return workerrecords.Round{}, false, nil
+	})
+	t.Cleanup(release2)
+
+	// Closing the first app must NOT clear the second app's installed round reader.
+	release1()
+	_, _, _, _ = session.OpenTaskCheckpointStore(t.Context(), &api.WorkerTask{
+		ID: "job-check-owner", ProjectID: testdbseed.DefaultProjectID,
+		WorkspacePath: t.TempDir(), WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+	}, "")
+	if firstCalled {
+		t.Fatal("first reader was invoked after replacement")
+	}
+	if !secondCalled {
+		t.Fatal("first release cleared second app's round checkpoint reader")
 	}
 }

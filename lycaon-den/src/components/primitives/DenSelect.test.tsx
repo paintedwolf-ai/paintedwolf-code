@@ -320,12 +320,13 @@ describe("DenSelect", () => {
     const trigger = screen.getByTestId("preset");
 
     for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
-      fireEvent.keyDown(trigger, { key: " ", ...composition });
-      fireEvent.keyDown(trigger, { key: "Enter", ...composition });
-      fireEvent.keyDown(trigger, { key: "ArrowDown", ...composition });
-      fireEvent.keyDown(trigger, { key: "b", ...composition });
-      flush();
-      expect(screen.queryByRole("listbox")).toBeNull();
+      for (const key of [" ", "Enter", "ArrowDown", "b"]) {
+        // fireEvent returns false when a handler prevents the default.
+        expect(fireEvent.keyDown(trigger, { key, ...composition })).toBe(true);
+        flush();
+        expect(screen.queryByRole("listbox")).toBeNull();
+        expect(onValueChange).not.toHaveBeenCalled();
+      }
     }
 
     fireEvent.click(trigger);
@@ -337,12 +338,12 @@ describe("DenSelect", () => {
     flush();
 
     for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
-      fireEvent.keyDown(listbox, { key: "Enter", ...composition });
-      fireEvent.keyDown(listbox, { key: " ", ...composition });
-      fireEvent.keyDown(listbox, { key: "Escape", ...composition });
-      flush();
-      expect(screen.getByRole("listbox")).toBe(listbox);
-      expect(onValueChange).not.toHaveBeenCalled();
+      for (const key of ["Enter", " ", "Escape"]) {
+        expect(fireEvent.keyDown(listbox, { key, ...composition })).toBe(true);
+        flush();
+        expect(screen.getByRole("listbox")).toBe(listbox);
+        expect(onValueChange).not.toHaveBeenCalled();
+      }
     }
 
     fireEvent.keyDown(listbox, { key: "Enter" });

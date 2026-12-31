@@ -27,6 +27,9 @@ func TestHandleRecallLoadsPreservedBodyBeyondIndexedExcerpt(t *testing.T) {
 	if result.Hits[0].BodyTruncated || len(result.Issues) != 0 {
 		t.Fatalf("complete body reported partial: %+v", result)
 	}
+	if result.Hits[0].Snippet != "" {
+		t.Fatalf("complete body should suppress redundant snippet: %q", result.Hits[0].Snippet)
+	}
 	filtered := f.answer(t, coordinator(), "handle:read#1 AND 7119", recall.WidenDefault)
 	if filtered.Resolution != recall.ResolutionNoMatchInScope {
 		t.Fatalf("text must retain indexed-query semantics: %+v", filtered)
@@ -46,6 +49,9 @@ func TestRecallBodyBoundsAndStorageFailure(t *testing.T) {
 	if len(result.Hits) != 1 || len(result.Hits[0].Body) != recall.BodyMaxLines || !result.Hits[0].BodyTruncated {
 		t.Fatalf("body display bound missing: %+v", result)
 	}
+	if result.Hits[0].Handle != "read#1" || !strings.Contains(result.Hits[0].Snippet, "line") {
+		t.Fatalf("truncated body must retain handle and indexed excerpt: %+v", result.Hits[0])
+	}
 	// A different host-data root makes the indexed blob unavailable without
 	// altering the source observation or its metadata.
 	f.svc = recall.NewService(f.db, t.TempDir())
@@ -53,7 +59,7 @@ func TestRecallBodyBoundsAndStorageFailure(t *testing.T) {
 	if result.Resolution != recall.ResolutionExecutorDegraded || len(result.Issues) == 0 || len(result.Hits) != 1 {
 		t.Fatalf("body storage failure disguised as a match: %+v", result)
 	}
-	if len(result.Hits[0].Body) != 0 || result.NextAction == "" {
-		t.Fatalf("degraded answer must preserve excerpt and state recovery: %+v", result)
+	if len(result.Hits[0].Body) != 0 || result.NextAction == "" || result.Hits[0].Handle != "read#1" || !strings.Contains(result.Hits[0].Snippet, "line") {
+		t.Fatalf("degraded answer must preserve handle, excerpt, and state recovery: %+v", result)
 	}
 }

@@ -197,12 +197,16 @@ describe("entering and leaving", () => {
     expect(s.walk.steps).toHaveLength(2);
     expect(s.at).toBe(1);
     expect(effectIdOf(currentWalkStep(PID))).toBe("c2");
+    expect(s.notice).toBeNull();
   });
 
   it("explains a selected Git-only file without inventing a timeline step", async () => {
     await enterWalk(PID, fakeClient(), SID, { rootId: "r1", path: "unobserved.ts" });
-    expect(walkState(PID).walk.steps).toHaveLength(2);
-    expect(walkState(PID).walk.steps.some((step) => step.key.includes("unobserved"))).toBe(false);
+    const s = walkState(PID);
+    expect(s.walk.steps).toHaveLength(2);
+    expect(s.walk.steps.some((step) => step.key.includes("unobserved"))).toBe(false);
+    expect(typeof s.notice).toBe("string");
+    expect(s.notice!.trim().length).toBeGreaterThan(0);
   });
 
   it("honors a selected file from an earlier turn", async () => {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -222,13 +223,16 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t *testing.T) {
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load stock profiles", err)
+	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	profiles = append(profiles, sandbox.ToolProfile{
 		ID:             "git_without_config",
 		DenyTools:      []string{"git config"},
-		CommandEffects: profiles[0].CommandEffects | 1,
+		CommandEffects: readOnly,
+	}, sandbox.ToolProfile{
+		ID:             "session_records_only",
+		CommandEffects: readOnly,
+		Records:        []recordrelations.Kind{recordrelations.SessionKind},
 	})
-	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	profiles[len(profiles)-1].CommandEffects = readOnly
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), tools.NewDefaultRegistry(), "implement")
 
@@ -250,13 +254,32 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 
-	// Without a composed records-reach authority on the policy boundary,
-	// ProgramTable fails closed on RecordRelation even while sqlite3 is offered.
-	table, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	// Through the real composed policy boundary, ProgramTable binds ProfileRecordsReach:
+	// allowed record relations are offered, withheld kinds are refused, and a policy
+	// without recordsPolicy still fails closed.
+	roTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
 	testutil.FailErr(t, "ProgramTable explore_readonly", err)
-	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(table)
+	roReach := toolreach.Offered([]string{"command"}).WithProgramTable(roTable)
+	if !roReach.ProgramMode("sqlite3", "query") || !roReach.RecordRelation("messages", "", nil) {
+		t.Fatal("real composed explore_readonly policy must offer messages record relation")
+	}
+
+	restrictedTable, err := executor.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "session_records_only"})
+	testutil.FailErr(t, "ProgramTable session_records_only", err)
+	restrictedReach := toolreach.Offered([]string{"command"}).WithProgramTable(restrictedTable)
+	if !restrictedReach.RecordRelation("messages", "", nil) {
+		t.Fatal("session_records_only must allow session-kind relation messages")
+	}
+	if restrictedReach.RecordRelation("scan_findings", "r1", map[string]bool{"r1": true}) {
+		t.Fatal("session_records_only must refuse root-kind relation scan_findings")
+	}
+
+	unboundExec := NewExecutor(programEffectPolicy{effects: readOnly}, tools.NewDefaultRegistry(), "explore_readonly")
+	unboundTable, err := unboundExec.Metadata.ProgramTable(t.Context(), platform.ToolFilter{ProfileID: "explore_readonly"})
+	testutil.FailErr(t, "ProgramTable unbound policy", err)
+	unbound := toolreach.Offered([]string{"command"}).WithProgramTable(unboundTable)
 	if !unbound.ProgramMode("sqlite3", "query") || unbound.RecordRelation("messages", "", nil) {
-		t.Fatal("unbound records authority must fail closed even when sqlite3 query is offered")
+		t.Fatal("policy without recordsPolicy must fail closed even when sqlite3 query is offered")
 	}
 }
 

@@ -53,26 +53,54 @@ func TestSharedFindingsReadsAllPagesAndPointLookupsThroughRealSQLStore(t *testin
 		Findings:  spy,
 	})
 
-	recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
-		{State: "count beyond one page", SQL: "SELECT COUNT(*) FROM shared_findings", Rows: 1, First: "250"},
+	t.Run("count beyond one page", func(t *testing.T) {
+		spy.listCalls = 0
+		spy.getCalls = 0
+		recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
+			{State: "count beyond one page", SQL: "SELECT COUNT(*) FROM shared_findings", Rows: 1, First: "250"},
+		})
+		if spy.listCalls == 0 {
+			t.Fatal("expected full count query to read via List")
+		}
 	})
-	if spy.listCalls == 0 {
-		t.Fatal("expected full count query to read via List")
-	}
 
-	spy.listCalls = 0
-	spy.getCalls = 0
-	recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
-		{State: "oldest by seq", SQL: "SELECT summary, ref FROM shared_findings WHERE seq = 1", Rows: 1, First: "note-001|pkg/oldest.go"},
-		{State: "oldest by finding_id", SQL: fmt.Sprintf("SELECT summary, ref FROM shared_findings WHERE finding_id = '%s'", findings.FormatFindingID(sessionID, 1)), Rows: 1, First: "note-001|pkg/oldest.go"},
-		{State: "missing seq", SQL: "SELECT summary FROM shared_findings WHERE seq = 999", Rows: 0},
-		{State: "mismatched finding_id", SQL: "SELECT summary FROM shared_findings WHERE finding_id = 'other:1'", Rows: 0},
-	})
-	if spy.listCalls != 0 {
-		t.Fatalf("point lookup queries called List %d times, want 0", spy.listCalls)
-	}
-	if spy.getCalls < 3 {
-		t.Fatalf("point lookup queries called Get %d times, want >= 3", spy.getCalls)
+	for _, tc := range []struct {
+		name     string
+		answer   recordtest.Answer
+		wantGets int
+	}{
+		{
+			name:     "oldest by seq",
+			answer:   recordtest.Answer{State: "oldest by seq", SQL: "SELECT summary, ref FROM shared_findings WHERE seq = 1", Rows: 1, First: "note-001|pkg/oldest.go"},
+			wantGets: 1,
+		},
+		{
+			name:     "oldest by finding_id",
+			answer:   recordtest.Answer{State: "oldest by finding_id", SQL: fmt.Sprintf("SELECT summary, ref FROM shared_findings WHERE finding_id = '%s'", findings.FormatFindingID(sessionID, 1)), Rows: 1, First: "note-001|pkg/oldest.go"},
+			wantGets: 1,
+		},
+		{
+			name:     "missing seq",
+			answer:   recordtest.Answer{State: "missing seq", SQL: "SELECT summary FROM shared_findings WHERE seq = 999", Rows: 0},
+			wantGets: 1,
+		},
+		{
+			name:     "mismatched finding_id",
+			answer:   recordtest.Answer{State: "mismatched finding_id", SQL: "SELECT summary FROM shared_findings WHERE finding_id = 'other:1'", Rows: 0},
+			wantGets: 0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spy.listCalls = 0
+			spy.getCalls = 0
+			recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{tc.answer})
+			if spy.listCalls != 0 {
+				t.Fatalf("point lookup %q called List %d times, want 0", tc.name, spy.listCalls)
+			}
+			if spy.getCalls != tc.wantGets {
+				t.Fatalf("point lookup %q called Get %d times, want %d", tc.name, spy.getCalls, tc.wantGets)
+			}
+		})
 	}
 
 	matched, err := findings.SessionNamesPath(t.Context(), realStore, sessionID, "pkg/oldest.go")

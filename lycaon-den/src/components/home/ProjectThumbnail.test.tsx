@@ -63,6 +63,33 @@ describe("ProjectThumbnail reveal", () => {
     expect(stack.getAttribute("data-placeholder-ready")).toBeNull();
     expect(stack.querySelector(".project-thumb--ready")).toBeNull();
   });
+
+  it("reveals the placeholder when a live cover fails to decode and recovers on a new src", async () => {
+    const [src, setSrc] = createSignal<string | null>("data:image/png;base64,corrupt");
+    const { getByTestId, queryByTestId } = render(() => (
+      <ProjectThumbnail seed="proj-broken" pending={false} src={src()} />
+    ));
+
+    const stack = getByTestId("project-thumbnail");
+    const broken = getByTestId("project-thumbnail-live");
+    broken.dispatchEvent(new Event("error"));
+
+    await waitFor(() => {
+      expect(stack.getAttribute("data-placeholder-ready")).toBe("true");
+    });
+    expect(stack.getAttribute("data-live-ready")).toBeNull();
+    expect(stack.querySelector(".project-thumb--ready")).toBeTruthy();
+    expect(queryByTestId("project-thumbnail-live")).toBeNull();
+
+    setSrc("data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=");
+    await waitFor(() => {
+      expect(queryByTestId("project-thumbnail-live")).toBeTruthy();
+    });
+    getByTestId("project-thumbnail-live").dispatchEvent(new Event("load"));
+    await waitFor(() => {
+      expect(stack.getAttribute("data-live-ready")).toBe("true");
+    });
+  });
 });
 
 describe("placeholder tint", () => {

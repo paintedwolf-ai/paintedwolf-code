@@ -14,8 +14,9 @@ SCRIPTS = Path(__file__).resolve().parents[2]
 
 
 def git(source, *arguments):
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+    from verification_tests.support import clean_git_environment
+
+    environment = clean_git_environment()
     return subprocess.check_output(["git", "-C", str(source), "-c", "user.name=Fixture",
                                     "-c", "user.email=fixture@example.invalid", *arguments],
                                    env=environment, text=True).strip()

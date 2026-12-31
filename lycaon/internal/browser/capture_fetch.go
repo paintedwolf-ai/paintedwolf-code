@@ -197,11 +197,10 @@ func (m *CaptureFetch) decide(method, rawURL string) fetchAnswer {
 	if m.Root == "" {
 		return fetchAnswer{pass: true}
 	}
-	// Mounted files are served by path regardless of host.
-	if urlPath, ok := staticFilePathFromURL(reqURL); ok {
-		if full, ok := resolveStaticFile(m.Root, urlPath); ok {
-			return staticFileAnswer(full)
-		}
+	// Mounted files are served by path regardless of host. The parsed Path is decoded
+	// exactly once, so a literal "%" in a file name survives.
+	if full, ok := resolveStaticFile(m.Root, reqURL.Path); ok {
+		return staticFileAnswer(full)
 	}
 	if m.Origin != "" && SameOrigin(m.Origin, reqURL.String()) {
 		return fetchAnswer{status: http.StatusNotFound, body: []byte("not found"), servedBy: networkServedByProject}
@@ -224,19 +223,6 @@ func staticFileAnswer(full string) fetchAnswer {
 		ctype = "application/octet-stream"
 	}
 	return fetchAnswer{status: http.StatusOK, headers: map[string]string{"Content-Type": ctype}, body: body, servedBy: networkServedByProject}
-}
-
-// staticFilePathFromURL decodes a URL path once so percent-encoded filenames
-// resolve to their real filesystem names while literal "%" sequences remain intact.
-func staticFilePathFromURL(u *url.URL) (string, bool) {
-	if u == nil {
-		return "", false
-	}
-	decoded, err := url.PathUnescape(u.EscapedPath())
-	if err != nil {
-		return "", false
-	}
-	return decoded, true
 }
 
 // resolveStaticFile maps a URL path to a regular file under root.
@@ -435,16 +421,12 @@ func requireStaticEntry(root, entry, navURL string, routes []RouteRule) error {
 			return nil
 		}
 	}
-	urlPath, ok := staticFilePathFromURL(u)
-	if !ok {
-		return browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "bad_url", "url": navURL})
-	}
-	if _, ok := resolveStaticFile(root, urlPath); ok {
+	if _, ok := resolveStaticFile(root, u.Path); ok {
 		return nil
 	}
 	return browserengine.Reject(policycode.CaptureStaticEntryMissing, map[string]any{
 		"path":           root,
-		"entry":          missingStaticEntryPath(root, entry, urlPath),
+		"entry":          missingStaticEntryPath(root, entry, u.Path),
 		"navigation_url": navURL,
 	})
 }

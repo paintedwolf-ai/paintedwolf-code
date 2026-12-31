@@ -3,6 +3,7 @@ package evidence_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -130,5 +131,48 @@ func TestLegacyRowStillResolvesViaRootScan(t *testing.T) {
 	}
 	if outside := evidence.LedgerPathKey(ctx, "/elsewhere/legacy.md", ledger.ByPath); outside != "" {
 		t.Fatalf("path outside every root keyed %q", outside)
+	}
+}
+
+func TestScanEvidenceKeepsTheFolderItsRowNames(t *testing.T) {
+	refs, _, _ := twoRoots(t)
+	roots := evidence.CitationRoots{Roots: refs, ActiveRootID: "root-p"}
+	for name, tc := range map[string]struct{ body, rootID string }{
+		"finding":          {`{"findings":[{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`, "root-s"},
+		"group":            {`{"groups":[{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`, "root-s"},
+		"guidance":         {`{"guidance_preview":[{"root_id":"root-s","file":"main.go"}]}`, "root-s"},
+		"per scan preview": {`{"per_scan":[{"root_id":"root-s","guidance_preview":[{"file":"main.go"}]}]}`, "root-s"},
+		"no folder named":  {`{"findings":[{"locations":[{"uri":"main.go"}]}]}`, "root-p"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := evidence.BuildEvidenceRecordRooted(roots, "scan_query", nil, tc.body)
+			ids := evidence.PathIdentitiesForRecord(rec)
+			if want := (evidence.PathIdentity{RootID: tc.rootID, ScopeRel: "main.go"}); len(ids) != 1 || ids[0] != want {
+				t.Fatalf("flagged files = %+v, want %+v", ids, want)
+			}
+		})
+	}
+}
+
+// One relative path in two folders is two files, also after the record was
+// stored and read back.
+func TestRecordKeepsBothFoldersOfOnePath(t *testing.T) {
+	refs, _, _ := twoRoots(t)
+	roots := evidence.CitationRoots{Roots: refs, ActiveRootID: "root-p"}
+	built := evidence.BuildEvidenceRecordRooted(roots, "scan_query", nil,
+		`{"findings":[{"root_id":"root-p","locations":[{"uri":"main.go"}]},{"root_id":"root-s","locations":[{"uri":"main.go"}]}]}`)
+	loaded := evidence.Record{Handle: "scan#1", Kind: built.Kind, Path: built.Path, RootID: built.RootID}
+	evidence.ApplyRecordAux(&loaded, evidence.CloneRecordForStore(built))
+	evidence.StampDisplayKeys(roots, &loaded)
+
+	want := []evidence.PathIdentity{{RootID: "root-p", ScopeRel: "main.go"}, {RootID: "root-s", ScopeRel: "main.go"}}
+	if got := evidence.PathIdentitiesForRecord(loaded); !slices.Equal(got, want) {
+		t.Fatalf("files = %+v, want %+v", got, want)
+	}
+	ledger := evidence.AssembleLedger([]evidence.Record{loaded})
+	for _, token := range []string{"main.go", "@feature/main.go"} {
+		if handles := ledger.ByPath[evidence.LedgerPathKey(roots, token, ledger.ByPath)]; !slices.Equal(handles, []string{"scan#1"}) {
+			t.Fatalf("citation %q finds %v, want scan#1", token, handles)
+		}
 	}
 }

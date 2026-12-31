@@ -31,12 +31,15 @@ func (s stubProgressSessionRepo) Get(_ context.Context, id string) (*wire.Sessio
 
 type stubAPIProgressStore struct {
 	progress.Store
-	snap progress.Snapshot
-	err  error
+	snaps map[string]progress.Snapshot
+	err   error
 }
 
-func (s stubAPIProgressStore) Snapshot(context.Context, string) (progress.Snapshot, error) {
-	return s.snap, s.err
+func (s stubAPIProgressStore) Snapshot(_ context.Context, sessionID string) (progress.Snapshot, error) {
+	if s.err != nil {
+		return progress.Snapshot{}, s.err
+	}
+	return s.snaps[sessionID], nil
 }
 
 func TestHandleSessionProgressReturnsDigestAndSurfacesStoreErrors(t *testing.T) {
@@ -56,14 +59,20 @@ func TestHandleSessionProgressReturnsDigestAndSurfacesStoreErrors(t *testing.T) 
 		return rec
 	}
 
-	seeded := progress.NewSnapshot("run-1",
+	rootSeeded := progress.NewSnapshot("run-root",
 		progress.Row{ID: "p1", State: progress.ProgressStateDone, Label: "Seed schema"},
 		progress.Row{ID: "p2", State: progress.ProgressStatePending, Label: "Run verification"},
 	)
+	childDecoy := progress.NewSnapshot("run-child",
+		progress.Row{ID: "c1", State: progress.ProgressStateDone, Label: "Wrong child snapshot"},
+	)
 	rec := callRoute(&Conversation{
-		sessionStore:  sessions,
-		progressStore: stubAPIProgressStore{snap: seeded},
-		responses:     &httpio.Responder{Logger: slog.Default()},
+		sessionStore: sessions,
+		progressStore: stubAPIProgressStore{snaps: map[string]progress.Snapshot{
+			"root-1":  rootSeeded,
+			"child-1": childDecoy,
+		}},
+		responses: &httpio.Responder{Logger: slog.Default()},
 	}, "child-1")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
@@ -82,6 +91,13 @@ func TestHandleSessionProgressReturnsDigestAndSurfacesStoreErrors(t *testing.T) 
 	}, "root-1")
 	if nilStoreRec.Code != http.StatusOK {
 		t.Fatalf("nil progressStore status = %d, want 200", nilStoreRec.Code)
+	}
+	var emptyDigest wire.ProgressDigest
+	if err := json.Unmarshal(nilStoreRec.Body.Bytes(), &emptyDigest); err != nil {
+		t.Fatalf("decode nil-store digest: %v", err)
+	}
+	if len(emptyDigest.Steps) != 0 {
+		t.Fatalf("nil progressStore steps = %+v, want empty", emptyDigest.Steps)
 	}
 
 	failRec := callRoute(&Conversation{

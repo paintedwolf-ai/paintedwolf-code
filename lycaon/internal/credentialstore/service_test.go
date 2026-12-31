@@ -150,10 +150,18 @@ func TestLoadOrInitReportsDurableFailuresWithoutMutatingTheVault(t *testing.T) {
 
 		provider := &readbackFailureProvider{inner: good}
 		vault := &vaultFile{path: path, provider: provider}
+		afterVerifiedCalled := false
 		if _, err := vault.loadOrInit(t.Context(), provider, "ns", "id", nil,
-			func() (string, error) { return "", errors.New("init ran for a stored credential") }, nil); err == nil ||
+			func() (string, error) { return "", errors.New("init ran for a stored credential") },
+			func() error {
+				afterVerifiedCalled = true
+				return nil
+			}); err == nil ||
 			!strings.Contains(err.Error(), "durable readback") {
 			t.Fatalf("durable re-verification failure = %v", err)
+		}
+		if afterVerifiedCalled {
+			t.Fatal("afterVerified callback ran despite durable re-verification failure")
 		}
 		after, err := (&vaultFile{path: path, provider: good}).read()
 		testutil.FailErr(t, "reload vault", err)
@@ -166,9 +174,17 @@ func TestLoadOrInitReportsDurableFailuresWithoutMutatingTheVault(t *testing.T) {
 		path := filepath.Join(t.TempDir(), VaultBasename)
 		provider := unavailableIdentityProvider{refusal: ErrCustodianUnavailable}
 		vault := &vaultFile{path: path, provider: provider}
+		afterVerifiedCalled := false
 		if _, err := vault.loadOrInit(t.Context(), provider, "ns", "id", nil,
-			func() (string, error) { return "secret", nil }, nil); !errors.Is(err, ErrCustodianUnavailable) {
+			func() (string, error) { return "secret", nil },
+			func() error {
+				afterVerifiedCalled = true
+				return nil
+			}); !errors.Is(err, ErrCustodianUnavailable) {
 			t.Fatalf("custodian failure = %v", err)
+		}
+		if afterVerifiedCalled {
+			t.Fatal("afterVerified callback ran despite custodian failure")
 		}
 		if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("vault was written despite the custodian failure: %v", statErr)

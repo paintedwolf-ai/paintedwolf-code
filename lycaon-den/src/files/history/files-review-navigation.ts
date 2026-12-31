@@ -140,44 +140,25 @@ export function createFilesReviewNavigation(options: ReviewNavigationOptions) {
     setSelectedFileVersion(projectId(), key, null);
   };
 
-  const openReviewLocation = (
-    rootId: string,
-    path: string,
-    line = 1,
-    endLine?: number,
-  ) => {
-    const root = filesRoots().find((entry) => entry.id === rootId);
-    const key = openFilesBuffer(projectId(), {
-      rootId,
-      rootLabel: root?.label ?? rootLabelFor(rootId),
-      path,
-      intent: "transient",
-      revealLine: line,
-      revealEndLine: endLine,
-    });
-    recordInventoryOpen(projectId(), { rootId, path });
-    pushProjectJump(projectId(), { bufferKey: key, rootId, path, line });
-  };
-
+  /** A summary describes the open tab, so its lines open there, in the tab's own checkout. */
   const openFileSummaryLocation = (
     target: FileBriefingTarget,
     line = 1,
   ) => {
-    if (target.presentation !== "version") {
-      openReviewLocation(target.root_id, target.path, line);
-      return;
-    }
     const buffer = activeBuffer();
-    const version = buffer ? versionForBuffer(buffer) : null;
-    if (!buffer || !version || version.versionId !== target.version_id) return;
+    if (!buffer || buffer.rootId !== target.root_id) return;
+    const version = versionForBuffer(buffer);
+    if (target.presentation === "version" ? version?.versionId !== target.version_id : buffer.path !== target.path) return;
     const key = openFilesBuffer(projectId(), {
       rootId: buffer.rootId,
       rootLabel: buffer.rootLabel,
-      fileId: version.fileId,
+      fileId: version?.fileId || buffer.fileId || undefined,
       path: buffer.path,
       jobId: buffer.jobId,
       workspaceKey: buffer.workspaceKey,
-      intent: "permanent",
+      worktreeId: buffer.worktreeId,
+      branchId: buffer.branchId,
+      intent: version ? "permanent" : "transient",
       revealLine: line,
     });
     pushProjectJump(projectId(), {

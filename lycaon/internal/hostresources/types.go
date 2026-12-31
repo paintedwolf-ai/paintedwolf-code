@@ -124,6 +124,7 @@ type Connection struct {
 	Mode      ConnectionMode        `json:"mode"`
 	Transport LocalServiceTransport `json:"transport,omitempty"`
 	Target    string                `json:"target,omitempty"`
+	clientEnv string
 }
 
 // State is the catalog definition and current machine-state verdict for one host resource.

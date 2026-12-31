@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -40,7 +39,11 @@ type OperationRequest struct {
 	EndBisect bool
 	// Entries are a "stage" operation's exact index changes.
 	Entries []IndexEntry
-	Review  func(context.Context, []RestoreFile) error
+	// ExpectedEntries are the index records from which a "stage" caller
+	// computed its changes. A non-nil empty slice asserts no index entries
+	// exist in the stage scope; nil is refused.
+	ExpectedEntries []ExpectedIndexEntry
+	Review          func(context.Context, []RestoreFile) error
 	// BeforeWorktree prepares inputs after ref planning, outside the repository lease.
 	BeforeWorktree func(context.Context) error
 }
@@ -77,6 +80,25 @@ const (
 func (s OperationStatus) Succeeded() bool {
 	return s == OperationCompleted || s == OperationNoOp
 }
+
+// ObservedEffect classifies what an operation's before and after snapshots
+// prove about its repository effect.
+type ObservedEffect string
+
+const (
+	// ObservedEffectNone means the operation was not attempted or left every
+	// tracked repository field unchanged.
+	ObservedEffectNone ObservedEffect = "none"
+	// ObservedEffectAttempted means only the index digest or worktree dirty bit
+	// changed, so something may have been left behind without proving a durable
+	// commit, ref, stash, or conflict change.
+	ObservedEffectAttempted ObservedEffect = "attempted"
+	// ObservedEffectCompleted means durable repository state changed.
+	ObservedEffectCompleted ObservedEffect = "completed"
+	// ObservedEffectUnknown means the operation was attempted but the post-state
+	// could not be observed.
+	ObservedEffectUnknown ObservedEffect = "unknown"
+)
 
 // OperationResult separates rehearsal refusals from attempted workspace effects.
 type OperationResult struct {
@@ -128,7 +150,7 @@ func (r OperationResult) Effect() toolcontract.EffectCertainty {
 		return toolcontract.EffectCompleted
 	case OperationNoOp:
 		return toolcontract.EffectNone
-	case OperationFailed:
+	case OperationFailed, "":
 	default:
 		if !r.AfterObserved {
 			if effect, known := r.stashEffect(); known && effect == toolcontract.EffectCompleted {
@@ -143,16 +165,32 @@ func (r OperationResult) Effect() toolcontract.EffectCertainty {
 		}
 		return toolcontract.EffectUnknown
 	}
-	if !reflect.DeepEqual(r.Before, r.After) {
+	if durableRepositoryStateChanged(r.Before, r.After) {
 		return toolcontract.EffectCompleted
 	}
 	if effect, known := r.stashEffect(); known {
 		return effect
 	}
+	if r.Before.Index != r.After.Index || r.Before.Dirty != r.After.Dirty {
+		return toolcontract.EffectAttempted
+	}
 	if len(r.Changed) > 0 {
 		return toolcontract.EffectUnknown
 	}
+	if r.Status == "" {
+		return toolcontract.EffectUnknown
+	}
 	return toolcontract.EffectNone
+}
+
+func durableRepositoryStateChanged(before, after RepositoryState) bool {
+	return before.Head != after.Head ||
+		before.Branch != after.Branch ||
+		before.MergeHead != after.MergeHead ||
+		before.Stash != after.Stash ||
+		before.StashLog != after.StashLog ||
+		!slices.Equal(before.Conflicts, after.Conflicts) ||
+		!slices.Equal(before.ConflictEntries, after.ConflictEntries)
 }
 
 func (r OperationResult) stashEffect() (toolcontract.EffectCertainty, bool) {
@@ -169,6 +207,32 @@ func (r OperationResult) stashEffect() (toolcontract.EffectCertainty, bool) {
 		return toolcontract.EffectUnknown, true
 	}
 	return toolcontract.EffectUnknown, true
+}
+
+// ObservedEffect classifies the repository effect observed across Before and
+// After. Durable state changes report ObservedEffectCompleted; changes limited
+// to Index or Dirty report ObservedEffectAttempted.
+func (r OperationResult) ObservedEffect() ObservedEffect {
+	if !r.Attempted {
+		return ObservedEffectNone
+	}
+	if !r.AfterObserved {
+		return ObservedEffectUnknown
+	}
+	if durableRepositoryStateChanged(r.Before, r.After) {
+		return ObservedEffectCompleted
+	}
+	if r.Before.Index != r.After.Index || r.Before.Dirty != r.After.Dirty {
+		return ObservedEffectAttempted
+	}
+	return ObservedEffectNone
+}
+
+// StateChanged reports whether the observed repository state changed during
+// the attempted operation.
+func (r OperationResult) StateChanged() bool {
+	effect := r.ObservedEffect()
+	return effect == ObservedEffectCompleted || effect == ObservedEffectAttempted
 }
 
 // OperationError is a structured precondition, not a classification of Git stderr.
@@ -331,6 +395,13 @@ func (p *preparedOperation) stashListDiffers(after RepositoryState) bool {
 	return after.Stash != p.expectedState.Stash
 }
 
+
+func repositoryStateChanged(before, after RepositoryState) bool {
+	return durableRepositoryStateChanged(before, after) ||
+		before.Index != after.Index ||
+		before.Dirty != after.Dirty
+}
+
 func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
 	if len(after.Conflicts) > 0 && hasNewOrChangedConflict(before, after) {
 		return OperationConflicts
@@ -338,7 +409,7 @@ func operationStatus(before, after RepositoryState, code int, err error) Operati
 	if err != nil || code != 0 {
 		return OperationFailed
 	}
-	if reflect.DeepEqual(before, after) {
+	if !repositoryStateChanged(before, after) {
 		return OperationNoOp
 	}
 	return OperationCompleted

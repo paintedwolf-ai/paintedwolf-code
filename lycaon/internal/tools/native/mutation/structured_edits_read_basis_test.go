@@ -2,6 +2,7 @@ package mutation
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -249,8 +250,9 @@ func TestStructuredEditsEnforceConversationalReadBasisAndRebaseWithoutAutosaveOn
 	// 3. Full read + overlapping person unsaved draft on line 3:
 	// edit MUST refuse with EDITOR_DOCUMENT_CHANGING and MUST NOT autosave person's draft to disk!
 	svc.RememberAgentRead(h.project.ID, h.tc.Identity.SessionID, doc.ID, doc.Revision)
-	_, err = svc.ReplaceSnapshot(t.Context(), doc.ID, h.project.ID, editordoc.SnapshotReplacement{
-		DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+	personOpID := uuid.NewString()
+	personDoc, err := svc.ReplaceSnapshot(t.Context(), doc.ID, h.project.ID, editordoc.SnapshotReplacement{
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: personOpID, ExpectedRevision: doc.Revision},
 		Content:         "L1_alpha\nL2_beta\nL3_PERSON_CONFLICT\nL4_delta\nL5_epsilon\n",
 		EOL:             "lf",
 	})
@@ -273,18 +275,53 @@ func TestStructuredEditsEnforceConversationalReadBasisAndRebaseWithoutAutosaveOn
 	if got := h.read("doc.txt"); got != wantCombined {
 		t.Fatalf("rebased disk = %q, want %q", got, wantCombined)
 	}
-	// Verify distinct contributor records exist (person + agent) in source_text_contributions.
-	var origins []string
-	rows, qerr := h.db.QueryContext(t.Context(), `SELECT DISTINCT origin FROM source_text_contributions WHERE document_id = ? ORDER BY origin`, doc.ID)
+	// Verify both person and agent contributor records in source_text_contributions
+	// by operation, revision, origin, and actor identity.
+	type contribRow struct {
+		revision    int64
+		operationID string
+		origin      string
+		personID    sql.NullString
+		clientID    string
+		sessionID   string
+		turn        int
+		toolName    string
+	}
+	var contribs []contribRow
+	rows, qerr := h.db.QueryContext(t.Context(), `
+		SELECT revision, operation_id, origin, person_id, client_id, session_id, turn, tool_name
+		FROM source_text_contributions
+		WHERE document_id = ?
+		ORDER BY revision ASC`, doc.ID)
 	testutil.FailErr(t, "query contributions", qerr)
 	defer rows.Close()
 	for rows.Next() {
-		var o string
-		testutil.FailErr(t, "scan origin", rows.Scan(&o))
-		origins = append(origins, o)
+		var row contribRow
+		testutil.FailErr(t, "scan contribution", rows.Scan(
+			&row.revision, &row.operationID, &row.origin, &row.personID,
+			&row.clientID, &row.sessionID, &row.turn, &row.toolName,
+		))
+		contribs = append(contribs, row)
 	}
-	if len(origins) < 2 {
-		t.Fatalf("expected distinct person+agent contributor origins in source_text_contributions, got %v", origins)
+	testutil.FailErr(t, "iterate contributions", rows.Err())
+	if len(contribs) != 2 {
+		t.Fatalf("expected 2 contributor rows (person + agent), got %+v", contribs)
+	}
+	userRow, agentRow := contribs[0], contribs[1]
+	if userRow.revision != personDoc.Revision || userRow.operationID != personOpID ||
+		userRow.origin != string(api.SourceChangeOriginUser) ||
+		!userRow.personID.Valid || userRow.personID.String == "" ||
+		userRow.clientID != "window-1" || userRow.sessionID != "" {
+		t.Fatalf("person contribution = %+v, want rev=%d op=%s origin=%s non-empty person_id client=window-1 session=''",
+			userRow, personDoc.Revision, personOpID, api.SourceChangeOriginUser)
+	}
+	if agentRow.revision != personDoc.Revision+1 || agentRow.operationID == "" || agentRow.operationID == personOpID ||
+		agentRow.origin != string(api.SourceChangeOriginAgent) ||
+		agentRow.personID.Valid ||
+		agentRow.sessionID != h.tc.Identity.SessionID || agentRow.turn != h.tc.Identity.UserTurn ||
+		agentRow.toolName != "edit" {
+		t.Fatalf("agent contribution = %+v, want rev=%d origin=%s null person_id session=%s turn=%d tool=edit",
+			agentRow, personDoc.Revision+1, api.SourceChangeOriginAgent, h.tc.Identity.SessionID, h.tc.Identity.UserTurn)
 	}
 	// Merged result withdrew the read basis -> follow-up edit AND standalone tee without reread MUST refuse
 	// and MUST NOT autosave any unsaved person draft to disk!

@@ -196,6 +196,7 @@ func TestUntilHereStringAndAssigningOperatorsLower(t *testing.T) {
 
 func TestBraceSnapshotsAreDetached(t *testing.T) {
 	source := "echo {a,$(printf b)}{1..3}"
+	pristine := parseProgram(t, source)
 	p, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{SourceName: "fixture.pw"})
 	testutil.FailErr(t, "parse brace program", err)
 	baseline := p.View(t)
@@ -204,10 +205,16 @@ func TestBraceSnapshotsAreDetached(t *testing.T) {
 	list := word.Parts[0].(commandsurface.BracePart)
 	list.Alternatives[0].Parts[0] = commandsurface.LiteralPart{Value: "changed"}
 	word.Parts[1].(commandsurface.BracePart).Sequence.End = 99
-	if !reflect.DeepEqual(p.View(t), baseline) {
+	if reflect.DeepEqual(mutated, pristine) {
+		t.Fatal("test mutations did not alter the snapshot copy")
+	}
+	if !reflect.DeepEqual(baseline, pristine) {
+		t.Fatal("snapshot mutation changed sibling brace view")
+	}
+	if !reflect.DeepEqual(p.View(t), pristine) {
 		t.Fatal("snapshot mutation changed the frozen brace plan")
 	}
-	if !reflect.DeepEqual(parseProgram(t, source), parseProgram(t, source)) {
+	if !reflect.DeepEqual(parseProgram(t, source), pristine) {
 		t.Fatal("stable brace source generated different node identities")
 	}
 }

@@ -88,7 +88,7 @@ func (m *Service) cleared(ctx context.Context, sessionID string) kick.KickSkip {
 			return err == nil && !pending
 		}
 		if id == roundNotice {
-			return m.rounds != nil && !m.rounds.RoundRunning(subject)
+			return m.rounds != nil && !m.rounds.RoundRunning(ctx, subject)
 		}
 		if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
 			if m.rounds != nil && strings.TrimSpace(subject) != "" {

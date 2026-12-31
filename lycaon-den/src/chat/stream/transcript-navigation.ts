@@ -149,9 +149,9 @@ export function createTranscriptNavigation(ports: NavigationPorts) {
       const id = anchor.anchorId.trim();
       if (revealOpts.signal?.aborted) return "superseded";
       if (!id) return "missing";
-      ports.stopFollowing();
       const view = ports.view();
       if (!view) return "missing";
+      ports.stopFollowing();
       const revealGeneration = ports.generation();
       const sequence = ++revealSequence;
       cancelElementReveal?.();

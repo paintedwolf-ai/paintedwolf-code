@@ -107,4 +107,13 @@ func TestEveryRoundOfAWorkerCommitsInItsFolder(t *testing.T) {
 		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "go on"})
 		return err
 	})
+	// Verify round 2 retained round 1's commit in the worker's private Git history.
+	var tc tools.ToolContext
+	tc.Identity.WorkerJobID, tc.Identity.SessionID, tc.Identity.Agent = "job-2", "child", "implementer"
+	tc.Source.ActiveRootID = "root-id"
+	tc, err = workspaces.Enrich(t.Context(), child, tc)
+	testutil.FailErr(t, "enrich job-2 for history check", err)
+	if got := gittest.Run(t, tc.Source.WorkerBranchRoot, "show", "HEAD~1:job-1.txt"); got != "job-1\n" {
+		t.Fatalf("round 1 commit missing from private history: HEAD~1:job-1.txt = %q", got)
+	}
 }

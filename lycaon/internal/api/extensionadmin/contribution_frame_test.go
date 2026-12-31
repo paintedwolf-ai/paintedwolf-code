@@ -47,7 +47,10 @@ func contributionTestFrame(t *testing.T, catalogRevision, mcpRevision string, tr
 		},
 		&mcp.ResourceGeneration{Revision: mcpRevision, Providers: []mcp.GenerationProvider{{
 			ID: "tracker", Enabled: true, Status: status,
-			Tools: []mcp.GenerationTool{{Name: "search_issues"}},
+			Tools: []mcp.GenerationTool{
+				{Name: "search_issues"},
+				{Name: "list_issues", ReadOnly: true},
+			},
 		}}},
 	)
 	testutil.FailErr(t, "build frame", err)
