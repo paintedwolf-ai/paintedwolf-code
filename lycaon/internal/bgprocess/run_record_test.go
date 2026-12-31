@@ -154,8 +154,10 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 					return bgprocess.ProgramJobResult{}, err
 				case "exit 0":
 					return bgprocess.ProgramJobResult{}, nil
-				case "exit 3", "kill -KILL $$":
+				case "exit 3":
 					return bgprocess.ProgramJobResult{ExitCode: 3}, nil
+				case "exit 137", "kill -KILL $$":
+					return bgprocess.ProgramJobResult{ExitCode: 137}, nil
 				}
 				<-ctx.Done()
 				return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
