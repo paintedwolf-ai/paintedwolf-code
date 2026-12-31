@@ -34,7 +34,8 @@ func TestAtWordsStayPlainInArgumentsAssignmentsAndRedirects(t *testing.T) {
 x=@acme; echo "$x"
 d=@data/body.json; echo "$d"
 D=@sources env
-external -- tool @acme/ui "@acme/ui" @output/result.json`)
+external -- tool @acme/ui "@acme/ui" @output/result.json
+echo redirected > @out`)
 	testutil.FailErr(t, "run plain @ program", err)
 	got := f.log.argv()
 	want := []string{
@@ -50,6 +51,9 @@ external -- tool @acme/ui "@acme/ui" @output/result.json`)
 	}
 	if external := f.log.find(t, "external"); !slices.Equal(external.argv, []string{"external", "--", "tool", "@acme/ui", "@acme/ui", "@output/result.json"}) {
 		t.Fatalf("external argv = %q", external.argv)
+	}
+	if got := f.publication.published["@out"]; got != "redirected\n" {
+		t.Fatalf("at-prefixed redirect target published %q, want %q", got, "redirected\n")
 	}
 }
 

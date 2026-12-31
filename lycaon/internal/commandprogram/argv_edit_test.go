@@ -183,3 +183,52 @@ func TestDropOptionsConsumesSeparateValueOfClusteredOption(t *testing.T) {
 		t.Fatalf("DropOptions with terminator = (%q, %t), want %q", afterTerm, okTerm, wantTerm)
 	}
 }
+
+func TestOptionEditConsumesExactlyItsBoundArgvSlice(t *testing.T) {
+	spec := toolcontract.CommandSpecification{
+		Name: "fixture",
+		Forms: []toolcontract.OptionForm{
+			{Spellings: []string{"-n"}},
+			{Spellings: []string{"-o"}, Arity: 1, ValueRole: "path"},
+			{Spellings: []string{"-x"}, Arity: -2, Consumption: "through-semicolon-or-plus", ValueRole: "command"},
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		argv []string
+		drop []string
+		want []string
+	}{
+		{
+			name: "separate value option",
+			argv: []string{"fixture", "-o", "out.txt", "target"},
+			drop: []string{"-o"},
+			want: []string{"fixture", "target"},
+		},
+		{
+			name: "clustered option with separate value",
+			argv: []string{"fixture", "-no", "out.txt", "target"},
+			drop: []string{"-o"},
+			want: []string{"fixture", "-n", "target"},
+		},
+		{
+			name: "clustered option with attached value",
+			argv: []string{"fixture", "-noout.txt", "target"},
+			drop: []string{"-o"},
+			want: []string{"fixture", "-n", "target"},
+		},
+		{
+			name: "terminated multi-word option",
+			argv: []string{"fixture", "-x", "rm", "{}", ";", "target"},
+			drop: []string{"-x"},
+			want: []string{"fixture", "target"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := commandprogram.DropOptions(spec, tc.argv, tc.drop)
+			if !ok || !slices.Equal(got, tc.want) {
+				t.Fatalf("DropOptions(%q, %q) = (%q, %t), want (%q, true)", tc.argv, tc.drop, got, ok, tc.want)
+			}
+		})
+	}
+}
