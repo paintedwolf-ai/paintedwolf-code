@@ -496,11 +496,12 @@ func TestCancellationStopsACopyInsideAFile(t *testing.T) {
 }
 
 func TestNextCaptureGivesBackModesADeadEngineLent(t *testing.T) {
-	t.Run("nothing given back", func(t *testing.T) { giveBackAfterDeadEngine(t, false) })
-	t.Run("folder closed over a lent file", func(t *testing.T) { giveBackAfterDeadEngine(t, true) })
+	t.Run("nothing given back", func(t *testing.T) { giveBackAfterDeadEngine(t, false, false) })
+	t.Run("folder closed over a lent file", func(t *testing.T) { giveBackAfterDeadEngine(t, true, false) })
+	t.Run("after an engine that died writing its record", func(t *testing.T) { giveBackAfterDeadEngine(t, false, true) })
 }
 
-func giveBackAfterDeadEngine(t *testing.T, folderClosed bool) {
+func giveBackAfterDeadEngine(t *testing.T, folderClosed, cutLine bool) {
 	t.Helper()
 	base := t.TempDir()
 	viewID := "lent-" + filepath.Base(base)
@@ -519,6 +520,9 @@ func giveBackAfterDeadEngine(t *testing.T, folderClosed bool) {
 
 	// The engine dies between lending the modes and giving them back.
 	state, _ := lookupEagerViewState(viewID)
+	if cutLine {
+		testutil.FailErr(t, "leave a line cut short", os.WriteFile(state.capture.lentModes, []byte(`{"root":"re`), 0o600))
+	}
 	_, err = state.capture.lendReads(view.Roots)
 	testutil.FailErr(t, "lend reads", err)
 	for _, rel := range []string{"dir", "dir/f00.txt"} {
