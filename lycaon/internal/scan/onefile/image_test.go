@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -112,7 +113,7 @@ func TestOnefileRefusesAmbiguousOrCorruptPayloads(t *testing.T) {
 			if err == nil {
 				t.Fatal("invalid attached payload was accepted")
 			}
-			if tc.wantSub != "" && !bytes.Contains([]byte(err.Error()), []byte(tc.wantSub)) {
+			if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
 				t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantSub)
 			}
 		})

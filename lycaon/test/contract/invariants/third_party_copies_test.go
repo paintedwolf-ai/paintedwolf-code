@@ -42,7 +42,8 @@ func TestThirdPartyCopies(t *testing.T) {
 		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), invariantstest.Rule(t, vendorpin.Family, rule)), invariantstest.Passes, 0)
 	}
 
-	mlxLine := 1 + strings.Count(base[ledger][:strings.Index(base[ledger], "  - id: mlx")], "\n")
+	beforeMLX, _, _ := strings.Cut(base[ledger], "  - id: mlx")
+	mlxLine := 1 + strings.Count(beforeMLX, "\n")
 	for _, tc := range []struct {
 		name, rule, file string
 		line             int

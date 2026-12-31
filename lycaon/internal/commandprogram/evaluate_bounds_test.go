@@ -490,6 +490,7 @@ func TestReadTakesOneRecord(t *testing.T) {
 	}
 
 	t.Run("escaped_separators_stay_inside_assigned_field", func(t *testing.T) {
+		t.Parallel()
 		f := newEvalFixture(t)
 		f.ports.Streams.Input = strings.NewReader("a\\ b c\n")
 		out, err := f.run(t, t.Context(), `read first second; echo "$first|$second"`)

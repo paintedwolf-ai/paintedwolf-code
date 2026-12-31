@@ -889,6 +889,7 @@ func TestEvaluateWorkerSummaryURLCitationPartitionAgreesWithValidatedEvidence(t 
 				passed = append(passed, ch)
 			case api.CitationGroundingCheckStatusFailed:
 				failed = append(failed, ch)
+			case api.CitationGroundingCheckStatusAdvisory:
 			}
 		}
 		return passed, failed

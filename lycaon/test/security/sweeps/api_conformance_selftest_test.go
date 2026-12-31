@@ -117,6 +117,7 @@ func TestConformanceSweepChecksPageIdentitiesAtEqualCount(t *testing.T) {
 		{"second page substitutes a different row", true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sweep := newWidgetSweep(t, widgetFaults{wrongPageRow: tc.swap})
 			sweep.walkPages(t.Context())
 			success := sweep.outcomes.succeeded["listWidgets"]
@@ -142,6 +143,7 @@ func TestConformanceSweepRequiresReplayAfterPrerequisiteSuccess(t *testing.T) {
 		{"only prerequisite succeeds", true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			sweep := newWidgetSweep(t, widgetFaults{conflictAfterPrereq: tc.conflict})
 			if _, err := sweep.prerequisite(t.Context(), op, successInputs{params: map[string]string{"id": fixtureWidgetID}}); err != nil {
 				t.Fatalf("prerequisite renameWidget failed: %v", err)

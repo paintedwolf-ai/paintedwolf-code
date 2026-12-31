@@ -131,22 +131,6 @@ func TestSettleAssistantStreamTurnRetainsSessionAreaAddressesAndDropsToolOnlyMen
 	}
 }
 
-type capturingStreamLLM struct {
-	reply string
-}
-
-func (s capturingStreamLLM) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	return &modelcall.Completion{Content: s.reply}, nil
-}
-
-func (s capturingStreamLLM) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	req.CaptureSources()
-	ch := make(chan modelcall.StreamChunk, 1)
-	ch <- modelcall.StreamChunk{Content: s.reply, Done: true}
-	close(ch)
-	return ch, nil
-}
-
 func TestOverflowRecoveryPreservesSessionAndDeliveredWorkerAreas(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	parentAreas := projectroot.SessionAreas{Scratch: "/state/scratch/parent-s"}

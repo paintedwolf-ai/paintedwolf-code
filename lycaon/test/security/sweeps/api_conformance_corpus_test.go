@@ -354,6 +354,7 @@ func TestCorpusShapeDiffPreservesNonnullKindsAcrossVariants(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			diffs := corpusShapeDiff(tc.committed, tc.observed)
 			if len(diffs) != tc.wantDiffs {
 				t.Fatalf("corpusShapeDiff() = %+v, want %d diffs", diffs, tc.wantDiffs)

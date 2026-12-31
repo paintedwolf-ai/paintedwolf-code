@@ -553,6 +553,8 @@ func TestDeliverOutcomeAbsentJobPreservesExistingBehavior(t *testing.T) {
 					Status:   string(api.WorkerSummaryStatusCanceled),
 					Response: "canceled",
 				})
+			default:
+				t.Fatalf("no bridge delivery for status %s", status)
 			}
 			if err != nil {
 				t.Fatalf("absent job bridge delivery err = %v, want nil", err)

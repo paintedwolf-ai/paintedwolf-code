@@ -326,9 +326,10 @@ func TestWorkflowGateReportsWhatItCouldNotRead(t *testing.T) {
 	for _, step := range []string{"run", "proofs", "first_proof_read", "second_proof_read"} {
 		t.Run(step, func(t *testing.T) {
 			var passes WorkflowPassReader = baseLedger
-			if step == "first_proof_read" {
+			switch step {
+			case "first_proof_read":
 				passes = &failingProofReadLedger{frozenPassLedger: baseLedger, failOnCall: 1, err: unread}
-			} else if step == "second_proof_read" {
+			case "second_proof_read":
 				passes = &failingProofReadLedger{frozenPassLedger: baseLedger, failOnCall: 2, err: unread}
 			}
 			reconcile := func(context.Context, string) error { return nil }

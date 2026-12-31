@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -228,7 +229,7 @@ func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	testutil.FailErr(t, "read spilled pack from wire_spill_path", err)
 	spilledBytes, err := zstdcodec.Decompress(stored)
 	testutil.FailErr(t, "decompress spilled pack", err)
-	if !strings.Contains(string(spilledBytes), string(raw)) {
+	if !bytes.Contains(spilledBytes, raw) {
 		t.Fatalf("spilled file at %s (%d bytes) did not preserve full summarize pack", spillPath, len(spilledBytes))
 	}
 }

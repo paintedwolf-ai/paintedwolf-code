@@ -392,7 +392,7 @@ func TestAllFourAuthorityKindsInstallAndRollback(t *testing.T) {
 			ProviderID: providerID, DestinationID: destID, Label: "Provider",
 		},
 	}}}
-	undoTrust, err := s.InstallApprovalOption(t.Context(), "cp-trust-1", configuredTrust)
+	_, err = s.InstallApprovalOption(t.Context(), "cp-trust-1", configuredTrust)
 	testutil.FailErr(t, "install configured trust_destination", err)
 	if entry, ok := catalog.Get(providerID); !ok || !entry.SecretScreenTrusted() || entry.SecretScreenTrustOperation != "cp-trust-1" {
 		t.Fatalf("after install: ok=%v entry=%+v", ok, entry)
@@ -414,7 +414,7 @@ func TestAllFourAuthorityKindsInstallAndRollback(t *testing.T) {
 		t.Fatalf("matched rollback left trust active: ok=%v entry=%+v", ok, entry)
 	}
 	// Re-install and verify the returned undo withdraws it.
-	undoTrust, err = s.InstallApprovalOption(t.Context(), "cp-trust-2", configuredTrust)
+	undoTrust, err := s.InstallApprovalOption(t.Context(), "cp-trust-2", configuredTrust)
 	testutil.FailErr(t, "re-install configured trust_destination", err)
 	if entry, ok := catalog.Get(providerID); !ok || !entry.SecretScreenTrusted() {
 		t.Fatalf("re-install did not set trust: ok=%v entry=%+v", ok, entry)

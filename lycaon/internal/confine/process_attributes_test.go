@@ -68,7 +68,7 @@ func TestHelperAppliesProcessAttributesToTheTarget(t *testing.T) {
 				if !errors.As(err, &exitErr) {
 					t.Fatalf("expected hangup termination error, got %v", err)
 				}
-				ws, ok := exitErr.ProcessState.Sys().(syscall.WaitStatus)
+				ws, ok := exitErr.Sys().(syscall.WaitStatus)
 				if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGHUP {
 					t.Fatalf("expected SIGHUP termination, got exit=%v waitStatus=%v", exitErr, ws)
 				}

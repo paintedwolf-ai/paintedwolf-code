@@ -53,6 +53,7 @@ func TestExecutionLedgerReportsPersistenceFailuresWhilePreservingOutcome(t *test
 	}
 
 	t.Run("completion save failure", func(t *testing.T) {
+		t.Parallel()
 		sink := &failingStepSink{failCompletion: true}
 		ledger, err := NewProductionExecutionLedger(t.Context(), baseExec, TestSecretScreener{}, sink, nil)
 		if err != nil {
@@ -69,6 +70,7 @@ func TestExecutionLedgerReportsPersistenceFailuresWhilePreservingOutcome(t *test
 	})
 
 	t.Run("admission save failure", func(t *testing.T) {
+		t.Parallel()
 		sink := &failingStepSink{failAdmission: true}
 		ledger, err := NewProductionExecutionLedger(t.Context(), baseExec, TestSecretScreener{}, sink, nil)
 		if err != nil {
@@ -87,6 +89,7 @@ func TestExecutionLedgerReportsPersistenceFailuresWhilePreservingOutcome(t *test
 	})
 
 	t.Run("publication save failure", func(t *testing.T) {
+		t.Parallel()
 		sink := &failingStepSink{failPublication: true}
 		ledger, err := NewProductionExecutionLedger(t.Context(), baseExec, TestSecretScreener{}, sink, nil)
 		if err != nil {

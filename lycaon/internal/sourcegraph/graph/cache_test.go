@@ -347,14 +347,6 @@ func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
 	}
 }
 
-type refusedParser struct{ calls atomic.Int64 }
-
-func (*refusedParser) Version() string { return "failed" }
-func (p *refusedParser) Parse(context.Context, File, []byte) (Syntax, error) {
-	p.calls.Add(1)
-	return Syntax{}, ErrSyntax
-}
-
 // Failed parses are charged only while they run. However many fail, each
 // file is attempted once per source and reported with its own failure; no
 // file is left out for a project-wide total.

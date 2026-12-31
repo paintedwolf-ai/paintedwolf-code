@@ -431,7 +431,8 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 			writeRoots       []string
 		)
 
-		if iter == 0 {
+		switch iter {
+		case 0:
 			// Fixed first draw: the dev-store curl call.
 			withToolPolicy = true
 			isHTTP = true
@@ -451,7 +452,7 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 					},
 				},
 			}
-		} else if iter == 1 {
+		case 1:
 			// Fixed second draw: two write roots, two read paths, chat rung, and top-level command ask.
 			withToolPolicy = true
 			isHTTP = false
@@ -483,7 +484,7 @@ func TestDeclaredCapabilitiesRaiseOneCardPerCall(t *testing.T) {
 				"write_root": roots,
 				"read_path":  paths,
 			}
-		} else {
+		default:
 			withToolPolicy = rng.Intn(2) == 1
 			isHTTP = rng.Intn(2) == 1
 			numWriteRoots = rng.Intn(3)

@@ -92,7 +92,7 @@ func replayRegexContract(ctx context.Context, contract regexContract, limits tex
 		}, limits)
 		var pe *textsearch.PatternError
 		if !errors.As(err, &pe) {
-			return fmt.Errorf("negative_cases[%d] %q: want PatternError %s, got %v", i, tc.Pattern, tc.Code, err)
+			return fmt.Errorf("negative_cases[%d] %q: want PatternError %s, got %w", i, tc.Pattern, tc.Code, err)
 		}
 		if pe.Code.String() != tc.Code {
 			return fmt.Errorf("negative_cases[%d] %q: got code %s, want %s", i, tc.Pattern, pe.Code, tc.Code)
@@ -112,7 +112,7 @@ func replayRegexContract(ctx context.Context, contract regexContract, limits tex
 			}
 			at := []byte(strings.Repeat("a", int(stepped.WorkSteps)-1))
 			if _, ok, err := m.Select(ctx, at); err != nil || ok {
-				return fmt.Errorf("resource_cases[%d] %s at ceiling: ok=%v err=%v", i, tc.ID, ok, err)
+				return fmt.Errorf("resource_cases[%d] %s at ceiling: ok=%v err=%w", i, tc.ID, ok, err)
 			}
 			continue
 		}
@@ -130,7 +130,7 @@ func replayRegexContract(ctx context.Context, contract regexContract, limits tex
 		_, _, err = m.Select(ctx, catastrophic)
 		var budget *textsearch.BudgetError
 		if !errors.As(err, &budget) || budget.Resource != "regex_work_steps" {
-			return fmt.Errorf("resource_cases[%d] %s over ceiling: want regex_work_steps BudgetError, got %v", i, tc.ID, err)
+			return fmt.Errorf("resource_cases[%d] %s over ceiling: want regex_work_steps BudgetError, got %w", i, tc.ID, err)
 		}
 	}
 	return nil
@@ -176,21 +176,21 @@ func replaySedContract(t *testing.T, contract sedContract) error {
 		case fixture.Code != "":
 			reject := toolrejection.AsToolReject(res.err)
 			if reject == nil || reject.Code.String() != fixture.Code || res.result.Terminal != toolcontract.ProducerRefused || res.result.StopCode.String() != fixture.Code {
-				return fmt.Errorf("fixtures[%d] %q: got result=%+v err=%v, want refusal %s", i, fixture.Program, res.result, res.err, fixture.Code)
+				return fmt.Errorf("fixtures[%d] %q: got result=%+v err=%w, want refusal %s", i, fixture.Program, res.result, res.err, fixture.Code)
 			}
 			if disk != fixture.Input {
 				return fmt.Errorf("fixtures[%d] %q: refused command modified input to %q", i, fixture.Program, disk)
 			}
 		case fixture.AcceptedOutput != "":
 			if res.err != nil || res.result.Status != 0 || res.result.Terminal != toolcontract.ProducerCompleted || res.stdout != "" {
-				return fmt.Errorf("fixtures[%d] %q: got stdout=%q stderr=%q result=%+v err=%v", i, fixture.Program, res.stdout, res.stderr, res.result, res.err)
+				return fmt.Errorf("fixtures[%d] %q: got stdout=%q stderr=%q result=%+v err=%w", i, fixture.Program, res.stdout, res.stderr, res.result, res.err)
 			}
 			if disk != fixture.AcceptedOutput {
 				return fmt.Errorf("fixtures[%d] %q: ./input=%q, want accepted_output=%q", i, fixture.Program, disk, fixture.AcceptedOutput)
 			}
 		default:
 			if res.err != nil || res.result.Status != 0 || res.result.Terminal != toolcontract.ProducerCompleted || res.stdout != fixture.Stdout {
-				return fmt.Errorf("fixtures[%d] %q: got stdout=%q stderr=%q result=%+v err=%v, want stdout=%q", i, fixture.Program, res.stdout, res.stderr, res.result, res.err, fixture.Stdout)
+				return fmt.Errorf("fixtures[%d] %q: got stdout=%q stderr=%q result=%+v err=%w, want stdout=%q", i, fixture.Program, res.stdout, res.stderr, res.result, res.err, fixture.Stdout)
 			}
 			if disk != fixture.Input {
 				return fmt.Errorf("fixtures[%d] %q: read-only command modified ./input to %q", i, fixture.Program, disk)

@@ -15,8 +15,6 @@ import (
 // Every catalog surface that delivers a report must reject an invalid citation
 // when evaluated through EvaluateCoordinatorCloseoutGrounding.
 func TestProseFinishSurfacesAreAlwaysGrounded(t *testing.T) {
-	t.Parallel()
-
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
 
