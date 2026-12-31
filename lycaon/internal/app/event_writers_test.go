@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -84,6 +85,49 @@ func coordinatorReaders(store *db.Store) *recordrelations.Readers {
 	})
 }
 
+// shelveRound ends a claimed round with changes that its coordinator shelves.
+func shelveRound(t *testing.T, store *db.Store, workerID string, claimed *api.WorkerTask) (resultID string) {
+	t.Helper()
+	ctx, records := t.Context(), workerrecords.New(store)
+	const overlay = "00000000-0000-4000-8000-000000000001"
+	_, err := store.ExecContext(ctx, `INSERT INTO worker_baselines (id, job_id, created_at) VALUES (?, ?, ?)`,
+		overlay, claimed.ID, time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "seed overlay", err)
+	done, err := worker.NewSQLStore(store).CompleteJob(ctx, false, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
+		claimed.ClaimToken, api.WorkerMergeStatusPending, overlay+".db", "checkpoint-1", "")
+	testutil.FailErr(t, "complete job", err)
+	if !done.Committed || done.Suspended {
+		t.Fatalf("completion = %+v, want committed", done)
+	}
+	round, _, ok, err := records.LatestSettledResult(ctx, coordinatorActor, workerID)
+	testutil.FailErr(t, "read settled result", err)
+	if !ok {
+		t.Fatal("completed round has no settled result")
+	}
+	testutil.FailErr(t, "read result id", store.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = ?`, round.JobID).Scan(&resultID))
+	_, err = records.SetChange(ctx, coordinatorActor, workerrecords.Op{ID: "shelve"}, resultID,
+		workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "Superseded by a smaller change"})
+	testutil.FailErr(t, "shelve changes", err)
+	return resultID
+}
+
+// blockedPrerequisites looks for blocked prerequisites as a host that has just
+// started does.
+func blockedPrerequisites(store *db.Store, workers *coordinatorcontrol.Workers) *worker.BlockedPrerequisites {
+	return &worker.BlockedPrerequisites{
+		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
+			rows, err := db.New(store).ListBlockedWorkerPrerequisites(ctx)
+			var out []worker.BlockedPrerequisite
+			for _, r := range rows {
+				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
+			}
+			return out, err
+		},
+		Jobs:   worker.NewTaskReads(store),
+		Notify: workers.PrerequisiteBlocked,
+	}
+}
+
 // runEveryTransition drives the host's own writers through each transition the
 // question relations report.
 func runEveryTransition(t *testing.T, store *db.Store) {
@@ -98,26 +142,7 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	claimed := claimRound(t, jobs)
 	_, err := records.AppendMessage(ctx, coordinatorActor, workerrecords.Op{ID: "instruct"}, ready, workerrecords.MessageSpec{Body: "Cover the empty input too"})
 	testutil.FailErr(t, "instruct the round", err)
-	const overlay = "00000000-0000-4000-8000-000000000001"
-	_, err = store.ExecContext(ctx, `INSERT INTO worker_baselines (id, job_id, created_at) VALUES (?, 'job-ready', ?)`,
-		overlay, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "seed overlay", err)
-	done, err := jobs.CompleteJob(ctx, false, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)},
-		claimed.ClaimToken, api.WorkerMergeStatusPending, overlay+".db", "checkpoint-1", "")
-	testutil.FailErr(t, "complete job", err)
-	if !done.Committed || done.Suspended {
-		t.Fatalf("completion = %+v, want committed", done)
-	}
-	round, _, ok, err := records.LatestSettledResult(ctx, coordinatorActor, ready)
-	testutil.FailErr(t, "read settled result", err)
-	if !ok {
-		t.Fatal("completed round has no settled result")
-	}
-	var result string
-	testutil.FailErr(t, "read result id", store.QueryRowContext(ctx, `SELECT id FROM worker_results WHERE worker_job_id = ?`, round.JobID).Scan(&result))
-	_, err = records.SetChange(ctx, coordinatorActor, workerrecords.Op{ID: "shelve"}, result,
-		workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "Superseded by a smaller change"})
-	testutil.FailErr(t, "shelve changes", err)
+	result := shelveRound(t, store, ready, claimed)
 
 	// Rounds end in each other way a round can.
 	startRound(t, store, api.WorkerTask{ID: "job-partial"}, nil)
@@ -155,20 +180,8 @@ func runEveryTransition(t *testing.T, store *db.Store) {
 	_, err = records.Close(ctx, coordinatorActor, workerrecords.Op{ID: "close"}, failed, "No longer needed")
 	testutil.FailErr(t, "close the failed worker", err)
 	startRound(t, store, api.WorkerTask{ID: "job-waits", AfterWorkers: []string{"job-failed"}}, nil)
-	workers, queries := recordingWorkers(store), db.New(store)
-	blocked := &worker.BlockedPrerequisites{
-		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			var out []worker.BlockedPrerequisite
-			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Jobs:   worker.NewTaskReads(store),
-		Notify: workers.PrerequisiteBlocked,
-	}
-	blocked.Check(ctx)
+	workers := recordingWorkers(store)
+	blockedPrerequisites(store, workers).Check(ctx)
 	started := time.Now().UTC()
 	now := started
 	quiet := &worker.QuietRounds{
@@ -423,11 +436,47 @@ func TestUnrecordedNoticeIsNotTold(t *testing.T) {
 	if err := workers.RoundNotice(t.Context(), "coord-1", kick.WorkerRoundNoticeFacts{JobID: "job-unknown", Kind: kick.RoundNoticeQuiet}); err == nil {
 		t.Error("an unrecorded round notice reported success")
 	}
-	if err := workers.PrerequisiteBlocked(t.Context(), "coord-1", "job-unknown", "job-other", "failed"); err == nil {
+	if err := workers.PrerequisiteBlocked(t.Context(), "coord-1", "job-unknown", "job-other", "job-other", "failed"); err == nil {
 		t.Error("an unrecorded blocked prerequisite reported success")
 	}
 	if told != 0 {
 		t.Fatalf("coordinator was told %d unrecorded notices", told)
+	}
+}
+
+// The host may stop before the coordinator's turn that would show the notice,
+// so a prerequisite that still blocks is told again after a restart. Its event
+// is not recorded again.
+func TestAPrerequisiteThatStillBlocksIsToldAgainAfterARestart(t *testing.T) {
+	ctx := t.Context()
+	store := openHostRecordsTestDB(t)
+	jobs := worker.NewSQLStore(store)
+	producer := startRound(t, store, api.WorkerTask{ID: "job-ready"}, nil)
+	shelveRound(t, store, producer, claimRound(t, jobs))
+	startRound(t, store, api.WorkerTask{ID: "job-waits", AfterWorkers: []string{"job-ready"}}, nil)
+
+	toldAfterRestart := func() (told int) {
+		workers := recordingWorkers(store)
+		workers.OnWatchRunning = func(context.Context, string, string, watchkind.WorkerEvent, string, string, string) { told++ }
+		blocked := blockedPrerequisites(store, workers)
+		blocked.Check(ctx)
+		blocked.Check(ctx)
+		return told
+	}
+	for _, start := range []string{"first start", "restart"} {
+		if told := toldAfterRestart(); told != 1 {
+			t.Errorf("%s told the coordinator %d times, want once", start, told)
+		}
+	}
+	var events int
+	testutil.FailErr(t, "count events", store.QueryRowContext(ctx, `SELECT COUNT(*) FROM event_log WHERE kind = 'worker_blocked'`).Scan(&events))
+	if events != 1 {
+		t.Errorf("recorded %d events for one block", events)
+	}
+
+	testutil.FailErr(t, "land the changes", jobs.SetMergeStatuses(ctx, []worker.MergeStatusUpdate{{JobID: "job-ready", Status: api.WorkerMergeStatusMerged}}))
+	if told := toldAfterRestart(); told != 0 {
+		t.Errorf("a prerequisite that no longer blocks was told %d times", told)
 	}
 }
 

@@ -131,29 +131,31 @@ func (m *Workers) addressed(ctx context.Context, facts kick.WorkerRoundNoticeFac
 }
 
 // PrerequisiteBlocked tells a coordinator that a waiting worker's
-// prerequisite can no longer be met, naming both workers and why. Like a round
-// notice, it is told only once it is recorded.
-func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJobID, producerJobID, reason string) error {
+// prerequisite can no longer be met, naming both workers and why. It is told
+// only once it is recorded. The notice waits in memory for the coordinator's
+// next turn, so after a restart a prerequisite that still blocks is told once
+// more, while its event is recorded once per blockingJobID, the producer's
+// round that blocks.
+func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJobID, producerJobID, blockingJobID, reason string) error {
 	parentID = strings.TrimSpace(parentID)
 	if m == nil || parentID == "" || strings.TrimSpace(consumerJobID) == "" {
 		return nil
 	}
-	workerName := m.Names.Name(ctx, consumerJobID)
-	if err := m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, reason); err != nil {
+	if err := m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, blockingJobID, reason); err != nil {
 		return err
 	}
 	if m.OnWatchRunning != nil {
-		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID + ":" + reason
+		occ := "worker_prereq_blocked:" + consumerJobID + ":" + producerJobID + ":" + blockingJobID + ":" + reason
 		m.OnWatchRunning(ctx, parentID, consumerJobID, watchkind.WorkerEventNotice, "notice", occ, reason)
 	}
 	env := anchor.Envelope{Vars: map[string]any{
-		"worker": workerName, "producer": m.Names.Name(ctx, producerJobID), "producer_state": reason,
+		"worker": m.Names.Name(ctx, consumerJobID), "producer": m.Names.Name(ctx, producerJobID), "producer_state": reason,
 	}}
 	m.Runtime.CoordinatorLoop().Nudges.NudgeWorkerPrerequisiteBlocked(ctx, parentID, consumerJobID, env)
 	return nil
 }
 
-func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, reason string) error {
+func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, blockingJobID, reason string) error {
 	consumer, producer := strings.TrimSpace(consumerJobID), strings.TrimSpace(producerJobID)
 	if producer == "" {
 		return nil
@@ -161,7 +163,7 @@ func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, p
 	_, err := m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:           "worker_blocked",
 		TaskID:         consumer,
-		SourceRecordID: "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(reason),
+		SourceRecordID: "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(blockingJobID) + ":" + strings.TrimSpace(reason),
 	})
 	return err
 }

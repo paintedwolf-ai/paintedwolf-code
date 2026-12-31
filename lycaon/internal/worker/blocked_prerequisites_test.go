@@ -41,7 +41,7 @@ func TestBlockedPrerequisitesNotifyOncePerJob(t *testing.T) {
 			return []BlockedPrerequisite{{ConsumerJobID: "consumer", ProducerJobID: "producer", Reason: "closed"}}, nil
 		},
 		Jobs: &unreadableOnce{blockedJobs: blockedJobs{"consumer": {ID: "consumer", ParentSessionID: "coord", Status: api.WorkerStatusPending}}},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
+		Notify: func(_ context.Context, parent, consumer, producer, _, reason string) error {
 			if fail {
 				fail = false
 				return errors.New("not recorded")
@@ -71,15 +71,19 @@ func TestBlockedPrerequisitesResetsWhenUnblockedAndKeysByDependentAndReason(t *t
 			"consumer-1": {ID: "consumer-1", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 			"consumer-2": {ID: "consumer-2", ParentSessionID: "coord", Status: api.WorkerStatusPending},
 		},
-		Notify: func(_ context.Context, parent, consumer, producer, reason string) error {
+		Notify: func(_ context.Context, parent, consumer, producer, _, reason string) error {
 			got = append(got, notice{parent, consumer, producer, reason})
 			return nil
 		},
 	}
 
 	// First block: consumer-1 blocked because producer was rejected.
-	current = []BlockedPrerequisite{{ConsumerJobID: "consumer-1", ProducerJobID: "producer", Reason: "rejected"}}
+	current = []BlockedPrerequisite{{ConsumerJobID: "consumer-1", ProducerJobID: "producer", BlockingJobID: "round-1", Reason: "rejected"}}
 	b.Check(t.Context())
+	b.Check(t.Context())
+
+	// The producer's next round is rejected too, before a check saw it run.
+	current = []BlockedPrerequisite{{ConsumerJobID: "consumer-1", ProducerJobID: "producer", BlockingJobID: "round-2", Reason: "rejected"}}
 	b.Check(t.Context())
 
 	// Producer runs another round and becomes ready: block clears.
@@ -95,6 +99,7 @@ func TestBlockedPrerequisitesResetsWhenUnblockedAndKeysByDependentAndReason(t *t
 	b.Check(t.Context())
 
 	want := []notice{
+		{"coord", "consumer-1", "producer", "rejected"},
 		{"coord", "consumer-1", "producer", "rejected"},
 		{"coord", "consumer-1", "producer", "closed"},
 		{"coord", "consumer-2", "producer", "closed"},

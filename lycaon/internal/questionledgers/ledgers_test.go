@@ -262,6 +262,34 @@ func TestDecisionLogRollbackAtomicity(t *testing.T) {
 	}
 }
 
+func TestADecisionKeepsItsFirstEnd(t *testing.T) {
+	ctx := t.Context()
+	store := openLedgerTestDB(t)
+	seedSession(t, store, "coord-1", "")
+	seedSession(t, store, "worker-1", "coord-1")
+	seedWorkerJob(t, store, "job-1", "coord-1", "worker-1")
+	tx, err := store.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin", err)
+	defer func() { _ = tx.Rollback() }()
+
+	ends := []questionledgers.DecisionTransition{questionledgers.DecisionCleared, questionledgers.DecisionAnswered}
+	for _, first := range ends {
+		id, err := questionledgers.RecordDecisionOpenedTx(ctx, tx, questionledgers.DecisionOpenInput{
+			ParentSessionID: "coord-1", ChildSessionID: "worker-1", JobID: "job-1", Question: "Which format?",
+		})
+		testutil.FailErr(t, "open", err)
+		testutil.FailErr(t, "end", questionledgers.RecordDecisionTransitionTx(ctx, tx, id, first, time.Now()))
+		for _, later := range ends {
+			testutil.FailErr(t, "end again", questionledgers.RecordDecisionTransitionTx(ctx, tx, id, later, time.Now()))
+		}
+		got, err := questionledgers.ListDecisionsTx(ctx, tx, "coord-1", false, id)
+		testutil.FailErr(t, "list", err)
+		if len(got) != 1 || got[0].LatestState != first {
+			t.Errorf("decision that was %s first reads %+v", first, got)
+		}
+	}
+}
+
 // An event ends with the last session that may read it, in the transaction that
 // deletes that session, and not before.
 func TestAnEventEndsWithItsLastReader(t *testing.T) {
