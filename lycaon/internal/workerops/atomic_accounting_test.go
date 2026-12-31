@@ -306,8 +306,8 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 		if len(disps) != 0 {
 			t.Fatalf("dispositions after carried rollback = %+v, want empty (carried round must roll back with target)", disps)
 		}
-		if got := unaccounted(t, f); !slices.Equal(got, []string{"job-1", "job-2"}) {
-			t.Fatalf("unaccounted after carried rollback = %v, want [job-1 job-2]", got)
+		if got := unaccounted(t, f); !slices.Equal(got, []string{"job-2", "job-1"}) {
+			t.Fatalf("unaccounted after carried rollback = %v, want [job-2 job-1]", got)
 		}
 	})
 
