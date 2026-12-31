@@ -1,4 +1,4 @@
-import { Show, createEffect, untrack } from "solid-js";
+import { Show, createEffect, createMemo, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -19,14 +19,16 @@ export function createShellOnboarding(appStore: AppStore, projects: ProjectsStor
   const connectedClient = () =>
     appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null;
 
-  const modelsChecked = () => {
+  // A client that has answered once stays checked while later reads run or fail.
+  const checkedClient = createMemo<ReturnType<typeof connectedClient>>((previous) => {
     const client = connectedClient();
-    if (!client) return false;
-    return (
-      settingsStore.panelReady(client, "providers") &&
+    if (!client || client === previous) return client;
+    return settingsStore.panelReady(client, "providers") &&
       !settingsStore.panelError(client, "providers")
-    );
-  };
+      ? client
+      : null;
+  });
+  const modelsChecked = () => checkedClient() !== null;
 
   // Onboarding depends on provider policy.
   const observeProviders = () => createEffect(
