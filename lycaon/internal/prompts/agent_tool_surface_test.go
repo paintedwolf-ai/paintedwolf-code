@@ -87,6 +87,15 @@ func TestRejectTableInvariantsAcrossProfiles(t *testing.T) {
 		t.Fatal("no tool profiles loaded")
 	}
 
+	// No shipped preventive hint names its tools, so scope one to a tool that
+	// only some profiles carry.
+	scoped, ok := hints["WRITE_SCOPE_DENIED"]
+	if !ok {
+		t.Fatal("WRITE_SCOPE_DENIED hint missing")
+	}
+	scoped.Tools = []string{"task"}
+	hints["WRITE_SCOPE_DENIED"] = scoped
+
 	// Reachable hints are declared preventive and name a replacement action.
 	expected := make(map[string]bool)
 	for code, entry := range hints {
