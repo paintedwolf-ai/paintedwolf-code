@@ -560,10 +560,6 @@ type entryRename struct {
 	moved     fseffect.Outcome
 }
 
-func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) (entryRename, error) {
-	return renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
-}
-
 type renameDraftState struct {
 	identity     string
 	after        agentFileEvidence
