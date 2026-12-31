@@ -31,7 +31,8 @@ type metaRootTransaction struct {
 	LockHash    string `json:"lock_hash"`
 	Published   bool   `json:"published"`
 
-	bound bool
+	bound    bool
+	restored bool
 }
 
 func (t *metaRootTransaction) bind(desiredPath, lockPath string, desired, lock []byte) error {
@@ -107,6 +108,16 @@ func (t *metaRootTransaction) rollback(ctx context.Context) error {
 }
 
 func restoreMetaRoot(t *metaRootTransaction) error {
+	if t.restored {
+		return nil
+	}
+	if _, err := os.Stat(t.Directory); os.IsNotExist(err) {
+		t.restored = true
+		return nil
+	} else if err != nil {
+		return err
+	}
+
 	_, stagedErr := os.Stat(t.Staged)
 	_, backupErr := os.Stat(t.Backup)
 	stagedExists := stagedErr == nil
@@ -138,7 +149,11 @@ func restoreMetaRoot(t *metaRootTransaction) error {
 	if err := os.RemoveAll(t.Directory); err != nil {
 		return err
 	}
-	return syncExtensionDirectory(filepath.Dir(t.Target))
+	if err := syncExtensionDirectory(filepath.Dir(t.Target)); err != nil {
+		return err
+	}
+	t.restored = true
+	return nil
 }
 
 func (t *metaRootTransaction) finalize() error {
