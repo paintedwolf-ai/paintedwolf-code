@@ -35,18 +35,69 @@ func TestElevatedGrantEffects(t *testing.T) {
 }
 
 func TestElevatedQuietClassification(t *testing.T) {
-	for _, subject := range []string{"direct_ip", "host_execution", "unconfined", "process_control", "credential_store", "native_process:signal", "socket:/var/run/test.sock"} {
+	elevatedCases := []struct {
+		subject    string
+		wantKind   gate.UnobservedChannelKind
+		wantAccess gate.ProcessAccess
+		wantEffect api.ElevatedAccessEffect
+	}{
+		{"direct_ip", gate.UnobservedDirectIP, "", api.ElevatedAccessEffectDirectNetwork},
+		{"host_execution", gate.UnobservedHostExecution, "", api.ElevatedAccessEffectHostExecution},
+		{"unconfined", gate.UnobservedUnconfined, "", api.ElevatedAccessEffectHostExecution},
+		{"process_control", gate.UnobservedProcessControl, "", api.ElevatedAccessEffectProcessControl},
+		{"credential_store", gate.UnobservedCredentialStore, "", api.ElevatedAccessEffectCredentialStore},
+		{"native_process:signal", gate.UnobservedNativeProcess, gate.ProcessAccessSignal, api.ElevatedAccessEffectProcessControl},
+		{"socket:/var/run/test.sock", gate.UnobservedSockets, "", api.ElevatedAccessEffectLocalService},
+	}
+	for _, tc := range elevatedCases {
+		t.Run("elevated/"+tc.subject, func(t *testing.T) {
+			reason, ok := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + tc.subject)
+			if !ok {
+				t.Fatalf("ParseReasonSegment failed for %s", tc.subject)
+			}
+			if reason.Gate != api.GateUnobservedChannel || reason.Subject != tc.subject ||
+				reason.UnobservedKind != tc.wantKind || reason.ProcessAccess != tc.wantAccess {
+				t.Fatalf("parsed reason = %+v, want gate=%s subject=%s kind=%s access=%s",
+					reason, api.GateUnobservedChannel, tc.subject, tc.wantKind, tc.wantAccess)
+			}
+			want := []api.ElevatedAccessEffect{tc.wantEffect}
+			if got := reason.ElevatedEffects(); !slices.Equal(got, want) {
+				t.Fatalf("ElevatedEffects(%s) = %v, want %v", tc.subject, got, want)
+			}
+		})
+	}
+
+	t.Run("non_elevated_control/native_process:list", func(t *testing.T) {
+		const subject = "native_process:list"
 		reason, ok := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
-		if !ok || len(reason.ElevatedEffects()) != 1 {
-			t.Errorf("missing effect for %s", subject)
+		if !ok {
+			t.Fatalf("ParseReasonSegment failed for %s", subject)
 		}
-	}
-	for _, subject := range []string{"native_process:list", "loopback:8080", "listen:8080", "external link"} {
-		reason, _ := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
+		if reason.Gate != api.GateUnobservedChannel || reason.Subject != subject ||
+			reason.UnobservedKind != gate.UnobservedNativeProcess || reason.ProcessAccess != gate.ProcessAccessList {
+			t.Fatalf("parsed reason = %+v, want native_process:list", reason)
+		}
 		if got := reason.ElevatedEffects(); len(got) != 0 {
-			t.Errorf("unexpected effect for %s: %v", subject, got)
+			t.Fatalf("unexpected effect for %s: %v", subject, got)
 		}
+	})
+
+	for _, subject := range []string{"loopback:8080", "listen:8080", "external link"} {
+		t.Run("unknown_unobserved_subject/"+subject, func(t *testing.T) {
+			reason, ok := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
+			if !ok {
+				t.Fatalf("ParseReasonSegment failed for %s", subject)
+			}
+			if reason.Gate != api.GateUnobservedChannel || reason.Subject != subject || reason.UnobservedKind != "" {
+				t.Fatalf("parsed reason = %+v, want gate=%s subject=%s with empty UnobservedKind",
+					reason, api.GateUnobservedChannel, subject)
+			}
+			if got := reason.ElevatedEffects(); len(got) != 0 {
+				t.Fatalf("unexpected effect for %s: %v", subject, got)
+			}
+		})
 	}
+
 	if ValidateElevatedEffects([]api.ElevatedAccessEffect{"unknown"}) == nil {
 		t.Fatal("unknown persisted effect accepted")
 	}
