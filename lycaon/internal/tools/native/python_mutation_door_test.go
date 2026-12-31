@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -669,6 +670,69 @@ func TestPythonMutationDoorMoveOutFolderRenameAndLaterMutation(t *testing.T) {
 			testutil.FailErr(t, "read new/b.txt", err)
 			if string(gotB) != "beta" {
 				t.Fatalf("new/b.txt = %q, want beta", gotB)
+			}
+		})
+	}
+}
+
+// A deletion left by moving a file out of a folder stays tied to that move when
+// the folder is renamed afterwards.
+func TestPythonMutationDoorFolderRenameKeepsMovedFileDeletionAndReplacement(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name                      string
+		beforeRename, afterRename func(*testing.T, *pythondocuments.OverlayAdapter)
+		want                      map[string]string
+	}{
+		{
+			name: "moved file deleted afterwards",
+			afterRename: func(t *testing.T, overlay *pythondocuments.OverlayAdapter) {
+				if errno := overlay.Unlink(ctx, "x.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("Unlink x.txt: %v", errno)
+				}
+			},
+			want: map[string]string{"new/stay.txt": "stay", "later.txt": "later"},
+		},
+		{
+			name: "new file at the old path",
+			beforeRename: func(t *testing.T, overlay *pythondocuments.OverlayAdapter) {
+				writeOverlayFile(t, ctx, overlay, "old/a.txt", []byte("fresh"))
+			},
+			want: map[string]string{"new/stay.txt": "stay", "new/a.txt": "fresh", "x.txt": "alpha", "later.txt": "later"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+			testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o750))
+			testutil.FailErr(t, "seed old/a.txt", os.WriteFile(filepath.Join(dir, "old", "a.txt"), []byte("alpha"), 0o644))
+			testutil.FailErr(t, "seed old/stay.txt", os.WriteFile(filepath.Join(dir, "old", "stay.txt"), []byte("stay"), 0o644))
+			if errno := overlay.Rename(ctx, "old/a.txt", "x.txt"); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename old/a.txt -> x.txt: %v", errno)
+			}
+			if tc.beforeRename != nil {
+				tc.beforeRename(t, overlay)
+			}
+			if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename old -> new: %v", errno)
+			}
+			if tc.afterRename != nil {
+				tc.afterRename(t, overlay)
+			}
+			writeOverlayFile(t, ctx, overlay, "later.txt", []byte("later"))
+			_, err := overlay.Settle(ctx, true)
+			testutil.FailErr(t, "Settle", err)
+			got := map[string]string{}
+			testutil.FailErr(t, "walk", filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+				if err != nil || entry.IsDir() {
+					return err
+				}
+				raw, err := os.ReadFile(path)
+				rel, _ := filepath.Rel(dir, path)
+				got[filepath.ToSlash(rel)] = string(raw)
+				return err
+			}))
+			if !maps.Equal(got, tc.want) {
+				t.Fatalf("files after settlement = %v, want %v", got, tc.want)
 			}
 		})
 	}
