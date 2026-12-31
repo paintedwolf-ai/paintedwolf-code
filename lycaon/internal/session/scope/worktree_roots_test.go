@@ -36,8 +36,14 @@ func TestBoundChatToolRootsMatchTheWorkspaceRoots(t *testing.T) {
 			for _, r := range project.WithWorktree(l.Project, b).SourceRoots() {
 				workspace[r.ID] = r.Path
 			}
-			if len(tools) != len(workspace) || len(tools) != len(l.Project.Roots) {
-				t.Fatalf("%s, %s: %d tool roots and %d workspace roots, want %d", l.Name, repo.Key, len(tools), len(workspace), len(l.Project.Roots))
+			want := 0
+			for _, r := range l.Project.Roots {
+				if !repo.Blocked[r.ID] {
+					want++
+				}
+			}
+			if len(tools) != len(workspace) || len(tools) != want {
+				t.Fatalf("%s, %s: %d tool roots and %d workspace roots, want %d", l.Name, repo.Key, len(tools), len(workspace), want)
 			}
 			for _, r := range tools {
 				path, ok := workspace[r.ID]
