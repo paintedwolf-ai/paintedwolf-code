@@ -376,4 +376,29 @@ webE2e.describe("session tabs in the stage title bar", () => {
     await expect(stageTab(page, "git")).toBeVisible();
     await expect(stagePanel(page)).toHaveCount(0);
   });
+
+  webE2e("split chat tab panel enforces the 40dvh cap and internal scrollport containment", async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await bootstrapChatSession(page);
+    await openFiles(page);
+    await switchToSplit(page);
+
+    await page.getByTestId("tab-progress").click();
+    const clip = page.locator(".den-shell-stage-host--split .den-split-col--chat .tabs__panel-clip");
+    await expect(clip).toBeVisible();
+
+    const styles = await clip.evaluate((el) => {
+      const clipStyle = getComputedStyle(el);
+      const viewport = el.querySelector<HTMLElement>(":scope > .den-scrollport__viewport");
+      const viewportStyle = viewport ? getComputedStyle(viewport) : null;
+      return {
+        maxHeightPx: Number.parseFloat(clipStyle.maxHeight),
+        overflow: clipStyle.overflow,
+        viewportOverscroll: viewportStyle?.overscrollBehavior ?? null,
+      };
+    });
+    expect(Math.abs(styles.maxHeightPx - 900 * 0.4)).toBeLessThanOrEqual(2);
+    expect(styles.overflow).toBe("hidden");
+    expect(styles.viewportOverscroll).toBe("none");
+  });
 });
