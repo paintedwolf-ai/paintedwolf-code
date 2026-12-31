@@ -111,23 +111,56 @@ func TestResolveCheckpointGrantBlockedWhenAuthzLedgerFails(t *testing.T) {
 	insertSession(t, sqlDB, sessionID)
 	mgr := hitl.NewCheckpoints(hitl.NewSQLStore(sqlDB), &events.Publisher{Hub: events.NewMemoryHub()},
 		authztest.RejectEvents(t, sqlDB))
-	resp, err := requestExplicitApprovalCheckpoint(t, ctx, mgr, hitl.CheckpointRequest{
-		SessionID: sessionID,
-		Kind:      api.CheckpointKindToolApproval,
-		Type:      hitl.DecisionTypeApprove,
-		Title:     "Approve command",
-		ProposedAction: &hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{
-				Tool: "command",
-				Args: map[string]any{"command": "echo hi"},
-			},
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{
+			Tool: "command",
+			Args: map[string]any{"command": "echo hi"},
 		},
+	}
+	grant := hitl.ApprovalGrant{
+		ID:            "grant_seal_fail",
+		Scope:         hitl.ApprovalGrantScopeChat,
+		ChatSessionID: sessionID,
+		Title:         hitl.TitleAllowForThisChat,
+	}
+	presentation, reasons := approvalPlanPresentation()
+	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
+		Kind:    hitl.ApprovalSubjectAction,
+		Title:   "Approve command",
+		Targets: []hitl.ApprovalTarget{{Kind: "action", Label: "echo hi"}},
+	}, presentation, reasons, []hitl.ApprovalOption{{
+		ID: "chat_grant", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat,
+		Title: hitl.TitleAllowForThisChat, Coverage: "echo hi",
+		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "action changes",
+		Rung: hitl.ApprovalRungChat, DecisionAction: hitl.ApprovalOptionApprove,
+		Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
+	}}, hitl.FaceContext{})
+	testutil.FailErr(t, "NewApprovalPlan", err)
+	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID:      sessionID,
+		Kind:           api.CheckpointKindToolApproval,
+		Type:           hitl.DecisionTypeApprove,
+		Title:          "Approve command",
+		ProposedAction: &action,
+		ApprovalPlan:   plan,
 	})
 	testutil.FailErr(t, "RequestCheckpoint", err)
-	mgr.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
-	_, err = mgr.Authority.ResolveApprovalOption(ctx, sessionID, resp.CheckpointID, "approve_current_action")
+	installer := &trackingApprovalInstaller{}
+	mgr.Authority.SetApprovalAuthorityInstaller(installer)
+	_, err = mgr.Authority.ResolveApprovalOption(ctx, sessionID, resp.CheckpointID, "chat_grant")
 	if err == nil || !errors.Is(err, authzledger.ErrSealFailed) {
 		t.Fatalf("want ErrSealFailed, got %v", err)
+	}
+	if installer.installCalls != 1 {
+		t.Fatalf("installCalls = %d, want 1", installer.installCalls)
+	}
+	if installer.rollbackCalls != 1 || len(installer.activeGrants) != 0 {
+		t.Fatalf("installed authority leaked after seal failure: rollbacks=%d active=%+v", installer.rollbackCalls, installer.activeGrants)
+	}
+	var opStatus string
+	testutil.FailErr(t, "read approval operation status", sqlDB.QueryRowContext(ctx, `SELECT status FROM approval_operations WHERE checkpoint_id = ?`, resp.CheckpointID).Scan(&opStatus))
+	if opStatus != "rolled_back" {
+		t.Fatalf("approval operation status = %q, want rolled_back", opStatus)
 	}
 	final, err := mgr.PollCheckpoint(ctx, resp.CheckpointID)
 	testutil.FailErr(t, "PollCheckpoint", err)
