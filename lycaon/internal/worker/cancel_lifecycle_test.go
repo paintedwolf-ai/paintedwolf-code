@@ -353,7 +353,7 @@ func TestClaimRequiresReadablePrerequisiteAssignment(t *testing.T) {
 	testutil.FailErr(t, "admit producer", err)
 	_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',result_json='{"status":"complete"}' WHERE id='producer'`)
 	testutil.FailErr(t, "complete producer", err)
-	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at='2026-05-01T12:00:00Z', legacy_folder_holders='[]' WHERE job_id='producer'`)
+	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at='2026-05-01T12:00:00Z', legacy_folder_holders=0 WHERE job_id='producer'`)
 	testutil.FailErr(t, "settle producer round", err)
 	insert("dependent", "")
 	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_prerequisites(worker_job_id,prerequisite_id) VALUES('dependent','producer')`)
