@@ -107,8 +107,19 @@ func TestWorkflowCatalogCompletionAuthorityInvariant(t *testing.T) {
 		testutil.FailErr(t, "seed root worker_cycle vars", h.Workflows.Manager.Store.State.UpdateVars(ctx, rootRun, dir, vars))
 		testutil.FailErr(t, "seed child worker_cycle vars", h.Workflows.Manager.Store.State.UpdateVars(ctx, childRun, dir, vars))
 
-		assertCatalogSettlement(t, h, rootRun, false)
-		assertCatalogSettlement(t, h, childRun, true)
+		for name, tc := range map[string]struct {
+			run *api.WorkflowRun
+			met bool
+		}{"root": {rootRun, true}, "child": {childRun, false}} {
+			met, result, err := h.Workflows.Manager.Phases.Gates.PhaseGateMet(ctx, implementManifest, tc.run, vars)
+			testutil.FailErr(t, name+" phase gate", err)
+			if met != tc.met {
+				t.Errorf("%s work phase gate met = %v (%+v), want %v", name, met, result, tc.met)
+			}
+			// The phase declares no gated closeout, so an open gate holds the
+			// phase but not the turn.
+			assertCatalogSettlement(t, h, tc.run, false)
+		}
 	})
 
 	t.Logf("checked %d phase contracts: %d blocked, %d ordinary, %d child overrides", checked, blocked, ordinary, childOverrides)
