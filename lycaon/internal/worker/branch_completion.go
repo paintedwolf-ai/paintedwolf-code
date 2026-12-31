@@ -163,6 +163,9 @@ type keptChanges struct {
 
 func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil || k.held }
 
+// KeptCheckpoint records a checkpoint kept by a failed or canceled round.
+func KeptCheckpoint(id string) keptChanges { return keptChanges{checkpointID: id} }
+
 func (b *BranchService) keepWorkspace(ctx context.Context, task *api.WorkerTask) bool {
 	b.mu.Lock()
 	lanes := b.lanes

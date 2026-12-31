@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 

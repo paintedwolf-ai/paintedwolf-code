@@ -380,10 +380,10 @@ func TestStoppedRoundsWithKeptChangesOpenAReadablePromotion(t *testing.T) {
 	store := openHostRecordsTestDB(t)
 	jobs := worker.NewSQLStore(store)
 	startRound(t, store, api.WorkerTask{ID: "job-failed"}, nil)
-	failed, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, nil, "kept-failed", "")
+	failed, _, err := jobs.FailJob(ctx, claimRound(t, jobs), "boom", nil, worker.KeptCheckpoint("kept-failed"), "")
 	testutil.FailErr(t, "fail job", err)
 	startRound(t, store, api.WorkerTask{ID: "job-canceled"}, nil)
-	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, "kept-canceled", nil)
+	canceled, err := jobs.CancelJob(ctx, "job-canceled", nil, worker.KeptCheckpoint("kept-canceled"))
 	testutil.FailErr(t, "cancel job", err)
 	if !failed || !canceled {
 		t.Fatalf("failed = %v, canceled = %v, want both committed", failed, canceled)

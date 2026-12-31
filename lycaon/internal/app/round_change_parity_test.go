@@ -147,8 +147,8 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			}
 			notice, _, err := rosterSrc.ResultNotice(ctx, "job-1")
 			testutil.FailErr(t, "ResultNotice", err)
-			if got, _ := notice["disposition"].(string); got != tc.wantNoticeDisp {
-				t.Fatalf("ResultNotice disposition = %q, want %q", got, tc.wantNoticeDisp)
+			if notice == nil || notice.Disposition != tc.wantNoticeDisp {
+				t.Fatalf("ResultNotice disposition = %+v, want %q", notice, tc.wantNoticeDisp)
 			}
 
 			// 4. coordinationrecords WorkerRounds.Changed.
@@ -167,10 +167,10 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			testutil.FailErr(t, "coordinationrecords WorkerRounds", err)
 			foundR1 := false
 			for _, row := range rows {
-				if row.Round != nil && *row.Round == 1 {
+				if row.Round == 1 {
 					foundR1 = true
-					if row.Changed == nil || *row.Changed != tc.wantChangedRow {
-						t.Fatalf("coordinationrecords WorkerRounds.Changed = %v, want %d", row.Changed, tc.wantChangedRow)
+					if row.Changed != tc.wantChangedRow {
+						t.Fatalf("coordinationrecords WorkerRounds.Changed = %d, want %d", row.Changed, tc.wantChangedRow)
 					}
 				}
 			}

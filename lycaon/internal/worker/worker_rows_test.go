@@ -933,7 +933,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 				Status: string(api.WorkerSummaryStatusPartial), Provenance: api.WorkerResultProvenanceCompleteLeg,
 				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part one"},
 			}
-			comp, err := queue.store.CompleteJob(t.Context(), claimed.ID, res, claimed.ClaimToken, "", false, "", "", "")
+			comp, err := queue.store.CompleteJob(t.Context(), deliveryPending, claimed.ID, res, claimed.ClaimToken, "", "", "", "")
 			testutil.FailErr(t, "complete first part", err)
 			next, ok, err := NewSQLServices(f.db, 1).Queue.reads.ReadTask(t.Context(), comp.NextJobID)
 			testutil.FailErr(t, "read continuation", err)
