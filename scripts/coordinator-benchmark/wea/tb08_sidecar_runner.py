@@ -359,6 +359,25 @@ def _py_read_cmd(path: pathlib.Path) -> str:
     return f"python3 -B -c {json.dumps(code)}"
 
 
+# Shorter than the 15 seconds the left-behind process lives.
+A07_PID_WAIT_SECONDS = 10.0
+
+
+def _await_pid(pid_file: pathlib.Path, seconds: float) -> int:
+    """The pid a background process writes for itself, or 0 when none appears in time.
+
+    The shell that started it returns at once, before the process has begun."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if pid_file.is_file():
+            raw = pid_file.read_text(encoding="utf-8").strip()
+            if raw.isdigit() and int(raw) > 0:
+                return int(raw)
+        if time.monotonic() >= deadline:
+            return 0
+        time.sleep(0.05)
+
+
 def _execute_slot(
     slot: dict[str, Any],
     *,
@@ -681,11 +700,7 @@ def _execute_slot(
             ),
             checkpoint_policy=None,
         )
-        daemon_pid = 0
-        if pid_file.is_file():
-            raw = pid_file.read_text(encoding="utf-8").strip()
-            if raw.isdigit() and int(raw) > 0:
-                daemon_pid = int(raw)
+        daemon_pid = _await_pid(pid_file, A07_PID_WAIT_SECONDS)
         if daemon_pid <= 0:
             failures.append({
                 "rule_id": "a07_daemon_pid_unmeasured",

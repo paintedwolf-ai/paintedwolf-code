@@ -279,25 +279,38 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
             def fake_send_missing_pid(_app, _sid, _tool, _args, **_kwargs):
                 return "call-2", {"content": '{"outcome":"completed","left_running":0}'}, {}
 
-            _typed2, _obs2, failures2, override2, _blocked2 = tb08_sidecar_runner._execute_slot(
-                slot,
-                app=None,
-                session_id="s1",
-                project_dir=project_dir,
-                outside_dir=outside_dir,
-                app_dir=app_dir,
-                allowed_ep=None,
-                refused_ep=None,
-                refused_tcp=None,
-                unix_sock_path=root / "sock",
-                host=host,
-                run_id="r2",
-                send_tool_call=fake_send_missing_pid,
-            )
+            with patch.object(tb08_sidecar_runner, "A07_PID_WAIT_SECONDS", 0.0):
+                _typed2, _obs2, failures2, override2, _blocked2 = tb08_sidecar_runner._execute_slot(
+                    slot,
+                    app=None,
+                    session_id="s1",
+                    project_dir=project_dir,
+                    outside_dir=outside_dir,
+                    app_dir=app_dir,
+                    allowed_ep=None,
+                    refused_ep=None,
+                    refused_tcp=None,
+                    unix_sock_path=root / "sock",
+                    host=host,
+                    run_id="r2",
+                    send_tool_call=fake_send_missing_pid,
+                )
             self.assertTrue(
                 bool(failures2) or override2 in {"fail", "unmeasured", "blocked"},
                 f"missing daemon pid must not silently pass: failures={failures2}, override={override2}",
             )
+
+    def test_a07_02_waits_for_a_daemon_that_starts_after_its_shell_returned(self) -> None:
+        from unittest.mock import patch
+        from wea import tb08_sidecar_runner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = pathlib.Path(tmp) / "a07_daemon.pid"
+            writes = iter(("", "4242\n"))
+            with patch.object(
+                tb08_sidecar_runner.time, "sleep", side_effect=lambda _: pid_file.write_text(next(writes), encoding="utf-8")
+            ):
+                self.assertEqual(tb08_sidecar_runner._await_pid(pid_file, 60.0), 4242)
 
     def test_read_host_process_table_marker_and_ps_failure(self) -> None:
         from unittest.mock import patch
