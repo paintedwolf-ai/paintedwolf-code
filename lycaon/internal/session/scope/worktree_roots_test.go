@@ -61,3 +61,24 @@ func TestBoundChatToolRootsMatchTheWorkspaceRoots(t *testing.T) {
 		}
 	}
 }
+
+// A worker is projected before its session exists, so its chat's worktree is
+// found through its parent. A parent that cannot be read is an error, never
+// the main checkout.
+func TestUncreatedWorkerTakesItsChatsWorktree(t *testing.T) {
+	bindings := map[string]*store.WorktreeBinding{"chat": {WorktreeID: "w1", SessionID: "chat", Branch: "work"}}
+	svc := New(fakeScopeStore{bindings: bindings, sessions: map[string]*api.Session{
+		"chat":   {ID: "chat"},
+		"worker": {ID: "worker", ParentSessionID: "chat"},
+	}})
+	for _, parent := range []string{"chat", "worker"} {
+		binding, bound, err := svc.Binding(t.Context(), &api.Session{ParentSessionID: parent})
+		if err != nil || !bound || binding.ID != "w1" {
+			t.Errorf("uncreated worker of %s: binding %+v bound %v err %v, want the chat's worktree", parent, binding, bound, err)
+		}
+	}
+	unreadable := New(fakeScopeStore{bindings: bindings, failGet: true})
+	if _, _, err := unreadable.Binding(t.Context(), &api.Session{ParentSessionID: "chat"}); err == nil {
+		t.Error("an unreadable parent resolved to no worktree, want an error")
+	}
+}
