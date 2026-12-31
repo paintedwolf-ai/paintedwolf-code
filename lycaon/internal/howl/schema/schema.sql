@@ -151,7 +151,7 @@ CREATE TABLE records.messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER 
 -- codegen:MessageRole:end
 )), kind TEXT CHECK(kind IN (
 -- codegen:MessageKind:start
-'workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_decision_answer', 'closeout_blocked', 'prompt_not_restored'
+'workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_continuation', 'worker_decision_answer', 'person_decision', 'closeout_blocked', 'prompt_not_restored'
 -- codegen:MessageKind:end
 )), worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE records.message_parts(message_id TEXT NOT NULL, part_ord INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN (
@@ -240,3 +240,15 @@ CREATE TABLE records.secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT 
 'base64url', 'hex', 'alphanumeric'
 -- codegen:ManagedSecretFormat:end
 )), entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+CREATE TABLE records.tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, carries_on INTEGER, started_seq INTEGER, settled_seq INTEGER, running_ms INTEGER);
+CREATE TABLE records.events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, PRIMARY KEY(epoch,seq));
+CREATE TABLE records.requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, subject TEXT, state TEXT NOT NULL, reason TEXT);
+CREATE TABLE records.worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT CHECK(execution_target IN (
+-- codegen:ExecutionTarget:start
+'local', 'runner'
+-- codegen:ExecutionTarget:end
+)), disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
+CREATE TABLE records.scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+CREATE TABLE records.decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
+CREATE TABLE records.elapsed(ms INTEGER NOT NULL);
+CREATE TABLE records.calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);

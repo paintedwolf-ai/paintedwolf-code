@@ -248,6 +248,14 @@ func columnTypes(vocabDir string) (map[string]map[string]columnType, error) {
 	return out, nil
 }
 
+func kinds(values []recordrelations.Kind) string {
+	names := make([]string, len(values))
+	for i, k := range values {
+		names[i] = string(k)
+	}
+	return strings.Replace(strs(names), "[]string", "[]Kind", 1)
+}
+
 func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable) ([]byte, error) {
 	importSet := map[string]bool{}
 	hasRowValidation := false
@@ -293,8 +301,8 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	}
 	b.WriteString("}\n\nvar compiled = []Relation{\n")
 	for _, r := range relations {
-		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
-			ident(string(r.Name)), r.Database, r.Kind, r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
+		fmt.Fprintf(&b, "\t{Name: %s, Database: %q, Kind: %q, FurtherKinds: %s, Owner: %q, ExecutionCapability: %q, RequiresTool: %q, WorkerRows: %q, Evidence: Evidence{Kind: %q, Identity: %s, Content: %s}, Untrusted: %s, Persistable: %t, Completeness: %q, Subject: %q, Requires: %s, Disambiguates: %s, Columns: %s, Arguments: %s},\n",
+			ident(string(r.Name)), r.Database, r.Kind, kinds(r.FurtherKinds), r.Owner, r.ExecutionCapability, r.RequiresTool, r.WorkerRows, r.Evidence.Kind, strs(r.Evidence.Identity), strs(r.Evidence.Content),
 			strs(r.Untrusted), r.Persistable, r.Completeness, r.Subject, requires(r.Requires), requires(r.Disambiguates), strs(r.Columns), strs(r.Arguments))
 	}
 	b.WriteString("}\n")
