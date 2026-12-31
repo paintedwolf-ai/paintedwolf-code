@@ -7,8 +7,9 @@ prepends to `PATH` alongside `actool`). Because retry happens directly around
   - `tauri.conf.json` remains the single source of truth for Finder layout,
   - the signed, notarized, stapled `.app` and `.app.tar.gz`/`.sig` are never
     re-bundled, re-signed, or re-notarized on retry, and
-  - cleanup on retry is strictly scoped to the exact destination image path
-    passed to this `hdiutil create` invocation (never by display name or glob).
+  - every attempt writes into a private folder of its own beside the destination,
+    so cleanup removes only what that attempt made. A file another program puts at
+    the destination meanwhile is neither removed nor replaced.
 """
 
 from __future__ import annotations
@@ -16,8 +17,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Callable, Sequence
 
@@ -36,19 +39,24 @@ def is_transient_busy_error(output: str) -> bool:
     return any(token in lowered for token in TRANSIENT_BUSY_TOKENS)
 
 
+def _create_target_index(hdiutil_args: Sequence[str]) -> int | None:
+    if len(hdiutil_args) < 2 or hdiutil_args[0] != "create":
+        return None
+    found: int | None = None
+    for idx in range(1, len(hdiutil_args) - 1):
+        if hdiutil_args[idx] == "-o":
+            found = idx + 1
+    if found is None and not hdiutil_args[-1].startswith("-"):
+        found = len(hdiutil_args) - 1
+    return found if found is not None and hdiutil_args[found] else None
+
+
 def extract_create_target_paths(hdiutil_args: Sequence[str]) -> list[Path]:
     """Return candidate destination image paths for an `hdiutil create` call."""
-    if not hdiutil_args or hdiutil_args[0] != "create":
+    index = _create_target_index(hdiutil_args)
+    if index is None:
         return []
-    args = list(hdiutil_args[1:])
-    target: str | None = None
-    for idx, arg in enumerate(args):
-        if arg == "-o" and idx + 1 < len(args):
-            target = args[idx + 1]
-    if target is None and args and not args[-1].startswith("-"):
-        target = args[-1]
-    if not target:
-        return []
+    target = hdiutil_args[index]
     base = Path(target)
     paths = [base]
     if base.suffix.lower() != ".dmg":
@@ -136,6 +144,48 @@ def _detach_owned_images(
     return True
 
 
+def _attempt_folder(hdiutil_args: Sequence[str]) -> Path | None:
+    """Create a private output folder, or None where hdiutil must write to the destination.
+
+    An image that is already there is hdiutil's to refuse or, with `-ov`, to replace. An
+    attached image has to stay at the path it was attached from.
+    """
+    candidates = extract_create_target_paths(hdiutil_args)
+    if not candidates or "-attach" in hdiutil_args or any(os.path.lexists(p) for p in candidates):
+        return None
+    try:
+        return Path(tempfile.mkdtemp(prefix=".hdiutil-create-", dir=candidates[0].parent))
+    except OSError:
+        return None  # hdiutil reports an unusable destination folder itself.
+
+
+def _redirected(hdiutil_args: Sequence[str], folder: Path) -> list[str]:
+    args = list(hdiutil_args)
+    index = _create_target_index(args)
+    assert index is not None
+    args[index] = str(folder / Path(args[index]).name)
+    return args
+
+
+def _publish(folder: Path, destination: Path) -> str | None:
+    """Move the finished image to the destination folder; return why it could not."""
+    made = list(folder.iterdir())
+    if not made:
+        return "hdiutil reported success but wrote no image"
+    for image in made:
+        final = destination / image.name
+        try:
+            if image.is_dir():
+                image.rename(final)
+            else:
+                # A hard link fails where a file already is; a rename would replace it.
+                os.link(image, final)
+        except OSError as exc:
+            return f"cannot place the finished image at {final}: {exc}"
+    shutil.rmtree(folder, ignore_errors=True)
+    return None
+
+
 def run_hdiutil_create_with_retry(
     hdiutil_args: Sequence[str],
     *,
@@ -148,55 +198,54 @@ def run_hdiutil_create_with_retry(
     """Run `/usr/bin/hdiutil create ...` with bounded retry on transient busy errors."""
     if max_attempts < 1:
         raise ValueError("max_attempts must be >= 1")
-    candidate_paths = extract_create_target_paths(hdiutil_args)
-    preexisting: set[str] = set()
-    for p in candidate_paths:
-        if os.path.lexists(p):
-            preexisting.add(str(p))
-            preexisting.add(_canonical_path(p))
-    owned_paths = [
-        p for p in candidate_paths
-        if str(p) not in preexisting and _canonical_path(p) not in preexisting
-    ]
 
     last_result: subprocess.CompletedProcess[str] | None = None
     for attempt in range(1, max_attempts + 1):
+        folder = _attempt_folder(hdiutil_args)
+        args = list(hdiutil_args) if folder is None else _redirected(hdiutil_args, folder)
         result = runner(
-            [hdiutil_bin, *hdiutil_args],
+            [hdiutil_bin, *args],
             capture_output=True,
             text=True,
             check=False,
         )
         last_result = result
         if result.returncode == 0:
+            if folder is not None:
+                destination = extract_create_target_paths(hdiutil_args)[0].parent
+                result.stdout = (result.stdout or "").replace(str(folder), str(destination))
+                problem = _publish(folder, destination)
+                if problem is not None:
+                    result.returncode = 1
+                    result.stderr = f"{result.stderr or ''}macos_dmg_bundle: {problem}; image kept in {folder}\n"
             return result
+
+        if folder is not None:
+            # An attempt that wrote no image has none attached.
+            if any(folder.iterdir()) and not _detach_owned_images(
+                extract_create_target_paths(args), runner, hdiutil_bin
+            ):
+                print(
+                    f"macos_dmg_bundle: failed to detach the image of this attempt "
+                    f"(attempt {attempt}/{max_attempts}); not retrying, files kept in {folder}",
+                    file=sys.stderr,
+                )
+                return result
+            try:
+                shutil.rmtree(folder)
+            except OSError as exc:
+                print(
+                    f"macos_dmg_bundle: failed to remove the partial image in {folder} "
+                    f"(attempt {attempt}/{max_attempts}): {exc}; not retrying",
+                    file=sys.stderr,
+                )
+                return result
 
         combined = "\n".join(
             part for part in (result.stdout or "", result.stderr or "") if part
         )
         if not is_transient_busy_error(combined) or attempt == max_attempts:
             return result
-
-        if not _detach_owned_images(owned_paths, runner, hdiutil_bin):
-            print(
-                f"macos_dmg_bundle: failed to detach owned image before retry "
-                f"(attempt {attempt}/{max_attempts}); aborting retry without deleting files",
-                file=sys.stderr,
-            )
-            return result
-        for path in owned_paths:
-            if not path.is_symlink() and path.is_file():
-                try:
-                    path.unlink()
-                except FileNotFoundError:
-                    pass
-                except OSError as exc:
-                    print(
-                        f"macos_dmg_bundle: failed to remove partial image {path} before retry "
-                        f"(attempt {attempt}/{max_attempts}): {exc}; aborting retry",
-                        file=sys.stderr,
-                    )
-                    return result
 
         delay = (
             backoff_seconds[attempt - 1]
