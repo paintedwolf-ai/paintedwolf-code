@@ -158,7 +158,7 @@ describe("FilesEditor", () => {
       try {
         const actions = createEditorFormatActions({
           projectId: () => PROJECT,
-          buffer: () => ({ ...buf, indentOverride: { style: "tabs", width: 4 } }),
+          buffer: () => ({ ...buf, indentOverride: { style: "tabs", width: 4, tabWidth: 8 } }),
           currentView: () => view,
           editable: () => true,
           indentChipEl: () => undefined,
@@ -168,9 +168,10 @@ describe("FilesEditor", () => {
         });
         const items = actions.indentMenuItems();
         items.find((item) => item.testId === "files-indent-convert-spaces")?.onSelect?.();
-        expect(view.state.doc.toString()).toBe("    const x = 1;\n");
+        expect(view.state.doc.toString()).toBe("        const x = 1;\n");
         items.find((item) => item.testId === "files-indent-convert-tabs")?.onSelect?.();
-        expect(view.state.doc.toString()).toBe("\tconst x = 1;\n");
+        // Eight columns are two levels of four.
+        expect(view.state.doc.toString()).toBe("\t\tconst x = 1;\n");
       } finally {
         view.destroy();
         host.remove();

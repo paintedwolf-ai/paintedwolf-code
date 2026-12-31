@@ -119,5 +119,7 @@ describe("knowing gutter jump history", () => {
       fingerprint: "fp-high",
       scanId: "scan-9",
     });
+    // Back only has somewhere to go when opening the finding recorded the line it left.
+    expect(navigateProjectJumpBack("proj")).toMatchObject({ path: "src/prev.go", line: 5 });
   });
 });

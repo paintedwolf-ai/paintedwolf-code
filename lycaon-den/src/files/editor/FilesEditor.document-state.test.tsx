@@ -474,6 +474,7 @@ describe("bars above the editor", () => {
     const copyBtn = screen.getByTestId("files-editor-copy");
     fireEvent.click(copyBtn);
     await waitFor(() => expect(writeClipboardText).toHaveBeenCalledTimes(1));
+    expect(writeClipboardText).toHaveBeenCalledWith("Audit imports: @R2/src/config.ts");
   });
 
   it("shows a truncated findings notice in the editor when scan findings are incomplete", async () => {
