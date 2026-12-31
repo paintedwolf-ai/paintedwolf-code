@@ -1,3 +1,6 @@
+import { readFileSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   FONT_FAMILY_MAX_LENGTH,
@@ -29,6 +32,35 @@ describe("bundled catalog", () => {
   it("keeps roles apart", () => {
     expect(lookupBundledFont("ui", DEN_FONT_DEFAULTS.mono)).toBeUndefined();
     expect(lookupBundledFont("mono", DEN_FONT_DEFAULTS.ui)).toBeUndefined();
+  });
+
+  it("wires the generated font stylesheet into the app entry and ships every font asset", () => {
+    const fontsDir = dirname(fileURLToPath(import.meta.url));
+    const denRoot = resolve(fontsDir, "../..");
+    const entrySource = readFileSync(resolve(fontsDir, "../index.tsx"), "utf8");
+    expect(entrySource).toMatch(/import\s+["']\.\/fonts\/font-faces\.generated\.css["']\s*;/);
+
+    const css = readFileSync(resolve(fontsDir, "font-faces.generated.css"), "utf8");
+    expect(css).toContain(`--den-font-ui: "${DEN_FONT_DEFAULTS.ui}"`);
+    expect(css).toContain(`--den-font-mono: "${DEN_FONT_DEFAULTS.mono}"`);
+
+    const faceBlocks = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1] ?? "");
+    const faceSrcByFamily = new Map<string, string>();
+    for (const block of faceBlocks) {
+      const familyMatch = block.match(/font-family:\s*"([^"]+)"/);
+      const srcMatch = block.match(/src:\s*url\("([^"]+)"\)/);
+      if (familyMatch?.[1] && srcMatch?.[1]) {
+        faceSrcByFamily.set(familyMatch[1], srcMatch[1]);
+      }
+    }
+
+    for (const font of DEN_BUNDLED_FONTS) {
+      const assetUrl = faceSrcByFamily.get(font.family);
+      expect(assetUrl, `missing @font-face for ${font.family}`).toBeDefined();
+      expect(assetUrl!.startsWith("/fonts/")).toBe(true);
+      const assetPath = resolve(denRoot, "public", assetUrl!.slice(1));
+      expect(statSync(assetPath).size, `empty font asset ${assetUrl}`).toBeGreaterThan(0);
+    }
   });
 });
 
