@@ -552,12 +552,11 @@ func TestCommitEvidenceToolResult_externalFileCustodyAndModelIngestion(t *testin
 	if untrusted3 {
 		t.Fatal("clean session started marked untrusted")
 	}
-	_, _, err = store.Evidence.CommitEvidenceToolResult(
-		ctx, s3.ID, dir, "http_request",
-		map[string]any{"response_path": "nameless.txt"},
-		`{"status":200,"response_path":"nameless.txt","written":true}`,
-	)
-	testutil.FailErr(t, "download nameless.txt without URL", err)
+	// Rows a command saved from a record have no address to name.
+	_, err = store.Evidence.CommitProgramHTTPProvenance(ctx,
+		evidence.ProgramProvenanceTarget{SessionID: s3.ID, ChatSessionID: s3.ID, ProjectDir: dir},
+		evidence.ProgramHTTPProvenance{ProgramID: "program:nameless", CustodyPaths: []string{"nameless.txt"}})
+	testutil.FailErr(t, "save nameless.txt without an address", err)
 	untrusted3, err = store.Evidence.SessionUntrustedContentResult(ctx, s3.ID)
 	testutil.FailErr(t, "SessionUntrustedContentResult after nameless download", err)
 	if untrusted3 {
