@@ -13,20 +13,21 @@ import (
 
 // emission is one recognized code-carrying node.
 type emission struct {
-	kind      Kind
-	target    string
-	code      ast.Expr
-	authority bool
-	forwarder *forwarder
+	kind        Kind
+	target      string
+	code        ast.Expr
+	resultIndex int
+	authority   bool
+	forwarder   *forwarder
 }
 
-// emissionOf returns the code expression of an emission node.
-func (s *scan) emissionOf(p *packages.Package, n ast.Node) (emission, bool) {
+// emissionsOf returns all code-carrying emissions on node n.
+func (s *scan) emissionsOf(p *packages.Package, n ast.Node) []emission {
 	switch node := n.(type) {
 	case *ast.CompositeLit:
 		tv, ok := p.TypesInfo.Types[node]
 		if !ok || !s.isCarrier(tv.Type) {
-			return emission{}, false
+			return nil
 		}
 		var code ast.Expr
 		authority := false
@@ -46,31 +47,77 @@ func (s *scan) emissionOf(p *packages.Package, n ast.Node) (emission, bool) {
 				authority = authorityClass(p, kv.Value)
 			}
 		}
-		return emission{kind: KindCarrierLiteral, target: typeKey(namedOf(tv.Type)), code: code, authority: authority}, code != nil
+		if code == nil {
+			return nil
+		}
+		return []emission{{kind: KindCarrierLiteral, target: typeKey(namedOf(tv.Type)), code: code, authority: authority}}
 	case *ast.AssignStmt:
-		if len(node.Lhs) != 1 || len(node.Rhs) != 1 {
-			return emission{}, false
+		if len(node.Lhs) == 0 || len(node.Rhs) == 0 {
+			return nil
 		}
-		sel, ok := node.Lhs[0].(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Code" {
-			return emission{}, false
+		authByBase := map[string]bool{}
+		if len(node.Lhs) == len(node.Rhs) {
+			for i, lhs := range node.Lhs {
+				sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "FailureClass" {
+					continue
+				}
+				if tv, ok := p.TypesInfo.Types[sel.X]; ok && s.isCarrier(tv.Type) && authorityClass(p, node.Rhs[i]) {
+					authByBase[types.ExprString(ast.Unparen(sel.X))] = true
+				}
+			}
 		}
-		if tv, ok := p.TypesInfo.Types[sel.X]; ok && s.isCarrier(tv.Type) {
-			return emission{kind: KindCarrierAssign, target: typeKey(namedOf(tv.Type)) + ".Code", code: node.Rhs[0]}, true
+		var out []emission
+		for i, lhs := range node.Lhs {
+			sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Code" {
+				continue
+			}
+			tv, ok := p.TypesInfo.Types[sel.X]
+			if !ok || !s.isCarrier(tv.Type) {
+				continue
+			}
+			var rhs ast.Expr
+			resultIndex := 0
+			if len(node.Rhs) == len(node.Lhs) {
+				rhs = node.Rhs[i]
+			} else {
+				// Multi-return call assignment (e.g. out, r.Code = fn()): resolve
+				// the LHS position's return slot from the single call expression.
+				rhs = node.Rhs[0]
+				resultIndex = i
+			}
+			out = append(out, emission{
+				kind:        KindCarrierAssign,
+				target:      typeKey(namedOf(tv.Type)) + ".Code",
+				code:        rhs,
+				resultIndex: resultIndex,
+				authority:   authByBase[types.ExprString(ast.Unparen(sel.X))],
+			})
 		}
+		return out
 	case *ast.CallExpr:
 		fn := calledFunc(p, node)
 		if fn == nil {
-			return emission{}, false
+			return nil
 		}
 		if fn.Pkg() != nil && fn.Pkg().Path() == safecmdPath && fn.Name() == "Reject" && len(node.Args) > 0 {
-			return emission{kind: KindSafecmdReject, target: fn.FullName(), code: node.Args[0]}, true
+			return []emission{{kind: KindSafecmdReject, target: fn.FullName(), code: node.Args[0]}}
 		}
 		if fw, ok := s.forwarders[fn.FullName()]; ok && fw.index < len(node.Args) {
-			return emission{kind: KindForwarderCall, target: fn.FullName(), code: node.Args[fw.index], authority: fw.authority, forwarder: &fw}, true
+			return []emission{{kind: KindForwarderCall, target: fn.FullName(), code: node.Args[fw.index], authority: fw.authority, forwarder: &fw}}
 		}
 	}
-	return emission{}, false
+	return nil
+}
+
+// emissionOf returns the single code expression of an emission node, if any.
+func (s *scan) emissionOf(p *packages.Package, n ast.Node) (emission, bool) {
+	ems := s.emissionsOf(p, n)
+	if len(ems) == 0 {
+		return emission{}, false
+	}
+	return ems[0], true
 }
 
 // authorityClass reports a FailureClass value naming a policy or isolation refusal.
@@ -152,14 +199,12 @@ func (s *scan) findForwarders() {
 				if _, found := s.forwarders[key]; found {
 					return false
 				}
-				em, ok := s.emissionOf(d.pkg, n)
-				if !ok {
-					return true
-				}
-				if idx, isParam := paramIndex(d.pkg, d.decl, em.code); isParam {
-					s.forwarders[key] = forwarder{index: idx, authority: em.authority, decl: d, node: n}
-					changed = true
-					return false
+				for _, em := range s.emissionsOf(d.pkg, n) {
+					if idx, isParam := paramIndex(d.pkg, d.decl, em.code); isParam {
+						s.forwarders[key] = forwarder{index: idx, authority: em.authority, decl: d, node: n}
+						changed = true
+						return false
+					}
 				}
 				return true
 			})
