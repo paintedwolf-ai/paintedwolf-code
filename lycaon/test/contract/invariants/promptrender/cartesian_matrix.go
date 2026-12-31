@@ -74,6 +74,8 @@ type CartesianSummary struct {
 	CacheMisses int
 	// setCase names the case the following renders belong to.
 	setCase func(string)
+	// tracker records the sweep that owns this summary while it runs.
+	tracker *hoststate.CoverageTracker
 }
 
 // mergeAccumulated folds every field accumulated by a sweep into sum.

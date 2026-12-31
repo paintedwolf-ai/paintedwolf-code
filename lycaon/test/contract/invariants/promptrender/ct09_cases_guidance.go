@@ -164,7 +164,7 @@ func (e *guidanceCaseEnv) sweep(ctx context.Context, tracker *hoststate.Coverage
 		if err != nil {
 			return err
 		}
-		mergeInjectSummaries(sum, parts)
+		mergeSummaries(sum, parts)
 		sweeps = sweeps[:0]
 		return nil
 	}

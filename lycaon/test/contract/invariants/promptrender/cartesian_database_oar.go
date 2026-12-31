@@ -58,120 +58,129 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	if err != nil {
 		return err
 	}
-	for _, cell := range cells {
-		for _, variant := range stops {
-			tools := []string{"command"}
-			if cell.IsBoundary && variant.command != "" {
-				tools = append(tools, "verify")
-			}
-			for _, tool := range tools {
-				for _, committed := range []bool{false, true} {
-					result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
-					if committed {
-						result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
-					}
-					index := 1
-					if committed || variant.partial {
-						index = 3
-					}
-					cause := errors.New("secret-error")
-					if variant.required != "" {
-						cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
-					}
-					if variant.kind == shell.RecordsCopyRefused {
-						cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
-					}
-					if variant.coded != nil {
-						cause = errors.Join(cause, variant.coded)
-						if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
-							return fmt.Errorf("%s: a coded record refusal has no recovery target", variant.coded.RejectCode())
-						}
-					}
-					stop := &shell.StatementError{Index: index, At: shell.Position{Text: "SELECT 1", Line: index, Repeat: index}, Err: cause}
-					if committed {
-						stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, TempRows: variant.lostRows, Functions: []shell.FunctionResult{{Name: "changes", Value: 1}, {Name: "last_insert_rowid", Value: 58}}}}
-					}
-					rejection := projectpaths.DatabaseStop(variant.kind, stop, result)
-					rejection.Data["database_discovery"] = "@db/hidden-label.db"
-					rejection.Data["database_relation"] = "hidden_table"
-					rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
-					rejection.Data["database_roots_more"] = 11
-					discoverable := !committed || variant.kind.IsRecoverySafe()
-					canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
-					if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired) {
-						rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
-							if variant.revoked {
-								return toolrejection.DatabaseRecovery{}, false
-							}
-							rec := toolrejection.DatabaseRecovery{Discovery: visibleDatabase, Relation: variant.relation}
-							if variant.fallback {
-								rec.Relation = ""
-							}
-							if canSave && len(variant.roots) > 0 {
-								rec.Roots = append([]string(nil), variant.roots...)
-								rec.RootsMore = variant.rootsMore
-								rec.Save = true
-							}
-							return rec, true
-						}
-					}
-					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
-					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
-					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
-					want := 0
-					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
-						want = 1
-						if cell.Reach.Status("command") == toolreach.Loadable {
-							want++
-						}
-					}
-					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
-						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
-					}
-					expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
-					if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
-						return fmt.Errorf("%s: unreached operand exposed", label)
-					}
-					if variant.fallback && variant.command != "" && strings.Contains(obs.Body, variant.command) {
-						return fmt.Errorf("%s: fallback root exposed example query", label)
-					}
-					if expectRoots {
-						if err := checkOrderedRoots(obs.Body, variant.roots, variant.rootsMore); err != nil {
-							return fmt.Errorf("%s: %w", label, err)
-						}
-					} else if len(variant.roots) > 0 {
-						for _, operand := range variant.roots {
-							if strings.Contains(obs.Body, operand) {
-								return fmt.Errorf("%s: unauthorized writable root %s exposed", label, operand)
-							}
-						}
-						if variant.rootsMore > 0 && strings.Contains(obs.Body, strconv.Itoa(variant.rootsMore)) {
-							return fmt.Errorf("%s: unauthorized omitted root count %d exposed", label, variant.rootsMore)
-						}
-					}
-					if want == 2 {
-						load := obs.NextCalls[0]
-						if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
-							return fmt.Errorf("%s: wrong managed loader %+v", label, load)
-						}
-					}
-					if want > 0 {
-						call := obs.NextCalls[want-1]
-						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
-							return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
-						}
-					}
-					for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
-						if strings.Contains(obs.Body, forbidden) {
-							return fmt.Errorf("%s: private data in refusal", label)
-						}
-					}
-					sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+	err = runCellSweeps(ctx, cells, sum, func(ctx context.Context, _ int, cell oarproducers.AuthCell, part *CartesianSummary) error {
+		return observeDatabaseStops(ctx, s, h, cell, stops, part)
+	})
+	if err != nil {
+		return err
+	}
+	return runDatabaseRedirects(ctx, s, h, cells, sum)
+}
+
+// observeDatabaseStops delivers every stop to one recipient.
+func observeDatabaseStops(ctx context.Context, s *Stock, h *oarproducers.Harness, cell oarproducers.AuthCell, stops []databaseStopCase, sum *CartesianSummary) error {
+	for _, variant := range stops {
+		tools := []string{"command"}
+		if cell.IsBoundary && variant.command != "" {
+			tools = append(tools, "verify")
+		}
+		for _, tool := range tools {
+			for _, committed := range []bool{false, true} {
+				result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
+				if committed {
+					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
 				}
+				index := 1
+				if committed || variant.partial {
+					index = 3
+				}
+				cause := errors.New("secret-error")
+				if variant.required != "" {
+					cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
+				}
+				if variant.kind == shell.RecordsCopyRefused {
+					cause = errors.Join(cause, &shell.CopyRefusedError{Relations: []string{"messages"}, Target: "saved_notes"})
+				}
+				if variant.coded != nil {
+					cause = errors.Join(cause, variant.coded)
+					if _, ok := shell.RecoveryTarget(shell.Kind(cause), cause); !ok {
+						return fmt.Errorf("%s: a coded record refusal has no recovery target", variant.coded.RejectCode())
+					}
+				}
+				stop := &shell.StatementError{Index: index, At: shell.Position{Text: "SELECT 1", Line: index, Repeat: index}, Err: cause}
+				if committed {
+					stop.Resume = &shell.Resume{Position: shell.Position{Text: "BEGIN", Line: 2}, Saved: variant.saved, Lost: shell.ConnectionState{Attachments: true, TempTables: true, Parameters: true, TempRows: variant.lostRows, Functions: []shell.FunctionResult{{Name: "changes", Value: 1}, {Name: "last_insert_rowid", Value: 58}}}}
+				}
+				rejection := projectpaths.DatabaseStop(variant.kind, stop, result)
+				rejection.Data["database_discovery"] = "@db/hidden-label.db"
+				rejection.Data["database_relation"] = "hidden_table"
+				rejection.Data["database_roots"] = []string{"@db/hidden-label.db"}
+				rejection.Data["database_roots_more"] = 11
+				discoverable := !committed || variant.kind.IsRecoverySafe()
+				canSave := cell.Mode != api.SessionModeAsk && cell.Auth.Reader.Reachable()[toolcontract.ReachCommandMutation]
+				if discoverable && (variant.command != "" || len(variant.roots) > 0 || variant.fallback || variant.kind == shell.RecordsFilterRequired) {
+					rejection.DatabaseRecovery = func(context.Context, string, string) (toolrejection.DatabaseRecovery, bool) {
+						if variant.revoked {
+							return toolrejection.DatabaseRecovery{}, false
+						}
+						rec := toolrejection.DatabaseRecovery{Discovery: visibleDatabase, Relation: variant.relation}
+						if variant.fallback {
+							rec.Relation = ""
+						}
+						if canSave && len(variant.roots) > 0 {
+							rec.Roots = append([]string(nil), variant.roots...)
+							rec.RootsMore = variant.rootsMore
+							rec.Save = true
+						}
+						return rec, true
+					}
+				}
+				args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
+				obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
+				label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
+				want := 0
+				if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
+					want = 1
+					if cell.Reach.Status("command") == toolreach.Loadable {
+						want++
+					}
+				}
+				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code.String() || len(obs.NextCalls) != want || obs.Historical == "" {
+					return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
+				}
+				expectRoots := canSave && len(variant.roots) > 0 && !variant.revoked && discoverable && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramMode("sqlite3", "session")
+				if want == 0 && !expectRoots && strings.Contains(obs.Body, "visible.db") {
+					return fmt.Errorf("%s: unreached operand exposed", label)
+				}
+				if variant.fallback && variant.command != "" && strings.Contains(obs.Body, variant.command) {
+					return fmt.Errorf("%s: fallback root exposed example query", label)
+				}
+				if expectRoots {
+					if err := checkOrderedRoots(obs.Body, variant.roots, variant.rootsMore); err != nil {
+						return fmt.Errorf("%s: %w", label, err)
+					}
+				} else if len(variant.roots) > 0 {
+					for _, operand := range variant.roots {
+						if strings.Contains(obs.Body, operand) {
+							return fmt.Errorf("%s: unauthorized writable root %s exposed", label, operand)
+						}
+					}
+					if variant.rootsMore > 0 && strings.Contains(obs.Body, strconv.Itoa(variant.rootsMore)) {
+						return fmt.Errorf("%s: unauthorized omitted root count %d exposed", label, variant.rootsMore)
+					}
+				}
+				if want == 2 {
+					load := obs.NextCalls[0]
+					if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
+						return fmt.Errorf("%s: wrong managed loader %+v", label, load)
+					}
+				}
+				if want > 0 {
+					call := obs.NextCalls[want-1]
+					if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
+						return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
+					}
+				}
+				for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
+					if strings.Contains(obs.Body, forbidden) {
+						return fmt.Errorf("%s: private data in refusal", label)
+					}
+				}
+				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 			}
 		}
 	}
-	return runDatabaseRedirects(ctx, s, h, cells, sum)
+	return nil
 }
 
 // Use the same recovery queries for route checks and schema execution.
