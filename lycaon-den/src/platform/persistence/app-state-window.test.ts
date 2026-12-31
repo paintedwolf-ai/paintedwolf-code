@@ -27,6 +27,11 @@ describe("watchWindowExitForAppState", () => {
 
     expect(flushComposerDocumentsToDisk).toHaveBeenCalledOnce();
     expect(resolveFlush).toBeTypeOf("function");
+
+    const beforeUnload = new Event("beforeunload");
+    window.dispatchEvent(beforeUnload);
+    expect(flushComposerDocumentsToDisk).toHaveBeenCalledTimes(2);
+
     resolveFlush?.();
     await Promise.resolve();
     dispose();
