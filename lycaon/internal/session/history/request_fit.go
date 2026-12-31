@@ -164,7 +164,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	projected, build, note := m.prepareRequestBuild(ctx, sess, cfg, projection.history, preview)
 	key := build.key
 	view := build.view
-	projected, omission, fitMark, bodies, err := m.applyFitCut(ctx, sess, key, view, projected, cfg, preview)
+	projected, omission, fitMark, bodies, err := m.applyFitCut(ctx, sess, key, view, projected, history, cfg, preview)
 	if err != nil {
 		return req, build, err
 	}
@@ -325,7 +325,7 @@ func (m *Service) requestView(ctx context.Context, sess *api.Session) *store.Com
 // requestOmission is what later fitting needs to name an interval unchanged:
 // the coverage it starts after and any row a held cut already removed.
 type requestOmission struct {
-	source         []modelcall.HistoryOmissionInterval
+	source         historySource
 	view           *store.CompactionView
 	firstDropped   int64
 	throughDropped int64
@@ -333,8 +333,8 @@ type requestOmission struct {
 
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
-func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, cutoffMark, int64, error) {
-	omission := requestOmission{view: view, source: historySpans(rows, nil)}
+func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, key cutoffKey, view *store.CompactionView, rows, canonical []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, cutoffMark, int64, error) {
+	omission := requestOmission{view: view, source: newHistorySource(rows, nil, canonical)}
 	if m == nil || sess == nil || len(rows) == 0 {
 		return rows, omission, cutoffMark{}, 0, nil
 	}
