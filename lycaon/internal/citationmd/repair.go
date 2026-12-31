@@ -99,9 +99,10 @@ func LabelWithCitation(doc Document, o Occurrence, c Citation) string {
 // coordinateLabel returns the path of a label that is only a coordinate, as in
 // `[a.go:9](a.go#L9)`. Such a label repeats the reference rather than saying anything,
 // so it must not outlive the coordinate as text the reader takes for a checked line.
-func coordinateLabel(link Link) (string, bool) {
-	path, start, _, ok := splitCoordinate(labelPath(link))
-	return path, ok && start != "" && validBarePath(path)
+func coordinateLabel(o Occurrence) (string, bool) {
+	path, start, _, ok := splitCoordinate(labelPath(*o.Link))
+	named := o.Citation != nil && path == o.Citation.Path
+	return path, ok && start != "" && (named || validBarePath(path))
 }
 
 // repeatsReference reports a workspace link whose label is its coordinate or its
@@ -110,7 +111,7 @@ func repeatsReference(o Occurrence) bool {
 	if o.Kind != KindWorkspaceLink || o.Link == nil || o.Citation == nil {
 		return false
 	}
-	if _, ok := coordinateLabel(*o.Link); ok {
+	if _, ok := coordinateLabel(o); ok {
 		return true
 	}
 	return labelPath(*o.Link) == o.Citation.Path
@@ -124,11 +125,11 @@ func labelPath(link Link) string {
 
 // RejectedLabel is what a link the evidence did not support presents: its label, with
 // a coordinate nothing verified taken off.
-func RejectedLabel(link Link) string {
-	if path, ok := coordinateLabel(link); ok {
-		return PlainLabel(Link{Form: link.Form, Label: escapeLabel(path)})
+func RejectedLabel(o Occurrence) string {
+	if path, ok := coordinateLabel(o); ok {
+		return PlainLabel(Link{Form: o.Link.Form, Label: escapeLabel(path)})
 	}
-	return PlainLabel(link)
+	return PlainLabel(*o.Link)
 }
 
 // linkGoesNowhere reports a scheme the frontend cannot follow. Web and source links
