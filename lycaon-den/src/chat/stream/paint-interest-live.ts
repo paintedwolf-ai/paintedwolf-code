@@ -1,5 +1,7 @@
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { hasPromptInFlight } from "../session/session-activity.ts";
 import {
@@ -21,42 +23,70 @@ export type PaintInterestOpts = {
   hydrationLock?: () => string | undefined | null;
 };
 
+const PERMANENT_STREAM_STATUSES = new Set([403, 404, 410]);
+
+function isPermanentStreamError(error: unknown): boolean {
+  if (error instanceof LycaonApiError) {
+    return error.status !== undefined && PERMANENT_STREAM_STATUSES.has(error.status);
+  }
+  if (error instanceof BackendTransportError) {
+    if (error.responseStatus !== undefined && PERMANENT_STREAM_STATUSES.has(error.responseStatus)) {
+      return true;
+    }
+    return isPermanentStreamError(error.cause);
+  }
+  return false;
+}
+
 /** Subscribe to session streams for painted live drafts only. */
 export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
   const targets = createMemo(
     () => paintedLiveTargets(opts),
     { equals: samePaintedLiveTargets },
   );
-  const [reconnectAttempt, setReconnectAttempt] = createSignal(0);
 
   createEffect(() => {
     const client = opts.client();
     if (!client) return;
     const currentTargets = targets();
-    const attempt = reconnectAttempt();
-    if (currentTargets.length) return { client, targets: currentTargets, attempt };
+    if (currentTargets.length) return { client, targets: currentTargets };
   }, request => untrack(() => {
     if (!request) return;
     const ac = new AbortController();
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    const scheduleRetry = () => {
-      if (ac.signal.aborted || retryTimer !== undefined) return;
-      const delayMs = Math.min(2_000, 100 * 2 ** Math.min(request.attempt, 4));
-      retryTimer = setTimeout(() => {
-        retryTimer = undefined;
-        if (!ac.signal.aborted) setReconnectAttempt((n) => n + 1);
-      }, delayMs);
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+
+    const startTarget = (target: PaintedLiveTarget) => {
+      let attempt = 0;
+      const run = () => {
+        if (ac.signal.aborted) return;
+        void followSessionLiveStream({
+          client: request.client,
+          appStore: opts.appStore,
+          target,
+          signal: ac.signal,
+          onReceive: () => {
+            attempt = 0;
+          },
+        }).catch((error: unknown) => {
+          if (ac.signal.aborted || isPermanentStreamError(error)) return;
+          const delayMs = Math.min(2_000, 100 * 2 ** Math.min(attempt, 4));
+          attempt += 1;
+          const timer = setTimeout(() => {
+            timers.delete(timer);
+            run();
+          }, delayMs);
+          timers.add(timer);
+        });
+      };
+      run();
     };
+
     for (const target of request.targets) {
-      void followSessionLiveStream({
-        client: request.client,
-        appStore: opts.appStore,
-        target,
-        signal: ac.signal,
-      }).catch(() => scheduleRetry());
+      startTarget(target);
     }
     return () => {
-      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      for (const timer of timers) clearTimeout(timer);
+      timers.clear();
       ac.abort();
     };
   }, false));
