@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -411,15 +411,15 @@ func prerequisiteEnvelopes(kick string) []map[string]any {
 	if kick != "coordinator-worker-prerequisite-blocked" {
 		return nil
 	}
-	reasons := []worker.BlockedPrerequisiteReason{
-		worker.BlockedPrerequisiteFailed, worker.BlockedPrerequisiteClosed,
-		worker.BlockedPrerequisiteRejected, worker.BlockedPrerequisiteShelved,
+	reasons := []string{
+		jobstate.PrerequisiteFailed, jobstate.PrerequisiteClosed,
+		jobstate.PrerequisiteRejected, jobstate.PrerequisiteShelved,
 	}
 	var out []map[string]any
 	for _, reason := range reasons {
 		for _, waiting := range []string{"", "impl-1"} {
 			for _, producer := range []string{"", "scout-1"} {
-				out = append(out, map[string]any{"worker": waiting, "producer": producer, "producer_state": string(reason)})
+				out = append(out, map[string]any{"worker": waiting, "producer": producer, "producer_state": reason})
 			}
 		}
 	}

@@ -16,7 +16,7 @@ Choose the route for the protocol and declare it on the call that uses it.
 {% endif %}| HTTP(S) from a process — package manager, build, test suite | Mediated HTTP proxy (`HTTP_PROXY` / `HTTPS_PROXY`) | Nothing — proxy-aware HTTP clients already work |
 | Any other TCP — Postgres, Redis, Kafka, raw TCP | Mediated SOCKS5 `CONNECT` (`ALL_PROXY`) | Pass `socks_proxy: true` on {% if profile_command_external_exec %}`command` / {% endif %}`terminal_open` |
 | Git over SSH | Host SOCKS connector (`LYCAON_SOCKS_PROXY` via Git) | Nothing — already wired under mediation |
-| UDP — NTP, QUIC, custom DNS query | Direct IP only | Request `capability_request.direct_ip` |
+| UDP — NTP, QUIC, custom DNS query | Direct IP only | {% if runner_direct_ip_tools %}Request `capability_request.direct_ip` on `{{ runner_direct_ip_tools|join:"` or `" }}`{% else %}No offered tool accepts a direct IP request{% endif %} |
 | Local daemon by socket path | Exact socket route | Request `capability_request.socket_paths` |
 | **Run a local server** — dev server, HMR, test harness | Local listener (egress mediated) | {% if runner_local_listen_tools %}`capability_request.local_listen` with `ports` on `{{ runner_local_listen_tools|join:"` or `" }}`; {% endif %}`render_view` / `capture_page` preview static pages without a server |
 | Connect to a local service | Loopback connect | {% if runner_loopback_connect_tools %}Request `capability_request.loopback_connect` on `{{ runner_loopback_connect_tools|join:"` or `" }}`, with exact `ports` when known{% else %}No offered tool accepts a loopback connect request{% endif %} |
@@ -24,7 +24,7 @@ Choose the route for the protocol and declare it on the call that uses it.
 
 ## Requesting access
 
-HTTP clients receive proxy variables by default.{% if runner_socks_proxy_tools %} Other TCP clients opt in to SOCKS with `socks_proxy: true`.{% endif %} For UDP or a client that cannot use either proxy, request direct IP{% if profile_command_external_exec and profile_command_mutation %} under `command`{% endif %}. Declare destinations as `host:port` (optional `tcp://` or `udp://`); one malformed entry drops narrowing for the whole request. [Direct IP and SOCKS](references/direct-ip-and-socks.md)
+HTTP clients receive proxy variables by default.{% if runner_socks_proxy_tools %} Other TCP clients opt in to SOCKS with `socks_proxy: true`.{% endif %}{% if runner_direct_ip_tools %} For UDP or a client that cannot use either proxy, request direct IP on `{{ runner_direct_ip_tools|join:"` or `" }}`. Declare destinations as `host:port` (optional `tcp://` or `udp://`); one malformed entry drops narrowing for the whole request.{% endif %} [Direct IP and SOCKS](references/direct-ip-and-socks.md)
 
 Building and running a program are separate calls; declare access where the program runs.{% if profile_has_terminal_capture %} For a direct-IP run needing a screen, add `terminal_capture: {}` to that `command`.{% endif %} A held `terminal_open` supports the other network fields.
 

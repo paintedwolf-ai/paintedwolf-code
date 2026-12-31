@@ -224,10 +224,7 @@ func (s *RunStore) MarkPendingSuperseded(ctx context.Context, id, replacementSca
 		if err != nil || changed != 1 {
 			return err
 		}
-		if err := qtx.SetScanRunFailure(ctx, db.SetScanRunFailureParams{
-			CoverageStatus: string(api.ScanCoverageUnavailable),
-			FailureCode:    "SCAN_SUPERSEDED", ScanID: id,
-		}); err != nil {
+		if err := recordNoResult(ctx, qtx, id, api.CodeScanStatusSuperseded, "SCAN_SUPERSEDED", scanSupersededMessage); err != nil {
 			return err
 		}
 		if err := qtx.TransferWorkflowScanBindings(ctx, db.TransferWorkflowScanBindingsParams{

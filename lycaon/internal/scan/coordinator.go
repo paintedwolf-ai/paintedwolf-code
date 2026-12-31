@@ -422,11 +422,12 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 	return projectScanContexts(bound, draft.assessmentID, draft.workflowRunID, draft.sessionID), nil
 }
 
-// failPending ends a scan that never reached a scanner.
-func (c *CoordinatorImpl) failPending(ctx context.Context, id, code, message string) {
-	committed, err := c.runs.FinalizePendingFailure(ctx, id, code, message)
+// failPending ends a scan that never reached a scanner. The caller already
+// returns the cause, so an end that cannot be recorded is only logged.
+func (c *CoordinatorImpl) failPending(ctx context.Context, id, code, reason string) {
+	committed, err := c.runs.FinalizePendingFailure(ctx, id, code, reason)
 	if err != nil {
-		slog.WarnContext(ctx, "record a scan that could not start", "scan_id", id, "error", err)
+		slog.ErrorContext(ctx, "record scan failure", "scan_id", id, "code", code, "reason", reason, "error", err)
 		return
 	}
 	if committed.Won {

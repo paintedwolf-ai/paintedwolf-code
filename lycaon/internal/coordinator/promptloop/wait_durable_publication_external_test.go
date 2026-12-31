@@ -3,6 +3,7 @@ package promptloop_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -492,11 +493,11 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 	})
 }
 
-// TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation proves that notes
-// and closeouts share one citation-requirement rule: on a wake turn whose first
-// text is a mid-turn note (no tool calls yet), an uncited note is withheld while
-// a note citing [watch_match#1] is published as traced.
-func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
+// TestPromptLoopWakeTurnFirstNoteStandsOnTheMatch proves that notes
+// and closeouts share one citation rule: on a wake turn whose first text is a
+// mid-turn note (no tool calls yet), the host attaches the delivered match to an
+// uncited note, while a note citing [watch_match#1] is published as traced.
+func TestPromptLoopWakeTurnFirstNoteStandsOnTheMatch(t *testing.T) {
 	setupWakeTurn := func(t *testing.T, completions ...*modelcall.Completion) (*watchPromptHarness, []api.Message) {
 		t.Helper()
 		h := newWatchPromptHarness(t, completions...)
@@ -550,7 +551,7 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 		return h, history
 	}
 
-	t.Run("uncited_note_withheld", func(t *testing.T) {
+	t.Run("uncited_note_gets_the_match", func(t *testing.T) {
 		h, history := setupWakeTurn(t,
 			&modelcall.Completion{
 				Content:   "Checking why the server stopped.",
@@ -561,13 +562,12 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 			},
 		)
 		_, msgs := h.run(t, history)
-		for _, m := range msgs {
-			if api.IsAgentNoteMessage(m) {
-				t.Fatalf("expected uncited wake-turn note to be withheld, but published %+v", m)
-			}
+		i := slices.IndexFunc(msgs, api.IsAgentNoteMessage)
+		if i < 0 {
+			t.Fatalf("the note did not publish, withheld=%v", h.noteWithheld)
 		}
-		if len(h.noteWithheld) != 1 || h.noteWithheld[0] != "mid_turn_note_ungrounded" {
-			t.Fatalf("withheld codes = %v, want [mid_turn_note_ungrounded]", h.noteWithheld)
+		if g := msgs[i].Grounding; g == nil || g.Traced || !g.HostAssembled || len(g.CitedEvidence) != 1 || g.CitedEvidence[0].Handle != "watch_match#1" {
+			t.Fatalf("note grounding = %+v, want the host's reference to watch_match#1", g)
 		}
 	})
 

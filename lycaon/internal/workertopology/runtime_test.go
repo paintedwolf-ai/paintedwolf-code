@@ -78,12 +78,19 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 	updated := units[0]
 	updated.Prompt = "Scan paths thoroughly"
 	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, "change", batch.ID, updated))
+	statusOnly := updated
+	statusOnly.Prompt = ""
+	testutil.FailErr(t, "status update", rt.UpdateUnit(ctx, "change", batch.ID, statusOnly))
 
 	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",
 		Summary: "Scanned target tree.",
 	})
 	testutil.FailErr(t, "DispatchAndSettle complete", err)
+	readJob, found, err := tasks.ReadTask(ctx, settledRead.JobID)
+	if err != nil || !found || readJob.Prompt != updated.Prompt {
+		t.Fatalf("status update changed worker instructions: %+v, %v", readJob, err)
+	}
 	if settledRead.Status != api.LegStatusComplete || settledRead.Summary != "Scanned target tree." {
 		t.Fatalf("settledRead = %+v", settledRead)
 	}
@@ -218,4 +225,53 @@ func TestUnitIsNotFinishedByAFailedJobRead(t *testing.T) {
 	if got.Status != api.LegStatusFailed {
 		t.Fatalf("unit once its job can be read = %q, want failed", got.Status)
 	}
+}
+
+func TestDamagedWorkflowUnitLeavesPeerDispatchable(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "damaged.db")
+	const sessionID, runID = "coordinator", "workflow"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	insertWorkflowRun(t, sqlDB, runID, sessionID)
+	records := workerrecords.New(sqlDB)
+	svc := worker.NewSQLServices(sqlDB, 8)
+	queue := svc.Queue
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
+	rt := workertopology.New(records, queue, svc.Tasks)
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
+		WorkflowRunID: runID, Pattern: orchestration.TopologyPipeline,
+	}, []orchestration.TopologyUnit{
+		{ID: "read", WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan paths", Phase: "triage"},
+		{ID: "review", WorkID: "verify", AgentType: "code-reviewer", Prompt: "Review fix", Phase: "triage"},
+	})
+	testutil.FailErr(t, "create workflow units", err)
+	_, err = sqlDB.ExecContext(ctx, "UPDATE workers SET charter_json='[]' WHERE id=?", units[0].WorkerID)
+	testutil.FailErr(t, "damage worker", err)
+	rows, err := records.ByWorkflowRun(ctx, runID)
+	testutil.FailErr(t, "workflow workers", err)
+	if len(rows) != 2 {
+		t.Fatalf("workflow workers=%d", len(rows))
+	}
+	for _, row := range rows {
+		if (row.ID == units[0].WorkerID) != (row.Damage != nil) {
+			t.Fatalf("wrong damage on %+v", row)
+		}
+	}
+	listed, err := rt.ListUnits(ctx, batch.ID)
+	testutil.FailErr(t, "list units", err)
+	if len(listed) != 2 {
+		t.Fatalf("workflow units=%d", len(listed))
+	}
+	if _, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID); !errors.Is(err, db.ErrDamaged) {
+		t.Errorf("dispatch damaged unit: %v", err)
+	}
+	var n int
+	err = sqlDB.QueryRowContext(ctx, "SELECT COUNT(*) FROM worker_jobs WHERE parent_session_id=?", sessionID).Scan(&n)
+	testutil.FailErr(t, "count held jobs", err)
+	if n != 0 {
+		t.Errorf("left %d jobs", n)
+	}
+	_, err = rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	testutil.FailErr(t, "dispatch peer", err)
 }

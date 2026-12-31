@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -205,7 +206,11 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 	if m.tasks != nil {
 		found, ok, err := m.tasks.ReadTask(ctx, jobID)
 		if err != nil {
-			return fmt.Errorf("read worker job %s for its card: %w", jobID, err)
+			if ws.Status == api.WorkerSummaryStatusCanceled && db.IsDamaged(err) {
+				ok = found != nil
+			} else {
+				return fmt.Errorf("read worker job %s for its card: %w", jobID, err)
+			}
 		}
 		if ok {
 			task = found

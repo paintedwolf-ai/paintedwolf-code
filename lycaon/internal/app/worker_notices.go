@@ -8,25 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // newBlockedPrerequisites lists waiting jobs whose prerequisite can no longer be
 // met, for their coordinators' attention.
-func newBlockedPrerequisites(database *db.Store, tasks worker.WorkerTasks, runtime *sessions.Runtime) *worker.BlockedPrerequisites {
-	queries := db.New(database)
+func newBlockedPrerequisites(database *db.Store, runtime *sessions.Runtime) *worker.BlockedPrerequisites {
 	return &worker.BlockedPrerequisites{
-		List: func(ctx context.Context) ([]worker.BlockedPrerequisite, error) {
-			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
-			out := make([]worker.BlockedPrerequisite, 0, len(rows))
-			for _, r := range rows {
-				out = append(out, worker.BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
-			}
-			return out, err
-		},
-		Jobs:   tasks,
+		List:   db.New(database).WorkerPrerequisiteStates,
 		Notify: runtime.Manager.Coordinator.Workers.PrerequisiteBlocked,
 	}
 }
@@ -58,13 +47,6 @@ func newQuietRounds(database *db.Store, tasks worker.WorkerTasks, runtime *sessi
 		},
 		Notify: runtime.Manager.Coordinator.Workers.RoundNotice,
 		After:  cfg.RoundPolicy().QuietNoticeAfter,
-		Waiting: func(ctx context.Context, task *wire.WorkerTask) bool {
-			pending, err := workerops.PrerequisitePending(ctx, func(ctx context.Context, id string) (workerrecords.ProducerState, error) {
-				return workerrecords.ProducerStateFromQueries(ctx, queries, id)
-			}, tasks.ReadTask, *task)
-			// A quiet notice for a worker that may be waiting would mislead, so an unread prerequisite counts as waiting.
-			return err != nil || pending
-		},
 	}
 	if checkpoints, ok := runtime.Checkpoints.(*hitl.Checkpoints); ok {
 		quiet.AwaitingApproval = func(ctx context.Context, childSessionID string) bool {

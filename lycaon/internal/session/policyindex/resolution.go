@@ -71,11 +71,7 @@ func (m *Service) Resolve(ctx context.Context, sess *api.Session, scopes []agent
 			return Delivery{}, fmt.Errorf("policy renderer unavailable")
 		}
 		root, _ := projectroot.RootRefByID(roots, file.Revision.RootID)
-		label := root.Label
-		if label == "" {
-			label = root.ID
-		}
-		block, renderErr := governance.BuildScopedInject(ctx, prompts.NewInjectRenderer(m.renderer), sess.ID, label, file)
+		block, renderErr := governance.BuildScopedInject(ctx, prompts.NewInjectRenderer(m.renderer), sess.ID, root, file)
 		if renderErr != nil {
 			return Delivery{}, renderErr
 		}

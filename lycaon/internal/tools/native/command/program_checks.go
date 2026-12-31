@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcommand"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/objective"
@@ -102,7 +104,7 @@ func (b checkBinder) bind(ctx context.Context, source string, statements []comma
 		} else if !check.Piped {
 			check.Text = b.projectCheck()
 			if check.Text == "" {
-				err = &toolrejection.ToolReject{Code: policycode.VerifyCommandUndeclared}
+				err = undeclaredCheck(ctx)
 			}
 		}
 		if err != nil {
@@ -110,6 +112,17 @@ func (b checkBinder) bind(ctx context.Context, source string, statements []comma
 		}
 	}
 	return out, nil
+}
+
+// undeclaredCheck asks for the command to judge, except where this turn may
+// run no check at all.
+func undeclaredCheck(ctx context.Context) error {
+	if reach := toolreach.FromContext(ctx); reach.Known() && !reach.ProgramMode(commandprogram.CheckCommand, "always") {
+		return &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed, FailureClass: api.FailureClassPolicyRejection, Data: map[string]any{
+			"command": commandprogram.CheckCommand, "native_command": commandprogram.CheckCommand, "class": string(toolcontract.CommandExternalExec),
+		}}
+	}
+	return &toolrejection.ToolReject{Code: policycode.VerifyCommandUndeclared}
 }
 
 func (b checkBinder) projectCheck() string {

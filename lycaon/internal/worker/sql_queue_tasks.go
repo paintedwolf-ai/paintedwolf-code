@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -31,9 +30,9 @@ func NewTaskReads(database db.Handle) *TaskReads {
 }
 
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool, error) {
 	if r == nil || r.store == nil {
-		return nil, false
+		return nil, false, errors.New("worker queue not configured")
 	}
 	return r.store.GetLatestByChildSessionID(ctx, childSessionID)
 }
@@ -85,14 +84,6 @@ func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID stri
 	return tasks, err
 }
 
-// ReadableBySession lists a coordinator session's jobs without the damaged ones.
-// What is said about their workers has to say that they could not be read.
-func (r *TaskReads) ReadableBySession(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.store.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID), readableOnly: true})
-	r.branches.decorateWorkspacePreparations(tasks)
-	return tasks, err
-}
-
 // ListByWorkflowRunID returns tasks bound to a workflow run.
 func (r *TaskReads) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return r.store.ListByWorkflowRunID(ctx, runID, status...)
@@ -105,7 +96,7 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 // OpenResults reads the pending peers of the worker being previewed. A peer with
 // a job that cannot be read is returned without a handle.
 func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
-	tasks, err := r.ReadableBySession(ctx, projectID, sessionID)
+	tasks, err := r.ListBySession(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -186,14 +177,16 @@ func latestAcceptedReport(ctx context.Context, q *db.Queries, jobID string) (*ap
 	if err != nil {
 		return nil, "", err
 	}
-	var acceptance api.WorkerReportAcceptance
-	if err := json.Unmarshal([]byte(row.Acceptance), &acceptance); err != nil {
-		return nil, "", err
+	var result api.ToolResult
+	if err := db.UnmarshalJSON(row.ToolResultJson, &result); err != nil {
+		return nil, "", fmt.Errorf("%w: worker %s report: %w", db.ErrDamaged, jobID, err)
 	}
-	if acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
-		return nil, "", nil
+	acceptance := result.WorkerReport
+	if result.Tool != "complete_leg" || result.Outcome != api.ToolResultOutcomeCompleted ||
+		acceptance == nil || acceptance.WorkerID != jobID || acceptance.Report == nil || acceptance.Grounding == nil {
+		return nil, "", fmt.Errorf("%w: incomplete report for worker %s", db.ErrDamaged, jobID)
 	}
-	return &acceptance, row.AcceptedAt, nil
+	return acceptance, row.AcceptedAt, nil
 }
 
 // failedAttemptResult reads only findings committed to this job's root worklog

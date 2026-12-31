@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -81,5 +82,22 @@ func TestManifestContainsOnlyIntactDeliveredPolicyBlocks(t *testing.T) {
 	testutil.FailErr(t, "later policy delivery", err)
 	if prior.Covers(later.Manifest) {
 		t.Fatal("earlier request borrowed a later request's policy")
+	}
+}
+
+// A guidance file that joins the request leaves the sources of the others as they were.
+func TestGuidanceSourceIsItsFile(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	root := roots.roots[0]
+	writePolicy(t, root.Path, "AGENTS.md", "Root instructions")
+	writePolicy(t, root.Path, "nested/AGENTS.md", "Nested instructions")
+	sources := func(path string) []modelcall.PromptSourceEntry {
+		delivery, err := m.Resolve(t.Context(), sess, []agentpolicy.Scope{{RootID: root.ID, RootPath: root.Path, Path: path}})
+		testutil.FailErr(t, "resolve guidance", err)
+		return modelcall.BuildPromptProvenance(delivery.Messages, nil, sess.ID, "", "").Sources
+	}
+	alone, joined := sources("."), sources("nested/file.go")
+	if len(alone) != 1 || len(joined) != 2 || alone[0].SourceID != joined[0].SourceID || joined[0].SourceID == joined[1].SourceID {
+		t.Fatalf("sources = %+v, then %+v", alone, joined)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
@@ -84,7 +85,7 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 	}
 	jobID := BranchName(root)
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	view, mounted, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, nil)
+	view, mounted, err := recordedViewForBranch(coord, m.stateRoot, jobID, root, adapter.LoadRecordedConnections)
 	if err != nil {
 		return err
 	}

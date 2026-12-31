@@ -141,8 +141,7 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 			mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{{
 				ID: "pending-worker", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 				Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-				WorkerFolders: testbaseline.Folders(t, branch), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-				WorkspaceBaselinePath: testbaseline.Capture(t, "root", project),
+				WorkerFolders: testbaseline.BranchWithBaseline(t, branch, testbaseline.Capture(t, "root", project)), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			}}}, nil, nil)
 			mgr.SetJobNames(pendingJobNames{})
 			history := []api.Message{{Role: api.MessageRoleUser, Origin: origin, Content: "Continue"}}

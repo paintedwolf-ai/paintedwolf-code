@@ -316,7 +316,7 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok, err := q.reads.ReadTask(context.WithoutCancel(ctx), jobID)
+	task, ok, err := readTaskForStop(context.WithoutCancel(ctx), q.reads, jobID)
 	if err != nil {
 		return err
 	}
@@ -335,27 +335,19 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	if !requested {
 		return nil
 	}
-	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok, err = q.reads.ReadTask(context.WithoutCancel(ctx), jobID)
-	if err != nil {
+	// A pending task may have been claimed while the fence was written.
+	// On a failed read still interrupt execution, then report both errors.
+	task, ok, err = readTaskForStop(context.WithoutCancel(ctx), q.reads, jobID)
+	if err == nil && (!ok || task.ChildSessionID == "" && !task.Status.IsStartedUnsettled()) {
+		return nil
+	}
+	q.mu.Lock()
+	onCancel := q.onRunningCancel
+	q.mu.Unlock()
+	if onCancel == nil {
 		return err
 	}
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
-	}
-	var interruptErr error
-	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
-		q.mu.Lock()
-		onCancel := q.onRunningCancel
-		q.mu.Unlock()
-		if onCancel != nil {
-			interruptErr = onCancel(ctx, jobID)
-		}
-	}
-	if interruptErr != nil {
-		return interruptErr
-	}
-	return nil
+	return errors.Join(err, onCancel(ctx, jobID))
 }
 
 // RequestCancellation records a stop and fences claims and execution outcomes
@@ -461,7 +453,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	task, ok, err := readTaskForCancel(ctx, q.reads, jobID)
 	if err != nil {
 		return err
 	}
@@ -505,7 +497,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 						// Mandatory retention ran without surveying this round.
 						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 					}
-				} else if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
+				} else if paths, ok := q.Branches.recoveredWorkPaths(task); ok {
 					kept.inRecoveryFolder = true
 					kept.changes.Paths = paths
 					kept.changes.observed = true
@@ -564,7 +556,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	}
 	q.clearCancelWriteLoss(jobID)
 	if !won {
-		current, found, err := q.store.readTask(ctx, jobID)
+		current, found, err := readTaskForCancel(ctx, q.reads, jobID)
 		if err == nil && found {
 			copyCanceledResult(current, result)
 		}

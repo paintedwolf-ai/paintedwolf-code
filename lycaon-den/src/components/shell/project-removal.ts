@@ -36,12 +36,13 @@ function formatNamedDependents(
   heading: string,
   items: readonly string[] | undefined,
   totalCount?: number,
+  limit = MAX_NAMED_DEPENDENTS,
 ): string[] {
   const names = (items ?? [])
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
   if (names.length === 0) return [];
-  const shown = names.slice(0, MAX_NAMED_DEPENDENTS);
+  const shown = names.slice(0, limit);
   const total = Math.max(names.length, totalCount ?? 0);
   const remaining = total - shown.length;
   const lines = [heading, ...shown.map((name) => `• ${name}`)];
@@ -51,10 +52,16 @@ function formatNamedDependents(
   return lines;
 }
 
+/** One line for a worker whose changes cannot be read and are given up with the folder. */
+export function unreadableResultLabel(worker: string): string {
+  return `${worker} (its state cannot be read)`;
+}
+
 export function forceRemovalMessage(
   result: Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays"> & {
     document_paths?: readonly string[];
     session_titles?: readonly string[];
+    unreadable_workers?: readonly string[];
     background_processes?: readonly RunningCommandSummary[];
   },
   fallbackProcesses?: readonly RunningCommandSummary[],
@@ -77,6 +84,13 @@ export function forceRemovalMessage(
     summary,
     ...formatNamedDependents("Open or unsaved files:", result.document_paths, result.documents),
     ...formatNamedDependents("Active chats:", result.session_titles, result.sessions),
+    // Every one is named: the confirmation gives up changes that nobody could look at.
+    ...formatNamedDependents(
+      "Unmerged worker results:",
+      result.unreadable_workers?.map(unreadableResultLabel),
+      result.overlays,
+      result.unreadable_workers?.length,
+    ),
   ];
   if (bgProcesses.length > 0) {
     lines.push(

@@ -106,13 +106,6 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/spill_refs.go:writePendingCompactionSpillRefs", Reason: "pins private spill-artifact references for a staged pending compaction enrichment until promotion or discard"},
 	{Call: "check", Finding: "violation", Key: "internal/session/decisions/sql.go:Put", Reason: "stores a decision surfaced by worker completion"},
 
-	// Mid-turn note repair targets are internal coordinator state with no wire
-	// event of their own; PublishMidTurnNoteRepairTx announces only the
-	// appended agent_note transcript message.
-	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:CreatePendingMidTurnNoteRepair", Reason: "records an internal pending mid-turn note repair target; no wire event carries repair targets"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:RetirePendingMidTurnNoteRepair", Reason: "retires an internal pending mid-turn note repair target; no wire event carries repair targets"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
-
 	// Worker and workflow internal receipts and leases.
 	{Call: "check", Finding: "violation", Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "records a stop and fences the job's claims; no event payload carries either, and the job announces when it settles"},

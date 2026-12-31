@@ -12,12 +12,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -42,7 +44,7 @@ func TestDurableWaitResumePreservesWorkerSubscription(t *testing.T) {
 			loop.Waits.EnterSleep(t.Context(), id, deadline, "waiting for workers", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 			loop.Waits.BreakSleep(t.Context(), id, "worker.budget.requested", !expired)
 			registry := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register durable wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) bool { return true }}))
+			testutil.FailErr(t, "register durable wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
 			before := time.Now().UTC()
 			args := map[string]any{"resume": true}
 			if expired {
@@ -89,7 +91,7 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 			loop.SetDeps(busyWaitLoopDeps())
 			t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
 			registry := tools.NewDefaultRegistry()
-			testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) bool { return true }}))
+			testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) (bool, error) { return true, nil }}))
 			_, err = registry.Run(t.Context(), "wait", map[string]any{"resume": true}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: id, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "resume-call"}})
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code != policycode.SandboxTryLoopbackConnect {
@@ -189,7 +191,16 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 	testutil.FailErr(t, "interrupt prior wait", store.RetireSession(t.Context(), id, "interrupted", "session interruption"))
 
 	loop := NewLoopEngine()
-	loop.SetDeps(busyWaitLoopDeps())
+	deps := busyWaitLoopDeps()
+	deps.ParentWorkerReading = func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+		r, err := busyParentReading(ctx, sess)
+		if err != nil {
+			return r, err
+		}
+		_ = f.store.DB.QueryRowContext(ctx, `SELECT worker_generation FROM sessions WHERE id = ?`, id).Scan(&r.Generation)
+		return r, nil
+	}
+	loop.SetDeps(deps)
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), id) })
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{

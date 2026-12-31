@@ -372,8 +372,8 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	testutil.FailErr(t, "enqueue worker", err)
 
 	quiet := newQuietRounds(store, app.Workers.Tasks, app.Sessions, worker.DefaultWorkersConfig())
-	blocked := newBlockedPrerequisites(store, app.Workers.Tasks, app.Sessions)
-	blockedList, err := blocked.List(t.Context())
+	blocked := newBlockedPrerequisites(store, app.Sessions)
+	blockedList, err := blocked.List(t.Context(), "")
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
 		t.Fatalf("blocked prerequisites = %+v, want empty", blockedList)
@@ -384,7 +384,7 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].ID != jobID {
 		t.Fatalf("quiet jobs = %+v, want %s", jobs, jobID)
 	}
-	if quiet.Waiting(t.Context(), &jobs[0]) {
+	if !wire.PrerequisitesReady(&jobs[0]) {
 		t.Fatal("expected unblocked job not to report waiting")
 	}
 	if !quiet.PauseEnded(t.Context(), "run-none").IsZero() {
@@ -505,7 +505,6 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	services := worker.NewSQLServices(database, 0)
 	queue := services.Queue
-	host := &sessions.Runtime{Manager: session.NewHost(sessionstore.NewSQL(store), session.Models{Limits: settings.DefaultSessionLimits()}, nil)}
 	job := wire.WorkerTask{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer",
 		Prompt: "fixture", Brief: "fixture", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
@@ -515,25 +514,37 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	consumer := job
 	consumer.AfterWorkers = []string{producer}
 
-	waiting := newQuietRounds(store, services.Tasks, host, worker.DefaultWorkersConfig()).Waiting
-	if !waiting(t.Context(), &consumer) {
+	id, err := queue.Enqueue(t.Context(), consumer)
+	testutil.FailErr(t, "enqueue consumer", err)
+	waiting := func(task *wire.WorkerTask) bool { return !wire.PrerequisitesReady(task) }
+	read := func() *wire.WorkerTask {
+		task, found, err := services.Tasks.ReadTask(t.Context(), id)
+		if err != nil || !found {
+			t.Fatalf("consumer found=%v error=%v", found, err)
+		}
+		return task
+	}
+	initial := read()
+	if !waiting(initial) {
 		t.Fatal("a worker whose producer has not finished is not waiting")
 	}
 	claimed, err := queue.ClaimNext(t.Context(), worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: wire.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim the producer", err)
 	_, err = queue.Complete(t.Context(), claimed, wire.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "finish the producer", err)
-	if waiting(t.Context(), &consumer) {
-		t.Fatal("a worker whose producer has finished is waiting")
+	if !waiting(initial) || waiting(read()) {
+		t.Fatal("waiting must follow the observed producer round")
+	}
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json='[]' WHERE id=?`, producer)
+	testutil.FailErr(t, "damage producer", err)
+	if !waiting(read()) {
+		t.Fatal("a damaged producer was treated as ready")
 	}
 	database.During("FROM worker_jobs", 1, func() {
-		if !waiting(t.Context(), &consumer) {
-			t.Fatal("a worker is called quiet although its producer could not be read")
+		if _, _, err := services.Tasks.ReadTask(t.Context(), id); !testdbfixture.IsArmedFailure(err) {
+			t.Fatalf("failed consumer lookup = %v", err)
 		}
 	})
-	if !database.Fired() {
-		t.Fatal("the producer was not read")
-	}
 }
 
 func TestWireSecretCapabilitiesChecksVariableAvailability(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
@@ -16,6 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+// writeFailed is curl's exit for output it could not write.
+const writeFailed = 23
 
 // curlFailure is an ordinary curl exit the program may handle.
 type curlFailure struct {
@@ -45,7 +49,7 @@ func (inv *invocation) classify(err error) *curlFailure {
 		return failure
 	}
 	if inv.exchange != nil {
-		return &curlFailure{code: 23, message: "Failure writing output to destination"}
+		return &curlFailure{code: writeFailed, message: "Failure writing output to destination"}
 	}
 	return describe(err)
 }
@@ -144,7 +148,13 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 	if errors.Is(err, context.Canceled) {
 		terminal = toolcontract.ProducerInterrupted
 	}
-	return toolcontract.ProducerResult{Status: failure.code, Terminal: terminal, EffectCertainty: inv.effect(err), Evidence: inv.evidence()}, err
+	certainty := inv.effect(err)
+	// --silent keeps a failed transfer quiet; a file that was not written is
+	// still reported.
+	if inv.opts.silent && !inv.opts.showError && failure.code != writeFailed {
+		err = &commandprogram.QuietFailure{Err: err}
+	}
+	return toolcontract.ProducerResult{Status: failure.code, Terminal: terminal, EffectCertainty: certainty, Evidence: inv.evidence()}, err
 }
 
 func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult, error) {

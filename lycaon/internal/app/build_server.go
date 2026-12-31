@@ -454,7 +454,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	b.workerRuntime.Outcomes = b.worker.poller.Outcomes
 	b.workerRuntime.Queue.SetRunningCancel(b.worker.poller.Abort)
 	b.worker.poller.Quiet = newQuietRounds(b.storage.Database, b.workerRuntime.Tasks, b.sessions, b.worker.cfg)
-	b.worker.poller.Blocked = newBlockedPrerequisites(b.storage.Database, b.workerRuntime.Tasks, b.sessions)
+	b.worker.poller.Blocked = newBlockedPrerequisites(b.storage.Database, b.sessions)
 	return nil
 }
 

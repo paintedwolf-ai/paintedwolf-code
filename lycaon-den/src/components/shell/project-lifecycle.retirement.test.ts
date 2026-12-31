@@ -230,13 +230,17 @@ describe("workspace root detach running commands", () => {
       documents: [{ document_id: "doc-1", path: "src/app.ts" }],
       sessions: [{ session_id: "sess-1", status: "running" }],
       workers: [{ job_id: "job-1", session_id: "sess-1", status: "running" }],
-      overlays: [{ overlay_id: "ov-1", job_id: "job-1", session_id: "sess-1" }],
+      overlays: [
+        { overlay_id: "ov-1", job_id: "job-1", session_id: "sess-1" },
+        { overlay_id: "ov-2", job_id: "job-2", session_id: "sess-1", unreadable: true, worker: "Fixer" },
+      ],
       background_processes: [bg1, bg2],
     });
     expect(formatted).toContain("• src/app.ts");
     expect(formatted).toContain("• sess-1");
     expect(formatted).toContain("• job-1");
     expect(formatted).toContain("• ov-1");
+    expect(formatted).toContain("• Fixer");
     expect(formatted).toContain("• python3 -m http.server 8000 (127.0.0.1:8000) — Idle server chat");
     expect(formatted).toContain("• npm run watch — Archived watcher (archived)");
 

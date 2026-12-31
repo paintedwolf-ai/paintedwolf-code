@@ -9,6 +9,7 @@ const (
 	SkillProcedure  Role = "skill_procedure"
 	SkillPointer    Role = "skill_pointer"
 	ProjectGuidance Role = "project_guidance"
+	RequestNotice   Role = "request_notice"
 )
 
 // Properties controls history fitting and placement around a cut.
@@ -34,6 +35,9 @@ type State struct {
 	// ordinal interval omitted by a HistoryCoverage frame.
 	OmittedFromOrd    int64
 	OmittedThroughOrd int64
+	// Inputs digests, by name, the host facts this row was rendered from, so a
+	// later request can say which of them changed its text.
+	Inputs map[string]string
 }
 
 var roleProperties = map[Role]Properties{
@@ -42,6 +46,7 @@ var roleProperties = map[Role]Properties{
 	SkillProcedure:  {Metadata: true, ProjectedHistory: true},
 	SkillPointer:    {Metadata: true, ProjectedHistory: true},
 	ProjectGuidance: {},
+	RequestNotice:   {},
 }
 
 // ClearProjection resets per-request projection and notice state while

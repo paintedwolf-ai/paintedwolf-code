@@ -24,16 +24,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type contextTaskLookup struct{ task *api.WorkerTask }
+type runLookup struct{}
 
-func (l contextTaskLookup) GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool) {
-	return l.task, l.task != nil
-}
-
-type phaseResolverStub struct{ phase string }
-
-func (p phaseResolverStub) PhaseForRun(context.Context, string) (string, error) {
-	return p.phase, nil
+func (runLookup) Get(context.Context, string) (*api.WorkflowRun, error) {
+	return &api.WorkflowRun{WorkflowID: "implement", CurrentPhase: "execute"}, nil
 }
 
 type scopedPlaybookMatcher struct{}
@@ -77,16 +71,18 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	testutil.FailErr(t, "create worker record", err)
 
 	var seenPaths []string
+	job := &api.WorkerTask{ID: "job-1", ChildSessionID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer", Files: []string{"chosen.go"}}
 	c := &workercontext.CompositeWorkerContext{
-		Records:  records,
-		Tasks:    contextTaskLookup{task: &api.WorkerTask{ID: "job-1", ChildSessionID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}},
-		Runs:     phaseResolverStub{phase: "execute"},
+		Records: records,
+		PromptJob: func(context.Context, *api.Session) (*api.WorkerTask, error) {
+			return job, nil
+		},
+		Runs:     runLookup{},
 		Topology: func(string) string { return "parallel" },
 		AgentsMDChain: func(_ context.Context, _, _ string, paths []string) (api.Message, error) {
 			seenPaths = append([]string(nil), paths...)
 			return api.Message{Content: "scoped policy"}, nil
 		},
-		WorkflowIDForRun: func(context.Context, string) string { return "implement" },
 		ReviewSubject: func(context.Context, string) (string, string, bool, error) {
 			return "api-builder", "res-1", true, nil
 		},
@@ -100,8 +96,20 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	if len(got.CompletionCriteria) != 1 || got.CompletionCriteria[0] != "file_modified: internal/api.go" {
 		t.Fatalf("criteria = %v", got.CompletionCriteria)
 	}
-	if !reflect.DeepEqual(seenPaths, []string{"internal/api.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || got.AgentsMDMessage.Content != "scoped policy" {
+	if !reflect.DeepEqual(seenPaths, []string{"chosen.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || got.AgentsMDMessage.Content != "scoped policy" {
 		t.Fatalf("paths=%v review=(%q,%q) policy=%q", seenPaths, got.ReviewWorker, got.ReviewHandle, got.AgentsMDMessage.Content)
+	}
+	job.Files = []string{}
+	_, err = c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+	testutil.FailErr(t, "explicitly empty job files", err)
+	if len(seenPaths) != 0 {
+		t.Errorf("empty job files replaced by %v", seenPaths)
+	}
+	job = nil
+	_, err = c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+	testutil.FailErr(t, "record without an active job", err)
+	if !reflect.DeepEqual(seenPaths, []string{"internal/api.go"}) {
+		t.Errorf("record paths=%v", seenPaths)
 	}
 }
 
@@ -151,7 +159,9 @@ func TestCompositeWorkerContextWorkspaceKindMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := &workercontext.CompositeWorkerContext{Tasks: contextTaskLookup{task: tc.task}}
+			c := &workercontext.CompositeWorkerContext{
+				PromptJob: func(context.Context, *api.Session) (*api.WorkerTask, error) { return tc.task, nil },
+			}
 			sess := &api.Session{ID: "c1", ParentSessionID: "p1", AgentType: "explorer"}
 			got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
 			testutil.FailErr(t, "BuildWorkerPromptContext", err)
@@ -232,7 +242,7 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 	defer cancel()
 	called := false
 	c := &workercontext.CompositeWorkerContext{
-		Tasks: contextTaskLookup{task: task},
+		PromptJob: func(context.Context, *api.Session) (*api.WorkerTask, error) { return task, nil },
 		Scans: func(got context.Context, child *api.Session) (scan.WorkerScanLister, error) {
 			if sessionworkercontext.Job(got) != task.ID || child != sess {
 				t.Fatalf("scan context lost worker binding: %q %p", sessionworkercontext.Job(got), child)
@@ -334,19 +344,20 @@ func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {
 			buildForPhase := func(phase string) []string {
 				t.Helper()
 				sess := &api.Session{ID: "child-" + tc.agentType + "-" + phase, ParentSessionID: "parent-1", AgentType: tc.agentType}
+				task := &api.WorkerTask{
+					ID:              "job-" + tc.agentType + "-" + phase,
+					ChildSessionID:  sess.ID,
+					ParentSessionID: sess.ParentSessionID,
+					AgentType:       tc.agentType,
+					WorkflowRunID:   "run-plan-1",
+					WorkflowPhase:   phase,
+				}
 				c := &workercontext.CompositeWorkerContext{
-					Tasks: contextTaskLookup{task: &api.WorkerTask{
-						ID:              "job-" + tc.agentType + "-" + phase,
-						ChildSessionID:  sess.ID,
-						ParentSessionID: sess.ParentSessionID,
-						AgentType:       tc.agentType,
-						WorkflowRunID:   "run-plan-1",
-						WorkflowPhase:   phase,
-					}},
-					WorkflowIDForRun: func(context.Context, string) string { return "plan" },
-					Topology:         func(string) string { return "pipeline" },
-					AgentsFor:        func(*api.Session) profiles.AgentProfileResolver { return agents },
-					MatcherFor:       func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
+					PromptJob:  func(context.Context, *api.Session) (*api.WorkerTask, error) { return task, nil },
+					Runs:       stubWorkflowRun("plan"),
+					Topology:   func(string) string { return "pipeline" },
+					AgentsFor:  func(*api.Session) profiles.AgentProfileResolver { return agents },
+					MatcherFor: func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
 				}
 				got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
 				testutil.FailErr(t, "build worker context", err)
@@ -364,4 +375,10 @@ func TestCompositeWorkerContextPlanReviewPlaybooksInReviewPhase(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stubWorkflowRun string
+
+func (s stubWorkflowRun) Get(context.Context, string) (*api.WorkflowRun, error) {
+	return &api.WorkflowRun{WorkflowID: string(s)}, nil
 }

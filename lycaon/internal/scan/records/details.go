@@ -11,9 +11,6 @@ import (
 // the findings that the reader may see, and NULL until the scan has recorded any
 // result and once that number is no longer known.
 func (p *Provider) readScanDetails(ctx context.Context, scope SessionSummaryScope, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, []recordrelations.Incomplete, error) {
-	if !scope.admits() {
-		return nil, withheldGap(string(recordrelations.ScanDetails), true), nil
-	}
 	if p.Passes == nil {
 		return nil, nil, nil
 	}

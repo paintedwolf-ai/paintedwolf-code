@@ -155,7 +155,6 @@ type CloseoutDeps struct {
 	VerificationSummary    func(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary
 	EvidenceLedger         guidance.CloseoutEvidenceReader
 	ProgressSnapshot       func(ctx context.Context, sessionID string) (progress.Snapshot, error)
-	MidTurnNoteRepairs     store.MidTurnNoteRepairRepository
 	CloseoutStallState     func(ctx context.Context, sessionID string) guidance.RetainedCloseout
 	CloseoutTrackingDeps
 }

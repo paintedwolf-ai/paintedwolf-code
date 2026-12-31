@@ -42,12 +42,11 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		ID:              "job-shift",
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}}),
-		Status:                api.WorkerStatusComplete,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}})),
+		MergeStatus:   api.WorkerMergeStatusPending,
+		AgentType:     "implementer",
+		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
+		Status:        api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
 	svc := &worker.MergeService{

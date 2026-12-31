@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/url"
@@ -73,7 +74,7 @@ func invalidDraft(msg string, fields ...string) error {
 	return &ValidationError{Code: policycode.WatchDraftInvalid, Field: primary, Fields: fields, Message: msg}
 }
 
-func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
+func parseConditionsArg(ctx context.Context, raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
 	items, ok := raw.([]any)
 	if !ok || len(items) < api.AgentWatchConditionsMinItems || len(items) > api.AgentWatchConditionsMaxItems {
 		return nil, invalidField("conditions", fmt.Sprintf("conditions must be an array of %d to %d objects", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems))
@@ -97,7 +98,7 @@ func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, 
 		if allowed != nil && !allowed[kind] {
 			return nil, notAllowedReject(kind, profileID, allowed)
 		}
-		cond, err := parseSingleWatchCondition(prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
+		cond, err := parseSingleWatchCondition(ctx, prefix, kind, obj, now, effectiveExpiry, deps, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +125,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 	return out
 }
 
-func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
+func parseSingleWatchCondition(ctx context.Context, prefix, kind string, obj map[string]any, now, effectiveExpiry time.Time, deps ToolDeps, sessionID string) (awaitstore.Condition, error) {
 	if err := checkAllowedConditionKeys(prefix, kind, obj); err != nil {
 		return awaitstore.Condition{}, err
 	}
@@ -138,7 +139,11 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 		}
 		if deps.WorkerKnown != nil {
 			for _, h := range handles {
-				if !deps.WorkerKnown(sessionID, h) {
+				known, err := deps.WorkerKnown(ctx, sessionID, h)
+				if err != nil {
+					return awaitstore.Condition{}, err
+				}
+				if !known {
 					return awaitstore.Condition{}, invalidField(prefix+".handles", fmt.Sprintf("unknown worker %q", h))
 				}
 			}

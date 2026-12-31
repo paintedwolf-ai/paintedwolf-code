@@ -137,11 +137,6 @@ loop:
 		if err != nil {
 			return nil, err
 		}
-		if sentBeforeCall {
-			if err := l.retirePendingMidTurnNoteRepair(ctx, id, st); err != nil {
-				return nil, err
-			}
-		}
 		modeUpgraded := l.Context.observeModeUpgrade(sess, id, previous, authority.Mode, st.history)
 		if sentBeforeCall || !firstModelTurn || previous != authority.Mode || modeUpgraded {
 			err = l.Context.refreshCoordinatorSurface(ctx, sess, id, profileID, st)
@@ -292,9 +287,6 @@ func (l *PromptLoop) handleInterveningUserSend(
 	if err != nil || !sent {
 		return sent, err
 	}
-	if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-		return false, err
-	}
 	if withdrawDraft {
 		if err := l.Nudges.withdrawCoordinatorDraft(context.WithoutCancel(ctx), sessionID, st, draftContent); err != nil {
 			return false, err
@@ -383,9 +375,6 @@ func (l *PromptLoop) preparePromptLoop(ctx context.Context, in PromptRunInput) (
 		return nil, err
 	}
 	setup.state.markCarried(in.History)
-	if err := l.reconcileMidTurnNoteRepairOnStart(ctx, setup.sess, setup.sessionID, setup.state); err != nil {
-		return nil, err
-	}
 	if guard.IsCoordinatorProfile(setup.profileID) && l.Closeout.Deps.CloseoutStallState != nil {
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, setup.sessionID)
 		setup.state.closeoutRetry = closeoutRetryState{

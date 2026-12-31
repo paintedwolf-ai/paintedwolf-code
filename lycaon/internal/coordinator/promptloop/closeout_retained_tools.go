@@ -18,8 +18,7 @@ import (
 func (l *turnCloseout) keepRetainedForObservers(ctx context.Context, sessionID string, st *promptLoopTurnState, calls []api.ToolCall) func([]api.Message, string) {
 	var commands []string
 	for _, call := range calls {
-		// Admission rejects this unoffered call on a citation-only request.
-		// A refused user interaction cannot consume the pinned answer.
+		// Admission refuses a question while only citations are corrected.
 		if st != nil && st.citationRepair && call.Name == toolcontract.ToolAskUser {
 			continue
 		}

@@ -1316,24 +1316,6 @@ type MessagesFts struct {
 	Kind    string `json:"kind"`
 }
 
-type MidTurnNoteRepairs struct {
-	SessionID              string `json:"session_id"`
-	CarrierID              string `json:"carrier_id"`
-	DraftRevision          int64  `json:"draft_revision"`
-	IntentID               string `json:"intent_id"`
-	Token                  string `json:"token"`
-	SurfaceID              string `json:"surface_id"`
-	ScreenedDraftRef       string `json:"screened_draft_ref"`
-	ScreenedDraftText      string `json:"screened_draft_text"`
-	EvidenceBoundaryJson   string `json:"evidence_boundary_json"`
-	Status                 string `json:"status"`
-	PublishedNoteID        string `json:"published_note_id"`
-	PublishedContentSha256 string `json:"published_content_sha256"`
-	AcceptedBodySha256     string `json:"accepted_body_sha256"`
-	CreatedAt              string `json:"created_at"`
-	UpdatedAt              string `json:"updated_at"`
-}
-
 type ModelOutputProjections struct {
 	ModelOutputID string `json:"model_output_id"`
 	MessageSeq    int64  `json:"message_seq"`
@@ -3142,31 +3124,32 @@ type WorkerResults struct {
 }
 
 type WorkerRoundChanges struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
-	StartedBy           string         `json:"started_by"`
-	NextRound           sql.NullInt64  `json:"next_round"`
-	NextRefused         string         `json:"next_refused"`
-	ResultID            sql.NullString `json:"result_id"`
-	ChangeState         sql.NullString `json:"change_state"`
-	UndoneAt            sql.NullString `json:"undone_at"`
-	AccountedAt         sql.NullString `json:"accounted_at"`
-	ShelveReason        sql.NullString `json:"shelve_reason"`
-	Changed             sql.NullBool   `json:"changed"`
-	AwaitingDecision    interface{}    `json:"awaiting_decision"`
-	FileResult          bool           `json:"file_result"`
+	WorkerID              string         `json:"worker_id"`
+	Ordinal               int64          `json:"ordinal"`
+	JobID                 string         `json:"job_id"`
+	InstructionFirstSeq   sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq    sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget       string         `json:"execution_target"`
+	ReviewSubjectJson     string         `json:"review_subject_json"`
+	OperationID           string         `json:"operation_id"`
+	CreatedAt             string         `json:"created_at"`
+	SettledAt             sql.NullString `json:"settled_at"`
+	CheckpointID          sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID     sql.NullString `json:"start_checkpoint_id"`
+	PreparationGeneration int64          `json:"preparation_generation"`
+	LegacyFolderHolders   sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief                 string         `json:"brief"`
+	StartedBy             string         `json:"started_by"`
+	NextRound             sql.NullInt64  `json:"next_round"`
+	NextRefused           string         `json:"next_refused"`
+	ResultID              sql.NullString `json:"result_id"`
+	ChangeState           sql.NullString `json:"change_state"`
+	UndoneAt              sql.NullString `json:"undone_at"`
+	AccountedAt           sql.NullString `json:"accounted_at"`
+	ShelveReason          sql.NullString `json:"shelve_reason"`
+	Changed               sql.NullBool   `json:"changed"`
+	AwaitingDecision      interface{}    `json:"awaiting_decision"`
+	FileResult            bool           `json:"file_result"`
 }
 
 type WorkerRoundOpenings struct {
@@ -3176,23 +3159,24 @@ type WorkerRoundOpenings struct {
 }
 
 type WorkerRounds struct {
-	WorkerID            string         `json:"worker_id"`
-	Ordinal             int64          `json:"ordinal"`
-	JobID               string         `json:"job_id"`
-	InstructionFirstSeq sql.NullInt64  `json:"instruction_first_seq"`
-	InstructionLastSeq  sql.NullInt64  `json:"instruction_last_seq"`
-	ExecutionTarget     string         `json:"execution_target"`
-	ReviewSubjectJson   string         `json:"review_subject_json"`
-	OperationID         string         `json:"operation_id"`
-	CreatedAt           string         `json:"created_at"`
-	SettledAt           sql.NullString `json:"settled_at"`
-	CheckpointID        sql.NullString `json:"checkpoint_id"`
-	StartCheckpointID   sql.NullString `json:"start_checkpoint_id"`
-	LegacyFolderHolders sql.NullInt64  `json:"legacy_folder_holders"`
-	Brief               string         `json:"brief"`
-	StartedBy           string         `json:"started_by"`
-	NextRound           sql.NullInt64  `json:"next_round"`
-	NextRefused         string         `json:"next_refused"`
+	WorkerID              string         `json:"worker_id"`
+	Ordinal               int64          `json:"ordinal"`
+	JobID                 string         `json:"job_id"`
+	InstructionFirstSeq   sql.NullInt64  `json:"instruction_first_seq"`
+	InstructionLastSeq    sql.NullInt64  `json:"instruction_last_seq"`
+	ExecutionTarget       string         `json:"execution_target"`
+	ReviewSubjectJson     string         `json:"review_subject_json"`
+	OperationID           string         `json:"operation_id"`
+	CreatedAt             string         `json:"created_at"`
+	SettledAt             sql.NullString `json:"settled_at"`
+	CheckpointID          sql.NullString `json:"checkpoint_id"`
+	StartCheckpointID     sql.NullString `json:"start_checkpoint_id"`
+	PreparationGeneration int64          `json:"preparation_generation"`
+	LegacyFolderHolders   sql.NullInt64  `json:"legacy_folder_holders"`
+	Brief                 string         `json:"brief"`
+	StartedBy             string         `json:"started_by"`
+	NextRound             sql.NullInt64  `json:"next_round"`
+	NextRefused           string         `json:"next_refused"`
 }
 
 type WorkerStops struct {
@@ -3218,6 +3202,8 @@ type WorkerWorkspacePreparations struct {
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 	StartLeftOut      int64          `json:"start_left_out"`
+	LostRoundJobID    string         `json:"lost_round_job_id"`
+	LostLaneRef       string         `json:"lost_lane_ref"`
 }
 
 type Workers struct {

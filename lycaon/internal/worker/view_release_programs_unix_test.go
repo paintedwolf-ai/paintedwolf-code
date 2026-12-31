@@ -398,6 +398,8 @@ func TestAHeldFolderTakesTheNextRoundOnceItsProgramsHaveEnded(t *testing.T) {
 				t.Errorf("the folder reads as recovering %t with %v after its recovery", recovering, err)
 			}
 			testutil.FailErr(t, "finish the stop", fixture.queue.Cancel(t.Context(), first.ID, nil))
+			// A worker's next round also waits until the last one's outcome was passed on.
+			testutil.FailErr(t, "pass on the outcome", poller.Outcomes.DeliverPending(t.Context()))
 			branch := fixture.claimEnqueued(t, worker.enqueue(t))
 			if branch.WorkspaceRoot != first.WorkspaceRoot {
 				t.Errorf("the next round runs in %s, want %s", branch.WorkspaceRoot, first.WorkspaceRoot)

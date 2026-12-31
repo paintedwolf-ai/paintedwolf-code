@@ -1,6 +1,6 @@
 ## Structured plan mode — intake (await user)
 
-Must-consult before research or blueprint authoring. HITL cards only — no Approve Yes, blueprint writes, or chat re-asks.
+Must-consult before research or blueprint authoring. Decision cards only — no Approve Yes, blueprint writes, or chat re-asks.
 
 The catalog slash remainder is the request. Ask to define the plan.
 

@@ -3864,7 +3864,8 @@
       "values": [
         "ready",
         "waiting",
-        "blocked"
+        "blocked",
+        "unreadable"
       ]
     },
     "WorkerInstructOutcome": {
@@ -3945,7 +3946,7 @@
         "results_waiting",
         "result_unsealed",
         "write_overlap",
-        "coordination_profile_required"
+        "instructions_unreadable"
       ]
     },
     "WorkerRoundStartedBy": {

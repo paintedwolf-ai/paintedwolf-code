@@ -6,19 +6,17 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
-	allWorkersIdleSatisfiedReport    = "No working or asking rounds remain."
-	workerDecisionNeededKind         = "worker_decision_needed"
-	workerDecisionPendingReport      = "A worker decision is pending."
-	prerequisiteActionRequiredReport = "A dependent worker is held on a failed or rejected prerequisite."
-	workerStateUnknownCode           = "WORKER_STATE_UNKNOWN"
-	workerStateUnknownRecoveryReport = "Worker state needs repair before this wait can be judged."
-	maxGenerationCommitAttempts      = 4
+	workerDecisionNeededKind = "worker_decision_needed"
+
+	workerStateUnknownCode = "WORKER_STATE_UNKNOWN"
+
+	maxGenerationCommitAttempts = 4
 )
 
 type recoveredWholeSetOutcome uint8
@@ -29,60 +27,100 @@ const (
 	recoveredWholeSetNeedsRecheck
 )
 
-func workerRoundHandles(keys []workeroutcomes.WorkerRoundKey) []string {
-	if len(keys) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(keys))
-	out := make([]string, 0, len(keys))
-	for _, k := range keys {
-		h := strings.TrimSpace(k.WorkerName)
-		if h == "" {
-			h = strings.TrimSpace(k.JobID)
-		}
-		if h == "" {
-			h = strings.TrimSpace(k.WorkerID)
-		}
-		if h == "" {
-			continue
-		}
-		if _, ok := seen[h]; ok {
-			continue
-		}
-		seen[h] = struct{}{}
-		out = append(out, h)
-	}
-	return out
+// A worker wait may select names for the next completion, all workers for
+// idleness, or both. Only the next-completion alternative can narrow the set.
+type workerWait struct {
+	next, all bool
+	holdIdle  bool
+	handles   []string
 }
 
-func wholeSetInterruptCondition(proj workeroutcomes.WholeSetProjection) (awaitstore.Condition, bool) {
-	switch proj.InterruptReason {
-	case workeroutcomes.WaitInterruptDecision:
-		return awaitstore.Condition{
-			Kind:    workerDecisionNeededKind,
-			Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptDecision),
-			Handles: workerRoundHandles(proj.AskingWorkers),
-			Report:  workerDecisionPendingReport,
-		}, true
-	case workeroutcomes.WaitInterruptPrerequisiteAction:
-		return awaitstore.Condition{
-			Kind:    string(workeroutcomes.WaitInterruptPrerequisiteAction),
-			Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction),
-			Handles: workerRoundHandles(proj.ActionableDependents),
-			Report:  prerequisiteActionRequiredReport,
-		}, true
+func workerSubscription(triggers []WaitTrigger, handles []string) workerWait {
+	return workerWait{next: waitSubscribesNextWorkerDone(triggers), all: waitSubscribesAllWorkersIdle(triggers), handles: handles}
+}
+
+// A held notice can outlive its round. Match it against the job in the
+// reading whose generation guards the wait's settlement.
+func (w workerWait) notice(in waitMatchInput) (awaitstore.Condition, bool) {
+	if !in.hasGeneration || in.nameUnread || !in.WholeSet.UnsettledJob(in.Worker, in.Subject) {
+		return awaitstore.Condition{}, false
+	}
+	handle := in.workerHandle(in.Subject)
+	var trigger WaitTrigger
+	switch {
+	case w.next && handleMatches(w.handles, handle):
+		trigger = WaitTriggerNextWorkerDone
+	case w.all:
+		trigger = WaitTriggerAllWorkersIdle
 	default:
 		return awaitstore.Condition{}, false
 	}
+	outcome := awaitstore.OutcomeNotice
+	if in.Wake == anchor.WorkerMessageReceived {
+		outcome = awaitstore.OutcomeMessage
+	}
+	return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, true
+}
+
+// condition judges the same interruption rules at admission, on a live
+// completion and during recovery. Only a live event can name the worker that
+// just finished. A named snapshot asks about that worker's current round.
+func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports workeroutcomes.WaitReports, event *waitMatchInput) (awaitstore.Condition, bool) {
+	if !w.all && !w.next {
+		return awaitstore.Condition{}, false
+	}
+	if !w.all {
+		proj = proj.SelectInterruptions(w.handles)
+	}
+	if w.next && proj.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		var handle string
+		if event == nil {
+			if len(w.handles) > 0 {
+				handle = proj.NamedCompletion(w.handles, "", "")
+			}
+		} else if id := strings.TrimSpace(event.CompletingJobID); id != "" {
+			if len(w.handles) == 0 {
+				handle = event.workerHandle(id)
+			} else if event.hasGeneration && !event.nameUnread {
+				handle = proj.NamedCompletion(w.handles, event.Worker, id)
+			}
+		}
+		if handle != "" {
+			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{handle}, Outcome: awaitstore.OutcomeSatisfied}, true
+		}
+	}
+	kind := string(proj.InterruptReason)
+	var report string
+	switch proj.InterruptReason {
+	case workeroutcomes.WaitInterruptUnknown:
+		return awaitstore.Condition{}, false
+	case workeroutcomes.WaitInterruptNone:
+		if w.holdIdle || !proj.Satisfied {
+			return awaitstore.Condition{}, false
+		}
+		if w.all {
+			return awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: awaitstore.OutcomeSatisfied, Report: reports.AllIdle}, true
+		}
+		if event == nil && len(w.handles) == 0 {
+			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Outcome: awaitstore.OutcomeSatisfied, Report: reports.DispatchedFinished}, true
+		}
+		return awaitstore.Condition{}, false
+	case workeroutcomes.WaitInterruptDecision:
+		kind = workerDecisionNeededKind
+		report = reports.DecisionPending
+	case workeroutcomes.WaitInterruptInstructions:
+		report = reports.InstructionsUnreadable
+	case workeroutcomes.WaitInterruptPrerequisiteAction:
+		report = reports.PrerequisiteAction
+	}
+	if !proj.InterruptReason.Interrupts() {
+		return awaitstore.Condition{}, false
+	}
+	return awaitstore.Condition{Kind: kind, Outcome: awaitstore.Outcome(proj.InterruptReason), Handles: proj.InterruptHandles(), Report: report}, true
 }
 
 func conditionDependsOnWorkerGeneration(cond awaitstore.Condition) bool {
-	switch cond.Kind {
-	case string(WaitTriggerAllWorkersIdle), workerDecisionNeededKind, string(workeroutcomes.WaitInterruptPrerequisiteAction):
-		return true
-	default:
-		return false
-	}
+	return cond.Kind == string(WaitTriggerNextWorkerDone) || cond.Kind == string(WaitTriggerAllWorkersIdle) || cond.Kind == workerDecisionNeededKind || workeroutcomes.WaitInterruptReason(cond.Kind).Interrupts()
 }
 
 func wholeSetDirectOutcome(
@@ -90,16 +128,11 @@ func wholeSetDirectOutcome(
 	loop *WaitSubscriptions,
 	sessionID string,
 	triggers []WaitTrigger,
-	explicitConditions bool,
+	request waitRequest,
 ) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
-	batchPhase := loop.Policy.coordinatorBatchState(ctx, sessionID).Phase
-	batchClosed := batchPhase == batch.PhaseClosed
-	soloDurationWait := !explicitConditions && batchPhase == batch.PhasePreDispatch
-	pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, sessionID)
-
-	subscribesNext := !batchClosed && !pendingUserInput && batchPhase != batch.PhasePreDispatch && waitSubscribesNextWorkerDone(triggers)
-	subscribesAll := !batchClosed && !soloDurationWait && !pendingUserInput && waitSubscribesAllWorkersIdle(triggers)
-	if !subscribesNext && !subscribesAll {
+	sub := workerSubscription(triggers, request.WorkerHandles)
+	sub.holdIdle = request.workflow.holdIdle(sub.all && request.ExplicitConditions)
+	if request.workflow.mustPark() || (!sub.next && !sub.all) {
 		return nil, nil, nil
 	}
 
@@ -114,28 +147,14 @@ func wholeSetDirectOutcome(
 			Expected:        proj.Generation,
 		}
 	}
-	if cond, interrupted := wholeSetInterruptCondition(proj); interrupted {
+	if cond, ok := sub.condition(proj, loop.waitReports, nil); ok {
 		return &cond, guard, nil
-	}
-	if subscribesNext && proj.Satisfied {
-		return &awaitstore.Condition{
-			Kind:    string(WaitTriggerNextWorkerDone),
-			Outcome: "satisfied",
-			Report:  "The dispatched workers have finished.",
-		}, guard, nil
-	}
-	if subscribesAll && proj.Satisfied {
-		return &awaitstore.Condition{
-			Kind:    string(WaitTriggerAllWorkersIdle),
-			Outcome: "satisfied",
-			Report:  allWorkersIdleSatisfiedReport,
-		}, guard, nil
 	}
 	return nil, guard, nil
 }
 
 func waitImmediateCondition(winner awaitstore.Condition, triggerNames []string) (string, error) {
-	if winner.Kind == string(WaitTriggerAllWorkersIdle) || winner.Kind == string(WaitTriggerNextWorkerDone) {
+	if winner.Kind == string(WaitTriggerAllWorkersIdle) || (winner.Kind == string(WaitTriggerNextWorkerDone) && len(winner.Handles) == 0) {
 		return waitAlreadySatisfied(winner.Kind, winner.Report, triggerNames)
 	}
 	out, err := literaljson.Marshal(WaitToolResult{
@@ -169,12 +188,21 @@ func reconcileRecoveredWholeSetLease(
 	lease awaitstore.Lease,
 	triggers []WaitTrigger,
 ) (recoveredWholeSetOutcome, error) {
-	if strings.TrimSpace(lease.WorkerJobID) != "" || !waitSubscribesAllWorkersIdle(triggers) {
+	sub := workerSubscription(triggers, conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter())
+	if strings.TrimSpace(lease.WorkerJobID) != "" || (!sub.next && !sub.all) {
 		return recoveredWholeSetUnchanged, nil
 	}
 	if recoveryLeaseInactive(ctx, loop, lease) {
 		return recoveredWholeSetUnchanged, nil
 	}
+	workflow, err := loop.Facts.waitWorkflow(ctx, lease.SessionID)
+	if err != nil {
+		return recoveredWholeSetNeedsRecheck, err
+	}
+	if workflow.mustPark() {
+		return recoveredWholeSetUnchanged, nil
+	}
+	sub.holdIdle = workflow.holdIdle(sub.all)
 	for attempt := range maxGenerationCommitAttempts {
 		if recoveryLeaseInactive(ctx, loop, lease) {
 			return recoveredWholeSetUnchanged, nil
@@ -187,16 +215,8 @@ func reconcileRecoveredWholeSetLease(
 			unk := unknownReadError(readErr, proj.Unknown, lease.SessionID, "worker state unknown during wait recovery")
 			return recoveredWholeSetNeedsRecheck, unk
 		}
-		var winner awaitstore.Condition
-		if cond, interrupted := wholeSetInterruptCondition(proj); interrupted {
-			winner = cond
-		} else if proj.Satisfied {
-			winner = awaitstore.Condition{
-				Kind:    string(WaitTriggerAllWorkersIdle),
-				Outcome: "satisfied",
-				Report:  allWorkersIdleSatisfiedReport,
-			}
-		} else {
+		winner, ok := sub.condition(proj, loop.waitReports, nil)
+		if !ok {
 			return recoveredWholeSetUnchanged, nil
 		}
 		if recoveryLeaseInactive(ctx, loop, lease) {

@@ -44,6 +44,7 @@ func TestAmbientGroundingCheckTurnCases(t *testing.T) {
 	}{
 		{"no jobs grounded", AmbientGroundingInput{}, true, ""},
 		{"complete job without summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}}, false, policycode.AmbientUngroundedCompletion.String()},
+		{"damaged job cannot deliver a summary", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete, WorkspaceKind: api.WorkerWorkspaceKindUnreadable}}}, true, ""},
 		{"task exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"task"}}, true, ""},
 		{"instruct_worker exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"instruct_worker"}}, true, ""},
 		{"wait exempt", AmbientGroundingInput{Jobs: []api.WorkerTask{{ID: "job-1", Status: api.WorkerStatusComplete}}, LastTurnTools: []string{"wait"}}, true, ""},

@@ -27,15 +27,14 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 	raw := testbaseline.FromFiles(t, "root", baseline)
 
 	task := &api.WorkerTask{
-		ID:                    "job-missing",
-		ParentSessionID:       "sess-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branchRoot),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
-		WorkspaceBaselinePath: raw,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-missing",
+		ParentSessionID: "sess-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branchRoot, raw),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 
 	testbaseline.RecordBranch(t, "root", primary, branchRoot)
@@ -64,11 +63,10 @@ func TestAssessPromotePaths3WayMissingBranchFailsWhenPrimaryMoved(t *testing.T) 
 	raw := testbaseline.FromFiles(t, "root", baseline)
 
 	task := &api.WorkerTask{
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branchRoot),
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
-		WorkspaceBaselinePath: raw,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: primary,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, branchRoot, raw),
+		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
 	}
 
 	got, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess"}, task, []string{"a.go"})

@@ -9,6 +9,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 )
@@ -90,6 +91,9 @@ func WaitEndedText(winner awaitstore.Condition) string {
 	text := prefix.String() + "Wait ended: " + strings.TrimSpace(winner.Kind)
 	if outcome := strings.TrimSpace(string(winner.Outcome)); outcome != "" {
 		text += " (" + outcome + ")"
+	}
+	if winner.Outcome == awaitstore.Outcome(workeroutcomes.WaitInterruptInstructions) && len(winner.Handles) > 0 {
+		text += " · " + strings.Join(winner.Handles, ", ")
 	}
 	if code := strings.TrimSpace(winner.Code); code != "" {
 		text += ". Code: " + code

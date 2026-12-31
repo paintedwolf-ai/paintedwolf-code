@@ -322,6 +322,10 @@ func (f *fakeOverlayPromoter) PromoteOverlay(context.Context, string, string, ap
 	return api.WorkerMergeResult{}, nil
 }
 
+func (f *fakeOverlayPromoter) DiscardUnreadable(context.Context, string, string) error {
+	return errors.New("no unreadable result in this test")
+}
+
 func (f *fakeOverlayPromoter) RejectOverlay(_ context.Context, _, overlayID, _ string) (api.OverlayRejectOutcome, error) {
 	f.rejected = append(f.rejected, overlayID)
 	if overlayID == f.failID {

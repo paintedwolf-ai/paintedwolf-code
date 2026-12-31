@@ -241,7 +241,7 @@ func (e *raceQualificationEnv) invoke(t *testing.T, tool, callID string, args ma
 	t.Helper()
 	var roster tools.TurnWorkerRoster
 	if tool == InstructWorkerTool && e.ops != nil {
-		aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
+		aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, time.Time{})
 		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
@@ -502,7 +502,7 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	_, _, err = e.invoke(t, "reject_overlay", "reject-r3", map[string]any{"overlay_id": names3.Handle, "reason": "start clean"})
 	testutil.FailErr(t, "reject r3", err)
 
-	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
+	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, time.Time{})
 	testutil.FailErr(t, "observe roster before dual instruct", err)
 	dualRoster := tools.TurnWorkerRoster{Known: true, Rounds: affBeforeDual.ObservedRounds}
 

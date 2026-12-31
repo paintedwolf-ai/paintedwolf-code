@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -172,7 +173,7 @@ func stateMatrixCells() []stateCell {
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, time.Time{})
 				testutil.FailErr(t, "observe roster before close", err)
 				f.observedRounds = aff.ObservedRounds
 				f.deleteChat(t)

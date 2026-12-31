@@ -184,6 +184,13 @@ func tagOperands(spec toolcontract.CommandSpecification, bound commandprogram.Bo
 	return nil
 }
 
+func checkIgnoreOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
+	if len(bound.Operands()) == 0 {
+		return operandInvalid(spec, spec.Name, "at least one PATH")
+	}
+	return nil
+}
+
 func revListOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	if len(bound.Operands()) == 0 {
 		return operandInvalid(spec, spec.Name, "a REF_RANGE")

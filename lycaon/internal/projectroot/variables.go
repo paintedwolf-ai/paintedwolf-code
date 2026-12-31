@@ -63,6 +63,12 @@ func isShellVarName(s string) bool {
 	return true
 }
 
+// IsFolderAddress reports whether raw is written as @label/path or $name/path.
+func IsFolderAddress(raw string) bool {
+	_, _, variable := ParseVariablePrefix(raw)
+	return variable || strings.HasPrefix(raw, "@")
+}
+
 // ExpandVariableAddress translates a leading $name or $name/sub (or ${name})
 // into the corresponding @label or @scratch/@output address so existing
 // root, branch, scratch, and approval resolution apply identically.

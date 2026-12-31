@@ -139,12 +139,12 @@ func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
 	for _, warning := range []string{"", "child warning\n"} {
 		d := &ProgramDispatcher{shared: &dispatchShared{}}
 		var output strings.Builder
-		stderr := &output
+		stderr := &trackingWriter{w: &output}
 		_, err := io.WriteString(stderr, warning)
 		testutil.FailErr(t, "write process output", err)
 		reject := capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: "service.sock"})
 		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: reject.Code, EffectCertainty: toolcontract.EffectAttempted}
-		cause := d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, stderr, reject, true)
+		cause := d.noteStatementStop(t.Context(), bound, toolexecution.NativeInvocationResult{Producer: result}, stderr, reject, true)
 		line, ok := strings.CutPrefix(output.String(), warning)
 		if !ok || strings.Count(line, "\n") != 1 || !strings.Contains(line, reject.Code.String()) {
 			t.Fatalf("process output %q and socket stop became %q", warning, output.String())
@@ -167,7 +167,7 @@ func TestHostStopKeepsChildAndReasonAfterOutput(t *testing.T) {
 		t.Run(fmt.Sprintf("%s-%d", producer.Terminal, producer.Status), func(t *testing.T) {
 			d := &ProgramDispatcher{shared: &dispatchShared{}}
 			var output strings.Builder
-			stderr := &output
+			stderr := &trackingWriter{w: &output}
 			_, err := io.WriteString(stderr, warning)
 			testutil.FailErr(t, "write child warning", err)
 			code := policycode.ApprovalDenied
@@ -177,7 +177,7 @@ func TestHostStopKeepsChildAndReasonAfterOutput(t *testing.T) {
 			if !producer.StopCode.IsZero() {
 				other = &toolrejection.ToolReject{Code: producer.StopCode}
 			}
-			cause := d.noteStatementStop(bound, result, stderr, errors.Join(other, host), true)
+			cause := d.noteStatementStop(t.Context(), bound, result, stderr, errors.Join(other, host), true)
 			first := d.firstRejection()
 			if first == nil || first.operation.Invocation() != bound.Invocation() || !errors.Is(cause, host) {
 				t.Fatalf("host denial lost its child: %+v, %v", first, cause)
@@ -199,10 +199,12 @@ func TestNativeStopAfterWarningKeepsBothDiagnostics(t *testing.T) {
 	d := &ProgramDispatcher{shared: &dispatchShared{}}
 	var output strings.Builder
 	const warning = "earlier child warning\n"
-	output.WriteString(warning)
+	stderr := &trackingWriter{w: &output}
+	_, err := io.WriteString(stderr, warning)
+	testutil.FailErr(t, "write earlier warning", err)
 	reject := unknownJob("%42")
 	result := toolexecution.NativeInvocationResult{Producer: refusedResult(policycode.CommandJobUnknown)}
-	cause := d.noteStatementStop(bound, result, &output, reject, true)
+	cause := d.noteStatementStop(t.Context(), bound, result, stderr, reject, true)
 	line, ok := strings.CutPrefix(output.String(), warning)
 	if !ok || strings.Count(line, "\n") != 1 || !strings.Contains(line, policycode.CommandJobUnknown.String()) {
 		t.Fatalf("missing or duplicated stop diagnostic after warning: %q", output.String())

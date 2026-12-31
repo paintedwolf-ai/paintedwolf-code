@@ -573,7 +573,7 @@ func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
 			testutil.FailErr(t, "make publisher", err)
 			_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "paired", Trigger: checkpoint.TriggerWorkerCompletion})
 			testutil.FailErr(t, "publish", err)
-			meta := workspace.JobMeta{Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: f.primary, IsPrimary: true}, {ID: "library", Label: "library", Path: library}}, SnapshotComplete: true, LastPublishedCheckpointID: "paired", CheckpointStoreDir: store.RootDir()}
+			meta := workspace.JobMeta{Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: f.primary, IsPrimary: true}, {ID: "library", Label: "library", Path: library}}, SnapshotComplete: true, JobMetaLineage: workspace.JobMetaLineage{LastPublishedCheckpointID: "paired", CheckpointStoreDir: store.RootDir()}}
 			testutil.FailErr(t, "record checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 			_, err = f.svcs.Queue.store.SetWorkerWorkspace(ctx, id, branch, baseline)
 			testutil.FailErr(t, "bind worker", err)

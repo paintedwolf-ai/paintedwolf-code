@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -99,6 +100,7 @@ func (m *Service) Decider() decide.Decider {
 
 // Decision is what one turn's load decision established.
 type Decision struct {
+	workerHost *prompts.HostFacts
 	host       promptunit.Host
 	state      turnload.State
 	storedUser string
@@ -212,11 +214,20 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) (*Decision, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if m == nil || m.Ledger == nil || sess == nil {
 		return nil, nil
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	var workerHost *prompts.HostFacts
+	if sess.IsWorkerChild() && m.hostFacts != nil {
+		facts, err := m.hostFacts(ctx, sess, profileID)
+		if err != nil {
+			return nil, err
+		}
+		workerHost = &facts
+		ctx = toolpolicy.WithPythonSource(ctx, facts.PythonSession.Source)
 	}
 	sessionID := sess.ID
 	rootCount, err := m.Workspace.RootCount(ctx, sess)
@@ -248,7 +259,10 @@ func (m *Service) Begin(
 		return nil, nil
 	}
 	if sess.IsWorkerChild() {
-		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
+		text, ok, err = m.WorkerRequest(ctx, sess, in.WorkerJobID, openingMessageID, source)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			m.beginUndecidedTurn(ctx, sess, surf, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
@@ -271,7 +285,7 @@ func (m *Service) Begin(
 	if guard.IsCoordinatorProfile(profileID) {
 		host = promptunit.HostCoordinator
 	}
-	decision := &Decision{host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
+	decision := &Decision{workerHost: workerHost, host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
 	decision.floor = surf.Immediate
 	decision.loadable = surf.Loadable
 	candidates := turnload.ToolCandidates(cards)

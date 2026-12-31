@@ -110,6 +110,11 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return MessageReceipt{}, err
 		}
+		if sd == sideCoordinator {
+			if _, err := workerFromRow(w); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		if w.ClosedAt.Valid {
 			return MessageReceipt{}, ErrWorkerClosed
 		}
@@ -193,13 +198,6 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		}
 		return MessageReceipt{MessageID: id, WorkerID: w.ID, Seq: seq, RoundOrdinal: round.Int64, AgentType: w.AgentType, JobID: jobID}, nil
 	})
-}
-
-// HasUnreadInstruction reports whether the round a job runs holds an
-// instruction its worker has not been shown.
-func (s *Store) HasUnreadInstruction(ctx context.Context, jobID string) (bool, error) {
-	unread, err := s.q.HasUnreadRoundInstruction(ctx, strings.TrimSpace(jobID))
-	return unread != 0, err
 }
 
 // MessageLabel is what stands before a delivered message: the worker's name if the recipient has several,
