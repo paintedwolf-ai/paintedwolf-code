@@ -51,12 +51,14 @@ it("allows an unknown tool capability without invoking a diagnostic", () => {
   expect(change).toHaveBeenCalledWith({provider_id:"test",model:"new-model"});
 });
 
-it("Show all reveals an incompatible model but cannot select it", () => {
+it("Show all reveals an incompatible model and why it cannot be selected", () => {
   const model=providerModel("special");
   model.eligibility.coordinator={state:"incompatible",selectable:false,code:"role_excluded",reason:"Specialty interface"};
   const provider={id:"test",kind:"together",configured:true,ready_to_assign:true,models:[model]} as ProviderMeta;
   render(()=><ModelSlotPicker label="Coordinator" providers={[provider]} roleSlot="coordinator" showAllModels value={{provider_id:"",model:""}} onChange={()=>{}}/>);
   fireEvent.click(assertNamedControl(screen.getByTestId("model-slot-picker"), "button"));
   flush();
-  expect(screen.getByTestId("model-slot-picker-option-test-special")).toHaveProperty("disabled",true);
+  const option=screen.getByTestId("model-slot-picker-option-test-special");
+  expect(option).toHaveProperty("disabled",true);
+  expect(option.textContent).toContain("Specialty interface");
 });
