@@ -38,7 +38,8 @@ type pendingRootBaseline struct {
 // and notifies nothing. An unchanged root set records and notifies nothing.
 //
 // A chat whose prompt does not show the folders would never hear of a change
-// that a restart dropped from its queue, so it gets the notice saved at once.
+// that a restart dropped from its queue, so it gets the notice saved at once,
+// with the changes that still wait for it.
 // The caller holds the project, and with it every chat, at rest.
 func (m *Service) EnqueueRootsChangedKick(ctx context.Context, projectID string, before, after []projectroot.RootRef) {
 	m.rootsChanged(ctx, projectID, before, after, false)
@@ -86,15 +87,8 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 			priorActiveRootID = prevRoot.(string)
 		}
 		recorded := removal && !sess.IsWorkerChild()
-		if data, visible := folderChange(sess, change, before, after, priorActiveRootID); visible && !recorded && !m.promptListsFolders(ctx, sess) {
-			err := m.notices.SaveNotice(ctx, sess.ID, uuid.NewString(), anchor.ProjectRootsChanged, data)
-			if err == nil {
-				continue
-			}
-			slog.WarnContext(ctx, "queue a folder change that could not be saved", "session_id", sess.ID, "error", err)
-		}
 		baseline := pendingRootBaseline{
-			roots:        before,
+			roots:        slices.Clone(before),
 			activeRootID: priorActiveRootID,
 		}
 		if hasProbe && probe.HasLatest(sess.ID, anchor.ProjectRootsChanged) {
@@ -103,16 +97,10 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 			}
 			if recorded {
 				baseline.roots = withoutRemoved(baseline.roots, before, after)
-				m.pendingRootBaselines.Store(sess.ID, baseline)
 			}
 		} else if recorded {
 			m.pendingRootBaselines.Delete(sess.ID)
 			continue
-		} else {
-			m.pendingRootBaselines.Store(sess.ID, pendingRootBaseline{
-				roots:        append([]projectroot.RootRef(nil), before...),
-				activeRootID: priorActiveRootID,
-			})
 		}
 		sessionChange := change
 		if !slices.Equal(baseline.roots, before) {
@@ -120,13 +108,22 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 			sessionChange.Generation = change.Generation
 		}
 		data, visible := folderChange(sess, sessionChange, baseline.roots, after, baseline.activeRootID)
-		if !visible {
+		settled := !visible
+		if visible && !recorded && !m.promptListsFolders(ctx, sess) {
+			err := m.notices.SaveNotice(ctx, sess.ID, uuid.NewString(), anchor.ProjectRootsChanged, data)
+			if err != nil {
+				slog.WarnContext(ctx, "queue a folder change that could not be saved", "session_id", sess.ID, "error", err)
+			}
+			settled = err == nil
+		}
+		if settled {
 			m.pendingRootBaselines.Delete(sess.ID)
 			if drop, ok := m.anchors.(droppableAnchors); ok {
 				drop.Drop(sess.ID, anchor.ProjectRootsChanged)
 			}
 			continue
 		}
+		m.pendingRootBaselines.Store(sess.ID, baseline)
 		m.anchors.Emit(ctx, sess.ID, anchor.ProjectRootsChanged, anchor.Envelope{Vars: data})
 	}
 }
