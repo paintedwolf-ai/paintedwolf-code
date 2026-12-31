@@ -363,7 +363,7 @@ func TestAHeldNameIsReadAsGitListsIt(t *testing.T) {
 			t.Errorf("%v leaves out %q, want %q", args, excluded, want)
 		}
 	}
-	if lines, err := r.treeLines(t.Context(), []string{"ls-tree", "--name-only", "-z", "absent"}, h.root, r.files, io.Discard); err == nil {
+	if lines, err := r.treeLines(t.Context(), []string{"ls-tree", "--name-only", "-z", "absent"}, []string{h.root}, r.files, io.Discard); err == nil {
 		t.Errorf("a tree that cannot be listed is read as %+v", lines)
 	}
 }

@@ -22,7 +22,7 @@ func folderCommand(program string) pathTemplate {
 }
 
 // folderReads are the calls that may read what lies below a folder: every path
-// operation the catalog aims at one, every command that takes a path and only
+// read the catalog aims at one, every command that takes a path and only
 // reads, and the searches that need more than the folder. Which of them show a
 // file below it is what the test finds out.
 func folderReads(t *testing.T) []pathTemplate {
@@ -32,7 +32,9 @@ func folderReads(t *testing.T) []pathTemplate {
 		// Mutating templates run on their own copies in coveredCall.run.
 		// A commit or a stash here would change later reads.
 		switch template.covers {
-		case "code_rewrite", "mkdir", "extract_archive", "git_commit", "git_checkout", "git_merge", "git_restore", "git_stash":
+		case "code_rewrite":
+			template.args["dry_run"] = true
+		case "mkdir", "extract_archive", "git_commit", "git_checkout", "git_merge", "git_restore", "git_stash":
 			continue
 		}
 		if template.usesDir() {
@@ -66,10 +68,13 @@ var mustShow = []string{
 	"ls -R '{d}'", "tree '{d}'", "du -a '{d}'", "find '{d}' -type f", "grep -r canary '{d}'", "grep -rl canary .", "rg canary '{d}'", "rg --files '{d}'",
 	"diff -r '{d}' sub", "cp -r '{d}' copy; ls -R copy; rm -r copy", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
+	"code-rewrite --path '{d}' --recursive --pattern 'package $A' --rewrite 'package rewritten' --dry-run",
 	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff --cached", "git diff --cached --stat", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
-	"git show HEAD:data", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
+	"git show HEAD:data", "git show folder-tag", "git show nested-folder-tag", "git ls-tree -r folder-tag", "git grep canary folder-tag", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
 	"git grep canary", "git grep canary HEAD", "git grep canary HEAD:data", "git grep canary -- 'data'",
+	"git diff HEAD~2:data HEAD:data", "git diff $(git rev-parse HEAD~2:data) $(git rev-parse HEAD:data)",
+	"git ls-tree -r $(git rev-parse HEAD:data)", "git show $(git rev-parse HEAD:data)", "git grep canary $(git rev-parse HEAD:data)",
 }
 
 // A search or listing that starts above a place a person's path rule covers
@@ -103,7 +108,7 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			write := func(path, body string) { testutil.FailErr(t, "write fixture", os.WriteFile(path, []byte(body), 0o600)) }
 			change := func(line string) {
 				write(filepath.Join(covered, canaryToken+".go"), "package a\n\nfunc Old() {} // canary "+line+"\n")
-				write(filepath.Join(data, besideToken+".go"), "package a\n\nfunc Old() {} // canary "+line+"\n")
+				write(filepath.Join(data, besideToken+".go"), "package a\n\nfunc Old() {} // canary "+line+" beside\n")
 			}
 			change("first")
 			gittest.CommitAll(t, project.project, "data")
@@ -111,11 +116,15 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			gittest.CommitAll(t, project.project, "covered only")
 			change("second")
 			gittest.CommitAll(t, project.project, "both")
+			gittest.Run(t, project.project, "tag", "-a", "folder-tag", "-m", "data folder", "HEAD:data")
+			gittest.Run(t, project.project, "tag", "-a", "nested-folder-tag", "-m", "another annotation", "folder-tag")
 			change("stashed")
 			gittest.Run(t, project.project, "stash", "push", "-q")
 			change("staged")
 			gittest.Run(t, project.project, "add", "data")
 			change("third")
+			// A plain du reports directories, not individual regular files.
+			testutil.FailErr(t, "create visible sibling", os.Mkdir(filepath.Join(data, besideToken), 0o755))
 			config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
 			s := host.withClientIn(t, []string{project.project}, project.project, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
@@ -127,6 +136,10 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 				promptDeciding(t, s, declineCard)
 				return resultText(t, s, id), approvalCards(t, s) - before
 			}
+			state := func() string {
+				return gittest.Run(t, project.project, "rev-parse", "HEAD") + gittest.Run(t, project.project, "diff", "HEAD", "--", "data")
+			}
+			initial := state()
 			shown := map[string]bool{}
 			var searches []pathTemplate
 			for _, read := range reads {
@@ -135,6 +148,9 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 					searches = append(searches, read)
 				}
 			}
+			if after := state(); after != initial {
+				t.Fatalf("folder reads changed the fixture from %s to %s", initial, after)
+			}
 			for _, read := range must {
 				if !shown[read.covers] {
 					t.Errorf("without a rule %q shows no file below the folder", read.covers)
@@ -142,6 +158,14 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			}
 			write(filepath.Join(project.project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
 				fmt.Sprintf("rules:\n  - {category: path, pattern: 'data/pw-out*/**', effect: %s}\n", effect))
+			if shown["git log -p"] {
+				visible := strings.TrimSpace(gittest.Run(t, project.project, "rev-parse", "HEAD:data/"+besideToken+".go"))
+				for _, form := range []string{"git show ", "git cat-file -p "} {
+					if result, cards := call(folderCommand(form + visible)); cards != 0 || !strings.Contains(result, "canary second") {
+						t.Errorf("%s of an uncovered file raised %d approvals: %s", form, cards, result)
+					}
+				}
+			}
 			for _, read := range searches {
 				t.Run(read.covers, func(t *testing.T) {
 					result, cards := call(read)
@@ -149,12 +173,53 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 						t.Errorf("shows the covered file = %v, the file beside it = %v, approvals = %d:\n%s",
 							strings.Contains(result, canaryToken), strings.Contains(result, besideToken), cards, result)
 					}
-					if !strings.Contains(result, policycode.FilesLeftOut.String()) {
-						t.Errorf("does not say that something was left out:\n%s", result)
+					var outcome wire.ToolResult
+					testutil.FailErr(t, "decode the search result", json.Unmarshal([]byte(result), &outcome))
+					for _, fact := range outcome.Feedback {
+						if fact.Code != policycode.FilesLeftOut.String() {
+							continue
+						}
+						if read.covers == "git log -p" || read.covers == "git log --name-only" {
+							if count := fact.Details["left_out_commits"]; count != float64(1) {
+								t.Errorf("omitted commits = %v, want only the covered commit", count)
+							}
+						}
+						return
 					}
+					t.Errorf("missing omission facts: %s", result)
 				})
 			}
+			if shown["git log -p"] {
+				checkSharedTree(t, project.project, effect, call)
+			}
 		})
+	}
+}
+
+// Naming a folder and its hash together must not give the named folder
+// the visibility of another folder with the same contents.
+func checkSharedTree(t *testing.T, root, effect string, call func(pathTemplate) (string, int)) {
+	t.Helper()
+	for _, dir := range []string{"scoped", "open"} {
+		testutil.FailErr(t, "create shared tree", os.Mkdir(filepath.Join(root, dir), 0o755))
+		for _, name := range []string{"hidden.go", "neighbor.go"} {
+			testutil.FailErr(t, "write shared file", os.WriteFile(filepath.Join(root, dir, name), []byte("package shared\n"), 0o600))
+		}
+	}
+	gittest.CommitAll(t, root, "two copies")
+	testutil.FailErr(t, "cover one child", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
+		fmt.Appendf(nil, "rules:\n  - {category: path, pattern: 'scoped/hidden.go', effect: %s}\n", effect), 0o600))
+	hash := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD:scoped"))
+	for _, command := range []string{"git show ", "git grep shared "} {
+		for _, words := range []string{"HEAD:scoped " + hash, hash + " HEAD:scoped"} {
+			raw, cards := call(folderCommand(command + words))
+			var result wire.ToolResult
+			testutil.FailErr(t, "read shared tree", json.Unmarshal([]byte(raw), &result))
+			out := decodeProgramOutcomeFromToolResult(t, result.Content)
+			if cards != 0 || strings.Count(out.Stdout, "hidden.go") != 1 || strings.Count(out.Stdout, "neighbor.go") != 2 {
+				t.Errorf("%s%s raised %d cards, output %q", command, words, cards, out.Stdout)
+			}
+		}
 	}
 }
 

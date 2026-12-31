@@ -9,8 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // showsFiles are the read forms whose revisions decide which files' names or
@@ -25,10 +23,10 @@ var startsAtHead = map[string]bool{"git log": true, "git show": true}
 // pinnedRead is a read form with its revisions replaced by object names, so
 // every step of the read sees the same objects.
 type pinnedRead struct {
-	args []string
-	// unplaced are the blobs whose contents the form shows without a path that
-	// says which file they belong to.
-	unplaced []string
+	args       []string
+	objects    []string
+	treeLabels map[int]string
+	diffSides  []string
 }
 
 // pin resolves the revisions of a read form once. What Git cannot resolve stays
@@ -41,24 +39,9 @@ func (p Prepared) pin(ctx context.Context, dir string) (pinnedRead, error) {
 		return read, nil
 	}
 	resolve := func(selector string) (string, error) {
-		object, err := git.ResolveOptionalObject(ctx, dir, selector)
-		if err != nil {
-			return "", ctx.Err()
-		}
-		return object, nil
+		return git.ResolveOptionalObject(ctx, dir, selector)
 	}
-	contents := name == "git show" || name == "git diff" || name == "git cat-file" && has(p.Argv, "-p")
-	single := func(selector string) (string, error) {
-		object, err := resolve(selector)
-		if err != nil || object == "" || !contents {
-			return object, err
-		}
-		blob, err := resolve(object + "^{blob}")
-		if blob != "" && !slices.Contains(read.unplaced, blob) {
-			read.unplaced = append(read.unplaced, blob)
-		}
-		return object, err
-	}
+	readsObjects := name == "git show" || name == "git diff" || name == "git ls-tree" || name == "git cat-file" && has(p.Argv, "-p")
 	values := valueOptions(command.spec)
 	pathsMarked := slices.Contains(command.args, "--")
 	exists := func(word string) bool {
@@ -125,31 +108,37 @@ func (p Prepared) pin(ctx context.Context, dir string) (pinnedRead, error) {
 		case strings.HasPrefix(word, "-") || !inRevisions:
 			args = append(args, word)
 		default:
-			pinned, err := pinRevision(ctx, dir, word, single)
+			var objects []string
+			_, named := revisionPath(word)
+			pinned, err := pinRevision(ctx, dir, word, func(selector string) (string, error) {
+				object, err := resolve(selector)
+				if readsObjects && !named && object != "" {
+					objects = append(objects, object)
+				}
+				return object, err
+			})
 			if err != nil {
 				return read, err
-			}
-			if name == "git show" && len(pinned) == 1 {
-				// Git heads a tree's entries with the name as written.
-				object, err := resolve(pinned[0])
-				if err != nil {
-					return read, err
-				}
-				if object != "" {
-					tree, err := resolve(object + "^{tree}")
-					if err != nil {
-						return read, err
-					}
-					if tree != "" && object == tree {
-						pinned = []string{word}
-					}
-				}
 			}
 			// Without --, a word that names a file is a path, or a mistake Git reports.
 			if len(pinned) == 0 || !pathsMarked && name != "git ls-tree" && name != "git cat-file" && exists(word) {
 				inRevisions = name == "git blame"
 				pinned = []string{word}
 			} else {
+				if name == "git show" && len(pinned) == 1 && pinned[0] != word {
+					if read.treeLabels == nil {
+						read.treeLabels = map[int]string{}
+					}
+					read.treeLabels[len(args)] = word
+				}
+				if name == "git diff" {
+					if named {
+						read.diffSides = append(read.diffSides, word)
+					} else {
+						read.diffSides = append(read.diffSides, objects...)
+					}
+				}
+				read.objects = append(read.objects, objects...)
 				revisions = true
 			}
 			args = append(args, pinned...)
@@ -189,15 +178,15 @@ func pinRevision(ctx context.Context, dir, word string, resolve func(string) (st
 		}
 		return []string{object + ":" + named}, nil
 	}
-	if object, err := resolve(word); err != nil || object != "" {
-		return []string{object}, err
-	}
 	if excluded, ok := strings.CutPrefix(word, "^"); ok {
 		object, err := resolve(excluded)
 		if err != nil || object == "" {
 			return nil, err
 		}
 		return []string{"^" + object}, nil
+	}
+	if object, err := resolve(word); err != nil || object != "" {
+		return []string{object}, err
 	}
 	for _, separator := range []string{"...", ".."} {
 		from, to, ok := strings.Cut(word, separator)
@@ -235,21 +224,4 @@ func revParse(ctx context.Context, dir, word string) ([]string, error) {
 		return nil, nil
 	}
 	return strings.Fields(string(out)), nil
-}
-
-// reviewUnplaced asks about contents no path places. A repository outside the
-// project is asked about by its folder.
-func (p Prepared) reviewUnplaced(ctx context.Context, tc tools.ToolContext, root string, objects []string) error {
-	if len(objects) == 0 {
-		return nil
-	}
-	bound, err := p.paths.Bind(ctx, p.commandDir(), false)
-	if err != nil || bound.Resolved.External {
-		return err
-	}
-	files := make([]string, len(objects))
-	for i, object := range objects {
-		files[i] = gitrepo.StoredObjectFile(root, object)
-	}
-	return tc.ReviewFileReads(ctx, files...)
 }

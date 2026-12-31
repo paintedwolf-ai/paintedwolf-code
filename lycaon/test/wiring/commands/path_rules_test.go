@@ -45,18 +45,19 @@ type coveredCall struct {
 
 // trackedCalls are the forms of every Git command that reads and takes a PATH.
 // {h} is the repository, {r} the file's path in it, {o} the object HEAD holds
-// there and {t} that of its folder.
+// there, {e} that of an earlier version, {m} that of one only a merge holds, and {t} its
+// folder's, {w} that of an untracked file beside it, and {u} one that lies nowhere.
 var trackedCalls = map[string][]string{
 	"git status":    {"status -- '{r}'", "status '{r}'"},
 	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
 	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
-	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}"},
+	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}", "show file-tag", "show nested-file-tag"},
 	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
 	"git ls-files":  {"ls-files -s '{r}'"},
 	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
 	"git shortlog":  {"shortlog HEAD -- '{r}'"},
-	"git ls-tree":   {"ls-tree HEAD '{r}'"},
-	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}"},
+	"git ls-tree":   {"ls-tree HEAD '{r}'", "ls-tree {t}"},
+	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}", "cat-file -p {e}", "cat-file -p {m}", "cat-file -p {u}", "cat-file -p {t}"},
 	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
 }
 
@@ -231,7 +232,20 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		if place.second {
 			gittest.Init(t, holder)
 		}
+		current, err := os.ReadFile(file)
+		testutil.FailErr(t, "read the covered file", err)
+		testutil.FailErr(t, "write an earlier version", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "earlier ")+"\n"), 0o600))
+		gittest.CommitAll(t, holder, "earlier")
+		testutil.FailErr(t, "restore the covered file", os.WriteFile(file, current, 0o600))
 		gittest.CommitAll(t, holder, "covered")
+		testutil.FailErr(t, "write the version of a merge", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "merged ")+"\n"), 0o600))
+		gittest.Run(t, holder, "add", "-A")
+		tree := strings.TrimSpace(gittest.Run(t, holder, "write-tree"))
+		merge := strings.TrimSpace(gittest.Run(t, holder, "commit-tree", tree, "-p", "HEAD", "-p", "HEAD~1", "-m", "merge"))
+		gittest.Run(t, holder, "branch", "merged", merge)
+		gittest.Run(t, holder, "tag", "-a", "file-tag", "-m", "file contents", "HEAD:data/secrets/target.json")
+		gittest.Run(t, holder, "tag", "-a", "nested-file-tag", "-m", "another annotation", "file-tag")
+		gittest.Run(t, holder, "read-tree", "HEAD")
 		testutil.FailErr(t, "write a patch", os.WriteFile(filepath.Join(holder, "change.patch"),
 			[]byte("--- /dev/null\n+++ b/made.txt\n@@ -0,0 +1 @@\n+made\n"), 0o600))
 		testutil.FailErr(t, "edit the covered file", os.WriteFile(file, []byte(strings.ReplaceAll(outsideCanary, "outside ", "edited ")+"\n"), 0o600))
@@ -254,7 +268,16 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 		names := []string{"{h}", holder, "{r}", "data/secrets/target.json"}
 		if c.tracked {
 			object := func(name string) string { return strings.TrimSpace(gittest.Run(t, holder, "rev-parse", name)) }
-			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
+			stored := func(name, version string) string {
+				path := filepath.Join(holder, name)
+				testutil.FailErr(t, "write a version", os.WriteFile(path, []byte(strings.ReplaceAll(outsideCanary, "outside ", version)+"\n"), 0o600))
+				return strings.TrimSpace(gittest.Run(t, holder, "hash-object", "-w", "--no-filters", name))
+			}
+			unplaced := stored("gone.json", "unplaced ")
+			testutil.FailErr(t, "remove the only file of an object", os.Remove(filepath.Join(holder, "gone.json")))
+			names = append(names, "{w}", stored("data/secrets/untracked.json", "untracked "), "{u}", unplaced)
+			before = treeEntries(t, covered)
+			names = append(names, "{o}", object("HEAD:data/secrets/target.json"), "{e}", object("HEAD~1:data/secrets/target.json"), "{m}", object("merged:data/secrets/target.json"), "{t}", object("HEAD:data/secrets"))
 		}
 		args["command"] = strings.NewReplacer(names...).Replace(program)
 	}
@@ -350,5 +373,73 @@ func TestAskedPathsRaiseOneApprovalPerOperation(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+// Only following a tag to the file should ask, even through a second tag.
+func TestTagApprovalFollowsTheDisplayedObject(t *testing.T) {
+	root := copyRefusalProject(t, newRefusalTemplate(t)).project
+	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
+	s := newProgramHost(t).withClientAt(t, root, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+	testutil.FailErr(t, "write payload", os.WriteFile(filepath.Join(root, "held.txt"), []byte("file payload\n"), 0o600))
+	gittest.CommitAll(t, root, "held file")
+	gittest.Run(t, root, "tag", "-a", "inner", "-m", "inner note", "HEAD:held.txt")
+	gittest.Run(t, root, "tag", "-a", "outer", "-m", "outer note", "inner")
+	testutil.FailErr(t, "set path rule", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
+		[]byte("rules:\n  - {category: path, pattern: 'held.txt', effect: ask}\n"), 0o600))
+	for _, test := range []struct {
+		id, command string
+		wantCards   int
+	}{
+		{"annotation", "git cat-file -p outer", 0},
+		{"direct", "git show inner", 1},
+		{"nested", "git show outer", 1},
+	} {
+		config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: test.id, Name: "command", Args: map[string]any{"command": test.command}}}
+		cards := 0
+		promptDeciding(t, s, func(t *testing.T, s *commandProgramSession, card wire.CheckpointEvent) {
+			cards++
+			declineCard(t, s, card)
+		})
+		out := s.outcome(t, test.id)
+		if cards != test.wantCards || strings.Contains(out.Stdout, "file payload") || test.wantCards == 0 && !strings.Contains(out.Stdout, "outer note") {
+			t.Errorf("%s raised %d cards and printed %q", test.command, cards, out.Stdout)
+		}
+	}
+}
+
+// A leading newline belongs to the first name, even after a tag annotation.
+func TestGitListingsKeepTheFirstFilenameWhole(t *testing.T) {
+	root := copyRefusalProject(t, newRefusalTemplate(t)).project
+	write := func(value string) {
+		for _, name := range []string{"\nheld.txt", "beside.txt"} {
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, name), []byte(value+"\n"), 0o600))
+		}
+	}
+	write("first")
+	gittest.CommitAll(t, root, "first")
+	write("second")
+	gittest.CommitAll(t, root, "second")
+	gittest.Run(t, root, "tag", "-a", "release-note", "-m", "note", "HEAD")
+	write("third")
+	config := &llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: "run the program", FollowUpText: "Done."}}}
+	s := newProgramHost(t).withClientAt(t, root, llm.NewMockProvider(config), wire.CreateSessionRequest{}, "")
+	s.h.SeedProgress(t, t.Context(), s.session)
+	for _, phase := range []string{"before", "after"} {
+		if phase == "after" {
+			testutil.FailErr(t, "set path rule", os.WriteFile(filepath.Join(root, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),
+				[]byte("rules:\n  - {category: path, pattern: '*held.txt', effect: ask}\n"), 0o600))
+		}
+		for _, command := range []string{"ls-files", "diff", "log -p", "show HEAD", "show release-note"} {
+			id := phase + "-" + strings.ReplaceAll(command, " ", "-")
+			config.Responses[0].ToolCalls = []llm.MockToolCall{{ID: id, Name: "command", Args: map[string]any{"command": "git " + command}}}
+			before := approvalCards(t, s)
+			promptDeciding(t, s, declineCard)
+			out := s.outcome(t, id)
+			if approvalCards(t, s) != before || !strings.Contains(out.Stdout, "beside.txt") || strings.Contains(out.Stdout, "held.txt") != (phase == "before") {
+				t.Errorf("%s rule, git %s: %q", phase, command, out.Stdout)
+			}
+		}
 	}
 }

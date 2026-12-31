@@ -162,14 +162,11 @@ func runCodeRewrite(inv *invocation) error {
 		if !recursive {
 			return inv.usage(path, "a file path, or pass --recursive for a directory")
 		}
-		if walkErr := sandbox.SurveyWalk(inv.ctx, bound.Resolved.Abs, sandbox.SurveyOptions{}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-			if entry.DirEntry.Type().IsRegular() && (lang != "" || native.SupportsRewriteLanguage(entry.Abs)) {
-				targets = append(targets, entry.Abs)
-			}
-			return sandbox.SurveyContinue, nil
-		}); walkErr != nil {
-			return walkErr
+		found, err := rewriteFiles(ctx, bound.Resolved.Abs, lang, dryRun)
+		if err != nil {
+			return err
 		}
+		targets = append(targets, found...)
 	}
 	for _, abs := range targets {
 		if dryRun {
@@ -192,6 +189,27 @@ func runCodeRewrite(inv *invocation) error {
 		}
 	}
 	return nil
+}
+
+// A recursive preview is a search. A write is reviewed against its targets.
+func rewriteFiles(ctx context.Context, root, lang string, preview bool) ([]string, error) {
+	var files sandbox.LeftOutFiles
+	if preview {
+		files = sandbox.LeftOutFilesFrom(ctx)
+	}
+	var targets []string
+	err := sandbox.SurveyWalk(ctx, root, sandbox.SurveyOptions{}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		if entry.IsDir && files != nil && files.Leave(entry.Abs) {
+			return sandbox.SurveySkipDir, nil
+		}
+		if entry.DirEntry.Type().IsRegular() && (lang != "" || native.SupportsRewriteLanguage(entry.Abs)) {
+			if files == nil || !files.Leave(entry.Abs) {
+				targets = append(targets, entry.Abs)
+			}
+		}
+		return sandbox.SurveyContinue, nil
+	})
+	return targets, err
 }
 
 // applyStructuredEdit runs a structured edit and records the pre-effect source
