@@ -202,8 +202,9 @@ func (choice readyChoice) actions() []api.WorkerPromoteResolutionAction {
 			out = append(out, api.WorkerPromoteResolutionActionKeepTheirs)
 		}
 		return out
+	default:
+		return nil
 	}
-	return nil
 }
 
 func (choice readyChoice) actionList() string {

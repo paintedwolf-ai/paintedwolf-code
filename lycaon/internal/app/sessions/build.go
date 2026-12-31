@@ -135,8 +135,9 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	mgr.Profiles.SetPostureRegistry(deps.Agents.Postures)
 	mgr.SetProjectRegistry(deps.Storage.Projects)
 	if deps.Settings.Service != nil && deps.Settings.Service.Approvals != nil {
+		folderCtx := context.WithoutCancel(ctx)
 		deps.Settings.Service.Approvals.SetProjectFolders(func(projectID string) []projectroot.RootRef {
-			return mgr.Workspace.ProjectRoots(context.Background(), projectID)
+			return mgr.Workspace.ProjectRoots(folderCtx, projectID)
 		})
 	}
 	mgr.SetDataDir(deps.Storage.Directory)

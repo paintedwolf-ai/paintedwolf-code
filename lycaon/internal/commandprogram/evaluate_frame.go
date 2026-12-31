@@ -261,7 +261,6 @@ type DirectoryFrame interface {
 	Directory() string
 }
 
-
 // environment is the exported NAME=value list for one dispatch, with this
 // frame's function prefixes and the statement's own prefixes applied to that
 // dispatch only.

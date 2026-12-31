@@ -369,7 +369,7 @@ func TestDownloadReportsAFileThatIsInPlace(t *testing.T) {
 		d := newTestDownloads(t.TempDir(), dir, admitAny)
 		completeDownload(t, d, "g1", "a.txt", []byte("bytes"))
 		taken := d.take()
-		defer taken.close()
+		t.Cleanup(taken.close)
 		got := taken.publish(t.Context(), replace)
 		want := DownloadRecord{SuggestedFilename: "a.txt", State: DownloadPending}
 		if reached.Committed() {

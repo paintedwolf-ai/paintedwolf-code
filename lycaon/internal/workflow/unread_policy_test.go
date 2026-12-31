@@ -207,8 +207,8 @@ func TestARunOutsideItsWorkflowDoesNotGoOn(t *testing.T) {
 			_, _, err := workflowgates.FailClosedGateEvaluator{}.PhaseGateMet(ctx, manifest, run, nil)
 			return err
 		},
-		"advance": func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
-		"approve": func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, ""); return err },
+		"advance":      func() error { _, err := mgr.Phases.TryAutoAdvance(ctx, run.ID); return err },
+		"approve":      func() error { _, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, ""); return err },
 		"planned work": func() error { _, _, err := mgr.Fanout.WorkflowWork(ctx, "sess-1", "leg-1"); return err },
 		"worker task": func() error {
 			return mgr.Fanout.AssertWorkerTask(ctx, &api.WorkerTask{WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase})
