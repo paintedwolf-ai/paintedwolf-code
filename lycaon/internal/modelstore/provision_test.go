@@ -184,16 +184,56 @@ func TestOfflineSelection(t *testing.T) {
 }
 
 func TestRejectUnsafeArchives(t *testing.T) {
-	s, dir, _ := bundleFixture(t)
-	for _, names := range [][]string{{"manifest.json", "manifest.json"}, {"../model"}, {"sub/model"}, {".manifest"}, {"model.safetensors"}} {
-		p := writeTarBundle(t, dir, names)
-		if err := s.ImportFromBundlePath(t.Context(), p, Slot{"e4b", "mlx"}, nil); err == nil {
-			t.Fatalf("accepted %v", names)
-		}
+	s, dir, signed := bundleFixture(t)
+	slot := Slot{Model: signed.Manifest.Model, Device: signed.Manifest.Device}
+
+	// Control: an otherwise identical valid archive imports cleanly.
+	controlStore := New(filepath.Join(t.TempDir(), "control-models"), s.signer)
+	validArchive := writeTarBundle(t, dir, []string{"manifest.json", "model.safetensors"})
+	testutil.FailErr(t, "import valid control archive", controlStore.ImportFromBundlePath(t.Context(), validArchive, slot, nil))
+
+	for _, tc := range []struct {
+		name    string
+		names   []string
+		wantErr string
+	}{
+		{
+			name:    "duplicate_entry",
+			names:   []string{"manifest.json", "model.safetensors", "manifest.json"},
+			wantErr: "duplicate archive entry",
+		},
+		{
+			name:    "parent_traversal",
+			names:   []string{"manifest.json", "model.safetensors", "../model"},
+			wantErr: "invalid model archive entry",
+		},
+		{
+			name:    "subdirectory",
+			names:   []string{"manifest.json", "model.safetensors", "sub/model"},
+			wantErr: "invalid model archive entry",
+		},
+		{
+			name:    "dotfile",
+			names:   []string{"manifest.json", "model.safetensors", ".manifest"},
+			wantErr: "invalid model archive entry",
+		},
+		{
+			name:    "missing_manifest",
+			names:   []string{"model.safetensors"},
+			wantErr: "invalid archive member manifest.json",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := writeTarBundle(t, dir, tc.names)
+			err := s.ImportFromBundlePath(t.Context(), p, slot, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ImportFromBundlePath(%v) err = %v, want substring %q", tc.names, err, tc.wantErr)
+			}
+		})
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := BundleSlot(ctx, writeTarBundle(t, dir, []string{"manifest.json"})); !errors.Is(err, context.Canceled) {
+	if _, err := BundleSlot(ctx, validArchive); !errors.Is(err, context.Canceled) {
 		t.Fatalf("inspect canceled archive: %v", err)
 	}
 }
