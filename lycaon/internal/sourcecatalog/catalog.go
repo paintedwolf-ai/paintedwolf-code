@@ -213,8 +213,7 @@ func (c *TreeStores) OpenDependencyIndex(ctx context.Context, projectID string, 
 	if err != nil {
 		return nil, err
 	}
-	temporary := New()
-	temporary.Trees.treeDir = dir
+	temporary := NewIn(dir)
 	temporary.Trees.broker = c.broker
 	var once sync.Once
 	var cleanupErr error

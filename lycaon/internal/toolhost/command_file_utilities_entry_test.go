@@ -97,12 +97,10 @@ func TestCommandGoldenProgramsRunThroughTheEntry(t *testing.T) {
 				Files map[string]json.RawMessage `json:"files"`
 			} `json:"setup"`
 			Expected struct {
-				Stdout          string `json:"stdout"`
-				Stderr          string `json:"stderr"`
-				Status          int    `json:"status"`
-				SemanticEffects []struct {
-					Kind, Path, Bytes string
-				} `json:"semantic_effects"`
+				Stdout          string            `json:"stdout"`
+				Stderr          string            `json:"stderr"`
+				Status          int               `json:"status"`
+				SemanticEffects []json.RawMessage `json:"semantic_effects"`
 			} `json:"expected"`
 		} `json:"golden_programs"`
 	}
@@ -132,7 +130,11 @@ func TestCommandGoldenProgramsRunThroughTheEntry(t *testing.T) {
 			if result.Refusal != nil || result.NativeGaps != 0 || result.Stdout != golden.Expected.Stdout || result.Stderr != golden.Expected.Stderr || result.Status != golden.Expected.Status {
 				t.Fatalf("%s: %+v refusal %+v", golden.Program, result, result.Refusal)
 			}
-			for _, effect := range golden.Expected.SemanticEffects {
+			for _, rawEffect := range golden.Expected.SemanticEffects {
+				var effect struct {
+					Kind, Path, Bytes string
+				}
+				testutil.FailErr(t, "semantic effect", json.Unmarshal(rawEffect, &effect))
 				data, err := os.ReadFile(filepath.Join(env.Dir, effect.Path))
 				testutil.FailErr(t, "read "+effect.Path, err)
 				if string(data) != effect.Bytes {

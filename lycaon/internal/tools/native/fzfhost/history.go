@@ -70,16 +70,6 @@ func (h *HostAuthority) bindHistory(ctx context.Context, path string, write bool
 	return bound, nil
 }
 
-// ReadHistoryLines reads a history file through the held-path owner up to MaxHistoryBytes.
-func (h *HostAuthority) ReadHistoryLines(ctx context.Context, path string) ([]string, error) {
-	bound, err := h.bindHistory(ctx, path, false)
-	if err != nil {
-		return nil, err
-	}
-	lines, _, err := h.readHistory(bound)
-	return lines, err
-}
-
 // readHistory returns the file's lines and the digest of its bytes; an absent
 // file has no lines and an empty digest.
 func (h *HostAuthority) readHistory(bound projectpaths.BoundPath) ([]string, string, error) {

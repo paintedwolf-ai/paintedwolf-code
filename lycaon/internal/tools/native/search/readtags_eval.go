@@ -35,6 +35,9 @@ func rtBool(b bool) rtVal        { return rtVal{Kind: rtValBool, Bool: b} }
 func rtInt(i int64) rtVal        { return rtVal{Kind: rtValInt, Int: i} }
 func rtString(s string) rtVal    { return rtVal{Kind: rtValString, Str: s} }
 func rtList(items []rtVal) rtVal { return rtVal{Kind: rtValList, List: items} }
+func rtRegex(s string, rx textsearch.PosixRegex, fold bool) rtVal {
+	return rtVal{Kind: rtValRegex, Str: s, Regex: rx, RegexFold: fold}
+}
 
 func (v rtVal) truthy() bool { return v.Kind != rtValBool || v.Bool }
 
@@ -239,7 +242,7 @@ func (ev *rtEvaluator) eval(expr *rtExpr) (rtVal, error) {
 	case rtExprString:
 		return rtString(expr.Str), nil
 	case rtExprRegex:
-		return rtVal{Kind: rtValRegex, Str: expr.Str, Regex: expr.Regex, RegexFold: expr.RegexFold}, nil
+		return rtRegex(expr.Str, expr.Regex, expr.RegexFold), nil
 	case rtExprSymbol:
 		return ev.call(expr.Str, nil)
 	default:
