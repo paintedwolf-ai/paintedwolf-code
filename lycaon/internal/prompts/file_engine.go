@@ -134,10 +134,7 @@ func (e *FileTemplateEngine) Shows(templateRef, variable string) (bool, error) {
 		return false, err
 	}
 	for _, source := range loader.sources {
-		if slices.ContainsFunc(pongoplain.VariableReferences(source), func(selector string) bool {
-			root, _, _ := strings.Cut(selector, ".")
-			return root == variable
-		}) {
+		if slices.Contains(pongoplain.VariableReferences(source), variable) {
 			return true, nil
 		}
 	}
