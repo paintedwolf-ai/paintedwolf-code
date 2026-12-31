@@ -50,7 +50,7 @@ export function draftFromSeed(seed: StandingWatchEditorSeed): WatchDraft {
 const {
   name: NAME, prompt: PROMPT, min_gap_minutes: GAP, daily_run_cap: CAP, run_spend_limit_nano_usd: SPEND,
 } = SCHEMA_BOUNDS.CreateStandingWatchRequest;
-export const NANO_USD_PER_CENT = 10_000_000;
+const NANO_USD_PER_CENT = 10_000_000;
 const SPEND_CENTS = { min: Math.ceil(SPEND.minimum / NANO_USD_PER_CENT), max: Math.floor(SPEND.maximum / NANO_USD_PER_CENT) };
 /** Bounds of the run limit fields; spend is in cents. */
 export const RUN_LIMITS = { gap: GAP, cap: CAP, spendCents: SPEND_CENTS } as const;
