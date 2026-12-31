@@ -1242,4 +1242,19 @@ describe("SecurityFindingsPane", () => {
     await waitFor(() => expect(setTimeoutSpy.mock.calls.some((call) => call[1] === SCANS_LIVE_REFRESH_MS)).toBe(true));
     setTimeoutSpy.mockRestore();
   });
+
+  it("does not show unscanned empty state when the security overview fails to load", async () => {
+    client.getProjectSecurity.mockRejectedValueOnce(new Error("overview unavailable"));
+    await renderPane({ view: "ledger" });
+
+    const retry = assertNamedControl(await screen.findByTestId("retry-loading"), "button");
+    expect(screen.queryByTestId("scans-empty")).toBeNull();
+    expect(screen.getByTestId("scans-coverage-line").textContent).toBe("Coverage has not loaded.");
+
+    client.getProjectSecurity.mockResolvedValue(incrementalOverview);
+    click(retry);
+    const empty = await screen.findByTestId("scans-empty");
+    expect(empty.getAttribute("data-reason")).toBe("unscanned");
+    expect(screen.queryByTestId("retry-loading")).toBeNull();
+  });
 });
