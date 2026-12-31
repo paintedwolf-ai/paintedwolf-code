@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 
@@ -125,11 +126,10 @@ func (r *Recipients) route(ctx context.Context, base queryengine.RouteContext) (
 
 	// 3. The same profile grants as a direct read.
 	profileID := r.profile(sess, base)
-	reach, err := r.reach(ctx, sess, profileID, base)
+	grantParts, err := r.grants(ctx, sess, profileID, base)
 	if err != nil {
 		return queryengine.RouteContext{}, err
 	}
-	grantParts := formatReachFingerprintParts(profileID, reach)
 
 	// 4. Live screening / redaction generation.
 	screenGen := r.matcher.CatalogVersion()
@@ -152,17 +152,21 @@ func (r *Recipients) route(ctx context.Context, base queryengine.RouteContext) (
 	return out, nil
 }
 
-// reach is the decision an ordinary read of the session gets: the profile,
-// including the pinned profile. Without its authority nothing is disclosed.
-func (r *Recipients) reach(ctx context.Context, sess *wire.Session, profileID string, route queryengine.RouteContext) (recordrelations.Reach, error) {
+// grants names what an ordinary read of the session may see: the records its
+// profile reaches, including the pinned profile, and the files and databases
+// that the database access admits. Without its authority nothing is disclosed.
+func (r *Recipients) grants(ctx context.Context, sess *wire.Session, profileID string, route queryengine.RouteContext) ([]string, error) {
 	if r.boundary == nil {
-		return recordrelations.Reach{}, fmt.Errorf("%w: records authority unavailable", queryengine.ErrAuthorityOutage)
+		return nil, fmt.Errorf("%w: records authority unavailable", queryengine.ErrAuthorityOutage)
 	}
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID: sess.ProjectID, SessionID: sess.ID, Agent: profileID,
 			RootSessionID: sess.RootSessionID, ParentSessionID: sess.ParentSessionID,
 		},
+	}
+	if route.OwnerID != sess.ID {
+		tc.Identity.WorkerJobID = route.OwnerID
 	}
 	if r.manager != nil {
 		tc.Host.CoordinationOpen = func(ctx context.Context) (bool, error) {
@@ -175,9 +179,16 @@ func (r *Recipients) reach(ctx context.Context, sess *wire.Session, profileID st
 	}
 	reach, err := recordaccess.Reach(ctx, tc, r.boundary)
 	if err != nil {
-		return recordrelations.Reach{}, watchAuthorityError("records profile", err)
+		return nil, watchAuthorityError("records profile", err)
 	}
-	return reach, nil
+	// A run that belongs to one mode is not read under the other.
+	root, err := r.sessions.ResolveEffectiveMode(ctx, sess.ID)
+	if err != nil {
+		return nil, watchAuthorityError("session mode", err)
+	}
+	readScope, readable, _ := r.boundary.DatabaseAuthority(tools.SandboxScopeContext(ctx, tc), sess.ID, profileID)
+	return append(formatReachFingerprintParts(profileID, reach),
+		"mode="+string(root.Mode), "databases="+strconv.FormatBool(readable), "read_scope="+readScope), nil
 }
 
 func formatReachFingerprintParts(profileID string, reach recordrelations.Reach) []string {
@@ -200,6 +211,9 @@ func formatReachFingerprintParts(profileID string, reach recordrelations.Reach) 
 	slices.Sort(rootRels)
 	for _, r := range rootRels {
 		parts = append(parts, "root_rel:"+r)
+	}
+	for _, name := range slices.Sorted(maps.Keys(reach.Withheld)) {
+		parts = append(parts, "withheld:"+string(name))
 	}
 	return parts
 }

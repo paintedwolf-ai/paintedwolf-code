@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sqlshape"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watch/queryengine"
@@ -66,9 +67,9 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 
 	var profMu sync.Mutex
 	liveProfile := sandbox.ToolProfile{
-		ID:      "coordinator",
-		Tools:   map[string]bool{"command": true},
-		Records: nil,
+		ID:             "coordinator",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{liveProfile})
 	boundary.SetProfileSource(func(_ context.Context, _ string) []sandbox.ToolProfile {
@@ -101,7 +102,7 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 		Route:    queryengine.RouteContext{ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID},
 		Request:  sqlshape.AnalyzeRequest{SQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
 		Analysis: &sqlshape.Analysis{NormalizedSQL: "SELECT 1", Mode: sqlshape.ModeSatisfied},
-	}, nil))
+	}, nil, func() error { return nil }))
 	b.security.Matcher = matcher
 	secret := "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 	rh, err := retained.StoreRetainedRows(ctx, store, "w-1", "r-2", []queryengine.Row{{
@@ -127,7 +128,39 @@ func TestWatchRouteFollowsLiveAuthority(t *testing.T) {
 	if err != nil || live1.VisibilityFingerprint == "" || live1.VisibilityFingerprint == "stale-stored-fp" {
 		t.Fatalf("route(1): %+v err=%v", live1, err)
 	}
+	whole := liveProfile
+	noReads, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "effects without a read", err)
+	for what, narrow := range map[string]func(*sandbox.ToolProfile){
+		"files of one folder":  func(p *sandbox.ToolProfile) { p.ReadGlobs = []string{"docs/**"} },
+		"no sqlite3":           func(p *sandbox.ToolProfile) { p.DenyTools = []string{toolcontract.SessionDatabaseCommand()} },
+		"no read-only command": func(p *sandbox.ToolProfile) { p.CommandEffects = noReads },
+	} {
+		profMu.Lock()
+		liveProfile = whole
+		narrow(&liveProfile)
+		profMu.Unlock()
+		live, err := recipients(b).route(ctx, baseRoute)
+		testutil.FailErr(t, "route of a profile with "+what, err)
+		if live.VisibilityFingerprint == live1.VisibilityFingerprint {
+			t.Errorf("a profile with %s sees what the whole profile sees", what)
+		}
+	}
 	profMu.Lock()
+	liveProfile = whole
+	profMu.Unlock()
+	for _, mode := range []wire.SessionMode{wire.SessionModeAsk, wire.SessionModeAgent} {
+		_, err := sessions.Sessions.SetMode(ctx, sess.ID, mode)
+		testutil.FailErr(t, "set the mode", err)
+		live, err := recipients(b).route(ctx, baseRoute)
+		testutil.FailErr(t, "route in mode "+string(mode), err)
+		if same := live.VisibilityFingerprint == live1.VisibilityFingerprint; same != (mode == wire.SessionModeAgent) {
+			t.Errorf("mode %s sees what agent mode sees: %t", mode, same)
+		}
+	}
+
+	profMu.Lock()
+	liveProfile = whole
 	liveProfile.Records = []recordrelations.Kind{recordrelations.CoordinationKind}
 	liveProfile.CommandScope = recordrelations.CommandScopeRecords
 	profMu.Unlock()
