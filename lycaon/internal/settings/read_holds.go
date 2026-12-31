@@ -28,6 +28,7 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 	}
 	policy := g.policyFor(ctx, action)
 	action.Invocation.ApprovedFileAccess = append(shownReads(action), action.Invocation.ApprovedFileAccess...)
+	action = withRuledFiles(policy.layers, action)
 	rules := policy.readRules(action.Scope.Folders)
 	opened := g.openedReads(policy, action)
 	key := g.readHoldsKey(policy, rules, opened, action)
@@ -149,6 +150,9 @@ func (g *RuleApprovalGate) readHoldsKey(policy actionPolicy, rules []readRule, o
 		var reviewed []hitl.ShownFile
 		if review := action.Invocation.CurrentActionReview; review != nil {
 			reviewed = review.Shown.Files
+		}
+		if g.ruledFilesLeased(policy.config, action) {
+			parts = append(parts, action.Invocation.RuledFiles)
 		}
 		parts = append(parts, approvalRuleMatches(held, ""), folders, action.Scope.Folders, g.ListGrants(action.Scope.ChatSession()), reviewed, opened)
 	}

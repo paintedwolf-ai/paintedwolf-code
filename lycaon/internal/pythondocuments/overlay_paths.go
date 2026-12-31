@@ -56,6 +56,15 @@ func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget,
 	}, a.defaultRoot, pythonruntime.ErrnoSuccess
 }
 
+// hostPathOf is where the path that a program spells lies on the host.
+func (a *OverlayAdapter) hostPathOf(raw string) string {
+	target, root, errno := a.resolvePath(raw)
+	if errno != pythonruntime.ErrnoSuccess {
+		return raw
+	}
+	return root.hostPath(target.RelPath)
+}
+
 func cleanConfinedRel(rel string) (string, bool) {
 	if rel == "" || rel == "." {
 		return "", true

@@ -247,14 +247,14 @@ func (r *ProgramReads) Rewritten(path string) {
 // command that sends takes none, and a sensitive file goes only to one that
 // declares it reads. at places the redirect of a group or loop, which has no
 // such command.
-func (tc *ToolContext) AdoptProgramReads(at string, use toolcontract.ReadUse) bool {
-	r := tc.Files.ProgramReads
+func (f *InvocationFiles) AdoptProgramReads(at string, use toolcontract.ReadUse) bool {
+	r := f.ProgramReads
 	if r == nil {
 		return false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	access := slices.Clone(tc.Files.ApprovedFileAccess)
+	access := slices.Clone(f.ApprovedFileAccess)
 	for _, place := range r.opened {
 		if place.at != "" && place.at != at || slices.Contains(access, place.Place) {
 			continue
@@ -267,10 +267,10 @@ func (tc *ToolContext) AdoptProgramReads(at string, use toolcontract.ReadUse) bo
 		}
 		access = append(access, place.Place)
 	}
-	if len(access) == len(tc.Files.ApprovedFileAccess) {
+	if len(access) == len(f.ApprovedFileAccess) {
 		return false
 	}
-	tc.Files.ApprovedFileAccess = access
+	f.ApprovedFileAccess = access
 	return true
 }
 

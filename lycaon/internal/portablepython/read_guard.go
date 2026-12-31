@@ -24,12 +24,16 @@ func (g *readGuard) Hides(path string) bool {
 	return g.rules != nil && g.rules.Hides(path)
 }
 
+func (g *readGuard) Holds(path string) bool {
+	return g.rules != nil && g.rules.Holds(path)
+}
+
 func (g *readGuard) ReviewRead(ctx context.Context, named, reached string) error {
 	switch {
 	case g.rules == nil:
 		return nil
 	case g.serving:
-		if g.rules.Hides(reached) || g.rules.Hides(named) {
+		if g.rules.Holds(reached) || g.rules.Holds(named) {
 			return fs.ErrPermission
 		}
 		return nil

@@ -17,7 +17,8 @@ var publicParts = map[string]bool{
 }
 
 // holdsOnlyPublicParts reports a regular file of at least one PEM block in
-// which every block is public. Anything it cannot read whole is not.
+// which every block is public and only blank or comment lines stand outside.
+// Anything it cannot read whole is not.
 func holdsOnlyPublicParts(path string) bool {
 	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Size() > publicPartsLimit {
 		return false
@@ -31,14 +32,28 @@ func holdsOnlyPublicParts(path string) bool {
 	if err != nil || len(data) > publicPartsLimit {
 		return false
 	}
-	// A damaged block is skipped by the decoder, so every opening line counts.
-	opened := bytes.Count(data, []byte("-----BEGIN"))
 	blocks := 0
-	for block, rest := pem.Decode(data); block != nil; block, rest = pem.Decode(rest) {
-		if !publicParts[block.Type] {
+	for {
+		// The decoder skips text and damaged blocks, so what precedes a block
+		// is checked first.
+		data = afterComments(data)
+		block, rest := pem.Decode(data)
+		if block == nil {
+			return blocks > 0 && len(data) == 0
+		}
+		if !publicParts[block.Type] || !bytes.HasPrefix(data, []byte("-----BEGIN "+block.Type+"-----")) {
 			return false
 		}
-		blocks++
+		blocks, data = blocks+1, rest
 	}
-	return blocks > 0 && blocks == opened
+}
+
+func afterComments(data []byte) []byte {
+	for {
+		data = bytes.TrimSpace(data)
+		if len(data) == 0 || data[0] != '#' {
+			return data
+		}
+		_, data, _ = bytes.Cut(data, []byte("\n"))
+	}
 }

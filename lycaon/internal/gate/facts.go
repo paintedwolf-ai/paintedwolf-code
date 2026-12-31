@@ -225,7 +225,8 @@ type MCPCall struct {
 	Tool string
 }
 
-// UserRule carries an ask rule; deny rules are enforced before gate evaluation.
+// UserRule carries an ask rule that no saved approval answers. Deny rules are
+// enforced before gate evaluation.
 type UserRule struct {
 	Category string
 	Pattern  string

@@ -31,7 +31,11 @@ type leftOutFiles struct {
 // asked for when the first walk needs it, and places tells path rules where a
 // found entry lies.
 func NewLeftOutFiles(tc tools.ToolContext, changes []string, places func(entry string) projectroot.FilePlaces, holds func() *hitl.ReadHolds) sandbox.LeftOutFiles {
-	files := &leftOutFiles{holds: sync.OnceValue(holds), places: places, changes: changes, record: tc.Effects.LeftOut, dirs: map[string]string{}}
+	canonical := make([]string, 0, len(changes))
+	for _, change := range changes {
+		canonical = append(canonical, fspath.CanonicalPath(change))
+	}
+	files := &leftOutFiles{holds: sync.OnceValue(holds), places: places, changes: canonical, record: tc.Effects.LeftOut, dirs: map[string]string{}}
 	if operation := tc.Invocation.NativeOperation; operation != nil {
 		files.names = operation.NamesOnly()
 	}

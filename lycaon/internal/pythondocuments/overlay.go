@@ -107,7 +107,7 @@ type OverlayAdapter struct {
 	executionID string
 	store       DocumentStore
 	evidence    EvidenceSink
-	readRules   ReadRules
+	hostContent hostContent
 	now         func() time.Time
 
 	defaultRoot    RootSpec
@@ -171,7 +171,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		executionID:    cfg.ExecutionID,
 		store:          cfg.Store,
 		evidence:       cfg.Evidence,
-		readRules:      cfg.ReadRules,
+		hostContent:    hostContent{rules: cfg.ReadRules},
 		now:            now,
 		defaultRoot:    defaultRoot,
 		rootsByID:      rootsByID,

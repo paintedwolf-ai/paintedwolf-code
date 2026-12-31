@@ -69,7 +69,7 @@ var mustShow = []string{
 	"diff -r '{d}' sub", "cp -r '{d}' copy; ls -R copy; rm -r copy", "tar -cf all.tar '{d}'; tar -tf all.tar; rm all.tar",
 	"zip -q -r all.zip '{d}'; unzip -l all.zip; rm all.zip", "ls -R '{d}' | sort",
 	"code-rewrite --path '{d}' --recursive --pattern 'package $A' --rewrite 'package rewritten' --dry-run",
-	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff HEAD -- ':(top)data'",
+	"git status --untracked-files=all", "git diff", "git diff --stat HEAD", "git diff --cached", "git diff --cached --stat", "git diff HEAD -- ':(top)data'",
 	"git log -p", "git log --name-only", "git log -p -- 'data/*.go'", "git show HEAD", "git show --stat HEAD", "git show HEAD^{tree} HEAD:data HEAD",
 	"git show HEAD:data", "git show folder-tag", "git show nested-folder-tag", "git ls-tree -r folder-tag", "git grep canary folder-tag", "git cat-file -p HEAD:data", "git stash show", "git ls-files", "git ls-files -s '{d}'", "git ls-tree -r HEAD", "git ls-tree -r HEAD:data",
 	"git grep canary", "git grep canary HEAD", "git grep canary HEAD:data", "git grep canary -- 'data'",
@@ -90,13 +90,6 @@ func folderCommands(programs ...string) []pathTemplate {
 		out = append(out, folderCommand(program))
 	}
 	return out
-}
-
-func TestPythonFromAboveLeavesCoveredFilesOut(t *testing.T) {
-	searchesLeaveCoveredFilesOut(t, nil, folderCommands(
-		`python3 -c "import os; print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])"`,
-		`python3 -c "import glob; print(glob.glob('{d}/**/*.go', recursive=True))"`,
-	))
 }
 
 // searchesLeaveCoveredFilesOut makes every read twice, before a rule covers the
@@ -127,6 +120,8 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pat
 			gittest.Run(t, project.project, "tag", "-a", "nested-folder-tag", "-m", "another annotation", "folder-tag")
 			change("stashed")
 			gittest.Run(t, project.project, "stash", "push", "-q")
+			change("staged")
+			gittest.Run(t, project.project, "add", "data")
 			change("third")
 			// A plain du reports directories, not individual regular files.
 			testutil.FailErr(t, "create visible sibling", os.Mkdir(filepath.Join(data, besideToken), 0o755))
@@ -244,4 +239,55 @@ func resultText(t *testing.T, s *commandProgramSession, id string) string {
 	}
 	t.Fatalf("no result for %s", id)
 	return ""
+}
+
+func pythonTemplate(code string) pathTemplate {
+	return pathTemplate{covers: code, tool: "python", args: map[string]any{"code": code}}
+}
+
+// A walk of the bundled Python passes over covered files as a search does,
+// whether the python tool or a command starts it.
+func TestPortablePythonFromAboveLeavesCoveredFilesOut(t *testing.T) {
+	requirePythonRuntime(t, newProgramHost(t).h.Commands.PortablePython())
+	searchesLeaveCoveredFilesOut(t, nil, []pathTemplate{
+		pythonTemplate(`import os; print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])`),
+		pythonTemplate(`import glob; print(glob.glob('{d}/**/*.go', recursive=True))`),
+		folderCommand("cat > test_walk.py <<'EOF'\nimport os\ndef test_walk():\n    print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])\nEOF\npytest -q -s test_walk.py"),
+	})
+}
+
+// A program that opens a covered file asks at that file, once however often it
+// opens it. A declined card and a deny rule end the program.
+func TestPortablePythonAsksAtTheCoveredFileItOpens(t *testing.T) {
+	template := newRefusalTemplate(t)
+	host := newProgramHost(t)
+	requirePythonRuntime(t, host.h.Commands.PortablePython())
+	const twice = "open('{f}').read(); print(open('{f}').read())"
+	calls := []coveredCall{
+		{pathTemplate: pythonTemplate(twice)},
+		{pathTemplate: folderCommand("cat > test_read.py <<'EOF'\ndef test_read():\n    " + twice + "\nEOF\npytest -q -s test_read.py")},
+	}
+	for _, answer := range []struct {
+		name, effect string
+		decide       func(*testing.T, *commandProgramSession, wire.CheckpointEvent)
+		cards        int
+		code         policycode.Code
+	}{
+		{name: "approved", effect: "ask", decide: approveCard, cards: 1},
+		{name: "declined", effect: "ask", decide: declineCard, cards: 1, code: policycode.ApprovalDenied},
+		{name: "denied", effect: "deny", decide: approveCard, code: policycode.ApprovalRuleDenied},
+	} {
+		for _, call := range calls {
+			t.Run(answer.name+"/"+call.tool, func(t *testing.T) {
+				s, changed, delivered, cards := call.run(t, host, template, coveredPlaces[0], answer.effect, answer.decide)
+				result := resultText(t, s, "witness-1")
+				if delivered != answer.code.IsZero() || len(changed) > 0 || cards != answer.cards {
+					t.Errorf("delivered = %v, changed = %v, approvals = %d:\n%s", delivered, changed, cards, result)
+				}
+				if !answer.code.IsZero() && !strings.Contains(result, answer.code.String()) {
+					t.Errorf("does not say %s:\n%s", answer.code, result)
+				}
+			})
+		}
+	}
 }

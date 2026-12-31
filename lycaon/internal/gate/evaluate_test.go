@@ -143,7 +143,7 @@ func fixtures() []fixture {
 	ruleFires := baseFacts(StagePreSpawn)
 	ruleFires.UserRule = &UserRule{Category: "command", Pattern: "git push*", Subject: "git push --tags"}
 	ruleSilent := ruleFires
-	ruleSilent.Leased = true
+	ruleSilent.UserRule = nil
 
 	actionSetFires := baseFacts(StagePreSpawn)
 	actionSetFires.Ran |= ProducerApprovalRequest

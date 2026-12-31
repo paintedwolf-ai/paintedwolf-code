@@ -498,10 +498,12 @@ func (r leavingRead) shownObjects(ctx context.Context) (options []string, object
 func (r leavingRead) treeLines(ctx context.Context, args []string, folders []string, files sandbox.LeftOutFiles, out io.Writer) (*keptLines, error) {
 	lines := &keptLines{out: out, end: '\n'}
 	var names bytes.Buffer
-	if _, status, err := r.list(ctx, args, &names); err != nil {
+	diagnostics, status, err := r.list(ctx, args, &names)
+	if err == nil && status != 0 {
+		err = fmt.Errorf("list the entries of a tree: status %d: %s", status, diagnostics)
+	}
+	if err != nil {
 		return nil, err
-	} else if status != 0 {
-		return nil, fmt.Errorf("list Git tree: status %d", status)
 	}
 	for _, name := range strings.Split(names.String(), "\x00") {
 		if name == "" {

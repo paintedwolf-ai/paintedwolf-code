@@ -13,7 +13,9 @@ import (
 
 type declinedReads struct{ asked int }
 
-func (r *declinedReads) Hides(path string) bool { return path == "/held" }
+func (r *declinedReads) Hides(string) bool { return false }
+
+func (r *declinedReads) Holds(path string) bool { return path == "/held" }
 
 func (r *declinedReads) ReviewRead(context.Context, string, string) error {
 	r.asked++

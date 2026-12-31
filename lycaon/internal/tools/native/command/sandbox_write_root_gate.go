@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
@@ -25,6 +26,8 @@ type SandboxWriteRootAsk struct {
 	ToolName          string
 	Command           string
 	ProposedWriteRoot string
+	// Files places paths among the caller's folders, as path rules read them.
+	Files tools.FilePlacer
 	// Subject is the pre-built pathgrant.Subject when already constructed from a
 	// structured input (output redirect or boundary refusal). When nil, the broker
 	// constructs it via pathgrant.CapabilityRequestSubject or BoundaryRefusalSubject.
@@ -80,6 +83,7 @@ type SandboxReadPathAsk struct {
 	ToolName           string
 	Command            string
 	ProposedReadPath   string
+	Files              tools.FilePlacer
 	Subject            *pathgrant.Subject
 	SessionScratchRoot string
 	SessionOutputRoot  string

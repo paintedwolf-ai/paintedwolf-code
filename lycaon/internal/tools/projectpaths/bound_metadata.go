@@ -72,6 +72,12 @@ func (e *DirectoryEntriesLimitError) Error() string {
 type DirectoryNames struct {
 	Maximum       int
 	IncludeHidden bool
+	// Excluded names what the caller's own options pass over.
+	Excluded func(name string) bool
+}
+
+func (o DirectoryNames) selects(name string) bool {
+	return (o.IncludeHidden || !strings.HasPrefix(name, ".")) && (o.Excluded == nil || !o.Excluded(name))
 }
 
 // Names reads byte-ordered membership with one hidden-entry selection.
@@ -97,7 +103,8 @@ func (d *BoundDir) Names(options DirectoryNames) ([]string, error) {
 		}
 		batch, err := d.file.Readdirnames(1024)
 		for _, name := range batch {
-			if (options.IncludeHidden || !strings.HasPrefix(name, ".")) && d.VisibleChild(name) {
+			// What stays out is reported, so only names the caller would show count.
+			if options.selects(name) && d.VisibleChild(name) {
 				names = append(names, name)
 				if options.Maximum > 0 && len(names) > options.Maximum {
 					d.listErr = &DirectoryEntriesLimitError{Entries: options.Maximum + 1}
@@ -305,15 +312,12 @@ func (p BoundPath) ReadDirFollowed(excluded func(name string) bool) ([]string, e
 		return nil, err
 	}
 	defer func() { _ = dir.Close() }()
-	names, err := dir.Names(DirectoryNames{IncludeHidden: true})
+	names, err := dir.Names(DirectoryNames{IncludeHidden: true, Excluded: excluded})
 	if err != nil {
 		return nil, err
 	}
 	kept := make([]string, 0, len(names))
 	for _, name := range names {
-		if excluded != nil && excluded(name) {
-			continue
-		}
 		child, st, err := dir.StatChild(name)
 		if err == nil && child.LeavesOut(st.Mode&fs.ModeSymlink != 0) {
 			continue

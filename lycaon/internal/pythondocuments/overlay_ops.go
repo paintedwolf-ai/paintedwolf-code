@@ -171,7 +171,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		return nil, pythonruntime.ErrnoENOTDIR
 	}
 	if req.Flags.ReadsExistingContent() && ov.hostPath != "" && ov.keptHostContent {
-		if errno := a.reviewHostContentLocked(ctx, req.Path, ov.hostPath); errno != pythonruntime.ErrnoSuccess {
+		if errno := a.hostContent.open(ctx, a.hostPathOf(req.Path), ov.hostPath); errno != pythonruntime.ErrnoSuccess {
 			return nil, errno
 		}
 	}
@@ -202,21 +202,6 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 	}
 	ov.openHandles++
 	return &overlayFile{adapter: a, node: ov, flags: req.Flags, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, currentOrigins: func() evidence.ExternalContent { return evidence.CurrentContentOrigins(ctx) }}, pythonruntime.ErrnoSuccess
-}
-
-// reviewHostContentLocked asks a person's rules about the file at hostPath, which
-// the program opened as named, before the program gets its content.
-func (a *OverlayAdapter) reviewHostContentLocked(ctx context.Context, named, hostPath string) pythonruntime.Errno {
-	if a.readRules != nil && hostPath != "" {
-		if target, root, errno := a.resolvePath(named); errno == pythonruntime.ErrnoSuccess {
-			named = root.hostPath(target.RelPath)
-		}
-		if err := a.readRules.ReviewRead(ctx, named, hostPath); err != nil {
-			return mapOSErrno(err)
-		}
-	}
-	evidence.ReportContentRead(ctx, hostPath)
-	return pythonruntime.ErrnoSuccess
 }
 
 func snapshotAccessTime(snap DocumentSnapshot, fallback time.Time) time.Time {
@@ -308,7 +293,7 @@ func openHostSnapshotLocked(ctx context.Context, a *OverlayAdapter, parentOpID s
 	}
 	var readOpID string
 	if req.Flags.ReadsExistingContent() {
-		if errno := a.reviewHostContentLocked(ctx, req.Path, snap.HostPath); errno != pythonruntime.ErrnoSuccess {
+		if errno := a.hostContent.open(ctx, a.hostPathOf(req.Path), snap.HostPath); errno != pythonruntime.ErrnoSuccess {
 			_ = snap.Text.Close()
 			return nil, errno
 		}
@@ -474,7 +459,7 @@ func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonr
 		return nil, symErrno
 	}
 	entries, errno := a.readDirLocked(ctx, resolved)
-	if errno != pythonruntime.ErrnoSuccess || a.readRules == nil || resolved.Namespace != pythonruntime.NamespaceWorkspace {
+	if errno != pythonruntime.ErrnoSuccess || resolved.Namespace != pythonruntime.NamespaceWorkspace {
 		return entries, errno
 	}
 	return slices.DeleteFunc(entries, func(entry pythonruntime.DirEntry) bool {
@@ -483,7 +468,7 @@ func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonr
 		if _, changed := a.overlay[a.canonicalKey(child)]; changed {
 			return false
 		}
-		return a.readRules.Hides(a.rootsByID[resolved.RootID].hostPath(child.RelPath))
+		return a.hostContent.hides(a.rootsByID[resolved.RootID].hostPath(child.RelPath))
 	}), errno
 }
 

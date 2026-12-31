@@ -33,11 +33,13 @@ func TestAReadNameSpeaksForTheFileItStandsFor(t *testing.T) {
 				public bool
 			}{
 				"a certificate":           {body: certificate, public: true},
-				"a chain with public key": {body: slices.Concat([]byte("subject=test\n"), certificate, certificate, public), public: true},
+				"a chain with public key": {body: slices.Concat([]byte("# subject=test\n\n"), certificate, certificate, public), public: true},
 				"a key":                   {body: private},
 				"a certificate and a key": {body: slices.Concat(certificate, private)},
 				"an unknown block":        {body: slices.Concat(certificate, block("SOMETHING"))},
 				"a damaged key":           {body: slices.Concat(certificate, private[:len(private)/2])},
+				"a key in another form":   {body: slices.Concat(certificate, []byte("QUxQSEE=\n"))},
+				"a key before a block":    {body: slices.Concat([]byte("QUxQSEE=\n"), certificate)},
 				"no block":                {body: []byte("alpha\n")},
 				"nothing":                 {},
 				"more than is read":       {body: slices.Concat(certificate, make([]byte, 1<<20), private)},

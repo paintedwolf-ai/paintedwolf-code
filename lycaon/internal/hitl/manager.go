@@ -64,6 +64,9 @@ type ActionInvocation struct {
 	// CallFiles are the files the call itself names, when this action is a change
 	// the call prepared.
 	CallFiles []ActionFile `json:"-"`
+	// RuledFiles are the files a path rule asks about, each with its access. An
+	// exact approval answers for those its own card named.
+	RuledFiles []string `json:"-"`
 	// ApprovedFileAccess carries exact authority already approved for this invocation.
 	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
@@ -634,7 +637,7 @@ func (t ContentReviewTarget) Same(other ContentReviewTarget, foldsCase bool) boo
 	if t.Path == "" || t.RootID != other.RootID {
 		return false
 	}
-	return t.Path == other.Path || (foldsCase && strings.EqualFold(t.Path, other.Path))
+	return t.Path == other.Path || (foldsCase && fspath.FoldName(t.Path) == fspath.FoldName(other.Path))
 }
 
 // ContentReviewSkip leaves one file out of the review settings until its end.

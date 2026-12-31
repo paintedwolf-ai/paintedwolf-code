@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,12 +19,16 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -507,6 +512,52 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 	}
 	if len(recorder.denied) != 1 || recorder.denied[0].Tool != "read_path" || recorder.denied[0].RejectCode != policycode.ApprovalRuleDenied.String() || len(recorder.denied[0].ApprovalRules) != 2 {
 		t.Fatalf("recorded denials = %+v", recorder.denied)
+	}
+}
+
+// A deny rule holds where its folder lies, and before any saved approval.
+func TestBrokersHoldADenyRuleInItsOwnFolder(t *testing.T) {
+	var folders []projectroot.RootRef
+	for i, id := range []string{"primary", "second"} {
+		folder := projectroot.RootRef{ID: id, Path: brokerOutsideDirectory(t), IsPrimary: i == 0}
+		testutil.FailErr(t, "create overlay", os.MkdirAll(filepath.Join(folder.Path, settingsoverlay.DirName()), 0o755))
+		folders = append(folders, folder)
+	}
+	rules := filepath.Join(folders[1].Path, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
+	testutil.FailErr(t, "write rules", os.WriteFile(rules, []byte("rules:\n  - {category: path, pattern: 'data/**', effect: deny}\n"), 0o600))
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approvals", err)
+	gateOf := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	broker := readBroker(t, gateOf, nil)
+	broker.Runtime.SetPathGrantsSource(gateOf.PathGrants, pathgrant.AccessWrite)
+	_, err = gateOf.ApplyGrant(hitl.ApprovalGrant{
+		ID: "second", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "sess", ProjectID: "project",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: folders[1].Path,
+			Path: &pathgrant.Path{Path: folders[1].Path, Access: pathgrant.AccessWrite, Tree: true},
+		},
+	})
+	testutil.FailErr(t, "approve the second folder", err)
+	files := tools.NewFilePlacer(tools.ToolContext{Source: tools.InvocationSource{Roots: folders}})
+	for _, tc := range []struct {
+		path   string
+		denied bool
+	}{
+		{filepath.Join(folders[0].Path, "data", "a"), false},
+		{filepath.Join(folders[1].Path, "data", "a"), true},
+		{filepath.Join(folders[1].Path, "other", "a"), false},
+	} {
+		read, err := broker.AuthorizeRead(t.Context(), command.SandboxReadPathAsk{
+			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedReadPath: tc.path, Files: files,
+		})
+		testutil.FailErr(t, "authorize read", err)
+		write, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+			SessionID: "sess", ProjectID: "project", ProjectDir: folders[0].Path, ProposedWriteRoot: tc.path, Files: files,
+		})
+		testutil.FailErr(t, "authorize write", err)
+		if read.Denied != tc.denied || write.Denied != tc.denied || read.Authorized == tc.denied || write.Authorized == tc.denied {
+			t.Errorf("%s: read = %+v, write = %+v, want denied %v", tc.path, read, write, tc.denied)
+		}
 	}
 }
 

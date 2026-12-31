@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -221,7 +220,8 @@ func refuseUngatedChanges(ctx context.Context, changes []tools.FileChange, polic
 
 // fileReadReview builds the question about path rules that a call asks at each
 // file it opens. What a sensitive place asks came before the opening. A file
-// the call's own card already named is answered by that card.
+// the call's own card already named is answered by that card, but not the name
+// of a link that leads to it.
 func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) tools.FileReadReviewer {
 	if e.Approvals.approvalGate == nil {
 		return nil
@@ -247,12 +247,16 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		var places []projectroot.FilePlaces
 		for _, path := range paths {
 			canonical := fspath.CanonicalPath(path)
-			if _, stored := gitrepo.StoredObject(path); !stored && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
+			own := placesOfRead(path, placer().Of)
+			if !storedObject(path) && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
 				return grant.Access == pathgrant.AccessRead && grant.Path == canonical
 			}) {
-				continue
+				target := placer().Of(canonical)
+				own.Own = slices.DeleteFunc(own.Own, func(place projectroot.Place) bool { return slices.Contains(target, place) })
+				if len(own.Own) == 0 {
+					continue
+				}
 			}
-			own := placesOfRead(path, placer().Of)
 			file := hitl.FoundFile{Path: canonical, Named: path, Places: own}
 			if held, _ := holds.Of(file); held.Rule != "" && !slices.Contains(files, path) {
 				files, places = append(files, path), append(places, own)

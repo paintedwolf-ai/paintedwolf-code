@@ -308,7 +308,7 @@ func (e *Executor) applyPreInvokePolicy(
 			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.shownTo(tool, *tc))
 			final = preApproved.final
 		}
-		tc.AcceptOwnRevisions(ctx)
+		tc.Execution.AcceptOwnRevisions(ctx)
 		if final != nil {
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
@@ -359,7 +359,7 @@ func (e *Executor) applyPreInvokePolicy(
 			if answered, err = tc.Files.ProgramReads.Ask(ctx); err != nil {
 				return nil, err
 			}
-			if tc.AdoptProgramReads("", tc.ReadUse()) {
+			if tc.Files.AdoptProgramReads("", tc.ReadUse()) {
 				answered()
 				confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 				if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil); err != nil {

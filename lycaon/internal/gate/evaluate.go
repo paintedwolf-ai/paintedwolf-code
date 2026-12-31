@@ -921,7 +921,7 @@ func mcpUnleased(f Facts) (bool, []Fact, string) {
 // userRule fires on an ask the person authored. The host made no risk judgement
 // here, so the card says whose rule it was and what it matched.
 func userRule(f Facts) (bool, []Fact, string) {
-	if f.UserRule == nil || f.Leased {
+	if f.UserRule == nil {
 		return false, nil, ""
 	}
 	var cited []Fact

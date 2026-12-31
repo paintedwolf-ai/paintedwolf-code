@@ -258,8 +258,8 @@ func RecordOwnRevision(ctx context.Context, path, sha string) {
 
 // AcceptOwnRevisions lets the approved command go on from content it wrote
 // itself: a file it was shown to change keeps its approval at that revision.
-func (tc ToolContext) AcceptOwnRevisions(ctx context.Context) {
-	r := tc.Execution.currentActionReview
+func (e InvocationExecution) AcceptOwnRevisions(ctx context.Context) {
+	r := e.currentActionReview
 	own, ok := ctx.Value(ownRevisionsKey{}).(*ownRevisions)
 	if r == nil || !ok {
 		return

@@ -19,6 +19,8 @@ type heldFiles struct {
 
 func (h *heldFiles) Hides(path string) bool { return path == h.held }
 
+func (h *heldFiles) Holds(path string) bool { return path == h.held }
+
 func (h *heldFiles) ReviewRead(_ context.Context, named, reached string) error {
 	h.reviewed = append(h.reviewed, [2]string{named, reached})
 	if named == h.held || reached == h.held {

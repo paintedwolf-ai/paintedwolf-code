@@ -352,10 +352,8 @@ func parseContentReviewYAML(raw *contentReviewYAML) (*PhaseContentReview, error)
 	if raw.None && len(raw.Tools)+len(raw.Paths) > 0 {
 		return nil, errors.New("controls.content_review: none cannot be combined with tools or paths")
 	}
-	blank := func(name string) bool { return strings.TrimSpace(name) == "" }
-	return &PhaseContentReview{
-		None:  raw.None,
-		Tools: slices.DeleteFunc(slices.Clone(raw.Tools), blank),
-		Paths: slices.DeleteFunc(slices.Clone(raw.Paths), blank),
-	}, nil
+	if slices.ContainsFunc(slices.Concat(raw.Tools, raw.Paths), func(name string) bool { return strings.TrimSpace(name) == "" }) {
+		return nil, errors.New("controls.content_review: tools and paths must not be empty strings")
+	}
+	return &PhaseContentReview{None: raw.None, Tools: slices.Clone(raw.Tools), Paths: slices.Clone(raw.Paths)}, nil
 }

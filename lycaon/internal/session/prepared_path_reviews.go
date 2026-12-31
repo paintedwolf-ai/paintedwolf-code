@@ -27,6 +27,17 @@ func (reviews preparedPathReviews) approvals() []*hitl.PreparedApproval {
 	return out
 }
 
+// openCard returns the open card that asks about the path already, or "".
+func (r preparedPathReview) openCard(ctx context.Context, checkpoints hitl.CheckpointManager) string {
+	if r.gate == nil || !r.key.SharesCard() {
+		return ""
+	}
+	if begin, existing := beginSandboxAsk(ctx, r.gate, checkpoints, r.invokingSessionID, r.key, ""); begin == approvalstate.SandboxAskJoin {
+		return existing
+	}
+	return ""
+}
+
 func (reviews *preparedPathReviews) prepare(ctx context.Context, req sandboxAskRequest) (sandboxAskResolution, error) {
 	if !req.Key.Valid() {
 		return sandboxAskResolution{}, approvalstate.ErrInvalidAskKey

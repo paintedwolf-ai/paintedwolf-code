@@ -49,11 +49,18 @@ func approvalPlaces(tool string, args map[string]any, tc tools.ToolContext, poli
 	return out
 }
 
+// storedObject reports a file, or a link to one, in a repository's storage.
+func storedObject(abs string) bool {
+	_, named := gitrepo.StoredObject(abs)
+	_, reached := gitrepo.StoredObject(fspath.CanonicalPath(abs))
+	return named || reached
+}
+
 // placesOfRead tells where the contents read from the file at abs belong. The
 // host cannot tell it for an object in a repository's storage, so that counts
 // as covered by every rule.
 func placesOfRead(abs string, of func(string) []projectroot.Place) projectroot.FilePlaces {
-	if _, stored := gitrepo.StoredObject(abs); stored {
+	if storedObject(abs) {
 		return projectroot.FilePlaces{Own: []projectroot.Place{hitl.UnplacedFile(abs)}, Within: func(yield func([]projectroot.Place) bool) { yield(nil) }}
 	}
 	return projectroot.FilePlaces{Own: of(abs)}

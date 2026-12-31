@@ -1,0 +1,121 @@
+package settings
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type fixedRules []ApprovalRule
+
+func (r fixedRules) RuleLayers(context.Context, string) ApprovalRuleLayers {
+	return ApprovalRuleLayers{Device: r}
+}
+
+// A path rule is answered for the files a saved approval was given for, and by
+// no approval of a tool or a command.
+func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
+	project := fspath.CanonicalPath(t.TempDir())
+	held, second := filepath.Join(project, "held", "one.txt"), filepath.Join(project, "held", "two.txt")
+	actionOf := func(tool string, files ...string) hitl.ProposedAction {
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: tool, Args: map[string]any{"command": "cat listed"}, Files: files, ResolvedFiles: files, OnlyReads: true},
+			Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: project, SessionID: "chat", Folders: []projectroot.RootRef{{ID: "primary", Path: project, IsPrimary: true}}},
+		}
+		for _, file := range files {
+			action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: file})
+		}
+		return action
+	}
+	pathGrant := func(path string, tree bool) hitl.ApprovalGrant {
+		return hitl.ApprovalGrant{
+			ID: "path", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: tree}},
+		}
+	}
+	toolGrant := hitl.ApprovalGrant{
+		ID: "tool", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTool, Pattern: "read"},
+	}
+	// The answer to the card of an earlier call.
+	carded := func(earlier hitl.ProposedAction) func(*testing.T, *RuleApprovalGate) hitl.ApprovalGrant {
+		return func(t *testing.T, g *RuleApprovalGate) hitl.ApprovalGrant {
+			result, err := g.Evaluate(t.Context(), earlier)
+			testutil.FailErr(t, "evaluate the earlier call", err)
+			offers, err := g.GrantOffers(earlier, result)
+			testutil.FailErr(t, "offers", err)
+			for _, offer := range offers {
+				if offer.Rung == hitl.ApprovalRungChat {
+					return offer.Grant
+				}
+			}
+			t.Fatalf("the card offers no approval for the chat: %+v", offers)
+			return hitl.ApprovalGrant{}
+		}
+	}
+	fixed := func(grant hitl.ApprovalGrant) func(*testing.T, *RuleApprovalGate) hitl.ApprovalGrant {
+		return func(*testing.T, *RuleApprovalGate) hitl.ApprovalGrant { return grant }
+	}
+	for name, tc := range map[string]struct {
+		grant  func(*testing.T, *RuleApprovalGate) hitl.ApprovalGrant
+		action hitl.ProposedAction
+		asks   bool
+	}{
+		"the tool":                              {fixed(toolGrant), actionOf("read", held), true},
+		"the command before the rule":           {fixed(hitl.ExactActionOffer(actionOf("command", held)).Grant), actionOf("command", held), true},
+		"the file":                              {fixed(pathGrant(held, false)), actionOf("command", held), false},
+		"the folder":                            {fixed(pathGrant(filepath.Dir(held), true)), actionOf("command", held, second), false},
+		"another file":                          {fixed(pathGrant(second, false)), actionOf("command", held), true},
+		"one of two files":                      {fixed(pathGrant(held, false)), actionOf("command", held, second), true},
+		"the command's own card":                {carded(actionOf("command", held)), actionOf("command", held), false},
+		"the tool's own card":                   {carded(actionOf("read", held)), actionOf("read", held), false},
+		"the tool's card, another file":         {carded(actionOf("read", held)), actionOf("read", second), true},
+		"the command's card, a file more":       {carded(actionOf("command", held)), actionOf("command", held, second), true},
+		"the command's card, an uncovered file": {carded(actionOf("command", held)), actionOf("command", held, filepath.Join(project, "free.txt")), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := ladderGate(t)
+			g.sources.ApprovalRules = fixedRules{{Category: ApprovalCategoryPath, Pattern: "held/**", Effect: ApprovalEffectAsk}}
+			if _, err := g.ApplyGrant(tc.grant(t, g)); err != nil {
+				t.Fatal(err)
+			}
+			result, err := g.Evaluate(t.Context(), tc.action)
+			testutil.FailErr(t, "evaluate", err)
+			if result.Required() != tc.asks {
+				t.Errorf("asks = %v, want %v: %+v", result.Required(), tc.asks, result.Decision)
+			}
+			held := false
+			reads := g.ReadHolds(t.Context(), tc.action)
+			for _, file := range tc.action.Invocation.Files {
+				place := projectroot.Place{Rel: file, Abs: file}
+				_, one := reads.Of(hitl.FoundFile{Path: file, Named: file, Places: projectroot.FilePlaces{Own: []projectroot.Place{place}}})
+				held = held || one
+			}
+			if held != tc.asks {
+				t.Errorf("a file it reads is held = %v, want %v", held, tc.asks)
+			}
+		})
+	}
+}
+
+// A folder's own rule says nothing about files when the folder is not known.
+func TestRuleOfAnUnknownFolderCoversNothing(t *testing.T) {
+	folder := projectroot.RootRef{ID: "second", Path: t.TempDir()}
+	rule := ApprovalRule{Category: ApprovalCategoryPath, Pattern: "**", Effect: ApprovalEffectDeny, Source: ApprovalRuleSource{Folder: "second"}}
+	inside := projectroot.Place{Root: folder, Rel: "a", Abs: filepath.Join(folder.Path, "a")}
+	if !rule.pathRule([]projectroot.RootRef{folder}).Covers(inside) {
+		t.Error("the rule does not hold in its folder")
+	}
+	other := projectroot.RootRef{ID: "first", Path: t.TempDir()}
+	for _, folders := range [][]projectroot.RootRef{nil, {other}} {
+		if rule.pathRule(folders).Covers(projectroot.Place{Root: other, Rel: "a", Abs: filepath.Join(other.Path, "a")}) {
+			t.Errorf("with the folders %v the rule covers a file of another folder", folders)
+		}
+	}
+}
