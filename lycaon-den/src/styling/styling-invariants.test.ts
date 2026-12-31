@@ -1,3 +1,4 @@
+import { parse, type AtRule, type Rule } from "postcss";
 import { readSourceText, stylesheetDependencies } from "../test/stylesheet-source.ts";
 import { execSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -175,10 +176,12 @@ describe("Tailwind adoption invariants", { timeout: VITEST_REPOSITORY_SCAN_TIMEO
     expect(readText(join(denSrc, "App.tsx"))).not.toMatch(/App\.css/);
   });
 
-  it("imports every domain stylesheet from tailwind.css", () => {
-    const { domainCssFiles } = readDenStylesheetInventory(denSrc);
+  it("imports every domain and utility stylesheet from tailwind.css", () => {
+    const { cssFiles, domainCssFiles } = readDenStylesheetInventory(denSrc);
     const reachable = stylesheetDependencies(join(denSrc, "tailwind.css"));
-    const missing = domainCssFiles.filter((path) => !reachable.has(path));
+    const utilityCssFiles = cssFiles.filter((path) => /^@utility\s/m.test(readFileSync(path, "utf8")));
+    expect(utilityCssFiles).not.toEqual([]);
+    const missing = [...new Set([...domainCssFiles, ...utilityCssFiles])].filter((path) => !reachable.has(path));
     expect(missing, `tailwind.css missing @import for: ${missing.join(", ")}`).toEqual([]);
   });
 
@@ -553,18 +556,17 @@ describe("Tailwind adoption invariants", { timeout: VITEST_REPOSITORY_SCAN_TIMEO
     );
 
     // Select triggers use button styling.
-    const tw = readText(join(denSrc, "tailwind.css"));
-    for (const name of ["den-input", "den-rules-input"] as const) {
-      expect(tw).toMatch(
-        new RegExp(
-          `@utility\\s+${name}\\s*\\{[\\s\\S]*?background-color:\\s*var\\(--den-control-bg\\)`,
-        ),
-      );
-      expect(tw).toMatch(
-        new RegExp(
-          `@utility\\s+${name}\\s*\\{[\\s\\S]*?:disabled\\s*\\{[\\s\\S]*?background-color:\\s*var\\(--den-control-bg-disabled\\)`,
-        ),
-      );
+    const css = parse(readText(join(denSrc, "tailwind.css")));
+    const fill = (node: AtRule | Rule | undefined) =>
+      node?.nodes?.flatMap((child) => child.type === "decl" && child.prop === "background-color" ? [child.value] : []);
+    for (const name of ["den-input", "den-rules-input"]) {
+      const utilities = css.nodes.filter((node): node is AtRule =>
+        node.type === "atrule" && node.name === "utility" && node.params === name);
+      expect(utilities, name).toHaveLength(1);
+      const disabled = utilities[0]?.nodes?.filter((node): node is Rule =>
+        node.type === "rule" && node.selector === "&:disabled");
+      expect(fill(utilities[0]), name).toEqual(["var(--den-control-bg)"]);
+      expect(disabled?.map(fill), name).toEqual([["var(--den-control-bg-disabled)"]]);
     }
   });
 
