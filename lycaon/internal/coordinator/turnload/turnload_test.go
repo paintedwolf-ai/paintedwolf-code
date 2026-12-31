@@ -309,10 +309,10 @@ func TestGitCommitSchemaRequestCandidateLeadsWithBranchCommitAndPushOperation(t 
 	}
 	card := ToolCard{Name: "git_commit", Description: schema.Description}
 	candidate := RequestCandidate(card)
-	if !strings.HasPrefix(candidate, "git_commit:") {
-		t.Fatalf("RequestCandidate = %q, want git_commit: prefix", candidate)
+	if !strings.HasPrefix(candidate, "Tool git_commit: ") {
+		t.Fatalf("RequestCandidate = %q, want the prefix Tool git_commit:", candidate)
 	}
-	if words := len(strings.Fields(strings.TrimPrefix(candidate, "git_commit:"))); words == 0 || words > CardMaxWords {
+	if words := len(strings.Fields(strings.TrimPrefix(candidate, "Tool git_commit: "))); words == 0 || words > CardMaxWords {
 		t.Fatalf("RequestCandidate description words = %d, want in 1..%d", words, CardMaxWords)
 	}
 	for _, want := range []string{"edited", "branch", "push"} {

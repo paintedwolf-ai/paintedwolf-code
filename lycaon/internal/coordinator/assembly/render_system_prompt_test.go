@@ -80,7 +80,7 @@ func TestReviewEvidenceUnitsRenderOnTheReviewSurface(t *testing.T) {
 	investigateFrame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{
 		PhaseCoordinatorSurface: "implement_investigate",
 	}}
-	investigateOut, err := surface.renderCoordinatorStablePrompt(t.Context(), pe, "", investigateSess, investigateFrame, nil, nil,
+	investigateOut, err := testPromptSurface(engine).renderCoordinatorStablePrompt(t.Context(), pe, "", investigateSess, investigateFrame, nil, nil,
 		map[string]any{"project_dir": investigateSess.WorkspacePath})
 	testutil.FailErr(t, "render investigate control", err)
 	if strings.Contains(investigateOut, "## Review adjudication") {

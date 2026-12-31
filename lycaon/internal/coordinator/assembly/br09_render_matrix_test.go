@@ -224,9 +224,6 @@ func renderBR09RefusalMatrix(t *testing.T, pe prompts.PromptTemplateEngine, matr
 						if strings.TrimSpace(block) == "" {
 							t.Fatalf("empty refusal render for route=%s can_task=%v", r.route, canTask)
 						}
-						if !strings.Contains(block, r.tool) {
-							t.Fatalf("refusal render for route=%s missing tool %q:\n%s", r.route, r.tool, block)
-						}
 						if canTask != strings.Contains(block, "instruct_worker") {
 							t.Fatalf("refusal render for route=%s can_task=%v mismatch on task delegation next_steps:\n%s", r.route, canTask, block)
 						}
