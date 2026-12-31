@@ -23,6 +23,5 @@ func terminatingSignal(err error) string {
 	return ""
 }
 
-// killedBySIGPIPE reports whether a stage's wait error is a SIGPIPE death — the
-// producer wrote into a pipe whose consumer already exited.
+// killedBySIGPIPE identifies the signal, independently of what caused it.
 func killedBySIGPIPE(err error) bool { return terminatingSignal(err) == "SIGPIPE" }

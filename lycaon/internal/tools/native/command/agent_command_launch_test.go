@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolchain"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -95,16 +96,17 @@ func TestAgentCommandLaunchKeepsAConfiguredCacheOnlyUnderAWriteRoot(t *testing.T
 }
 
 func TestAgentCommandLaunchRecordsItsProcessInTheWorkersView(t *testing.T) {
-	var recorded []int
-	tctx := tools.ToolContext{Source: tools.InvocationSource{RecordViewProcess: func(pid int) error {
-		recorded = append(recorded, pid)
+	var recorded []osprocess.Incarnation
+	tctx := tools.ToolContext{Source: tools.InvocationSource{RecordViewProcess: func(first osprocess.Incarnation) error {
+		recorded = append(recorded, first)
 		return nil
 	}}}
 	launch := agentCommandLaunch(tctx, "test-command", nil, nil, "synthetic command")
 	if launch.RecordStart == nil {
 		t.Fatal("agent launch does not record its process")
 	}
-	if err := launch.RecordStart(7); err != nil || len(recorded) != 1 || recorded[0] != 7 {
+	first := osprocess.Incarnation{PID: 7, Start: 1}
+	if err := launch.RecordStart(first); err != nil || len(recorded) != 1 || recorded[0] != first {
 		t.Fatalf("recorded=%v err=%v", recorded, err)
 	}
 }

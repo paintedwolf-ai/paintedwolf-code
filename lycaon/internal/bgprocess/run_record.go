@@ -25,7 +25,7 @@ func (r *Registry) admit(ctx context.Context, proc *Process, workDir string, cap
 	proc.run, err = r.Output.runs.Start(ctx, processruns.Start{
 		Handle: proc.Handle, SessionID: proc.SessionID, RootSessionID: proc.RootSessionID, ProjectID: proc.ProjectID,
 		Mode: string(proc.mode), Command: hostcmd.CommandLine(proc.Stages),
-		StartedAt: proc.startedAt,
+		StartedAt: proc.startedAt, Backgrounded: !proc.silent,
 	})
 	if err != nil {
 		return err
@@ -78,7 +78,7 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	switch {
 	case stopped == TerminationAppQuit, errors.Is(cause, ErrRegistryClosed):
 		return processruns.ReasonHostStopping
-	case stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
+	case stopped == TerminationStopped, stopped == TerminationStoppedByAgent, stopped == TerminationStoppedByUser:
 		return processruns.ReasonStartCanceled
 	case stopped == TerminationRootDetached, stopped.RunReason() == processruns.ReasonSessionEnded,
 		errors.Is(cause, ErrTeardownInProgress):
@@ -100,6 +100,7 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 
 // jobExit is what the host saw when a job ended.
 type jobExit struct {
+	failed   bool
 	code     int
 	signal   string
 	timedOut bool
@@ -108,6 +109,8 @@ type jobExit struct {
 	at       time.Time
 	// observation is what a program's own stages say about its boundary.
 	observation *confine.Observation
+	// returned marks a program whose starting call returned its end.
+	returned bool
 	// publish sets the facts that only this kind of job has.
 	publish func()
 }
@@ -138,11 +141,11 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 	} else if !proc.stopped || reason == "" {
 		reason = TerminationExited
 	}
-	confinement := proc.confinementLocked()
+	confinement, refusalsShown := proc.confinementLocked(), proc.refusals.count()
 	r.jobs.mu.Unlock()
 	r.finishOutput(ctx, proc)
 
-	end := processruns.Exited(exit.code == 0 && exit.failure == nil)
+	end := processruns.Exited(!exit.failed && exit.failure == nil)
 	failure := ""
 	if reason != TerminationExited {
 		end = processruns.Stopped(reason.RunReason())
@@ -153,7 +156,10 @@ func (r *Output) settle(ctx context.Context, proc *Process, exit jobExit) {
 		end.ExitCode = &exit.code
 	}
 	end.Signal, end.At = exit.signal, exit.at
-	end.Refusals = confinement.SettledRefusals(ctx).Counted()
+	end.Returned = exit.returned
+	refusals := confinement.SettledRefusals(ctx)
+	end.Refusals = refusals.Counted()
+	end.UnshownRefusals = max(0, len(refusals.Refusals)-refusalsShown)
 	if failure != "" {
 		end.Failure = r.ScreenCommand(ctx, processCaptureScope(proc), failure)
 	}
@@ -198,6 +204,8 @@ func (r *Output) recordEnd(ctx context.Context, proc *Process, end processruns.E
 // nothing stopped.
 func (r TerminationReason) RunReason() processruns.Reason {
 	switch r {
+	case TerminationStopped:
+		return processruns.ReasonStopped
 	case TerminationStoppedByAgent:
 		return processruns.ReasonStoppedByAgent
 	case TerminationStoppedByUser:

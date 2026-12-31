@@ -445,7 +445,7 @@ func runScript(ctx context.Context, workDir, scriptPath string, args ...string) 
 	cmd.Cancel = func() error {
 		addCleanupEr(sup.killAll())
 		if inc := leader.Load(); inc != nil {
-			return osprocess.SignalGroup(*inc, syscall.SIGKILL)
+			_ = syscall.Kill(-inc.PID, syscall.SIGKILL)
 		}
 		return cmd.Process.Kill()
 	}

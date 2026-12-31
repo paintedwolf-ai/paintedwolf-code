@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -136,14 +137,13 @@ func TestARunningCommandsNumberIsThatOfItsRows(t *testing.T) {
 		Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true}, Lease: lease,
 	})
 	source := f.source("session")
-	read, refusals := source.Snapshot, 1
-	source.Snapshot = func(ctx context.Context, fn func(*sql.Tx) error) error {
+	refusals := 1
+	source.Database = &atSnapshot{Store: f.database, before: func() {
 		refusals++
 		lease.mu.Lock()
 		lease.refusals = refused(refusals)
 		lease.mu.Unlock()
-		return read(ctx, fn)
-	}
+	}}
 	readers := &recordrelations.Readers{}
 	Bind(readers, source)
 	statement := recordrelations.WithStatementScope(t.Context())
@@ -185,4 +185,96 @@ func (f fixture) commandThatEndsLate(t *testing.T) (end func()) {
 	})
 	t.Cleanup(end)
 	return end
+}
+
+type atSnapshot struct {
+	*db.Store
+	before func()
+}
+
+func (a *atSnapshot) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	a.before()
+	return a.Store.BeginReadTx(ctx)
+}
+
+func TestCommandRowsShareAnEarlierReadersTransaction(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	first := f.run(t, "first\n")
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	tx, owned, err := db.PinReadSnapshot(ctx, f.database)
+	testutil.FailErr(t, "pin first relation", err)
+	if owned {
+		t.Fatal("a statement reader owns the pinned transaction")
+	}
+	second := f.run(t, "second\n")
+	readers := f.readers("session")
+	for _, check := range []struct {
+		ctx context.Context
+		ids []string
+	}{{ctx, []string{first}}, {t.Context(), []string{first, second}}} {
+		details, _, err := readers.ProcessDetails(check.ctx, recordrelations.Request{})
+		testutil.FailErr(t, "read details", err)
+		rows, _, err := readers.Output(check.ctx, recordrelations.Request{})
+		testutil.FailErr(t, "read output", err)
+		if len(details) != len(check.ids) || len(rows) != len(check.ids) {
+			t.Fatalf("want %v, got details %+v, output %+v", check.ids, details, rows)
+		}
+		for i, id := range check.ids {
+			if !slices.ContainsFunc(details, func(row recordrelations.ProcessDetailsRow) bool { return row.Id == id }) || rows[i].TaskId != id {
+				t.Fatalf("want %s, got details %+v, output %s", id, details, rows[i].TaskId)
+			}
+		}
+	}
+	var count int
+	testutil.FailErr(t, "read again", tx.QueryRowContext(ctx, "SELECT count(*) FROM process_runs").Scan(&count))
+	if count != 1 {
+		t.Fatalf("first reader now sees %d runs", count)
+	}
+}
+
+func TestOutputCursorCannotPassAJobOutsideThePinnedSnapshot(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	first, release := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	a, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "watch", Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, "first\n")
+			close(first)
+			<-release
+			_, lastErr := io.WriteString(stdout, "last\n")
+			return bgprocess.ProgramJobResult{}, errors.Join(err, lastErr)
+		},
+	})
+	testutil.FailErr(t, "start producer", err)
+	testutil.AwaitClosed(t, "first write", first)
+	ctx, scope := db.WithReadScope(t.Context())
+	defer scope.Close()
+	_, _, err = db.PinReadSnapshot(ctx, f.database)
+	testutil.FailErr(t, "pin earlier relation", err)
+	b := f.run(t, "middle\n")
+	resume()
+	_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", a)
+	testutil.FailErr(t, "finish producer", err)
+	read := f.readers("session").Output
+	req := recordrelations.Request{Above: map[string]int64{"seq": 1}}
+	rows, _, err := read(ctx, req)
+	testutil.FailErr(t, "read pinned output", err)
+	for _, row := range rows {
+		if row.Seq > 1 {
+			t.Fatalf("cursor passed an unseen job: %+v", rows)
+		}
+	}
+	rows, _, err = read(t.Context(), req)
+	testutil.FailErr(t, "continue in a new statement", err)
+	var continued []string
+	for _, row := range rows {
+		if row.Seq > 1 {
+			continued = append(continued, row.TaskId)
+		}
+	}
+	if !slices.Equal(continued, []string{b, a}) {
+		t.Fatalf("continued output = %+v, want intervening job then original producer", rows)
+	}
 }

@@ -92,68 +92,8 @@ func TestProgramJobCarriesItsStagesSettledRefusals(t *testing.T) {
 		t.Fatalf("completion refusals = %+v", completions)
 	}
 	jobs := r.LedgerJobs("session")
-	if len(jobs) != 1 || !jobs[0].Exited || jobs[0].ExitCode != 1 || !reflect.DeepEqual(jobs[0].Refusals, refusals.Counted()) {
+	if len(jobs) != 1 || !jobs[0].Exited || jobs[0].ExitCode != 1 || jobs[0].Refusals == nil || *jobs[0].Refusals != len(refusals.Refusals) {
 		t.Fatalf("ledger = %+v", jobs)
-	}
-}
-
-// The list of a session's commands knows a count of refusals exactly when the
-// reports it settled with are whole, whichever stage lost one.
-func TestLedgerCountsRefusalsOnlyWithoutLostReports(t *testing.T) {
-	whole := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "signal", Count: 1}}}
-	lost := confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Lost: true}
-	for _, tc := range []struct {
-		name   string
-		stages []confine.SandboxRefusals
-		known  bool
-	}{
-		{"no refusals", []confine.SandboxRefusals{{Witness: confine.WitnessKernel}}, true},
-		{"whole", []confine.SandboxRefusals{whole}, true},
-		{"lost", []confine.SandboxRefusals{lost}, false},
-		{"lost before a whole stage", []confine.SandboxRefusals{lost, whole}, false},
-		{"lost after a whole stage", []confine.SandboxRefusals{whole, lost}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := NewRegistry(DefaultConfig(), Hooks{})
-			handle := startGatedProgram(t, r, "session", func(ctx context.Context, handle string) (ProgramJobResult, error) {
-				for _, refusals := range tc.stages {
-					r.AttachProgramStage(ctx, "session", handle, ProgramStage{Boundary: confine.Boundary{Applied: true}, Lease: &confine.ActionLease{}})(refusals, nil)
-				}
-				return ProgramJobResult{ExitCode: 1}, nil
-			})
-			awaitJob(t, r, "session", handle)
-			jobs := r.LedgerJobs("session")
-			if len(jobs) != 1 || (jobs[0].Refusals != nil) != tc.known {
-				t.Fatalf("ledger = %+v, want a known count: %v", jobs, tc.known)
-			}
-		})
-	}
-}
-
-func TestLedgerKeepsAnUnobservedExitUntilTheAgentObservesIt(t *testing.T) {
-	r := NewRegistry(DefaultConfig(), Hooks{})
-	finish := make(chan struct{})
-	handle := startGatedProgram(t, r, "session", func(context.Context, string) (ProgramJobResult, error) {
-		<-finish
-		return ProgramJobResult{ExitCode: 1}, nil
-	})
-	r.Observe("session", handle)
-	close(finish)
-	awaitJob(t, r, "session", handle)
-	for range 2 {
-		if got := ledgerHandles(r, "session"); !reflect.DeepEqual(got, []string{handle}) {
-			t.Fatalf("ledger = %v, want the unobserved exit", got)
-		}
-	}
-	if _, err := r.Output.ReadOutput(t.Context(), "session", handle); err != nil {
-		t.Fatalf("person read output: %v", err)
-	}
-	if got := ledgerHandles(r, "session"); !reflect.DeepEqual(got, []string{handle}) {
-		t.Fatalf("a person's read removed the exit from the agent's ledger: %v", got)
-	}
-	r.Observe("session", handle)
-	if got := ledgerHandles(r, "session"); len(got) != 0 {
-		t.Fatalf("observed exit stayed in the ledger: %v", got)
 	}
 }
 

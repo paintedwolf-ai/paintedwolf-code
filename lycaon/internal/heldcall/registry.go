@@ -300,12 +300,8 @@ func (r *Registry) publishExit(ctx context.Context, sessionID string, c *call, o
 	if r.publish == nil {
 		return
 	}
-	code := 0
-	if outcome != api.ToolResultOutcomeCompleted {
-		code = 1
-	}
 	r.publish(context.WithoutCancel(ctx), c.projectID, sessionID, api.BackgroundProcessEvent{
-		ProcessID: c.handle, SessionID: sessionID, Stream: "exit", Running: false, ExitCode: &code, Activity: Activity(outcome),
+		ProcessID: c.handle, SessionID: sessionID, Stream: "exit", Running: false, Activity: Activity(outcome),
 	})
 }
 
@@ -556,11 +552,6 @@ func (r *Registry) List(sessionID string) []api.BackgroundProcess {
 		}
 		item := api.BackgroundProcess{ProcessID: c.handle, Running: c.settled == nil}
 		if c.settled != nil {
-			code := 0
-			if c.settled.Outcome != api.ToolResultOutcomeCompleted {
-				code = 1
-			}
-			item.ExitCode = &code
 			item.Activity = Activity(c.settled.Outcome)
 		}
 		out = append(out, item)

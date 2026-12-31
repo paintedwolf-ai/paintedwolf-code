@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -19,8 +18,7 @@ import (
 // Restore restores explicit active-root paths in the index, the work tree or
 // both after host review. The result accompanies an error too.
 func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) (git.OperationResult, error) {
-	hostRoot := tools.HostWriteRoot(tctx)
-	gitRoot, _, err := privategit.WorkerViewFolder(m.PrivateGit, hostRoot, tools.WorkerFolderName(tctx))
+	gitRoot, err := m.View.MutationRoot(tctx)
 	if err != nil {
 		return git.OperationResult{}, err
 	}
@@ -34,7 +32,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		if err != nil {
 			return git.OperationResult{}, err
 		}
-		gitPath, ok := gitRelativeWritePath(hostRoot, resolved.Abs)
+		gitPath, ok := gitRelativeWritePath(gitRoot, resolved.Abs)
 		if !ok {
 			return git.OperationResult{}, &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": relPath}}
 		}
@@ -43,7 +41,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	}
 	opts.Paths = gitPaths
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tctx, m.Boundary, "git_restore", files)
+		return reviewGitFiles(ctx, tctx, m.Boundary, gitRoot, "git_restore", files)
 	}
 	if m.BeforeWorktree != nil {
 		if err := m.BeforeWorktree(ctx); err != nil {
@@ -106,12 +104,11 @@ type GitCommitRequest struct {
 }
 
 // Commit admits, records and creates or amends one commit.
-func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request GitCommitRequest) (string, git.CommitStaging, error) {
-	cwd, _, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request GitCommitRequest) (hash string, staging git.CommitStaging, err error) {
+	cwd, err := m.View.MutationRoot(tc)
 	if err != nil {
 		return "", git.CommitStaging{}, err
 	}
-	var staging git.CommitStaging
 	switch {
 	case len(request.Paths) > 0:
 		staging = git.CommitStaging{Paths: request.Paths}
@@ -137,7 +134,7 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 		staged = append(staged, filepath.ToSlash(relPath))
 	}
 	staging.Paths = staged
-	ctx, historyErr := tools.GitHistoryContext(ctx, tc)
+	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {
 		return "", git.CommitStaging{}, historyErr
 	}
@@ -146,12 +143,9 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 			return "", git.CommitStaging{}, err
 		}
 	}
-	hash, err := m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
+	hash, err = m.Git.Commit(ctx, cwd, git.GitCommitOpts{Message: request.Message, Paths: staged, Amend: request.Amend,
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
-	if err != nil {
-		return hash, staging, err
-	}
-	return hash, staging, nil
+	return hash, staging, err
 }
 
 func assertGitCommitPath(

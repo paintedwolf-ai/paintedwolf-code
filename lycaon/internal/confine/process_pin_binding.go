@@ -31,7 +31,7 @@ type processHandoff struct {
 	inputs                                           *ProcessInputs
 	readyRead, readyWrite, releaseRead, releaseWrite *os.File
 	environment, helperArguments                     []string
-	helperPath                                       string
+	helperPath, command                              string
 	files                                            []*os.File
 	check                                            func(context.Context) error
 }
@@ -64,7 +64,7 @@ func BindProcessInputs(ctx context.Context, cmd *exec.Cmd, inputs *ProcessInputs
 		_ = readyWrite.Close()
 		return nil, err
 	}
-	state := &processHandoff{ctx: ctx, inputs: inputs, readyRead: readyRead, readyWrite: readyWrite, releaseRead: releaseRead, releaseWrite: releaseWrite, check: check}
+	state := &processHandoff{ctx: ctx, command: name, inputs: inputs, readyRead: readyRead, readyWrite: readyWrite, releaseRead: releaseRead, releaseWrite: releaseWrite, check: check}
 	var hostProfileRead *os.File
 	closeState := func() {
 		if hostProfileRead != nil {
@@ -206,7 +206,7 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 		if err != nil {
 			return fmt.Errorf("native helper readiness: %w", err)
 		}
-		return launchExecFailure(append(ready, rest...))
+		return launchExecFailure(state.command, append(ready, rest...))
 	}
 	if ready[0] != launchReady && ready[0] != launchStartFolderUnavailable {
 		return fmt.Errorf("native helper did not reach launch handoff")
@@ -248,7 +248,7 @@ func ConfirmProcessLaunchWithDelivery(ctx context.Context, cmd *exec.Cmd, prepar
 		if delivery != nil && !launchExecRecord(record) {
 			delivery.Unconfirmed()
 		}
-		return launchExecFailure(record)
+		return launchExecFailure(state.command, record)
 	}
 	if delivery != nil {
 		delivery.Commit(ctx)
@@ -262,6 +262,7 @@ const (
 	launchExecFailed             = 2 // an errno follows
 	launchStartFolderUnavailable = 3
 	launchHelpers                = 4 // a count and as many process IDs follow
+	launchExecReturned           = 5 // errno from exec itself, after release
 )
 
 // launchHelpersRecord names the sandbox's own processes to the host.
@@ -296,13 +297,19 @@ func (h *processHandoff) readReady(ctx context.Context) ([]byte, error) {
 	return readLaunchPart(ctx, h.readyRead, 1)
 }
 
-func launchExecRecord(record []byte) bool { return len(record) == 5 && record[0] == launchExecFailed }
+func launchExecRecord(record []byte) bool {
+	return len(record) == 5 && (record[0] == launchExecFailed || record[0] == launchExecReturned)
+}
 
-func launchExecFailure(record []byte) error {
+func launchExecFailure(name string, record []byte) error {
 	if !launchExecRecord(record) {
 		return fmt.Errorf("invalid native exec handoff record")
 	}
-	return fmt.Errorf("native exec: %w", syscall.Errno(binary.LittleEndian.Uint32(record[1:])))
+	errno := syscall.Errno(binary.LittleEndian.Uint32(record[1:]))
+	if record[0] == launchExecReturned {
+		return ClassifyExecError(name, errno)
+	}
+	return fmt.Errorf("native exec: %w", errno)
 }
 
 // readLaunchPart reads exactly size bytes while the helper keeps the pipe open.

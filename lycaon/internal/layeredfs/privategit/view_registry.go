@@ -145,12 +145,12 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 	return nil, false, nil
 }
 
-// PrepareViewGitOperation ensures private Git metadata is initialized on first use for an
-// active worker view, brings private Git state up to date before a Git operation, and returns a
-// callback that settles it afterwards. The worktree itself is never written.
+// PrepareViewGitOperation opens the worker's private repository. The finish
+// callback retains Git objects. The adapter alone captures working files.
 func PrepareViewGitOperation(
 	ctx context.Context,
-	rootOrBranchDir, workerID string,
+	rootOrBranchDir string,
+	workerID string,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
 	mgr, view, ok, lErr := lookupActiveView(rootOrBranchDir, workerID)
@@ -163,11 +163,12 @@ func PrepareViewGitOperation(
 	return prepareManagedViewOperation(ctx, mgr, view)
 }
 
-// PrepareManagerViewOperation prepares a view owned by mgr (or looked up via rootOrBranchDir/workerID).
+// PrepareManagerViewOperation prepares a view owned by mgr (or looked up via rootOrBranchDir/branch).
 func PrepareManagerViewOperation(
 	ctx context.Context,
 	mgr *Manager,
-	rootOrBranchDir, workerID string,
+	rootOrBranchDir string,
+	workerID string,
 ) (worktreeDir string, finish func() error, managed bool, err error) {
 	noop := func() error { return nil }
 	if mgr != nil {
@@ -231,7 +232,8 @@ func prepareManagedViewOperation(
 			return "", noop, true, err
 		}
 	}
-	if _, err := interceptViewAccess(mgr, view, layeredfs.QualifiedPath{ //nolint:contextcheck // View access checks are bounded local lookups with no context to honour.
+	ctx = gitexec.WithHostPurpose(ctx, "private_git_retention")
+	if _, err := interceptViewAccess(ctx, mgr, view, layeredfs.QualifiedPath{
 		RootID: view.rootID,
 		Rel:    ".git",
 	}, true); err != nil {

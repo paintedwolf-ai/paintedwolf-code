@@ -304,11 +304,7 @@ func stopAwaitedCommand(ctx context.Context, registry *bgprocess.Registry, sessi
 	if registry == nil {
 		return nil
 	}
-	fallback := bgprocess.TerminationStoppedByAgent
-	if ctx != nil && ctx.Err() != nil {
-		fallback = bgprocess.TerminationStoppedByUser
-	}
-	reason := bgprocess.TerminationReasonFromContext(ctx, fallback)
+	reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStopped)
 	_, stopErr := registry.Lifecycle.Stop(sessionID, handle, reason)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandCancelCleanupTimeout)
 	defer cancel()

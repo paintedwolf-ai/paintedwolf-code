@@ -36,6 +36,7 @@ type HostFacts struct {
 	HasGit                bool
 	HasAnyGitRoot         bool
 	OnWorkerBranch        bool
+	WorkerLeg             bool
 	PythonSession         toolcontract.PythonSession
 	WebSearch             bool
 	ReviewsConfinedWrites bool

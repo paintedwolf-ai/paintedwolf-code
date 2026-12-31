@@ -140,8 +140,8 @@ func recordOpenDecisions(ctx context.Context, s *Store, reg Registration, open [
 				continue
 			}
 			status := decisionStatusCursorKey(nonEmptyHandle(decision.WorkerHandle, decision.JobID))
-			if _, _, err := recordObservation(ctx, s, reg.WatchID, decisionMatch(cond.Kind, decision),
-				map[string]string{status: decisionStatusOpen}, &PresentationDecision{}); err != nil {
+			if _, _, err := s.RecordMatch(ctx, reg.WatchID, decisionMatch(cond.Kind, decision),
+				map[string]string{status: decisionStatusOpen}); err != nil {
 				return err
 			}
 		}

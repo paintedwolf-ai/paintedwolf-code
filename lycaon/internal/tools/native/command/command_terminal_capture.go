@@ -142,13 +142,16 @@ func runCommandTerminalCapture(
 		return RunOutcome{}, reject
 	}
 	if runErr != nil {
+		if denied := rejectStartCommandExecDenied(runErr); denied != nil {
+			return RunOutcome{}, denied
+		}
 		if !errors.Is(runErr, exec.ErrNotFound) && !confine.IsCommandNotFound(runErr) {
 			return RunOutcome{}, runErr
 		}
 		line := fmt.Sprintf("bash: %s: command not found", stages[0].Name)
 		captured = bgprocess.PTYCaptureResult{
 			Screen:   bgprocess.ScreenSnapshot{Cols: max(80, len(line)), Rows: 1, Lines: []string{line}},
-			ExitCode: 127, Boundary: confine.BoundaryOf(bound.confinement),
+			ExitCode: 127,
 		}
 	}
 	tools.CaptureExternalAccess(tctx, network, directIPApplied)

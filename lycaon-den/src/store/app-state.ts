@@ -78,6 +78,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   gitWorktreeTargets: {},
   gitWorktreeTargetVersions: {},
   gitWorktreeEpoch: 0,
+  queueDrafts: {},
   sidecarStatus: "connecting",
   isLoading: false,
   verifyDetectRevision: 0,
@@ -165,8 +166,10 @@ export function createAppStore(
   const freshQueueSessions = new Set<string>();
   const queueDrafts = new Map<string, QueueDraft>();
   if (initial.currentSession && initial.queueDraft) {
-    queueDrafts.set(initial.currentSession.id.trim(), initial.queueDraft);
-    freshQueueSessions.add(initial.currentSession.id.trim());
+    const initSid = initial.currentSession.id.trim();
+    queueDrafts.set(initSid, initial.queueDraft);
+    initial.queueDrafts = { ...initial.queueDrafts, [initSid]: initial.queueDraft };
+    freshQueueSessions.add(initSid);
   }
 
   const rememberQueueDraft = (sessionId: string, draft: QueueDraft, authoritative = true): QueueDraft => {
@@ -222,6 +225,7 @@ export function createAppStore(
         draft.turnClock = bootstrap.turn_clock;
         draft.findings = loaded(bootstrap.findings ?? null);
         draft.queueDraft = queue;
+        draft.queueDrafts[sid] = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
           entry.activities = activityTracker.reconcileBootstrap(sid, entry.activities, bootstrap.activities);
@@ -667,7 +671,10 @@ export function createAppStore(
       const sid = sessionId.trim();
       if (state.currentSession?.id.trim() !== sid || state.sessionViewEpoch !== epoch) return false;
       const queue = rememberQueueDraft(sid, queueDraft);
-      setState((draft) => { draft.queueDraft = queue; });
+      setState((draft) => {
+        draft.queueDraft = queue;
+        draft.queueDrafts[sid] = queue;
+      });
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);
       return queue === queueDraft;
     },
@@ -891,7 +898,9 @@ export function createAppStore(
       setState((draft) => {
         draft.currentSession = replaceSessionWithMode(draft.currentSession, snapshot.session);
         if (snapshot.queueDraft) {
-          draft.queueDraft = rememberQueueDraft(sessionId, snapshot.queueDraft, false);
+          const queue = rememberQueueDraft(sessionId, snapshot.queueDraft, false);
+          draft.queueDraft = queue;
+          draft.queueDrafts[sessionId] = queue;
         } else {
           draft.queueDraft = queueDrafts.get(sessionId);
         }

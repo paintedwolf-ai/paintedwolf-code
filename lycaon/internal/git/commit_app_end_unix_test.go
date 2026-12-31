@@ -14,7 +14,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	lyexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -93,9 +92,18 @@ func TestTheNextStartWaitsForAGitThatOutlivedTheApp(t *testing.T) {
 	testutil.FailErr(t, "read record", err)
 	var claim indexClaim
 	testutil.FailErr(t, "decode record", json.Unmarshal(raw, &claim))
+	git, err := os.FindProcess(claim.Git.PID)
+	testutil.FailErr(t, "find Git", err)
+	defer func() { _ = git.Release() }()
+	signalGit := func(sig os.Signal) error {
+		if !claim.Git.Alive() {
+			return os.ErrProcessDone
+		}
+		return git.Signal(sig)
+	}
 	// Held, it does not notice either that the app is gone.
-	testutil.FailErr(t, "hold Git", osprocess.Signal(claim.Git, unix.SIGSTOP))
-	defer func() { _ = osprocess.Signal(claim.Git, unix.SIGKILL) }()
+	testutil.FailErr(t, "hold Git", signalGit(unix.SIGSTOP))
+	defer func() { _ = signalGit(unix.SIGKILL) }()
 	testutil.FailErr(t, "end app by force", app.Process.Kill())
 	_ = app.Wait()
 
@@ -108,7 +116,7 @@ func TestTheNextStartWaitsForAGitThatOutlivedTheApp(t *testing.T) {
 		t.Errorf("a commit meanwhile ended with %v, want one that names process %d", err, claim.Git.PID)
 	}
 	testutil.FailErr(t, "give passphrase", passphrase.Close())
-	testutil.FailErr(t, "let Git go on", osprocess.Signal(claim.Git, unix.SIGCONT))
+	testutil.FailErr(t, "let Git go on", signalGit(unix.SIGCONT))
 	<-settled
 	if got := s.state(t); got != before && got != completed {
 		t.Errorf("the repository is\n%s\nneither unchanged\n%s\nnor complete\n%s", got, before, completed)

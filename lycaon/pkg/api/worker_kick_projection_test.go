@@ -515,7 +515,7 @@ func TestExactlyOneModelDeliveryForWorkerCompletionRecordAndNoticeKick(t *testin
 			Envelope:       `<task agent_type="researcher" state="complete"><summary>Inspected worker_a.go</summary></task>`,
 		},
 	}
-	// Single model-visible delivery owned by guidancedelivery / AppendWorkerNotice.
+	// Single model-visible delivery owned by guidancedelivery.
 	workerKick := Message{
 		ID:           "kick-worker-1",
 		Role:         MessageRoleUser,

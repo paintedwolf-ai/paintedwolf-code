@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
@@ -290,7 +291,7 @@ func assertReleaseClosesPrivateGit(t *testing.T, adp *nfsdarwin.Adapter, gitExec
 	if _, err := gitExec.Run(t.Context(), ".", "commit", "-m", "post-release"); !errors.Is(err, privategit.ErrMountedWorktreeUnavailable) {
 		t.Fatalf("expected ErrMountedWorktreeUnavailable from Commit after Release, got %v", err)
 	}
-	if _, _, _, err := privategit.PrepareViewGitOperation(t.Context(), trunkDir, workerID); !errors.Is(err, privategit.ErrMountedWorktreeUnavailable) {
+	if _, _, _, err := privategit.PrepareViewGitOperation(t.Context(), trunkDir, enginepaths.BranchName(workerID)); !errors.Is(err, privategit.ErrMountedWorktreeUnavailable) {
 		t.Fatalf("expected ErrMountedWorktreeUnavailable from PrepareViewGitOperation after Release, got %v", err)
 	}
 }

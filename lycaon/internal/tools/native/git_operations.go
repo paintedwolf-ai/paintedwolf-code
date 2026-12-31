@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -20,9 +19,9 @@ import (
 // host review of every file effect, source history, and the Git owner's
 // rehearsed, revalidated operation.
 type GitMutations struct {
-	Git        git.GitManager
-	Boundary   *sandbox.Boundary
-	PrivateGit *privategit.Manager
+	Git      git.GitManager
+	Boundary *sandbox.Boundary
+	View     tools.GitView
 	// BeforeWorktree publishes admitted inputs before Git inspects the tree.
 	BeforeWorktree func(context.Context) error
 }
@@ -30,12 +29,9 @@ type GitMutations struct {
 // Operate runs one reviewed repository operation in the active root. A
 // precondition refusal returns before any effect; an attempted operation
 // returns its observed result, with an error only when Git could not finish.
-func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git.OperationRequest) (git.OperationResult, error) {
-	cwd, managed, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git.OperationRequest) (result git.OperationResult, err error) {
+	cwd, err := m.View.MutationRoot(tc)
 	if err != nil {
-		return git.OperationResult{}, err
-	}
-	if err := workerGitPrecondition(tc, managed); err != nil {
 		return git.OperationResult{}, err
 	}
 	root, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, ".")
@@ -55,18 +51,18 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		}
 	}
 	req.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tc, m.Boundary, tool, files)
+		return reviewGitFiles(ctx, tc, m.Boundary, cwd, tool, files)
 	}
-	ctx, historyErr := tools.GitHistoryContext(ctx, tc)
+	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {
 		return git.OperationResult{}, historyErr
 	}
 	target := root.Abs
-	if managed {
+	if tc.Identity.WorkerJobID != "" {
 		target = cwd
 	}
 	req.BeforeWorktree = m.BeforeWorktree
-	result, err := m.Git.Operate(ctx, target, req)
+	result, err = m.Git.Operate(ctx, target, req)
 	if err != nil && !result.Attempted {
 		return result, preconditionReject(err, tool)
 	}
@@ -96,7 +92,6 @@ func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
 	}
 	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 }
-
 func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) error {
 	_, err := assertWritePath(ctx, boundary, tc, path, tc.ProfileID(), tool, func(path string) error {
 		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}

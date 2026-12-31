@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -93,9 +94,19 @@ func lookPath(name string, environment []string) (string, error) {
 			continue
 		}
 		candidate := filepath.Join(dir, name)
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		if executableCandidate(candidate) {
 			return candidate, nil
 		}
 	}
 	return "", fmt.Errorf("%w: %s: not found on the request's PATH: %w", errProgramNotFound, name, os.ErrNotExist)
+}
+
+// executableCandidate runs in the same namespace as the caller's program.
+func executableCandidate(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	_, err = exec.LookPath(path)
+	return err == nil
 }

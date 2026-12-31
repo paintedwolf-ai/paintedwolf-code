@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
-	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -83,7 +82,6 @@ type ContextDeps struct {
 }
 
 type ContextSurfaceDeps struct {
-	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
 	// CommitTurnContext advances delivered findings and messages after a successful response.
 	CommitTurnContext  func(context.Context, string, string) error
@@ -180,9 +178,12 @@ type CloseoutTrackingDeps struct {
 }
 
 type ProjectionDeps struct {
-	Events                      *events.Publisher
-	RedactMessageForStorage     func(ctx context.Context, msg api.Message) (api.Message, bool)
-	AppendMessages              func(ctx context.Context, sessionID string, msgs ...api.Message) error
+	Events                  *events.Publisher
+	RedactMessageForStorage func(ctx context.Context, msg api.Message) (api.Message, bool)
+	AppendMessages          func(ctx context.Context, sessionID string, msgs ...api.Message) error
+	// AppendShowingEnds appends msgs and, in the same transaction, closes what
+	// the session is owed for the finished work whose end the first one shows.
+	AppendShowingEnds           func(ctx context.Context, sessionID string, ends []api.ShownEnd, msgs ...api.Message) error
 	Streams                     MessageStreams
 	OnToolReject                func(ctx context.Context, sessionID, toolCallID, code, content string, facts guidance.ToolResultFacts)
 	AnnouncePendingToolAsk      func(ctx context.Context, sessionID string)

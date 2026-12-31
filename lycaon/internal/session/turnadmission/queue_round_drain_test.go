@@ -79,7 +79,7 @@ type chatWithQueuedPrompt struct {
 	readErr  error
 }
 
-func (c chatWithQueuedPrompt) ListQueuedUserPromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
+func (c chatWithQueuedPrompt) ListRunnablePromptSubmissions(context.Context, string) ([]store.PromptSubmission, error) {
 	return []store.PromptSubmission{{}}, c.readErr
 }
 

@@ -93,6 +93,7 @@ func (m *Journal) Finish(
 	status := store.TurnStatusComplete
 	failure := ""
 	continuationHandoff := false
+	stoppedBy := store.TurnStop("")
 	if runErr != nil {
 		status = store.TurnStatusFailed
 		failure = runErr.Error()
@@ -109,6 +110,7 @@ func (m *Journal) Finish(
 			if lifecycle.IsHostContinuation(runErr) && !userStopped {
 				continuationHandoff = true
 			}
+			stoppedBy = turnStop(source)
 		}
 	}
 	resultJSON := ""
@@ -121,9 +123,20 @@ func (m *Journal) Finish(
 	}
 	if err := m.store.SettleTurnWithHandoff(
 		ctx, execution.Turn.ID, execution.Attempt.ID, status, continuationHandoff,
-		strings.TrimSpace(finalOutputID), resultJSON, failure,
+		strings.TrimSpace(finalOutputID), resultJSON, failure, stoppedBy,
 	); err != nil {
 		return fmt.Errorf("%w: %w", store.ErrSettlementPending, err)
 	}
 	return nil
+}
+
+func turnStop(source api.TurnCancellationSource) store.TurnStop {
+	switch source {
+	case api.TurnCancellationSourceUser:
+		return store.TurnStopPerson
+	case api.TurnCancellationSourceShutdown:
+		return store.TurnStopAppExit
+	case api.TurnCancellationSourceHost:
+	}
+	return ""
 }

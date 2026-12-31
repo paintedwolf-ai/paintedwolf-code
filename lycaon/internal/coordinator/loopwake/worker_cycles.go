@@ -16,6 +16,7 @@ import (
 type WorkerCyclesDeps struct {
 	GetSession          func(ctx context.Context, sessionID string) (*api.Session, error)
 	ParentWorkerReading ParentWorkerReading
+	JobOwed             func(ctx context.Context, sessionID, jobID string) (bool, error)
 }
 type WorkerCycles struct {
 	depsMu        sync.RWMutex
@@ -110,6 +111,12 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 	return l.workerCycleIdle(ctx, sessionID, "")
 }
 
+// WakeAdmissible reports whether the session's workers leave it something to do:
+// all are done, or one needs an answer.
+func (l *WorkerCycles) WakeAdmissible(ctx context.Context, sessionID string) (bool, error) {
+	return l.wakeAdmissionState(ctx, sessionID, "")
+}
+
 // workerWakeProjectionAdmissible reports whether a whole-set projection admits
 // ordinary coordinator wakes (either the cycle is satisfied or an actionable
 // decision or prerequisite interrupt is open). Strict idle checks (quiescence
@@ -143,10 +150,30 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 	}
 	return proj.Satisfied
 }
+
+// endSettledWorkerWait ends the session's wait on a settled job that no owed
+// row covers, such as one its coordinator stopped. A row decides for its own job.
+func (l *WorkerCycles) endSettledWorkerWait(ctx context.Context, sessionID string, settled pendingLoopWake) {
+	if strings.TrimSpace(settled.completingJobID) == "" {
+		return
+	}
+	if read := l.loopDeps().JobOwed; read != nil {
+		owed, err := read(ctx, sessionID, settled.completingJobID)
+		if err != nil {
+			l.Nudges.holdUnread(ctx, sessionID, settled, err)
+			return
+		}
+		if owed {
+			return
+		}
+	}
+	l.Subscriptions.resolveSubscribedWait(ctx, sessionID, settled)
+}
+
 func (l *WorkerCycles) OnWorkerCycleTerminal(ctx context.Context, sessionID, completingJobID string) {
 	l.Nudges.dropDeferredRunningWorkerWakes(sessionID, completingJobID)
-	l.Subscriptions.resolveSubscribedWorkerWait(ctx, sessionID, pendingLoopWake{
-		wake: anchor.WorkerTaskFinished, completingJobID: completingJobID, endsWaitOnly: true,
+	l.endSettledWorkerWait(ctx, sessionID, pendingLoopWake{
+		wake: anchor.WorkerTaskFinished, legID: completingJobID, completingJobID: completingJobID, endsWaitOnly: true,
 	})
 	l.Nudges.flushDeferredWhenWorkerCycleIdle(ctx, sessionID, completingJobID)
 	if !l.workerCycleIdle(ctx, sessionID, completingJobID) {

@@ -105,7 +105,7 @@ func TestUntilCompleteReloadDuringSettlementDeliversSettledResult(t *testing.T) 
 	})
 
 	restarted := f.engine(t)
-	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
+	restarted.Subscriptions.SetLostProgramResult(f.Runtime.LostResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
 	outcome := decodeProgram(t, delivery.Condition.Report)

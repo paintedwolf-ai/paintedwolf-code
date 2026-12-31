@@ -39,19 +39,27 @@ func CurrentProcessIdentity(pid int) (ProcessIdentity, error) {
 	if !ok {
 		return ProcessIdentity{}, fmt.Errorf("adapter: process %d has no readable start time", pid)
 	}
+	return IdentityOf(incarnation), nil
+}
+
+// IdentityOf is the durable form of a process identified in this boot.
+func IdentityOf(incarnation osprocess.Incarnation) ProcessIdentity {
 	boot, _ := osprocess.BootID()
-	return ProcessIdentity{PID: incarnation.PID, Started: incarnation.Start, BootID: boot}, nil
+	return ProcessIdentity{PID: incarnation.PID, Started: incarnation.Start, BootID: boot}
 }
 
 // Ended requires positive evidence that the recorded process is gone. A record from
 // an earlier boot is gone even if the PID and start value happen to repeat.
 func (p ProcessIdentity) Ended() bool {
-	if p.BootID != "" {
-		if boot, ok := osprocess.BootID(); ok && boot != p.BootID {
-			return true
-		}
-	}
-	return osprocess.Incarnation{PID: p.PID, Start: p.Started}.Ended()
+	incarnation, thisBoot := p.Incarnation()
+	return !thisBoot || incarnation.Ended()
+}
+
+// Incarnation is the recorded process, and whether it can still be there: one from
+// an earlier boot is gone with everything it started.
+func (p ProcessIdentity) Incarnation() (incarnation osprocess.Incarnation, thisBoot bool) {
+	boot, ok := osprocess.BootID()
+	return osprocess.Incarnation{PID: p.PID, Start: p.Started}, p.BootID == "" || !ok || boot == p.BootID
 }
 
 // RecordedConnection is the durable identity of one mounted root and the process serving

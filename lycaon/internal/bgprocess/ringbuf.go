@@ -36,6 +36,8 @@ type RingBuffer struct {
 	totalBytes int
 	maxBytes   int
 	truncated  bool
+	// numbers survive chunk eviction for readers of earlier snapshots.
+	numbers outputRange
 	// evicted is the number of the last chunk dropped.
 	evicted uint64
 	// screened is the end of the last window screening saw. The buffer keeps
@@ -129,6 +131,10 @@ func (b *RingBuffer) appendLocked(writer outputWriter, text string) int64 {
 	start := b.nextCursor
 	b.nextCursor += int64(len(text))
 	b.sequence.last++
+	if b.numbers.first == 0 {
+		b.numbers.first = b.sequence.last
+	}
+	b.numbers.last = b.sequence.last
 	b.chunks = append(b.chunks, OutputChunk{
 		Cursor:     start,
 		Stream:     writer.stream,

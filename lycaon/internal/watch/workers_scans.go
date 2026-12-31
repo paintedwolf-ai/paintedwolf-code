@@ -180,9 +180,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					continue
 				}
 				cursors[decisionStatusCursorKey(nonEmptyHandle(dec.WorkerHandle, dec.JobID))] = decisionStatusOpen
-				match := decisionMatch(cond.Kind, dec)
-				match.ClaimPresentation = true
-				out = append(out, match)
+				out = append(out, decisionMatch(cond.Kind, dec))
 				if !req.Repeat {
 					return out, cursors
 				}
@@ -305,7 +303,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 }
 
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.
-// It reports whether a watch tells the session of the event, also when it was recorded before.
+// It reports whether a watch recorded the event.
 func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, ev WorkerWatchEvent) (bool, error) {
 	if !s.Configured() || strings.TrimSpace(parentSessionID) == "" {
 		return false, nil
@@ -326,10 +324,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			failed = append(failed, err)
 		}
 	}
-	if err := errors.Join(failed...); err != nil || claimed || !ev.Kind.ReportsFailure() {
-		return claimed, err
-	}
-	return watchPresents(ctx, s, SessionOwner(parentSessionID), ev.OccurrenceID)
+	return claimed, errors.Join(failed...)
 }
 
 func recordWorkerCondition(s *Store, ctx context.Context, reg Registration, altIdx int, cond awaitstore.Condition, ev WorkerWatchEvent) (bool, error) {
@@ -347,7 +342,7 @@ func recordWorkerCondition(s *Store, ctx context.Context, reg Registration, altI
 		if outcome == "" {
 			return false, fmt.Errorf("watch: worker event outcome required for %s", ev.OccurrenceID)
 		}
-		return claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+		_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:   "next_worker_done",
 			OccurrenceID: ev.OccurrenceID,
 			Outcome:      outcome,
@@ -359,13 +354,14 @@ func recordWorkerCondition(s *Store, ctx context.Context, reg Registration, altI
 				"status":  ev.Status,
 				"summary": ev.Summary,
 			},
-		})
+		}, nil)
+		return ok, err
 	case "worker_failed":
 		isFailure := awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed
 		if !ev.Kind.ReportsFailure() || !isFailure || !selected {
 			return false, nil
 		}
-		return claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+		_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:   "worker_failed",
 			OccurrenceID: ev.OccurrenceID,
 			Outcome:      awaitstore.OutcomeFailed,
@@ -375,7 +371,8 @@ func recordWorkerCondition(s *Store, ctx context.Context, reg Registration, altI
 				"job_id":  ev.JobID,
 				"summary": ev.Summary,
 			},
-		})
+		}, nil)
+		return ok, err
 	case "all_workers_idle":
 		return evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 	case "overlay_promote_pending":
@@ -412,11 +409,6 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	return ok, err
 }
 
-func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (bool, error) {
-	_, ok, err := recordObservation(ctx, s, watchID, input, nil, &PresentationDecision{})
-	return ok, err
-}
-
 // RecordScanDone delivers a finished code scan to matching live watches in sessionID.
 func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanDoneFact) (bool, error) {
 	if !s.Configured() || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(scan.ScanID) == "" {
@@ -440,7 +432,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		if !hasScan {
 			continue
 		}
-		ok, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
+		_, ok, rErr := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      awaitstore.OutcomeSatisfied,
@@ -451,7 +443,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 				"categories":     scan.Categories,
 				"findings_count": scan.FindingsCount,
 			},
-		})
+		}, nil)
 		claimed = claimed || ok
 		failed = append(failed, rErr)
 	}

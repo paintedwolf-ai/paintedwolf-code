@@ -279,17 +279,11 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	testutil.FailErr(t, "register unknown status watch", err)
 	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
-		_, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
-		testutil.FailErr(t, "report "+st, err)
+		testutil.FailErr(t, "report "+st, bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done"))
 	}
-	told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done")
-	testutil.FailErr(t, "reject unknown status", err)
-	if told {
-		t.Fatal("unknown summary status must be rejected")
-	}
+	testutil.FailErr(t, "leave out an unknown status", bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done"))
 
-	_, err = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
-	testutil.FailErr(t, "repeat failed job", err)
+	testutil.FailErr(t, "repeat failed job", bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done"))
 	probe.expectMatch(t, failure, "worker_failed")
 	probe.expectMatch(t, held, "next_worker_done")
 	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown.Handle); err != nil || insp.LatestMatch != nil {
@@ -416,11 +410,7 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		live := register("live", job)
 		if status.IsTerminal() {
 			finishWatchWorker(t, database, job, status)
-			told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done")
-			testutil.FailErr(t, "report worker terminal", err)
-			if !told {
-				t.Errorf("%s: the end of the round reached no watch", status)
-			}
+			testutil.FailErr(t, "report worker terminal", bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done"))
 		} else {
 			setWatchJobStatus(t, database, job, status)
 		}

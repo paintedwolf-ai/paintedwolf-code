@@ -2,6 +2,7 @@ package projectcontrol
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -22,11 +23,11 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	if m.processes != nil {
 		sessionIDs := m.projectSessionIDs(ctx, projectID)
 		if len(after) == 0 {
-			_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, "", nil, bgprocess.TerminationRootDetached)
+			m.stopUnderDetachedRoot(ctx, projectID, sessionIDs, "")
 		} else if m.projects != nil {
 			if p, err := m.projects.Get(ctx, projectID); err == nil && p != nil {
 				if detached, ok := projectroot.RootRefByID(p.SourceRoots(), detachedRootID); ok && strings.TrimSpace(detached.Path) != "" {
-					_ = m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, detached.Path, nil, bgprocess.TerminationRootDetached)
+					m.stopUnderDetachedRoot(ctx, projectID, sessionIDs, detached.Path)
 				}
 			}
 		}
@@ -36,6 +37,14 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 		replacement = r.ID
 	}
 	_ = m.sessionStore.ReassignSessionsWorkspaceRoot(ctx, projectID, detachedRootID, replacement)
+}
+
+// stopUnderDetachedRoot stops what still runs under a folder that has already left
+// the project. The folder stays on disk, so an incomplete stop is only logged.
+func (m *Service) stopUnderDetachedRoot(ctx context.Context, projectID string, sessionIDs map[string]struct{}, path string) {
+	if err := m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessionIDs, path, nil, bgprocess.TerminationRootDetached); err != nil {
+		slog.WarnContext(ctx, "a program may still run in a detached project folder", "project_id", projectID, "err", err)
+	}
 }
 
 // InvalidateSessionWorkspacePaths clears hydrated workspace paths.

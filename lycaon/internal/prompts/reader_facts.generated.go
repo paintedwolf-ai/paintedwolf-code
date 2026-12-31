@@ -107,6 +107,7 @@ var declaredReaderFactScalarNames = []string{
 	"visual_show_terminal_needs_request",
 	"web_search_enabled",
 	"worker_check_ins",
+	"worker_leg",
 	"write_globs",
 }
 

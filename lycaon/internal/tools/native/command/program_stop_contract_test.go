@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -587,5 +588,36 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	testutil.FailErr(t, "read stopped job output", err)
 	if snap.Unstarted.Count == 0 || snap.Unstarted.First != "sleep 1" {
 		t.Fatalf("unstarted statements = %+v, want First=%q Count>=1", snap.Unstarted, "sleep 1")
+	}
+}
+
+func TestAwaitedCommandCleanupPreservesKnownAndUnknownRequesters(t *testing.T) {
+	for _, cause := range []bgprocess.TerminationReason{"", bgprocess.TerminationStoppedByUser, bgprocess.TerminationStoppedByAgent, bgprocess.TerminationChatDeleted} {
+		t.Run(string(cause), func(t *testing.T) {
+			finished := make(chan bgprocess.Completion, 1)
+			registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+				Complete: func(_ context.Context, c bgprocess.Completion) { finished <- c },
+			})
+			t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+			handle, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: "session", CommandLine: "job",
+				Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+					<-ctx.Done()
+					return bgprocess.ProgramJobResult{ExitCode: 23}, ctx.Err()
+				},
+			})
+			testutil.FailErr(t, "start job", err)
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(bgprocess.WithCauseReason(context.Canceled, cause))
+			testutil.FailErr(t, "release awaited command", stopAwaitedCommand(ctx, registry, "session", handle))
+			got := testutil.Receive(t, "completion after cleanup", finished)
+			want := cause
+			if want == "" {
+				want = bgprocess.TerminationStopped
+			}
+			if got.TerminationReason != want || !got.TerminationReason.IsStopped() || got.ExitCode != 23 {
+				t.Fatalf("cleanup recorded %q and exit %d, want %q and exit 23", got.TerminationReason, got.ExitCode, want)
+			}
+		})
 	}
 }
