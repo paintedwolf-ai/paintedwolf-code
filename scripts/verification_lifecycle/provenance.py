@@ -446,7 +446,6 @@ def receipt_metadata(request, data, source_commit, source_tree, selections, snap
             snapshot_root, request["plan"]["names"], selection, data=data
         )
         # Preserve stage race/flag metadata from submission and attach resolved Go packages.
-        stages_by_key = {json.dumps(s, sort_keys=True): s for s in request["plan"]["stages"]}
         updated_stages = []
         for stage, recorded in zip(request["plan"]["stages"], prov.get("stages") or []):
             item = dict(recorded)
@@ -454,7 +453,7 @@ def receipt_metadata(request, data, source_commit, source_tree, selections, snap
             if stage.get("kind") == "go" and key in selections:
                 item["resolved_packages"] = list(selections[key])
             updated_stages.append(item)
-        if len(updated_stages) == len(stages_by_key):
+        if len(updated_stages) == len(request["plan"]["stages"]):
             prov["stages"] = updated_stages
         meta["provenance"] = prov
     except SafeProvenanceError as error:

@@ -82,11 +82,16 @@ def record_package_durations(queue, stage_key, outcomes):
         stage = state.get(stage_key) if isinstance(state.get(stage_key), dict) else {}
         packages = stage.get("packages") if isinstance(stage.get("packages"), dict) else {}
         for package, seconds in measured.items():
-            previous = [s for s in packages.get(package, []) if type(s) in (int, float)]
+            raw_prev = packages.get(package)
+            previous = [s for s in raw_prev if type(s) in (int, float)] if isinstance(raw_prev, list) else []
             packages[package] = [*previous, round(seconds, 3)][-DURATION_SAMPLES:]
         state[stage_key] = {"packages": packages, "updated_at": time.time()}
         if len(state) > DURATION_KEYS:
-            ranked = sorted(state.items(), key=lambda item: item[1].get("updated_at", 0), reverse=True)
+            ranked = sorted(
+                state.items(),
+                key=lambda item: item[1].get("updated_at", 0) if isinstance(item[1], dict) else 0,
+                reverse=True,
+            )
             state = dict(ranked[:DURATION_KEYS])
         write_json(durations_path(queue), state)
 

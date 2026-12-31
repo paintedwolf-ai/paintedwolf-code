@@ -424,6 +424,8 @@ def explore(package, target, seconds, tags, workers, *, findings_dir="", source_
         _record_crashers(package, target, new_files, failure_output, flags, findings_dir, source_sha, run_id,
                          records if records is not None else [], publisher=publisher)
         return 1
+    if proc.returncode < 0:
+        raise _Interrupted(-proc.returncode)
     return 0
 
 

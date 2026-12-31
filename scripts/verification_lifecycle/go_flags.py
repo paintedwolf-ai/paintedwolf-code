@@ -38,14 +38,17 @@ def go_flags(environment, flags=()):
     """Inspect limits and compose the inherited defaults before applying the package grant."""
     inherited = list(_options(shlex.split(environment.get("GOFLAGS", ""))))
     options = [*inherited, *_options(flags)]
-    fixed = any(name in {"-race", "-cpu", "-test.cpu", "-p", "-parallel", "-test.parallel"}
-                for name, _ in options)
-    # Go applies GOFLAGS first, then command-line options. A bare boolean
-    # enables the flag without consuming the following argument.
-    race = False
-    for name, group in options:
-        if name == "-args":
+    # Go applies GOFLAGS first, then command-line options up to -args. A bare
+    # boolean enables the flag without consuming the following argument.
+    go_options = []
+    for item in options:
+        if item[0] == "-args":
             break
+        go_options.append(item)
+    fixed = any(name in {"-race", "-cpu", "-test.cpu", "-p", "-parallel", "-test.parallel"}
+                for name, _ in go_options)
+    race = False
+    for name, group in go_options:
         if name == "-race":
             race = group[0].partition("=")[2] not in {"0", "f", "F", "false", "False", "FALSE"}
     defaults = tuple(token for name, group in inherited if name != "-p" for token in group)

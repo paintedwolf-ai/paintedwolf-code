@@ -301,9 +301,15 @@ def main(argv: list[str]) -> int:
             for ln in _assertion_detail_lines(outcome, file_name, full_name):
                 out.write(f"        {ln}\n")
 
+    for file_name, message in file_only_failures:
+        out.write(f"    {file_name} (failed to load)\n")
+        for ln in message.splitlines()[: args.lines]:
+            out.write(f"      {ln.rstrip()}\n")
+
+    file_count = len(by_file) + len(file_only_failures)
     out.write(
         f"    → {len(failed_tests)} failing test{'s' if len(failed_tests) != 1 else ''} "
-        f"across {len(by_file)} file{'s' if len(by_file) != 1 else ''}\n"
+        f"across {file_count} file{'s' if file_count != 1 else ''}\n"
     )
     if raw_path:
         out.write(f"    full log: {raw_path}\n")
