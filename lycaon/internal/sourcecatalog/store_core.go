@@ -95,7 +95,10 @@ type storeCore struct {
 	told bool
 	// swept is the epoch a whole-tree pass began at. That pass, running or
 	// published, reflects every change accepted by then.
-	swept    repochange.Epoch
+	swept repochange.Epoch
+	// sweptAt is when the last whole-tree pass began. Passes over reported paths
+	// publish too, so ValidatedAt does not say when the rest was last read.
+	sweptAt  time.Time
 	lastUsed time.Time
 	// touched records the last retention timestamp written to the file.
 	touched time.Time
@@ -207,7 +210,7 @@ func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	defer s.mu.Unlock()
 	full := s.full
 	if full {
-		s.swept = epoch
+		s.swept, s.sweptAt = epoch, s.stores.clock()
 	}
 	changed := make([]string, 0, len(s.dirty))
 	for p := range s.dirty {
@@ -215,6 +218,15 @@ func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	}
 	s.full, s.dirty = false, nil
 	return full, changed
+}
+
+// sweptAtLocked is when the published generation last read the whole tree: before
+// a pass of this process, when its file was written.
+func (s *storeCore) sweptAtLocked() time.Time {
+	if s.sweptAt.IsZero() {
+		return s.status.ValidatedAt
+	}
+	return s.sweptAt
 }
 
 // treeBusyTimeoutMS is how long a tree store writer waits for the lock.
@@ -400,10 +412,15 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 && !core.awaitingLocked() {
 		core.full = true
 	}
-	// Incomplete watcher coverage requires periodic reconciliation.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.Coverage(core.root.watchRoot()).Complete &&
-		time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
-		core.full = true
+	// A watch that cannot prove its delivery requires periodic reconciliation.
+	if !core.publishingLocked() && core.status.State == StateReady {
+		watch := repochange.Coverage(core.root.watchRoot())
+		if watch.RevalidationDue(core.sweptAtLocked(), trees.clock()) {
+			core.full = true
+			if index, ok := s.(*indexStore); ok && watch.Complete {
+				index.recheck = true
+			}
+		}
 	}
 	if !core.building && (core.full || len(core.dirty) > 0) {
 		core.startRefresh(ctx, s, trees, epoch)
