@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginework"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostidentity"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 // EntryClass is the lifecycle class of an entry under the engine config root.
@@ -76,6 +77,7 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: "trust-surfaces.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "trusted repository root declarations"},
 	{Name: "file-summaries.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "file summary model preferences"},
 	{Name: "power.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "engine power and concurrency policies"},
+	{Name: settingsoverlay.BasenameVerify, IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "device verification command preferences"},
 	{Name: "history-retention.json", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "history prune policies and schedules"},
 	{Name: "web-research-config.yaml", IsDir: false, Class: ClassDurableFile, IncludeInBackup: true, IncludeInDiagnostics: true, Reason: "user web research preferences and provider selections"},
 
@@ -101,6 +103,8 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: extpacks.DeviceLockName, IsDir: false, Class: ClassArchiveExcluded, IncludeInDiagnostics: true, Reason: "lockfile pinning locally installed extension versions"},
 	{Name: db.UpgradeRecoveryDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "pre-upgrade recovery snapshots preserved outside backups"},
 	{Name: "local-models", IsDir: true, Class: ClassArchiveExcluded, Reason: "verified local generation model store and seeded weights; excluded from backup archives"},
+	{Name: enginepaths.DecideModelsDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "decision engine model checkpoint cache; excluded from backup archives"},
+	{Name: enginepaths.SessionOutputDirName, IsDir: true, Class: ClassArchiveExcluded, Reason: "host-published command output copies outside writable session scratch"},
 	{Name: enginepaths.WorkerPlacementsFileName, IsDir: false, Class: ClassArchiveExcluded, Reason: "this device's registry of worker branch folders on other volumes; its paths mean nothing elsewhere"},
 	{Name: storeFileName + db.StoreUpgradeJournalSuffix, Class: ClassArchiveExcluded, Reason: "journal for atomic store upgrade publication; resolved under the installation lease"},
 
@@ -134,9 +138,12 @@ var configRootRegistry = []ConfigRootEntry{
 	{Name: enginepaths.VerifyDetectFileName, IsDir: false, Class: ClassLocalDataBucket, Bucket: BucketScanScratch, Reason: "detected verify commands cache file"},
 
 	// Runtime
+	{Name: clisocket.SocketName, IsDir: false, Class: ClassRuntime, Reason: "local CLI control Unix domain socket bound while the engine is running"},
 	{Name: clisocket.CompletionCacheName, IsDir: false, Class: ClassRuntime, Reason: "project names cache for CLI shell completion, rewritten as projects change"},
 	{Name: enginepaths.SSHDirName, IsDir: true, Class: ClassRuntime, Reason: "host-managed SSH mirror and per-project host keys"},
 	{Name: "locks", IsDir: true, Class: ClassRuntime, Reason: "advisory process file locks for extension installations"},
+	{Name: "action-work", IsDir: true, Class: ClassRuntime, Reason: "private staging directories for active tool invocations, reaped after process exit"},
+	{Name: "gitengine", IsDir: true, Class: ClassRuntime, Reason: "host-managed empty Git hooks directory used for isolated Git invocations"},
 	{Name: enginework.SnapshotName, IsDir: false, Class: ClassRuntime, Reason: "engine work counts kept while diagnostics.work_snapshot is on, rewritten as counts change"},
 }
 
