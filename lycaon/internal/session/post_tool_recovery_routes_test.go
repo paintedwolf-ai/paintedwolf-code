@@ -43,7 +43,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 		{"process control", policycode.SandboxTryProcessControl, "process_control", confine.SandboxRefusal{Operation: "signal", Target: "4121", Recovery: confine.RecoverProcessControl}},
 		{"host execution", policycode.SandboxTryHostExecution, "host_execution", confine.SandboxRefusal{Operation: "iokit-open", Target: "AppleUSBHostDevice", Recovery: confine.RecoverHostExecution}},
 	} {
-		for _, tool := range []string{"command", "verify"} {
+		for _, tool := range []string{"command"} {
 			for _, state := range []string{"running", "failed", "succeeded"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", tc.name, tool, state), func(t *testing.T) {
 					obs := confine.Observation{Applied: true, Running: state == "running", Refusals: confine.SandboxRefusals{
@@ -505,6 +505,7 @@ func TestAfterToolDeliversEveryUnlistedValueAndWebPageObservation(t *testing.T) 
 		}, nil)
 
 	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, raised)
+	out += facts.HostNote
 	if !facts.HasCode(policycode.RecordsValueUnknown) {
 		t.Fatalf("missing RECORDS_VALUE_UNKNOWN in facts: %v", facts.Codes)
 	}
@@ -530,6 +531,7 @@ func TestAfterToolDeliversEveryUnlistedValueAndWebPageObservation(t *testing.T) 
 			"host": "second.example.test", "bytes": "2400", "content_type": "text/html",
 		}, &api.FeedbackSubject{Kind: "host", ID: "second.example.test"})
 	pageOut, pageFacts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, pages)
+	pageOut += pageFacts.HostNote
 	if !pageFacts.HasCode(policycode.HttpRequestWebPage) {
 		t.Fatalf("missing HTTP_REQUEST_WEB_PAGE in facts: %v", pageFacts.Codes)
 	}

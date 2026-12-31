@@ -253,7 +253,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
 	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
-		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
+		Ops: workerOps, Queue: b.workerRuntime.Queue, Tasks: b.workerRuntime.Tasks, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, Workflow: b.workflows.Manager.Fanout, ComposePrompt: b.composeWorkerAssignment,
 	}); err != nil {
 		return fmt.Errorf("worker tools: %w", err)
 	}
@@ -296,11 +296,21 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return err
 	}
-	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, worker.CancelToolDeps{
+	cancelDeps := worker.CancelToolDeps{
 		Cancel:  b.workerRuntime.Cancel,
 		Workers: workerOps,
-	}); err != nil {
+	}
+	if err := worker.RegisterWorkerCancelTool(b.execution.Host.Registry, cancelDeps); err != nil {
 		return fmt.Errorf("worker_cancel tool: %w", err)
+	}
+	guard := func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
+		if err := validateWorkerRowTask(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), args); err != nil {
+			return err
+		}
+		return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
+	}
+	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {
+		return err
 	}
 	b.sessions.Manager.ProjectControl.SetOverlayPromoter(workerMergeSvc)
 	if err := worker.RegisterOverlayTools(b.execution.Host.Registry, worker.OverlayToolDeps{
@@ -326,16 +336,16 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 // and the worker assignment prompt.
 func taskToolDeps(b *serveBuilder) worker.TaskToolDeps {
 	return worker.TaskToolDeps{
-		Queue:            b.workerRuntime.Queue,
-		Agents:           b.agents.Registry,
-		Workers:          b.worker.cfg,
-		BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask,
-		WorkflowWork:     b.workflows.Manager.Fanout.WorkflowWork,
-		TaskReceipt:      b.workerRuntime.Tasks.TaskReceipt,
-		WorkerRecords:    b.boards.WorkerRecords,
-		Plan:             b.workerRuntime.Plan,
-		HeadSHA:          b.git.mgr,
-		ComposePrompt:    b.composeWorkerAssignment,
+		Queue:         b.workerRuntime.Queue,
+		Agents:        b.agents.Registry,
+		Workers:       b.worker.cfg,
+		Workflow:      b.workflows.Manager.Fanout,
+		WorkflowWork:  b.workflows.Manager.Fanout.WorkflowWork,
+		TaskReceipt:   b.workerRuntime.Tasks.TaskReceipt,
+		WorkerRecords: b.boards.WorkerRecords,
+		Plan:          b.workerRuntime.Plan,
+		HeadSHA:       b.git.mgr,
+		ComposePrompt: b.composeWorkerAssignment,
 		WebSearchEnabled: func() bool {
 			if b.boards == nil || b.boards.WebRuntime.Config == nil {
 				return true
@@ -417,7 +427,8 @@ func (b *serveBuilder) wireMCP() error {
 				Recorder: recorder, Blobs: blobstore.Store{Root: b.storage.Directory}, Projector: captureProjector,
 				Progress: b.sessions.Manager.Coordinator.Guards, Sessions: b.storage.Sessions.Sessions,
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
-				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
+				UnreadMessages: b.boards.WorkerMessages.Unread,
+				SourceRuns:     b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 			}); err != nil {
 				return err

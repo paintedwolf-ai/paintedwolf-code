@@ -40,7 +40,6 @@ var (
 		"state_start",
 		"submit_verdict",
 		"update_progress",
-		"verify",
 		"view_image",
 		"view_video",
 		"wait",
@@ -127,7 +126,6 @@ var (
 		"command",
 		"python",
 		"terminal_open",
-		"verify",
 	}
 
 	// Path grants match path predicates.
@@ -149,7 +147,6 @@ var (
 		"render_view",
 		"scan_pack",
 		"terminal_open",
-		"verify",
 		"view_image",
 		"view_video",
 	}

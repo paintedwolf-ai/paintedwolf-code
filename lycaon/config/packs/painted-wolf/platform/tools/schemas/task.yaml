@@ -83,7 +83,7 @@ schema:
       maxLength: 64
       description: "Unique name (defaults to agent name)."
     files:
-      description: "Focus files; bare paths or `@label/path`."
+      description: "Focus files; bare paths or `@label/path`. Omit to use a planned leg's files; `[]` for none."
       type: array
       maxItems: 12
       items:

@@ -34,7 +34,6 @@ const UnlistedExternalProcessWrites = "external_process_writes"
 
 // ProgramOutcome is the command tool's result for a settled program.
 type ProgramOutcome struct {
-	ResultVersion            int                              `json:"result_version,omitempty"`
 	Outcome                  string                           `json:"outcome,omitempty"`
 	ProgramID                string                           `json:"program_id"`
 	DetailRef                string                           `json:"detail_ref"`
@@ -91,12 +90,21 @@ type ProgramRefusal struct {
 	DeliveryFailure *toolexecution.ProgramRefusalDeliveryFailure `json:"delivery_failure,omitempty"`
 }
 
-// ProgramVerification binds a verdict to the complete submitted program.
+// Verification scopes: the whole program, or what its verify commands judged.
+const (
+	verificationScopeProgram = "program"
+	verificationScopeCheck   = "check"
+)
+
+// ProgramVerification is the verdict of a program's checks, and the decision on
+// the progress row they answer.
 type ProgramVerification struct {
-	Scope     string `json:"scope"`
-	ProgramID string `json:"program_id"`
-	SourceRef string `json:"source_ref"`
-	Verdict   string `json:"verdict"`
+	Scope       string `json:"scope"`
+	ProgramID   string `json:"program_id"`
+	SourceRef   string `json:"source_ref"`
+	Verdict     string `json:"verdict"`
+	ObjectiveID string `json:"objective_id,omitempty"`
+	Decision    string `json:"decision,omitempty"`
 }
 
 // ProgramExecutionOutcome identifies a child without repeating its output body.
@@ -136,11 +144,11 @@ type receiptFacts struct {
 	cpuUnmeasured bool
 	sourceWindow  *hostcmd.SourceWindow
 	drafts        toolcontract.LaunchDrafts
-	resultVersion int
 	unlisted      []string
 	// verified reserves the verification verdict a settled verification run
 	// states after publication.
 	verified bool
+	checks   *programChecks
 	// backgroundJobs reserves the handoffs of jobs the call leaves running,
 	// which are registered once the call returns.
 	backgroundJobs []ProgramBackgroundJob
@@ -151,7 +159,6 @@ func (f receiptFacts) apply(out *ProgramOutcome) {
 	out.CPUTimeUnmeasured = f.cpuUnmeasured
 	out.SourceWindow = f.sourceWindow
 	out.LaunchDrafts = f.drafts
-	out.ResultVersion = f.resultVersion
 	out.UnlistedEffects = f.unlisted
 }
 
@@ -161,18 +168,22 @@ func (f receiptFacts) reserveVerification(out *ProgramOutcome) {
 	if !f.verified {
 		return
 	}
-	var widest string
-	for _, v := range api.AllVerificationObservedVerdictValues() {
-		if verdict := string(v); len(verdict) > len(widest) {
-			widest = verdict
+	out.Outcome = widest(api.AllVerificationObservedVerdictValues())
+	out.Verification = f.checks.verification(out.ProgramID, out.Outcome, api.VerificationDecision(widest(api.AllVerificationDecisionValues())))
+}
+
+func widest[T ~string](values []T) string {
+	var out string
+	for _, value := range values {
+		if len(value) > len(out) {
+			out = string(value)
 		}
 	}
-	out.Outcome = widest
-	out.Verification = programVerification(out.ProgramID, widest)
+	return out
 }
 
 func programVerification(programID, verdict string) *ProgramVerification {
-	return &ProgramVerification{Scope: "program", ProgramID: programID, SourceRef: invocation.ProgramSourceReference(programID), Verdict: verdict}
+	return &ProgramVerification{Scope: verificationScopeProgram, ProgramID: programID, SourceRef: invocation.ProgramSourceReference(programID), Verdict: verdict}
 }
 
 // share is the inline budget the changed files take from total beside present
@@ -394,20 +405,10 @@ func reWindowProgramStream(ctx context.Context, run *programRun, output *screene
 	if budget < 1 {
 		budget = 1
 	}
-	program := run.root.Identity.ProgramID
-	reference := "output:program:" + program + ":" + output.name
-	outputPath := "$output/" + program + "." + output.name
-	complete := !output.stream.truncated && output.spill.Complete
-	sub := output.sample.shrink(budget)
-	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
-	if err != nil {
+	if err := output.deliver(ctx, run, output.sample.Shrink(budget)); err != nil {
 		return err
 	}
-	window.Limit = outputDeliveryLimit(output.spill.Failure)
 	output.budget = budget
-	output.inline = inline
-	output.window = window
-	output.ranges = ranges
 	return nil
 }
 

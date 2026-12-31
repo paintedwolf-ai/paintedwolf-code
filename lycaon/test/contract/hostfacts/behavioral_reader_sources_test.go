@@ -71,7 +71,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_git_commit":                      "derived_capability",
 	"can_git_bisect":                      "derived_capability",
 	"can_command_file_search":             "derived_capability",
-	"can_command_project_tags":            "derived_capability",
 	"can_request_git_read":                "derived_capability",
 	"can_request_git_commit":              "derived_capability",
 	"can_request_git_bisect":              "derived_capability",
@@ -122,7 +121,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"secret_process_env_admitted":      "catalog_and_runner",
 	"tool_check_scan_drilldown_tools":  "catalog_and_runner",
 	"tool_check_survey_tools":          "catalog_and_runner",
-	"tool_check_verify_tools":          "catalog_and_runner",
 	"tool_check_write_tools":           "catalog_and_runner",
 
 	// Role-disjoint coordinator/worker scalars.
@@ -630,7 +628,7 @@ func TestReaderProjectedProgramCapabilitiesAndVisualProducer(t *testing.T) {
 				if connect {
 					fields["loopback_connect"] = map[string]any{"type": "object"}
 				}
-				offered := []string{"verify"}
+				offered := []string{"command"}
 				if visual {
 					offered = append(offered, "render_view")
 				}
@@ -639,7 +637,7 @@ func TestReaderProjectedProgramCapabilitiesAndVisualProducer(t *testing.T) {
 					Declared:  true,
 					Offered:   offered,
 					ProjectedSchemas: map[string]map[string]any{
-						"verify": {"type": "object", "properties": map[string]any{
+						"command": {"type": "object", "properties": map[string]any{
 							"capability_request": map[string]any{"type": "object", "properties": fields},
 						}},
 					},

@@ -151,7 +151,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 	testutil.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, profiles)
 	registry := tools.NewDefaultRegistry()
-	for _, name := range []string{"code_rewrite", "command", "verify"} {
+	for _, name := range []string{"code_rewrite", "command"} {
 		contract, _ := toolcontract.Lookup(name)
 		testutil.FailErr(t, "register "+name, registry.RegisterDefinition(tools.Definition{
 			Meta:     tools.ToolMeta{Name: name, ArgsSchema: map[string]any{"type": "object"}},
@@ -164,7 +164,6 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 	executor := NewExecutor(NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), nil), registry, "implement")
 	executor.programEntries = map[string]func(map[string]any) bool{
 		"command": nil,
-		"verify":  func(map[string]any) bool { return false },
 	}
 
 	reach := func(profile, surface string) func(string) bool {
@@ -194,9 +193,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		profile, tool string
 		wantAllowed   bool
 	}{
-		{"implement", "verify", true},
-		{"explore_readonly", "verify", false},
-		{"editor_file", "verify", false},
+		{"implement", "command", true},
 		{"web_research", "command", false},
 	} {
 		_, err := executor.Invoke(t.Context(), tc.tool, map[string]any{"command": "true"}, tools.ToolContext{

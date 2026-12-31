@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestHandlesRunningHoldsUntilTerminalReportPublishesAndEmitsValueFreePhase(t *testing.T) {
@@ -106,6 +108,7 @@ func TestProcessReportIsSavedByALaterPass(t *testing.T) {
 	f := &completionFixture{}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	service := newCompletionFixtureService(t, f)
+	service.SetWatches(watch.NewStore(service.database, testutil.NewFakeClock(time.Now()), watch.ProjectRootAuthority(service.database)))
 
 	_, err := service.database.ExecContext(t.Context(), `
 		CREATE TRIGGER fail_command_completions_insert

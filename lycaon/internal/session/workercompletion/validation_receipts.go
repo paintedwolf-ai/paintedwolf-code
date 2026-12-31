@@ -15,7 +15,10 @@ func (proof WorkerCompletionProof) matchesProject(r WorkerInvocationReceipt) boo
 	if proof.DeclaredCommand == nil || strings.TrimSpace(*proof.DeclaredCommand) == "" {
 		return false
 	}
-	return r.Cwd == "." && commandsurface.SameCommandLine(r.Command, *proof.DeclaredCommand)
+	if r.Cwd != "." {
+		return false
+	}
+	return r.IsCheck && r.Command == "" || commandsurface.SameCommandLine(r.Command, *proof.DeclaredCommand)
 }
 
 // Pin the job's checks before choosing which obligation each one answers.
@@ -27,7 +30,7 @@ func (proof WorkerCompletionProof) recordedCheck(r WorkerInvocationReceipt) bool
 		return proof.Verification.Valid() && proof.Verification.Method == verification.Inspection
 	}
 	return r.Verdict != "" && toolcontract.IsClass(r.Tool, toolcontract.ClassProgramExecution) &&
-		(r.IsCheck || r.Tool == toolcontract.ToolVerify || proof.matchesProject(r))
+		(r.IsCheck || proof.matchesProject(r))
 }
 
 func (proof WorkerCompletionProof) supportsValidation(r WorkerInvocationReceipt) bool {
@@ -40,7 +43,7 @@ func (proof WorkerCompletionProof) supportsValidation(r WorkerInvocationReceipt)
 		}
 	}
 	if proof.DeclaredCommand == nil {
-		return r.Tool == toolcontract.ToolVerify
+		return r.IsCheck
 	}
 	return strings.TrimSpace(*proof.DeclaredCommand) == "" || proof.matchesProject(r)
 }

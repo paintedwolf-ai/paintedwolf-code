@@ -430,8 +430,8 @@ func TestCommandCompletionDigestIncludesGitTransportAndEffectCertainty(t *testin
 	if !released {
 		t.Fatal("HandleCommandCompletion did not invoke ReleaseNotices")
 	}
-	if len(f.captures) != 1 || f.captures[0].Command != "git push origin main" {
-		t.Fatalf("source run captures = %+v, want 1 git push capture", f.captures)
+	if len(f.captures) != 0 {
+		t.Fatalf("a program's completion recorded its run again: %+v", f.captures)
 	}
 	report, ok := service.Report("session", "bg-git")
 	if !ok {

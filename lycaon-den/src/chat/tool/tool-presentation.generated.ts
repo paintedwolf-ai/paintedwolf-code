@@ -174,7 +174,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   terminal_send: [],
   terminal_snapshot: ["caption"],
   update_progress: ["replace", "add", "update", "remove", "acknowledge_results"],
-  verify: ["command"],
   view_image: ["path"],
   view_video: ["path"],
   wait: ["reason"],
@@ -213,7 +212,6 @@ export const TOOL_CARD_KINDS: Readonly<Record<string, ToolCardKind>> = {
   python: "command",
   read: "read",
   skills_read: "skill",
-  verify: "command",
   write: "write",
 };
 
@@ -345,7 +343,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   terminal_send: "Terminal session",
   terminal_snapshot: "Terminal session",
   update_progress: "Update progress",
-  verify: "Run checks",
   view_image: "View image",
   view_video: "View video",
   wait: "Wait",
@@ -438,7 +435,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   terminal_read: "Reading terminal…",
   terminal_send: "Sending to terminal…",
   terminal_snapshot: "Snapshotting terminal…",
-  verify: "Running tests…",
   view_image: "Viewing image…",
   view_video: "Viewing video…",
   wait: "Waiting…",
@@ -470,7 +466,6 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "instruct_worker",
   "python",
   "task",
-  "verify",
   "wait",
 ] as const;
 
@@ -487,7 +482,6 @@ export const TOOL_PROGRAM_ACTIVITY: Readonly<Record<string, ToolProgramActivity>
   command: "form",
   summarize: "form",
   survey_repo: "form",
-  verify: "plain",
 };
 
 /** Tools that browse deferred tool or skill catalogs. */
@@ -548,7 +542,6 @@ export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   git_compare: "pair",
   page_act: "page_act",
   recall: "recall",
-  verify: "command_pipeline",
   wait: "wait",
 };
 
@@ -568,6 +561,7 @@ export const TOOL_RETIREMENT_SUCCESSORS: Readonly<Record<string, string>> = {
   plan_append_review_evidence: "submit_verdict",
   request_budget: "complete_leg",
   state_update: "workflow_advance",
+  verify: "command",
 };
 
 export type ToolActivityRole =
@@ -578,7 +572,6 @@ export type ToolActivityRole =
   | "endpoint"
   | "inspection"
   | "process"
-  | "automated_test"
   | "interface_test"
   | "mutation"
   | "research";
@@ -591,7 +584,6 @@ export const TOOL_ACTIVITY_ROLE = {
   ENDPOINT: "endpoint",
   INSPECTION: "inspection",
   PROCESS: "process",
-  AUTOMATED_TEST: "automated_test",
   INTERFACE_TEST: "interface_test",
   MUTATION: "mutation",
   RESEARCH: "research",
@@ -606,7 +598,6 @@ export const ACTIVITY_ROLE_TIERS: Readonly<Record<ToolActivityRole, number>> = {
   endpoint: 2,
   inspection: 2,
   process: 2,
-  automated_test: 3,
   interface_test: 3,
   mutation: 3,
   research: 3,
@@ -719,7 +710,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   terminal_send: { headline: "running commands", weight: 3, role: "command" },
   terminal_snapshot: { headline: "running commands", weight: 3, role: "command" },
   update_progress: { headline: "coordinating", weight: 0, role: "coordination" },
-  verify: { headline: "checking work", weight: 6, role: "automated_test" },
   view_image: { headline: "viewing images", weight: 1, role: "inspection" },
   view_video: { headline: "viewing videos", weight: 1, role: "inspection" },
   wait: { headline: "waiting", weight: 0, role: "coordination" },

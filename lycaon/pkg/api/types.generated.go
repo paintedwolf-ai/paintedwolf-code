@@ -1585,7 +1585,7 @@ type BoardWorker struct {
 	ReadOmitted    int      `json:"read_omitted,omitempty"`
 	ChangedPaths   []string `json:"changed_paths,omitempty"`
 	ChangedOmitted int      `json:"changed_omitted,omitempty"`
-	// Repo-relative paths the worker's live round holds with handoff_reserve.
+	// Repo-relative paths held in path_reservations by the worker's live round.
 	Reservations []string `json:"reservations,omitempty"`
 }
 
@@ -2370,6 +2370,33 @@ type CommandInvokeResponse struct {
 	Error  *CommandInvokeError `json:"error,omitempty"`
 }
 
+// CommandMessageRead
+type CommandMessageRead struct {
+	WorkerID string `json:"worker_id"`
+	Seq      int64  `json:"seq"`
+	// Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+	State string `json:"state"`
+	// Command that reads this one message whole. Present when the body was cut and fits one result.
+	ReadCommand string `json:"read_command,omitempty"`
+}
+
+// CommandMessageReads Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged.
+type CommandMessageReads struct {
+	// SHA-256 of the stdout text delivered with this result.
+	StdoutDigest string               `json:"stdout_digest"`
+	Messages     []CommandMessageRead `json:"messages"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandMessageReads) MarshalJSON() ([]byte, error) {
+	type wire CommandMessageReads
+	value := wire(v)
+	if value.Messages == nil {
+		value.Messages = []CommandMessageRead{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CommandObservationStatus
 type CommandObservationStatus struct {
 	Settling bool                    `json:"settling"`
@@ -2463,7 +2490,8 @@ type CommandProgramReceipt struct {
 	// Monotonic receipt trace revision for live snapshot reconciliation.
 	ActivityRevision int64 `json:"activity_revision,omitempty"`
 	// Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence.
-	Outputs []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	Outputs      []CommandProgramOutputWindow `json:"outputs,omitempty"`
+	MessageReads *CommandMessageReads         `json:"message_reads,omitempty"`
 }
 
 // CommandProgramReceiptPage
@@ -6338,7 +6366,7 @@ type ManagedSecret struct {
 	// True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it.
 	ChatDeleted bool   `json:"chat_deleted,omitempty"`
 	Name        string `json:"name"`
-	// Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars.
+	// Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars.
 	Variable string `json:"variable,omitempty"`
 	Purpose  string `json:"purpose,omitempty"`
 	Scope    string `json:"scope"`
@@ -13212,6 +13240,8 @@ type WorkerCoverageGap struct {
 
 // WorkerDecisionRequest
 type WorkerDecisionRequest struct {
+	// Host-assigned durable identifier for this worker decision request
+	DecisionID     string             `json:"decision_id,omitempty"`
 	WorkerID       string             `json:"worker_id"`
 	ChildSessionID string             `json:"child_session_id"`
 	Question       string             `json:"question"`
@@ -13351,8 +13381,10 @@ type WorkerHistoryMessage struct {
 	Read      bool                   `json:"read"`
 	ReadState WorkerMessageReadState `json:"read_state"`
 	// When the recipient's model read the complete body; absent until read.
-	ReadAt    string `json:"read_at,omitempty"`
-	CreatedAt string `json:"created_at"`
+	ReadAt string `json:"read_at,omitempty"`
+	// Why the message could not be shown whole when read_state is blocked.
+	BlockedReason WorkerMessageBlockReason `json:"blocked_reason,omitempty"`
+	CreatedAt     string                   `json:"created_at"`
 }
 
 // WorkerHistoryResponse

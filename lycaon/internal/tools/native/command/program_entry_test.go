@@ -608,7 +608,7 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 		testutil.FailErr(t, "compile profile effects", err)
 		deniedBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
 			ID:             "sed_denied",
-			Tools:          map[string]bool{"command": true, "verify": true},
+			Tools:          map[string]bool{"command": true},
 			DenyTools:      []string{"sed"},
 			CommandEffects: classes,
 		}})
@@ -635,12 +635,10 @@ func TestProgramRuntimeOutputWindowFollowsActorSedAdmission(t *testing.T) {
 		testutil.FailErr(t, "write fixture file", os.WriteFile(filepath.Join(f.Dir, "big.txt"), []byte(payload), 0o644))
 		f.Context = func(_ string, tc *tools.ToolContext) {
 			tc.Host.ModelContextWindow = 16384
-			tc.Turn.TurnOfferedToolNames = []string{"verify"}
+			tc.Turn.TurnOfferedToolNames = []string{"recall"}
 		}
-		out, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "external -- /bin/cat big.txt"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return f.Runtime.Run(ctx, "verify", args, tc)
-		})
-		testutil.FailErr(t, "run verify cat big.txt without command offered", err)
+		out, err := f.call(t, t.Context(), "external -- /bin/cat big.txt")
+		testutil.FailErr(t, "run cat big.txt without command offered", err)
 		res := decodeOutcome(t, out)
 		if !strings.Contains(res.Stdout, "$output/") {
 			t.Fatalf("expected saved path preserved when command is unoffered, got:\n%s", res.Stdout)

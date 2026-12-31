@@ -57,6 +57,20 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 	})
 }
 
+// RecordUnkeptSpecials names the pipes and sockets of a canceled copied worker whose other changes
+// checkpointID holds. Nothing can keep them, so without the record they would vanish unnamed.
+func (c *Coordinator) RecordUnkeptSpecials(workerID, viewID, checkpointID string, specials []layeredfs.QualifiedPath) error {
+	if len(specials) == 0 {
+		return nil
+	}
+	_, err := preserveInQuarantine(c, InterruptedWorkingRecord{
+		WorkerID: workerID, ViewID: viewID, BaseCheckpointID: checkpointID, InterruptedPhase: PhaseRelease, Diagnostic: onlySpecialsDiagnostic,
+	}, func(string) (salvagedWork, error) {
+		return salvagedWork{op: "cancel", paths: specials, unkept: specials}, nil
+	})
+	return err
+}
+
 // PreserveWholeWorkingTree retains a canceled tree whose changes cannot be listed, so nothing
 // can say which paths matter. The record says the scope is unknown.
 func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree string) (*InterruptedWorkingRecord, error) {

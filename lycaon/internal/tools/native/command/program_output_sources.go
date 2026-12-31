@@ -20,10 +20,12 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
+	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 )
 
-func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *sourceMappingBuffer {
-	out := newSourceMappingBuffer(ctx, run.memory)
+func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *commandprogram.MappingBuffer {
+	out := commandprogram.NewMappingBuffer(ctx, run.memory)
 	if len(mappings) == 0 || streamLen <= 0 {
 		return out
 	}
@@ -46,7 +48,7 @@ func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder
 		out.Append(m)
 	}
 	for _, m := range mappings {
-		if out.disabled {
+		if out.Closed() {
 			break
 		}
 		if prevProg, prevStream, ok := parseOutputSource(m.Source.SourceID, outputDir); ok && recorder != nil {
@@ -125,7 +127,7 @@ func (r *ProgramRuntime) commitStreamSourceDeliveries(ctx context.Context, run *
 		if err != nil || proj == nil {
 			continue
 		}
-		for _, group := range groupNumberedDeliveries(proj.Mappings) {
+		for _, group := range evidence.GroupDeliveries(messagereads.Without(proj.Mappings)) {
 			var lines []evidence.DeliveredLine
 			for _, m := range group {
 				streamStart, streamEnd := winStart+m.OutputStartByte, winStart+m.OutputEndByte
@@ -167,20 +169,10 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 	if credited[first.Source.SourceID] {
 		return
 	}
-	var delivered []byte
-	merged := first
-	merged.OutputStartByte = 0
-	for i, line := range lines {
-		if line.Mapping.PrintedLine != 0 || line.Mapping.Source != first.Source {
-			return
-		}
-		if i > 0 && (line.Mapping.SourceStartByte != merged.SourceEndByte || line.Mapping.OutputStartByte != lines[i-1].Mapping.OutputEndByte) {
-			return
-		}
-		delivered = append(delivered, line.Bytes...)
-		merged.SourceEndByte = line.Mapping.SourceEndByte
+	merged, delivered, ok := evidence.JoinRecordFragments(lines)
+	if !ok {
+		return
 	}
-	merged.OutputEndByte = int64(len(delivered))
 	last := lines[len(lines)-1].Mapping
 	deliveryID := fmt.Sprintf("%s:%d:%d", ref, first.OutputStartByte, last.OutputEndByte)
 	obs, err := evidence.ConfirmDeliveredRecord(relName, identity, string(rel.Evidence.Kind), first.Source, delivered, merged, responseID, deliveryID)
@@ -211,27 +203,6 @@ func tagRecordDelivery(run *programRun, reference, relation, identity string) {
 		Handle:   handle,
 		Coverage: hostmarker.FormatRecordCoverage(relation, identity),
 	})
-}
-
-// groupNumberedDeliveries joins consecutive numbered lines of one source. Every other
-// mapping stands alone.
-func groupNumberedDeliveries(mappings []toolcontract.StreamSourceMapping) [][]toolcontract.StreamSourceMapping {
-	var groups [][]toolcontract.StreamSourceMapping
-	for _, m := range mappings {
-		if n := len(groups); n > 0 {
-			last := groups[n-1][len(groups[n-1])-1]
-			if m.PrintedLine != 0 && last.PrintedLine+1 == m.PrintedLine && last.Source == m.Source && last.SourceEndByte == m.SourceStartByte {
-				groups[n-1] = append(groups[n-1], m)
-				continue
-			}
-			if m.PrintedLine == 0 && last.PrintedLine == 0 && strings.HasPrefix(m.Source.SourceID, "record:") && last.Source == m.Source && last.SourceEndByte == m.SourceStartByte && last.OutputEndByte == m.OutputStartByte {
-				groups[n-1] = append(groups[n-1], m)
-				continue
-			}
-		}
-		groups = append(groups, []toolcontract.StreamSourceMapping{m})
-	}
-	return groups
 }
 
 // commitSourceDelivery records one delivered window as one observation.

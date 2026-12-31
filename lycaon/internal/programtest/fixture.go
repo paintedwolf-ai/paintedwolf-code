@@ -176,7 +176,7 @@ func New(t testing.TB, options Options) *Fixture {
 	}
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
 	testutil.FailErr(t, "compile profile effects", err)
-	profileTools := map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true, "wait": true}
+	profileTools := map[string]bool{"command": true, "code_rewrite": true, "wait": true}
 	for _, name := range options.Tools {
 		profileTools[name] = true
 	}

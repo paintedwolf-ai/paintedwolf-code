@@ -331,10 +331,6 @@ func progressDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Progress.VerifyRequired }),
 		bindScalar(KeyVerifierPass, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Progress.VerifierPass }),
-		bindScalar(KeyVerifyHasCommand, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Progress.VerifyHasCommand }),
-		bindScalar(KeyVerifyDeclared, srcLedger, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Progress.VerifyDeclared }),
 	}
 }
 
@@ -459,6 +455,8 @@ func executionDomainBindings() []domainFactBinding {
 	return []domainFactBinding{
 		bindScalar(KeyConfineApplied, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.ConfineApplied }),
+		bindScalar(KeyCheckUnverifiable, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Execution.CheckUnverifiable }),
 		bindScalar(KeyNetworkMode, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.NetworkMode }),
 		bindScalar(KeyDenialSubject, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,

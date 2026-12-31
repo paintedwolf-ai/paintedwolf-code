@@ -163,7 +163,6 @@ type ActivityRole string
 const (
 	RoleInterfaceTest ActivityRole = "interface_test"
 	RoleEndpoint      ActivityRole = "endpoint"
-	RoleAutomatedTest ActivityRole = "automated_test"
 	RoleMutation      ActivityRole = "mutation"
 	RoleInvestigation ActivityRole = "investigation"
 	RoleCommand       ActivityRole = "command"
@@ -184,7 +183,6 @@ var activityRoleTiers = map[ActivityRole]int{
 	RoleProcess:       2,
 	RoleCoordination:  2,
 	RoleResearch:      3,
-	RoleAutomatedTest: 3,
 	RoleMutation:      3,
 	RoleInterfaceTest: 3,
 }

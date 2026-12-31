@@ -379,7 +379,6 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 				{ID: "setup-2", Name: "command", Args: map[string]any{"command": "cat notes.txt"}},
 			}},
 		{covers: "code_rewrite", tool: "code_rewrite", args: map[string]any{"pattern": "Old", "rewrite": "New", "path": "a.go"}},
-		{covers: "verify", tool: "verify", args: map[string]any{"command": "go mod init example.com/verify"}},
 		{covers: "terminal_open", tool: "terminal_open", args: map[string]any{"command": "go mod init example.com/terminal"}},
 	}
 }
@@ -579,7 +578,6 @@ func promptDeciding(t *testing.T, s *commandProgramSession, decide func(*testing
 var readOnlyUnofferedTools = map[string]bool{
 	"restore_version": true,
 	"code_rewrite":    true,
-	"verify":          true,
 	"terminal_open":   true,
 }
 
@@ -654,7 +652,7 @@ func describeWitness(t *testing.T, s *commandProgramSession, w refusalWitness) s
 
 // programEntry reports a tool whose result is a command program outcome.
 func programEntry(tool string) bool {
-	return tool == "command" || tool == "verify" || tool == "code_rewrite" || tool == "summarize" || tool == "survey_repo"
+	return tool == "command" || tool == "code_rewrite"
 }
 
 func findWitnessResult(t *testing.T, s *commandProgramSession) (*wire.ToolResult, bool) {

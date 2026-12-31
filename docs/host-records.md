@@ -28,6 +28,8 @@ The distinction is between a gap and a refusal. A gap accompanies the rows that 
 
 A hidden row is reported as withheld, never as which row or how many. A scan that a statement reaches through a join or a subquery was not named, so one without a result is a gap. A statement about a folder's findings rests on one rule: every scanner that a scan pass owes the folder, and the folder itself, has a result that covers it, or there is a gap. A scanner that still runs or waits for its turn is `settling`. One that failed, was canceled or never began is `not_completed`, until a later scan covers what it should have covered; a scan of one file never replaces a scan of the folder, and a scan that a later pass takes over counts from that pass. A scan that was replaced by an equal one owes nothing itself; the replacement answers for it. A join that reaches only the replaced scan is therefore empty without a gap once the replacement has its result; `replacement_scan_id` in `scan_runs` names the scan to ask. A scanner that is no longer selected for the folder owes nothing. The accounting of a workflow run is about the passes that its scans belong to, also a later pass that took one of them over: a scanner without a result in these passes, or a failed scan of the run outside every pass, such as that of a landed change, stays a gap there, even when another pass has covered the folder since. A folder that was never scanned as a whole is `not_started`. The rule holds for counts per pass as well.
 
+A dependency finding keeps its scanned package. Only a lock file with the same bytes in the current project view can connect it to the names the project imports. Each locked source has its own dependencies. A missing package or snapshot leaves the other findings usable.
+
 A NULL is a statement too. An unknown author is NULL and not a guess. So is the folder of a path that a worker holds or worked on when the host cannot tell it: the task is no longer recorded, its folder is no longer in the project, or the path lies in no folder of the project. A plain path whose task or folder is no longer recorded is shown to everyone who may read the relation, because nothing says that it is out of reach. A path that lies in no folder of the project is withheld from a reader limited to some folders. A path that a review took from a scan is in the scan's folder and shown only to a reader who may read the file. Where a relation lists the lines of a file, the lines without a recorded author are rows too, with the author `unknown`: they were written before the history began, or a change from outside the app replaced them. A removed line has no author, because the version compared does not contain it. Only a binary or empty file has no lines; text whose encoding the host cannot decode is a gap. A last line that only gained or lost its newline appears as removed and added with the same text.
 
 ## Evidence and trust
@@ -35,6 +37,12 @@ A NULL is a statement too. An unknown author is NULL and not a guess. So is the 
 A row that reaches the model unchanged, with the columns that identify it, counts as having been read, as the same record does through a tool. An aggregate, a view, a cut value or a changed one does not. The host then offers the query that would.
 
 Output is marked as untrusted when a statement reads a declared column whose row holds text that the host did not write.
+
+## Workers and messages
+
+`INSERT INTO workers` starts a worker, and an update that sets `stop` stops one. The rows and the worker tools use one service with the same rules, and a session writes the rows only where its profile has the tool that does the same ([Authorization](authorization.md#approval-pipeline)). A worker, its job and its first round are one transaction, and a commit with several rows starts all of its workers or none.
+
+A worker's message is read once a model request that carried its whole body was answered. The host places outstanding messages in the next request, and a query of `worker_rounds` counts for the rows that kept their identity and body through every pipe and limit. A cut message stays outstanding, and the output offers the command that reads it alone. A message withheld by secret screening is blocked until a later whole read. Waiting on `worker_rounds` or watching it never reads a message.
 
 ## Cost
 

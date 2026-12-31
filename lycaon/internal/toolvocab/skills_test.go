@@ -448,7 +448,7 @@ func TestSkillRejectsUnknownAnyOfToolsMember(t *testing.T) {
 func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *testing.T) {
 	profiles := []sandbox.ToolProfile{{
 		ID:    "worker",
-		Tools: map[string]bool{"ask_user": true, "verify": true},
+		Tools: map[string]bool{"ask_user": true, "terminal_open": true},
 	}}
 	makeAskSchema := func(enumVals []any) map[string]any {
 		return map[string]any{
@@ -488,16 +488,16 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 	})
 	testutil.FailErr(t, "narrowAsk reader", err)
 
-	wideVerify, err := prompts.NewReader(prompts.HostFacts{
+	wideTerminal, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"verify"}, map[string]bool{"verify": true}),
+		Offered:   readerDeclaredOffer(profiles, "worker", []string{"terminal_open"}, map[string]bool{"terminal_open": true}),
 		ProjectedSchemas: map[string]map[string]any{
-			"verify": {
+			"terminal_open": {
 				"type": "object",
 				"properties": map[string]any{
 					"capability_request": map[string]any{
@@ -509,21 +509,21 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 		},
 		Declared: true,
 	})
-	testutil.FailErr(t, "wideVerify reader", err)
-	narrowVerify, err := prompts.NewReader(prompts.HostFacts{
+	testutil.FailErr(t, "wideTerminal reader", err)
+	narrowTerminal, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Offered:   readerDeclaredOffer(profiles, "worker", []string{"verify"}, map[string]bool{"verify": true}),
+		Offered:   readerDeclaredOffer(profiles, "worker", []string{"terminal_open"}, map[string]bool{"terminal_open": true}),
 		ProjectedSchemas: map[string]map[string]any{
-			"verify": {"type": "object", "properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}}},
+			"terminal_open": {"type": "object", "properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}}},
 		},
 		Declared: true,
 	})
-	testutil.FailErr(t, "narrowVerify reader", err)
+	testutil.FailErr(t, "narrowTerminal reader", err)
 
 	for _, order := range []struct {
 		name      string
@@ -543,9 +543,9 @@ func TestSkillToolsOfferedForReaderDistinguishesProjectedSchemasBothOrders(t *te
 				Metadata: map[string]string{"host_resources": "cloud-cli"},
 			}
 			check := func(wide bool) {
-				askReader, verifyReader := narrowAsk, narrowVerify
+				askReader, verifyReader := narrowAsk, narrowTerminal
 				if wide {
-					askReader, verifyReader = wideAsk, wideVerify
+					askReader, verifyReader = wideAsk, wideTerminal
 				}
 				if got := toolvocab.SkillToolsOfferedForReader(branched, askReader); got != wide {
 					t.Fatalf("branched offered(wide=%t) = %t, want %t", wide, got, wide)
@@ -833,8 +833,8 @@ func TestProjectSkillAdmissionFollowsDeclaredNeeds(t *testing.T) {
 		{"queries messages", reader("command", command), []string{"about-nothing", "about-tables"}},
 		{"no command field", reader("command", nil), []string{"about-nothing"}},
 		{"messages denied", reader("command", command, recordrelations.SandboxKind), []string{"about-nothing"}},
-		{"holds a named tool", reader("verify", nil), []string{"about-nothing", "about-tools"}},
-		{"can ask for resources", reader("verify", resources), []string{"about-nothing", "about-resources", "about-tools"}},
+		{"holds a named tool", reader("terminal_open", nil), []string{"about-nothing", "about-tools"}},
+		{"can ask for resources", reader("terminal_open", resources), []string{"about-nothing", "about-resources", "about-tools"}},
 	} {
 		var got []string
 		for _, skill := range found {

@@ -44,12 +44,13 @@ func (e *NotAvailableError) Error() string {
 
 // Topology carries the actor's session position, lineage, sandbox, root
 // visibility and review assignment. Reach derives solely from these facts and
-// never from tool names.
+// never from tool names. JobID is the worker's running round.
 type Topology struct {
 	SessionID           string
 	RootSessionID       string
 	LegID               string
 	WorkerID            string
+	JobID               string
 	SandboxID           string
 	IsWorker            bool
 	VisibleRoots        map[string]bool
@@ -82,7 +83,9 @@ type Reach struct {
 	// Nil means all five kinds are allowed.
 	Kinds map[Kind]bool
 	// Withheld lists relations whose required tool the profile does not allow.
-	Withheld         map[Name]bool
+	Withheld map[Name]bool
+	// WriteOperations are the catalog operations that the profile grants.
+	WriteOperations  map[string]bool
 	CommandScope     CommandScope
 	RootRelations    []string
 	CommandExecution bool
@@ -144,6 +147,17 @@ func LookupRecordsCommandForm(name string) (RecordsCommandForm, bool) {
 		}
 	}
 	return RecordsCommandForm{}, false
+}
+
+// CanRead reports whether the actor may read relation name in the database that
+// serves it.
+func (r Reach) CanRead(name Name) bool {
+	rel, ok := Lookup(string(name))
+	if !ok {
+		return false
+	}
+	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
+	return allowed
 }
 
 // CanReadObject decides whether the actor may read the relation the catalog
@@ -220,17 +234,6 @@ func (top Topology) withoutRows(rel Relation) string {
 	default:
 		return OnlyCoordinatorRows
 	}
-}
-
-// CanRead reports whether the actor may read relation name in the database that
-// serves it.
-func (r Reach) CanRead(name Name) bool {
-	rel, ok := Lookup(string(name))
-	if !ok {
-		return false
-	}
-	allowed, _ := r.CanReadObject(string(name), rel.Database == RootDatabase)
-	return allowed
 }
 
 // Width is how far a read of session records goes.

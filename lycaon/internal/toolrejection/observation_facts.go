@@ -324,7 +324,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.UnknownRootLabel.String():                     "root_label",
 	policycode.RootNotAttached.String():                      "root_label",
 	policycode.VerifyCommandUndeclared.String():              "verify_command_undeclared",
-	policycode.VerifyDeclaredCommandOverride.String():        "verify_declared_command_override",
 	policycode.VerifyUnverifiable.String():                   "verify_unverifiable",
 	policycode.WebSearchDisabled.String():                    "search_disabled",
 	policycode.WebSearchHostDenied.String():                  "policy_denied",

@@ -108,8 +108,6 @@ type ToolProperties struct {
 	KeystrokeArg map[string]string `yaml:"keystroke_arg"`
 	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
 	DisplayOnlyArgs map[string][]string `yaml:"display_only_args"`
-	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
-	ProgramResultVersion map[string]int `yaml:"program_result_version"`
 }
 
 // Load reads the native tool and operation manifests as one contract set.
@@ -671,19 +669,6 @@ func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
 // ValidateDisplayOnlyArgs checks known tool names and non-empty unique display-only argument names.
 func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
 	return validateToolArgList("display_only_args", c.Properties.DisplayOnlyArgs, known)
-}
-
-// ValidateProgramResultVersion checks known tool names and positive result versions.
-func (c Config) ValidateProgramResultVersion(known func(string) bool) error {
-	for tool, version := range c.Properties.ProgramResultVersion {
-		if !known(strings.TrimSpace(tool)) {
-			return fmt.Errorf("program_result_version: unknown tool %q", tool)
-		}
-		if version < 1 {
-			return fmt.Errorf("program_result_version[%s]: version must be positive, got %d", tool, version)
-		}
-	}
-	return nil
 }
 
 // ValidateSecretReferenceSurface checks known tool names and closed surface values.
