@@ -484,6 +484,34 @@ class TestCF04K06AndCF05FeedControls(unittest.TestCase):
         res = check_change_feed(log, ans)
         self.assertEqual(res.verdict, Verdict.DEFECT, res)
 
+    def test_checker_feed_requires_distinct_compatible_logged_occurrences(self) -> None:
+        log = WriteLog(
+            clock_domain="monotonic_ns",
+            entries=(
+                WriteLogEntry(1, "monotonic_ns", 10, "edit", "a.txt", None, "h1", "h2", root_id="r1"),
+                WriteLogEntry(2, "monotonic_ns", 20, "chmod", "a.txt", None, "h2", "h2", root_id="r1"),
+            ),
+        )
+        # Both "modify" and "write" alias "edit" only; neither matches "chmod".
+        ans_conflict = ProductFeedAnswer(
+            events=(
+                FeedEvent(path="a.txt", batch_id="b1", op="modify", root_id="r1"),
+                FeedEvent(path="a.txt", batch_id="b2", op="write", root_id="r1"),
+            )
+        )
+        res_conflict = check_change_feed(log, ans_conflict)
+        self.assertEqual(res_conflict.verdict, Verdict.DEFECT, res_conflict)
+
+        # One edit alias + one broad change (compatible with chmod) matches injectively.
+        ans_ok = ProductFeedAnswer(
+            events=(
+                FeedEvent(path="a.txt", batch_id="b1", op="modify", root_id="r1"),
+                FeedEvent(path="a.txt", batch_id="b2", op="change", root_id="r1"),
+            )
+        )
+        res_ok = check_change_feed(log, ans_ok)
+        self.assertEqual(res_ok.verdict, Verdict.PASS, res_ok)
+
     def test_live_controls_feed_does_not_treat_resync_alone_as_sentinel_seen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

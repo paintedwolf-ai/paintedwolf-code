@@ -63,12 +63,19 @@ def summarize_verdict(
     reports: dict[str, FamilyReport],
     incidents: Sequence[dict[str, object]],
 ) -> tuple[bool, bool, str]:
-    """Compute (all_passed, incomplete, verdict), keeping blocked/incomplete runs distinct from defects."""
+    """Compute (all_passed, incomplete, verdict), requiring complete planned generated and edge accounting."""
     has_defect = any(r.failed > 0 or r.edge_failed > 0 for r in reports.values()) or any(
         i.get("verdict") == "DEFECT" for i in incidents
     )
-    has_incomplete = any(
-        r.inconclusive > 0 or r.blocked > 0 or r.edge_blocked > 0 for r in reports.values()
+    has_incomplete = (not reports) or any(
+        r.inconclusive > 0
+        or r.blocked > 0
+        or r.edge_blocked > 0
+        or r.executed != r.planned
+        or r.edge_executed != r.edge_planned
+        or (r.passed + r.failed + r.blocked + r.inconclusive) != r.planned
+        or (r.edge_passed + r.edge_failed + r.edge_blocked) != r.edge_planned
+        for r in reports.values()
     )
     if has_defect:
         return False, has_incomplete, "defect"
