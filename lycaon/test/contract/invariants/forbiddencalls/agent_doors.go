@@ -361,7 +361,6 @@ var promptReader = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/prompts/reader.go:readerProfileHeldSet", Reason: "composes the command marks in the held tool set"},
-		{Call: "check", Finding: "violation", Key: "internal/prompts/reader_test.go:TestReaderHeldComposesOfferedToolsAndReachMarks", Reason: "computes the expected marks for the held set"},
 		{Call: "check", Finding: "violation", Key: "internal/toolcontract/command_reach.go:ReachMarks", Reason: "defines the mark set shared with the prompt reader"},
 	},
 	Check: func(r *invariants.Run) {
