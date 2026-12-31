@@ -402,7 +402,7 @@ describe("home launch persistence", () => {
       chips: [chip],
       updatedAt: 1,
     });
-    await saveComposition(record);
+    await saveComposition(record, null);
     expect(outbox.manifest().composition?.chips).toEqual([chip]);
   });
 

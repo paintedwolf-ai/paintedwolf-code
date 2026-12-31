@@ -43,9 +43,11 @@ type State = {
   foregroundLaunchId?: string;
 };
 
+export type CompositionContent = Pick<CompositionRecord, "text" | "mode" | "chips">;
+
 type PendingCompositionWrite =
-  | { kind: "save"; composition: CompositionRecord; base?: Pick<CompositionRecord, "text" | "mode" | "chips"> }
-  | { kind: "clear"; id?: string; maxRevision?: number; expected?: Pick<CompositionRecord, "text" | "mode" | "chips"> };
+  | { kind: "save"; composition: CompositionRecord; base: CompositionContent | null }
+  | { kind: "clear"; id?: string; maxRevision?: number; expected: CompositionContent | null };
 
 const [state, setState] = createStore<State>({ loaded: false, records: {}, runtime: {} });
 

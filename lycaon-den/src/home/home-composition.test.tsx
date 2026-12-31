@@ -2,7 +2,7 @@ import { createRoot, flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 import { createHomeComposition } from "./home-composition.ts";
 import type { CompositionRecord } from "./launch/home-launch-model.ts";
-import { loadHomeLaunches, saveComposition } from "./launch/home-launches.ts";
+import { loadHomeLaunches, saveComposition, submitHomeLaunch } from "./launch/home-launches.ts";
 import { memoryHomeOutbox } from "./launch/home-outbox-memory.ts";
 import { flushHomeLaunchWrites, resetHomeLaunchesForTest } from "../test/home-launch-fixture.ts";
 
@@ -74,7 +74,7 @@ it("preserves a competing draft across mounted take, queued persistence, and rel
       chips: [],
       updatedAt: 1_700_000_000_010,
     };
-    await saveComposition(competing);
+    await saveComposition(competing, null);
 
     // Wait past paint and flush all outbox writes; competing draft must survive reload.
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -125,7 +125,7 @@ it("scopes explicit clears to the active draft identity without wiping a newer c
       mode: "agent",
       chips: [],
       updatedAt: 1_700_000_000_020,
-    });
+    }, null);
 
     flush(() => composition.setText(""));
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -138,6 +138,146 @@ it("scopes explicit clears to the active draft identity without wiping a newer c
     // Editing again still persists the new draft cleanly.
     flush(() => composition.setText("Recovered local edit"));
     await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Recovered local edit"));
+  } finally {
+    dispose();
+    await flushHomeLaunchWrites();
+  }
+});
+
+it("keeps both windows' changes when two windows restore one draft and each edits once, then lets a follow-up edit advance past stored revision", async () => {
+  const saved: CompositionRecord = {
+    id: "shared-draft",
+    revision: 1,
+    text: "Original shared draft",
+    mode: "agent",
+    chips: [],
+    updatedAt: 1_700_000_000_001,
+  };
+  const outbox = memoryHomeOutbox({ format: 1, revision: 1, launches: [], composition: saved });
+  resetHomeLaunchesForTest(outbox);
+
+  const w1 = createRoot((dispose) => ({
+    composition: createHomeComposition({ mode: () => "agent" }),
+    dispose,
+  }));
+  const w2 = createRoot((dispose) => ({
+    composition: createHomeComposition({ mode: () => "agent" }),
+    dispose,
+  }));
+  try {
+    await w1.composition.restore(saved);
+    await w2.composition.restore(saved);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await flushHomeLaunchWrites();
+
+    // Window 1 edits once and persists.
+    flush(() => w1.composition.setText("Window 1 edit"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Window 1 edit"));
+
+    // Window 2 edits once from the same restored base: save is refused, preserving Window 1's stored edit
+    // and keeping Window 2's local text intact.
+    flush(() => w2.composition.setText("Window 2 edit"));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await flushHomeLaunchWrites();
+    expect(outbox.manifest().composition?.text).toBe("Window 1 edit");
+    expect(w2.composition.text()).toBe("Window 2 edit");
+
+    // Window 2's next edit advances past the stored revision and persists.
+    flush(() => w2.composition.setText("Window 2 edit refined"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Window 2 edit refined"));
+  } finally {
+    w1.dispose();
+    w2.dispose();
+    await flushHomeLaunchWrites();
+  }
+});
+
+it("keeps another window's edit when a second window empties the same restored draft", async () => {
+  const saved: CompositionRecord = {
+    id: "shared-clear-draft",
+    revision: 1,
+    text: "Restored draft",
+    mode: "agent",
+    chips: [],
+    updatedAt: 1_700_000_000_002,
+  };
+  const outbox = memoryHomeOutbox({ format: 1, revision: 1, launches: [], composition: saved });
+  resetHomeLaunchesForTest(outbox);
+
+  const w1 = createRoot((dispose) => ({
+    composition: createHomeComposition({ mode: () => "agent" }),
+    dispose,
+  }));
+  const w2 = createRoot((dispose) => ({
+    composition: createHomeComposition({ mode: () => "agent" }),
+    dispose,
+  }));
+  try {
+    await w1.composition.restore(saved);
+    await w2.composition.restore(saved);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await flushHomeLaunchWrites();
+
+    flush(() => w1.composition.setText("Kept edit from window 1"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Kept edit from window 1"));
+
+    flush(() => w2.composition.setText(""));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    await flushHomeLaunchWrites();
+    expect(outbox.manifest().composition?.text).toBe("Kept edit from window 1");
+  } finally {
+    w1.dispose();
+    w2.dispose();
+    await flushHomeLaunchWrites();
+  }
+});
+
+it("stores the last text when typing quickly in one window across overlapping saves", async () => {
+  const outbox = memoryHomeOutbox();
+  resetHomeLaunchesForTest(outbox);
+  const { composition, dispose } = createRoot((dispose) => ({
+    composition: createHomeComposition({ mode: () => "agent" }),
+    dispose,
+  }));
+  try {
+    flush(() => composition.setText("a"));
+    flush(() => composition.setText("ab"));
+    flush(() => composition.setText("abc"));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    flush(() => composition.setText("abcd"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("abcd"));
+  } finally {
+    dispose();
+    await flushHomeLaunchWrites();
+  }
+});
+
+it("clears a saved draft with a trailing newline after sending it", async () => {
+  const outbox = memoryHomeOutbox();
+  resetHomeLaunchesForTest(outbox);
+  const { composition, dispose } = createRoot((dispose) => ({
+    composition: createHomeComposition({ mode: () => "agent" }),
+    dispose,
+  }));
+  try {
+    flush(() => composition.setText("Ship release\n"));
+    await vi.waitFor(() => expect(outbox.manifest().composition?.text).toBe("Ship release\n"));
+
+    const frozen = flush(composition.take);
+    const committed = vi.fn();
+    const launchId = submitHomeLaunch(
+      {
+        text: frozen.text.trim(),
+        mode: "agent",
+        chips: [],
+        compositionId: frozen.compositionId,
+        compositionRevision: frozen.compositionRevision,
+      },
+      committed,
+    );
+    await vi.waitFor(() => expect(committed).toHaveBeenCalledWith(launchId));
+    await flushHomeLaunchWrites();
+    expect(outbox.manifest().composition).toBeUndefined();
   } finally {
     dispose();
     await flushHomeLaunchWrites();
