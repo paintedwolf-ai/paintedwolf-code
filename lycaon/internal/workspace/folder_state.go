@@ -194,6 +194,10 @@ func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root stri
 		return errNoRecoveryCoordinator
 	}
 	if d != nil {
+		// Its record was out of reach when the engine started.
+		if err := endBranchWriters(ctx, root); err != nil {
+			return errors.Join(ErrBranchRetained, err)
+		}
 		if err := c.resume(coord, m.stateRoot, root, d); err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}

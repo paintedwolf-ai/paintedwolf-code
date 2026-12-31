@@ -59,7 +59,7 @@ func holdUnrecovered(trees []JobTree, reports []recovery.WorkerRuntimeReport, re
 	}
 	for _, report := range reports {
 		root, ok := roots[report.WorkerID]
-		if report.Deletable() || !ok {
+		if report.Deletable() || !ok || report.Reason == recovery.ReasonVolumeUnavailable {
 			continue
 		}
 		heldBranches.Store(root, &heldBranch{recover: func(ctx context.Context) error { return recoverHeld(ctx, root) }})
@@ -76,6 +76,10 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 	}
 	// Whoever is still recorded has ended, so this only clears the record.
 	if err := endBranchWriters(ctx, root); err != nil {
+		return err
+	}
+	// A view that engine start found is recovered as any user of its folder would.
+	if err := m.CheckFolder(ctx, root); err != nil {
 		return err
 	}
 	jobID := BranchName(root)
@@ -103,6 +107,8 @@ func (m *Manager) recoverHeldBranch(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	m.offerMaterializedBranch(root, jobID, meta)
+	if meta.folderState() == folderMaterialized {
+		m.offerMaterializedBranch(root, jobID, meta)
+	}
 	return nil
 }
