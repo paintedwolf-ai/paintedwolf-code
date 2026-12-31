@@ -247,8 +247,8 @@ func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
 		t.Fatalf("boot 2 send 5: expected view adoption to clear coverage notice, got %+v", extractObservedNotices(req5.Messages))
 	}
 	assertCoverageNoticeReceiptLaw(t, "boot 2 send 5 (view adoption removes notice)", req4, req5)
-	if _, receipts5 := req5.Provenance.History.Transition(req4.Provenance.History, req4.Provenance.History.Present); !hasOmissionNoticeReceipt(receipts5, "history:"+historyCoverageNoticeID) {
-		t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for removed %s, got %+v", historyCoverageNoticeID, receipts5)
+	if _, receipts5 := req5.Provenance.History.Transition(req4.Provenance.History, req4.Provenance.History.Present); !hasOmissionNoticeReceipt(receipts5, req4.Provenance.History.Notices[0].SourceID) {
+		t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for the removed notice, got %+v", receipts5)
 	}
 	// Plain append after view adoption emits no omission receipt and passes break ledger.
 	postViewLedger := providerwire.NewPromptCacheLedger()

@@ -13,15 +13,17 @@ import (
 
 // TurnAssemblyScratch holds ephemeral prompt assembly state for one Prompt turn.
 type TurnAssemblyScratch struct {
-	Iteration                  int
-	PromptTurnSeq              int
-	SurfaceID                  string
-	Reader                     prompts.Reader
-	PendingKickIDs             []string
-	PendingMessages            []PendingMessageRead
-	PendingWatches             inject.WatchDelivery
-	StablePrompt               string
-	StablePromptKey            string
+	Iteration       int
+	PromptTurnSeq   int
+	SurfaceID       string
+	Reader          prompts.Reader
+	PendingKickIDs  []string
+	PendingMessages []PendingMessageRead
+	PendingWatches  inject.WatchDelivery
+	StablePrompt    string
+	StablePromptKey string
+	// PrefixInputs digests, by name, the facts the system prefix was rendered from.
+	PrefixInputs               map[string]string
 	BoardBlock                 string
 	BoardKey                   string
 	BoardSurfaceID             string

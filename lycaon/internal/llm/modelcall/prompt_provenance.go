@@ -40,6 +40,12 @@ const (
 	// StandingAuthorityWorkflowSurface is a mandatory coordinator surface
 	// transition declared by the workflow definition.
 	StandingAuthorityWorkflowSurface StandingDecisionAuthority = "workflow_surface_transition"
+	// StandingAuthorityToolOffer is a change of the tools the request offers
+	// that the procedures speak of, decided outside a load of tools.
+	StandingAuthorityToolOffer StandingDecisionAuthority = "tool_offer"
+	// StandingAuthorityInputs is a change of the host facts a standing row
+	// declares it was rendered from. RequestID names them.
+	StandingAuthorityInputs StandingDecisionAuthority = "inputs_changed"
 )
 
 // PromptSourceEntry describes one logical prompt source assembled into a request.
@@ -60,6 +66,8 @@ type PromptSourceEntry struct {
 	// CacheBreakpoint records any explicit prompt-cache checkpoint placed on this
 	// source so downstream rewrite bounds stop at the last written checkpoint.
 	CacheBreakpoint api.PromptCacheTier
+	// Inputs digests, by name, the host facts a standing row was rendered from.
+	Inputs map[string]string
 }
 
 // PromptChangeReceiptKind names the typed transformation a receipt authorizes.
@@ -184,7 +192,11 @@ func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
 	}
 	if r.Kind == ReceiptStandingDecision {
 		switch StandingDecisionAuthority(r.Reason) {
-		case StandingAuthorityRequestTools, StandingAuthorityTurnLoad:
+		case StandingAuthorityInputs:
+			if r.SourceID == "" || strings.TrimSpace(r.RequestID) == "" {
+				return false
+			}
+		case StandingAuthorityRequestTools, StandingAuthorityTurnLoad, StandingAuthorityToolOffer:
 			if entry.SourceID != StandingToolProceduresSourceID || strings.TrimSpace(r.RequestID) == "" {
 				return false
 			}

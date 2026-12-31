@@ -4,9 +4,9 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // AgentsMDPolicyDelivery carries resolved policy messages and the active root.
@@ -65,7 +65,7 @@ func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery, index Agen
 	}
 	overlayRel := settingsoverlay.Rel("AGENTS.md")
 	for _, msg := range delivery.Messages {
-		rootID, path, ok := projectPolicyLocation(msg)
+		rootID, path, ok := messageview.ProjectGuidanceFile(msg)
 		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && index.RootOnly)) {
 			preHistory = append(preHistory, msg)
 			continue
@@ -73,18 +73,4 @@ func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery, index Agen
 		tail = append(tail, msg)
 	}
 	return preHistory, tail
-}
-
-func projectPolicyLocation(msg api.Message) (string, string, bool) {
-	if msg.RequestAssembly.Role != requestframe.ProjectGuidance || msg.Role != api.MessageRoleSystem ||
-		msg.Origin != api.MessageOriginProject || msg.Authority.Effective() != api.ContentAuthorityDeveloper ||
-		msg.TrustTier.Effective() != api.ContentTrustTierTrusted || len(msg.ContentParts) != 0 ||
-		msg.SourceContext == nil || len(msg.SourceContext.Locations) != 1 {
-		return "", "", false
-	}
-	loc := msg.SourceContext.Locations[0]
-	if loc.RootID == "" || loc.Path == "" {
-		return "", "", false
-	}
-	return loc.RootID, loc.Path, true
 }

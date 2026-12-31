@@ -82,6 +82,11 @@ func (e *promptSurface) renderCoordinatorStablePrompt(
 	if err != nil {
 		return "", err
 	}
+	if turn != nil {
+		if turn.PrefixInputs, err = in.inputDigests(); err != nil {
+			return "", err
+		}
+	}
 	if cached, ok := e.cache.LoadStable(sess.ID, stableKey); ok {
 		if turn != nil {
 			turn.StablePrompt = cached
