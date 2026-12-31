@@ -90,6 +90,8 @@ type WorkerTasks interface {
 	List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListSessionPage(ctx context.Context, query SessionPageQuery) (SessionPage, error)
 	ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
+	// ReadableBySession leaves out the jobs whose stored values are damaged.
+	ReadableBySession(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error)
 	ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error)
 	ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error)
 	Get(jobID string) (*api.WorkerTask, bool)

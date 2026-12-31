@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -384,6 +386,11 @@ func TestInterruptedWorkerStartKeepsOneChat(t *testing.T) {
 	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	testutil.FailErr(t, "mark parent untrusted", store.Evidence.SeedUntrustedContent(ctx, parent.ID))
+	for _, job := range []string{"job-1", "job-2"} {
+		_, err := store.DB().ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', 'do work', '', ?)`, job, testdbseed.DefaultProjectID, parent.ID, timelayout.Format(time.Now().UTC()))
+		testutil.FailErr(t, "insert "+job, err)
+	}
 	request := api.SpawnChildRequest{AgentType: "implementer", Prompt: "do work", WorkerJobID: "job-1"}
 	stored, err := store.Sessions.CreateChild(ctx, parent, request)
 	testutil.FailErr(t, "store chat", err)
