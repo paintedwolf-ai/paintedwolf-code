@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -109,39 +110,61 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 		}
 	}
 	empty := row.ID != "" && !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String))
+	recoveredForRelease := false
 	var reviewCheckpoint string
 	if empty {
 		round, found, err := workerrecords.New(s.db).RoundByJob(ctx, row.ID)
 		if err != nil {
 			return false, err
 		}
-		if row.MergeStatus.String == "" {
-			// A review reads its sealed subject (no write survey). An isolated
-			// read-only job has no merge status and is released only after a
-			// lossless clean-round survey confirms no files changed.
-			switch workerrecords.WorkspaceKindOf(task) {
-			case api.WorkerWorkspaceKindReviewedState:
-				subject, review, err := round.Subject()
-				if err != nil || !review {
+		var result api.WorkerResult
+		_ = db.UnmarshalJSON(row.ResultJson, &result)
+		inRecovery := result.ChangeReport != nil && result.ChangeReport.ChangesInRecoveryFolder
+		closedWorkspace := false
+		if result.ChangeReport != nil && result.ChangeReport.ChangesInWorkspace != "" && found && round.WorkerID != "" {
+			if wRow, wErr := s.queries.GetWorker(ctx, round.WorkerID); wErr == nil && wRow.ClosedAt.Valid && wRow.ClosedAt.String != "" {
+				closedWorkspace = true
+			}
+		}
+		if inRecovery || closedWorkspace {
+			if closedWorkspace && !inRecovery {
+				if retainer, ok := manager.(CanceledWorkRetainer); ok && task != nil && task.WorkspaceRoot != "" {
+					primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
+					if rErr := retainer.RetainCanceledWork(ctx, row.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary); rErr != nil {
+						return false, rErr
+					}
+				}
+			}
+			recoveredForRelease = true
+		} else {
+			if row.MergeStatus.String == "" {
+				// A review reads its sealed subject (no write survey). An isolated
+				// read-only job has no merge status and is released only after a
+				// lossless clean-round survey confirms no files changed.
+				switch workerrecords.WorkspaceKindOf(task) {
+				case api.WorkerWorkspaceKindReviewedState:
+					subject, review, err := round.Subject()
+					if err != nil || !review {
+						return false, workspace.ErrBranchRetained
+					}
+					reviewCheckpoint = subject.CheckpointID
+				case api.WorkerWorkspaceKindOwnFolder:
+					if task.EffectiveScope().IsWrite() {
+						return false, workspace.ErrBranchRetained
+					}
+					ok, err := cleanRound(row, false)
+					if err != nil || !ok {
+						return false, errors.Join(workspace.ErrBranchRetained, err)
+					}
+				default:
 					return false, workspace.ErrBranchRetained
 				}
-				reviewCheckpoint = subject.CheckpointID
-			case api.WorkerWorkspaceKindOwnFolder:
-				if task.EffectiveScope().IsWrite() {
-					return false, workspace.ErrBranchRetained
-				}
-				ok, err := cleanRound(row, false)
+			}
+			if holders > 1 || found {
+				ok, err := cleanRound(row, reviewCheckpoint != "")
 				if err != nil || !ok {
 					return false, errors.Join(workspace.ErrBranchRetained, err)
 				}
-			default:
-				return false, workspace.ErrBranchRetained
-			}
-		}
-		if holders > 1 || found {
-			ok, err := cleanRound(row, reviewCheckpoint != "")
-			if err != nil || !ok {
-				return false, errors.Join(workspace.ErrBranchRetained, err)
 			}
 		}
 	}
@@ -163,6 +186,9 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	}
 	root := task.WorkspaceRoot
 	release := func(proof *recovery.WorkingProof) (bool, error) {
+		if recoveredForRelease {
+			return commit()
+		}
 		if empty {
 			if projectDisconnected(root) {
 				return false, workspace.ErrBranchRetained

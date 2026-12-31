@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -83,6 +85,11 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string,
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
 		if err := retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary); err != nil {
 			return false, err
+		}
+		// Mounted views settled at startup are skipped by RetainCanceledWork;
+		// only report retained=true when a materialized tree was retained now.
+		if meta, mErr := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)); mErr == nil && meta.PreparationKind == adapter.PreparationMounted {
+			return false, nil
 		}
 		return true, nil
 	}
