@@ -21,7 +21,8 @@ var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
 var silentMutators = []invariants.Exemption{
 	// Worker rounds settle inside job completion and cancellation, which
 	// announce the job; no event payload carries a round.
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:admitRoundWithQueries", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:AdmitRound", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/rounds.go:StartWorkerRound", Reason: "starts a job's round; its AnnounceJob hook announces the job in the same transaction, and no event carries the round, the worker or its profile"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:createWorkerRow", Reason: "creates a worker for the task that starts it; the job announces its admission"},
@@ -30,7 +31,6 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:SetResultsAhead", Reason: "changes how many results a worker may deliver ahead; the roster reads worker records on each request and no event payload carries the setting"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:closeWorkerRow", Reason: "closes a worker; the roster drops it on the next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:WithdrawPlannedOfRun", Reason: "closes unstarted planned workers for a run; the roster drops them on the next request"},
-	{Call: "check", Finding: "violation", Key: "internal/workerrecords/workers.go:Discard", Reason: "rolls back a roundless worker and its create receipt when task admission fails before a job starts; no event announced the worker"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
@@ -47,7 +47,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/project/sql_registry.go:SetCover", Reason: "moves the project cover reference; session.Manager publishes the project update after visual.DesignateCover"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/gittrack.go:commitGitTransitions", Reason: "records observed git ref transitions; its projects write only allocates their source-history ordinals"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/prepared.go:commitObserved", Reason: "records observed source-ledger transitions; its projects write only allocates their source-history ordinals"},
-	{Call: "check", Finding: "violation", Key: "internal/sourceledger/reconcile.go:commit", Reason: "reconciles source-ledger state; its projects write only allocates source-history ordinals"},
+	{Call: "check", Finding: "violation", Key: "internal/sourceledger/reconcile.go:commitObservation", Reason: "reconciles source-ledger state; its projects write only allocates source-history ordinals"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/recording.go:commitRecording", Reason: "records source-ledger entries; its projects write only allocates their source-history ordinals"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/recording.go:recordBatchTx", Reason: "records a source-ledger batch; its projects write only allocates their source-history ordinals"},
 	{Call: "check", Finding: "violation", Key: "internal/sourceledger/store.go:trackFileTx", Reason: "tracks a source-ledger file; its projects write only allocates its source-history ordinal"},
@@ -111,6 +111,10 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
 
 	// Worker and workflow internal receipts and leases.
+	{Call: "check", Finding: "violation", Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "records a stop and fences the job's claims; no event payload carries either, and the job announces when it settles"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_enqueue.go:fenceJobTx", Reason: "fences a job's claims before its execution ends; no event payload carries the fence, and the job announces when it settles"},
+	{Call: "check", Finding: "violation", Key: "internal/workerrecords/stops.go:requestStop", Reason: "records the coordinator's stop, which the running worker reads on its next turn; the job announces when it settles"},
 	{Call: "check", Finding: "violation", Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
 	{Call: "check", Finding: "violation", Key: "internal/hitl/approval_operation_store.go:rollbackApprovalOperation", Reason: "takes back a prepared approval that never committed; the checkpoint keeps its state, and only the commit changes and announces it"},
 	{Call: "check", Finding: "violation", Key: "internal/workflow/persistence/verdicts.go:PrepareVerdictOperation", Reason: "prepares an internal replay/recovery receipt; the workflow transition announces atomically when the verdict commits"},

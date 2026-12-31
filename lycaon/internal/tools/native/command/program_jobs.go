@@ -434,7 +434,7 @@ func (j *SessionJobs) Wait(ctx context.Context, reference string, activity *comm
 		}
 	}
 	if own := j.Supervisor.continuedHandle(ctx); own != "" && handle == own {
-		return toolcontract.ProducerResult{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"job": reference, "word": reference, "reason": "a program can't wait for itself"})
+		return toolcontract.ProducerResult{}, projectpaths.RefuseOperandEarly("wait", "", reference, "a job other than the program that runs this command")
 	}
 	j.mu.Lock()
 	var waiter *jobWaiter

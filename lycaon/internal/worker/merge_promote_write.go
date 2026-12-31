@@ -46,7 +46,7 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	// The plan addresses jobs. The tool and its spill address settled results.
 	jobs := *out
 	handles.nameOverlaps(out)
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
+	if out.Status.IsAvailable() {
 		s.reviews.replace(jobID, nil, nil)
 	}
 	if s.Reconcile == nil {
@@ -61,7 +61,7 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	if scope == wholeResult {
 		s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, &jobs)
 	}
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
+	if out.Status.IsAvailable() {
 		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
 }

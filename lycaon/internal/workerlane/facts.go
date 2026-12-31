@@ -90,7 +90,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	}
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
-		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].CheckpointID != "" {
+		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].FileResult {
 			last = i
 			break
 		}
@@ -101,7 +101,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	f.LastResultID, f.UndoneAt = rounds[last].ResultID, undoneAt
 	for i := last; i >= 0; i-- {
 		r := rounds[i]
-		if r.CheckpointID == "" {
+		if !r.FileResult {
 			continue
 		}
 		if i != last {
@@ -144,7 +144,7 @@ func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, ch
 func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID, baseJobID string, rounds []workerrecords.Round, beforeUndo bool) error {
 	holds, err := state.Holds(ctx, root, func(checkpointID string) bool {
 		return slices.ContainsFunc(rounds, func(r workerrecords.Round) bool {
-			return r.SettledAt != "" && r.CheckpointID == checkpointID
+			return r.SettledAt != "" && r.SealedCheckpoint() == checkpointID
 		})
 	})
 	if err != nil {

@@ -29,8 +29,8 @@ type heldPreparation struct {
 	release chan struct{}
 }
 
-func (b *heldPreparation) LeasePreparedBranch(ctx context.Context, id string, generation int64, restore bool) (*worker.BranchLease, bool, error) {
-	if restore && b.entered != nil {
+func (b *heldPreparation) RestorePreparedBranch(ctx context.Context, id string, generation int64) (*worker.BranchLease, bool, error) {
+	if b.entered != nil {
 		select {
 		case <-b.entered:
 		default:
@@ -42,7 +42,7 @@ func (b *heldPreparation) LeasePreparedBranch(ctx context.Context, id string, ge
 			}
 		}
 	}
-	return b.countingBranches.LeasePreparedBranch(ctx, id, generation, restore)
+	return b.countingBranches.RestorePreparedBranch(ctx, id, generation)
 }
 
 func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
@@ -92,7 +92,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	if desc.BindingJobID != "" || desc.State != workerworkspace.StateRecovering || desc.Incarnation != "" || desc.BranchRoot != root {
 		t.Errorf("missing lane = %+v", desc)
 	}
-	res, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, desc.WorkspaceKey, "", workerworkspace.IntentRestore)
+	res, err := svc.Restore(t.Context(), owner, project.ID, sess.ID, desc.WorkspaceKey)
 	defer res.Release()
 	var fault *workerworkspace.Fault
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultUnavailable || branches.calls.Load() != 0 {
@@ -105,7 +105,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 		t.Fatalf("restored lane = %+v", desc)
 	}
 	checkJobWorkspace(t, svc, sess, id, "")
-	live, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, desc.Incarnation, workerworkspace.IntentLive)
+	live, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, desc.Incarnation)
 	testutil.FailErr(t, "open unbound folder", err)
 	live.Release()
 	if live.Lease.Root != root || live.BindingJobID != "" {
@@ -116,7 +116,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	if gone.State != workerworkspace.StateGone {
 		t.Fatalf("uncheckpointed lane = %+v", gone)
 	}
-	res, err = svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+	res, err = svc.Restore(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey)
 	res.Release()
 	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultGone || branches.calls.Load() != 0 {
 		t.Fatalf("missing checkpoint reached %d jobs, returned %v", branches.calls.Load(), err)
@@ -136,7 +136,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	svc.SetRestoreJoinHookForTest(cancel)
 	old := make(chan error, 1)
 	go func() {
-		r, err := svc.Resolve(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+		r, err := svc.Restore(t.Context(), owner, project.ID, sess.ID, first.WorkspaceKey)
 		r.Release()
 		old <- err
 	}()
@@ -156,7 +156,7 @@ func TestMissingRecordedLaneCannotRestoreAnOlderJob(t *testing.T) {
 	if cleared.Preparation != refreshed || cleared.State != workerworkspace.StateCleared || cleared.BindingJobID != "" || cleared.WorkspaceKey != first.WorkspaceKey {
 		t.Fatalf("cleared lane = %+v", cleared)
 	}
-	res, err = svc.Resolve(ctx, owner, project.ID, sess.ID, first.WorkspaceKey, "", workerworkspace.IntentRestore)
+	res, err = svc.Restore(ctx, owner, project.ID, sess.ID, first.WorkspaceKey)
 	close(branches.release)
 	if err := <-old; err == nil {
 		t.Fatal("restored a superseded preparation")

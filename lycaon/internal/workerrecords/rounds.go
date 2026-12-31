@@ -250,8 +250,7 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 	})
 }
 
-// AdmitRoundTx records a new round inside a caller-owned transaction. It is
-// shared by coordinator dispatch, instruct_worker, and host settlement.
+// AdmitRoundTx records the next round in the transaction that settles the last.
 func (s *Store) AdmitRoundTx(ctx context.Context, tx *sql.Tx, actor Actor, opID, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	if err := actor.check(); err != nil {
 		return RoundReceipt{}, err

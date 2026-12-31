@@ -123,8 +123,13 @@ func (c *navCountingBranches) EnsureWorkerBranch(ctx context.Context, jobID stri
 	return c.inner.EnsureWorkerBranch(ctx, jobID)
 }
 
-func (c *navCountingBranches) LeasePreparedBranch(ctx context.Context, workerID string, generation int64, restore bool) (*worker.BranchLease, bool, error) {
-	return c.inner.LeasePreparedBranch(ctx, workerID, generation, restore)
+func (c *navCountingBranches) LeasePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, error) {
+	return c.inner.LeasePreparedBranch(ctx, workerID, generation)
+}
+
+func (c *navCountingBranches) RestorePreparedBranch(ctx context.Context, workerID string, generation int64) (*worker.BranchLease, bool, error) {
+	c.calls.Add(1)
+	return c.inner.RestorePreparedBranch(ctx, workerID, generation)
 }
 
 func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) {
