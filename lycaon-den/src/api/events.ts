@@ -758,11 +758,13 @@ export function subscribeEvents(
           snapshotReads.clear();
           seenEventIds.clear();
           seenEventOrder.length = 0;
-          applyFailurePending = false;
-          applyFailureWithoutCursor = false;
-          applyRecoveryOpenAttempted = false;
-          applyRecoveryOpenPending = false;
-          attempt = 0;
+          if (afterCursor) {
+            applyFailurePending = false;
+            applyFailureWithoutCursor = false;
+            applyRecoveryOpenAttempted = false;
+            applyRecoveryOpenPending = false;
+            attempt = 0;
+          }
         } catch (recoveryErr) {
           if (closed || version !== runVersion || signal.aborted) return;
           reopenAfterFailedApply(recoveryErr);

@@ -776,23 +776,14 @@ describe("ProjectFilesView stage chrome", () => {
       calls += 1;
       return calls === 1 ? first.promise : second.promise;
     });
-    const oldRoot: ProjectRoot = { ...ROOTS[0]!, id: "root-old", label: "Old root", path: "/tmp/old" };
-    const newRoot: ProjectRoot = { ...ROOTS[0]!, id: "root-new", label: "New root", path: "/tmp/new" };
-    const browseProjectSource = vi.fn(async (_projectId: string, query: { rootId: string; dir?: string }) => ({
-      workspace_id: query.rootId === "root-new" ? "workspace-new" : "workspace-old",
-      root_id: query.rootId,
-      dir: query.dir ?? ".",
+    const oldRoots: ProjectRoot[] = ROOTS.map((root) => ({ ...root, path: "/tmp/old" }));
+    const newRoots: ProjectRoot[] = ROOTS.map((root) => ({ ...root, path: "/tmp/new" }));
+    const browseProjectSource = vi.fn(async (_projectId: string, input: { rootId: string; dir: string }) => ({
+      workspace_id: "workspace-new",
+      root_id: input.rootId,
+      dir: input.dir,
       watch_complete: true,
-      entries: [
-        {
-          name: query.rootId === "root-new" ? "new-file.ts" : "old-file.ts",
-          path: query.rootId === "root-new" ? "new-file.ts" : "old-file.ts",
-          kind: "file" as const,
-          size: 10,
-          modified_at: "2026-01-01T00:00:00Z",
-          ignored: false,
-        },
-      ],
+      entries: [],
     }));
     const client = stubFilesClient({
       ...base,
@@ -804,7 +795,7 @@ describe("ProjectFilesView stage chrome", () => {
       <ProjectFilesView
         projectId={PROJECT}
         appStore={appStore}
-        roots={[oldRoot, newRoot]}
+        roots={ROOTS}
         client={client}
       />
     ));
@@ -816,11 +807,12 @@ describe("ProjectFilesView stage chrome", () => {
     await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(2));
 
     // The newer read finishes with a different workspace; the stale first read finishes later.
-    second.resolve(sourceWorkspace("workspace-new", [newRoot]));
-    first.resolve(sourceWorkspace("workspace-old", [oldRoot]));
+    second.resolve(sourceWorkspace("workspace-new", newRoots));
+    first.resolve(sourceWorkspace("workspace-old", oldRoots));
 
     await waitForFilesStageReady();
-    await waitFor(() => expect(findFileRow("new-file.ts")).toBeTruthy());
-    expect(findFileRow("old-file.ts")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByTestId("files-root-summary-path").textContent).toBe("/tmp/new"),
+    );
   });
 });
