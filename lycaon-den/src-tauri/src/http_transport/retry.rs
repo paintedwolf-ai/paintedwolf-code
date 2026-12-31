@@ -467,11 +467,12 @@ mod tests {
         cancel_flag.store(true, Ordering::SeqCst);
         tokio::time::advance(CANCEL_POLL_INTERVAL).await;
         assert_eq!(handle.await.unwrap(), Err("cancelled"));
+        let stopped = Instant::now();
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        let waited = stopped - start;
         assert!(
-            start.elapsed() < Duration::from_secs(1),
-            "cancellation must complete during backoff, not after full 5s delay (elapsed {:?})",
-            start.elapsed()
+            waited < Duration::from_secs(1),
+            "cancellation must complete during backoff, not after full 5s delay (waited {waited:?})"
         );
     }
 

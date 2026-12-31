@@ -414,7 +414,8 @@ mod tests {
         assert!(load_preferences(&root, UpdateChannel::Stable, 0).is_err());
         assert_eq!(fs::read(root.join("preferences.json")).unwrap(), bytes);
     }
-    #[tokio::test]
+    // The paused clock moves only when every task waits, so the sleeps below end after the lock was tried.
+    #[tokio::test(start_paused = true)]
     async fn concurrent_partial_preference_updates_preserve_both_fields_without_loss() {
         let root = TempDir::new("update-preferences-concurrent");
         let initial = Preferences {

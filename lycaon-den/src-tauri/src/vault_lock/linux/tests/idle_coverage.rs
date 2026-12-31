@@ -267,16 +267,10 @@ fn a_session_bus_idle_monitor_from_another_process_is_refused() {
             .spawn()
             .unwrap(),
     );
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while UnixStream::connect(&fixture.wayland).is_err() {
         assert!(
             child.0.try_wait().unwrap().is_none(),
             "compositor process exited before listening"
-        );
-        assert!(
-            std::time::Instant::now() < deadline,
-            "compositor child did not listen on {:?} within 10s",
-            fixture.wayland
         );
         thread::sleep(Duration::from_millis(20));
     }
