@@ -30,7 +30,8 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 				calls.Add(1)
 				return modelcall.Completion{Content: "The gates passed. The host will advance the workflow."}
 			}})
-			h := wiring.BuildForTest(t, wiring.WithLLMClient(mock), wiring.WithoutCoordinatorLoop())
+			recording := llmtest.NewRecordingClient(mock)
+			h := wiring.BuildForTest(t, wiring.WithLLMClient(recording), wiring.WithoutCoordinatorLoop())
 			ctx := h.OwnerCtx(t, t.Context())
 			sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureVet}, h.ProjectDir(t, "incomplete-survey"))
 			testutil.FailErr(t, "create session", err)
@@ -130,7 +131,7 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 					priorMessageIDs[msg.ID] = true
 				}
 			}
-			reqsBeforeResume := len(h.Recording.AllRequests())
+			reqsBeforeResume := len(recording.AllRequests())
 			beforeResumeCalls := calls.Load()
 			resumeResp, resumeErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Address the open gate requirements.")
 			testutil.FailErr(t, "resume workflow after closeout_blocked", resumeErr)
@@ -140,7 +141,7 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 			if calls.Load() <= beforeResumeCalls {
 				t.Fatal("resumed prompt made no model calls")
 			}
-			allReqs := h.Recording.AllRequests()
+			allReqs := recording.AllRequests()
 			if len(allReqs) <= reqsBeforeResume {
 				t.Fatalf("resumed prompt recorded no model requests (before=%d after=%d)", reqsBeforeResume, len(allReqs))
 			}

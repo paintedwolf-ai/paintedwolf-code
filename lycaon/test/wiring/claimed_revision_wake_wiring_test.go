@@ -2092,6 +2092,10 @@ func TestAppWiringHonorsHostTurnBlockerInRecovery(t *testing.T) {
 		VALUES ('turn-failed-blocker', ?, ?, 'user', 'failed', '{}', ?, ?, ?)`,
 		sess.ID, sess.ProjectID, now, now, now)
 	testutil.FailErr(t, "seed failed turn blocker", err)
+	_, err = h.DB.ExecContext(ctx, `
+		INSERT INTO session_turn_heads (session_id, turn_id) VALUES (?, 'turn-failed-blocker')
+		ON CONFLICT (session_id) DO UPDATE SET turn_id = excluded.turn_id`, sess.ID)
+	testutil.FailErr(t, "make the failed turn the session's head", err)
 
 	blocked, err = h.Workflows.Manager.Children.HostTurnBlocked(ctx, sess.ID)
 	testutil.FailErr(t, "HostTurnBlocked after failed turn", err)
