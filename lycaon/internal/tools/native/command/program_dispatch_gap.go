@@ -76,7 +76,8 @@ func (d *ProgramDispatcher) nameLaunchRefusal(ctx context.Context, request comma
 	return amended
 }
 
-// nativeForms lists the forms of the gap's command that this program may use: the command's own, or its subcommands when the subcommand is the gap.
+// nativeForms lists the forms of the gap's command that this program may use:
+// the command's own, or its subcommands when the subcommand is the gap.
 func (d *ProgramDispatcher) nativeForms(ctx context.Context, gap *toolcontract.NativeGap) []string {
 	spec, ok := d.run.catalogCommand(gap.Command)
 	table, err := d.run.surface.ProgramTable(ctx)
