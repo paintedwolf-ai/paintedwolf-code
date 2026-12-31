@@ -596,11 +596,11 @@ type recordingLedger struct {
 	records []sourceledger.RecordInput
 }
 
-func (r *recordingLedger) Prepare(ctx context.Context, inputs []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
+func (r *recordingLedger) Record(_ context.Context, input sourceledger.RecordInput) error {
 	r.mu.Lock()
-	r.records = append(r.records, inputs...)
+	r.records = append(r.records, input)
 	r.mu.Unlock()
-	return r.Store.Prepare(ctx, inputs)
+	return nil
 }
 
 func TestPromoteOverlayPreservesFirstWriteOrderAcrossRoots(t *testing.T) {
@@ -645,6 +645,8 @@ func TestPromoteOverlayPreservesFirstWriteOrderAcrossRoots(t *testing.T) {
 			manager := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 			binding, _, err := manager.CreateWorkerBranch(ctx, roots, primaryRootID, jobID)
 			testutil.FailErr(t, "create worker workspace", err)
+
+			baseline := testbaseline.CaptureRoots(t, binding.Root, roots)
 
 			primaryBranchDir, err := projectroot.BranchDirForID(primaryRootID)
 			testutil.FailErr(t, "primary branch dir", err)
@@ -691,7 +693,7 @@ func TestPromoteOverlayPreservesFirstWriteOrderAcrossRoots(t *testing.T) {
 				WorkspacePath:         primary,
 				WorkerFolders:         testbaseline.Folders(t, binding.Root),
 				WorkspaceRootID:       primaryRootID,
-				WorkspaceBaselinePath: workspaceBaselinePath(t, binding.Root),
+				WorkspaceBaselinePath: baseline,
 				MergeStatus:           api.WorkerMergeStatusPending,
 				AgentType:             "implementer",
 				Scope:                 &scope,
