@@ -383,7 +383,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	task, ok, err := readTaskForCancel(ctx, q.reads, jobID)
 	if err != nil {
 		return err
 	}

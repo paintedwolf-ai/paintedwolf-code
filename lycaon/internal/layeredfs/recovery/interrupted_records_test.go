@@ -177,7 +177,7 @@ func TestPreserveChangedWorkingFilesFailsAtEachDirLevelAndKeepsOriginal(t *testi
 			if rec == nil {
 				t.Fatalf("expected preserved record for %s", tc.name)
 			}
-			wantDir := coord.interruptedRoundDir(tc.ws, tc.round)
+			wantDir := interruptedRoundDir(coord, tc.ws, tc.round)
 			if filepath.Dir(rec.QuarantineDir) != wantDir {
 				t.Fatalf("quarantine parent = %q, want %q", filepath.Dir(rec.QuarantineDir), wantDir)
 			}

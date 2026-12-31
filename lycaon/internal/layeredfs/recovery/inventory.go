@@ -133,12 +133,12 @@ func escapeInterruptedSegment(raw string) string {
 	return name
 }
 
-func (c *Coordinator) interruptedWorkerDir(workspace WorkspaceID) string {
+func interruptedWorkerDir(c *Coordinator, workspace WorkspaceID) string {
 	return filepath.Join(c.interruptedDir, interruptedWorkersSubdir, escapeInterruptedSegment(string(workspace)))
 }
 
-func (c *Coordinator) interruptedRoundDir(workspace WorkspaceID, round RoundID) string {
-	return filepath.Join(c.interruptedWorkerDir(workspace), escapeInterruptedSegment(string(round)))
+func interruptedRoundDir(c *Coordinator, workspace WorkspaceID, round RoundID) string {
+	return filepath.Join(interruptedWorkerDir(c, workspace), escapeInterruptedSegment(string(round)))
 }
 
 // ListInterruptedRecords loads all salvaged InterruptedWorkingRecords for workerID across all rounds.
@@ -187,7 +187,7 @@ func listInterruptedRecords(c *Coordinator, workspace WorkspaceID, round RoundID
 				continue
 			}
 			if rec.ID+".json" != d.Name() || rec.QuarantineDir != filepath.Join(dir, rec.ID) ||
-				dir != c.interruptedRoundDir(WorkspaceID(rec.WorkerID), rec.RoundID) ||
+				dir != interruptedRoundDir(c, WorkspaceID(rec.WorkerID), rec.RoundID) ||
 				expectedWorkspace != "" && rec.WorkerID != string(expectedWorkspace) {
 				unreadFiles = append(unreadFiles, d.Name())
 				unreadErr = errors.Join(unreadErr, fmt.Errorf("%w: interrupted record worker mismatch", ErrCorruptRecoveryMetadata))
@@ -222,11 +222,11 @@ func listInterruptedRecords(c *Coordinator, workspace WorkspaceID, round RoundID
 	workersRoot := filepath.Join(c.interruptedDir, interruptedWorkersSubdir)
 	switch {
 	case filterRound:
-		if err := scanRoundDir(c.interruptedRoundDir(workspace, round), workspace, round, true); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := scanRoundDir(interruptedRoundDir(c, workspace, round), workspace, round, true); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	case workspace != "":
-		if err := scanWorkspaceDir(c.interruptedWorkerDir(workspace), workspace); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := scanWorkspaceDir(interruptedWorkerDir(c, workspace), workspace); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	default:

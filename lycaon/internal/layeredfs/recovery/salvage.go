@@ -82,7 +82,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, li
 	if err := ensureInterruptedRoundDirs(c, workspace, rec.RoundID); err != nil {
 		return nil, err
 	}
-	dir := c.interruptedRoundDir(workspace, rec.RoundID)
+	dir := interruptedRoundDir(c, workspace, rec.RoundID)
 	id, holding, err := recordHoldingLocked(dir, rec, work)
 	if err != nil || holding != nil {
 		return holding, err
