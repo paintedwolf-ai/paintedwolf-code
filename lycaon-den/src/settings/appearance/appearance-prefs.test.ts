@@ -118,8 +118,12 @@ describe("syncAppearanceFromSnapshot", () => {
       appearance: { mode: "light" },
     });
     syncAppearanceFromSnapshot();
-
-    reconcileOsColorScheme(true);
+    const stop = startAppearanceWatch();
+    try {
+      reconcileOsColorScheme(true);
+    } finally {
+      stop();
+    }
 
     expect(document.documentElement.dataset.denAppearance).toBe("light");
     expect(document.documentElement.style.colorScheme).toBe("light");
