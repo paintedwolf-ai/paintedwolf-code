@@ -98,12 +98,12 @@ func Run(prog string, args []string) error {
 	return runWithFollowHooks(os.Stdout, defaultFollowHooks(), prog, args)
 }
 
-func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args []string) error {
+func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args []string) (runErr error) {
 	hooks = hooks.withDefaults()
 	u := usage(prog)
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		_, _ = fmt.Fprintln(stdout, u)
-		return nil
+		_, err := fmt.Fprintln(stdout, u)
+		return err
 	}
 
 	sub := ""
@@ -125,16 +125,22 @@ func runWithFollowHooks(stdout io.Writer, hooks followHooks, prog string, args [
 		return err
 	}
 
+	out := bufio.NewWriter(stdout)
+	// Rows still in the buffer are part of the output: losing them fails the command.
+	defer func() {
+		if err := out.Flush(); runErr == nil {
+			runErr = err
+		}
+	}()
+
 	if sub == "config" {
-		return runConfig(prog, f, cfg)
+		return runConfig(out, prog, f, cfg)
 	}
 	if f.list {
-		return listCaptures()
+		return listCaptures(out)
 	}
 
 	d := f.display(cfg, stdout)
-	out := bufio.NewWriter(stdout)
-	defer func() { _ = out.Flush() }()
 
 	// dump renders synthetic prompts from templates and needs no capture.
 	if sub == "dump" {
@@ -775,17 +781,19 @@ func followRows[T any](out *bufio.Writer, path string, asJSON bool, limit int, f
 
 // listCaptures prints the available capture session names newest-first; each can
 // be passed to any logs command via --dir.
-func listCaptures() error {
+func listCaptures(out io.Writer) error {
 	names, err := logview.SessionDirs()
 	if err != nil {
 		return err
 	}
 	if len(names) == 0 {
-		_, _ = fmt.Fprintln(os.Stdout, "no captures found — run ./task den:sidecar:full-debug first")
-		return nil
+		_, err := fmt.Fprintln(out, "no captures found — run ./task den:sidecar:full-debug first")
+		return err
 	}
 	for _, n := range names {
-		_, _ = fmt.Fprintln(os.Stdout, n)
+		if _, err := fmt.Fprintln(out, n); err != nil {
+			return err
+		}
 	}
 	return nil
 }

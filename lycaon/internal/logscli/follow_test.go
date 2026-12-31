@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/logview"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -717,5 +718,44 @@ func TestRunFollowEmitsFirstPostAttachEventWithoutReemittingBacklog(t *testing.T
 	evs := decodeJSONLLines[logview.Event](t, buf.String())
 	if len(evs) != 1 || evs[0].MsgID != "post-1" || evs[0].Kind != logview.EventSay {
 		t.Fatalf("expected ONLY first post-attach event post-1, got %+v", evs)
+	}
+
+	wantErr := errors.New("output is gone")
+	waits = 0
+	hooks.waitIdle = func() bool {
+		waits++
+		observability.LogLLMRequest("local", "model", "stream", []api.Message{
+			{ID: "pre-1", Role: api.MessageRoleUser, Content: "pre-attach backlog prompt", CreatedAt: oldTS},
+			{ID: "late-1", Role: api.MessageRoleAssistant, Content: "answer nobody can receive", CreatedAt: time.Now().Add(time.Second).UTC()},
+		}, nil, observability.LLMRequestTiming{}, observability.LLMUsageCapture{}, observability.LLMRequestDebug{
+			SessionID: "s-cli", AgentType: "coordinator", Iteration: 3,
+		}, nil, "")
+		return waits < 3
+	}
+	if err := runWithFollowHooks(failingWriter{err: wantErr}, hooks, "pw-logs", []string{"follow", "--json", "--no-color"}); !errors.Is(err, wantErr) {
+		t.Fatalf("follow into a failed output = %v, want %v", err, wantErr)
+	}
+	if waits != 1 {
+		t.Fatalf("follow polled %d times, want it to stop at the first lost event", waits)
+	}
+}
+
+func TestCommandsReportOutputLostAtTheEnd(t *testing.T) {
+	isolateLogsEnv(t)
+	dir := debugpaths.SessionDir("20261229T010000Z")
+	testutil.FailErr(t, "create capture", os.MkdirAll(dir, 0o755))
+	record := `{"ts":"2026-12-29T01:00:00Z","method":"GET","path":"/v1/health","status":200}` + "\n"
+	testutil.FailErr(t, "write http capture", os.WriteFile(filepath.Join(dir, "http-requests.jsonl"), []byte(record), 0o600))
+
+	wantErr := errors.New("disk full")
+	for _, args := range [][]string{{"http", "--dir", dir, "--json"}, {"--list"}, {"config"}} {
+		var out bytes.Buffer
+		testutil.FailErr(t, "run "+args[0], runWithFollowHooks(&out, followHooks{}, "pw-logs", args))
+		if out.Len() == 0 {
+			t.Fatalf("%v wrote nothing", args)
+		}
+		if err := runWithFollowHooks(failingWriter{err: wantErr}, followHooks{}, "pw-logs", args); !errors.Is(err, wantErr) {
+			t.Fatalf("%v into a full disk = %v, want %v", args, err, wantErr)
+		}
 	}
 }
