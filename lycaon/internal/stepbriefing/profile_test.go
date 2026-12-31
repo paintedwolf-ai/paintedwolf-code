@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/briefing"
@@ -82,6 +83,20 @@ func TestEffectStepAsksPurposeAndChange(t *testing.T) {
 	}
 	if len(ids) != 3 || ids[0] != "purpose" || ids[1] != "change" || ids[2] != "outcome" {
 		t.Fatalf("sections %v", ids)
+	}
+	change := request.Sections[1]
+	if len(change.Manifest.Items) == 0 || change.Manifest.Items[0].Key != "diffs" || change.Manifest.Items[0].Inclusion != briefing.IncludedWhole {
+		t.Fatalf("change manifest items = %+v", change.Manifest.Items)
+	}
+	diffText := change.Manifest.Items[0].Text
+	if strings.Contains(diffText, "content unavailable") {
+		t.Fatalf("change section fell back to unavailable diff: %q", diffText)
+	}
+	if !strings.Contains(diffText, "+func Refresh() {}") || strings.Contains(diffText, "-func Refresh() {}") {
+		t.Fatalf("change diff missing expected addition direction:\n%s", diffText)
+	}
+	if !strings.Contains(change.Prompt.User, "+func Refresh() {}") || strings.Contains(change.Prompt.User, "-func Refresh() {}") {
+		t.Fatalf("change prompt missing expected addition direction:\n%s", change.Prompt.User)
 	}
 	if request.Sections[2].Text != "Changed 1 file" {
 		t.Fatalf("outcome %q", request.Sections[2].Text)
