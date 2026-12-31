@@ -217,7 +217,7 @@ func TestExternalStreamsLastUntilTheirFinalRegistration(t *testing.T) {
 		testutil.FailErr(t, "remove directory registration", w.Remove(dir))
 		head := filepath.Join(alias, "HEAD")
 		testutil.FailErr(t, "switch branches through alias", os.WriteFile(head, []byte("first"), 0o600))
-		wantWatcherEvent(t, w, head)
+		wantWatcherEventCtx(t, t.Context(), w, head)
 		testutil.FailErr(t, "remove last registration", w.Remove(alias))
 		if got := leases(); got != shared {
 			t.Fatalf("watch leases before joining %d, after leaving %d", shared, got)

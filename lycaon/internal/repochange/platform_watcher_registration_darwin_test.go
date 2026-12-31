@@ -72,24 +72,24 @@ func TestFSEventsAdmissionCapacityFailureAndCloseRelease(t *testing.T) {
 			t.Fatal("no watch capacity to use up")
 		}
 		started := false
-		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+		pump, err := admitFSEventStreamWith("/project", func(*fsevents.EventStream) error {
 			started = true
 			return nil
 		})
-		if !errors.Is(err, descriptors.ErrCapacity) || stream != nil || lease != nil || started {
-			t.Fatalf("stream=%v lease=%v started=%v error=%v, want ErrCapacity before the start", stream, lease, started, err)
+		if !errors.Is(err, descriptors.ErrCapacity) || pump != nil || started {
+			t.Fatalf("pump=%v started=%v error=%v, want ErrCapacity before the start", pump, started, err)
 		}
 	})
 
 	t.Run("a failed start returns its capacity", func(t *testing.T) {
 		before, refused := watching(), errors.New("start refused")
 		during := before
-		stream, lease, err := admitFSEventStream([]string{"/project"}, func(*fsevents.EventStream) error {
+		pump, err := admitFSEventStreamWith("/project", func(*fsevents.EventStream) error {
 			during = watching()
 			return refused
 		})
-		if !errors.Is(err, refused) || stream != nil || lease != nil {
-			t.Fatalf("stream=%v lease=%v error=%v, want the start failure", stream, lease, err)
+		if !errors.Is(err, refused) || pump != nil {
+			t.Fatalf("pump=%v error=%v, want the start failure", pump, err)
 		}
 		if after := watching(); during <= before || after != before {
 			t.Fatalf("watch capacity in use: before=%d during=%d after=%d", before, during, after)
