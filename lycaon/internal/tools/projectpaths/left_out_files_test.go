@@ -92,7 +92,9 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 	linked := filepath.Join(t.TempDir(), "linked")
 	testutil.FailErr(t, "link the folder", os.Symlink(filepath.Dir(secretPath), linked))
 	always := func() *hitl.ReadHolds {
-		return &hitl.ReadHolds{Key: "all", Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) { return hitl.HeldRead{Rule: filepath.Base(file.Path)}, true }}
+		return &hitl.ReadHolds{Key: "all", Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
+			return hitl.HeldRead{Rule: filepath.Base(file.Path)}, true
+		}}
 	}
 	changing := NewLeftOutFiles(tc, []string{filepath.Join(linked, ".env")}, places, always)
 	if changing.Holds(secretPath) || changing.Holds(filepath.Join(linked, ".env")) || !changing.Holds(plainPath) {
