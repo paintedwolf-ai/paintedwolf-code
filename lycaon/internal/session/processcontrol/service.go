@@ -103,7 +103,9 @@ func (s *Service) unshownJobs(sessionID string, jobs []bgprocess.JobSnapshot) []
 	ctx := context.Background()
 	rows, err := owedresults.Open(ctx, s.database, sessionID)
 	if err != nil {
+		// Nothing says these ends were shown.
 		slog.ErrorContext(ctx, "read commands the session is owed", "session_id", sessionID, "err", err)
+		return jobs
 	}
 	return slices.DeleteFunc(jobs, func(job bgprocess.JobSnapshot) bool {
 		return job.Exited && !slices.ContainsFunc(rows, func(row owedresults.Row) bool {

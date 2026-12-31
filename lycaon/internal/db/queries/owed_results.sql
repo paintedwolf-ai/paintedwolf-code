@@ -6,6 +6,14 @@ INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, start
 VALUES (sqlc.arg(session_id), sqlc.arg(kind), sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), sqlc.arg(starts_turn))
 ON CONFLICT (session_id, kind, source_id, attempt) DO NOTHING;
 
+-- A question asked in place of an earlier one of the same attempt is owed again,
+-- whether or not the earlier one was shown.
+-- name: OpenOwedQuestion :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
+VALUES (sqlc.arg(session_id), 'worker_question', sqlc.arg(source_id), sqlc.arg(attempt), sqlc.arg(opened_at), 1)
+ON CONFLICT (session_id, kind, source_id, attempt) DO UPDATE
+SET opened_at = excluded.opened_at, starts_turn = 1, closed_at = NULL, closed_by = NULL, closed_ref = NULL;
+
 -- name: OpenOwedScanResults :exec
 INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at)
 SELECT binding.session_id, 'scan', binding.scan_id, 0, sqlc.arg(opened_at)
@@ -24,8 +32,9 @@ DELETE FROM owed_results
 WHERE kind = 'worker_question' AND source_id = sqlc.arg(worker_job_id) AND closed_at IS NULL;
 
 -- An open row with what decides how it is shown and whether it starts a turn:
--- the worker and round it settled, and whether the host finished its own steps
--- for it. After a person stops a session, nothing starts by itself until the
+-- the worker and round it settled, whether the host finished its own steps for
+-- it, and whether it can be shown: a question cannot be answered before the turn
+-- that asked it has ended. After a person stops a session, nothing starts by itself until the
 -- person writes again.
 -- name: ListOpenOwedResults :many
 SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
@@ -37,7 +46,10 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        CAST(EXISTS (
            SELECT 1 FROM worker_current_outcomes outcome
            WHERE outcome.worker_job_id = owed.source_id AND outcome.delivered_at IS NOT NULL
-       ) AS INTEGER) AS outcome_handled
+       ) AS INTEGER) AS outcome_handled,
+       CAST(owed.kind != 'worker_question' OR NOT EXISTS (
+           SELECT 1 FROM worker_jobs asking WHERE asking.id = owed.source_id AND asking.hold_reason != 'decision'
+       ) AS INTEGER) AS showable
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round
   ON this_round.job_id = owed.source_id
@@ -114,8 +126,10 @@ SELECT CAST(EXISTS (
     WHERE session_id = sqlc.arg(session_id) AND source_id = sqlc.arg(worker_job_id)
 ) AS INTEGER);
 
--- The message that showed a source's latest finish; null while it is owed.
--- name: LatestOwedResultRef :one
+-- The message that showed the finish a source had reached by a time; null while
+-- it is owed.
+-- name: OwedResultRefAt :one
 SELECT closed_ref FROM owed_results
 WHERE session_id = sqlc.arg(session_id) AND kind = sqlc.arg(kind) AND source_id = sqlc.arg(source_id)
+  AND opened_at <= sqlc.arg(at)
 ORDER BY attempt DESC LIMIT 1;

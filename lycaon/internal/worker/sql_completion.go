@@ -118,11 +118,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
-	if suspended {
-		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerQuestion, id); err != nil {
-			return JobCompletion{}, err
-		}
-	} else {
+	if !suspended {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,
@@ -166,8 +162,8 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 				return JobCompletion{}, err
 			}
 		}
-		if !next.coordinatorKnows {
-			if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
+		if delivery != deliveryIncluded && !next.coordinatorKnows {
+			if err := owedresults.OpenResultTx(ctx, tx, id); err != nil {
 				return JobCompletion{}, err
 			}
 		}
@@ -304,7 +300,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, settlementOutcome{}, err
 		}
 	}
-	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
+	if err := owedresults.OpenResultTx(ctx, tx, claimed.ID); err != nil {
 		return false, settlementOutcome{}, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

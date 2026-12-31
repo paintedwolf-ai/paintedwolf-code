@@ -103,26 +103,6 @@ func (q *Queries) DeleteSessionScanBindingsCutByRewind(ctx context.Context, arg 
 	return err
 }
 
-const latestOwedResultRef = `-- name: LatestOwedResultRef :one
-SELECT closed_ref FROM owed_results
-WHERE session_id = ?1 AND kind = ?2 AND source_id = ?3
-ORDER BY attempt DESC LIMIT 1
-`
-
-type LatestOwedResultRefParams struct {
-	SessionID string `json:"session_id"`
-	Kind      string `json:"kind"`
-	SourceID  string `json:"source_id"`
-}
-
-// The message that showed a source's latest finish; null while it is owed.
-func (q *Queries) LatestOwedResultRef(ctx context.Context, arg LatestOwedResultRefParams) (sql.NullString, error) {
-	row := q.db.QueryRowContext(ctx, latestOwedResultRef, arg.SessionID, arg.Kind, arg.SourceID)
-	var closed_ref sql.NullString
-	err := row.Scan(&closed_ref)
-	return closed_ref, err
-}
-
 const listOpenOwedResults = `-- name: ListOpenOwedResults :many
 SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        CAST(owed.starts_turn = 1 AND NOT EXISTS (
@@ -133,7 +113,10 @@ SELECT owed.kind, owed.source_id, owed.attempt, owed.opened_at,
        CAST(EXISTS (
            SELECT 1 FROM worker_current_outcomes outcome
            WHERE outcome.worker_job_id = owed.source_id AND outcome.delivered_at IS NOT NULL
-       ) AS INTEGER) AS outcome_handled
+       ) AS INTEGER) AS outcome_handled,
+       CAST(owed.kind != 'worker_question' OR NOT EXISTS (
+           SELECT 1 FROM worker_jobs asking WHERE asking.id = owed.source_id AND asking.hold_reason != 'decision'
+       ) AS INTEGER) AS showable
 FROM owed_results owed
 LEFT JOIN worker_rounds this_round
   ON this_round.job_id = owed.source_id
@@ -150,11 +133,13 @@ type ListOpenOwedResultsRow struct {
 	WorkerID       string `json:"worker_id"`
 	RoundOrdinal   int64  `json:"round_ordinal"`
 	OutcomeHandled int64  `json:"outcome_handled"`
+	Showable       int64  `json:"showable"`
 }
 
 // An open row with what decides how it is shown and whether it starts a turn:
-// the worker and round it settled, and whether the host finished its own steps
-// for it. After a person stops a session, nothing starts by itself until the
+// the worker and round it settled, whether the host finished its own steps for
+// it, and whether it can be shown: a question cannot be answered before the turn
+// that asked it has ended. After a person stops a session, nothing starts by itself until the
 // person writes again.
 func (q *Queries) ListOpenOwedResults(ctx context.Context, sessionID string) ([]ListOpenOwedResultsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listOpenOwedResults, sessionID)
@@ -174,6 +159,7 @@ func (q *Queries) ListOpenOwedResults(ctx context.Context, sessionID string) ([]
 			&i.WorkerID,
 			&i.RoundOrdinal,
 			&i.OutcomeHandled,
+			&i.Showable,
 		); err != nil {
 			return nil, err
 		}
@@ -248,6 +234,32 @@ func (q *Queries) ListSessionsOwedTurn(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const openOwedQuestion = `-- name: OpenOwedQuestion :exec
+INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
+VALUES (?1, 'worker_question', ?2, ?3, ?4, 1)
+ON CONFLICT (session_id, kind, source_id, attempt) DO UPDATE
+SET opened_at = excluded.opened_at, starts_turn = 1, closed_at = NULL, closed_by = NULL, closed_ref = NULL
+`
+
+type OpenOwedQuestionParams struct {
+	SessionID string `json:"session_id"`
+	SourceID  string `json:"source_id"`
+	Attempt   int64  `json:"attempt"`
+	OpenedAt  string `json:"opened_at"`
+}
+
+// A question asked in place of an earlier one of the same attempt is owed again,
+// whether or not the earlier one was shown.
+func (q *Queries) OpenOwedQuestion(ctx context.Context, arg OpenOwedQuestionParams) error {
+	_, err := q.db.ExecContext(ctx, openOwedQuestion,
+		arg.SessionID,
+		arg.SourceID,
+		arg.Attempt,
+		arg.OpenedAt,
+	)
+	return err
+}
+
 const openOwedResult = `-- name: OpenOwedResult :exec
 
 INSERT INTO owed_results (session_id, kind, source_id, attempt, opened_at, starts_turn)
@@ -314,6 +326,34 @@ func (q *Queries) OwedJobRecorded(ctx context.Context, arg OwedJobRecordedParams
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const owedResultRefAt = `-- name: OwedResultRefAt :one
+SELECT closed_ref FROM owed_results
+WHERE session_id = ?1 AND kind = ?2 AND source_id = ?3
+  AND opened_at <= ?4
+ORDER BY attempt DESC LIMIT 1
+`
+
+type OwedResultRefAtParams struct {
+	SessionID string `json:"session_id"`
+	Kind      string `json:"kind"`
+	SourceID  string `json:"source_id"`
+	At        string `json:"at"`
+}
+
+// The message that showed the finish a source had reached by a time; null while
+// it is owed.
+func (q *Queries) OwedResultRefAt(ctx context.Context, arg OwedResultRefAtParams) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, owedResultRefAt,
+		arg.SessionID,
+		arg.Kind,
+		arg.SourceID,
+		arg.At,
+	)
+	var closed_ref sql.NullString
+	err := row.Scan(&closed_ref)
+	return closed_ref, err
 }
 
 const reopenOwedResultsForRewind = `-- name: ReopenOwedResultsForRewind :exec

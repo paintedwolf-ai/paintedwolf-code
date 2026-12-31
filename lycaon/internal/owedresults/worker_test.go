@@ -1,12 +1,17 @@
 package owedresults_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -15,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -135,10 +141,6 @@ func TestJobEndAndOwedRowAreOneWrite(t *testing.T) {
 			_, err := queue.Complete(t.Context(), job, api.WorkerResult{Status: "complete", Summary: "Done"})
 			return err
 		},
-		"asking": func(t *testing.T, queue *worker.SQLQueue, job *api.WorkerTask) error {
-			_, err := queue.Complete(t.Context(), job, api.WorkerResult{Status: "needs_decision", Summary: "Waiting"})
-			return err
-		},
 		"failing": func(t *testing.T, queue *worker.SQLQueue, job *api.WorkerTask) error {
 			_, err := queue.Fail(t.Context(), job, errors.New("model refused"))
 			return err
@@ -153,10 +155,6 @@ func TestJobEndAndOwedRowAreOneWrite(t *testing.T) {
 				ctx := t.Context()
 				database, queue := owedParentQueue(t, parent, child)
 				claimed := claimChildJob(t, database, queue, parent, child)
-				if name == "asking" {
-					_, err := sessiondecisions.NewSQL(database).Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: claimed.ID, Question: "Which?", Options: []string{"A", "B"}})
-					testutil.FailErr(t, "ask", err)
-				}
 				state := func() (status string, owed int) {
 					t.Helper()
 					testutil.FailErr(t, "read job", database.QueryRowContext(ctx, `SELECT status FROM worker_jobs WHERE id = ?`, claimed.ID).Scan(&status))
@@ -182,6 +180,97 @@ func TestJobEndAndOwedRowAreOneWrite(t *testing.T) {
 					t.Fatalf("the end left status %q with %d owed, want an ended job with one", status, owed)
 				}
 			})
+		}
+	}
+}
+
+// A watch on a worker is told of every question it asks. The watch learns of a
+// question before the job is suspended, and the coordinator may have been shown
+// an earlier question of the same job.
+func TestAWatchIsToldOfEachQuestionOfAWorker(t *testing.T) {
+	const parent, child = "parent", "child"
+	ctx := t.Context()
+	database, queue := owedParentQueue(t, parent, child)
+	claimed := claimChildJob(t, database, queue, parent, child)
+	watches := watch.NewStore(database, nil, watch.ProjectRootAuthority(database))
+	owner := watch.SessionOwner(parent)
+	owner.ProjectID = testdbseed.DefaultProjectID
+	_, err := watches.Register(ctx, watch.RegisterRequest{
+		Owner: owner, Repeat: true, ExpiresAt: time.Now().Add(time.Hour),
+		Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed", Handles: []string{claimed.ID}}},
+	})
+	testutil.FailErr(t, "watch the worker", err)
+	decisions := sessiondecisions.NewSQL(database)
+	decisions.SetOnChanged(func(ctx context.Context, childSessionID string) {
+		testutil.FailErr(t, "tell the watches", watches.RecordWorkerDecisions(ctx, childSessionID))
+	})
+	resolver := worker.NewSQLDecisionResolver(sessionstore.NewSQL(database), queue)
+
+	for i, question := range []string{"Which?", "And then?"} {
+		if i > 0 {
+			claimed = claimJob(t, queue)
+		}
+		_, err := decisions.Put(ctx, api.WorkerDecisionRequest{
+			ChildSessionID: child, WorkerID: claimed.ID, Question: question, Options: []string{"A", "B"},
+		})
+		testutil.FailErr(t, "ask", err)
+		batch, _, err := watch.ReserveCollectBatch(ctx, watches, owner, inject.WatchDestination{Key: question})
+		testutil.FailErr(t, "collect matches", err)
+		if len(batch.Matches) != 1 || !strings.Contains(string(batch.Matches[0].Evidence), question) {
+			t.Fatalf("question %d: the watch told %+v, want %q", i+1, batch.Matches, question)
+		}
+		testutil.FailErr(t, "commit matches", watch.CommitCollectBatch(ctx, watches, parent, batch.DeliveryID))
+		_, err = queue.Complete(ctx, claimed, api.WorkerResult{Status: "needs_decision", Summary: "Waiting"})
+		testutil.FailErr(t, "suspend", err)
+		if owed, err := owedresults.Open(ctx, database, parent); err != nil || len(owed) != 0 {
+			t.Fatalf("question %d is still owed after the watch told it: %+v, %v", i+1, owed, err)
+		}
+		decision, _, err := decisions.Get(ctx, child)
+		testutil.FailErr(t, "read question", err)
+		testutil.FailErr(t, "answer", resolver.Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
+	}
+}
+
+// A question that cannot be owed is not stored either.
+func TestAQuestionIsStoredOnlyWithItsOwedRow(t *testing.T) {
+	const parent, child = "parent", "child"
+	ctx := t.Context()
+	database, queue := owedParentQueue(t, parent, child)
+	claimed := claimChildJob(t, database, queue, parent, child)
+	decisions := sessiondecisions.NewSQL(database)
+	_, err := database.ExecContext(ctx, "CREATE TRIGGER refuse_row AFTER INSERT ON owed_results BEGIN SELECT RAISE(ABORT, 'refused'); END")
+	testutil.FailErr(t, "install refusal", err)
+	_, err = decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: claimed.ID, Question: "Which?", Options: []string{"A", "B"}})
+	if err == nil {
+		t.Fatal("the question was accepted without its owed row")
+	}
+	if _, stored, err := decisions.Get(ctx, child); err != nil || stored {
+		t.Fatalf("a refused question is stored: %v, %v", stored, err)
+	}
+}
+
+// A coordinator shown a question is owed the one the worker asks in its place,
+// and is not owed the same question again.
+func TestAReplacedQuestionIsOwedAndARepeatedOneIsNot(t *testing.T) {
+	const parent, child = "parent", "child"
+	ctx := t.Context()
+	database, queue := owedParentQueue(t, parent, child)
+	claimed := claimChildJob(t, database, queue, parent, child)
+	decisions := sessiondecisions.NewSQL(database)
+	for i, step := range []struct {
+		question string
+		owed     int
+	}{{"Which?", 1}, {"Which?", 0}, {"Or that?", 1}, {"Or that?", 0}} {
+		_, err := decisions.Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child, WorkerID: claimed.ID, Question: step.question, Options: []string{"A", "B"}})
+		testutil.FailErr(t, "ask", err)
+		tx, err := database.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin", err)
+		closed, err := owedresults.CloseSourcesTx(ctx, tx, parent, owedresults.ClosedBySubscription, fmt.Sprintf("message-%d", i),
+			map[owedresults.Kind][]string{owedresults.KindWorkerQuestion: {claimed.ID}})
+		testutil.FailErr(t, "show what is owed", err)
+		testutil.FailErr(t, "commit", tx.Commit())
+		if len(closed) != step.owed {
+			t.Fatalf("step %d asks %q: %d questions were owed, want %d", i+1, step.question, len(closed), step.owed)
 		}
 	}
 }

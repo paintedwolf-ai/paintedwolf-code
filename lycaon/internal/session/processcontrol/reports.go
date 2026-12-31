@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/processruns"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -63,9 +64,13 @@ type EndedCommand struct {
 	EndedAt     time.Time
 }
 
-// EndedCommand reads what one ended attempt reports.
+// EndedCommand reads what one ended attempt reports. An attempt without a
+// record of its end is owedresults.ErrSourceGone.
 func (m *Service) EndedCommand(ctx context.Context, sessionID, handle string, attempt int) (EndedCommand, error) {
 	run, err := processruns.ReadEnded(ctx, m.database, handle, attempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return EndedCommand{}, errors.Join(owedresults.ErrSourceGone, err)
+	}
 	if err != nil {
 		return EndedCommand{}, err
 	}

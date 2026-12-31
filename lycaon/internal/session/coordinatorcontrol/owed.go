@@ -89,7 +89,7 @@ func (o *Owed) List(ctx context.Context, sessionID string) ([]loopwake.OwedResul
 		case err == nil:
 			owed = append(owed, result)
 		case errors.Is(err, owedresults.ErrSourceGone):
-			unread = errors.Join(unread, o.Guidance.CloseGone(ctx, sessionID, row.Row))
+			unread = errors.Join(unread, o.Guidance.CloseGone(ctx, sessionID, row.Occurrence))
 		default:
 			unread = errors.Join(unread, err)
 		}
@@ -217,17 +217,27 @@ func (o *Owed) presentScan(ctx context.Context, _ string, entry guidancedelivery
 }
 
 // presentCommands describes the ended commands the entry covers, oldest first.
+// One that is gone or cannot be read keeps nothing from the others.
 func (o *Owed) presentCommands(ctx context.Context, sessionID string, entry guidancedelivery.OwedEntry) (guidancedelivery.OwedNotice, error) {
 	if o.Command == nil {
 		return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: commands unavailable", entry.SourceID)
 	}
+	notice := guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished}
 	commands := make([]processcontrol.EndedCommand, 0, len(entry.Covers))
+	covers := make([]owedresults.Occurrence, 0, len(entry.Covers))
 	for _, ended := range entry.Covers {
 		command, err := o.Command(ctx, sessionID, ended.SourceID, int(ended.Attempt))
-		if err != nil {
-			return guidancedelivery.OwedNotice{}, fmt.Errorf("owed command %s: %w", ended.SourceID, err)
+		switch {
+		case errors.Is(err, owedresults.ErrSourceGone):
+			notice.Gone = append(notice.Gone, ended)
+		case err != nil:
+			notice.Unread = errors.Join(notice.Unread, fmt.Errorf("owed command %s: %w", ended.SourceID, err))
+		default:
+			commands, covers = append(commands, command), append(covers, ended)
 		}
-		commands = append(commands, command)
+	}
+	if notice.Covers = covers; len(covers) == 0 {
+		return notice, nil
 	}
 	shortened := func(cut int) (anchor.Envelope, []owedresults.Occurrence) {
 		reports := commandReports(commands, cut)
@@ -243,10 +253,11 @@ func (o *Owed) presentCommands(ctx context.Context, sessionID string, entry guid
 			vars["commands_omitted"] = len(omitted)
 			vars["commands_omitted_since"] = timelayout.Format(omitted[0].EndedAt)
 		}
-		return anchor.Envelope{Subject: entry.SourceID, CommandCompletionDigest: strings.Join(reports, "\n\n"), Vars: vars}, entry.Covers[:len(shown)]
+		return anchor.Envelope{Subject: covers[0].SourceID, CommandCompletionDigest: strings.Join(reports, "\n\n"), Vars: vars}, covers[:len(shown)]
 	}
-	envelope, _ := shortened(0)
-	return guidancedelivery.OwedNotice{Anchor: anchor.ProcessFinished, Envelope: envelope, Shortened: shortened}, nil
+	notice.Envelope, _ = shortened(0)
+	notice.Shortened = shortened
+	return notice, nil
 }
 
 // commandReports gives each command its report, with cut bytes less than all

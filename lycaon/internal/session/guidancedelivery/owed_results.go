@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,12 @@ import (
 type OwedNotice struct {
 	Anchor   anchor.ID
 	Envelope anchor.Envelope
+	// Covers lists the entry's rows the notice describes; nil means all of them.
+	Covers []owedresults.Occurrence
+	// Gone lists rows whose source no longer exists. Unread reports rows that
+	// could not be read; they stay owed.
+	Gone   []owedresults.Occurrence
+	Unread error
 	// Shortened is the envelope with about cut bytes less text, and the rows it
 	// still accounts for; nil for a notice that can leave nothing out.
 	Shortened func(cut int) (anchor.Envelope, []owedresults.Occurrence)
@@ -116,9 +123,9 @@ func (m *Service) OwedStandings(ctx context.Context, sessionID string) ([]OwedRo
 
 // CloseGone closes the row of a source that no longer exists, so it neither
 // starts a turn nor waits for one.
-func (m *Service) CloseGone(ctx context.Context, sessionID string, row owedresults.Row) error {
-	slog.WarnContext(ctx, "an owed result has lost its source", "session_id", sessionID, "kind", row.Kind, "source_id", row.SourceID)
-	return owedresults.CloseGone(ctx, m.owed, sessionID, row.Occurrence)
+func (m *Service) CloseGone(ctx context.Context, sessionID string, gone owedresults.Occurrence) error {
+	slog.WarnContext(ctx, "an owed result has lost its source", "session_id", sessionID, "kind", gone.Kind, "source_id", gone.SourceID)
+	return owedresults.CloseGone(ctx, m.owed, sessionID, gone)
 }
 
 func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) ([]owedresults.Row, error) {
@@ -128,7 +135,7 @@ func (m *Service) owedRows(ctx context.Context, conn db.DBTX, sessionID string) 
 	}
 	shown := rows[:0]
 	for _, row := range rows {
-		if m.presenters[row.Kind] != nil {
+		if row.Showable && m.presenters[row.Kind] != nil {
 			shown = append(shown, row)
 		}
 	}
@@ -185,7 +192,7 @@ func (m *Service) deliverOwed(ctx context.Context, sessionID string, shows map[o
 		for _, row := range withoutSources(rows, shows) {
 			switch row.StandingState.Kind {
 			case workeroutcomes.StandingGone:
-				if err := m.CloseGone(ctx, sessionID, row.Row); err != nil {
+				if err := m.CloseGone(ctx, sessionID, row.Occurrence); err != nil {
 					return err
 				}
 			case workeroutcomes.StandingUnreadable:
@@ -230,7 +237,7 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 	for _, entry := range entries {
 		notice, err := m.presenters[entry.Kind](ctx, sessionID, entry)
 		if errors.Is(err, owedresults.ErrSourceGone) {
-			if err := m.CloseGone(ctx, sessionID, entry.Row); err != nil {
+			if err := m.CloseGone(ctx, sessionID, entry.Occurrence); err != nil {
 				return err
 			}
 			// The entry may cover rows whose sources are still there.
@@ -240,11 +247,27 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 			unread = errors.Join(unread, fmt.Errorf("describe owed %s %s: %w", entry.Kind, entry.SourceID, err))
 			continue
 		}
+		for _, gone := range notice.Gone {
+			if err := m.CloseGone(ctx, sessionID, gone); err != nil {
+				return err
+			}
+		}
+		unread = errors.Join(unread, notice.Unread)
+		if notice.Covers != nil {
+			entry.Covers = notice.Covers
+		}
+		if len(entry.Covers) == 0 {
+			continue
+		}
 		view := live
 		view.CompletedResult, view.DecisionPending, view.ObservedWorker = notice.Result, notice.DecisionPending, notice.Worker
 		view.SuppressGroupAction = asked[notice.ActionGroup]
 		asked[notice.ActionGroup] = notice.ActionGroup != ""
 		msg, shows, err := m.owedMessage(ctx, sessionID, notice, view, limit)
+		if errors.Is(err, errCannotShorten) {
+			unread = errors.Join(unread, fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err))
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("render owed %s %s: %w", entry.Kind, entry.SourceID, err)
 		}
@@ -280,6 +303,9 @@ func (m *Service) appendOwed(ctx context.Context, sessionID string, entries []Ow
 	return unread
 }
 
+// errCannotShorten reports a notice of several rows that stays too long.
+var errCannotShorten = errors.New("the notice does not get shorter")
+
 // owedMessage renders the notice within limit, when the notice can leave
 // something out. shows names the rows a shortened message still accounts for.
 func (m *Service) owedMessage(ctx context.Context, sessionID string, notice OwedNotice, view kick.CoordinatorKickRenderContext, limit int) (msg api.Message, shows []owedresults.Occurrence, err error) {
@@ -295,7 +321,9 @@ func (m *Service) owedMessage(ctx context.Context, sessionID string, notice Owed
 	if err := render(notice.Envelope); err != nil || limit <= 0 || notice.Shortened == nil {
 		return msg, nil, err
 	}
-	for cut := 0; !transcript.ProjectsWithin(msg, limit); {
+	// left counts the rows a round still shows. A round makes progress by
+	// showing fewer rows or by showing them in less.
+	for cut, left := 0, math.MaxInt; !transcript.ProjectsWithin(msg, limit); left = len(shows) {
 		size := transcript.ProjectedBytes(msg)
 		cut += size - limit
 		var envelope anchor.Envelope
@@ -303,8 +331,11 @@ func (m *Service) owedMessage(ctx context.Context, sessionID string, notice Owed
 		if err := render(envelope); err != nil {
 			return msg, nil, err
 		}
-		if len(shows) == 1 && transcript.ProjectedBytes(msg) >= size {
-			break
+		if len(shows) >= left && transcript.ProjectedBytes(msg) >= size {
+			if left == 1 {
+				break
+			}
+			return msg, nil, errCannotShorten
 		}
 	}
 	return msg, shows, nil

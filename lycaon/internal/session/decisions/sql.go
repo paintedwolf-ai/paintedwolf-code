@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -39,6 +40,9 @@ func (s *SQL) SetOnChanged(changed func(ctx context.Context, childSessionID stri
 	}
 }
 
+// Put stores the decision and owes it to the worker's coordinator in one
+// transaction, so whoever learns of the decision finds it owed. Putting the
+// stored decision again changes neither.
 func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	if s == nil || s.queries == nil || s.db == nil {
 		return api.WorkerDecisionRequest{}, fmt.Errorf("decision store not configured")
@@ -117,6 +121,9 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		if err := questionledgers.RecordDecisionTransitionTx(ctx, tx, existing.DecisionID, questionledgers.DecisionCleared, now); err != nil {
 			return api.WorkerDecisionRequest{}, err
 		}
+		if err := owedresults.WithdrawQuestionTx(ctx, tx, existing.WorkerID); err != nil {
+			return api.WorkerDecisionRequest{}, err
+		}
 		if existing.WorkerID == decision.WorkerID {
 			retryOf = existing.DecisionID
 		}
@@ -154,6 +161,9 @@ func (s *SQL) Put(ctx context.Context, decision api.WorkerDecisionRequest) (api.
 		RetryOf:         retryOf,
 		CreatedAt:       now,
 	}); err != nil {
+		return api.WorkerDecisionRequest{}, err
+	}
+	if err := owedresults.OpenQuestionTx(ctx, tx, decision.WorkerID, now); err != nil {
 		return api.WorkerDecisionRequest{}, err
 	}
 

@@ -85,7 +85,15 @@ func shownTx(ctx context.Context, tx *sql.Tx, owner Owner, m RecordedMatch) (str
 	if sourceID == "" {
 		return "", false, nil
 	}
-	return owedresults.ShownTx(ctx, tx, owner.SessionID, kind, sourceID)
+	var createdAt string
+	if err := tx.QueryRowContext(ctx, `SELECT created_at FROM watch_matches WHERE match_id = ?`, m.MatchID).Scan(&createdAt); err != nil {
+		return "", false, fmt.Errorf("read match time: %w", err)
+	}
+	matchedAt, err := db.ParseTime(createdAt)
+	if err != nil {
+		return "", false, fmt.Errorf("match time: %w", err)
+	}
+	return owedresults.ShownTx(ctx, tx, owner.SessionID, kind, sourceID, matchedAt)
 }
 
 // retireIfShownTx settles a match recorded for a finish its owner already knows

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -34,6 +36,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -375,6 +379,103 @@ func TestNextTurnShowsEveryEndedCommandInOneMessage(t *testing.T) {
 				t.Fatalf("still owed after the report: %+v, %v", owed, err)
 			}
 		})
+	}
+}
+
+// A command whose record is gone or cannot be read keeps no other command from
+// being told, wherever it stands among them.
+func TestEveryReadableEndIsToldBesideOnesThatAreNot(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	for _, order := range [][]string{{"gone", "unreadable", "a", "b"}, {"a", "gone", "b", "unreadable"}, {"gone", "unreadable"}} {
+		t.Run(strings.Join(order, ","), func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
+			mgr := session.NewHost(st, session.Models{Client: rec, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			oartest.InstallCloseoutPolicy(t, mgr)
+			wirePromptTestManager(t, mgr)
+			testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			for _, name := range order {
+				endCommand(t, mgr, sess.ID, "bg-"+name, "make", "", bgprocess.TerminationStoppedByUser)
+			}
+			_, err = st.DB().ExecContext(ctx, `DELETE FROM process_runs WHERE handle = 'bg-gone'`)
+			testutil.FailErr(t, "lose a record", err)
+			_, err = st.DB().ExecContext(ctx, `UPDATE process_runs SET ended_at = 'damaged' WHERE handle = 'bg-unreadable'`)
+			testutil.FailErr(t, "damage a record", err)
+
+			_, err = mgr.Submissions.Prompt(ctx, sess.ID, "status")
+			testutil.FailErr(t, "prompt", err)
+			var told []string
+			for _, msg := range rec.LastRequest().Messages {
+				for _, name := range order {
+					if strings.Contains(msg.Content, "handle=bg-"+name+" ") {
+						told = append(told, name)
+					}
+				}
+			}
+			want := slices.DeleteFunc(slices.Clone(order), func(name string) bool { return name == "gone" || name == "unreadable" })
+			if !slices.Equal(told, want) {
+				t.Fatalf("told %v, want %v", told, want)
+			}
+			if owed, err := owedresults.Open(ctx, st.DB(), sess.ID); err != nil || len(owed) != 1 || owed[0].SourceID != "bg-unreadable" {
+				t.Fatalf("still owed: %+v, %v; want only the unreadable end", owed, err)
+			}
+		})
+	}
+}
+
+// A worker's question reaches its coordinator once the worker's turn has ended,
+// because it cannot be answered before. A coordinator turn that comes earlier
+// leaves it owed.
+func TestAQuestionIsShownOnceItCanBeAnswered(t *testing.T) {
+	t.Setenv("LYCAON_LLM_MOCK", "1")
+	ctx := t.Context()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ok"}}}))
+	mgr := session.NewHost(st, session.Models{Client: rec, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	oartest.InstallCloseoutPolicy(t, mgr)
+	wirePromptTestManager(t, mgr)
+	testutil.FailErr(t, "install anchor registry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
+	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	parent, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	child, err := st.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create child", err)
+	queue, reads := workertest.OnDatabase(t, st.DB(), 1)
+	mgr.SetWorkerQueue(reads, queue, queue.Branches)
+	jobID, err := queue.Enqueue(ctx, api.WorkerTask{AgentType: "implementer", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "enqueue worker", err)
+	job, err := queue.ClaimNext(ctx, worker.ClaimRequest{ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	testutil.FailErr(t, "bind child", queue.SetChildSessionID(ctx, jobID, child.ID))
+	testdbseed.InsertWorkerRound(t, st.DB(), jobID)
+
+	owed := func() int {
+		rows, err := owedresults.Open(ctx, st.DB(), parent.ID)
+		testutil.FailErr(t, "read owed results", err)
+		return len(rows)
+	}
+	kicked := func() int {
+		messages, err := st.Transcript.GetMessages(ctx, parent.ID)
+		testutil.FailErr(t, "read messages", err)
+		return len(slices.DeleteFunc(messages, func(msg api.Message) bool { return msg.WorkerID != jobID }))
+	}
+	_, err = sessiondecisions.NewSQL(st.DB()).Put(ctx, api.WorkerDecisionRequest{ChildSessionID: child.ID, WorkerID: jobID, Question: "Which?", Options: []string{"A", "B"}})
+	testutil.FailErr(t, "ask", err)
+	_, err = mgr.Submissions.Prompt(ctx, parent.ID, "status")
+	testutil.FailErr(t, "prompt while the worker's turn runs", err)
+	if owed() != 1 || kicked() != 0 {
+		t.Fatalf("before the turn ended: %d owed, %d messages about it; want 1 and 0", owed(), kicked())
+	}
+	_, err = queue.Complete(ctx, job, api.WorkerResult{Status: "needs_decision"})
+	testutil.FailErr(t, "end the worker's turn", err)
+	_, err = mgr.Submissions.Prompt(ctx, parent.ID, "status")
+	testutil.FailErr(t, "prompt after the worker's turn", err)
+	if owed() != 0 || kicked() != 1 {
+		t.Fatalf("after the turn ended: %d owed, %d messages about it; want 0 and 1", owed(), kicked())
 	}
 }
 
