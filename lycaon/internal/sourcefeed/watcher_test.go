@@ -122,25 +122,32 @@ func TestProjectWatchRoutesSharedWatcherEvent(t *testing.T) {
 		ProjectDir: root, Kind: repochange.WorktreeChanged,
 		Paths: []string{"changed.go"}, Source: repochange.SourceWatcher,
 	})
-	if got := <-seen; got != projectID {
+	if got := testutil.Receive(t, "routed project watch event", seen); got != projectID {
 		t.Fatalf("routed event = %q", got)
 	}
 }
 
 func TestProjectWatchIgnoresHostMutationEvent(t *testing.T) {
 	root := t.TempDir()
-	seen := false
+	batches := make(chan ExternalBatch, 2)
 	const projectID = "project-mutation-watch"
-	EnsureProjectWatch(t.Context(), nil, projectID, "", []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}, func(context.Context, string, ExternalBatch) {
-		seen = true
+	EnsureProjectWatch(t.Context(), nil, projectID, "", []RootSpec{{ID: "r1", WorkspaceID: "ws", Path: root}}, func(_ context.Context, _ string, batch ExternalBatch) {
+		batches <- batch
 	})
 	t.Cleanup(func() { StopProjectWatch(t.Context(), projectID) })
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged,
-		Paths: []string{"changed.go"}, Source: repochange.SourceMutation,
+		Paths: []string{"host_only.go"}, Source: repochange.SourceMutation,
 	})
-	if seen {
-		t.Fatal("host mutation was classified as an external source edit")
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: root, Kind: repochange.WorktreeChanged,
+		Paths: []string{"external_only.go"}, Source: repochange.SourceWatcher,
+	})
+	got := testutil.Receive(t, "external follow-up event", batches)
+	for _, ch := range got.Changes {
+		if ch.Path == "host_only.go" {
+			t.Fatal("host mutation was classified as an external source edit")
+		}
 	}
 }
 

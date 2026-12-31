@@ -1,0 +1,25 @@
+{
+  "id": "expr-ternary-right-associative",
+  "title": "Nested ternary associates to the right so the outer true branch wins",
+  "covers": [
+    "OAR-EXPR-8"
+  ],
+  "rule": {
+    "spec_version": "1.0",
+    "id": "R",
+    "kind": "policy",
+    "on": "tool.pre_invoke",
+    "selector": {},
+    "effect": "block",
+    "when": "true ? false : true ? false : true"
+  },
+  "input": {
+    "anchor": "tool.pre_invoke",
+    "facts": {
+      "tool": "read"
+    }
+  },
+  "expected": {
+    "decision": "none"
+  }
+}
