@@ -105,7 +105,7 @@ func TestFindingHistoryRecordsIntroductionsAndFixes(t *testing.T) {
 		}
 	}
 
-	_, err = store.DB().ExecContext(t.Context(), `UPDATE scan_finding_events SET finding_json = '{corrupt' WHERE canonical_path = ?`, rootB)
+	_, err = store.DB().ExecContext(t.Context(), `UPDATE scan_finding_events SET finding_json = '[]' WHERE canonical_path = ?`, rootB)
 	testutil.FailErr(t, "corrupt rootB event json", err)
 	if _, err := store.Findings.IntroducedSince(t.Context(), []string{root, rootB}, t0, api.FindingLevelHigh); err == nil {
 		t.Fatal("IntroducedSince silently ignored corrupt finding_json row")
@@ -133,6 +133,8 @@ func TestScanQueryReturnsFixesWhenNoCurrentFindingsRemain(t *testing.T) {
 	}
 }
 
+// A reintroduction is a new event, but the finding keeps the generation that
+// first showed it to its scanner series.
 func TestFindingHistoryReintroductionAfterAFixIsANewIntroduction(t *testing.T) {
 	store := authorityTestStore(t)
 	root := t.TempDir()
@@ -160,9 +162,9 @@ func TestFindingHistoryReintroductionAfterAFixIsANewIntroduction(t *testing.T) {
 	reloaded, err := store.Reads.Get(t.Context(), completed.ID)
 	testutil.FailErr(t, "reload after reintroduction", err)
 	if len(reloaded.Findings) != 1 || reloaded.Findings[0].History == nil ||
-		!reloaded.Findings[0].History.IntroducedAt.Equal(reintroAt) ||
-		reloaded.Findings[0].History.IntroducedSnapshotID != "snapshot-3" {
-		t.Fatalf("reintroduced finding history = %+v, want IntroducedAt=%v snapshot-3", reloaded.Findings, reintroAt)
+		!reloaded.Findings[0].History.IntroducedAt.Equal(t0) ||
+		reloaded.Findings[0].History.IntroducedSnapshotID != "snapshot-1" {
+		t.Fatalf("reintroduced finding history = %+v, want the first introduction at %v in snapshot-1", reloaded.Findings, t0)
 	}
 }
 

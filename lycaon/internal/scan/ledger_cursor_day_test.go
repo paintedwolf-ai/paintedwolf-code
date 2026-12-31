@@ -23,6 +23,14 @@ func TestFindingLedgerCursorPreservesAsOfDateAcrossMidnight(t *testing.T) {
 	day1 := time.Date(2026, 9, 9, 23, 59, 0, 0, time.UTC)
 	day2 := time.Date(2026, 9, 10, 0, 1, 0, 0, time.UTC)
 	testutil.FailErr(t, "record events", store.Findings.RecordFindingEvents(ctx, &done, []api.SecurityFinding{f1, f2}, nil, day1))
+	testutil.FailErr(t, "upsert series", store.Series.UpsertSeries(ctx, SeriesRow{
+		CanonicalPath:                   root,
+		ScannerID:                       "sast",
+		Categories:                      []api.ScanCategory{api.ScanCategorySAST},
+		LastCompletedAt:                 day1,
+		LastCoveredExecutionFingerprint: "exec-1",
+		UpdatedAt:                       day1,
+	}))
 
 	filter, err := newLedgerFilter(root, api.FindingLedgerQueryRequest{})
 	testutil.FailErr(t, "newLedgerFilter", err)

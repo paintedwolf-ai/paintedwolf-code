@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,6 +25,7 @@ func TestGuidanceProviderRecordsWatermarkOnlyAfterSuccessfulRender(t *testing.T)
 		CreatedAt:     now,
 	}
 	testutil.FailErr(t, "insert scan", store.Runs.Insert(t.Context(), rec, nil, ""))
+	testdbseed.InsertSession(t, store.DB(), "sess-wm", testdbseed.DefaultProjectID)
 	_, err := store.DB().ExecContext(t.Context(), `
 		INSERT INTO session_scan_bindings (session_id, scan_id, created_at) VALUES ('sess-wm', ?, ?)
 	`, rec.ID, now.Format(time.RFC3339))
