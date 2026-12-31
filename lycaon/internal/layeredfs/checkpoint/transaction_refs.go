@@ -16,6 +16,9 @@ import (
 // prepareRefs records each root's ref undo. Only the built-in namespaced importer runs, because its
 // refs can be restored by compare-and-swap.
 func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots map[string]string, primaryID string) ([]refUndo, error) {
+	if !m.PrivateGit.HasRefs() {
+		return nil, nil
+	}
 	if err := ValidateGitRefSegment(m.WorkerID, "worker"); err != nil {
 		return nil, err
 	}
@@ -31,7 +34,7 @@ func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots
 		if target.rootID == "" {
 			txn.journal.Checkpoint.PrimaryRootID = primaryID
 		}
-		refs, err := txn.rootRefUndo(m, target)
+		refs, err := txn.rootRefUndo(ctx, m, target)
 		if err != nil {
 			return nil, err
 		}
@@ -40,7 +43,7 @@ func (txn *Transaction) prepareRefs(ctx context.Context, m Manifest, targetRoots
 	return undo, nil
 }
 
-func (txn *Transaction) rootRefUndo(m Manifest, target gitRefTarget) ([]refUndo, error) {
+func (txn *Transaction) rootRefUndo(ctx context.Context, m Manifest, target gitRefTarget) ([]refUndo, error) {
 	rootID := target.targetRootID
 	gitDir, common, err := txn.resolveRootGitDirs(rootID, target.repoRoot)
 	if err != nil {
@@ -49,29 +52,19 @@ func (txn *Transaction) rootRefUndo(m Manifest, target gitRefTarget) ([]refUndo,
 	if err := recordRootGitDirIdentity(&txn.journal, rootID, gitDir, common); err != nil {
 		return nil, err
 	}
+	req := rootRefImport{workerID: m.WorkerID, checkpointID: m.CheckpointID, refs: target.refs, priorLandedRefs: target.priorLandedRefs}
+	_, writes, err := req.plan(ctx)
+	if err != nil {
+		return nil, err
+	}
 	packed := loadPackedRefsMap(common, gitDir)
 	var refs []refUndo
-	for _, name := range slices.Sorted(maps.Keys(target.refs)) {
-		suffix, err := ValidateGitRefName(name)
-		if err != nil {
-			return nil, err
+	for _, w := range writes {
+		old := resolveExistingGitRefWithPacked(common, gitDir, w.dstRef, packed)
+		if !validRefTransition(old, w.oid, w.expectedPriorOID) {
+			return nil, ErrCheckpointRefConflict
 		}
-		oid := strings.ToLower(strings.TrimSpace(target.refs[name]))
-		if !isHexOID(oid) || isAllZeroOID(oid) {
-			return nil, fmt.Errorf("checkpoint: invalid ref object")
-		}
-		expectedPrior := strings.ToLower(strings.TrimSpace(target.priorLandedRefs[name]))
-		workerRef := "refs/lycaon/workers/" + m.WorkerID + "/" + suffix
-		checkpointRef := "refs/lycaon/checkpoints/" + m.CheckpointID + "/" + suffix
-		for _, ref := range []string{workerRef, checkpointRef} {
-			old := resolveExistingGitRefWithPacked(common, gitDir, ref, packed)
-			if old != "" && old != oid {
-				if ref != workerRef || expectedPrior == "" || old != expectedPrior {
-					return nil, ErrCheckpointRefConflict
-				}
-			}
-			refs = append(refs, refUndo{RootID: rootID, Name: ref, Before: old, After: oid})
-		}
+		refs = append(refs, refUndo{RootID: rootID, Name: w.dstRef, Before: old, After: w.oid})
 	}
 	return refs, nil
 }
@@ -226,4 +219,71 @@ func canonicalDirPath(p string) (string, error) {
 		return "", err
 	}
 	return filepath.Clean(realPath), nil
+}
+
+// bindPriorRefs rebuilds the allowable previous tips for apply and recovery.
+// Only committed imports on this lane and into this root authorize an advance.
+// The transaction is named for the published child even for a composed preview.
+func (s *Store) bindPriorRefs(m *Manifest, targets map[string]rootIdentity, primary string) error {
+	if len(m.ParentCheckpoints) == 0 {
+		return nil
+	}
+	chain, err := s.loadLaneCheckpointChain(m.ParentCheckpoints[0], m.WorkerID)
+	if err != nil {
+		return err
+	}
+	for _, parent := range chain {
+		if parent.ProjectID != m.ProjectID || parent.CheckpointID == m.CheckpointID {
+			return ErrOwnershipMismatch
+		}
+		id := "tx-" + parent.CheckpointID
+		rec, found, err := s.LoadPromotionRecord(id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		if rec.TransactionID != id || rec.State != PromotionStateApplied {
+			return ErrInvalidManifest
+		}
+		if rec.RefImportStatus != EffectCompleted {
+			continue
+		}
+		if err := rec.bindRootRefs(targets, primary, "", m.WorkerID, m.PrivateGit.Refs, &m.PrivateGit.PriorLandedRefs); err != nil {
+			return err
+		}
+		for rootID, root := range m.PrivateGit.Roots {
+			if err := rec.bindRootRefs(targets, rootID, rootID+":", m.WorkerID, root.Refs, &root.PriorLandedRefs); err != nil {
+				return err
+			}
+			m.PrivateGit.Roots[rootID] = root
+		}
+	}
+	return nil
+}
+
+func (rec PromotionJournalRecord) bindRootRefs(targets map[string]rootIdentity, rootID, prefix, worker string, refs map[string]string, previous *map[string]string) error {
+	dir := rec.TargetRoots[rootID]
+	if dir == "" || dir != targets[rootID].Path {
+		return nil
+	}
+	for name := range refs {
+		suffix, err := ValidateGitRefName(name)
+		if err != nil {
+			return err
+		}
+		oid, ok := rec.ImportedRefs[prefix+"refs/lycaon/workers/"+worker+"/"+suffix]
+		if !ok {
+			continue
+		}
+		if !isHexOID(oid) || isAllZeroOID(oid) {
+			return ErrInvalidManifest
+		}
+		if *previous == nil {
+			*previous = make(map[string]string)
+		}
+		(*previous)[name] = oid
+	}
+	return nil
 }

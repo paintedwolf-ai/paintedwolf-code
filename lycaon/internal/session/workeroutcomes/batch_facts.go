@@ -17,7 +17,7 @@ func BatchReadyForSynthesis(state surface.ImplementSessionState, reading ParentR
 
 // batchReadyIgnoringProgress checks every gate except progress completion.
 func batchReadyIgnoringProgress(state surface.ImplementSessionState, reading ParentReading, verifyRequired, verifyOK bool) bool {
-	if state.WorkerReadUnknown || state.WorkersInFlight != 0 {
+	if state.WorkersUnread != nil || state.WorkersInFlight != 0 {
 		return false
 	}
 	if len(state.PendingOverlayIDs) > 0 {

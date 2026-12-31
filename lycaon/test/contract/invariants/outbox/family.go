@@ -35,7 +35,7 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Call: "check", Finding: "violation", Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
-	{Call: "check", Finding: "violation", Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
+	{Call: "check", Finding: "violation", Key: "internal/worker/sql_queue_completion.go:MarkOutcomeDeliveredFor", Reason: "acknowledges that an outcome its job already announced reached the coordinator; no event payload carries the acknowledgement, the next claim is woken through NotifyRunnable, and the coordinator's reading sees its generation move"},
 
 	// Path reservations.
 	{Call: "check", Finding: "violation", Key: "internal/call/manager_impl.go:Reserve", Reason: "records one path reservation; reservations are coordination state that worker promotion releases in its own transaction"},

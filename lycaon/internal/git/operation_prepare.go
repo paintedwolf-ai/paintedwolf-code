@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -73,8 +74,13 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 		return nil, err
 	}
 	if err = p.rehearse(gitstate.Rehearse(ctx), repo); err != nil {
-		p.close()
-		return nil, err
+		var precondition *OperationError
+		if errors.As(err, &precondition) {
+			p.close()
+			return nil, err
+		}
+		p.result.Status, p.result.ExitCode = OperationFailed, -1
+		return p, err
 	}
 	if err = p.validate(ctx, repo); err != nil {
 		p.close()
@@ -334,8 +340,6 @@ func (p *preparedOperation) rehearseResult(effect gitstate.Effect, repo gitrepo.
 	p.expectedState = after
 	p.result.ExitCode = code
 	p.result.Diagnostics = string(out)
-	p.result.After = p.result.Before // A failed rehearsal has no live effect.
-	p.result.AfterObserved = true
 	p.result.Status = operationStatus(before, after, code, runErr)
 	if runErr != nil {
 		return runErr
@@ -507,20 +511,28 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	return nil
 }
 
-func (p *preparedOperation) verifyFiles(ctx context.Context, root string) error {
-	for _, file := range p.files {
-		if file.IndexOnly {
+// observeFiles lists the reviewed files that changed. The error names the first
+// one without its reviewed content.
+func observeFiles(root string, files []RestoreFile) ([]ChangedFile, error) {
+	var changed []ChangedFile
+	var differs error
+	for _, file := range files {
+		if file.IndexOnly || sameContent(file.Before, file.After) {
 			continue
 		}
 		actual, err := readOperationContent(root, file.Path)
-		if err != nil {
-			return err
+		reviewed := err == nil && sameContent(actual, file.After)
+		if !reviewed && differs == nil {
+			differs = err
+			if err == nil {
+				differs = fmt.Errorf("result differs from reviewed Git content: %s", file.Path)
+			}
 		}
-		if !sameContent(actual, file.After) {
-			return fmt.Errorf("result differs from reviewed Git content: %s", file.Path)
+		if err != nil || !sameContent(actual, file.Before) {
+			changed = append(changed, ChangedFile{Path: file.Path, Reviewed: reviewed, Removed: err == nil && !actual.Exists})
 		}
 	}
-	return p.verifyIndex(ctx, root)
+	return changed, differs
 }
 
 func sameContent(a, b RestoreContent) bool {

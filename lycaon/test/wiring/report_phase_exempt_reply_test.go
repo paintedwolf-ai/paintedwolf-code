@@ -178,17 +178,8 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 			{ID: "done", Terminal: true, CompleteWhen: "orchestration_complete"},
 		},
 	})
-	script := &CitableScriptLLM{
-		Steps: []CitableStep{
-			{Text: func(modelcall.CompletionRequest) string {
-				return "The test suite failed on the current tree; keeping `[verify: blocked - example]` literal."
-			}},
-			{Text: func(modelcall.CompletionRequest) string {
-				return "Checks now pass. Literal [verify: project - note] stays untouched."
-			}},
-		},
-	}
-	h := BuildForTest(t, WithLLMClient(script), WithManifestRegistry(map[string]workflowdef.Manifest{
+	script := &CitableScriptLLM{}
+	h := BuildForTest(t, WithoutCoordinatorLoop(), WithLLMClient(script), WithManifestRegistry(map[string]workflowdef.Manifest{
 		manifest.ID + "@" + manifest.Version: manifest,
 	}))
 	ctx := h.OwnerCtx(t, t.Context())
@@ -199,16 +190,24 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 		return "rev-1", "root-1"
 	})
 
+	script.Steps = []CitableStep{
+		{Text: func(modelcall.CompletionRequest) string {
+			// Settle after the request that this report answers.
+			h.Sessions.Manager.Verification.RecordSourceRunTerminal(ctx, sess, sess.ID, "verify", tools.SourceRunCapture{
+				CheckID: "chk-fail-1", Command: "go test ./...", Cwd: ".", IsCheck: true, ExitCode: 1,
+				Verdict: wire.SourceVerdictFailed, SourceRevision: "rev-1", SourceRootDigest: "root-1",
+			}, time.Now().UTC())
+			return "The test suite failed on the current tree; keeping `[verify: blocked - example]` literal."
+		}},
+		{Text: func(modelcall.CompletionRequest) string {
+			return "Checks now pass. Literal [verify: project - note] stays untouched."
+		}},
+	}
+
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "Verify and report.",
 	})
 	testutil.FailErr(t, "start run", err)
-
-	// Record ONE settled failure on the current source revision.
-	h.Sessions.Manager.Verification.RecordSourceRunTerminal(ctx, sess, sess.ID, "verify", tools.SourceRunCapture{
-		CheckID: "chk-fail-1", Command: "go test ./...", Cwd: ".", IsCheck: true, ExitCode: 1,
-		Verdict: wire.SourceVerdictFailed, SourceRevision: "rev-1", SourceRootDigest: "root-1",
-	}, time.Now().UTC().Add(time.Second))
 
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Report status.")
 	testutil.FailErr(t, "blocked prompt", err)
@@ -225,7 +224,7 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 	testutil.FailErr(t, "get messages after failure", err)
 	var blockedReport *wire.Message
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == wire.MessageRoleAssistant && msgs[i].Kind == wire.MessageKindCompletionReport {
+		if msgs[i].WorkflowRunID == run.ID && msgs[i].Role == wire.MessageRoleAssistant && msgs[i].Kind == wire.MessageKindCompletionReport {
 			blockedReport = &msgs[i]
 			break
 		}
@@ -244,7 +243,7 @@ func TestBlockedReportPreservesDurableWorkflowStateAndResumes(t *testing.T) {
 	h.Sessions.Manager.Verification.RecordSourceRunTerminal(ctx, sess, sess.ID, "verify", tools.SourceRunCapture{
 		CheckID: "chk-pass-2", Command: "go test ./...", Cwd: ".", IsCheck: true, ExitCode: 0,
 		Verdict: wire.SourceVerdictPassed, SourceRevision: "rev-1", SourceRootDigest: "root-1",
-	}, time.Now().UTC().Add(2*time.Second))
+	}, time.Now().UTC())
 	_, err = h.Workflows.Manager.Phases.TryAutoAdvanceThroughCommittedGates(ctx, run.ID, len(manifest.Phases))
 	testutil.FailErr(t, "advance after pass", err)
 

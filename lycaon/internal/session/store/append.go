@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -64,60 +65,80 @@ func requireWorkflowRunStamp(msg api.Message) error {
 	return fmt.Errorf("%w (%s)", ErrWorkflowRunStampRequired, kind)
 }
 
-// carryCheckpointDecision preserves a settled decision across stale row writes.
-func carryCheckpointDecision(msg *api.Message, storedToolResultJSON string) {
-	if msg == nil || msg.ToolResult == nil || msg.ToolResult.CheckpointDecision != nil {
-		return
-	}
-	if strings.TrimSpace(storedToolResultJSON) == "" {
-		return
-	}
-	var stored api.ToolResult
-	if err := json.Unmarshal([]byte(storedToolResultJSON), &stored); err != nil {
-		return
-	}
-	if stored.CheckpointDecision == nil {
-		return
-	}
-	decision := *stored.CheckpointDecision
-	msg.ToolResult.CheckpointDecision = &decision
-}
-
-func applyCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) (bool, error) {
+// takeCallDecisionsTx puts the first waiting decision of a call into the
+// result that is being recorded. The later ones wait for their own messages.
+func takeCallDecisionsTx(ctx context.Context, tx *sql.Tx, sessionID string, msg *api.Message) error {
 	if msg == nil || msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
-		return false, nil
+		return nil
 	}
 	toolCallID := strings.TrimSpace(msg.ToolResult.ToolCallID)
 	if toolCallID == "" {
-		return false, nil
-	}
-	qtx := db.New(tx)
-	raw, err := qtx.GetCheckpointDecisionStamp(ctx, db.GetCheckpointDecisionStampParams{
-		SessionID: sessionID, ToolCallID: toolCallID,
-	})
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, err
-	}
-	var decision api.CheckpointDecisionMeta
-	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
-		return false, err
-	}
-	msg.ToolResult.CheckpointDecision = &decision
-	return true, nil
-}
-
-func deleteCheckpointDecisionStampTx(ctx context.Context, tx *sql.Tx, sessionID string, msg api.Message) error {
-	toolCallID := ""
-	if msg.ToolResult != nil {
-		toolCallID = strings.TrimSpace(msg.ToolResult.ToolCallID)
-	}
-	if toolCallID == "" {
 		return nil
 	}
-	return db.New(tx).DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
+	qtx := db.New(tx)
+	rows, err := qtx.ListCallCheckpointDecisions(ctx, db.ListCallCheckpointDecisionsParams{
 		SessionID: sessionID, ToolCallID: toolCallID,
 	})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	decisions, err := decodeDecisions(rows)
+	if err != nil {
+		return err
+	}
+	msg.ToolResult.CheckpointDecision = &decisions[0]
+	if err := qtx.DeleteCheckpointDecisionStamp(ctx, db.DeleteCheckpointDecisionStampParams{
+		SessionID: sessionID, CheckpointID: decisions[0].CheckpointID,
+	}); err != nil || len(decisions) == 1 {
+		return err
+	}
+	msg.ToolResult.AddFurtherDecision(&decisions[len(decisions)-1])
+	return qtx.MarkCallCheckpointDecisionsLate(ctx, db.MarkCallCheckpointDecisionsLateParams{
+		SessionID: sessionID, ToolCallID: toolCallID,
+	})
+}
+
+// ShowFurtherDecisionTx updates the human view and its search entries in the
+// decision transaction. The original result stays fixed for model requests.
+func ShowFurtherDecisionTx(ctx context.Context, tx *sql.Tx, sessionID, id string, decision *api.CheckpointDecisionMeta) error {
+	q := db.New(tx)
+	msg, err := readMessageByIDTx(ctx, q, sessionID, id)
+	if err != nil {
+		return err
+	}
+	if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+		return fmt.Errorf("invalid tool result on message %s", id)
+	}
+	projectID, err := q.GetSessionProjectID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	msg.ToolResult.AddFurtherDecision(decision)
+	updated, err := json.Marshal(msg.ToolResult)
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateMessageToolResult(ctx, db.UpdateMessageToolResultParams{
+		ToolResultJson: db.NullString(string(updated)), ID: id, SessionID: sessionID,
+	}); err != nil {
+		return err
+	}
+	return search.SyncMessageWriteThrough(ctx, tx, projectID, sessionID, msg)
+}
+
+// A stale rewrite can already carry a later decision than the original one.
+func carryCheckpointDecisions(msg *api.Message, raw string) error {
+	if msg.ToolResult == nil || raw == "" {
+		return nil
+	}
+	var stored api.ToolResult
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return fmt.Errorf("read recorded decisions: %w", err)
+	}
+	result := *msg.ToolResult
+	result.CheckpointDecision = stored.CheckpointDecision
+	result.RecordedDecision = stored.RecordedDecision
+	result.FurtherDecision = stored.FurtherDecision
+	msg.ToolResult = &result
+	return nil
 }

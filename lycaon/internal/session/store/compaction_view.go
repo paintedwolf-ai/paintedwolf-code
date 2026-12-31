@@ -41,11 +41,15 @@ type HistorySnapshot struct {
 	View             *CompactionView
 	ViewCurrent      bool
 	Canonical        []api.Message
+	Earlier          []MessageSpan
 	Truncated        bool
 	BoundaryRow      *api.Message
 	CurrentIntentRow *api.Message
 	ViewSurvivorRows map[string]api.Message
 }
+
+// MessageSpan is a contiguous run of stored ordinals before the snapshot tail.
+type MessageSpan struct{ First, Last int64 }
 
 // HistorySnapshotReader reads one consistent bounded history snapshot for a session.
 type HistorySnapshotReader interface {

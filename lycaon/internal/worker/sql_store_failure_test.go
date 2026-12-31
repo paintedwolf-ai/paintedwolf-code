@@ -52,12 +52,12 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 	}
 	stale := *claimed
 	stale.ClaimToken = "stale"
-	won, err := store.FailJob(context.Background(), &stale, "stale failure", failure, keptChanges{}, "")
+	won, _, err := store.FailJob(context.Background(), &stale, "stale failure", failure, keptChanges{}, "")
 	testutil.FailErr(t, "store.FailJob stale", err)
 	if won {
 		t.Fatal("stale claim failed the worker")
 	}
-	won, err = store.FailJob(
+	won, _, err = store.FailJob(
 		context.Background(),
 		claimed,
 		"llm turn timed out: context deadline exceeded",
@@ -159,7 +159,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	}
 	projection := &partialSummarySink{}
 	outcomes := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Tasks: q.reads, Summaries: projection})
-	in, ok, err := outcomes.ReadTask(t.Context(), id)
+	in, ok, err := outcomes.TaskByID(t.Context(), id)
 	if err != nil || !ok {
 		t.Fatalf("missing failed task: ok=%v err=%v", ok, err)
 	}

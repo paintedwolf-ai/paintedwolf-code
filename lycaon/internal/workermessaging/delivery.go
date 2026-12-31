@@ -185,6 +185,7 @@ func (d *Delivery) RoundFrame(ctx context.Context, sess *api.Session) (assembly.
 	}
 	out := assembly.WorkerRoundDelivery{
 		Frame: inject.WorkerRoundFrame{
+			InstructionsOmitted: frame.InstructionsOmitted,
 			Ordinal:          frame.Ordinal,
 			StartedBy:        string(frame.StartedBy),
 			Charter:          frame.Charter,

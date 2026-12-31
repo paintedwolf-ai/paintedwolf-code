@@ -12,7 +12,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -52,54 +51,70 @@ type Actor struct {
 	PrincipalID string
 }
 
+// InstructionRequest identifies a send across retries. The observed round,
+// assigned job and delivery route can change after the first send.
+type InstructionRequest struct {
+	WorkerID, Body, Goal, AgentType string
+	AskMode                         bool
+}
+
 // Op identifies one mutation. Hook runs inside the transaction after the
 // state change, so its writes commit or roll back with it.
 type Op struct {
-	ID   string
-	Hook func(ctx context.Context, tx *sql.Tx, receipt any) error
+	ID          string
+	Instruction *InstructionRequest
+	Hook        func(ctx context.Context, tx *sql.Tx, receipt any) error
 }
+
+// RefusalError is an answer of the store about a request; any other error of
+// the store leaves the answer open.
+type RefusalError struct{ reason string }
+
+func (e RefusalError) Error() string { return e.reason }
+
+func refusal(reason string) error { return RefusalError{reason} }
 
 var (
 	// ErrWorkerNotFound covers a worker outside the caller's session, so a
 	// refusal never reveals another session's workers.
-	ErrWorkerNotFound      = errors.New("worker not found")
-	ErrOperationConflict   = errors.New("operation identity reused with different content")
-	ErrOperationRequired   = errors.New("operation identity required")
-	ErrInvalidActor        = errors.New("caller identity incomplete")
-	ErrCoordinatorOnly     = errors.New("only the worker's coordinator may do this")
-	ErrNameTaken           = errors.New("worker name already used in this session")
-	ErrInvalidName         = errors.New("worker name must be 1 to 64 characters without surrounding space")
-	ErrInvalidAgent        = errors.New("worker agent required")
-	ErrInvalidScope        = errors.New("worker scope mode must be read or write")
-	ErrInvalidResultsAhead = errors.New("results_ahead must be zero or greater")
-	ErrBindingTaken        = errors.New("workflow work already bound to another worker")
-	ErrBindingInvalid      = errors.New("binding belongs to another session")
-	ErrWorkerClosed        = errors.New("worker is closed")
-	ErrRoundUnsettled      = errors.New("worker already has an unsettled round")
-	ErrRoundNotFound       = errors.New("round not found")
-	ErrInvalidRound        = errors.New("round needs a job, an execution target and a valid instruction range")
-	ErrBaseResultMismatch  = errors.New("round base result differs from worker's recorded base")
-	ErrJobBinding          = errors.New("job belongs to another worker")
-	ErrJobHasRound         = errors.New("job already has a round")
-	ErrJobEnded            = errors.New("the worker's job was stopped before its round began")
-	ErrInvalidMessage      = errors.New("message needs a body or an artifact and valid roles")
-	ErrMessageTooLarge     = errors.New("message exceeds size limit")
-	ErrReplyUnknown        = errors.New("reply names no earlier message of this worker")
-	ErrMessageNotFound     = errors.New("message not found")
-	ErrNotRecipient        = errors.New("reader session is not the message recipient")
-	ErrInvalidRead         = errors.New("read requires a valid message identity and source")
-	ErrNoRunningRound      = errors.New("worker has no running round to instruct")
-	ErrInvalidProfile      = errors.New("worker agent and scope mode must both be set")
-	ErrResultNotFound      = errors.New("result not found")
-	ErrAlreadyAccounted    = errors.New("result already accounted for")
-	ErrDispositionFinal    = errors.New("result changes already landed or rejected")
-	ErrInvalidDisposition  = errors.New("invalid result disposition")
-	ErrInvalidPreparation  = errors.New("preparation binding generation must not go backwards")
-	ErrReasonRequired      = errors.New("a reason is required")
-	ErrPrerequisiteUnknown = errors.New("prerequisite names no worker in this session")
-	ErrPrerequisiteSelf    = errors.New("a worker cannot wait on itself")
-	ErrPrerequisiteCycle   = errors.New("prerequisites would form a cycle")
-	ErrPrerequisiteDepth   = errors.New("prerequisite chain too long to check")
+	ErrWorkerNotFound      = refusal("worker not found")
+	ErrOperationConflict   = refusal("operation identity reused with different content")
+	ErrOperationRequired   = refusal("operation identity required")
+	ErrInvalidActor        = refusal("caller identity incomplete")
+	ErrCoordinatorOnly     = refusal("only the worker's coordinator may do this")
+	ErrNameTaken           = refusal("worker name already used in this session")
+	ErrInvalidName         = refusal("worker name must be 1 to 64 characters without surrounding space")
+	ErrInvalidAgent        = refusal("worker agent required")
+	ErrInvalidScope        = refusal("worker scope mode must be read or write")
+	ErrInvalidResultsAhead = refusal("results_ahead must be zero or greater")
+	ErrBindingTaken        = refusal("workflow work already bound to another worker")
+	ErrBindingInvalid      = refusal("binding belongs to another session")
+	ErrWorkerClosed        = refusal("worker is closed")
+	ErrRoundUnsettled      = refusal("worker already has an unsettled round")
+	ErrRoundNotFound       = refusal("round not found")
+	ErrInvalidRound        = refusal("round needs a job, an execution target and a valid instruction range")
+	ErrJobBinding          = refusal("job belongs to another worker")
+	ErrJobHasRound         = refusal("job already has a round")
+	ErrJobEnded            = refusal("the worker's job was stopped before its round began")
+	ErrInvalidMessage      = refusal("message needs a body or an artifact and valid roles")
+	ErrMessageTooLarge     = refusal("message exceeds size limit")
+	ErrReplyUnknown        = refusal("reply names no earlier message of this worker")
+	ErrMessageNotFound     = refusal("message not found")
+	ErrNotRecipient        = refusal("reader session is not the message recipient")
+	ErrInvalidRead         = refusal("read requires a valid message identity and source")
+	ErrPageStale           = refusal("delivery page is not the outstanding page")
+	ErrNoRunningRound      = refusal("worker has no running round to instruct")
+	ErrInvalidProfile      = refusal("worker agent and scope mode must both be set")
+	ErrResultNotFound      = refusal("result not found")
+	ErrAlreadyAccounted    = refusal("result already accounted for")
+	ErrDispositionFinal    = refusal("result changes already landed or rejected")
+	ErrInvalidDisposition  = refusal("invalid result disposition")
+	ErrInvalidPreparation  = refusal("preparation binding generation must not go backwards")
+	ErrReasonRequired      = refusal("a reason is required")
+	ErrPrerequisiteUnknown = refusal("prerequisite names no worker in this session")
+	ErrPrerequisiteSelf    = refusal("a worker cannot wait on itself")
+	ErrPrerequisiteCycle   = refusal("prerequisites would form a cycle")
+	ErrPrerequisiteDepth   = refusal("prerequisite chain too long to check")
 )
 
 // Store reads and writes worker records.
@@ -161,6 +176,9 @@ func runInTx[R any](ctx context.Context, q *db.Queries, stamp string, actor Acto
 	}
 	if strings.TrimSpace(op.ID) == "" {
 		return zero, ErrOperationRequired
+	}
+	if op.Instruction != nil {
+		request = op.Instruction
 	}
 	digest, err := requestDigest(kind, actor, request)
 	if err != nil {
@@ -290,11 +308,11 @@ func nullInt(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: v > 
 // Operation returns the receipt an operation identity already recorded for
 // this session, so a caller composing several operations can replay its
 // first outcome. ok is false for an identity not used yet.
-func (s *Store) Operation(ctx context.Context, actor Actor, opID string) (kind string, receipt json.RawMessage, ok bool, err error) {
+func (s *Store) Operation(ctx context.Context, actor Actor, op Op) (kind string, receipt json.RawMessage, ok bool, err error) {
 	if err := actor.check(); err != nil {
 		return "", nil, false, err
 	}
-	prior, err := s.q.GetWorkerOperation(ctx, strings.TrimSpace(opID))
+	prior, err := s.q.GetWorkerOperation(ctx, strings.TrimSpace(op.ID))
 	if db.IsNoRows(err) {
 		return "", nil, false, nil
 	}
@@ -303,6 +321,15 @@ func (s *Store) Operation(ctx context.Context, actor Actor, opID string) (kind s
 	}
 	if prior.SessionID != actor.SessionID {
 		return "", nil, false, ErrOperationConflict
+	}
+	if op.Instruction != nil {
+		digest, err := requestDigest(prior.Kind, actor, op.Instruction)
+		if err != nil {
+			return "", nil, false, err
+		}
+		if digest != prior.RequestDigest {
+			return "", nil, false, ErrOperationConflict
+		}
 	}
 	return prior.Kind, json.RawMessage(prior.ReceiptJson), true, nil
 }

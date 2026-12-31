@@ -227,6 +227,9 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		SET merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
 		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
+	_, err = built.DB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at)
+		SELECT 'watch-ingress-result', id, status, created_at FROM worker_jobs WHERE id = ?`, job)
+	testutil.FailErr(t, "record worker result", err)
 	testutil.FailErr(t, "acknowledge worker outcome", built.Workers.Queue.MarkOutcomeDelivered(ctx, job))
 	built.Sessions.Manager.Coordinator.Workers.Terminal(ctx, probe.owner.SessionID, job)
 	probe.expectMatch(t, idle, "all_workers_idle")

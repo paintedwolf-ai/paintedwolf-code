@@ -170,10 +170,10 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
-		content := "The host stopped while this tool was in flight."
-		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
+		code := policycode.ToolOwnerInterrupted
+		toolResult = guidance.ComposeToolResult(code.String(), guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
-			Codes:   []policycode.Code{policycode.ToolOwnerInterrupted},
+			Codes:   []policycode.Code{code},
 		})
 	} else {
 		toolResult = settledRefusalResult(rec, m.storedCode(ctx, item.SessionID, rec.Failure))

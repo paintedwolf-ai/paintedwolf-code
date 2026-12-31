@@ -182,6 +182,26 @@ func (c *TreeStores) closeGate(gate *treeGate) {
 	close(gate.done)
 }
 
+// awaitReclaim waits until no maintenance pass has claimed file.
+func (c *TreeStores) awaitReclaim(ctx context.Context, file string) error {
+	for {
+		c.treeLifecycle.RLock()
+		var claimed *treeGate
+		for gate := range c.gates {
+			if gate.files[file] {
+				claimed = gate
+			}
+		}
+		c.treeLifecycle.RUnlock()
+		if claimed == nil {
+			return nil
+		}
+		if err := waitGate(ctx, claimed); err != nil {
+			return err
+		}
+	}
+}
+
 // waitGate waits for lifecycle work a new store must not overlap; the wait
 // counts as a lock wait of the operation.
 func waitGate(ctx context.Context, gate *treeGate) error {

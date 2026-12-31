@@ -39,17 +39,19 @@ Sessions and workers with equal standing inputs produce byte-identical prefixes 
 
 Root `AGENTS.md` follows the standing boundary in its original role. The project overlay joins it only when the published policy index shows no nested policy. Each turn reads the index once and assumes nested policy until publication. The tail holds nested and other-root instructions, gates, roster updates, pending worker messages and evidence requirements. The source-change brief stays with its opening prompt. Agents read skills through `skills_read`. Single-system-slot providers receive later host messages as conversation content. [Provider policy](providers.md#prompt-cache-policy) defines cache marks and lifetimes.
 
-Tail, working-set and fit cutoffs hold while budgets permit. Each forced advance records its constraint and moves to a complete exchange with reserve for subsequent appends; a forced fit advance frees the share of its allocation that the compaction trigger and target leave between them, so the held window lasts across the appends that band was declared for. Rewinds, row replacements, model or window changes and view adoption reset cutoffs. Losing the tracker costs at most one scoped rebuild.
+Tail, working-set and fit cutoffs hold while budgets permit. Forced advances record their constraint and move to a complete exchange with append reserve; a forced fit advance frees the trigger-to-target band share so the held window survives the appends that band covers. Rewinds, row replacements, model or window changes and view adoption reset cutoffs; losing the tracker costs at most one scoped rebuild.
 
-Reuse requires a single store snapshot proving append-only continuity. Validation checks boundary identity, watermark lag, generation, rendering authority and each retained row’s digest, including structured content, visibility, tools, artifacts and reasoning. Appends project only the uncovered suffix. Failed validation or clock reversal rebuilds from canonical history. Storage errors propagate.
+A carried message stays as sent. Newer notices, accepted replies and later decisions settle it from behind as separate messages; settled notices leave history when summarized. Secret screening is the sole exception and records a cut on the next request.
+
+Reuse requires one store snapshot proving append-only continuity, validating boundary identity, watermark lag, generation, rendering authority and each retained row’s digest (structured content, visibility, tools, artifacts and reasoning). Appends project only the uncovered suffix; failed validation or clock reversal rebuilds from canonical history, and storage errors propagate.
 
 The debug log measures serialized requests and records each written interval’s primary cause alongside concurrent changes. Retained edits use disjoint ordinal ranges. Summary publications cover only summarized rows, so an unrelated edit stays visible.
 
 ## View context
 
-Each prompt that opens a coordinator turn records what the person had in view across their visible windows: open editors with their selections and unsaved state, open diffs, the folder last opened in the tree, a search and selected security findings. Files outside the project and worker copies are included. The view is stored on the message, and the message's action bar shows it as its first segment.
+Each prompt that opens a coordinator turn records what the person had in view across visible windows: open editors with selections and unsaved state, open diffs, the last opened tree folder, a search and selected security findings, including outside and worker files. The view is stored on the message and shown first in its action bar.
 
-The model is told only when the view differs from the last one it saw. The block is placed directly before that prompt, so it is fixed in history and never disturbs the cache. Each list is bounded, and a search query is quoted as data. When a worker file is in view, the block says it is a read-only copy in that worker's workspace, not the project file. The view is context, not authority: naming a file grants no access, and every read still crosses normal admission.
+The model sees the view only when it changes, placed directly before that prompt so it stays fixed in history without disturbing the cache. Lists are bounded, search queries are quoted as data, and worker files are marked as read-only worker copies. The view is context, not authority: naming a file grants no access.
 
 ## Instruction and data authority
 

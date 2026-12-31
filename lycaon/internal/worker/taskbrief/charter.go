@@ -40,6 +40,15 @@ func Parse(args map[string]any) (api.WorkerTaskCharter, error) {
 		Goal: goal, KnownFacts: knownFacts, Constraints: constraints,
 		DoneWhen: doneWhen, ContextRefs: contextRefs,
 	}
+	if field, count, over := spawn.CharterListTooLong(charter); over {
+		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
+			Code: policycode.ToolArgsInvalid,
+			Data: map[string]any{
+				"field": "brief." + field, "tool": "task", "reason": "brief_list_too_long",
+				"count": count, "max_items": spawn.MaxTaskCharterItems,
+			},
+		}
+	}
 	if spawn.TaskCharterRunes(charter) > spawn.MaxTaskCharterRunes {
 		return api.WorkerTaskCharter{}, &toolrejection.ToolReject{
 			Code: policycode.ToolArgsInvalid,

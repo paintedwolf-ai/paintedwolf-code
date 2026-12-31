@@ -17,19 +17,25 @@ const (
 // satisfy both restrictions. Zero admits no operation.
 type CommandEffects uint8
 
+// commandEffectBits is every effect class with its bit, in the order prompts
+// and rejections name them.
+var commandEffectBits = []struct {
+	class CommandEffectClass
+	bit   CommandEffects
+}{
+	{CommandReadOnly, 1},
+	{CommandMutation, 2},
+	{CommandExternalExec, 4},
+	{CommandNetworkEgress, 8},
+}
+
 func commandEffectBit(class CommandEffectClass) CommandEffects {
-	switch class {
-	case CommandReadOnly:
-		return 1
-	case CommandMutation:
-		return 2
-	case CommandExternalExec:
-		return 4
-	case CommandNetworkEgress:
-		return 8
-	default:
-		return 0
+	for _, effect := range commandEffectBits {
+		if effect.class == class {
+			return effect.bit
+		}
 	}
+	return 0
 }
 
 func NewCommandEffects(classes ...CommandEffectClass) (CommandEffects, error) {
@@ -47,25 +53,26 @@ func NewCommandEffects(classes ...CommandEffectClass) (CommandEffects, error) {
 	return effects, nil
 }
 
-// AllCommandEffects returns the full four-axis command effect set.
+// AllCommandEffects returns the set of every command effect.
 func AllCommandEffects() CommandEffects {
-	return commandEffectBit(CommandReadOnly) |
-		commandEffectBit(CommandMutation) |
-		commandEffectBit(CommandExternalExec) |
-		commandEffectBit(CommandNetworkEgress)
+	var all CommandEffects
+	for _, effect := range commandEffectBits {
+		all |= effect.bit
+	}
+	return all
 }
 
 // Allows requires every selected effect, not any matching class.
 func (allowed CommandEffects) Allows(required CommandEffects) bool {
-	return required != 0 && required & ^CommandEffects(15) == 0 && required & ^allowed == 0
+	return required != 0 && required & ^AllCommandEffects() == 0 && required & ^allowed == 0
 }
 
 // Classes returns a detached canonical projection for prompts and rejections.
 func (effects CommandEffects) Classes() []CommandEffectClass {
 	var classes []CommandEffectClass
-	for _, class := range []CommandEffectClass{CommandReadOnly, CommandMutation, CommandExternalExec, CommandNetworkEgress} {
-		if effects&commandEffectBit(class) != 0 {
-			classes = append(classes, class)
+	for _, effect := range commandEffectBits {
+		if effects&effect.bit != 0 {
+			classes = append(classes, effect.class)
 		}
 	}
 	return classes
@@ -94,7 +101,7 @@ func (r EffectRequirement) CommandEffects(child *CommandEffects) (CommandEffects
 		case "egress":
 			effects |= commandEffectBit(CommandNetworkEgress)
 		case "bound-child-effect-set":
-			if child == nil || *child == 0 || *child & ^CommandEffects(15) != 0 {
+			if child == nil || *child == 0 || *child & ^AllCommandEffects() != 0 {
 				return 0, fmt.Errorf("bound child effect set required")
 			}
 			effects |= *child

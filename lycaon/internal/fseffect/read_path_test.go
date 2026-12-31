@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -53,13 +54,21 @@ func TestReadRootOpenCanonicalEntry(t *testing.T) {
 	testutil.FailErr(t, "open contained root", err)
 	defer func() { _ = root.Close() }()
 
-	for _, rootRel := range []string{"", "."} {
-		if file, identity, isDir, err := root.OpenCanonicalEntry(rootRel); err != nil || !isDir || file != nil || identity != "" {
-			t.Fatalf("root entry %q=(%v, %q, %v, %v)", rootRel, file, identity, isDir, err)
+	for _, rel := range []string{"", ".", "inside"} {
+		file, identity, isDir, err := root.OpenCanonicalEntry(rel)
+		if err != nil || !isDir || file == nil || identity != "" {
+			t.Fatalf("directory entry %q=(%v, %q, %v, %v)", rel, file, identity, isDir, err)
 		}
-	}
-	if file, identity, isDir, err := root.OpenCanonicalEntry("inside"); err != nil || !isDir || file != nil || identity != "" {
-		t.Fatalf("directory entry=(%v, %q, %v, %v)", file, identity, isDir, err)
+		names, err := file.Readdirnames(-1)
+		testutil.FailErr(t, "close directory", file.Close())
+		testutil.FailErr(t, "list opened directory", err)
+		want := "inside"
+		if rel == "inside" {
+			want = "target"
+		}
+		if !slices.Contains(names, want) {
+			t.Fatalf("opened %q lists %v, missing %q", rel, names, want)
+		}
 	}
 
 	opensBefore := root.DescriptorOpens()

@@ -169,7 +169,6 @@ func resultRound(r db.ListWorkerRoundsRow) Round {
 // session agent together.
 type RoundSpec struct {
 	JobID               string                   `json:"job_id"`
-	BaseResultID        string                   `json:"base_result_id,omitempty"`
 	StartedBy           api.WorkerRoundStartedBy `json:"started_by,omitempty"`
 	InstructionFirstSeq int64                    `json:"instruction_first_seq,omitempty"`
 	InstructionLastSeq  int64                    `json:"instruction_last_seq,omitempty"`
@@ -205,7 +204,6 @@ type RoundReceipt struct {
 
 func normalizeRoundSpec(spec RoundSpec, role Role) (RoundSpec, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
-	spec.BaseResultID = strings.TrimSpace(spec.BaseResultID)
 	spec.Instruction = strings.TrimSpace(spec.Instruction)
 	spec.Goal = strings.TrimSpace(spec.Goal)
 	spec.AgentType = strings.TrimSpace(spec.AgentType)
@@ -351,29 +349,6 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		StartedBy: string(spec.StartedBy),
 	}); err != nil {
 		return RoundReceipt{}, err
-	}
-	if spec.BaseResultID != "" {
-		existingDeps, depErr := q.ListWorkerDependencies(ctx, w.ID)
-		if depErr != nil {
-			return RoundReceipt{}, depErr
-		}
-		var existingBase string
-		for _, d := range existingDeps {
-			if d.BaseResultID.Valid && strings.TrimSpace(d.BaseResultID.String) != "" {
-				existingBase = strings.TrimSpace(d.BaseResultID.String)
-				break
-			}
-		}
-		switch {
-		case existingBase == "":
-			if err := q.InsertWorkerDependency(ctx, db.InsertWorkerDependencyParams{
-				WorkerID: w.ID, BaseResultID: nullString(spec.BaseResultID), OperationID: opID, CreatedAt: now,
-			}); err != nil {
-				return RoundReceipt{}, err
-			}
-		case existingBase != spec.BaseResultID:
-			return RoundReceipt{}, ErrBaseResultMismatch
-		}
 	}
 	if spec.Instruction != "" {
 		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
@@ -599,7 +574,7 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		return StartWorkerResult{}, err
 	}
 	if review && spec.StartedBy == api.WorkerRoundStartedByDispatch {
-		if _, err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
+		if err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
 			return StartWorkerResult{}, err
 		}
 	}
@@ -612,17 +587,6 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 // Rounds lists a worker's rounds in order.
 func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Round, error) {
 	return actorRounds(ctx, s.q, actor, workerID)
-}
-
-// AdmissionRefused reports an admission the records turned down, so the round
-// was not recorded and its job has none. A storage error does not say that.
-func AdmissionRefused(err error) bool {
-	var moved *RoundMovedError
-	if errors.As(err, &moved) {
-		return true
-	}
-	return runstate.RunCannotContinue(err) || errors.Is(err, runstate.ErrNotFound) || errors.Is(err, ErrRoundUnsettled) || errors.Is(err, ErrWorkerClosed) ||
-		errors.Is(err, ErrMessageTooLarge) || errors.Is(err, ErrInvalidRound) || errors.Is(err, ErrWorkerNotFound) || errors.Is(err, ErrJobBinding)
 }
 
 func actorRounds(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, error) {

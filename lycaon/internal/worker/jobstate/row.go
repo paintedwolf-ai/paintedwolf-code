@@ -104,20 +104,6 @@ func ReadableForStop(task *api.WorkerTask, err error) (*StoppableTask, bool, err
 	return nil, false, err
 }
 
-// ReadableTask unwraps a DamagedError into its readable task projection so
-// callers that display, stop, or settle a job can proceed without guessing the
-// unreadable fields. Non-damage read errors are returned unchanged.
-func ReadableTask(task *api.WorkerTask, err error) (*api.WorkerTask, bool, error) {
-	if err == nil {
-		return task, false, nil
-	}
-	var damaged *DamagedError
-	if errors.As(err, &damaged) && damaged.Task != nil {
-		return damaged.Task, true, nil
-	}
-	return nil, false, err
-}
-
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
 	return reader.fromRow(ctx, database, r, false)
@@ -165,11 +151,6 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
-	roots, rootsErr := DecodeWorkspaceRoots(r.WorkspaceRootsJson)
-	if rootsErr != nil && claiming {
-		return nil, fmt.Errorf("%w for job %s workspace roots: %w", ErrUnreadableAssignment, r.ID, rootsErr)
-	}
-	task.WorkspaceRoots = roots
 	assignmentErr := readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson)
 	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
 	if assignmentErr != nil && (claiming || errors.Is(assignmentErr, errInvalidMerge)) {
@@ -181,9 +162,6 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
 		return nil, err
-	}
-	if rootsErr != nil {
-		return nil, &DamagedError{Task: &task, Err: fmt.Errorf("workspace roots: %w", rootsErr)}
 	}
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
 		status := api.WorkerMergeStatus(ms)

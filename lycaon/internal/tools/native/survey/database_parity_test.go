@@ -31,10 +31,10 @@ func (v memorySource) PythonPackageMarker(_ context.Context, dir string) (graph.
 	}
 	return graph.PackageMarkerAbsent, nil
 }
-func (v memorySource) Files(ctx context.Context) ([]graph.File, error) {
+func (v memorySource) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
 	var files []graph.File
 	for path, text := range v.content {
-		files = append(files, databaseFile(path, text))
+		files = append(files, databaseFile(ctx, path, text))
 	}
 	return files, ctx.Err()
 }

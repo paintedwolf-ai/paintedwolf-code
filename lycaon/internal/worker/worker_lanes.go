@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -22,7 +23,7 @@ type WorkerLanes struct {
 	Records *workerrecords.Store
 	State   workerlane.LaneState
 	// Checkpoints confirms a stacked worker's base result can still be
-	// reconstructed before its lane is prepared from it.
+	// reconstructed before its first lane is prepared from it.
 	Checkpoints workerlane.Checkpoints
 	// lineage is set by the branch service the lanes are given to.
 	lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
@@ -30,7 +31,7 @@ type WorkerLanes struct {
 
 // ErrStackedBaseUnavailable refuses a stacked worker whose base result
 // cannot be named or reconstructed.
-var ErrStackedBaseUnavailable = workerlane.ErrStackedBaseUnavailable
+var ErrStackedBaseUnavailable = errors.New("stacked base result is unavailable")
 
 func (l *WorkerLanes) round(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
 	if l == nil || l.Records == nil || l.Lanes == nil {

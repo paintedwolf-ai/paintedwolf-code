@@ -44,7 +44,6 @@ func newOrderedFixture(t *testing.T) (*db.Store, worker.SQLServices, *workerreco
 	svc := &workerops.Service{
 		Reader:           workerops.Reader{Records: records, Jobs: services.Tasks, Decisions: decisions{}},
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
-		Held:             q,
 		Agents:           func(string) (bool, bool) { return false, true },
 	}
 	return sqlDB, services, records, svc, coord, child, w.WorkerID
@@ -77,15 +76,7 @@ func TestSendAndSettlementOrderingInvariant(t *testing.T) {
 				})
 				testutil.FailErr(t, "claim job-1", err)
 
-				enqueuer := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
-					jobID := fmt.Sprintf("job-started-%d", iter)
-					_, err := q.Enqueue(ctx, api.WorkerTask{
-						ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-						AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-						Prompt: rj.Instructions, Brief: rj.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
-					})
-					return jobID, "local", err
-				}
+				enqueuer := orderedEnqueuer(q, fmt.Sprintf("job-started-%d", iter))
 
 				res := api.WorkerResult{
 					Status:           string(api.WorkerSummaryStatusComplete),
@@ -237,14 +228,7 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 		},
 	}
 
-	enqueuer := func(ctx context.Context, rj workerops.RoundJob) (string, string, error) {
-		_, err := q.Enqueue(ctx, api.WorkerTask{
-			ID: "job-2", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
-			AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
-			Prompt: rj.Instructions, Brief: rj.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
-		})
-		return "job-2", "local", err
-	}
+	enqueuer := orderedEnqueuer(q, "job-2")
 
 	receipt, err := svc.Instruct(t.Context(), coord, workerrecords.Op{ID: "inst-race"}, workerops.Instruction{
 		Worker: "surveyor", Instructions: "check fallback", Goal: "updated brief",
@@ -259,5 +243,18 @@ func TestInstructStartsRoundWhenSettlementCommitsBeforeAppend(t *testing.T) {
 	testutil.FailErr(t, "history", err)
 	if len(msgs) != 1 || msgs[0].RoundOrdinal != 2 || msgs[0].Seq != receipt.InstructionSeq {
 		t.Fatalf("stored messages = %+v, want round 2 seq %d", msgs, receipt.InstructionSeq)
+	}
+}
+
+func orderedEnqueuer(q *worker.SQLQueue, id string) workerops.Enqueuer {
+	return func(ctx context.Context, job workerops.RoundJob, write func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		return q.EnqueueWithTx(ctx, "", api.WorkerTask{
+			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+			AgentType: "repo-researcher", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
+			Prompt: job.Instructions, Brief: job.Worker.Charter.Goal, ExecutionTarget: api.ExecutionTargetLocal,
+			Status: api.WorkerStatusPending,
+		}, func(ctx context.Context, task api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
+			return task.ID, write(ctx, task.ID, string(task.ExecutionTarget), workerops.JobTxHooks{Insert: hooks.Insert, Announce: hooks.Announce})
+		})
 	}
 }

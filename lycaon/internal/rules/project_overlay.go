@@ -2,6 +2,7 @@ package rules
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -116,11 +117,8 @@ func (o *ProjectRulesOverlay) loadStable(rootPaths []string) (ProjectRules, stri
 		if err != nil {
 			return ProjectRules{}, "", err
 		}
-		rules, err := loadProjectRulesFromOverlayRoots(rootPaths)
+		rules, err := o.loadProjectRulesFromOverlayRoots(rootPaths)
 		if err != nil {
-			return ProjectRules{}, "", err
-		}
-		if err := validateProjectRules(o.registry, rules.Rules); err != nil {
 			return ProjectRules{}, "", err
 		}
 		after, err := currentRulesFingerprint(rootPaths)
@@ -185,7 +183,7 @@ func (o *ProjectRulesOverlay) GetOverlays(rootPaths []string) (ProjectRules, err
 
 // Evaluate applies project overlay rules after bundled posture/manifest evaluation.
 // Project deny rules override bundled allow outcomes.
-func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval EvalContext) (*RuleOutcome, error) {
+func (o *ProjectRulesOverlay) Evaluate(ctx context.Context, reg *conditions.ConditionRegistry, eval EvalContext) (*RuleOutcome, error) {
 	if o == nil {
 		return &RuleOutcome{Allowed: true}, nil
 	}
@@ -221,11 +219,11 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		}
 		// A code the session's catalog does not declare is raised as an
 		// approval rule deny; the message, or the code itself, keeps it.
-		code, ok := o.codes.PolicyCode(eval.Ctx, eval.SessionID, def.Code)
+		code, ok := o.codes.PolicyCode(ctx, eval.SessionID, def.Code)
 		if !ok {
 			code = policycode.ApprovalRuleDenied
 		}
-		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
+		return refusal(code, msg, def.PhaseRequired), nil
 	}
 	if unread != nil {
 		return nil, unread
@@ -233,14 +231,14 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-func loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) {
+func (o *ProjectRulesOverlay) loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) {
 	var merged []RuleDefinition
 	for _, rootPath := range rootPaths {
 		rootPath = strings.TrimSpace(rootPath)
 		if rootPath == "" {
 			continue
 		}
-		cfg, err := loadProjectRulesFromDir(rootPath)
+		cfg, err := o.loadProjectRulesFromDir(rootPath)
 		if err != nil {
 			return ProjectRules{}, err
 		}
@@ -249,7 +247,7 @@ func loadProjectRulesFromOverlayRoots(rootPaths []string) (ProjectRules, error) 
 	return ProjectRules{Rules: merged}, nil
 }
 
-func loadProjectRulesFromDir(projectDir string) (ProjectRules, error) {
+func (o *ProjectRulesOverlay) loadProjectRulesFromDir(projectDir string) (ProjectRules, error) {
 	dir := ProjectRulesDir(projectDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -269,9 +267,15 @@ func loadProjectRulesFromDir(projectDir string) (ProjectRules, error) {
 
 	var merged []RuleDefinition
 	for _, name := range files {
-		cfg, err := loadProjectRulesFile(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		cfg, err := loadProjectRulesFile(path)
 		if err != nil {
-			return ProjectRules{}, fmt.Errorf("%s: %w", name, err)
+			return ProjectRules{}, fmt.Errorf("%s: %w", path, err)
+		}
+		for i, rule := range cfg.Rules {
+			if err := validateProjectRule(o.registry, rule); err != nil {
+				return ProjectRules{}, fmt.Errorf("%s rule %d (%s): %w", path, i+1, rule.Code, err)
+			}
 		}
 		merged = mergeProjectRuleDefinitions(merged, cfg.Rules)
 	}
@@ -339,19 +343,11 @@ func mergeProjectRuleDefinitions(base, overlay []RuleDefinition) []RuleDefinitio
 	return out
 }
 
-func validateProjectRules(reg *conditions.ConditionRegistry, defs []RuleDefinition) error {
-	for i, def := range defs {
-		if def.When == "" {
-			return fmt.Errorf("rule %d: when is required", i)
-		}
-		if def.Code == "" {
-			return fmt.Errorf("rule %d: code is required", i)
-		}
-		if err := ValidateWhenExpr(reg, def.When); err != nil {
-			return fmt.Errorf("rule %d (%s): %w", i, def.Code, err)
-		}
+func validateProjectRule(reg *conditions.ConditionRegistry, def RuleDefinition) error {
+	if def.Code == "" {
+		return fmt.Errorf("code is required")
 	}
-	return nil
+	return ValidateWhenExpr(reg, def.When)
 }
 
 func cloneProjectRules(in ProjectRules) ProjectRules {

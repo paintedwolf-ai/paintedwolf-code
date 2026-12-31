@@ -22,7 +22,7 @@ func TestUnreadableApprovalWait(t *testing.T) {
 	w := f.createWorker(t, "worker", "child", "implementer", "write", "")
 	f.enqueueAndAdmit(t, w, "job", api.WorkerStatusRunning, api.TaskScope{Mode: api.TaskScopeModeWrite}, "", nil)
 	failure := errors.New("approval store unavailable")
-	reader := workerops.NewReader(f.records, f.tasks, f.decisions, failedApprovals{err: failure})
+	reader := workerops.NewReader(f.records, f.tasks, f.decisions, nil, failedApprovals{err: failure})
 	if _, err := reader.Read(t.Context(), f.actor, w); !errors.Is(err, failure) {
 		t.Errorf("worker admission lost approval failure: %v", err)
 	}
@@ -38,7 +38,6 @@ func TestUnreadableApprovalWait(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.tasks,
-		BoundedLedger:        f.tasks.ParentReads,
 		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records, ApprovalWait: reader.ApprovalWait},
 	}
 	for _, route := range []string{"round", "job"} {

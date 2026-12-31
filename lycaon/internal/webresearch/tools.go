@@ -191,7 +191,11 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
-		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil
+		recordSecretReceipt(ctx, tctx.Effects.Out)
+		if tctx.Effects.Out != nil && period.IsCurrent() {
+			tctx.Effects.Out.Facts.QueryYear = bareYearToken(query, time.Now())
+		}
+		return string(out), nil
 	}); err != nil {
 		return err
 	}
@@ -232,25 +236,10 @@ func withToolEgressGate(ctx context.Context, deps ToolDeps, tctx tools.ToolConte
 	return withSecretScreen(ctx, deps.SecretMatcher, deps.SecretAsk, contestToken, fanout)
 }
 
-// The enricher renders redaction receipts through the hint registry.
-func appendSecretReceipt(ctx context.Context, out string) string {
-	token, count, ok := SecretScreenReceipt(ctx)
-	if !ok {
-		return out
+func recordSecretReceipt(ctx context.Context, out *tools.ToolInvocationOut) {
+	if token, count, ok := SecretScreenReceipt(ctx); ok && out != nil {
+		out.Facts.Redaction = &guidance.RedactionReceipt{Token: token, Count: count}
 	}
-	return out + guidance.FormatSecretReceiptMarker(token, count)
-}
-
-// appendPeriodHint suggests the structured period argument when applicable.
-func appendPeriodHint(out, query string, period Period) string {
-	if !period.IsCurrent() {
-		return out
-	}
-	year := bareYearToken(query, time.Now())
-	if year == "" {
-		return out
-	}
-	return out + guidance.FormatPeriodHintMarker(year)
 }
 
 func intArg(args map[string]any, key string) int {

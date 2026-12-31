@@ -404,7 +404,11 @@ func TestEarlierPartChangesWaitOnceTheWorkerFinishes(t *testing.T) {
 		},
 	}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: ledger})
-	if !state.HasWakeablePendingOverlay(ctx, &api.Session{ID: "parent-1", ProjectID: "p1"}) {
+	wakeable, err := state.HasWakeablePendingOverlay(ctx, &api.Session{ID: "parent-1", ProjectID: "p1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wakeable {
 		t.Fatal("HasWakeablePendingOverlay = false, want true for earlier unlanded part after worker finished")
 	}
 }

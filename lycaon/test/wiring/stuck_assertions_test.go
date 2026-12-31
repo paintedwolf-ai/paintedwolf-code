@@ -60,7 +60,7 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records:      reader.Records,
 				Decisions:    reader.Decisions,
-				Readiness:    reader.Readiness,
+				Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
 				ApprovalWait: reader.ApprovalWait,
 			},
 		})

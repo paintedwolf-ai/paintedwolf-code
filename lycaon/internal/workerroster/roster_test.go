@@ -479,7 +479,7 @@ func TestADamagedResultShowsOnItsWorkerUntilItIsReplacedOrDecided(t *testing.T) 
 				VALUES ('job-2', ?, 'coord', 'child-writer', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now())
 			testutil.FailErr(t, "insert job", err)
 			f.jobs["job-2"] = &api.WorkerTask{ID: "job-2", ParentSessionID: "coord", Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}
-			_, err = f.records.StartRound(t.Context(), f.coord, workerrecords.Op{ID: "start-2"}, workerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "again"})
+			_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "start-2"}, workerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local", Instruction: "again"})
 			testutil.FailErr(t, "start round", err)
 		}, api.WorkerRosterWorkspaceStateRetained},
 		"rejected": {func(t *testing.T, f *fixture, _ string) {

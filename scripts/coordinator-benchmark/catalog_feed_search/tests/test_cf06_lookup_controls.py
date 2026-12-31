@@ -53,7 +53,8 @@ class TestCF06LookupControls(unittest.TestCase):
                     patch.object(lookup, "generate_s04_lookup", return_value=SimpleNamespace(query_text="router")):
                 summary = lookup.run_s04_sidecar(driver, Path(tmp), instances=3)
             self.assertEqual((summary.passed, summary.failed), (1, 2))
-            self.assertEqual(summary.edges_passed, 4)
+            self.assertEqual(summary.edges_passed, 5)
+            self.assertIn("crossbar_target", [query for _, query, _, _ in calls])
             self.assertEqual(summary.failures[0]["reason"], "invalid scoped highlight ranges")
             self.assertEqual(summary.failures[1]["got"][0], "unexpected/path")
 

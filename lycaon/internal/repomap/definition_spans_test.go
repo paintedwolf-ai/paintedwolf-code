@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 func TestDefinitionSpansDistinguishesEmptyAndUnsupported(t *testing.T) {
@@ -23,15 +22,10 @@ func TestDefinitionSpansDistinguishesEmptyAndUnsupported(t *testing.T) {
 }
 
 func TestDefinitionSpansReportsCanceledParse(t *testing.T) {
-	entry := grammars.DetectLanguageByName("go")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	parsed := defaultTaggerCache.tag(ctx, *entry, []byte("package p\nfunc Present() {}\n"))
-	if parsed.failure == nil || !errors.Is(parsed.failure, context.Canceled) {
-		t.Fatalf("lost parse diagnostics: %v", parsed.failure)
-	}
-	spans, err := parsed.definitions()
-	if !errors.Is(err, ErrDefinitionIncomplete) || len(spans) != 0 {
+	spans, _, _, err := DefinitionSpans(ctx, "go", "", []byte("package p\nfunc Present() {}\n"))
+	if !errors.Is(err, ErrDefinitionIncomplete) || !errors.Is(err, context.Canceled) || len(spans) != 0 {
 		t.Fatalf("canceled definition analysis = %v, %v; want typed incomplete", spans, err)
 	}
 }

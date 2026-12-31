@@ -54,7 +54,7 @@ func (l *modelTurn) withdrawIncompleteReply(ctx context.Context, sessionID strin
 		return err
 	}
 	if st != nil && st.usesCoordinatorDraftSlot(message.ID) {
-		return l.Nudges.closeCoordinatorDraftSlot(ctx, sessionID, st, message.ID)
+		st.closeCoordinatorDraftSlot(message.ID)
 	}
 	return nil
 }

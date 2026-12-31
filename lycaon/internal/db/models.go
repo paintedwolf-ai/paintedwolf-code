@@ -263,8 +263,10 @@ type CheckpointAnchors struct {
 
 type CheckpointDecisionStamps struct {
 	SessionID    string `json:"session_id"`
+	CheckpointID string `json:"checkpoint_id"`
 	ToolCallID   string `json:"tool_call_id"`
 	DecisionJson string `json:"decision_json"`
+	AfterResult  int64  `json:"after_result"`
 	CreatedAt    string `json:"created_at"`
 }
 
@@ -904,6 +906,8 @@ type InvocationProgramOutputs struct {
 	InlineDigest      string         `json:"inline_digest"`
 	InlineBody        []byte         `json:"inline_body"`
 	BlobID            sql.NullString `json:"blob_id"`
+	State             string         `json:"state"`
+	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
 type InvocationProgramProgress struct {
@@ -923,6 +927,22 @@ type InvocationProgramProgress struct {
 	SettledAt               sql.NullString `json:"settled_at"`
 }
 
+type InvocationProgramPublicationFallbacks struct {
+	WriteID        string         `json:"write_id"`
+	ProgramID      sql.NullString `json:"program_id"`
+	PortionIndex   int64          `json:"portion_index"`
+	SessionID      string         `json:"session_id"`
+	ChatSessionID  string         `json:"chat_session_id"`
+	FallbackJson   string         `json:"fallback_json"`
+	FallbackDigest string         `json:"fallback_digest"`
+}
+
+type InvocationProgramPublicationPages struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
 type InvocationProgramPublications struct {
 	ProgramID           string `json:"program_id"`
 	SessionID           string `json:"session_id"`
@@ -933,6 +953,7 @@ type InvocationProgramPublications struct {
 	ChatSessionID       string `json:"chat_session_id"`
 	SharedCustodyStart  int64  `json:"shared_custody_start"`
 	Materialized        int64  `json:"materialized"`
+	DamagedError        string `json:"damaged_error"`
 }
 
 type InvocationProgramRevisionPinSegments struct {
@@ -1640,6 +1661,7 @@ type ScanRunFacts struct {
 	CoverageStatus        string `json:"coverage_status"`
 	FailureCode           string `json:"failure_code"`
 	FindingSetID          string `json:"finding_set_id"`
+	WorkerSourceJson      string `json:"worker_source_json"`
 }
 
 type ScanSecretIdentities struct {
@@ -2823,7 +2845,6 @@ type WorkerJobs struct {
 	MergeLeaseExpiresAt sql.NullString `json:"merge_lease_expires_at"`
 	HoldReason          string         `json:"hold_reason"`
 	IsolatedWorkspace   int64          `json:"isolated_workspace"`
-	WorkspaceRootsJson  string         `json:"workspace_roots_json"`
 }
 
 type WorkerMessageReads struct {
@@ -2987,7 +3008,6 @@ type WorkerWorkspacePreparations struct {
 	WorkerID          string         `json:"worker_id"`
 	Generation        int64          `json:"generation"`
 	SourceResultID    sql.NullString `json:"source_result_id"`
-	BaseResultID      string         `json:"base_result_id"`
 	PreparationRef    string         `json:"preparation_ref"`
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`

@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -185,24 +187,46 @@ type ApprovedWriteRootCreation struct {
 	File           bool   `json:"file,omitempty"`
 }
 
-// ApprovedCreationsForSubject binds each missing Create entry of s (shallowest
-// first) to the reviewed parent identity of the shallowest missing ancestor (D7).
+// CreationError records the parent that prevented an approval from being prepared.
+type CreationError struct {
+	Parent osrefusal.Refusal
+	Err    error
+}
+
+func (e *CreationError) Error() string { return e.Parent.Path + ": " + e.Err.Error() }
+func (e *CreationError) Unwrap() error { return e.Err }
+
+// ApprovedCreationsForSubject binds the first missing entry to its parent.
+// Subsequent entries bind to the directory created immediately before them.
 func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreation, error) {
 	if len(s.Create) == 0 {
 		return nil, nil
 	}
 	shallowest := s.Create[0]
+	unavailable := func(err error) ([]ApprovedWriteRootCreation, error) {
+		ref, classified := osrefusal.Classify(err, filepath.Dir(shallowest))
+		if !classified {
+			ref.Path = filepath.Dir(shallowest)
+		}
+		return nil, &CreationError{Parent: ref, Err: err}
+	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(shallowest))
 	if err != nil {
-		return nil, fmt.Errorf("locate parent of %s: %w", shallowest, err)
+		return unavailable(err)
 	}
 	info, err := os.Lstat(parent)
-	if err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
+	if err != nil {
+		return unavailable(err)
+	}
+	if !info.IsDir() {
+		return unavailable(syscall.ENOTDIR)
+	}
+	if ref, refused := osrefusal.CheckCreateInDir(parent); refused {
+		return unavailable(&osrefusal.Error{Refusal: ref, Err: ref.Errno})
 	}
 	parentID, err := fspath.EntryIdentity(parent)
 	if err != nil {
-		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
+		return unavailable(err)
 	}
 	out := make([]ApprovedWriteRootCreation, 0, len(s.Create))
 	for i, entry := range s.Create {

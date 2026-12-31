@@ -10,8 +10,8 @@ INSERT INTO worker_jobs (
     execution_target, runner_id, claimed_by, claim_token, attempt,
     agent_type, status, spawn_reason,
     prompt, brief, files_json, scope_json, result_json, error, failure_json, created_at, started_at, completed_at,
-    overlay_id, tool_loops_used, tool_calls_used, hold_reason, isolated_workspace, workspace_roots_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    overlay_id, tool_loops_used, tool_calls_used, hold_reason, isolated_workspace
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
@@ -19,7 +19,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE id = ?;
 
@@ -36,7 +36,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE parent_session_id = ? AND source_tool_call_id = ?
 LIMIT 1;
@@ -47,7 +47,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs
 WHERE child_session_id = ?
 ORDER BY created_at DESC, id DESC
@@ -359,7 +359,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE 1 = 1
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -372,7 +372,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE parent_session_id = sqlc.arg(parent_session_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -397,22 +397,9 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE project_id = sqlc.arg(project_id)
-  AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
-ORDER BY created_at, id;
-
--- name: ListWorkspaceWorkerJobs :many
-WITH filter AS (SELECT CAST(sqlc.arg(statuses_json) AS TEXT) AS statuses)
-SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
-       execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
-       agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
-       error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
-       overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
-FROM worker_jobs, filter
-WHERE workspace_key = sqlc.arg(workspace_key)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
 ORDER BY created_at, id;
 
@@ -423,7 +410,7 @@ SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegat
        agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
        error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
        overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
-       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace, workspace_roots_json
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
 FROM worker_jobs, filter
 WHERE workflow_run_id = sqlc.arg(workflow_run_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
@@ -489,14 +476,6 @@ WHERE id = sqlc.arg(id) AND merge_status = 'applying'
   AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
        OR merge_lease_expires_at < sqlc.arg(expired_before));
 
--- CountLapsedWorkerJobMergeApply counts the job when
--- ReclaimExpiredWorkerJobMergeApply would take it over.
--- name: CountLapsedWorkerJobMergeApply :one
-SELECT COUNT(*) FROM worker_jobs
-WHERE id = sqlc.arg(id) AND merge_status = 'applying'
-  AND (merge_claim_token IS NULL OR merge_lease_expires_at IS NULL
-       OR merge_lease_expires_at < sqlc.arg(expired_before));
-
 -- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id;
 
@@ -554,26 +533,27 @@ SELECT id FROM undecided_worker_overlays
 WHERE parent_session_id = sqlc.arg(parent_session_id)
 ORDER BY created_at, id;
 
--- name: HasWorkerOutcomeDelivery :one
-SELECT EXISTS(
-    SELECT 1 FROM worker_current_outcomes
-    WHERE worker_job_id = ?
-      AND delivered_at IS NOT NULL
-);
-
 -- name: MarkWorkerResultDelivered :execrows
 UPDATE worker_results
 SET delivered_at = sqlc.arg(delivered_at)
-WHERE worker_job_id = sqlc.arg(worker_job_id)
-  AND id = sqlc.arg(outcome_id)
-  AND delivered_at IS NULL;
+WHERE worker_results.worker_job_id = sqlc.arg(worker_job_id)
+  AND worker_results.id = sqlc.arg(outcome_id)
+  AND worker_results.delivered_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM worker_current_outcomes
+      WHERE outcome_kind = 'result' AND outcome_id = worker_results.id
+  );
 
 -- name: MarkWorkerDecisionDelivered :execrows
 UPDATE worker_decisions
 SET delivered_at = sqlc.arg(delivered_at)
-WHERE job_id = sqlc.arg(worker_job_id)
-  AND id = sqlc.arg(outcome_id)
-  AND delivered_at IS NULL;
+WHERE worker_decisions.job_id = sqlc.arg(worker_job_id)
+  AND worker_decisions.id = sqlc.arg(outcome_id)
+  AND worker_decisions.delivered_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM worker_current_outcomes
+      WHERE outcome_kind = 'decision' AND outcome_id = worker_decisions.id
+  );
 
 -- name: MarkWorkerCurrentOutcomeDelivered :execrows
 UPDATE worker_results
@@ -748,7 +728,7 @@ SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_ke
        w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
        w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
        w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
-       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason, w.isolated_workspace, w.workspace_roots_json
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at, w.hold_reason, w.isolated_workspace
 FROM worker_jobs w
 WHERE w.project_id = sqlc.arg(project_id)
   AND w.parent_session_id IN (SELECT id FROM family)

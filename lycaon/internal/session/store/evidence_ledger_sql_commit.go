@@ -61,12 +61,16 @@ func recordCanAffectExternalCustody(kind, sourceTool, path string) bool {
 }
 
 // loadMetadataLedger reads live custody-relevant record metadata (without body blobs).
-func loadMetadataLedger(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots) (evidence.Ledger, error) {
+func loadMetadataLedger(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots, excludeWrite string) (evidence.Ledger, error) {
 	rows, err := q.ListEvidenceRecords(ctx, sessionID)
 	if err != nil {
 		return evidence.Ledger{}, err
 	}
-	return buildMetadataLedgerFromRows(rows, roots)
+	ledger, err := buildMetadataLedgerFromRows(rows, roots)
+	if err == nil {
+		err = addPendingOrigins(ctx, q, sessionID, excludeWrite, roots, &ledger)
+	}
+	return ledger, err
 }
 
 func buildMetadataLedgerFromRows(rows []db.ListEvidenceRecordsRow, roots evidence.CitationRoots) (evidence.Ledger, error) {
@@ -133,10 +137,7 @@ func nextCustodySeqAfterStagedPrograms(ctx context.Context, q *db.Queries, sessi
 	if err != nil {
 		return 0, fmt.Errorf("read shared staged program custody: %w", err)
 	}
-	if start := max(primary, shared); start > 0 {
-		maxSeq = max(maxSeq, int(start)+programCustodyRecordSlots-1)
-	}
-	return maxSeq + 1, nil
+	return max(maxSeq, int(primary), int(shared)) + 1, nil
 }
 
 // loadCommitLedgers reads live path bindings, custody metadata, and nextCustodySeq in a single query pass.
@@ -215,6 +216,9 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 	custody := evidence.InitLedger()
 	if needCustody {
 		custody = evidence.AssembleLedger(custodyRecs)
+		if err := addPendingOrigins(ctx, q, sessionID, "", roots, &custody); err != nil {
+			return evidence.Ledger{}, evidence.Ledger{}, 0, err
+		}
 	}
 	nextSeq := 0
 	if needCustodySeq {
@@ -228,16 +232,16 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 
 // CommitEvidenceToolResult persists the observation and updates file bindings.
 func (ev *sqlEvidence) CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, "")
+	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, "", nil)
 }
 
-// CommitVisualEvidenceToolResult also stamps the minted handle onto the
-// result's stored artifact in the same transaction.
-func (ev *sqlEvidence) CommitVisualEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, strings.TrimSpace(artifactID))
+// CommitDeliveredToolResult checks the stamped projection before publishing
+// the observation and any visual binding in the same transaction.
+func (ev *sqlEvidence) CommitDeliveredToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, strings.TrimSpace(artifactID), check)
 }
 
-func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
+func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", content, err
 	}
@@ -308,9 +312,14 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 		}
 	}
 	rec.Handle = handle
+	if check != nil {
+		if err := check(handle, patched); err != nil {
+			return "", content, err
+		}
+	}
 	if len(highlightRecs) > 0 {
 		if !metaLoaded {
-			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots)
+			metaLedger, err = loadMetadataLedger(ctx, qtx, sessionID, roots, "")
 			if err != nil {
 				return "", content, err
 			}

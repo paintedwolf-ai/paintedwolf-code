@@ -199,7 +199,11 @@ func indexStockSkillConsumers(
 		}
 		unitID := "skills/" + sk.Name
 		indexSource(unitID, sk.Body)
-		for _, res := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		if walkErr != nil {
+			return walkErr
+		}
+		for _, res := range refs {
 			raw, err := sk.ReadResource(res)
 			if err != nil {
 				return fmt.Errorf("read stock skill resource %s/%s: %w", unitID, res, err)

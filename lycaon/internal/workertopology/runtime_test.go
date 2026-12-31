@@ -73,7 +73,7 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 
 	updated := units[0]
 	updated.Prompt = "Scan paths thoroughly"
-	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, batch.ID, updated))
+	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, "change", batch.ID, updated))
 
 	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",
@@ -145,11 +145,12 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 
 type unreadableJobs struct {
 	worker.WorkerTasks
-	err error
+	err  error
+	gone bool
 }
 
 func (j *unreadableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
-	if j.err != nil {
+	if j.err != nil || j.gone {
 		return nil, false, j.err
 	}
 	return j.WorkerTasks.ReadTask(ctx, jobID)

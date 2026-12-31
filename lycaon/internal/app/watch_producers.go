@@ -31,7 +31,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 	})
 
 	unsubRepo := repochange.RegisterObserver(func(ctx context.Context, ev repochange.Event) {
-		if ev.Kind == repochange.HeadMoved || ev.Kind == repochange.WorktreeChanged {
+		if ev.Kind != repochange.IndexChanged {
 			watchStore.RecordOrHold(ctx, watch.Happening{Key: "workspace:" + ev.ProjectDir, Record: func(ctx context.Context) error {
 				return watchStore.NotifyWorkspaceChange(ctx, "", ev.ProjectDir)
 			}})

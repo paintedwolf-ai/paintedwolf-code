@@ -312,19 +312,6 @@ func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context
 	return err
 }
 
-const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
-`
-
-func (q *Queries) DeleteRoundlessWorker(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteRoundlessWorker, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deleteRoundlessWorkerProducerDependencies = `-- name: DeleteRoundlessWorkerProducerDependencies :exec
 DELETE FROM worker_dependencies
 WHERE worker_id = ?1
@@ -334,15 +321,6 @@ WHERE worker_id = ?1
 
 func (q *Queries) DeleteRoundlessWorkerProducerDependencies(ctx context.Context, workerID string) error {
 	_, err := q.db.ExecContext(ctx, deleteRoundlessWorkerProducerDependencies, workerID)
-	return err
-}
-
-const deleteWorkerOperation = `-- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?
-`
-
-func (q *Queries) DeleteWorkerOperation(ctx context.Context, operationID string) error {
-	_, err := q.db.ExecContext(ctx, deleteWorkerOperation, operationID)
 	return err
 }
 
@@ -568,7 +546,7 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 }
 
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
-SELECT worker_id, generation, source_result_id, base_result_id, preparation_ref,
+SELECT worker_id, generation, source_result_id, preparation_ref,
        binding_generation, operation_id, created_at, start_left_out
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1
 `
@@ -580,7 +558,6 @@ func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, worke
 		&i.WorkerID,
 		&i.Generation,
 		&i.SourceResultID,
-		&i.BaseResultID,
 		&i.PreparationRef,
 		&i.BindingGeneration,
 		&i.OperationID,
@@ -1493,16 +1470,15 @@ func (q *Queries) InsertWorkerStop(ctx context.Context, arg InsertWorkerStopPara
 
 const insertWorkerWorkspacePreparation = `-- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
-    worker_id, generation, source_result_id, base_result_id, preparation_ref,
+    worker_id, generation, source_result_id, preparation_ref,
     binding_generation, operation_id, created_at, start_left_out
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertWorkerWorkspacePreparationParams struct {
 	WorkerID          string         `json:"worker_id"`
 	Generation        int64          `json:"generation"`
 	SourceResultID    sql.NullString `json:"source_result_id"`
-	BaseResultID      string         `json:"base_result_id"`
 	PreparationRef    string         `json:"preparation_ref"`
 	BindingGeneration int64          `json:"binding_generation"`
 	OperationID       string         `json:"operation_id"`
@@ -1515,7 +1491,6 @@ func (q *Queries) InsertWorkerWorkspacePreparation(ctx context.Context, arg Inse
 		arg.WorkerID,
 		arg.Generation,
 		arg.SourceResultID,
-		arg.BaseResultID,
 		arg.PreparationRef,
 		arg.BindingGeneration,
 		arg.OperationID,
@@ -1570,39 +1545,6 @@ func (q *Queries) IsSettlementAdmittedRoundJob(ctx context.Context, jobID string
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
-SELECT p.preparation_ref
-FROM worker_workspace_preparations p
-JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
-`
-
-// The current lane of every open worker.
-func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenWorkerLaneRefs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var preparation_ref string
-		if err := rows.Scan(&preparation_ref); err != nil {
-			return nil, err
-		}
-		items = append(items, preparation_ref)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listOutstandingWorkerMessages = `-- name: ListOutstandingWorkerMessages :many
@@ -2964,7 +2906,23 @@ func (q *Queries) SetWorkerResultsAhead(ctx context.Context, arg SetWorkerResult
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = ?1,
-    checkpoint_id = CAST(?2 AS TEXT),
+    checkpoint_id = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN NULL
+        ELSE CAST(?2 AS TEXT)
+    END,
+    legacy_folder_holders = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN (
+            SELECT COUNT(*) FROM worker_jobs other
+            WHERE other.workspace_relpath = NULLIF((SELECT workspace_relpath FROM worker_jobs WHERE id = worker_rounds.job_id), '')
+        )
+        ELSE NULL
+    END,
     next_round = ?3,
     next_refused = ?4
 WHERE job_id = ?5 AND settled_at IS NULL

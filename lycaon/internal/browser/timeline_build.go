@@ -73,7 +73,7 @@ func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts Rec
 			act.Wait = DefaultWaitIdle
 		}
 		began := nowWallMS()
-		res, err := runAction(page, h.drive, act)
+		res, err := h.runAction(page, act)
 		timed = append(timed, timelinearchive.Action{
 			Index: len(timed), Type: act.kind(), Label: actionCaption(act),
 			StartMS: roundTenth(began - start), EndMS: roundTenth(nowWallMS() - start), OK: err == nil && driverOK(res),

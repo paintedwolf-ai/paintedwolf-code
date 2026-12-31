@@ -555,12 +555,6 @@ func (s *Store) SetResultsAhead(ctx context.Context, actor Actor, op Op, workerI
 	})
 }
 
-// OpenLaneRoots lists the current lane of every open worker, for the host
-// paths that keep branch trees on disk.
-func (s *Store) OpenLaneRoots(ctx context.Context) ([]string, error) {
-	return s.q.ListOpenWorkerLaneRefs(ctx)
-}
-
 // ByWorkflowRun lists all workers bound to runID in creation order.
 func (s *Store) ByWorkflowRun(ctx context.Context, runID string) ([]Worker, error) {
 	runID = strings.TrimSpace(runID)

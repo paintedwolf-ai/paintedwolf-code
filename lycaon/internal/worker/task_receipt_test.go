@@ -260,6 +260,9 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Queue: q,
 		Tasks: services.Tasks,
 		Plan:  planSvc,
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, charter api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+			return charter.Goal, nil
+		},
 		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			boundInstruct = workID == "leg-1"
 			task.WorkflowRunID = "run-plan"

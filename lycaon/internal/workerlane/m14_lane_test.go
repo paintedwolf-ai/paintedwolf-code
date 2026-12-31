@@ -136,7 +136,7 @@ func TestCommittedLaneOnReturningDisk(t *testing.T) {
 		testutil.FailErr(t, "commit lane", err)
 		check := func(present bool) {
 			t.Helper()
-			_, err := s.FactsFor(ctx, fakeState{}, nil, nil, f.actor, f.workerID, workerlane.Assignment{Write: true})
+			_, err := s.FactsFor(ctx, fakeState{}, nil, fakeCheckpoints{}, f.actor, f.workerID, workerlane.Assignment{Write: true})
 			if present && err != nil || !present && !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 				t.Errorf("%s readiness: present=%v err=%v", name, present, err)
 			}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -167,6 +169,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		prior, ok, err := latestRoundJob(ctx, deps, tctx, w)
 		if err != nil {
 			return api.WorkerTask{}, fmt.Errorf("read the paths of the worker's last round: %w", err)
+		}
+		if ok && prior.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			return api.WorkerTask{}, fmt.Errorf("%w: worker job %s scope is unreadable", db.ErrDamaged, prior.ID)
 		}
 		if ok && prior.EffectiveScope().Mode == taskScope.Mode {
 			priorScope := prior.EffectiveScope()
@@ -427,6 +432,8 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 				"root_status":     status,
 			},
 		}
+	case errors.Is(err, workerops.ErrRoundCanceled):
+		return roundCanceledReject(tool, worker)
 	case errors.As(err, &stale):
 		return &toolrejection.ToolReject{
 			Code: policycode.InstructWorkerStaleRound, BeforeEffect: true,
@@ -456,6 +463,12 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
+		if refusal.View.State == workerstate.Waiting {
+			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
+		}
+		if refusal.View.State == workerstate.Recovering {
+			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
+		}
 		switch refusal.Op {
 		case workerstate.OpCancel:
 			return &toolrejection.ToolReject{Code: policycode.WorkerCancelNotRunning, Data: data}
@@ -472,7 +485,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}
-	return err
+	return runstate.RefuseToolCall(tool, err)
 }
 
 func admittedOps(ops []workerstate.Operation) []string {
@@ -488,4 +501,8 @@ func firstOf(s []string) string {
 		return ""
 	}
 	return s[0]
+}
+
+func roundCanceledReject(tool, worker string) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{Code: policycode.WorkerRoundCanceled, Data: map[string]any{"tool": tool, "worker": worker}}
 }
