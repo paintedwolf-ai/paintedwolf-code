@@ -312,14 +312,21 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	testutil.FailErr(t, "open approval store", err)
 	testutil.FailErr(t, "set balanced posture", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
 	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-	execCreationRefused := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+	writeReg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register write", writeReg.Register("write", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		return "", tc.Files.FileChangeReview(ctx, []tools.FileChange{{Path: uncreatableTarget}})
-	})
+	}))
+	execCreationRefused := toolexecution.NewExecutor(nil, writeReg, "implement")
 	execCreationRefused.Approvals.SetCheckpointManager(ctx, batch6StubCheckpointManager{}, ruleGate)
 	t.Cleanup(func() { _ = execCreationRefused.Approvals.ReleaseEgressResolver(context.Background()) })
+	writeContract, ok := toolcontract.Lookup("write")
+	if !ok {
+		t.Fatal("write tool contract missing")
+	}
 	createTC := baseTC
+	createTC.Invocation.Contract = writeContract
 	createTC.Identity.ProjectID = "batch6-proj"
-	_, err = execCreationRefused.Invoke(ctx, "command", map[string]any{"command": "echo hi"}, createTC)
+	_, err = execCreationRefused.Invoke(ctx, "write", map[string]any{"path": uncreatableTarget}, createTC)
 	witnesses.record(t,
 		"creation unavailable parent before approval",
 		err,
