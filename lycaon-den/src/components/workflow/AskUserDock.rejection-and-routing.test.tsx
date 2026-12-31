@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
@@ -291,5 +292,91 @@ describe("AskUserDock decision routing and rejection handling", () => {
     expect(text).not.toMatch(/already answered/i);
     expect(text).not.toMatch(/draft was kept/i);
     expect(onAnsweredElsewhere).toHaveBeenCalledWith(text);
+  });
+
+  it("drops a stale rejection notice when the dock moves to a different question before submission settles", async () => {
+    const store = createAppStore();
+    store.actions.setCurrentSession({
+      id: "sess-1",
+      project_id: "proj-1",
+      title: "Test",
+      status: "idle",
+      created_at: "2026-12-29T00:00:00Z",
+      updated_at: "2026-12-29T00:00:00Z",
+    } as never);
+    let rejectFirst!: (err: unknown) => void;
+    const resolveWorkflowFeedback = vi.fn(
+      () => new Promise<void>((_res, rej) => { rejectFirst = rej; }),
+    );
+    const c = makeClient({ resolveWorkflowFeedback });
+    const onAnsweredElsewhere = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+    const [phaseId, setPhaseId] = createSignal("question-1");
+
+    const { queryByTestId } = render(() => (
+      <AskUserDock
+        meta={{
+          phase_id: phaseId(),
+          prompt: `Question ${phaseId()}`,
+          response_type: "text",
+        }}
+        client={c}
+        {...base}
+        appStore={store}
+        onAnsweredElsewhere={onAnsweredElsewhere}
+        registerSubmit={(fn) => {
+          submit = fn;
+        }}
+      />
+    ));
+
+    const pending = submit!("answer for question 1");
+    setPhaseId("question-2");
+    flush();
+
+    rejectFirst(new LycaonApiError("feedback is not pending", 409, "feedback_not_pending"));
+    await expect(pending).resolves.toBe(false);
+    expect(queryByTestId("workflow-feedback-error")).toBeNull();
+    expect(onAnsweredElsewhere).not.toHaveBeenCalled();
+  });
+
+  it.each(["accepted", "rejected"])("offers neither the secret nor the notice of the last question to the next one when its answer is %s late", async (outcome) => {
+    let accept!: () => void;
+    let reject!: (err: unknown) => void;
+    const c = makeClient({
+      resolveWorkflowSecret: vi.fn(() => new Promise<void>((res, rej) => { accept = res; reject = rej; })),
+    });
+    const onAnsweredElsewhere = vi.fn();
+    const onResolved = vi.fn();
+    let submit: AskUserDockSubmitFn | undefined;
+    const [phaseId, setPhaseId] = createSignal("secret-1");
+    const { getByTestId, queryByTestId } = render(() => (
+      <AskUserDock
+        meta={{
+          phase_id: phaseId(), prompt: `Token ${phaseId()}`, response_type: "secret",
+          secret: { name: "API_KEY", scope: "chat" },
+        }}
+        client={c}
+        {...base}
+        onResolved={onResolved}
+        onAnsweredElsewhere={onAnsweredElsewhere}
+        registerSubmit={(fn) => { submit = fn; }}
+      />
+    ));
+    const input = () => getByTestId("workflow-secret-input").querySelector("input") as HTMLInputElement;
+    fireEvent.input(input(), { target: { value: "first-value" } });
+    flush();
+    const pending = submit!("");
+    setPhaseId("secret-2");
+    flush();
+
+    if (outcome === "accepted") accept();
+    else reject(new LycaonApiError("feedback is not pending", 409, "feedback_not_pending"));
+    await pending;
+    flush();
+    expect(input().value).toBe("");
+    expect(queryByTestId("workflow-feedback-error")).toBeNull();
+    expect(onAnsweredElsewhere).not.toHaveBeenCalled();
+    expect(onResolved).not.toHaveBeenCalled();
   });
 });

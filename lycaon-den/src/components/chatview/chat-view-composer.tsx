@@ -411,10 +411,11 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
               children: () => (
                 // Run or phase changes reset local answer state.
                 <Show when={askDockKey()} keyed>
-                  {(_dockKey) => (
+                  {(dockKey) => (
                     <Show when={retainedPendingAskMeta()} keyed>
                       {(dockMeta) => {
                         let ownedSubmit: AskUserDockSubmitFn | undefined;
+                        const askedInSession = untrack(() => props.sessionId);
                         return (
                           <AskUserDock
                             meta={dockMeta}
@@ -437,6 +438,9 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                               viewport.resumeFollowing();
                             }}
                             onAnsweredElsewhere={(message) => {
+                              // The answer may arrive after another question or chat took this place.
+                              const shown = untrack(askDockKey);
+                              if (props.sessionId !== askedInSession || (shown && shown !== dockKey)) return;
                               setAskNotice(message);
                             }}
                             onAnswerReadyChange={setAskAnswerReady}

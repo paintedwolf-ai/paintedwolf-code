@@ -254,6 +254,10 @@ export function AskUserDock(props: Props) {
     ).catch(() => {});
   };
 
+  /** False once this dock shows another question; a late answer must not touch that one. */
+  const asksStill = (runId: string, phaseId: string) =>
+    props.runId === runId && props.meta.phase_id === phaseId;
+
   const resolveWith = async (
     rt: FeedbackResponseType,
     submittedText: string,
@@ -273,6 +277,8 @@ export function AskUserDock(props: Props) {
     } else if (submittedChoices.length === 0) {
       return false;
     }
+    const startRunId = props.runId;
+    const startPhaseId = phaseId;
     const optimistic = composeFeedbackSubmitAnswer(rt, submittedText, submittedChoices);
     const stampedId = stampOptimisticAnswer(optimistic, "user");
     submittingNow = true;
@@ -280,13 +286,13 @@ export function AskUserDock(props: Props) {
     setError(null);
     const submitAtRevision = (revision: number) => {
       if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
-        return props.client.resolveWorkflowFeedback(props.runId, phaseId, {
+        return props.client.resolveWorkflowFeedback(startRunId, startPhaseId, {
           expected_revision: revision,
           response: submittedText.trim(),
           secrets,
         });
       }
-      return props.client.resolveWorkflowDecision(props.runId, phaseId, {
+      return props.client.resolveWorkflowDecision(startRunId, startPhaseId, {
         expected_revision: revision,
         choices: submittedChoices,
         secrets,
@@ -294,10 +300,11 @@ export function AskUserDock(props: Props) {
     };
     try {
       await submitAtRevision(props.runRevision);
-      props.onResolved?.();
+      if (!disposed && asksStill(startRunId, startPhaseId)) props.onResolved?.();
       return true;
     } catch (err) {
       clearOptimisticAnswer(stampedId);
+      if (!asksStill(startRunId, startPhaseId)) return false;
       if (isFeedbackNoLongerPendingError(err)) {
         const message = answeredElsewhereMessage(hasDraft);
         setError(message);
@@ -320,19 +327,26 @@ export function AskUserDock(props: Props) {
       setError("This workflow changed. Refresh it before answering.");
       return false;
     }
+    const startRunId = props.runId;
     submittingNow = true;
     setSubmitting(true);
     setError(null);
     try {
-      await props.client.resolveWorkflowSecret(props.runId, phaseId, {
+      await props.client.resolveWorkflowSecret(startRunId, phaseId, {
         expected_revision: props.runRevision,
         secret_value: secretDraft,
       });
       setSecretValue("");
       setSecretVisible(false);
-      props.onResolved?.();
+      if (!disposed && asksStill(startRunId, phaseId)) props.onResolved?.();
       return true;
     } catch (err) {
+      if (!asksStill(startRunId, phaseId)) {
+        // The value was typed for the earlier question; it must not be offered to this one.
+        setSecretValue("");
+        setSecretVisible(false);
+        return false;
+      }
       if (isFeedbackNoLongerPendingError(err)) {
         setSecretValue("");
         setSecretVisible(false);

@@ -252,4 +252,45 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     expect(screen.getByLabelText("ship")).toBeTruthy();
     expect(screen.getByLabelText("hold")).toBeTruthy();
   });
+
+  it.each(["the next question", "no question"])("places the notice of a late rejection correctly when %s is shown", async (next) => {
+    const ask = (phase: string): PendingFeedback => ({
+      phase_id: phase, prompt: `Question ${phase}`, response_type: "text",
+    });
+    const following = workflowRun(4, next === "no question" ? undefined : ask("ask-2"));
+    let reject!: (err: unknown) => void;
+    const resolveWorkflowFeedback = vi.fn(
+      () => new Promise<never>((_resolve, rej) => { reject = rej; }),
+    );
+    const { composer, setWorkflow } = mountChat({
+      resolveWorkflowFeedback,
+      getActiveWorkflowRun: vi.fn().mockResolvedValue(following),
+    });
+    setWorkflow(workflowRun(3, ask("ask-1")));
+    typeDraft(composer(), "my answer");
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(resolveWorkflowFeedback).toHaveBeenCalledTimes(1));
+
+    setWorkflow(following);
+    reject(new LycaonApiError("feedback is not pending", 409, "feedback_not_pending"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+    expect(composer().value).toBe("my answer");
+    // It belongs to the closed question, so it never stands above the next one.
+    expect(screen.queryByTestId("composer-ask-notice") !== null).toBe(next === "no question");
+  });
+
+  it("clears an accepted answer from the composer when the question closes before the host replies", async () => {
+    let accept!: (value: unknown) => void;
+    const resolveWorkflowFeedback = vi.fn(() => new Promise((resolve) => { accept = resolve; }));
+    const { composer, setWorkflow } = mountChat({ resolveWorkflowFeedback });
+    setWorkflow(workflowRun(3, { phase_id: "ask-1", prompt: "Explain", response_type: "text" }));
+    typeDraft(composer(), "my answer");
+    pressComposerKey(composer(), { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(resolveWorkflowFeedback).toHaveBeenCalledTimes(1));
+
+    setWorkflow(workflowRun(4));
+    accept({});
+    await waitFor(() => expect(composer().value).toBe(""));
+  });
 });
