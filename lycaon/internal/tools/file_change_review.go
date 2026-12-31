@@ -400,19 +400,34 @@ func ContentChange(tc ToolContext, path string, before FileBefore, after []byte)
 }
 
 // FileReadReviewer asks a person's path rules about files that are open but not
-// read yet. approved is the file access of the caller that opened them.
-type FileReadReviewer func(ctx context.Context, approved []pathgrant.Path, paths []string) error
+// read yet. approved is the file access of the caller that opened them. For a
+// program, whose files no card could name before it ran, it asks about
+// sensitive places too.
+type FileReadReviewer func(ctx context.Context, approved []pathgrant.Path, paths []string, program bool) error
+
+// FileAsks reports whether a call that names the file is asked before it reads
+// or changes it, as long as nobody has answered for that file.
+type FileAsks func(path string, write bool) bool
 
 // ReviewFileReads authorizes reading files at the absolute paths the host
 // reached. Files that belong to one step are asked together.
 func (tc ToolContext) ReviewFileReads(ctx context.Context, paths ...string) error {
+	return tc.reviewFileReads(ctx, paths, false)
+}
+
+// ReviewProgramReads is ReviewFileReads for files that a program opens itself.
+func (tc ToolContext) ReviewProgramReads(ctx context.Context, paths ...string) error {
+	return tc.reviewFileReads(ctx, paths, true)
+}
+
+func (tc ToolContext) reviewFileReads(ctx context.Context, paths []string, program bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if tc.Files.FileReadReview == nil || len(paths) == 0 {
 		return nil
 	}
-	if err := tc.Files.FileReadReview(ctx, tc.Files.ApprovedFileAccess, paths); err != nil {
+	if err := tc.Files.FileReadReview(ctx, tc.Files.ApprovedFileAccess, paths, program); err != nil {
 		return err
 	}
 	return ctx.Err()

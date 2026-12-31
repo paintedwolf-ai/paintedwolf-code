@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ReadHolds judges the files a call finds. One that a location or a path rule
@@ -36,6 +37,7 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 	return &hitl.ReadHolds{
 		Key:   key,
 		Ruled: len(rules) > 0,
+		Asks:  func(path string, write bool) bool { return g.asksForFile(policy, action, path, write) },
 		Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
 			special := found.special(file.Path, file.Named)
 			covering := slices.IndexFunc(rules, func(rule readRule) bool { _, covered := file.Places.Find(rule.bound.Covers); return covered })
@@ -63,7 +65,8 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 			}
 			result := g.evaluate(ctx, read, policy)
 			if !result.Denied && !result.Required() {
-				return held, special && g.unopenedKey(policy, read, file.Path)
+				held.Closed = special && g.unopenedKey(policy, read, file.Path)
+				return held, held.Closed
 			}
 			if at := slices.IndexFunc(result.MatchedRules, func(rule hitl.ApprovalRuleMatch) bool { return rule.Category == string(ApprovalCategoryPath) }); at >= 0 {
 				held.Rule = result.MatchedRules[at].Pattern
@@ -72,6 +75,18 @@ func (g *RuleApprovalGate) ReadHolds(ctx context.Context, action hitl.ProposedAc
 			return held, special || held.Rule != ""
 		},
 	}
+}
+
+// asksForFile reports whether the sensitive location question covers path.
+func (g *RuleApprovalGate) asksForFile(policy actionPolicy, action hitl.ProposedAction, path string, write bool) bool {
+	if policy.promptsDisabled || !policy.config.Posture.Enables(api.GateSensitiveLocation) {
+		return false
+	}
+	action.Invocation.Files, action.Invocation.ResolvedFiles = []string{path}, []string{pathgrant.Canonical(path)}
+	action.Invocation.NativePathTargets = []hitl.NativePathTarget{{Path: path, Write: write}}
+	return slices.ContainsFunc(g.declaredFileTargets(action), func(target *gate.FileTarget) bool {
+		return target.ProtectedSubject || target.OutsideRoots && target.Sensitive
+	})
 }
 
 // readRule is a path rule that can hold a read, bound to the call's folders.

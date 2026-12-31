@@ -65,22 +65,39 @@ var protectedPaths = []string{
 	".kube",
 }
 
-// ProtectedPath reports whether path is an entry below root that a program may
-// not use, however its volume compares names.
+// ProtectedPath reports whether path is an entry below root that a program uses
+// only on a person's answer, however its volume compares names.
 func ProtectedPath(root, path string) bool {
 	return slices.ContainsFunc(protectedPaths, func(protected string) bool {
 		return confine.PathAtOrUnder(path, filepath.Join(root, filepath.FromSlash(protected)))
 	})
 }
 
-// protectedTarget finds an entry through the folder of its root.
-func protectedTarget(roots []pythondocuments.HostRootConfig) func(pythonruntime.CanonicalTarget) bool {
-	return func(target pythonruntime.CanonicalTarget) bool {
-		dir := string(filepath.Separator)
+// protectedOperation reports an operation on a protected entry that raises no
+// question: asks says whether opening the file, or changing it, would.
+func protectedOperation(roots []pythondocuments.HostRootConfig, asks func(path string, write bool) bool) func(pythonruntime.ReachedOperation) bool {
+	return func(op pythonruntime.ReachedOperation) bool {
+		target, dir := op.Target, string(filepath.Separator)
 		if at := slices.IndexFunc(roots, func(r pythondocuments.HostRootConfig) bool { return r.ID == target.RootID && r.Branch == target.Branch }); at >= 0 {
 			dir = roots[at].Dir
 		}
-		return ProtectedPath(dir, filepath.Join(dir, filepath.FromSlash(target.RelPath)))
+		path := filepath.Join(dir, filepath.FromSlash(target.RelPath))
+		if !ProtectedPath(dir, path) {
+			return false
+		}
+		if asks == nil {
+			return true
+		}
+		change := op.Family == pythonruntime.EffectFilesystemWrite
+		flags, opens := op.Args["flags"].(uint32)
+		if !change && !opens || change && !asks(path, true) {
+			return true
+		}
+		if !opens || !pythonruntime.OpenFlags(flags).ReadsExistingContent() {
+			return false
+		}
+		info, err := os.Lstat(path)
+		return err == nil && info.IsDir() || !asks(path, false)
 	}
 }
 
@@ -501,6 +518,8 @@ type ToolRequest struct {
 	MutationDoor pythondocuments.MutationDoor
 	// ReadRules may be nil: no rule holds a file.
 	ReadRules pythondocuments.ReadRules
+	// FileAsks may be nil: no question opens a protected entry.
+	FileAsks func(path string, write bool) bool
 
 	// Admission & authority configuration.
 	AllowedEffects *pythonadmission.AllowedEffects
@@ -713,7 +732,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Surface:        req.Surface,
 		ReadOnly:       req.ReadOnly,
 		AllowedEffects: req.AllowedEffects,
-		Protected:      protectedTarget(req.Roots),
+		Protected:      protectedOperation(req.Roots, req.FileAsks),
 		MaxHostWork:    limits.MaxHostWork,
 		StopLatch:      stopLatch,
 		Clock:          s.clock,

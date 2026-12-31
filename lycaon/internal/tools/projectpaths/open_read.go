@@ -31,7 +31,7 @@ func (r Resolved) OpenRead(ctx context.Context, tc tools.ToolContext, shared *fs
 // ReviewRead asks about the file at reached, which a program opened as named,
 // before the program gets its content.
 func ReviewRead(ctx context.Context, tc tools.ToolContext, named, reached string) error {
-	return tc.ReviewFileReads(ctx, openedPaths(named, reached)...)
+	return tc.ReviewProgramReads(ctx, openedPaths(named, reached)...)
 }
 
 // OpenFolder opens a folder under root to list it. A name is not a file's

@@ -289,7 +289,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	scriptApproval, err := tools.ApprovalFolderVariablePath(workerTC, "$api/tools/check.py")
 	testutil.FailErr(t, "python script approval", err)
 	layout := projectpaths.BuildPythonLayout(workerTC, false)
-	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, layout)
+	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, layout, newPythonProtectedPaths(workerTC))
 	var apiHostDir string
 	for _, r := range roots {
 		if r.ID == "r-outside" {
@@ -409,7 +409,7 @@ func TestPythonRootScopeFollowsEachFrozenInvocation(t *testing.T) {
 	for _, tokens := range []sandbox.ScopeTokens{{Self: "a", Job: "*"}, {}, {Self: "..", Job: "b"}, {Self: "a", Job: "b"}, {Job: ".."}} {
 		ctx, err := b.WithToolProfileSnapshot(sandbox.WithScopeTokens(t.Context(), tokens), tc.ProfileID())
 		testutil.FailErr(t, "snapshot", err)
-		roots, _ := buildPythonRoots(ctx, b, tc, projectpaths.BuildPythonLayout(tc, true))
+		roots, _ := buildPythonRoots(ctx, b, tc, projectpaths.BuildPythonLayout(tc, true), newPythonProtectedPaths(tc))
 		if len(roots) != 1 || roots[0].AdmitListLink == nil || roots[0].AdmitPath == nil {
 			t.Fatalf("missing restricted Python root for tokens %+v", tokens)
 		}
@@ -417,8 +417,8 @@ func TestPythonRootScopeFollowsEachFrozenInvocation(t *testing.T) {
 			want := tokens.Self == sub || tokens.Job == sub
 			file := sub + "/f.py"
 			entry := roots[0].AdmitListLink(file)
-			open := roots[0].AdmitPath(t.Context(), file, false, false)
-			list := roots[0].AdmitPath(t.Context(), sub, false, true)
+			open := roots[0].AdmitPath(t.Context(), file, pythondocuments.PathContent, false)
+			list := roots[0].AdmitPath(t.Context(), sub, pythondocuments.PathLook, true)
 			if (entry == nil) != want || (open == nil) != want || (list == nil) != want {
 				t.Fatalf("tokens %+v path %s want %v, link=%v open=%v list=%v", tokens, file, want, entry, open, list)
 			}

@@ -39,6 +39,12 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 		return &overlayFile{adapter: a, node: node, flags: req.Flags, parentOpID: pythonruntime.ParentOperationID(ctx), writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
 	}
 
+	if req.Flags.ReadsExistingContent() {
+		ctx = withPathUse(ctx, PathContent)
+	} else {
+		ctx = withPathUse(ctx, PathReplace)
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -532,6 +538,7 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 }
 
 func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.FileMode) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -582,6 +589,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 }
 
 func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -642,6 +650,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 }
 
 func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
@@ -708,6 +717,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 }
 
 func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	oldTarget, _, errno := a.resolvePath(oldPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno

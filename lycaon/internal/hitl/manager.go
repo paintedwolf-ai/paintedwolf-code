@@ -286,6 +286,8 @@ type HeldRead struct {
 	Location string
 	// Rule is the pattern of the person's path rule that holds it.
 	Rule string
+	// Closed says that no question opens it.
+	Closed bool
 }
 
 // ReadHolds answers for one call which files it may find but not read, because
@@ -297,6 +299,9 @@ type ReadHolds struct {
 	Ruled bool
 	// Of judges a read of one file.
 	Of func(FoundFile) (HeldRead, bool)
+	// Asks reports a file that a call is asked about by name before it reads or
+	// changes it, as long as nobody has answered for that file.
+	Asks func(path string, write bool) bool
 }
 
 // FileChangeKind says what an action does to a file.
