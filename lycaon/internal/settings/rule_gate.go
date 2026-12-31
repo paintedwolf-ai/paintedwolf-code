@@ -307,10 +307,10 @@ func toolMatchRank(r ApprovalRule, action hitl.ProposedAction) int {
 	return rank
 }
 
-// matchedEntryName is the name by which a rule covers the tool that ran a
-// stage. It is empty for a rule about the stage alone.
+// matchedEntryName is the name by which a rule covers the tool or the check
+// that ran a stage. It is empty for a rule about the stage alone.
 func matchedEntryName(pattern string, invocation hitl.ActionInvocation) string {
-	return matchedToolName(pattern, hitl.ActionInvocation{Tool: invocation.EntryTool})
+	return matchedToolName(pattern, hitl.ActionInvocation{Tool: invocation.EntryTool, ActionEntry: hitl.ActionEntry{Check: invocation.Check}})
 }
 
 // EvaluateHostResourceSubjects resolves policy across resource IDs and families.
@@ -383,6 +383,10 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	}
 }
 
+// checkRuleName is how a saved tool rule names the commands of a check, from
+// when checks were a tool of their own.
+const checkRuleName = "verify"
+
 // A form-specific rule follows only the bound command. Other forms of
 // the operation may have different effects.
 func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
@@ -397,7 +401,11 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		names = append(append(names, operations...), identity.command)
 		bound = append(bound, identity.tool, identity.command)
 	}
-	for _, name := range append(names, invocation.EntryTool) {
+	names = append(names, invocation.EntryTool)
+	if invocation.Check {
+		names = append(names, checkRuleName)
+	}
+	for _, name := range names {
 		if name != "" && (pattern == name || matchGlob(pattern, name)) {
 			return name
 		}

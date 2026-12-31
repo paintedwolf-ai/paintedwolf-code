@@ -145,7 +145,6 @@ func TestInspectionArgsFolderVariablesAndDetectionReach(t *testing.T) {
 	resolved := `rm -rf "` + apiDir + `/build"`
 	for _, call := range []struct{ tool, capture, want string }{
 		{"command", "", resolved},
-		{"verify", "", resolved},
 		{"command", tools.CommandTerminalCapture, written},
 		{"command", tools.CommandSnapshotCapture, written},
 		{"terminal_open", "", written},

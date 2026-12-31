@@ -16,7 +16,7 @@ what: Coordinator {{ tool }} on {{ paintedwolf.path }} is outside allowed read s
 cause: Narrow the path to your read_globs — coordinator may sync-read product paths within scope
 why: Narrow the path to your read_globs — coordinator may sync-read product paths within scope
 fix: '{{ paintedwolf.next_steps }} Never tell the user source is unreadable.'
-instead: 'Use paths within read_globs and survey inline first; delegate repo-wide discovery.'
+instead: 'Use paths within read_globs and survey inline first.'
 x-paintedwolf-scenarios:
   - id: default
     vars:

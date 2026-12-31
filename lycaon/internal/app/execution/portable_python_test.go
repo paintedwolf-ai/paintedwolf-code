@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -111,12 +112,56 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	if !resp.CleanCompletion || resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "1" {
 		t.Fatalf("unexpected python tool response from app execution runtime: %+v", resp)
 	}
-	if resp.EvidenceSummary == nil || !resp.EvidenceSummary.Visible {
-		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", resp.EvidenceSummary)
-	}
+
+	checkInstalledReadRecords(t, rt, svc, wsSource)
 
 	checkInstalledRetainedStdout(t, rt, svc, wsSource)
 	checkInstalledSessionOutboundHTTP(t, rt, svc, wsSource)
+}
+
+type savedPythonReceipt struct{ saved pythonevidence.PythonReceipt }
+
+func (s *savedPythonReceipt) SavePythonReceipt(_ context.Context, receipt pythonevidence.PythonReceipt) error {
+	s.saved = receipt
+	return nil
+}
+
+func (s *savedPythonReceipt) LoadPythonReceipt(context.Context, string) (pythonevidence.PythonReceipt, string, error) {
+	return s.saved, "", nil
+}
+
+// checkInstalledReadRecords proves that a result does not grow with the files a
+// program read, while its receipt keeps each of them.
+func checkInstalledReadRecords(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
+	t.Helper()
+	const files = 40
+	for i := range files {
+		testutil.FailErr(t, "write note", os.WriteFile(filepath.Join(wsSource.Roots[0].Path, fmt.Sprintf("note-%02d.txt", i)), []byte("text\n"), 0o600))
+	}
+	receipts := &savedPythonReceipt{}
+	previous := svc.ReceiptStore()
+	svc.SetReceiptStore(receipts)
+	t.Cleanup(func() { svc.SetReceiptStore(previous) })
+	var out tools.ToolInvocationOut
+	tc := tools.ToolContext{Source: wsSource, Identity: tools.InvocationIdentity{
+		SessionID: "sess-installed-reads", Agent: "implement", ToolCallID: "call-installed-reads",
+	}}
+	tc.Effects.Out = &out
+	raw, err := rt.Host.Registry.Run(t.Context(), "python", map[string]any{
+		"code": `import glob; print(sum(len(open(name).read()) for name in glob.glob("note-*.txt")))`,
+	}, tc)
+	testutil.FailErr(t, "read many files through the registered python tool", err)
+	var resp portablepython.ToolResponse
+	testutil.FailErr(t, "decode python tool response", json.Unmarshal([]byte(raw), &resp))
+	if strings.TrimSpace(resp.Stdout) != "200" {
+		t.Fatalf("program read %q, want 200 bytes: %+v", resp.Stdout, resp)
+	}
+	if strings.Contains(raw, "note-") {
+		t.Fatalf("result lists the files the program read (%d bytes)", len(raw))
+	}
+	if out.PythonReceiptID == "" || len(receipts.saved.Reads) != files {
+		t.Fatalf("receipt %q keeps %d read files, want %d", out.PythonReceiptID, len(receipts.saved.Reads), files)
+	}
 }
 
 func checkInstalledSessionOutboundHTTP(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {

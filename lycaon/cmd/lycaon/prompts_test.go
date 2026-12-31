@@ -44,7 +44,7 @@ func TestPromptPreviewTypedVariables(t *testing.T) {
 		t.Fatalf("preview did not select the command procedures: %s", result.Output)
 	}
 
-	disabledArgs := append(append([]string(nil), args...), "--var", "profile_has_command=false", "--json")
+	disabledArgs := append(append([]string(nil), args...), "--var", "can_command_verify=false", "--json")
 	stdout.Reset()
 	stderr.Reset()
 	exitCode, err = executePromptsRender(t.Context(), disabledArgs, &stdout, &stderr)
@@ -54,8 +54,8 @@ func TestPromptPreviewTypedVariables(t *testing.T) {
 	}
 	result = promptsRenderJSON{}
 	testutil.FailErr(t, "decode disabled preview JSON", json.Unmarshal(stdout.Bytes(), &result))
-	if strings.TrimSpace(result.Output) != "" {
-		t.Fatalf("false flags must disable procedures: %s", result.Output)
+	if strings.Contains(result.Output, "VERIFY_UNVERIFIABLE") {
+		t.Fatalf("a false flag must leave its text out: %s", result.Output)
 	}
 }
 

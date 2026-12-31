@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,7 +42,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 			reading: workeroutcomes.ParentReading{
 				Known:              true,
 				PendingOverlayJobs: []string{"j-ov"},
-				Workers:            []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j-ov"}, State: workerstate.Working}},
+				Workers:            []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j-ov"}, State: api.WorkerStateWorking}},
 			},
 			snap:       progress.Snapshot{Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending}}},
 			mayFinish:  true,
@@ -55,7 +54,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 			name: "asking decision blocks independently",
 			reading: workeroutcomes.ParentReading{
 				Known:   true,
-				Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j-ask"}, State: workerstate.Asking, DecisionPending: true}},
+				Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j-ask"}, State: api.WorkerStateAsking, DecisionPending: true}},
 			},
 			snap:       terminalSnap,
 			mayFinish:  true,
@@ -69,7 +68,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:          workeroutcomes.WorkerRoundKey{WorkerID: "w2", JobID: "j-dep"},
-					State:        workerstate.Waiting,
+					State:        api.WorkerStateWaiting,
 					Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true},
 				}},
 			},
@@ -83,7 +82,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 			name: "unaccounted result blocks independently",
 			reading: workeroutcomes.ParentReading{
 				Known:   true,
-				Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j-unacc"}, State: workerstate.Delivered, Unaccounted: true}},
+				Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j-unacc"}, State: api.WorkerStateDelivered, Unaccounted: true}},
 			},
 			snap:       terminalSnap,
 			mayFinish:  true,
@@ -97,7 +96,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 2, JobID: "j-round2"},
-					State:           workerstate.Idle,
+					State:           api.WorkerStateIdle,
 					OutcomeStatus:   "complete",
 					Accounted:       true,
 					UnaccountedJobs: []string{"j-round1"},
@@ -162,7 +161,7 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 	t.Parallel()
 	activeReading := workeroutcomes.ParentReading{
 		Known:   true,
-		Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j1"}, State: workerstate.Working}},
+		Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j1"}, State: api.WorkerStateWorking}},
 	}
 
 	// Direct user side reply during running review -> EligibilityStatusSideReply.
@@ -191,7 +190,7 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 	// Plan-free explanation with acknowledged partial -> Eligible with HasOpenPartialOutcome=true.
 	partialReading := workeroutcomes.ParentReading{
 		Known:   true,
-		Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j1"}, State: workerstate.Idle, OutcomeStatus: "partial", Accounted: true}},
+		Workers: []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j1"}, State: api.WorkerStateIdle, OutcomeStatus: "partial", Accounted: true}},
 	}
 	planFree := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           partialReading.EligibilityInputs(0, "", "intent-1"),

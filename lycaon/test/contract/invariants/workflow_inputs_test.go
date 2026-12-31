@@ -85,7 +85,7 @@ func TestPlanRuleInputs(t *testing.T) {
 func TestPlanRejectionInputs(t *testing.T) {
 	const file = workflowPack + "plan/workflows/plan/workflow.yaml"
 	const invoked = workflowPack + "implement/workflows/implement/workflow.yaml"
-	const gates = "gates: [plan_stub_valid]"
+	const gates = "gates: [evidence_passed:plan_review]"
 	read := func(name string) string {
 		data, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), name))
 		contractcheck.FailErr(t, "read "+name, err)
@@ -107,9 +107,9 @@ func TestPlanRejectionInputs(t *testing.T) {
 		}), rule)
 	}
 	invariantstest.Expect(t, evaluate(shipped), invariantstest.Passes, 0)
-	res := evaluate(strings.Replace(shipped, gates, "gates: [research_satisfied, plan_stub_valid]", 1))
+	res := evaluate(strings.Replace(shipped, gates, "gates: [research_satisfied, evidence_passed:plan_review]", 1))
 	invariantstest.Expect(t, res, invariantstest.Violates, 0)
-	key := workflowdef.ManifestKey(manifest.ID, manifest.Version) + ":expand:task repo-researcher"
+	key := workflowdef.ManifestKey(manifest.ID, manifest.Version) + ":review:task repo-researcher"
 	invariantstest.ExpectSite(t, res.Violations, file, 1, 0, invariants.ID{Call: "check", Finding: "violation", Key: key})
 }
 

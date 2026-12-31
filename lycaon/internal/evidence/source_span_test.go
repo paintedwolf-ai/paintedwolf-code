@@ -42,6 +42,11 @@ func TestDeliveredSourceContiguousExcerpt(t *testing.T) {
 		{"empty excerpt", Claim{Line: 5}, ""},
 		{"no coordinates", Claim{}, ""},
 		{"too short", Claim{Line: 2, Excerpt: "def"}, VerifyReasonSourceExcerpt},
+		{"printed rows", Claim{Line: 2, Excerpt: "     2: def test_catalog():\n     3:     result = catalog()"}, ""},
+		{"row of another line", Claim{Line: 2, Excerpt: "3:def test_catalog():"}, VerifyReasonSourceExcerpt},
+		{"printed row with other text", Claim{Line: 2, Excerpt: "2:def test_index():"}, VerifyReasonSourceExcerpt},
+		{"printed rows without text", Claim{Line: 2, Excerpt: "2:\n     3:\n     4:"}, VerifyReasonSourceExcerpt},
+		{"printed rows with fragments", Claim{Line: 2, Excerpt: "2: d\n     3: r"}, VerifyReasonSourceExcerpt},
 		{"unseen body", Claim{Excerpt: "hidden footer"}, VerifyReasonSourceExcerpt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,5 +106,30 @@ func TestDeliveredSourceReanchorUsesExactSpan(t *testing.T) {
 	}
 	if _, _, ok := reanchorExcerpt(ev, "fixture.py", "second  source line\nthird source line"); ok {
 		t.Fatal("reanchor accepted transformed source bytes")
+	}
+}
+
+// A quotation of the whole cited line is verified however short the line is; a
+// part of it, or the same text cited at another line, is not.
+func TestWholeShortLineIsVerifiedAtItsLineOnly(t *testing.T) {
+	const page = "/tmp/\n/logs/\n/build/\n"
+	delivered := deliveredSpanFixture(t, page, page, 0, "one")
+	printed := Record{Kind: "read", Shape: ShapeFileRegion, Path: "fixture.py", Body: []string{"1: /tmp/\n2: /logs/\n3: /build/"}, LineRanges: []LineRange{{Start: 1, End: 3}}}
+	for name, rec := range map[string]Record{"delivered": delivered, "printed": printed} {
+		for _, tc := range []struct {
+			line    int
+			excerpt string
+			want    bool
+		}{
+			{2, "/logs/", true},
+			{2, "2:/logs/", true},
+			{2, "/log", false},
+			{1, "/logs/", false},
+			{0, "/logs/", false},
+		} {
+			if ok, _ := VerifyFileRegion(rec, Claim{Path: "fixture.py", Line: tc.line, Excerpt: tc.excerpt}); ok != tc.want {
+				t.Errorf("%s: line %d %q verified = %t, want %t", name, tc.line, tc.excerpt, ok, tc.want)
+			}
+		}
 	}
 }
