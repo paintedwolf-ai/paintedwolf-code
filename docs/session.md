@@ -108,6 +108,16 @@ In-memory state is a durable projection (rebuilt from its source), a rebuildable
 
 ---
 
+## Tasks, events and requirements
+
+A worker round or scan appears in `tasks` in `records.db`. Its state describes what it is doing. Only a finished task has an outcome. A worker's `carries_on` tells the coordinator whether the worker continues on its own. See the [schema](../lycaon/internal/howl/schema/README.md) for columns.
+
+The host records each event in the transaction that makes it true. The `events` table numbers only events the reader can see. Compare `seq`, `started_seq` and `settled_seq` within one `epoch`. An earlier task can have unknown bounds.
+
+The `requirements` table describes what still needs to happen. For example, a promotion stays open until the changes have actually been applied, and ending a job voids its open question. The [coordinator's wake rules](coordination.md) also govern `workers_idle`.
+
+[Record access](host-records.md) depends on the tool profile and the reader's place in the session. A table can include both worker and scan rows. If the profile permits only one kind, `coverage` reports the other as `withheld_kind`. A stored row the host cannot decode can leave an `unreadable` gap.
+
 ## Machine truth
 
 | Concern | Authority |

@@ -1,9 +1,6 @@
 package spawn
 
-import (
-	"math"
-	"time"
-)
+import "time"
 
 // RoundPolicy bounds a worker round's tool-less responses and sets when its
 // coordinator is told the round is long or quiet. Notices inform; none stops
@@ -25,19 +22,22 @@ func DefaultRoundPolicy() RoundPolicy {
 	return RoundPolicy{ToollessResponseBound: 3, ConsumptionNoticeModelCalls: 60, QuietNoticeAfter: 10 * time.Minute}
 }
 
+// ReachedThreshold returns the highest of base and its doublings that cur has
+// reached, or zero below base.
+func ReachedThreshold(cur, base int64) int64 {
+	if base <= 0 || cur < base {
+		return 0
+	}
+	threshold := base
+	for threshold <= cur/2 {
+		threshold *= 2
+	}
+	return threshold
+}
+
 // ThresholdCrossed reports whether a measurement that moved from prev to cur
 // passed base or one of its doublings, so each threshold fires once.
 func ThresholdCrossed(prev, cur, base int64) bool {
-	if base <= 0 || cur < base || cur <= prev {
-		return false
-	}
-	for threshold := base; threshold <= cur; threshold *= 2 {
-		if threshold > prev {
-			return true
-		}
-		if threshold > math.MaxInt64/2 {
-			return false
-		}
-	}
-	return false
+	threshold := ReachedThreshold(cur, base)
+	return threshold > 0 && threshold > prev
 }

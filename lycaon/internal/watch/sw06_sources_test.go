@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -54,7 +55,9 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 		Question:       "Use strict or lenient parser?",
 		Options:        []string{"strict", "lenient"},
 	}
-	testutil.FailErr(t, "put initial decision", decStore.Put(t.Context(), openReq))
+	if _, putErr := decStore.Put(t.Context(), openReq); putErr != nil {
+		testutil.FailErr(t, "put initial decision", putErr)
+	}
 
 	decWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
@@ -83,7 +86,8 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 	testutil.FailErr(t, "commit decision batch", CommitCollectBatch(t.Context(), store, owner.SessionID, batch1.DeliveryID))
 
-	testutil.FailErr(t, "clear decision", decStore.Clear(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "clear decision", db.New(database).DeleteWorkerDecision(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "notify decision watches", store.RecordWorkerDecisions(t.Context(), "worker-child-1"))
 	view, err := store.Inspect(t.Context(), owner, decWatch.Handle)
 	testutil.FailErr(t, "inspect decision watch", err)
 	if view.DecisionStatus["fixer"] != "closed" {
@@ -91,13 +95,16 @@ func TestSW06CoordinatorWorkAndParkAcrossWorkerDecisionAndFailure(t *testing.T) 
 	}
 
 	// Second decision followed by closure surfaces closed status in the next collected batch.
-	testutil.FailErr(t, "put second decision", decStore.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := decStore.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "worker-child-1",
 		WorkerID:       "job-1",
 		Question:       "Retry with fallback?",
 		Options:        []string{"yes", "no"},
-	}))
-	testutil.FailErr(t, "answer second decision", decStore.Clear(t.Context(), "worker-child-1"))
+	}); putErr != nil {
+		testutil.FailErr(t, "put second decision", putErr)
+	}
+	testutil.FailErr(t, "answer second decision", db.New(database).DeleteWorkerDecision(t.Context(), "worker-child-1"))
+	testutil.FailErr(t, "notify decision watches", store.RecordWorkerDecisions(t.Context(), "worker-child-1"))
 	batch2, has2, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:coord:2"})
 	testutil.FailErr(t, "reserve second decision batch", err)
 	if !has2 || batch2.DecisionStatus[decWatch.Handle]["fixer"] != "closed" {

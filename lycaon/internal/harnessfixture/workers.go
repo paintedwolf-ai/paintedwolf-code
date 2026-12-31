@@ -361,7 +361,7 @@ func (w *Workers) executeStage(ctx context.Context, child *api.Session, task api
 		}
 		return w.deliverWrite(ctx, child, task, Delivery{Files: stage.Files, Verify: stage.Verify})
 	case StageNeedsDecision:
-		if err := w.decisions.Put(ctx, api.WorkerDecisionRequest{WorkerID: task.ID, ChildSessionID: child.ID, Question: stage.Question, Options: stage.Options, BlockerClass: api.WorkerBlockerDecision}); err != nil {
+		if _, err := w.decisions.Put(ctx, api.WorkerDecisionRequest{WorkerID: task.ID, ChildSessionID: child.ID, Question: stage.Question, Options: stage.Options, BlockerClass: api.WorkerBlockerDecision}); err != nil {
 			return api.WorkerResult{}, err
 		}
 		return api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: stage.Question,

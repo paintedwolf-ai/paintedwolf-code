@@ -349,6 +349,14 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if _, err := resolveReach(parent); err != nil {
 		return nil, err
 	}
+	if tc.Host.BindRecordReadersForReach != nil {
+		var readers recordrelations.Readers
+		if tc.Host.RecordReaders != nil {
+			readers = *tc.Host.RecordReaders
+		}
+		tc.Host.BindRecordReadersForReach(&reach, &readers)
+		tc.Host.RecordReaders = &readers
+	}
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
 	return workspace.BindRecords(base, resolveReach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {
