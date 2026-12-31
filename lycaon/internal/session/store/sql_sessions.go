@@ -64,6 +64,8 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 		ProjectID:       child.ProjectID,
 		WorkspaceRootID: child.WorkspaceRootID,
 		Posture:         child.Posture,
+		ProviderID:      child.ProviderID,
+		Model:           child.Model,
 	}
 	var initialMessages []api.Message
 	if strings.TrimSpace(req.Prompt) != "" {

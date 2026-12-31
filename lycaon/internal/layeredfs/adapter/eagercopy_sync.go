@@ -88,13 +88,16 @@ func (s *statCapture) startFrom(changes []layeredfs.ChangeEntry) error {
 	put := func(qp layeredfs.QualifiedPath, held layeredfs.BaseCapture) {
 		over[qp] = statRecord{
 			Root: qp.RootID, Rel: qp.Rel, Kind: held.Kind, Mode: uint32(held.Mode), Size: held.Size,
-			MtimeNS: held.ModTime.UnixNano(), LinkTarget: held.LinkTarget,
+			MtimeNS: held.ModTime.UnixNano(), Ino: held.Ino, LinkTarget: held.LinkTarget,
 		}
 	}
 	fromParents := func(qp layeredfs.QualifiedPath) error {
 		pe, ok, err := s.parentEntry(qp)
 		if err == nil && ok {
-			put(qp, layeredfs.BaseCapture{Kind: pe.Kind, Mode: pe.Mode, Size: pe.Size, ModTime: pe.ModTime, LinkTarget: pe.LinkTarget})
+			put(qp, layeredfs.BaseCapture{
+				Kind: pe.Kind, Mode: pe.Mode, Size: pe.Size, ModTime: pe.ModTime,
+				SHA256: pe.SHA256, LinkTarget: pe.LinkTarget, Xattrs: pe.Xattrs,
+			})
 		}
 		return err
 	}

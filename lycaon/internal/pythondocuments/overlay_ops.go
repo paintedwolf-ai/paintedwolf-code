@@ -11,7 +11,7 @@ import (
 )
 
 func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	target, _, errno := a.mounts.resolvePath(req.Path)
+	target, errno := a.mounts.resolvePath(req.Path)
 	if errno != pythonruntime.ErrnoSuccess {
 		return nil, errno
 	}
@@ -382,7 +382,7 @@ func (a *OverlayAdapter) Lstat(ctx context.Context, rawPath string) (pythonrunti
 }
 
 func (a *OverlayAdapter) statImpl(ctx context.Context, rawPath string, follow bool) (pythonruntime.StatInfo, pythonruntime.Errno) {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return pythonruntime.StatInfo{}, errno
 	}
@@ -396,7 +396,7 @@ func (a *OverlayAdapter) statImpl(ctx context.Context, rawPath string, follow bo
 }
 
 func (a *OverlayAdapter) ReadDir(ctx context.Context, rawPath string) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return nil, errno
 	}
@@ -489,7 +489,7 @@ func (a *OverlayAdapter) readDirLocked(ctx context.Context, target pythonruntime
 }
 
 func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.FileMode) pythonruntime.Errno {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -540,7 +540,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 }
 
 func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonruntime.Errno {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -615,7 +615,7 @@ func snapshotKind(snap DocumentSnapshot) nodeKind {
 }
 
 func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntime.Errno {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
@@ -657,7 +657,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 }
 
 func (a *OverlayAdapter) Readlink(ctx context.Context, rawPath string) (string, pythonruntime.Errno) {
-	target, _, errno := a.mounts.resolvePath(rawPath)
+	target, errno := a.mounts.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return "", errno
 	}

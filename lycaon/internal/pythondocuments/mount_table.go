@@ -73,30 +73,30 @@ func (m *mountTable) canonicalKey(target pythonruntime.CanonicalTarget) Canonica
 	return k
 }
 
-func (m *mountTable) resolvePath(raw string) (pythonruntime.CanonicalTarget, RootSpec, pythonruntime.Errno) {
+func (m *mountTable) resolvePath(raw string) (pythonruntime.CanonicalTarget, pythonruntime.Errno) {
 	// Preserve exact filename bytes (including leading/trailing whitespace and
 	// literal "@" names).
 	if raw == "" {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
+		return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoENOENT
 	}
 	if raw == "/dev/null" {
-		return pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceNullDevice}, RootSpec{}, pythonruntime.ErrnoSuccess
+		return pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceNullDevice}, pythonruntime.ErrnoSuccess
 	}
 
 	// Host-spelled absolute paths match the most specific mounted RootSpec
 	// (rejecting reserved subtrees, blocked collisions, and shared temp).
 	if strings.HasPrefix(raw, "/") {
-		if target, root, matched, errno := m.matchAbsoluteGuestPath(raw); matched {
-			return target, root, errno
+		if target, matched, errno := m.matchAbsoluteGuestPath(raw); matched {
+			return target, errno
 		}
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
+		return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 	}
 
 	// Relative path against the default root (used by direct OverlayAdapter
 	// callers without a RootAdapter wrapper).
 	cleaned, ok := cleanConfinedRel(raw)
 	if !ok {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
+		return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 	}
 	if m.defaultRoot.GuestPath != "" {
 		joined := m.defaultRoot.GuestPath
@@ -107,8 +107,8 @@ func (m *mountTable) resolvePath(raw string) (pythonruntime.CanonicalTarget, Roo
 				joined = joined + "/" + cleaned
 			}
 		}
-		if target, root, matched, errno := m.matchAbsoluteGuestPath(joined); matched {
-			return target, root, errno
+		if target, matched, errno := m.matchAbsoluteGuestPath(joined); matched {
+			return target, errno
 		}
 	}
 	return pythonruntime.CanonicalTarget{
@@ -116,7 +116,7 @@ func (m *mountTable) resolvePath(raw string) (pythonruntime.CanonicalTarget, Roo
 		RootID:    m.defaultRoot.ID,
 		Branch:    m.defaultRoot.Branch,
 		RelPath:   cleaned,
-	}, m.defaultRoot, pythonruntime.ErrnoSuccess
+	}, pythonruntime.ErrnoSuccess
 }
 
 func cleanConfinedRel(rel string) (string, bool) {
@@ -285,21 +285,21 @@ func bestMountForSpelling(mountList []RootSpec, cleaned string) (best RootSpec, 
 // matchAbsoluteGuestPath resolves an absolute host-spelled guest path against
 // the mounted RootSpecs, resolving both equivalent logical and physical
 // spellings for deny-list, shared-temp, and nested-mount authority checks.
-func (m *mountTable) matchAbsoluteGuestPath(absPath string) (pythonruntime.CanonicalTarget, RootSpec, bool, pythonruntime.Errno) {
+func (m *mountTable) matchAbsoluteGuestPath(absPath string) (pythonruntime.CanonicalTarget, bool, pythonruntime.Errno) {
 	cleaned := path.Clean(absPath)
 	if !strings.HasPrefix(cleaned, "/") {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
+		return pythonruntime.CanonicalTarget{}, false, pythonruntime.ErrnoSuccess
 	}
 	if checkDeniedAbsPath(m.blockedPaths, m.sharedTempPath, cleaned, layeredfs.NameFolding{}) {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+		return pythonruntime.CanonicalTarget{}, true, pythonruntime.ErrnoEACCES
 	}
 
 	best, bestRel, found, conflict := bestMountForSpelling(m.mountList, cleaned)
 	if conflict {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+		return pythonruntime.CanonicalTarget{}, true, pythonruntime.ErrnoEACCES
 	}
 	if !found {
-		return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
+		return pythonruntime.CanonicalTarget{}, false, pythonruntime.ErrnoSuccess
 	}
 
 	seen := make(map[string]struct{}, 4)
@@ -315,7 +315,7 @@ func (m *mountTable) matchAbsoluteGuestPath(absPath string) (pythonruntime.Canon
 		bestRelDepth := relPathDepth(bestRel)
 		for _, cand := range equiv {
 			if checkDeniedAbsPath(m.blockedPaths, m.sharedTempPath, cand, best.Folding) {
-				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+				return pythonruntime.CanonicalTarget{}, true, pythonruntime.ErrnoEACCES
 			}
 			if _, ok := seen[cand]; ok {
 				continue
@@ -323,7 +323,7 @@ func (m *mountTable) matchAbsoluteGuestPath(absPath string) (pythonruntime.Canon
 			seen[cand] = struct{}{}
 			m2, rel2, found2, conflict2 := bestMountForSpelling(m.mountList, cand)
 			if conflict2 {
-				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+				return pythonruntime.CanonicalTarget{}, true, pythonruntime.ErrnoEACCES
 			}
 			if found2 && (m2.ID != best.ID || m2.Branch != best.Branch) {
 				d2 := relPathDepth(rel2)
@@ -334,7 +334,7 @@ func (m *mountTable) matchAbsoluteGuestPath(absPath string) (pythonruntime.Canon
 					break
 				}
 				if d2 == bestRelDepth {
-					return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+					return pythonruntime.CanonicalTarget{}, true, pythonruntime.ErrnoEACCES
 				}
 			}
 		}
@@ -348,7 +348,7 @@ func (m *mountTable) matchAbsoluteGuestPath(absPath string) (pythonruntime.Canon
 		RootID:    best.ID,
 		Branch:    best.Branch,
 		RelPath:   bestRel,
-	}, best, true, pythonruntime.ErrnoSuccess
+	}, true, pythonruntime.ErrnoSuccess
 }
 
 func (m *mountTable) splitTarget(target pythonruntime.CanonicalTarget) (dir CanonicalKey, name string) {
