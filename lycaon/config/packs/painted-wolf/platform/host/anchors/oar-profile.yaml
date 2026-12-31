@@ -1132,9 +1132,6 @@ host_facts:
  - name: paintedwolf.text_base_changed
    type: bool
    diagnostic: true
- - name: paintedwolf.structural_languages
-   type: list<string>
-   diagnostic: true
  - name: paintedwolf.surface_presentable_ids
    type: list<string>
    diagnostic: true
@@ -1903,18 +1900,6 @@ host_facts:
    type: string
  - name: paintedwolf.uncompressed_reader_call
    type: string
- - name: paintedwolf.admitted_source_read_forms
-   type: list<string>
- - name: paintedwolf.source_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_range_read_forms
-   type: list<string>
- - name: paintedwolf.range_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_text_search_forms
-   type: list<string>
- - name: paintedwolf.text_search_forms_loadable_without_schema
-   type: bool
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
  - name: paintedwolf.file_read_forms_loadable_without_schema
@@ -1967,13 +1952,9 @@ host_facts:
    type: bool
  - name: paintedwolf.command_git_config_reachable
    type: bool
- - name: paintedwolf.command_wc_reachable
-   type: bool
  - name: paintedwolf.command_tee_reachable
    type: bool
  - name: paintedwolf.command_sed_reachable
-   type: bool
- - name: paintedwolf.command_find_reachable
    type: bool
  - name: paintedwolf.command_grep_reachable
    type: bool
@@ -2604,9 +2585,6 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.supplied
-   type: string
-   diagnostic: true
- - name: paintedwolf.timeout_ms
    type: string
    diagnostic: true
  - name: paintedwolf.tool_loops_used

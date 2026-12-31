@@ -509,7 +509,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	coords := coordinatorRepsBy(e.cReps,
 		func(cr coordRep) bool { return slices.Contains(cr.auth.Offered, "command") },
 		func(cr coordRep) string {
-			return offers(cr.auth, "wait", "command_output", "command_stop")
+			return offers(cr.auth, "wait", "command_output")
 		})
 	type authKey struct {
 		rep     int
@@ -523,7 +523,7 @@ func commandJobsCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, er
 	var workers []workerRep
 	seen := map[string]bool{}
 	for _, wr := range e.wReps {
-		key := offers(wr.auth, "wait", "command_output", "command_stop")
+		key := offers(wr.auth, "wait", "command_output")
 		commandReachable := slices.Contains(wr.auth.Offered, "command") || slices.Contains(wr.auth.Reader.Requestable(), "command")
 		if commandReachable && !seen[key] {
 			seen[key] = true

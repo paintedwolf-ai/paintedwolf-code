@@ -241,7 +241,7 @@ resources:
 			"secret":        map[string]any{"type": "object"},
 		},
 	}
-	wideVerify := map[string]any{
+	wideCommand := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"secret_use": map[string]any{"type": "array"},
@@ -251,7 +251,7 @@ resources:
 			},
 		},
 	}
-	narrowVerify := map[string]any{
+	narrowCommand := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}},
 	}
@@ -280,7 +280,7 @@ resources:
 			wireSessionToolSources(mgr, rt, hr)
 
 			repoDir := gitRepoDir(t)
-			makeRunnerCtx := func(verifySchema map[string]any) tools.ToolContext {
+			makeRunnerCtx := func(commandSchema map[string]any) tools.ToolContext {
 				return withRequestReader(t, tools.ToolContext{
 					Identity: tools.InvocationIdentity{Agent: "implementer", SessionID: sess.ID},
 					Source: tools.InvocationSource{
@@ -288,13 +288,12 @@ resources:
 						ActiveRootID: "main",
 					},
 					Turn: tools.InvocationTurn{
-						TurnOfferedToolNames: []string{"skills_read", "command", "secret_generate", "secret_list", "secret_revoke", "verify"},
+						TurnOfferedToolNames: []string{"skills_read", "command", "secret_generate", "secret_list", "secret_revoke"},
 						TurnOfferedToolSchemas: map[string]map[string]any{
-							"command":         {"type": "object"},
+							"command":         commandSchema,
 							"secret_generate": {"type": "object"},
 							"secret_list":     {"type": "object"},
 							"secret_revoke":   {"type": "object"},
-							"verify":          verifySchema,
 						},
 					},
 				})
@@ -320,15 +319,15 @@ resources:
 				})
 			}
 			checkStep := func(wide bool) {
-				runnerCtx := makeRunnerCtx(narrowVerify)
+				runnerCtx := makeRunnerCtx(narrowCommand)
 				askCtx := makeAskDeliveryCtx(narrowAsk)
 				if wide {
-					runnerCtx = makeRunnerCtx(wideVerify)
+					runnerCtx = makeRunnerCtx(wideCommand)
 					askCtx = makeAskDeliveryCtx(wideAsk)
 				}
 				admOut, admErr := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "deploy-to-a-hosting-platform"}, runnerCtx)
 				if wide {
-					testutil.FailErr(t, "admit deploy-to-a-hosting-platform on wide verify", admErr)
+					testutil.FailErr(t, "admit deploy-to-a-hosting-platform on wide command", admErr)
 					if !strings.Contains(admOut, "deploy-to-a-hosting-platform") || !strings.Contains(admOut, "capability_request.host_resources") {
 						t.Fatalf("wide admission missing deploy-to-a-hosting-platform body:\n%s", admOut)
 					}
@@ -341,7 +340,7 @@ resources:
 						admOut = ""
 					}
 					if strings.Contains(admOut, "deploy-to-a-hosting-platform") {
-						t.Fatalf("narrow verify without host_resources falsely admitted deploy-to-a-hosting-platform:\n%s", admOut)
+						t.Fatalf("narrow command without host_resources falsely admitted deploy-to-a-hosting-platform:\n%s", admOut)
 					}
 				}
 

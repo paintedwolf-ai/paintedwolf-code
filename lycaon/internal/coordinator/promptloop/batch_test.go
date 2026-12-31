@@ -28,7 +28,7 @@ func TestToolContextForCallPreservesCompiledSurface(t *testing.T) {
 		},
 	})
 	base := tools.ToolContext{Source: tools.InvocationSource{EditorReadBases: tools.NewAgentReadBases(map[string]documentcore.ReadBasis{"document": {Revision: 7, Whole: true}})}, Turn: tools.InvocationTurn{TurnSurfaceID: toolcontract.SurfaceImplementInvestigate,
-		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "verify"}),
+		TurnToolPlan:         toolsurface.Compile([]string{"read"}, []string{"write", "web_search"}),
 		TurnOfferedToolNames: []string{"read"},
 		TurnWritePinRootID:   "root-2",
 		TurnWritePinGlobs:    []string{"src/**", "README.md"}},

@@ -33,7 +33,7 @@ func TestRejectReturnsToolReject(t *testing.T) {
 }
 
 func TestRejectNilDataIsEmptyMap(t *testing.T) {
-	err := Reject(policycode.JqPathRequired, nil)
+	err := Reject(policycode.JqPathDenied, nil)
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatal("expected ToolReject")

@@ -193,11 +193,6 @@ func TestOperationBoundaryRejectsForeignCommands(t *testing.T) {
 	if _, err := h.owners.Prepare(mustPaths(t, h), request); err == nil {
 		t.Fatal("cat bound under the wc operation")
 	}
-	for _, retired := range []string{"grep", "outline", "summarize", "repo-map"} {
-		if _, ok := h.owners.Operation(retired); ok {
-			t.Fatalf("%s must not be a literal command", retired)
-		}
-	}
 	want := map[string]string{"cat": "read", "head": "read", "tail": "read", "nl": "read", "file": "read", "xxd": "read", "hexdump": "read",
 		"shasum": "read", "sha1sum": "read", "sha256sum": "read", "sha512sum": "read", "md5sum": "read", "base64": "read",
 		"od": "read", "strings": "read", "wc": "wc", "ls": "list_dir", "stat": "stat", "du": "stat", "df": "stat", "diff": "diff", "cmp": "diff"}

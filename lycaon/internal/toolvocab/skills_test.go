@@ -309,16 +309,6 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 		toolcontract.CommandLanguageReachable("egrep", nil) {
 		t.Fatal("egrep alias must follow command reachability")
 	}
-	// Removed bare external names must not be reserved as native command forms.
-	removed := "Run `repo-map`, `survey-repo`, `summarize`, or `outline` if installed."
-	if got := toolvocab.UnreachableNames(catalog, removed, nil); len(got) != 0 {
-		t.Fatalf("removed bare external names flagged as reserved command forms: %v", got)
-	}
-	for _, name := range []string{"repo-map", "survey-repo", "summarize", "outline"} {
-		if toolcontract.CommandLanguageReachable(name, map[string]bool{"command": true}) {
-			t.Fatalf("removed bare external name %q still reported command-language reachable", name)
-		}
-	}
 }
 
 func TestUnreachableNamesFlagInvocations(t *testing.T) {

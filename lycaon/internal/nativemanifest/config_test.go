@@ -246,7 +246,7 @@ func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
 
 func TestToolPropertiesValidation(t *testing.T) {
 	known := func(tool string) bool {
-		return tool == "read" || tool == "terminal_send" || tool == "python" || tool == "verify"
+		return tool == "read" || tool == "terminal_send" || tool == "python"
 	}
 	valid := nativemanifest.Config{
 		Properties: nativemanifest.ToolProperties{

@@ -267,7 +267,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		},
 		{
 			name:               "run-b-swapped-sibling-values",
-			tool:               "verify",
+			tool:               "python",
 			nativeOp:           "",
 			batchPhase:         batch.PhaseIntegrate,
 			scopeMode:          string(api.TaskScopeModeRead),

@@ -429,12 +429,6 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeySecretExternalCommandAdmitted),
 		recoveryReg(KeySecretVariableAdmitted),
 		recoveryReg(KeySecretFormsLoadableWithoutSchema),
-		recoveryReg(KeyAdmittedSourceReadForms),
-		recoveryReg(KeySourceReadFormsLoadableWithoutSchema),
-		recoveryReg(KeyAdmittedRangeReadForms),
-		recoveryReg(KeyRangeReadFormsLoadableWithoutSchema),
-		recoveryReg(KeyAdmittedTextSearchForms),
-		recoveryReg(KeyTextSearchFormsLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedFileReadForms),
 		recoveryReg(KeyFileReadFormsLoadableWithoutSchema),
 		recoveryReg(KeyAdmittedRawReadForms),
@@ -448,10 +442,8 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 		recoveryReg(KeyReadAddressingFormsLoadableWithoutSchema),
 		recoveryReg(KeyCommandYqEditReachable),
 		recoveryReg(KeyCommandGitConfigReachable),
-		recoveryReg(KeyCommandWcReachable),
 		recoveryReg(KeyCommandTeeReachable),
 		recoveryReg(KeyCommandSedReachable),
-		recoveryReg(KeyCommandFindReachable),
 		recoveryReg(KeyCommandGrepReachable),
 	}
 	for _, fact := range CanCallFacts() {

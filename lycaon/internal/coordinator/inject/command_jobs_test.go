@@ -65,7 +65,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	testutil.FailErr(t, "worker reader", err)
 
 	jobs := []bgprocess.JobSnapshot{{
-		Handle: "command-1", Mode: bgprocess.JobModeAwaited, OriginTool: "verify",
+		Handle: "command-1", Mode: bgprocess.JobModeAwaited, OriginTool: "command",
 		StartedAt: now.Add(-time.Minute), Timeout: 10 * time.Minute,
 		Stages: []hostcmd.StageResult{{Command: "./task check-fast"}},
 	}}

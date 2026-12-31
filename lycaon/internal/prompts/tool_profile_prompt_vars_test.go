@@ -141,17 +141,6 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 			t.Fatalf("survey tools missing %q: %v", want, surveyTools)
 		}
 	}
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq"} {
-		if slices.Contains(surveyTools, retired) {
-			t.Fatalf("survey tools still require retired routine schema %q: %v", retired, surveyTools)
-		}
-	}
-	canRequest, _ := vars["profile_can_request"].(map[string]bool)
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq", "write", "summarize", "survey_repo"} {
-		if canRequest[retired] {
-			t.Errorf("command operation %s is requestable", retired)
-		}
-	}
 	if vars["visual_show_available"] != true || vars["visual_show_terminal"] != true || vars["visual_show_page"] != false {
 		t.Fatalf("implement must expose terminals and leave page capture untaught until loaded: %#v", vars)
 	}

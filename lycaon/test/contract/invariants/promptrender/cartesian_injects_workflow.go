@@ -305,8 +305,8 @@ func renderStructuralInjectVariants(
 		{"blueprint", map[string]any{"body": "Plain blueprint."}},
 		{"execution-state", executionStateRich("instructions")},
 		{"execution-state", executionStateRich("observations")},
-		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
-		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "verify", "call_id": "c-3", "status": "failed"}}}},
+		{"execution-state", map[string]any{"view": "instructions", "executions": []map[string]any{{"tool": "command", "call_id": "c-3", "status": "failed"}}}},
+		{"execution-state", map[string]any{"view": "observations", "executions": []map[string]any{{"tool": "command", "call_id": "c-3", "status": "failed"}}}},
 		{"scan-guidance-ephemeral", map[string]any{"summaries": []map[string]any{{"rule": "R1", "fix": "Validate input.", "count": 2}, {"rule": "R2", "count": 1}}}},
 		{"synthesis-evidence", map[string]any{"execution_observations": "1 test run passed."}},
 		{"synthesis-evidence", map[string]any{}},
@@ -388,7 +388,7 @@ func executionStateRich(view string) map[string]any {
 		"operations_omitted": 1,
 		"executions": []map[string]any{
 			{"tool": "command", "call_id": "c-4", "status": "completed", "invoked": true, "code": "PASS", "command": "./task test:short", "cwd": "@primary", "resolvable": "task", "source_verdict": "clean", "source_revision": "abc", "source_root_digest": "def"},
-			{"tool": "verify", "call_id": "c-5", "status": "failed"},
+			{"tool": "command", "call_id": "c-5", "status": "failed"},
 		},
 		"executions_omitted": 1,
 	}

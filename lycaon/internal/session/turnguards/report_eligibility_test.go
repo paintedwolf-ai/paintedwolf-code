@@ -177,19 +177,19 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 		{
 			name: "refused mutating tool stays side reply",
 			extra: []api.Message{
-				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c2", Name: "replace_lines"}}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "replace_lines", ToolCallID: "c2", Outcome: api.ToolResultOutcomeRejected}},
+				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c2", Name: "write"}}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "write", ToolCallID: "c2", Outcome: api.ToolResultOutcomeRejected}},
 			},
-			turnTools:     []string{"replace_lines"},
+			turnTools:     []string{"write"},
 			wantSideReply: true,
 		},
 		{
 			name: "equivalent mutating contract tool adopts assignment",
 			extra: []api.Message{
-				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c3", Name: "replace_lines"}}},
-				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "replace_lines", ToolCallID: "c3", Outcome: api.ToolResultOutcomeCompleted}},
+				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c3", Name: "write"}}},
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "write", ToolCallID: "c3", Outcome: api.ToolResultOutcomeCompleted}},
 			},
-			turnTools:     []string{"replace_lines"},
+			turnTools:     []string{"write"},
 			wantSideReply: false,
 		},
 		{

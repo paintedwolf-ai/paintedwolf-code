@@ -85,7 +85,6 @@ func TestSaveLaunchDraftsNamesTheLaunchingCall(t *testing.T) {
 	}{
 		{"direct tool", "", "terminal_send"},
 		{"command program", "command", "command"},
-		{"verify program", "verify", "verify"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			documents := &launchDocuments{}

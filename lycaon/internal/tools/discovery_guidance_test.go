@@ -70,12 +70,6 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.secret_yq_edit_call",
 		"paintedwolf.secret_external_command_admitted",
 		"paintedwolf.secret_forms_loadable_without_schema",
-		"paintedwolf.admitted_source_read_forms",
-		"paintedwolf.source_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_range_read_forms",
-		"paintedwolf.range_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_text_search_forms",
-		"paintedwolf.text_search_forms_loadable_without_schema",
 		"paintedwolf.admitted_file_read_forms",
 		"paintedwolf.file_read_forms_loadable_without_schema",
 		"paintedwolf.admitted_raw_read_forms",
@@ -89,10 +83,8 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.read_addressing_forms_loadable_without_schema",
 		"paintedwolf.command_yq_edit_reachable",
 		"paintedwolf.command_git_config_reachable",
-		"paintedwolf.command_wc_reachable",
 		"paintedwolf.command_tee_reachable",
 		"paintedwolf.command_sed_reachable",
-		"paintedwolf.command_find_reachable",
 		"paintedwolf.command_grep_reachable",
 	}
 

@@ -142,23 +142,11 @@ func registerReadFormRecoveryFacts(
 	loaderOnly func(...[]string) bool,
 ) {
 	sedLines := []string{"sed", "-n", "1,10p", "FILE"}
-	catLines := []string{"cat", "-n", "FILE"}
 	catFile := []string{"cat", "FILE"}
 	headFile := []string{"head", "FILE"}
 	tailFile := []string{"tail", "FILE"}
-	grepLines := []string{"grep", "-n", "PATTERN", "FILE"}
-	rgLines := []string{"rg", "-n", "PATTERN", "FILE"}
 	grepPlain := []string{"grep", "PATTERN", "FILE"}
 	rgSymbol := []string{"rg", "-n", "SYMBOL", "FILE"}
-
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedSourceReadForms, func(*oar.GuardContext) []string { return admittedCalls(sedLines, catLines) })
-	oar.RegisterRecoveryProvider(gc, oar.KeySourceReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedLines, catLines) })
-
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedRangeReadForms, func(*oar.GuardContext) []string { return admittedCalls(sedLines, catLines) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyRangeReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(sedLines, catLines) })
-
-	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedTextSearchForms, func(*oar.GuardContext) []string { return admittedCalls(grepLines, rgLines) })
-	oar.RegisterRecoveryProvider(gc, oar.KeyTextSearchFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(grepLines, rgLines) })
 
 	oar.RegisterRecoveryProvider(gc, oar.KeyAdmittedFileReadForms, func(*oar.GuardContext) []string { return admittedCalls(catFile, headFile, sedLines) })
 	oar.RegisterRecoveryProvider(gc, oar.KeyFileReadFormsLoadableWithoutSchema, func(*oar.GuardContext) bool { return loaderOnly(catFile, headFile, sedLines) })
@@ -192,15 +180,9 @@ func registerSingleProgramReachFacts(
 			request.ProgramInvocation(ctx, "git", "config", "--list") &&
 			request.ProgramInvocation(ctx, "git", "config", "--get", "core.bare")
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandWcReachable, func(*oar.GuardContext) bool {
-		return callableAdmitted && request.ProgramInvocation(ctx, "wc", "-l", "FILE")
-	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandTeeReachable, func(*oar.GuardContext) bool { return callableAdmitted && request.ProgramInvocation(ctx, "tee", "FILE") })
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandSedReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted && request.ProgramInvocation(ctx, "sed", "-n", "1,10p", "FILE")
-	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandFindReachable, func(*oar.GuardContext) bool {
-		return callableAdmitted && request.ProgramInvocation(ctx, "find", ".", "-type", "f")
 	})
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGrepReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted && request.ProgramInvocation(ctx, "grep", "-n", "PATTERN", "FILE")

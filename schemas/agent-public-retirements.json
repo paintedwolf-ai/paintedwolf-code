@@ -352,6 +352,14 @@
     "paintedwolf.beyond_eof": {
       "version": 1,
       "summary": "Host fact of type bool; no observation was declared."
+    },
+    "paintedwolf.structural_languages": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; no observation was declared."
+    },
+    "paintedwolf.timeout_ms": {
+      "version": 1,
+      "summary": "Host fact of type string; no observation was declared."
     }
   },
   "vocabularies": {
@@ -801,6 +809,14 @@
       },
       "paintedwolf.beyond_eof": {
         "content_contract": "paintedwolf.beyond_eof",
+        "version": 1
+      },
+      "paintedwolf.structural_languages": {
+        "content_contract": "paintedwolf.structural_languages",
+        "version": 1
+      },
+      "paintedwolf.timeout_ms": {
+        "content_contract": "paintedwolf.timeout_ms",
         "version": 1
       }
     },

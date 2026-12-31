@@ -88,9 +88,6 @@ func TestToolProfilePermissions(t *testing.T) {
 					t.Errorf("%s must be denied", tool)
 				}
 			}
-			if p.ToolAllowed("command_stop") {
-				t.Error("retired stop offered directly")
-			}
 			control, err := toolcontract.NewCommandTokens(toolcontract.TokenSessionProcessControl)
 			contractcheck.FailErr(t, "toolcontract.NewCommandTokens failed", err)
 			if p.CommandEffects.Allows(control) != p.ToolAllowed("command") {
