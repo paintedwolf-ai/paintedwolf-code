@@ -35,13 +35,14 @@ type endingWatch struct {
 	port     *EnginePort
 	looks    atomic.Int64
 
-	mu       sync.Mutex
-	now      time.Time
-	position int64
-	holds    bool
-	revoked  bool
-	removed  bool
-	fails    error
+	mu        sync.Mutex
+	now       time.Time
+	position  int64
+	holds     bool
+	revoked   bool
+	removed   bool
+	redefined bool
+	fails     error
 }
 
 func newEndingWatch(t *testing.T) *endingWatch {
@@ -75,15 +76,22 @@ func (w *endingWatch) Authorize(ctx context.Context, route queryengine.RouteCont
 	if w.removed {
 		facts.Removed = []string{"scan_findings"}
 	}
+	if w.redefined {
+		facts.Redefined = []string{"open_findings"}
+	}
 	return facts, err
 }
 
-func (w *endingWatch) Evaluate(context.Context, queryengine.RouteContext, *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+func (w *endingWatch) Evaluate(ctx context.Context, route queryengine.RouteContext, sub *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
+	facts, err := w.Authorize(ctx, route, sub.Request)
+	if err != nil {
+		return queryengine.EvalSnapshot{}, err
+	}
+	if _, err := queryengine.AnalyzeStored(sub.Request, testWatchCatalog(), facts); err != nil {
+		return queryengine.EvalSnapshot{}, err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.removed {
-		return queryengine.EvalSnapshot{}, queryengine.RemovedRelation("scan_findings")
-	}
 	if w.fails != nil {
 		return queryengine.EvalSnapshot{}, w.fails
 	}
@@ -197,6 +205,10 @@ func watchEnds() []watchEnd {
 		}},
 		{name: "its relation is removed", reason: queryengine.TerminalRelationRemoved, told: true, unreadable: true, end: func(t *testing.T, w *endingWatch, _ string) {
 			w.change(func() { w.removed = true })
+			w.settle(t)
+		}},
+		{name: "a view that it reads is redefined", reason: queryengine.TerminalDefinitionChanged, told: true, unreadable: true, end: func(t *testing.T, w *endingWatch, _ string) {
+			w.change(func() { w.redefined = true })
 			w.settle(t)
 		}},
 		{name: "its stored state does not decode", reason: queryengine.TerminalUnreadable, told: true, atStart: true, end: func(t *testing.T, w *endingWatch, _ string) {

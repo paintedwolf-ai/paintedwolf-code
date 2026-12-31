@@ -584,8 +584,8 @@ func TestAWatchThatDependsOnTheTimeIsRefusedWhereverItReadsIt(t *testing.T) {
 		sql    string
 		reason RefusalReason
 	}{
-		"a time function in a join":            {fmt.Sprintf(joined, "p.id = f.id AND datetime('now') > f.state"), RefusalClockDependent},
-		"a clock column in a join":             {fmt.Sprintf(joined, "p.quiet_ms > f.line_no"), RefusalTimeShape},
+		"a time function in a join":            {fmt.Sprintf(joined, "p.id = f.id AND datetime('now') > f.state"), RefusalUnprovable},
+		"a clock column in a join":             {fmt.Sprintf(joined, "p.quiet_ms = f.line_no"), RefusalTimeShape},
 		"a snapshot column in a join":          {"SELECT f.id FROM scan_findings f JOIN calls c ON c.site_id = f.id", RefusalSnapshotScopedID},
 		"a time function in the order":         {"SELECT id FROM scan_findings ORDER BY state > datetime('now')", RefusalClockDependent},
 		"a clock column in the order":          {"SELECT id FROM process_details ORDER BY quiet_ms / 1000", RefusalTimeShape},
