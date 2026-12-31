@@ -1,7 +1,6 @@
 package gitcmd
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -151,23 +150,12 @@ func expandRestorePaths(ctx context.Context, p Prepared, dir, repoRoot string, r
 			}
 		}
 		if strings.TrimSpace(source) != "" {
-			for _, side := range [][]string{nil, {"--cached"}} {
-				args := append([]string{"diff", "--name-only", "--no-renames", "-z"}, side...)
-				args = append(args, source, "--")
-				if rel != "." {
-					args = append(args, ":(literal)"+rel)
-				}
-				var names bytes.Buffer
-				diagnostics, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &names)
-				if err != nil {
-					return nil, err
-				}
-				if code != 0 {
-					return nil, fmt.Errorf("compare with %s: %s", source, strings.TrimSpace(string(diagnostics)))
-				}
-				for name := range strings.SplitSeq(names.String(), "\x00") {
-					add(name)
-				}
+			differing, err := git.PathsDifferingFrom(ctx, repoRoot, source, rel)
+			if err != nil {
+				return nil, err
+			}
+			for _, path := range differing {
+				add(path)
 			}
 		}
 	}

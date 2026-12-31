@@ -28,6 +28,8 @@ func TestRestoreFolderFromSourceTakesEveryNamedFile(t *testing.T) {
 		t.Fatalf("restoring from a ref that does not exist succeeded: %+v", missing.result)
 	}
 
+	h.git("mv", "forms/plain.txt", "forms/moved.txt")
+
 	restored := h.exec("git", "restore", "--source", "HEAD~1", "--", "forms")
 	if restored.err != nil || restored.result.Status != 0 {
 		t.Fatalf("restore: %+v err=%v stderr=%q", restored.result, restored.err, restored.stderr)
