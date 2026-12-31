@@ -554,4 +554,56 @@ describe("provider actions", () => {
       }
     },
   );
+
+  it("refuses a blank credential retry during reload phase when a credential was already saved", async () => {
+    let formState = {
+      ...emptyForm(),
+      kind: "openrouter",
+      label: "OpenRouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      apiKey: "sk-committed-key",
+      requireApiKey: true,
+    };
+    const setForm = vi.fn((patch: Partial<typeof formState>) => {
+      formState = { ...formState, ...patch };
+    });
+    const listProviders = vi.fn()
+      .mockRejectedValueOnce(new Error("temporary reload failure"))
+      .mockResolvedValueOnce({ providers: [] });
+    const testClient = stubClient({
+      createProvider: vi.fn().mockResolvedValue({}),
+      replaceProviderCredential: vi.fn().mockResolvedValue({}),
+      listProviders,
+    });
+    const store = createSettingsStore({ providers: [] });
+    const actions = createProviderActions({
+      client: () => testClient,
+      providers: () => store.state.providers,
+      settingsStore: () => store,
+      form: () => formState,
+      setForm,
+      kinds: () => [],
+      selectedTemplate: () => ({
+        kind: "openrouter",
+        label: "OpenRouter",
+        default_base_url: "https://openrouter.ai/api/v1",
+        requires_api_key: true,
+      } as never),
+      existingIds: () => new Set(),
+      selectedId: () => null,
+      setSelectedId: vi.fn(),
+      setShowAddForm: vi.fn(),
+      notifyAddOpenChange: vi.fn(),
+      removeProviderFromSettings: vi.fn(),
+    });
+
+    await actions.addProvider();
+    expect(listProviders).toHaveBeenCalledTimes(1);
+
+    // Clearing the API key on retry must not silently proceed when a credential was already committed.
+    formState = { ...formState, apiKey: "" };
+    await actions.addProvider();
+    expect(listProviders).toHaveBeenCalledTimes(1);
+    expect(formState.error).toContain("already saved with a credential");
+  });
 });
