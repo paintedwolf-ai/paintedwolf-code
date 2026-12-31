@@ -892,10 +892,10 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 	if resp.Stop != nil || resp.ExitCode != 0 || report == nil {
 		return
 	}
-	unsaved, reason := report.Discarded, ""
+	unsaved, reason := report.NotSaved(), ""
 	switch {
 	case report.PartialFailure != nil:
-		unsaved, reason = report.Unsaved, report.PartialFailure.Error()
+		reason = report.PartialFailure.Error()
 		// The operating system's own words, without the host's file steps.
 		var errno syscall.Errno
 		if errors.As(report.PartialFailure, &errno) {
