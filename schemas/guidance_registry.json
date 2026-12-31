@@ -2211,7 +2211,7 @@
       "branch_instruction": "Close existing rows in place with `update` (`state` set to `\"done\"` or `\"na\"` only), then deliver the final report",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of an open one."
+      "summary": "This is the report turn, and the call would add, remove, relabel or reopen a row, or change a check of a row that it does not close."
     },
     "PROGRESS_TOO_MANY_ROWS": {
       "branch_instruction": "Branch on Code; group related sub-steps within {{ paintedwolf.max_rows }} rows and retry update_progress",
