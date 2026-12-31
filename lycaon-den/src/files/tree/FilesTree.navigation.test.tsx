@@ -253,13 +253,28 @@ it("locates an uncached expanded target without rebuilding or rebasing the prese
 });
 
 it("animates scroll to center a newly revealed file when disclosing a closed folder", async () => {
-  const fixture = treeViewFixture([
+  const collapsedRows = [
     treeRow(".", "directory", true),
     ...Array.from({ length: 20 }, (_, i) => treeRow(`top-${i}.ts`)),
     treeRow("folder", "directory", false),
+    ...Array.from({ length: 30 }, (_, i) => treeRow(`bottom-${i}.ts`)),
+  ];
+  const expandedRows = [
+    treeRow(".", "directory", true),
+    ...Array.from({ length: 20 }, (_, i) => treeRow(`top-${i}.ts`)),
+    treeRow("folder", "directory", true),
     treeRow("folder/target.ts"),
     ...Array.from({ length: 30 }, (_, i) => treeRow(`bottom-${i}.ts`)),
-  ]);
+  ];
+  const fixture = treeViewFixture(collapsedRows);
+  fixture.update((command) => {
+    if (
+      command.kind === "disclose" &&
+      command.disclosures.some((d) => d.address.path === "folder" && d.open)
+    ) {
+      fixture.rows(expandedRows);
+    }
+  });
   const [active] = createSignal<{ rootId: string; path: string; revision: number } | null>(null);
   const [revision] = createSignal(0);
   let scroll!: HTMLDivElement;
@@ -280,6 +295,7 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
         createEntry={async (_kind, _root, path) => path} onReady={tree => { reveal = tree.revealPath; }} />
     </div><div data-files-tree-sticky-host /></div>);
   await waitFor(() => expect(scroll.querySelector('[data-path="top-1.ts"]')).not.toBeNull());
+  expect(scroll.querySelector('[data-path="folder/target.ts"]')).toBeNull();
   expect(scroll.scrollTop).toBe(0);
 
   const samples: number[] = [];
@@ -292,7 +308,17 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
     await waitFor(() => expect(scroll.scrollTop).toBeGreaterThan(0));
     await elapse(150);
   } finally { cancelAnimationFrame(frame); }
+  expect(
+    fixture.commands.some(
+      (c) => c.kind === "disclose" && c.disclosures.some((d) => d.address.path === "folder" && d.open),
+    ),
+  ).toBe(true);
   expect(samples.filter(s => s > 0).length).toBeGreaterThan(3);
+  const targetRow = scroll.querySelector<HTMLElement>('[data-path="folder/target.ts"]');
+  expect(targetRow).not.toBeNull();
+  const rowTop = Number.parseFloat(targetRow!.style.top);
+  expect(scroll.scrollTop).toBeLessThanOrEqual(rowTop);
+  expect(scroll.scrollTop + scroll.clientHeight).toBeGreaterThanOrEqual(rowTop);
 });
 
 it.each([0, 700])("keeps painted rows at the browser's landed offset when a reveal write is clamped to %s", async limit => {
