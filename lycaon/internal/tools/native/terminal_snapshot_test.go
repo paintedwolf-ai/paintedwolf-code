@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,7 +21,7 @@ func TestTerminalSnapshotAltScreenGrid(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix openpty")
 	}
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterTerminalSessionTools(reg, bg))
 
@@ -133,7 +134,7 @@ func TestTerminalScreenReportsObservedExitStatus(t *testing.T) {
 		{"running", "printf ready; IFS= read -r value; exit 7", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			bg := newTestBackgroundRegistry(t)
+			bg := nativefixture.BackgroundRegistry(t)
 			reg := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(reg, bg))
 			dir := t.TempDir()

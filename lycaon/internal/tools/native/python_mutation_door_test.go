@@ -24,12 +24,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recordingPythonLedger struct {
-	*fakeSourceLedger
+	*nativefixture.SourceLedger
 	mu      sync.Mutex
 	records []sourceledger.RecordInput
 	// afterRecord runs once a landed mutation is recorded, before the door's next step.
@@ -70,8 +71,8 @@ func TestPythonMutationDoorAttributesSingleAgentHistoryEntry(t *testing.T) {
 	origBytes := []byte("version = 1\n")
 	testutil.FailErr(t, "seed config.toml", os.WriteFile(filepath.Join(dir, "config.toml"), origBytes, 0o644))
 
-	recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
-	tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+	recLedger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
+	tctx := nativefixture.LedgerContext(dir, recLedger.SourceLedger)
 	tctx.Source.SourceLedger = recLedger
 	tctx.Identity.SessionID = "sess-py-attr"
 	tctx.Identity.Agent = "coordinator"
@@ -130,8 +131,8 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("original\n"), 0o644))
 
-		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
-		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		recLedger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
+		tctx := nativefixture.LedgerContext(dir, recLedger.SourceLedger)
 		tctx.Source.SourceLedger = recLedger
 
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
@@ -187,8 +188,8 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("original\n"), 0o644))
 
-		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
-		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		recLedger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
+		tctx := nativefixture.LedgerContext(dir, recLedger.SourceLedger)
 		tctx.Source.SourceLedger = recLedger
 
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
@@ -250,9 +251,9 @@ func TestPythonMutationDoorModifiedBytesRenameConcurrentSourceEdit(t *testing.T)
 func newPythonEditCaptureHarness(t *testing.T) (string, tools.ToolContext, *tools.ToolInvocationOut, *recordingPythonLedger, *pythondocuments.OverlayAdapter) {
 	t.Helper()
 	dir := t.TempDir()
-	recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+	recLedger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
 	out := &tools.ToolInvocationOut{}
-	tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+	tctx := nativefixture.LedgerContext(dir, recLedger.SourceLedger)
 	tctx.Source.SourceLedger = recLedger
 	tctx.Effects.Out = out
 	roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
@@ -449,9 +450,9 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			t.Fatalf("expected resolved secret value, got %q", resolvedVal)
 		}
 
-		recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+		recLedger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
 		out := &tools.ToolInvocationOut{}
-		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+		tctx := nativefixture.LedgerContext(dir, recLedger.SourceLedger)
 		tctx.Source.SourceLedger = recLedger
 		tctx.Effects.Out = out
 		tctx.Effects.Secrets = resolution
@@ -578,8 +579,8 @@ func TestPythonMutationDoorKeepsReplacementKind(t *testing.T) {
 		t.Run(fmt.Sprintf("folder=%t", folder), func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "selected")
-			ledger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
-			tc := provenanceCtx(root, ledger.fakeSourceLedger)
+			ledger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
+			tc := nativefixture.LedgerContext(root, ledger.SourceLedger)
 			tc.Source.SourceLedger = ledger
 			door := NewPythonMutationDoor(tc, []pythondocuments.HostRootConfig{{ID: "r1", Dir: root}})
 			req := pythondocuments.PublishDeleteRequest{Target: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "selected"}, IsDir: folder}
@@ -1110,8 +1111,8 @@ func TestPythonMutationDoorCaseOnlyRenameOnCaseFoldingRoot(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			testutil.FailErr(t, "seed foo.txt", os.WriteFile(filepath.Join(dir, "foo.txt"), []byte("orig"), 0o644))
-			recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
-			tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+			recLedger := &recordingPythonLedger{SourceLedger: &nativefixture.SourceLedger{}}
+			tctx := nativefixture.LedgerContext(dir, recLedger.SourceLedger)
 			tctx.Source.SourceLedger = recLedger
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
 			roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}

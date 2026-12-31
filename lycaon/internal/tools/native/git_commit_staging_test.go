@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,7 +30,7 @@ type stubAuthorship struct {
 func (s stubAuthorship) Record(context.Context, sourceledger.RecordInput) error { return nil }
 
 func (s stubAuthorship) Prepare(context.Context, []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
-	return preparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
+	return nativefixture.PreparedCapture(func(context.Context, *sql.Tx) (sourceledger.TrackedFile, error) {
 		return sourceledger.TrackedFile{}, nil
 	}), nil
 }

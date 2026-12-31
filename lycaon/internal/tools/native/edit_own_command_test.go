@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,13 +31,13 @@ func TestACOC02EditMissOnOwnCommandEffectsIsAnOrdinaryMiss(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			_, sha := writeProvenanceFile(t, dir, "main.go", "package main\n")
-			ledger := &fakeSourceLedger{
-				floor: 1, floorFound: true,
-				heads:   map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", SHA256: sha, State: "content"}},
-				effects: map[string][]sourceledger.Effect{"f1": tc.effects},
+			_, sha := nativefixture.WriteFile(t, dir, "main.go", "package main\n")
+			ledger := &nativefixture.SourceLedger{
+				Floor: 1, FloorFound: true,
+				Heads:   map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", SHA256: sha, State: "content"}},
+				Effects: map[string][]sourceledger.Effect{"f1": tc.effects},
 			}
-			err := EditMiss(context.Background(), provenanceCtx(dir, ledger), "main.go", filepath.Join(dir, "main.go"), "package main\n", "package moved", "package main")
+			err := EditMiss(context.Background(), nativefixture.LedgerContext(dir, ledger), "main.go", filepath.Join(dir, "main.go"), "package main\n", "package moved", "package main")
 			var reject *toolrejection.ToolReject
 			if !errors.As(err, &reject) || reject.Code.String() != tc.wantCode {
 				t.Fatalf("edit miss = %v, want %s", err, tc.wantCode)

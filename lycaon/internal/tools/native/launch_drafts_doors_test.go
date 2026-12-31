@@ -39,7 +39,7 @@ func newLaunchDoorWorld(t *testing.T) *launchDoorWorld {
 	}
 	repochangetest.Acquire(t)
 	f := newNativeWalkFixture(t)
-	bg := newTestBackgroundRegistry(t)
+	bg := nativefixture.BackgroundRegistry(t)
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(registry, bg))
 	w := &launchDoorWorld{t: t, dir: f.dir, registry: registry, tc: f.tc}

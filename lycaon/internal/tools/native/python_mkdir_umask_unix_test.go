@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
 func TestPythonMutationDoorMkdirRespectsUmask(t *testing.T) {
@@ -18,8 +19,8 @@ func TestPythonMutationDoorMkdirRespectsUmask(t *testing.T) {
 	before := syscall.Umask(0o077)
 	t.Cleanup(func() { syscall.Umask(before) })
 
-	ledger := &fakeSourceLedger{}
-	tctx := provenanceCtx(dir, ledger)
+	ledger := &nativefixture.SourceLedger{}
+	tctx := nativefixture.LedgerContext(dir, ledger)
 	tctx.Identity.SessionID = "sess-py-umask"
 	tctx.Identity.Agent = "coordinator"
 	tctx.Identity.ToolCallID = "call-py-umask-1"
