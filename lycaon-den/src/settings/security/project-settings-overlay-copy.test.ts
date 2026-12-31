@@ -7,10 +7,14 @@ import {
 
 describe("project settings overlay sections", () => {
   it("maps mirror sections to device Settings counterparts", () => {
-    expect(MIRROR_TO_DEVICE_SECTION.providers).toBe("providers");
-    expect(MIRROR_TO_DEVICE_SECTION.approvals).toBe("approvals");
-    expect(MIRROR_TO_DEVICE_SECTION.mcp).toBe("mcp");
-    expect(DEVICE_TO_MIRROR_SECTION.providers).toBe("providers");
+    const sections = Object.keys(MIRROR_TO_DEVICE_SECTION) as Array<keyof typeof MIRROR_TO_DEVICE_SECTION>;
+    expect(sections).toEqual(["providers", "approvals", "mcp", "scanners"]);
+    for (const section of sections) {
+      const counterpart = MIRROR_TO_DEVICE_SECTION[section];
+      expect(DEVICE_TO_MIRROR_SECTION[counterpart]).toBe(section);
+      expect(isProjectSettingsMirrorSection(section)).toBe(true);
+    }
     expect(isProjectSettingsMirrorSection("tests")).toBe(false);
+    expect(isProjectSettingsMirrorSection("constructor")).toBe(false);
   });
 });

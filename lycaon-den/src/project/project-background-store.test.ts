@@ -1651,4 +1651,28 @@ describe("project-background-store", () => {
     });
     expect(sessionRunningBackgroundCount("proj_1", "sess_1", 1)).toBe(1);
   });
+
+  it("groups full snapshots by session and filters per-session running counts", () => {
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_a", 7)).toBe(7);
+
+    applyProjectBackgroundSnapshot("proj_filter", {
+      revision: 1,
+      processes: [
+        makeProcess({ process_id: "bg_a1", project_id: "proj_filter", session_id: "sess_a", session_title: "Alpha", running: true }),
+        makeProcess({ process_id: "bg_a2", project_id: "proj_filter", session_id: "sess_a", session_title: "Alpha", running: false, ended_at: "2026-04-20T12:05:00Z", termination_reason: "exited" }),
+        makeProcess({ process_id: "bg_b1", project_id: "proj_filter", session_id: "sess_b", session_title: "Beta", running: true }),
+      ],
+    });
+
+    const view = projectBackgroundFor("proj_filter");
+    expect(view.runningCount).toBe(2);
+    expect(view.runningGroups.map((g) => [g.sessionId, g.processes.map((p) => p.process_id)])).toEqual([
+      ["sess_a", ["bg_a1"]],
+      ["sess_b", ["bg_b1"]],
+    ]);
+    expect(view.recentlyEnded.map((p) => p.process_id)).toEqual(["bg_a2"]);
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_a", 7)).toBe(1);
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_b", 7)).toBe(1);
+    expect(sessionRunningBackgroundCount("proj_filter", "sess_none", 7)).toBe(0);
+  });
 });

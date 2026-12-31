@@ -127,6 +127,36 @@ describe("project trust publication", () => {
     resolveSave(committed);
     await recoverySave;
     expect(projectTrustView("project")).toMatchObject({ value: committed, error: null, mutationError: null });
+
+    // A third save waits on a pending second save even after the first save finishes and cleans up.
+    const resolvers: Array<(value: ProjectTrust) => void> = [];
+    const order: string[] = [];
+    const queuedClient = stubClient({
+      updateProjectTrust: vi.fn((_projectId, body) => {
+        const tag = body.enabled?.agents_md ? "on" : "off";
+        order.push(`start-${order.length + 1}-${tag}`);
+        return new Promise<ProjectTrust>((resolve) => { resolvers.push(resolve); });
+      }),
+    });
+    const first = saveProjectTrust(queuedClient, "project-queue", { enabled: { agents_md: false } });
+    const second = saveProjectTrust(queuedClient, "project-queue", { enabled: { agents_md: true } });
+    const third = saveProjectTrust(queuedClient, "project-queue", { enabled: { agents_md: false } });
+    await Promise.resolve();
+    expect(order).toEqual(["start-1-off"]);
+
+    resolvers[0]!(committed);
+    await first;
+    await Promise.resolve();
+    expect(order).toEqual(["start-1-off", "start-2-on"]);
+
+    resolvers[1]!(afterOpen);
+    await second;
+    await Promise.resolve();
+    expect(order).toEqual(["start-1-off", "start-2-on", "start-3-off"]);
+
+    resolvers[2]!(committed);
+    await third;
+    expect(projectTrustView("project-queue")).toMatchObject({ value: committed, error: null });
   });
 
   it("does not let a save restore an abandoned project", async () => {
