@@ -71,6 +71,8 @@ func TestUserDecisionAPIBlocksCasualChatAdvance(t *testing.T) {
 
 	acceptPromptHTTP(t, srv, sess.ID, "yes please")
 	waitTranscriptContainsHTTP(t, srv, sess.ID, "yes please")
+	// The chat's turn writes to the run; commands name the revision it leaves.
+	waitSessionIdle(t, h, sess.ID)
 
 	req := AuthedRequest(t, http.MethodPost, "/v1/workflow-runs/"+run.ID+"/advance", workflowCommandBody(t, srv, run.ID, nil))
 	w := httptest.NewRecorder()

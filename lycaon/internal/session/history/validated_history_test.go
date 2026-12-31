@@ -197,7 +197,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		svc := New(st.Sessions, st.Transcript, st.Compaction, nil, nil, nil, nil, nil)
 		curSess, err := st.Sessions.Get(ctx, sess.ID)
 		testutil.FailErr(t, "get session for projection fault check", err)
-		_, err = svc.Project(ctx, curSess)
+		_, err = svc.project(ctx, curSess, false)
 		testutil.FailErr(t, "initial project before read fault", err)
 		priorBeforeFault, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok {
@@ -206,7 +206,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 
 		wantErr := errors.New("sqlite busy")
 		svc.compactionStore = failingCompactionStore{Compaction: st.Compaction, err: wantErr}
-		if _, err := svc.Project(ctx, curSess); !errors.Is(err, wantErr) {
+		if _, err := svc.project(ctx, curSess, false); !errors.Is(err, wantErr) {
 			t.Fatalf("expected ReadHistorySnapshot error %v propagated from Service.Project, got %v", wantErr, err)
 		}
 		priorAfterFault, ok := svc.continuity.priorSnapshot(sess.ID)
@@ -216,7 +216,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 
 		svc.compactionStore = st.Compaction
 		appendAndReload(t, st, sess.ID, api.Message{ID: "m5-recover", Role: api.MessageRoleAssistant, Content: "recovered after fault"})
-		recovered, err := svc.Project(ctx, curSess)
+		recovered, err := svc.project(ctx, curSess, false)
 		testutil.FailErr(t, "project recovery after read fault", err)
 		if len(recovered) == 0 || recovered[len(recovered)-1].ID != "m5-recover" {
 			t.Fatalf("recovered projection did not include post-fault row: %+v", recovered)
@@ -547,8 +547,17 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		api.Message{ID: "a2", Role: api.MessageRoleAssistant, Content: "working on latest request"},
 	)
 
-	// Verify pure append continuity through Service.Project first.
-	proj1, err := svc.Project(ctx, sess)
+	// The model's read commits continuity; Project returns the same history with
+	// the compaction view applied and commits nothing.
+	project := func(sess *api.Session) ([]api.Message, error) {
+		if _, err := svc.project(ctx, sess, false); err != nil {
+			return nil, err
+		}
+		return svc.Project(ctx, sess)
+	}
+
+	// Verify pure append continuity first.
+	proj1, err := project(sess)
 	testutil.FailErr(t, "initial project", err)
 	if len(proj1) != 5 {
 		t.Fatalf("expected 5 initial projected rows, got %d", len(proj1))
@@ -558,7 +567,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		t.Fatalf("expected initial prior through ord 5, got ok=%v prior=%+v", ok, prior1)
 	}
 	appendAndReload(t, st, sess.ID, api.Message{ID: "a3", Role: api.MessageRoleAssistant, Content: "pure appended follow-up"})
-	proj2, err := svc.Project(ctx, sess)
+	proj2, err := project(sess)
 	testutil.FailErr(t, "pure append project", err)
 	if len(proj2) != 6 || proj2[5].ID != "a3" {
 		t.Fatalf("expected 6 projected rows ending in a3 after pure append, got %+v", proj2)
@@ -591,7 +600,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	}))
 	pubSess, err := st.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "get session after initial publication", err)
-	pubRows, err := svc.Project(ctx, pubSess)
+	pubRows, err := project(pubSess)
 	testutil.FailErr(t, "project accepted compaction view", err)
 	if err := assertCoherentProjection(pubRows); err != nil {
 		t.Fatalf("published projection incoherent: %v", err)
@@ -689,7 +698,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 					errCh <- fmt.Errorf("reader get sess: %w", err)
 					return
 				}
-				rows, err := svc.Project(ctx, curSess)
+				rows, err := project(curSess)
 				if err != nil {
 					errCh <- fmt.Errorf("reader project: %w", err)
 					return
@@ -714,7 +723,7 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	// canonical projection with the latest edited u1 content.
 	finalSess, err := st.Sessions.Get(ctx, sess.ID)
 	testutil.FailErr(t, "get final session", err)
-	finalRows, err := svc.Project(ctx, finalSess)
+	finalRows, err := project(finalSess)
 	testutil.FailErr(t, "final project after race", err)
 	if err := assertCoherentProjection(finalRows); err != nil {
 		t.Fatalf("final projection incoherent: %v", err)
@@ -882,7 +891,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		testutil.FailErr(t, "evaluate mid snapshot", err)
 
 		appendAndReload(t, st, sess.ID, api.Message{ID: "i5", Role: api.MessageRoleUser, Content: "u3"})
-		_, err = svc.Project(ctx, sess)
+		_, err = svc.project(ctx, sess, false)
 		testutil.FailErr(t, "project newest revision", err)
 		priorNewest, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok || priorNewest.TranscriptSeq <= snapMid.TranscriptSeq {
