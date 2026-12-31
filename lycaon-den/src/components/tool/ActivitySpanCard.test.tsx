@@ -225,11 +225,16 @@ describe("ActivitySpanCard", () => {
   });
 
   it("opens the sole tool use when its activity card is opened", async () => {
+    const store = createTranscriptDisclosureStore();
     const { container } = render(() => (
-      <ActivitySpanCard
-        label="investigating"
-        entries={[entries[0]!]}
-      />
+      <TranscriptDisclosureProvider value={store}>
+        <ActivitySpanCard
+          label="investigating"
+          entries={[entries[0]!]}
+          sessionId="s1"
+          entryKey="r1"
+        />
+      </TranscriptDisclosureProvider>
     ));
     const span = container.querySelector(
       '[data-testid="activity-span-card"]',
@@ -240,7 +245,10 @@ describe("ActivitySpanCard", () => {
     const tool = container.querySelector(
       ".den-activity-span-items .den-tool-part",
     ) as HTMLElement;
+    expect(tool).not.toBeNull();
     await waitFor(() => expect(isDisclosureOpen(tool)).toBe(true));
+    expect(store.isOpen(transcriptDisclosureKey.activitySpan("r1"))).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.tool("r1"))).toBe(true);
   });
 
   it("renders an activity card for mixed investigation", () => {
@@ -323,24 +331,56 @@ describe("ActivitySpanCard", () => {
   });
 
   it("expanding the span does not expand the first child card", () => {
-    // Span and row disclosures use separate keys.
-    const { container } = render(() => (
-      <ActivitySpanCard
-        label="read"
-        entries={entries}
-        sessionId="s1"
-        entryKey="r1"
-      />
-    ));
-    const span = container.querySelector(
+    // Span and row disclosures use separate keys in the shared store.
+    const store = createTranscriptDisclosureStore();
+    const renderSpan = () =>
+      render(() => (
+        <TranscriptDisclosureProvider value={store}>
+          <ActivitySpanCard
+            label="read"
+            entries={entries}
+            sessionId="s1"
+            entryKey="r1"
+          />
+        </TranscriptDisclosureProvider>
+      ));
+
+    const first = renderSpan();
+    const span = first.container.querySelector(
       '[data-testid="activity-span-card"]',
     ) as HTMLElement;
     clickAndCommit(disclosureToggle(span));
     expect(isDisclosureOpen(span)).toBe(true);
-    const firstChild = container.querySelector(
-      '.den-activity-span-items .den-tool-part',
+    expect(store.isOpen(transcriptDisclosureKey.activitySpan("r1"))).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.tool("r1"))).toBe(false);
+    const firstChild = first.container.querySelector(
+      '.den-activity-span-items .den-tool-part[data-tool-call-id="r1"]',
+    ) as HTMLElement | null;
+    expect(firstChild).not.toBeNull();
+    expect(isDisclosureOpen(firstChild!)).toBe(false);
+
+    // Key isolation holds across unmount and remount against the same store.
+    first.unmount();
+    expect(store.isOpen(transcriptDisclosureKey.activitySpan("r1"))).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.tool("r1"))).toBe(false);
+
+    const remounted = renderSpan();
+    const remountedSpan = remounted.container.querySelector(
+      '[data-testid="activity-span-card"]',
     ) as HTMLElement;
-    expect(isDisclosureOpen(firstChild)).toBe(false);
+    const remountedFirstChild = remounted.container.querySelector(
+      '.den-activity-span-items .den-tool-part[data-tool-call-id="r1"]',
+    ) as HTMLElement | null;
+    expect(isDisclosureOpen(remountedSpan)).toBe(true);
+    expect(remountedFirstChild).not.toBeNull();
+    expect(isDisclosureOpen(remountedFirstChild!)).toBe(false);
+
+    clickAndCommit(disclosureToggle(remountedFirstChild!));
+    expect(isDisclosureOpen(remountedFirstChild!)).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.activitySpan("r1"))).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.tool("r1"))).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.tool("r2"))).toBe(false);
+    remounted.unmount();
   });
 
   it("keeps nested tool rows mounted across streaming entry patches", () => {
@@ -777,11 +817,14 @@ describe("ActivitySpanCard", () => {
       </TranscriptDisclosureProvider>
     ));
     clickAndCommit(container.querySelector(".den-activity-span > .den-transcript-disclosure-header")!);
+    const diffGroup = container.querySelector(".den-diff-group") as HTMLElement;
     clickAndCommit(container.querySelector(".den-diff-group > .den-transcript-disclosure-header")!);
     const row = container.querySelector('.den-tool-part[data-tool-call-id="w0"]') as HTMLElement;
     clickAndCommit(disclosureToggle(row));
     await waitFor(() => expect(isDisclosureOpen(row)).toBe(true));
     expect(store.isOpen(transcriptDisclosureKey.tool(writes[0]!.id))).toBe(true);
+    expect(store.isOpen(transcriptDisclosureKey.diffGroup("turn-diffs"))).toBe(true);
+    expect(isDisclosureOpen(diffGroup)).toBe(true);
   });
 
   it("renders 16 entries in natural flow without virtualizing or expanding beyond contained changes", () => {
