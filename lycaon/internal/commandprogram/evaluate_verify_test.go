@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"testing"
 
@@ -74,6 +75,27 @@ func TestCheckVerdictFollowsWhatItJudges(t *testing.T) {
 		{"echo a | verify; external dev fail 4 | verify; echo b | verify", failed, "echo a\nexternal dev fail 4\necho b", 4, 0, "a\nb\n"},
 		{"verify", passed, testDeclaredCheck, 0, 0, "declared\n"},
 		{"cd elsewhere; X=1; verify; pwd", passed, testDeclaredCheck, 0, 0, "declared\n/elsewhere\n"},
+		{"for p in 0 3 0; do external dev fail $p | verify; done", failed, "external dev fail $p", 3, 0, ""},
+		{"for p in 0 0; do external dev fail $p | verify; done", passed, "external dev fail $p", 0, 0, ""},
+		{"for p in; do echo $p | verify; done", unverifiable, "echo $p", 0, 0, ""},
+		{"while external dev fail 3 | verify; do echo never; done", failed, "external dev fail 3", 3, 0, ""},
+		{"if verify; then echo yes; fi", passed, testDeclaredCheck, 0, 0, "declared\nyes\n"},
+		{"case a in a) external dev fail 3 | verify;; esac", failed, "external dev fail 3", 3, 3, ""},
+		{"check() { external dev fail $1 | verify; }; check 0; check 3; check 0", failed, "external dev fail $1", 3, 0, ""},
+		{"check() { verify; }; check", passed, testDeclaredCheck, 0, 0, "declared\n"},
+		{"check() { echo a | verify; }; echo never called", unverifiable, "echo a", 0, 0, "never called\n"},
+		{"trap 'external dev fail 3 | verify' EXIT; echo first", failed, "external dev fail 3", 3, 0, "first\n"},
+		{"trap verify EXIT", passed, testDeclaredCheck, 0, 0, "declared\n"},
+		{"echo `external dev fail 3 | verify`", failed, "external dev fail 3", 3, 3, ""},
+		// A loop's condition counts by its last answer, and its body by every one.
+		{"for p in 3 0; do external dev fail $p | verify; done", failed, "external dev fail $p", 3, 0, ""},
+		{"n=3; until external dev fail $n | verify; do n=$((n-1)); done", passed, "external dev fail $n", 0, 0, ""},
+		{"n=0; while external dev fail $n | verify; do n=$((n+1)); done", failed, "external dev fail $n", 1, 0, ""},
+		{"n=2; until external dev fail $n | verify; do n=$((n-1)); external dev fail $n | verify || :; done", failed, "external dev fail $n", 1, 0, ""},
+		{"n=2; until external dev fail $n | verify || external dev fail 1 | verify; do n=0; done", passed, "external dev fail $n", 0, 0, ""},
+		{"n=2; until external dev fail $n | verify; do break; done", failed, "external dev fail $n", 2, 0, ""},
+		{"for n in 1 0; do until external dev fail $n | verify; do break; done; done", failed, "external dev fail $n", 1, 0, ""},
+		{"n=2; ready() { external dev fail $n | verify; }; until ready; do n=$((n-1)); done", passed, "external dev fail $n", 0, 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.program, func(t *testing.T) {
@@ -106,6 +128,89 @@ func TestCheckTextStartsFromTheProgramsStart(t *testing.T) {
 		t.Fatalf("verdict = %+v", got)
 	}
 }
+
+// A check's text says what ran only when it started as the program did.
+func TestCheckRunsStateHowTheyStarted(t *testing.T) {
+	cases := []struct {
+		program        string
+		moved, altered bool
+	}{
+		{"echo ok | verify", false, false},
+		{"X=1; unset X; echo ok | verify", false, false},
+		{"(cd elsewhere; X=1); set -e; echo ok | cat | verify", false, false},
+		{"verify", false, false},
+		{"cd elsewhere; X=1; verify", false, false},
+		{"cd elsewhere; echo ok | verify", true, false},
+		{"cd elsewhere && echo ok | verify", true, false},
+		{"(cd elsewhere; echo ok | verify)", true, false},
+		{"X=1; echo ok | verify", false, true},
+		{"export KEPT=other; echo ok | verify", false, true},
+		{"unset KEPT; echo ok | verify", false, true},
+		{"KEPT=other; KEPT=start; echo ok | verify", false, false},
+		{"IFS=:; echo ok | verify", false, true},
+		{"set -u; echo ok | verify", false, true},
+		{"added() { echo no; }; echo ok | verify", false, true},
+		{"echo in | { cat | verify; }", false, true},
+		{"{ cat | verify; } < input.txt", false, true},
+		{"{ echo ok | verify; } > out.txt", false, false},
+		{"ONLY=here verify", false, true},
+		{"for i in 1; do echo ok | verify; done", false, true},
+		{"for i in 1; do verify; done", false, false},
+		{"if true; then echo ok | verify; fi", false, false},
+		{"check() { echo ok | verify; }; check", false, true},
+		{"trap 'echo ok | verify' EXIT", false, false},
+		{"out=`echo ok | verify`", false, true},
+		{"echo ok | ONLY=here verify", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.program, func(t *testing.T) {
+			f := newDirectoryFixture(t)
+			f.ports.Environment = []string{"KEPT=start"}
+			_, checks, err := runChecked(t, f, c.program, testDeclaredCheck)
+			testutil.FailErr(t, "evaluate", err)
+			if ran := checks.Ran(); len(ran) != 1 || ran[0].Moved != c.moved || ran[0].Altered != c.altered || ran[0].ExecutionID == "" {
+				t.Fatalf("ran = %+v, want moved %v altered %v", ran, c.moved, c.altered)
+			}
+		})
+	}
+}
+
+// Each check has its own reading of the source, opened before what it judges
+// starts and ended when that has.
+func TestEachCheckReadsTheSourceAroundWhatItJudges(t *testing.T) {
+	for program, want := range map[string]string{
+		"echo before; echo ok | verify; echo after":            "before\n<ok\n>after\n",
+		"echo before; verify; echo after":                      "before\n<declared\n>after\n",
+		"echo a | verify; echo b | verify":                     "<a\n><b\n>",
+		"echo no | cat; echo a | { false && verify; } || true": "no\n<",
+	} {
+		t.Run(program, func(t *testing.T) {
+			f := newEvalFixture(t)
+			f.ports.Invocation.SourceUnitID = submittedUnit
+			f.ports.Checks = readTestChecks(t, f, program)
+			for _, check := range f.ports.Checks.All() {
+				if !check.Piped {
+					check.Text = testDeclaredCheck
+				}
+			}
+			f.ports.Checks.Reading = func(context.Context) SourceReading {
+				f.stdout.WriteString("<")
+				return endMark{f}
+			}
+			_, err := f.run(t, t.Context(), program)
+			testutil.FailErr(t, "evaluate", err)
+			if got := f.stdout.String(); got != want {
+				t.Fatalf("stdout = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+type endMark struct{ f *evalFixture }
+
+func (m endMark) Judged(ctx context.Context) context.Context { return ctx }
+
+func (m endMark) End(context.Context) { m.f.stdout.WriteString(">") }
 
 func TestCheckStoppedWithItsProgramPassesNothing(t *testing.T) {
 	f := newEvalFixture(t)
@@ -152,10 +257,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 		program string
 		code    policycode.Code
 	}{
-		{"check() { echo a | verify; }; check", policycode.CommandSyntaxUnsupported},
-		{"verify() { echo a; }", policycode.CommandSyntaxUnsupported},
-		{"trap 'echo a | verify' EXIT", policycode.CommandSyntaxUnsupported},
-		{"echo `echo a | verify`", policycode.CommandSyntaxUnsupported},
+		{"trap 'echo '\\''a'\\'' | verify' EXIT", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify | verify", policycode.CommandSyntaxUnsupported},
 		{"verify < input.txt", policycode.CommandSyntaxUnsupported},
 		{"verify $row", policycode.CommandSyntaxUnsupported},
@@ -173,7 +275,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 			}
 		})
 	}
-	for _, program := range []string{"eval 'echo a | verify'", "run=verify; echo a | $run"} {
+	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "run=verify; echo a | $run", "check() { verify; }; echo a | check"} {
 		f := newEvalFixture(t)
 		if _, _, err := runChecked(t, f, program, testDeclaredCheck); err == nil {
 			t.Fatalf("%s judged a check the host never read", program)
@@ -212,7 +314,7 @@ func TestCheckedOutputReachesTheHostWhole(t *testing.T) {
 	const program = "{ echo one; echo two; } | verify | head"
 	f.ports.Checks = readTestChecks(t, f, program)
 	var observed bytesLines
-	f.ports.Checks.All()[0].Output = &observed
+	f.ports.Checks.All()[0].Output = func() io.Writer { return &observed }
 	_, err := f.run(t, t.Context(), program)
 	testutil.FailErr(t, "evaluate", err)
 	if !slices.Equal(observed, []string{"one\n", "two\n"}) {
