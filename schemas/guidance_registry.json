@@ -275,7 +275,7 @@
       "branch_instruction": "Branch on Code CAPTURE_TARGET_INVALID; correct the indicated binding or actions without restarting unrelated work",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received invalid page arguments{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
+      "summary": "{{ tool }} received invalid page arguments."
     },
     "CAPTURE_URL_NOT_LOOPBACK": {
       "branch_instruction": "Branch on Code CAPTURE_URL_NOT_LOOPBACK; use loopback url or project_dir",
@@ -1912,7 +1912,7 @@
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}{% endif %}"
+      "summary": "Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session."
     },
     "OVERLAY_BASE_NOT_PENDING": {
       "branch_instruction": "Use the observed merge_status and current worker roster to preserve required base changes; do not assume a closed base was merged.",
@@ -3761,13 +3761,13 @@
       "branch_instruction": "Branch on Code VIDEO_UNDECODABLE; view a re-encoded file",
       "category": "recoverable",
       "emit": "guard:view_video",
-      "summary": "{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
+      "summary": "{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}."
     },
     "VIDEO_WINDOW_INVALID": {
       "branch_instruction": "Branch on Code VIDEO_WINDOW_INVALID; correct the times, window, or crop",
       "category": "recoverable",
       "emit": "guard:view_video",
-      "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
+      "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have."
     },
     "WAIT_CONDITION_NOT_ALLOWED": {
       "branch_instruction": "Do not poll through an unrelated tool",
