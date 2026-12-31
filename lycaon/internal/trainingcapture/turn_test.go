@@ -221,6 +221,92 @@ func TestChangedArgumentsExcludeTheTurn(t *testing.T) {
 	}
 }
 
+func TestInPlaceArgumentMutationAfterObserveExcludesTheTurn(t *testing.T) {
+	root := t.TempDir()
+	configure(t, root)
+	ctx, capture := Begin(context.Background(), "session", "message", "output")
+	req := Prepare(ctx, modelcall.CompletionRequest{
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+		Debug:    modelcall.RequestDebug{CallID: "call"},
+	}, fixturePolicy(nil))
+	req.ControlCapture.RecordDispatch(req, []byte(`{"teacher":true}`))
+	sharedArgs := map[string]any{"path": "a.go"}
+	call := api.ToolCall{ID: "c", Name: "read", Args: sharedArgs}
+	Observe(ctx, &modelcall.Completion{Content: "answer", ToolCalls: []api.ToolCall{call}}, false, "teacher", "teacher-model")
+	sharedArgs["path"] = "b.go"
+	Settled(ctx, "output", api.Message{Content: "answer", ToolCalls: []api.ToolCall{call}})
+	testutil.FailErr(t, "finish", capture.Finish())
+	files, err := filepath.Glob(filepath.Join(root, "*.json"))
+	testutil.FailErr(t, "list", err)
+	if len(files) != 1 {
+		t.Fatalf("files = %v", files)
+	}
+	data, err := os.ReadFile(files[0])
+	testutil.FailErr(t, "read", err)
+	var got Record
+	testutil.FailErr(t, "decode", json.Unmarshal(data, &got))
+	if got.Reason != "host_modified_response" || !slices.Equal(got.ModifiedFields, []string{"tool_calls"}) {
+		t.Fatalf("reason = %q modified = %v, want host_modified_response [tool_calls]", got.Reason, got.ModifiedFields)
+	}
+}
+
+func TestMissingCallsExclusionRules(t *testing.T) {
+	readA := api.ToolCall{ID: "c1", Name: "read", Args: map[string]any{"path": "a.go"}}
+	readB := api.ToolCall{ID: "c2", Name: "read", Args: map[string]any{"path": "b.go"}}
+	empty := api.ToolCall{ID: "c3", Name: "read"}
+
+	for _, tc := range []struct {
+		name           string
+		raw, settled   []api.ToolCall
+		wantReason     string
+		wantNormalized []string
+		wantModified   []string
+	}{
+		{
+			name:         "dropped trailing call with args",
+			raw:          []api.ToolCall{readA, readB},
+			settled:      []api.ToolCall{readA},
+			wantReason:   "host_modified_response",
+			wantModified: []string{"tool_calls"},
+		},
+		{
+			name:         "dropped leading call with args",
+			raw:          []api.ToolCall{readA, readB},
+			settled:      []api.ToolCall{readB},
+			wantReason:   "host_modified_response",
+			wantModified: []string{"tool_calls"},
+		},
+		{
+			name:         "dropped all duplicates",
+			raw:          []api.ToolCall{readA, readA},
+			settled:      nil,
+			wantReason:   "host_modified_response",
+			wantModified: []string{"tool_calls"},
+		},
+		{
+			name:           "dropped argumentless sibling allowed",
+			raw:            []api.ToolCall{readA, empty},
+			settled:        []api.ToolCall{readA},
+			wantNormalized: []string{"dropped_calls"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := readCapture(t, admission{
+				settle:  true,
+				raw:     tc.raw,
+				settled: tc.settled,
+				want:    tc.wantReason,
+			})
+			if !slices.Equal(got.Normalized, tc.wantNormalized) {
+				t.Fatalf("normalized = %v, want %v", got.Normalized, tc.wantNormalized)
+			}
+			if !slices.Equal(got.ModifiedFields, tc.wantModified) {
+				t.Fatalf("modified = %v, want %v", got.ModifiedFields, tc.wantModified)
+			}
+		})
+	}
+}
+
 func TestTurnCommittedWritesAHostFact(t *testing.T) {
 	root := t.TempDir()
 	configure(t, root)
