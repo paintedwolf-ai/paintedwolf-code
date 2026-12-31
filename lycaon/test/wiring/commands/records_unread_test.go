@@ -55,15 +55,14 @@ func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 		return func(req modelcall.CompletionRequest) string { *into = req; return "" }
 	}
 
-	// Materialize the session's database folder first, then break only the
-	// session's own directory so unrelated scratch work areas stay usable.
-	_ = projected()
-	entries, err := os.ReadDir(folder)
-	testutil.FailErr(t, "read session database root", err)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 session database directory in %s, got %d", folder, len(entries))
+	// Break only the session's own database directory so unrelated scratch work areas stay usable.
+	sessionName, found, err := run.h.Sessions.Sessions.NameFor(t.Context(), run.session)
+	testutil.FailErr(t, "read session work-area name", err)
+	if !found || sessionName == "" {
+		t.Fatalf("session %s has no work-area name", run.session)
 	}
-	sessionFolder := filepath.Join(folder, entries[0].Name())
+	testutil.FailErr(t, "create session database root", os.MkdirAll(folder, 0o700))
+	sessionFolder := filepath.Join(folder, sessionName)
 	testutil.FailErr(t, "remove the session database folder", os.RemoveAll(sessionFolder))
 	testutil.FailErr(t, "put a file in its place", os.WriteFile(sessionFolder, nil, 0o600))
 
