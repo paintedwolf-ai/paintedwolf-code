@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
@@ -24,15 +25,22 @@ import (
 
 type databaseDrafts struct {
 	tools.EditorDocuments
+	mu     sync.Mutex
 	drafts map[string]tools.EditorDocumentText
 	opened []string
 	visits int
 }
 
 func (d *databaseDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _ string, _ string, _ bool, visit func(tools.EditorDocumentState) error) error {
+	d.mu.Lock()
 	d.visits++
+	snapshot := make([]tools.EditorDocumentState, 0, len(d.drafts))
 	for _, doc := range d.drafts {
-		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, Revision: doc.Revision, DraftBytes: int64(len(doc.Text)), Absent: doc.Absent}); err != nil {
+		snapshot = append(snapshot, tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, Revision: doc.Revision, DraftBytes: int64(len(doc.Text)), Absent: doc.Absent})
+	}
+	d.mu.Unlock()
+	for _, state := range snapshot {
+		if err := visit(state); err != nil {
 			return err
 		}
 	}
@@ -40,8 +48,10 @@ func (d *databaseDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ so
 }
 
 func (d *databaseDrafts) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, _ string, name string) (tools.EditorDocumentText, bool, error) {
+	d.mu.Lock()
 	d.opened = append(d.opened, name)
 	doc, ok := d.drafts[name]
+	d.mu.Unlock()
 	return doc, ok, nil
 }
 
