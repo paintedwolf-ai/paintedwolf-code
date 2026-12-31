@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,6 +91,7 @@ func TestScannerCatalogReportFileEntriesDeclareToken(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "load bundled scanner catalog", err)
 	}
+	reportFlags := map[string]string{"gitleaks": "--report-path"}
 	var withReportFile int
 	for _, entry := range cat.Entries() {
 		if !CommandWantsReportFile(entry.Command) {
@@ -100,19 +102,13 @@ func TestScannerCatalogReportFileEntriesDeclareToken(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: ExpandCommand failed: %v", entry.ID, err)
 		}
-		foundReportPath := false
-		for i, arg := range expanded {
-			if arg == "/tmp/host-report.json" && i > 0 && strings.HasPrefix(expanded[i-1], "-") {
-				foundReportPath = true
-				break
-			}
-			if strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, "=/tmp/host-report.json") {
-				foundReportPath = true
-				break
-			}
+		flag, named := reportFlags[entry.ID]
+		if !named {
+			t.Fatalf("%q writes a report file; name the flag that takes its path here", entry.ID)
 		}
-		if !foundReportPath {
-			t.Fatalf("%q: expanded command %q did not bind host report path to a report flag", entry.ID, expanded)
+		at := slices.Index(expanded, flag)
+		if at < 0 || at+1 == len(expanded) || expanded[at+1] != "/tmp/host-report.json" {
+			t.Fatalf("%q: expanded command %q does not pass the host report path to %s", entry.ID, expanded, flag)
 		}
 	}
 	if withReportFile == 0 {
