@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -186,13 +186,13 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 	for _, tc := range []struct {
 		name                         string
 		scope                        scanfindings.InventoryScope
-		rows                         int
+		paths                        []string
 		withheld, complete, subtotal bool
 	}{
-		{"every root", scanfindings.InventoryScope{}, 3, false, true, false},
-		{"one root", scanfindings.InventoryScope{RootPath: "/repo/a"}, 2, false, true, true},
-		{"one root in part", scanfindings.InventoryScope{RootPath: "/repo/a", Readable: notPrivate}, 1, true, false, true},
-		{"nothing hidden in the root", scanfindings.InventoryScope{RootPath: "/repo/b", Readable: notPrivate}, 1, false, true, true},
+		{"every root", scanfindings.InventoryScope{}, []string{"other.go", "private.go", "public.go"}, false, true, false},
+		{"one root", scanfindings.InventoryScope{RootPath: "/repo/a"}, []string{"private.go", "public.go"}, false, true, true},
+		{"one root in part", scanfindings.InventoryScope{RootPath: "/repo/a", Readable: notPrivate}, []string{"public.go"}, true, false, true},
+		{"nothing hidden in the root", scanfindings.InventoryScope{RootPath: "/repo/b", Readable: notPrivate}, []string{"other.go"}, false, true, true},
 	} {
 		inventory, settled, err := mgr.Inventory.RunInventory(t.Context(), run.SessionID, tc.scope)
 		testutil.FailErr(t, tc.name+" inventory", err)
@@ -201,7 +201,7 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 		}
 		preview, err := mgr.Inventory.PreviewAccounting(t.Context(), run.SessionID, tc.scope, scanfindings.SetAside{}, inventory.Revision)
 		testutil.FailErr(t, tc.name+" accounting", err)
-		if len(preview.Groups) != tc.rows || preview.Withheld != tc.withheld || preview.ScopeComplete != tc.complete || preview.IsSubtotal != tc.subtotal {
+		if len(preview.Groups) != len(tc.paths) || preview.Withheld != tc.withheld || preview.ScopeComplete != tc.complete || preview.IsSubtotal != tc.subtotal {
 			t.Errorf("%s: %d groups withheld %v complete %v subtotal %v, want %+v", tc.name,
 				len(preview.Groups), preview.Withheld, preview.ScopeComplete, preview.IsSubtotal, tc)
 		}
@@ -211,8 +211,14 @@ func TestAccountingFollowsTheReadersInventory(t *testing.T) {
 		}
 		invGroups := scanfindings.InventoryGroups(scanfindings.InventoryFindings(inventory.Scans))
 		wantIDs := make([]string, 0, len(invGroups))
+		var paths []string
 		for _, g := range invGroups {
 			wantIDs = append(wantIDs, g.ID)
+			paths = append(paths, g.Paths...)
+		}
+		slices.Sort(paths)
+		if !slices.Equal(paths, tc.paths) {
+			t.Errorf("%s: inventory paths = %v, want %v", tc.name, paths, tc.paths)
 		}
 		if !slices.Equal(gotIDs, wantIDs) {
 			t.Errorf("%s: preview group IDs %v != inventory group IDs %v", tc.name, gotIDs, wantIDs)
@@ -272,16 +278,8 @@ func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
 	if reject == nil || reject.Code != policycode.SubmitVerdictInventoryUnaccounted {
 		t.Fatalf("submit_verdict err = %v, want SubmitVerdictInventoryUnaccounted", submitErr)
 	}
-	issue := &runstate.InventoryIssue{
-		ReportDocumentIssue: guidance.ReportDocumentIssue{
-			Code:   policycode.SubmitVerdictInventoryUnaccounted,
-			Reason: fmt.Sprintf("%d of %d scanner groups have no assessment and no set-aside", total, total),
-			Count:  total,
-		},
-		Unaccounted: groups,
-	}
-	details := issue.Details()
-	listedIDs := details["unaccounted_group_ids"].([]string)
+	details := reject.Data
+	listedIDs, _ := details["unaccounted_group_ids"].([]string)
 	if len(listedIDs) != 64 || details["unaccounted_omitted"] != 1 || details["unaccounted_groups_omitted"] != 41 {
 		t.Fatalf("unexpected bounds: ids=%d omitted=%v rows_omitted=%v", len(listedIDs), details["unaccounted_omitted"], details["unaccounted_groups_omitted"])
 	}
@@ -295,13 +293,9 @@ func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
 	rs, err := loader.LoadEffectivePolicy()
 	testutil.FailErr(t, "LoadEffectivePolicy", err)
 
-	data := map[string]any{
-		"rejection_code":   policycode.SubmitVerdictInventoryUnaccounted.String(),
-		"rejection_reason": issue.Reason,
-	}
-	for k, v := range details {
-		data[k] = v
-	}
+	data := maps.Clone(details)
+	data["rejection_code"] = reject.Code.String()
+	data["rejection_reason"] = details["reason"]
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"scan_query"}))
 	rendered := guidance.EnvelopeHintMessage(ctx, hints, tools.HintNextStepsResolver(rs), policycode.SubmitVerdictInventoryUnaccounted.String(), data)
 	if strings.Contains(rendered, "Account for exactly the listed ids") {

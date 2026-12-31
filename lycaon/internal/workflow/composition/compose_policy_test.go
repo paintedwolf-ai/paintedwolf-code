@@ -98,10 +98,11 @@ func TestComposePolicyBuildRequiresDelegationOnTerminal(t *testing.T) {
 		t.Fatalf("accepted final-phase delegation_closeout_complete failed: %+v", okErrs)
 	}
 
+	// The gate on an earlier phase does not guard the end of the workflow.
 	effective := workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID: "build-wf", Version: "1.0.0", Extends: "plan@1.0.0", InitialPosture: "build",
 		PhaseDefs: []workflowdef.PhaseDef{
-			{ID: "stub", Next: "build"},
+			{ID: "stub", CompleteWhen: "delegation_closeout_complete", Next: "build"},
 			{ID: "build", CompleteWhen: "plan_stub_valid"},
 		},
 	})

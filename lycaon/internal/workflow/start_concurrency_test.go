@@ -106,8 +106,8 @@ func TestTryAutoAdvanceIdempotentUnderConcurrency(t *testing.T) {
 	// At least one caller advances the valid plan to the one allowed successor phase.
 	final, err := mgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "mgr.Store.Runs.Get failed", err)
-	if final.CurrentPhase == startPhase || final.Revision <= startRev {
-		t.Fatalf("expected auto-advance to land on successor; phase=%q rev=%d (start %q rev %d)", final.CurrentPhase, final.Revision, startPhase, startRev)
+	if final.CurrentPhase != "approve" || final.Revision <= startRev {
+		t.Fatalf("auto-advance landed on phase=%q rev=%d, want approve after rev %d", final.CurrentPhase, final.Revision, startRev)
 	}
 	// Each caller observes only the starting phase or the one landed successor phase.
 	for i, r := range results {

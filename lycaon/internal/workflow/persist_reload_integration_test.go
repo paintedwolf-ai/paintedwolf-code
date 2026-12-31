@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -15,6 +14,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func TestPersistReloadIntegration(t *testing.T) {
@@ -133,8 +133,12 @@ phases:
 	diskPath := filepath.Join(projectDir, ".lycaon", "workflows", "hotfix", "workflow.yaml")
 	rawDisk, err := os.ReadFile(diskPath)
 	testutil.FailErr(t, "read persisted hotfix", err)
-	updatedDisk := strings.Replace(string(rawDisk), "id: hotfix", "id: hotfix\ndescription: Updated on disk", 1)
-	testutil.FailErr(t, "rewrite persisted hotfix", os.WriteFile(diskPath, []byte(updatedDisk), 0o600))
+	var onDisk map[string]any
+	testutil.FailErr(t, "decode persisted hotfix", yaml.Unmarshal(rawDisk, &onDisk))
+	onDisk["description"] = "Updated on disk"
+	updatedDisk, err := yaml.Marshal(onDisk)
+	testutil.FailErr(t, "encode changed hotfix", err)
+	testutil.FailErr(t, "rewrite persisted hotfix", os.WriteFile(diskPath, updatedDisk, 0o600))
 
 	after, err := workflowcatalog.Resolver{SessionStore: store, ProjectTierApplies: func(context.Context, string) bool { return true }}.ListResolved(context.Background(), projectDir, "")
 	testutil.FailErr(t, "second ListResolved", err)
