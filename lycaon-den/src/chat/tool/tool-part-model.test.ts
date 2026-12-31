@@ -1,6 +1,8 @@
 import { isCoordinatorInternalTool, shouldOmitToolPartFromTranscript } from "./tool-transcript-visibility.ts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { at, keyAt } from "../../test/at.ts";
+import { stubClient } from "../../test/client-fixture.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import fixtures from "../fixtures/tool-messages.json";
 import type { CommandActivity, CommandActivityStep, CommandProgramReceipt, Message } from "../../api/types.ts";
 import {
@@ -557,6 +559,31 @@ describe("folded counts on an activity's outcome", () => {
     // A read that begins AFTER the command was observed omitting it settles it as completed.
     applyBackgroundProcessOutputs("live-sess", []);
     expect(toolPartDisplayStatus(fresh, "live-sess")).toBe("completed");
+  });
+
+  it("triggers one coalesced session read when old missing entries are first shown after loading so they finish without reconnect", async () => {
+    const listSessionBackgroundProcesses = vi.fn(async () => []);
+    setLycaonClientForTest(stubClient({ listSessionBackgroundProcesses }));
+    try {
+      // Load/hydrate session first (no active processes).
+      applyBackgroundProcessOutputs("reloaded-sess", []);
+
+      // Two old chat entries without processes are shown together after loading.
+      const old1 = activity({ job_handle: "old-job-1", state: "running" }, {}, { status: "running" });
+      const old2 = activity({ job_handle: "old-job-2", state: "running" }, {}, { status: "running" });
+      expect(toolPartDisplayStatus(old1, "reloaded-sess")).toBe("running");
+      expect(toolPartDisplayStatus(old2, "reloaded-sess")).toBe("running");
+
+      // One coalesced read for the chat settles both entries as completed without any reconnect.
+      await vi.waitFor(() => {
+        expect(listSessionBackgroundProcesses).toHaveBeenCalledTimes(1);
+        expect(listSessionBackgroundProcesses).toHaveBeenCalledWith("reloaded-sess");
+        expect(toolPartDisplayStatus(old1, "reloaded-sess")).toBe("completed");
+        expect(toolPartDisplayStatus(old2, "reloaded-sess")).toBe("completed");
+      });
+    } finally {
+      setLycaonClientForTest(null);
+    }
   });
 
   it("presents generic command outcomes without losing specific exit details", () => {
