@@ -22,7 +22,7 @@ type RecordAux struct {
 func CloneRecordForStore(rec Record) RecordAux {
 	cloned := cloneRecord(rec)
 	out := RecordAux{
-		PathsTouched:     append([]string(nil), cloned.paths.touched...),
+		PathsTouched:     append([]string(nil), cloned.pathsTouched...),
 		URLsTouched:      append([]string(nil), cloned.urls.touched...),
 		URLTitles:        cloned.urls.titles,
 		URLsShown:        append([]string(nil), cloned.urls.shown...),
@@ -30,7 +30,7 @@ func CloneRecordForStore(rec Record) RecordAux {
 		ExternalCustody:  cloned.Custody.External,
 		CustodyTree:      cloned.Custody.Tree,
 		CustodySeq:       cloned.Custody.Seq,
-		PathRoots:        cloned.paths.owners,
+		PathRoots:        cloned.rooted.owners,
 	}
 	if cloned.grepLines != nil {
 		out.GrepLines = make(map[string]map[int]string, len(cloned.grepLines))
@@ -42,9 +42,9 @@ func CloneRecordForStore(rec Record) RecordAux {
 			out.GrepLines[path] = lineCopy
 		}
 	}
-	if cloned.paths.tiers != nil {
-		out.PathTiers = make(map[string]string, len(cloned.paths.tiers))
-		for path, tier := range cloned.paths.tiers {
+	if cloned.pathTiers != nil {
+		out.PathTiers = make(map[string]string, len(cloned.pathTiers))
+		for path, tier := range cloned.pathTiers {
 			out.PathTiers[path] = tier
 		}
 	}
@@ -56,7 +56,7 @@ func ApplyRecordAux(rec *Record, aux RecordAux) {
 	if rec == nil {
 		return
 	}
-	rec.paths.touched = append([]string(nil), aux.PathsTouched...)
+	rec.pathsTouched = append([]string(nil), aux.PathsTouched...)
 	rec.urls.touched = append([]string(nil), aux.URLsTouched...)
 	rec.urls.shown = append([]string(nil), aux.URLsShown...)
 	rec.urls.titles = nil
@@ -74,15 +74,15 @@ func ApplyRecordAux(rec *Record, aux RecordAux) {
 		}
 	}
 	if aux.PathTiers != nil {
-		rec.paths.tiers = make(map[string]string, len(aux.PathTiers))
+		rec.pathTiers = make(map[string]string, len(aux.PathTiers))
 		for path, tier := range aux.PathTiers {
-			rec.paths.tiers[NormalizeLedgerPath(path)] = tier
+			rec.pathTiers[NormalizeLedgerPath(path)] = tier
 		}
 	}
 	if aux.PathRoots != nil {
-		rec.paths.owners = make(map[string]string, len(aux.PathRoots))
+		rec.rooted.owners = make(map[string]string, len(aux.PathRoots))
 		for path, rootID := range aux.PathRoots {
-			rec.paths.owners[NormalizeLedgerPath(path)] = rootID
+			rec.rooted.owners[NormalizeLedgerPath(path)] = rootID
 		}
 	}
 	if aux.UntrustedContent {

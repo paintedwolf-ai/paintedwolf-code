@@ -19,13 +19,15 @@ import (
 )
 
 func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine) (tools.ToolContext, error) {
-	tctx, err := m.buildSourceContext(ctx, sess, profileID)
+	tctx, err := m.BuildSourceContext(ctx, sess, profileID)
 	if err != nil {
 		return tools.ToolContext{}, err
 	}
 	return m.bindExecutionContext(ctx, sess, profileID, machine, tctx)
 }
-func (m *Service) buildSourceContext(ctx context.Context, sess *api.Session, profileID string) (tools.ToolContext, error) {
+
+// BuildSourceContext resolves the session and root bindings before any execution resources are opened.
+func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, profileID string) (tools.ToolContext, error) {
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
 		return tools.ToolContext{}, err
 	}

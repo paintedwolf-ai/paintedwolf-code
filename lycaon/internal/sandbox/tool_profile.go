@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -198,10 +199,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		}
 		sticky["request_tools"] = true
 	}
-	var records []recordrelations.Kind
-	if raw.Records != nil {
-		records = append([]recordrelations.Kind(nil), raw.Records...)
-	}
 	return ToolProfile{
 		ID:                   raw.ID,
 		Description:          raw.Description,
@@ -216,9 +213,9 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WatchConditions:      watchConditions,
 		CommandEffects:       effects | tokens,
 		MergeReconcileWrites: raw.MergeReconcileWrites,
-		Records:              records,
+		Records:              slices.Clone(raw.Records),
 		CommandScope:         raw.CommandScope,
-		RootRelations:        append([]string(nil), raw.RootRelations...),
+		RootRelations:        slices.Clone(raw.RootRelations),
 	}, nil
 }
 

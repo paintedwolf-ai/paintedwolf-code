@@ -67,7 +67,7 @@ func pathObservedInRecord(rec Record, path string) bool {
 	if rec.Path == path {
 		return true
 	}
-	for _, p := range rec.paths.touched {
+	for _, p := range rec.pathsTouched {
 		if p == path {
 			return true
 		}

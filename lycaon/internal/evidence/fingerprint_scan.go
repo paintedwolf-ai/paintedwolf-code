@@ -2,7 +2,6 @@ package evidence
 
 import (
 	"encoding/json"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -17,83 +16,33 @@ var (
 
 // captureRecordBody retains bounded tool output without trailing host feedback.
 func captureRecordBody(rec *Record, content string) string {
-	body := strings.TrimSpace(content)
+	body := content
 	if len(body) > EvidenceCaptureBodyCapBytes {
 		body = body[:EvidenceCaptureBodyCapBytes]
 		rec.Truncated = true
 	}
-	if body != "" {
+	if strings.TrimSpace(body) != "" {
 		rec.Body = append(rec.Body, body)
 	}
 	return body
 }
 
-func populateMCPEvidenceRecord(roots CitationRoots, rec *Record, out ToolOutput) {
-	captureRecordBody(rec, out.Body)
-	if out.MCP == nil {
+func populateMCPEvidenceRecord(roots CitationRoots, rec *Record, content string) {
+	if rec == nil {
 		return
 	}
-	// Ordinary text can look like JSON without being a protocol field.
-	if n := out.MCP.StructuredBytes; n > 0 && n <= len(out.Body) {
-		var fields any
-		if json.Unmarshal([]byte(out.Body[:n]), &fields) == nil {
-			collectMCPStructuredFields(roots, rec, fields)
-		}
+	body := captureRecordBody(rec, content)
+	for _, url := range urlsInToolBody(body) {
+		rec.touchURL(url)
 	}
-	for _, span := range out.MCP.Resources {
-		if span.Start >= 0 && span.Start < span.End && span.End <= len(out.Body) {
-			recordMCPURI(roots, rec, out.Body[span.Start:span.End])
-		}
-	}
-}
-
-func recordMCPURI(roots CitationRoots, rec *Record, raw string) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return
-	}
-	lower := strings.ToLower(raw)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		rec.touchURL(raw)
-		return
-	}
-	if strings.HasPrefix(lower, "file://") {
-		if parsed, err := url.Parse(raw); err == nil && strings.TrimSpace(parsed.Path) != "" {
-			addRecordPath(roots, rec, parsed.Path, FidelityStructured)
-		}
-	}
-}
-
-func collectMCPStructuredFields(roots CitationRoots, rec *Record, value any) {
-	switch v := value.(type) {
-	case map[string]any:
-		for key, item := range v {
-			switch strings.ToLower(strings.TrimSpace(key)) {
-			case "url", "uri", "final_url", "href":
-				if s, ok := item.(string); ok {
-					recordMCPURI(roots, rec, s)
-					continue
-				}
-			case "path", "file":
-				if s, ok := item.(string); ok {
-					addRecordPath(roots, rec, s, FidelityStructured)
-					continue
-				}
-			}
-			collectMCPStructuredFields(roots, rec, item)
-		}
-	case []any:
-		for _, item := range v {
-			collectMCPStructuredFields(roots, rec, item)
-		}
-	}
+	scanCommandPaths(roots, rec, body, nil)
 }
 
 func populateSearchRecord(rec *Record, content string) {
 	if rec == nil {
 		return
 	}
-	body := strings.TrimSpace(content)
+	body := content
 	for _, url := range urlsInToolBody(body) {
 		rec.touchURL(url)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // PosixRegexEngine compiles sed's regular expressions. textsearch.POSIXEngine,
@@ -297,7 +298,7 @@ func readScriptFile(inv *invocation, word commandprogram.Field) (script string, 
 	}
 	reader, _, err := inv.capture(paths, word)
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.ports.ToolContext.Effects.Out, word.Value, err); ok {
 			return "", inv.usage(word, "a readable script file: "+reason)
 		}
 		return "", pathRejection(err, word)

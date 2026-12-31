@@ -41,7 +41,7 @@ var surfaceTools = map[string]toolExpectation{
 		forbids:  []string{"promote_overlay", "request_tools"},
 	},
 	"implement_investigate": {
-		requires: []string{"command", "skills_read", "request_tools", "ask_user"},
+		requires: []string{"command", "skills_read", "request_tools", "ask_user", "task"},
 		forbids:  []string{"capture_page"},
 	},
 	"orchestrate_plan":    {requires: []string{"fanout_plan", "workflow_advance", "ask_user"}, forbids: []string{"task"}},
@@ -84,7 +84,7 @@ func TestCoordinatorSurfaceTools(t *testing.T) {
 			contractcheck.FailErr(t, "compile the tool plan", err)
 			tools := plan.ImmediateNames()
 			want.forbids = append(slices.Clone(want.forbids), "command_stop")
-			if row.Exit == surfacecatalog.ExitReport {
+			if row.Exit == surfacecatalog.ExitReport && !slices.Contains(want.requires, "task") {
 				want.forbids = append(slices.Clone(want.forbids), "task")
 			}
 			if row.Exit == surfacecatalog.ExitVerdict {

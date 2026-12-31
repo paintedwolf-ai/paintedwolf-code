@@ -26,15 +26,18 @@ type perFolderRegistry struct {
 	byPath map[string][]string
 }
 
-func (r *perFolderRegistry) ListForProject(_ context.Context, projectDir string, categories ...api.ScanCategory) []scanbase.ScannerMeta {
+func (r *perFolderRegistry) SelectForProject(_ context.Context, projectDir string, categories ...api.ScanCategory) scanbase.Selection {
 	cp, err := scanbase.CanonicalPath(projectDir)
 	if err != nil {
 		cp = projectDir
 	}
 	allowed, scoped := r.byPath[cp]
-	all := r.List(categories...)
+	all, err := r.List(categories...)
+	if err != nil {
+		return scanbase.UnreadSelection(nil, err)
+	}
 	if !scoped {
-		return all
+		return scanbase.ReadSelection(all)
 	}
 	var out []scanbase.ScannerMeta
 	for _, meta := range all {
@@ -42,7 +45,7 @@ func (r *perFolderRegistry) ListForProject(_ context.Context, projectDir string,
 			out = append(out, meta)
 		}
 	}
-	return out
+	return scanbase.ReadSelection(out)
 }
 
 type twoFolderFixture struct {

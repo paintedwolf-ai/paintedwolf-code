@@ -42,6 +42,8 @@ A **resolved fact** is what the operating system returns: the address a name res
 
 Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
+Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). A file name counts exactly as the file system spells it, and a derived rule keeps that spelling.
+
 ## Isolation is an approval tripwire
 
 A confinement stop discovers authority the action needs; it is not a verdict that the effect must never happen. [`internal/isolation`](../lycaon/internal/isolation) has three dispositions: `retry` names a supported next request, `human_decision` means the person declined that exact authority, and `control_plane` reports an operation no exact review can represent. The approval engine therefore has two verdicts, silent or ask; a system-deny verdict would break the model.
@@ -126,7 +128,9 @@ Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by hos
 
 ### Denials are legible
 
-Refusals are attributed from structured observations, never command prose: launch errors, broker markers and kernel reports. macOS tags each deny rule and reads tagged reports from the unified log. On Linux the seccomp supervisor reports refused socket calls and protected-name changes; other filesystem refusals have no readable stream, so Linux actions report `sandbox_refusal_witness: incomplete`. Each refusal names the capability that would admit it. An empty list is never evidence that nothing was refused.
+Refusals are attributed from structured observations, never command prose, and name the capability that would admit them. Where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list never proves that nothing was refused.
+
+Operating system refusals are reported separately, with a cause only when errno, file flags or mount flags establish it. The host offers to create a missing path only when the running process could. An approval cannot override the operating system.
 
 ### Platform coverage
 

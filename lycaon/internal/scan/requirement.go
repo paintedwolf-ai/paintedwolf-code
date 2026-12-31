@@ -2,42 +2,40 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 )
 
-// RequirementChecker reports scanner availability for a catalog scope.
+// RequirementChecker answers whether an extension's scanner is there for a
+// catalog scope.
 type RequirementChecker struct {
 	ModuleRoot string
 	HomeDir    string
+	// ProjectApplies reports whether a project's scanner file is trusted. Nil
+	// trusts none.
+	ProjectApplies func(ctx context.Context, projectDir string) (bool, error)
 }
 
-// ScannerEnabled receives the absolute project directory as projectID.
-func (c RequirementChecker) ScannerEnabled(_ context.Context, projectID, scannerID string) bool {
+// UnmetScanner says why the scanner is not there, or nothing when it is. It
+// receives the absolute project directory as projectID.
+func (c RequirementChecker) UnmetScanner(ctx context.Context, projectID, scannerID string) string {
 	scannerID = strings.TrimSpace(scannerID)
+	const absent = "it is not enabled and runnable"
 	if scannerID == "" || strings.TrimSpace(c.ModuleRoot) == "" {
-		return false
+		return absent
 	}
-	cfg, err := scancatalog.LoadMergedScannerConfig(c.ModuleRoot, strings.TrimSpace(projectID), c.HomeDir)
-	if err != nil || cfg == nil {
-		return false
+	reader := &scancatalog.SelectionReader{ModuleRoot: c.ModuleRoot, HomeDir: c.HomeDir, ProjectApplies: c.ProjectApplies}
+	selection := Select(ctx, reader, projectID, nil, func(entry scancatalog.ScannerEntry) (ScannerMeta, bool) {
+		return ScannerMeta{ID: entry.ID}, strings.TrimSpace(entry.Driver) != scancatalog.DriverExternal || scancatalog.BinaryOnPath(entry.Command)
+	})
+	switch selection.State(scannerID) {
+	case ScannerSelected:
+		return ""
+	case SelectionNotKnown:
+		return fmt.Sprintf("the scanner selection is not known: %v", selection.unread)
+	case ScannerNotSelected:
 	}
-	for _, e := range cfg.Scanners {
-		if e.ID != scannerID {
-			continue
-		}
-		return scannerRunnable(e)
-	}
-	return false
-}
-
-func scannerRunnable(e scancatalog.ScannerEntry) bool {
-	if !e.EnabledOrDefault() {
-		return false
-	}
-	if strings.TrimSpace(e.Driver) != scancatalog.DriverExternal {
-		return true
-	}
-	return scancatalog.BinaryOnPath(e.Command)
+	return absent
 }

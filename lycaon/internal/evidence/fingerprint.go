@@ -14,44 +14,32 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 )
 
-// MCPContent indexes protocol fields in the rendered result. Byte ranges
-// carry no server text across the storage screen.
-type MCPContent struct {
-	StructuredBytes int
-	Resources       []ResourceSpan
+// BuildEvidenceRecord constructs one evidence row from a captured tool result.
+// Paths resolve against projectDir alone; use BuildEvidenceRecordRooted when
+// the session's workspace roots are available.
+func BuildEvidenceRecord(projectDir, toolName string, args map[string]any, content string) Record {
+	return BuildEvidenceRecordRooted(CitationRoots{ProjectDir: projectDir}, toolName, args, content)
 }
 
-type ResourceSpan struct {
-	Start int
-	End   int
-}
-
-// ToolOutput is the structured input to BuildEvidenceRecord carrying
-// the tool's raw body (without any appended host feedback note) and optional
-// protocol parts.
-type ToolOutput struct {
-	Body string
-	MCP  *MCPContent
-}
-
-// BuildEvidenceRecord constructs one evidence row from a tool's
-// unenriched body and any structured protocol payload carried alongside it.
-func BuildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {
-	rec := buildEvidenceRecord(roots, toolName, args, out)
+// BuildEvidenceRecordRooted constructs one evidence row from a captured tool
+// result, resolving every observed path to its durable (root, scope-relative)
+// identity under the session's workspace roots.
+func BuildEvidenceRecordRooted(roots CitationRoots, toolName string, args map[string]any, content string) Record {
+	rec := buildEvidenceRecord(roots, toolName, args, content)
 	if rec.Kind == "" {
 		return Record{}
 	}
 	if toolName == "read" {
-		rec.Survey = ReadEvidenceSurvey(args, out.Body)
+		rec.Survey = ReadEvidenceSurvey(args, content)
 	}
 	if toolName == "list_dir" {
-		rec.Survey = ListEvidenceSurvey(args, out.Body)
+		rec.Survey = ListEvidenceSurvey(args, content)
 	}
 	if toolName == "grep" {
-		rec.Survey = GrepEvidenceSurvey(args, out.Body)
+		rec.Survey = GrepEvidenceSurvey(args, content)
 	}
 	if toolName == "find" {
-		rec.Survey = FindEvidenceSurvey(args, out.Body)
+		rec.Survey = FindEvidenceSurvey(args, content)
 	}
 	StampDisplayKeys(roots, &rec)
 	return rec
@@ -66,14 +54,13 @@ func indexRecordPaths(ev *Ledger, handle string, rec Record) {
 // recordDisplayKey renders a stored path key in the session folder via the
 // record's display stamp, falling back to the stored key.
 func recordDisplayKey(rec Record, stored string) string {
-	if display, ok := rec.paths.display[stored]; ok && display != "" {
+	if display, ok := rec.rooted.display[stored]; ok && display != "" {
 		return display
 	}
 	return stored
 }
 
-func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, out ToolOutput) Record {
-	content := out.Body
+func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]any, content string) Record {
 	toolName = strings.TrimSpace(strings.ToLower(toolName))
 	binding := ActiveBinding()
 	kind := binding.ToolKindForArgs(toolName, args)
@@ -84,7 +71,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 	rec := Record{Kind: kind, Shape: shape, SourceTool: toolName, Survey: ActiveBinding().IsSurveyKind(kind)}
 	if ingestion.IsMCPToolName(toolName) {
 		rec.Fidelity = FidelityOpaque
-		populateMCPEvidenceRecord(roots, &rec, out)
+		populateMCPEvidenceRecord(roots, &rec, content)
 		return rec
 	}
 	switch toolName {
@@ -160,7 +147,7 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		rec.Fidelity = FidelityStructured
 		rec.touchURL(stringArg(args, "url"))
 		populateFetchTitle(&rec, stringArg(args, "url"), content)
-		for _, shown := range urlsInToolBody(strings.TrimSpace(content)) {
+		for _, shown := range urlsInToolBody(content) {
 			rec.showURL(shown)
 		}
 		if dest := stringArg(args, "dest"); dest != "" {
@@ -250,6 +237,14 @@ func intArg(args map[string]any, key string, defaultVal int) int {
 		}
 	}
 	return defaultVal
+}
+
+func CountTextLines(text string) int {
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return 0
+	}
+	return strings.Count(text, "\n") + 1
 }
 
 func jsonToolPayload(content string) (map[string]any, bool) {
