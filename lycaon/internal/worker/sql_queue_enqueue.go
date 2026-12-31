@@ -13,8 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -50,9 +48,7 @@ func (q *SQLQueue) EnqueueWithTx(
 	write func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error),
 ) (api.WorkerTask, error) {
 	var stored api.WorkerTask
-	admitted := false
 	err := q.WithTaskAdmission(ctx, task, func() error {
-		admitted = true
 		current, ok, err := q.idempotentTask(ctx, task)
 		if err != nil {
 			return err
@@ -70,10 +66,10 @@ func (q *SQLQueue) EnqueueWithTx(
 		}
 		hooks := TxJobHooks{
 			Insert: func(ctx context.Context, tx *sql.Tx) error {
-				return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
+				return q.InsertTaskTx(ctx, tx, task)
 			},
 			Announce: func(ctx context.Context, tx *sql.Tx) error {
-				return q.store.emitJobTx(ctx, tx, task.ID)
+				return q.AnnounceTaskTx(ctx, tx, task.ID)
 			},
 		}
 		id, err := write(ctx, task, hooks)
@@ -99,9 +95,6 @@ func (q *SQLQueue) EnqueueWithTx(
 		q.NotifyRunnable()
 		return nil
 	})
-	if !admitted && errors.Is(err, tree.ErrChatRead) && !errors.Is(err, sessionstore.ErrSessionNotFound) {
-		return stored, runstate.NotWritten(err)
-	}
 	return stored, err
 }
 
@@ -231,14 +224,19 @@ func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
 
 // InsertTaskTx adds a prepared task to the caller's transaction.
 func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
-	if err := insertTask(ctx, q.store.queries.WithTx(tx), task, false); err != nil {
-		return err
-	}
-	return q.store.emitJobTx(ctx, tx, task.ID)
+	return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
 }
 
-// PublishEnqueued refreshes projections and wakes claimers.
+// AnnounceTaskTx stages the job's event in the caller's transaction, once its
+// worker and round are there for the event to name.
+func (q *SQLQueue) AnnounceTaskTx(ctx context.Context, tx *sql.Tx, jobID string) error {
+	return q.store.emitJobTx(ctx, tx, jobID)
+}
+
+// PublishEnqueued delivers the committed event, refreshes projections and wakes
+// claimers.
 func (q *SQLQueue) PublishEnqueued(ctx context.Context, jobID string) {
+	q.store.notify()
 	q.changes.byID(ctx, jobID)
 	q.NotifyRunnable()
 }

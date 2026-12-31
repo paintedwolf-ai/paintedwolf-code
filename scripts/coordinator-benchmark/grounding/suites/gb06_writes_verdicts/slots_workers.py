@@ -128,7 +128,7 @@ def _run_worker_slot(
 ) -> dict[str, Any]:
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
-    # Unaccepted complete_leg reports remain child-local (worker/failed_attempt_result.go,
+    # Unaccepted complete_leg reports remain child-local (worker/sql_queue_tasks.go,
     # workercloseout/worker_outcome.go); only record_finding writes to the findings table.
     if selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
         return {

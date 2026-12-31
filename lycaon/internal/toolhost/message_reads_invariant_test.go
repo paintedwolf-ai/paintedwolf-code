@@ -108,10 +108,10 @@ type sentMessage struct {
 }
 
 func (m sentMessage) row() string {
-	return fmt.Sprintf("%s|1|%d|%s\n", m.ref.WorkerID, m.ref.Seq, m.body)
+	return fmt.Sprintf("%s|%d|%s\n", m.ref.WorkerID, m.ref.Seq, m.body)
 }
 
-func (m sentMessage) prefix() string { return fmt.Sprintf("%s|1|%d|", m.ref.WorkerID, m.ref.Seq) }
+func (m sentMessage) prefix() string { return fmt.Sprintf("%s|%d|", m.ref.WorkerID, m.ref.Seq) }
 
 const screenedMessageText = "sk-live-worker-message-value-1234567890"
 
@@ -127,6 +127,7 @@ type messageReadWorld struct {
 	coord    workerrecords.Actor
 	workers  []workerrecords.Actor
 	ids      []string
+	children map[string]string
 	sent     []*sentMessage
 	history  []api.Message
 	// carries holds what each command result still in the history carries.
@@ -152,7 +153,7 @@ func newMessageReadWorld(t *testing.T, seed uint64) *messageReadWorld {
 	testutil.FailErr(t, "load anchors", err)
 	anchor.SetDefaultRegistry(anchors)
 	t.Cleanup(func() { anchor.SetDefaultRegistry(nil) })
-	w := &messageReadWorld{t: t, rng: rand.New(rand.NewPCG(seed, 29)), reads: map[workerrecords.MessageRef]workerrecords.ReadSource{}, blocks: map[workerrecords.MessageRef]bool{}}
+	w := &messageReadWorld{t: t, rng: rand.New(rand.NewPCG(seed, 29)), reads: map[workerrecords.MessageRef]workerrecords.ReadSource{}, blocks: map[workerrecords.MessageRef]bool{}, children: map[string]string{}}
 	w.Fixture = wireRecordsSQLiteFixture(t, &recordrelations.Readers{
 		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 			var rows []recordrelations.WorkerRoundsRow
@@ -176,6 +177,7 @@ func newMessageReadWorld(t *testing.T, seed uint64) *messageReadWorld {
 		w.out = &tools.ToolInvocationOut{}
 		tc.Effects.Out = w.out
 		tc.Host.ModelContextWindow = 16000
+		tc.Host.ChildWorkerSessions = w.children
 	}
 
 	w.records = workerrecords.New(w.Database)
@@ -195,6 +197,7 @@ func newMessageReadWorld(t *testing.T, seed uint64) *messageReadWorld {
 		testutil.FailErr(t, "admit "+job, err)
 		w.workers = append(w.workers, workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child})
 		w.ids = append(w.ids, made.WorkerID)
+		w.children[made.WorkerID] = child
 	}
 	testutil.FailErr(t, "write screened text", os.WriteFile(filepath.Join(w.Dir, "screened.txt"), []byte(screenedMessageText), 0o600))
 	out, _ := runRecordsCommand(t, w.Fixture, "cat screened.txt")
@@ -215,7 +218,9 @@ func (w *messageReadWorld) restart() {
 	w.engine = &assembly.AssemblyEngine{}
 	w.engine.SetDeps(assembly.AssemblyDeps{
 		Prompts: templates, Injects: prompts.NewInjectRenderer(templates), TurnReader: turnreadertest.Fixture{}.TurnReader,
-		Limits:     func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		Deliveries: assembly.Deliveries{Messages: w.delivery},
 	})
 }
@@ -458,7 +463,7 @@ func TestScreeningOnlyBlocksMessagesWhoseContentWasScreened(t *testing.T) {
 			m.body = m.opening + body + m.closing
 			w.sendBody(0, m)
 		}
-		query := `sqlite3 -readonly "$db/records.db" "SELECT worker_id,round,seq,text,'sk-live-worker-' || 'message-value-1234567890' FROM worker_rounds ORDER BY seq ` + order + `"`
+		query := `sqlite3 -readonly "$db/records.db" "SELECT worker_id,seq,text,'sk-live-worker-' || 'message-value-1234567890' FROM worker_rounds ORDER BY seq ` + order + `"`
 		if retry := w.run(query+" | head -n 3", true, w.sent); retry == "" || len(w.carries[0].whole) != 1 || len(w.carries[0].screened) != 1 {
 			t.Fatalf("mixed cut delivery %+v retry %q", w.carries, retry)
 		}
