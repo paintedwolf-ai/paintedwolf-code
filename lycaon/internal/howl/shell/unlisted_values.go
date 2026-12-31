@@ -17,7 +17,7 @@ func (s *session) noteUnlistedValues(p *admit.Plan) {
 	}
 	for _, value := range found {
 		table := shape.Tables[admit.Fold(value.Relation)]
-		if table.Count != 1 || table.Nullable || table.Nested {
+		if table.Count != 1 || table.Nullable || table.Supplying != 1 {
 			continue
 		}
 		s.result.UnlistedValues = append(s.result.UnlistedValues, UnlistedValue{Relation: value.Relation, Column: value.Column, Allowed: value.Allowed})

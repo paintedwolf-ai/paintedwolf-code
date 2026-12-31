@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ExecutionIdentity separates one static node from each dynamic invocation.
@@ -119,6 +120,8 @@ type ProducerResult struct {
 	PublicationBasis    PublicationBasis
 	EffectCertainty     EffectCertainty
 	Evidence            OperationEvidence
+	// DatabaseReads is set by sqlite3 only.
+	DatabaseReads *api.CommandDatabaseReads
 }
 
 // PublicationBasis is supplied by a classified native producer. Ordinary or

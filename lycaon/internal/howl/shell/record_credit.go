@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -45,6 +46,7 @@ type rowCreditPlan struct {
 	uncredited        []UncreditedRecordRead
 	notedNullIdentity bool
 	notedTransformed  bool
+	tally             *recordTally
 }
 
 type dbTableKey struct {
@@ -55,12 +57,12 @@ type dbTableKey struct {
 // planRowCredit decides which delivered columns identify and carry one record.
 // servedBy names the schemas whose table of that name is a bound relation, so a
 // table the statement's author made under a relation's name never earns credit.
-func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string) rowCreditPlan {
-	if p == nil {
+func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name string) []string, statement *api.CommandDatabaseStatement) rowCreditPlan {
+	if p == nil || p.Explain != 0 {
 		return rowCreditPlan{}
 	}
 	shape := admit.ClassifySelect(p)
-	readEvidence := evidenceRelationsRead(p, shape, servedBy)
+	readEvidence := readRelations(p, shape, servedBy, statement)
 	if len(readEvidence) == 0 {
 		return rowCreditPlan{}
 	}
@@ -162,6 +164,7 @@ func planRowCredit(p *admit.Plan, cols []sqlite.ColumnInfo, servedBy func(name s
 		servedBy:     cand.db,
 		identityCols: idCols,
 		contentCols:  cand.contentCols,
+		tally:        planTally(rel, byCol),
 	}
 }
 
@@ -182,43 +185,6 @@ func addEvidenceRead(reads []evidenceRead, rel recordrelations.Relation, db stri
 		}
 	}
 	return append(reads, evidenceRead{relation: rel, servedBy: db})
-}
-
-func evidenceRelationsRead(p *admit.Plan, shape admit.SelectShape, servedBy func(name string) []string) []evidenceRead {
-	var out []evidenceRead
-	add := func(name, db string) {
-		rel, ok := recordrelations.Lookup(name)
-		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
-			return
-		}
-		out = addEvidenceRead(out, rel, db)
-	}
-	nonRecordRead := map[string]bool{}
-	for obj := range p.Reads {
-		db := schema.Fold(obj.DB)
-		if slices.Contains(servedBy(obj.Name), db) {
-			add(obj.Name, db)
-		} else if obj.DB != "" {
-			nonRecordRead[schema.Fold(obj.Name)] = true
-		}
-	}
-	// Column-free virtual-table aggregates such as SELECT count(*) FROM messages
-	// do not fire SQLite AuthRead per column; fall back to FROM-clause table
-	// references a schema serves when not shadowed by a non-record read.
-	for name, ref := range shape.Tables {
-		if nonRecordRead[name] {
-			continue
-		}
-		for _, db := range servedBy(name) {
-			if count, _ := ref.CountForSchema(db, p.Unqualified(name) == db); count > 0 {
-				add(name, db)
-			}
-		}
-	}
-	slices.SortFunc(out, func(a, b evidenceRead) int {
-		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
-	})
-	return out
 }
 
 func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {
