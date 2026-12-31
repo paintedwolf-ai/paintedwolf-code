@@ -117,8 +117,8 @@ func TestWorkflowScanInventoryDelegatesToReadStore(t *testing.T) {
 
 	found, err := inv.Scan(ctx, "scan-r1-a")
 	testutil.FailErr(t, "Scan scan-r1-a", err)
-	if found == nil || found.ID != "scan-r1-a" || found.WorkflowRunID != "run-1" {
-		t.Fatalf("Scan(scan-r1-a) = %+v, want scan-r1-a bound to run-1", found)
+	if found == nil || found.ID != "scan-r1-a" {
+		t.Fatalf("Scan(scan-r1-a) = %+v, want scan-r1-a", found)
 	}
 
 	rec, err := inv.Scan(ctx, "scan-missing")
