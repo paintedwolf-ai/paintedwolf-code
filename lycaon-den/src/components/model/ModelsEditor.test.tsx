@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { stubClient } from "../../test/client-fixture.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -468,5 +469,78 @@ describe("ModelsEditor", () => {
       },
       projectA.id,
     );
+  });
+
+  it("shows project B's policy and does not save to B when switching from A while A's save is in flight", async () => {
+    const projectA = wireProject("/tmp/project-a", "proj-a", "project-a");
+    const projectB = wireProject("/tmp/project-b", "proj-b", "project-b");
+    const policyA: ModelPolicy = {
+      coordinator: { provider_id: "openai", model: "gpt-4o-mini" },
+      lite: { provider_id: "openai", model: "gpt-4o-mini" },
+      agent_pool: { selection: "round_robin", models: [{ provider_id: "openai", model: "gpt-4o-mini" }] },
+    };
+    const policyB: ModelPolicy = {
+      coordinator: { provider_id: "openai", model: "gpt-4o" },
+      lite: { provider_id: "openai", model: "gpt-4o" },
+      agent_pool: { selection: "round_robin", models: [{ provider_id: "openai", model: "gpt-4o" }] },
+    };
+    const settingsStore = createSettingsStore({
+      providers: catalog,
+      modelPolicy: policyA,
+    });
+
+    let resolveSaveA!: (value: ModelPolicy) => void;
+    const save = vi.fn((_patch: ModelPolicyPatch, projectId?: string) => {
+      if (projectId === projectA.id) {
+        return new Promise<ModelPolicy>((resolve) => { resolveSaveA = resolve; });
+      }
+      return Promise.resolve(policyB);
+    });
+    const client = mockClient({ updateModelPolicySettings: save });
+
+    const [projectId, setProjectId] = createSignal(projectA.id);
+    const view = render(() => (
+      <ModelsEditor
+        projects={mockProjectsStore([projectA, projectB])}
+        client={client}
+        appStore={createAppStore()}
+        settingsStore={settingsStore}
+        projectId={projectId()}
+      />
+    ));
+    await waitFor(() => view.getByTestId("lite-model-picker"));
+
+    vi.useFakeTimers();
+    fireEvent.click(view.getByTestId("lite-model-picker"));
+    await vi.advanceTimersByTimeAsync(0);
+    fireEvent.click(screen.getByTestId("lite-model-picker-option-ollama-llama3.1"));
+    await vi.advanceTimersByTimeAsync(450);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenLastCalledWith(
+      { lite: { provider_id: "ollama", model: "llama3.1" } },
+      projectA.id,
+    );
+
+    // Switch to project B before B's policy arrives, then deliver B's policy.
+    setProjectId(projectB.id);
+    flush();
+    settingsStore.actions.setModelPolicy(policyB);
+    flush();
+
+    // Finish A's save and advance past autosave debounce.
+    resolveSaveA({
+      ...policyA,
+      lite: { provider_id: "ollama", model: "llama3.1" },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    await vi.advanceTimersByTimeAsync(450);
+
+    expect(view.getByTestId("coordinator-model-picker").getAttribute("data-value")).toContain("gpt-4o");
+    expect(view.getByTestId("lite-model-picker").getAttribute("data-value")).toContain("gpt-4o");
+    expect(view.getByTestId("lite-model-picker").getAttribute("data-value")).not.toContain("llama3.1");
+    expect(save).toHaveBeenCalledTimes(1);
+    view.unmount();
   });
 });

@@ -126,9 +126,33 @@ export function ModelsEditor(props: Props) {
     },
   });
 
-  createEffect(() => props.settingsStore.state.modelPolicy, (policy) => {
-    if (policy) draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
-  });
+  let lastProjectId: string | undefined;
+  let lastPolicy: ModelPolicy | undefined;
+  let stalePolicy: ModelPolicy | undefined;
+  createEffect(
+    () => [projectScope().projectId, props.settingsStore.state.modelPolicy] as const,
+    ([projectId, policy]) => {
+      const projectChanged = lastProjectId !== undefined && lastProjectId !== projectId;
+      const prevPolicy = lastPolicy;
+      lastProjectId = projectId;
+      lastPolicy = policy;
+      if (projectChanged) {
+        const isStaleFromPreviousProject = policy != null && policy === prevPolicy;
+        stalePolicy = isStaleFromPreviousProject ? policy : undefined;
+        draftState.reset(
+          !isStaleFromPreviousProject && policy ? cloneModelPolicy(policy) : null,
+          autoSave.runSynced,
+        );
+        return;
+      }
+      if (stalePolicy !== undefined && policy !== stalePolicy) {
+        stalePolicy = undefined;
+      }
+      if (policy && policy !== stalePolicy) {
+        draftState.receive(cloneModelPolicy(policy), autoSave.runSynced);
+      }
+    },
+  );
   createEffect(
     () => [draft(), props.settingsStore.state.modelPolicy] as const,
     () => untrack(autoSave.schedule),
