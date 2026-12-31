@@ -38,7 +38,7 @@ const syncSessionFidelityFromSnapshot = vi.hoisted(() => vi.fn());
 const syncFilesTreeViewFromSnapshot = vi.hoisted(() => vi.fn());
 const syncReviewPaneFromSnapshot = vi.hoisted(() => vi.fn());
 const setAppStateSnapshotSpy = vi.hoisted(() => vi.fn());
-const patchAppStateMock = vi.hoisted(() => vi.fn(async () => {}));
+const patchAppStateMock = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<unknown> => _args[1]));
 const loadAppStateMock = vi.hoisted(() => vi.fn(async () => ({ version: 1 as const })));
 const parseAppState = vi.hoisted(() =>
   vi.fn((raw: unknown) => ({
