@@ -106,3 +106,67 @@ func TestReadRulesHoldTheFileHoweverAProgramComesToIt(t *testing.T) {
 		})
 	}
 }
+
+// Moving a folder does not show the names that its own listing left out. What
+// the program changed or named itself stays in view.
+func TestAMovedFolderKeepsItsHiddenNames(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(*testing.T, *OverlayAdapter, func(string) string)
+		want []string
+	}{
+		{"moved", nil, []string{"free"}},
+		{"moved again", func(t *testing.T, a *OverlayAdapter, at func(string) string) {
+			wantSuccess(t, a.Rename(t.Context(), at("moved"), at("folder")))
+			wantSuccess(t, a.Rename(t.Context(), at("folder"), at("moved")))
+		}, []string{"free"}},
+		{"read there", func(t *testing.T, a *OverlayAdapter, at func(string) string) {
+			if _, errno := a.Open(t.Context(), pythonruntime.OpenRequest{Path: at("moved/held"), Flags: pythonruntime.OpenRead}); errno != pythonruntime.ErrnoEACCES {
+				t.Fatalf("open: %v", errno)
+			}
+		}, []string{"free"}},
+		{"written there", func(t *testing.T, a *OverlayAdapter, at func(string) string) {
+			file, errno := a.Open(t.Context(), pythonruntime.OpenRequest{Path: at("moved/held"), Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate})
+			wantSuccess(t, errno)
+			wantSuccess(t, file.Close())
+		}, []string{"free", "held"}},
+		{"renamed there", func(t *testing.T, a *OverlayAdapter, at func(string) string) {
+			wantSuccess(t, a.Rename(t.Context(), at("moved/held"), at("moved/named")))
+		}, []string{"free", "named"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			at := func(name string) string { return filepath.Join(dir, name) }
+			testutil.FailErr(t, "create folder", os.Mkdir(at("folder"), 0o755))
+			for _, name := range []string{"folder/held", "folder/free"} {
+				testutil.FailErr(t, "write file", os.WriteFile(at(name), []byte("text\n"), 0o600))
+			}
+			overlay := NewOverlayAdapter(OverlayConfig{
+				Store:     NewHostDocumentStore([]HostRootConfig{{ID: "root", Dir: dir}}, nil, nil),
+				Roots:     []RootSpec{{ID: "root", GuestPath: dir, Default: true}},
+				ReadRules: &heldFiles{held: at("folder/held")},
+			})
+			defer overlay.Close()
+			wantSuccess(t, overlay.Rename(t.Context(), at("folder"), at("moved")))
+			if tc.do != nil {
+				tc.do(t, overlay, at)
+			}
+			entries, errno := overlay.ReadDir(t.Context(), at("moved"))
+			wantSuccess(t, errno)
+			var names []string
+			for _, entry := range entries {
+				names = append(names, entry.Name)
+			}
+			if !slices.Equal(names, tc.want) {
+				t.Errorf("the moved folder lists %v, want %v", names, tc.want)
+			}
+		})
+	}
+}
+
+func wantSuccess(t *testing.T, errno pythonruntime.Errno) {
+	t.Helper()
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("errno = %v", errno)
+	}
+}

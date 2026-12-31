@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -23,9 +24,21 @@ func (r fixedRules) RuleLayers(context.Context, string) ApprovalRuleLayers {
 func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 	project := fspath.CanonicalPath(t.TempDir())
 	held, second := filepath.Join(project, "held", "one.txt"), filepath.Join(project, "held", "two.txt")
+	free := filepath.Join(project, "free.txt")
+	link, other := filepath.Join(project, "held", "link"), filepath.Join(project, "held", "other")
+	inside := filepath.Join(project, "held", "inside")
+	testutil.FailErr(t, "make folder", os.Mkdir(filepath.Dir(held), 0o700))
+	for name, target := range map[string]string{link: free, other: free, inside: held} {
+		testutil.FailErr(t, "write file", os.WriteFile(target, []byte("x"), 0o600))
+		testutil.FailErr(t, "write link", os.Symlink(target, name))
+	}
 	actionOf := func(tool string, files ...string) hitl.ProposedAction {
+		var resolved []string
+		for _, file := range files {
+			resolved = append(resolved, fspath.CanonicalPath(file))
+		}
 		action := hitl.ProposedAction{
-			Invocation: hitl.ActionInvocation{Tool: tool, Args: map[string]any{"command": "cat listed"}, Files: files, ResolvedFiles: files, OnlyReads: true},
+			Invocation: hitl.ActionInvocation{Tool: tool, Args: map[string]any{"command": "cat listed"}, Files: files, ResolvedFiles: resolved, OnlyReads: true},
 			Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: project, SessionID: "chat", Folders: []projectroot.RootRef{{ID: "primary", Path: project, IsPrimary: true}}},
 			Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressDeny, Roots: []string{project}}},
 		}
@@ -39,6 +52,11 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 			ID: "path", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
 			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: tree}},
 		}
+	}
+	linkGrant := func(name, target string) hitl.ApprovalGrant {
+		grant := pathGrant(target, false)
+		grant.ApprovedPath = name
+		return grant
 	}
 	toolGrant := hitl.ApprovalGrant{
 		ID: "tool", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
@@ -78,7 +96,14 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 		"the tool's own card":                   {carded(actionOf("read", held)), actionOf("read", held), false},
 		"the tool's card, another file":         {carded(actionOf("read", held)), actionOf("read", second), true},
 		"the command's card, a file more":       {carded(actionOf("command", held)), actionOf("command", held, second), true},
-		"the command's card, an uncovered file": {carded(actionOf("command", held)), actionOf("command", held, filepath.Join(project, "free.txt")), false},
+		"the command's card, an uncovered file": {carded(actionOf("command", held)), actionOf("command", held, free), false},
+		"the file a link leads to":              {fixed(pathGrant(free, false)), actionOf("command", link), true},
+		"the link":                              {fixed(linkGrant(link, free)), actionOf("command", link), false},
+		"another link to the file":              {fixed(linkGrant(other, free)), actionOf("command", link), true},
+		"a link that led elsewhere":             {fixed(linkGrant(link, second)), actionOf("command", link), true},
+		"the folder of the link and its file":   {fixed(pathGrant(project, true)), actionOf("command", link), false},
+		"the file's card, a link to it":         {carded(actionOf("command", held)), actionOf("command", inside), true},
+		"the link's own card":                   {carded(actionOf("command", inside)), actionOf("command", inside), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := ladderGate(t)
@@ -93,9 +118,8 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 			}
 			held := false
 			reads := g.ReadHolds(t.Context(), tc.action)
-			for _, file := range tc.action.Invocation.Files {
-				place := projectroot.Place{Rel: file, Abs: file}
-				_, one := reads.Of(hitl.FoundFile{Path: file, Named: file, Places: projectroot.FilePlaces{Own: []projectroot.Place{place}}})
+			for i, file := range tc.action.Invocation.Files {
+				_, one := reads.Of(hitl.FoundFile{Path: tc.action.Invocation.ResolvedFiles[i], Named: file, Places: tc.action.FilePlaces()[i]})
 				held = held || one
 			}
 			if held != tc.asks {
