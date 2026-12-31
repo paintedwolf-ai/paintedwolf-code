@@ -81,6 +81,7 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 		LineRanges: []evidence.LineRange{{Start: 1, End: 1}}, Body: []string{"package config"},
 	}))
 	tctx := wiring.WiringToolContext(childA.ID, dir, taskA.ID)
+	tctx.Identity.ParentSessionID, tctx.Identity.RootSessionID = parent.ID, parent.ID
 
 	summary := "config resolver lives in internal/config/resolve.go:1"
 	_, err = h.ToolRegistry.Run(ctx, "record_finding", map[string]any{

@@ -125,7 +125,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 			}
 		}
 		for _, note := range []string{"first committed observation", "second committed observation"} {
-			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child.ID, WorkerJobID: id}})
+			_, err := handler(t.Context(), map[string]any{"summary": note, "ref": "fixture.go:2"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: child.ID, RootSessionID: parent.ID, WorkerJobID: id}})
 			testutil.FailErr(t, "commit finding", err)
 		}
 		before := providerCalls.Load()

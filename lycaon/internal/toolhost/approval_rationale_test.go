@@ -154,7 +154,7 @@ func newHarness(t *testing.T, generator briefing.Generator) harness {
 func attachRequest(checkpointID string) toolapproval.AIRationaleAttachRequest {
 	return toolapproval.AIRationaleAttachRequest{
 		CheckpointID: checkpointID,
-		ToolContext:  tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", WorkerJobID: "job-1", ToolCallID: "tc1"}},
+		ToolContext:  tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", RootSessionID: "s1", WorkerJobID: "job-1", ToolCallID: "tc1"}},
 		Tool:         "command", Args: map[string]any{"command": "git push"},
 		Explanation: &hitl.ApprovalExplanation{What: "SUPPLIED_WHAT", Who: "SUPPLIED_WHO", IfWrong: "SUPPLIED_IF_WRONG"},
 	}
