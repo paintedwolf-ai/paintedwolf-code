@@ -82,7 +82,7 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	if err != nil {
 		return err
 	}
-	damaged, err := r.materializeProgramOutputs(ctx, outputs, key.SessionID, key.ProgramID, dir)
+	damaged, err := materializeProgramOutputs(ctx, r.Recorder, outputs, key.SessionID, key.ProgramID, dir)
 	if err != nil {
 		return err
 	}
@@ -93,12 +93,12 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	return r.Provenance.MarkProgramPublicationMaterialized(ctx, key.SessionID, key.ProgramID)
 }
 
-func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
+func materializeProgramOutputs(ctx context.Context, recorder *invocation.SQLRecorder, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
 	var after string
 	var damaged []string
 	var transientErr error
 	for {
-		files, err := r.Recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
+		files, err := recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
 		if err != nil {
 			return "", err
 		}
