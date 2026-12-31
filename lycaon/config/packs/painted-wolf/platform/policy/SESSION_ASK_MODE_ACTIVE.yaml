@@ -74,4 +74,4 @@ x-paintedwolf-scenarios:
       session_mode: ask
       can_command: false
       can_task: false
-      tool: verify
+      tool: terminal_open

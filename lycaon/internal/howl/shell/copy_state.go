@@ -383,12 +383,6 @@ func (cs *CopyState) CheckHostRequest(req HostRequest, isMintedID func(table, co
 	return cs.checkFrozenHostRequest(frozen, isMintedID, extraNonPersistable)
 }
 
-func (cs *CopyState) HasNonPersistable() bool {
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return len(cs.nonPersistable) > 0
-}
-
 // checkRequest refuses to write what must not be saved into a column that
 // keeps it.
 func (cs *CopyState) checkRequest(p *admit.Plan, sources []string) error {

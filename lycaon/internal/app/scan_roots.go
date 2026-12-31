@@ -3,7 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,8 +20,11 @@ import (
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workflow"
 )
 
@@ -141,6 +147,19 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 		CanonicalPath:   scanRootPath(root.Path),
 		Audience:        scanbase.SessionProofAudience(tctx.Identity.SessionID),
 		Readable:        scanRootReadable(r.host, tctx, root),
+		CurrentFile: func(ctx context.Context, path string) (string, string, error) {
+			if !fs.ValidPath(path) {
+				return "", "", fs.ErrInvalid
+			}
+			resolved, err := projectpaths.ResolveRead(ctx, r.host.Boundary, tctx, filepath.Join(root.Path, filepath.FromSlash(path)))
+			if err != nil {
+				return "", "", err
+			}
+			if resolved.External || resolved.Root.ID != root.ID || resolved.ScopeRel != path {
+				return "", "", fs.ErrPermission
+			}
+			return readCurrentFile(ctx, tctx, resolved)
+		},
 	}, true
 }
 
@@ -311,4 +330,44 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		})
 	}
 	return scope, nil
+}
+
+// unsavedDocumentReader reads one document's unsaved text without creating or
+// reconciling the document.
+type unsavedDocumentReader interface {
+	UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error)
+}
+
+var _ unsavedDocumentReader = editorDocumentsAdapter{}
+
+// readCurrentFile answers a question about a file, so unlike sourceview.LoadText
+// it writes nothing and stays in the snapshot of ctx's statement. Unsaved text
+// comes before the file.
+func readCurrentFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (string, string, error) {
+	if documents, address, ok := sourceview.DocumentsFor(tctx, resolved); ok {
+		reader, ok := documents.(unsavedDocumentReader)
+		if !ok {
+			return "", "", fmt.Errorf("%T cannot read unsaved text", documents)
+		}
+		branch, err := tctx.SourceBranch(address.RootID)
+		if err != nil {
+			return "", "", err
+		}
+		defer tools.ReadingDrafts(ctx)()
+		doc, unsaved, err := reader.UnsavedDocument(ctx, tctx.Identity.ProjectID, branch, address.RootID, address.Path)
+		if err != nil {
+			return "", "", err
+		}
+		if unsaved {
+			if size := int64(len(doc.Text)); size > sourceview.AccessCommand.MaxBytes() {
+				return "", "", sourceview.AccessCommand.SizeReject("command", resolved.DisplayPath, size, sourceview.AccessCommand.MaxBytes())
+			}
+			return doc.Text, doc.SHA256, nil
+		}
+	}
+	disk, err := sourceview.ReadTextDocument("command", sourceview.AccessCommand, resolved, tctx.Host.MaxToolSpillBytes)
+	if err != nil {
+		return "", "", err
+	}
+	return disk.Text(), disk.RawSHA256(), nil
 }

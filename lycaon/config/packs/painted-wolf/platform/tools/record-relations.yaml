@@ -36,12 +36,16 @@
 #               and JSON name: mapped to a column of this relation (the
 #               fields below it are still accounted), or dropped with the reason
 #               derived | echo | paging | prose | receipt | related | unhomed
+# outcome_notices
+#               what a caller is told of an outcome that did not give it the record alone
 # reader        none: no current tool reads the relation
 # write         optional write block declaring owner rules, admitted forms,
 #               column authority (agent | host) and optional shape, settle point
 #               (commit | invocation_end), qualified Go service function and
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
+
+outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
 
 relations:
   git_commits:
@@ -578,6 +582,36 @@ relations:
     completeness: retained_body
     subject: workers
     reader: none
+    write:
+      job_column: task_id
+      outcome_notices:
+        blocked: "held by another worker; not reserved"
+        reserved_normalized: "stored under normalized path"
+        overlap_reserved: "reserved for you; another worker has changed this file in its own copy"
+      columns:
+        path: agent
+        root_id: host
+        task_id: host
+        leg_label: host
+      operations:
+        - id: path_reservations.reserve
+          owner:
+            - role: worker_leg
+          forms: [insert]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_reserve]
+        - id: path_reservations.release
+          owner:
+            - role: worker_leg
+          forms: [delete]
+          settles: commit
+          service: github.com/lycaon/lycaon/internal/call.(*ReservationRows).Apply
+          effect: host_state
+          stable_key: [path, task_id]
+          released_tools: [handoff_release, handoff_release_all]
   overlay_paths:
     database: records
     kind: coordination
@@ -763,7 +797,7 @@ relations:
     kind: root
     owner: scans
     evidence: { kind: scan, identity: [scan_id, fingerprint], content: [rule_id, summary] }
-    untrusted: [summary]
+    untrusted: [summary, ecosystem, package_name, package_version]
     persistable: true
     completeness: retained_body
     fields:
@@ -807,7 +841,7 @@ relations:
       - { field: api.AdvisoryRef.cve_ids, drop: derived }
       - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
       - { field: api.AdvisoryRef.aliases, drop: derived }
-      - { field: api.AdvisoryRef.package, drop: derived }
+      - { field: api.AdvisoryRef.package, column: package_name }
       - { field: api.AdvisoryRef.severity_source, drop: derived }
       - { field: api.AdvisoryRef.cvss, drop: derived }
       - { field: api.AdvisoryRef.fixed_versions, drop: derived }
@@ -829,6 +863,15 @@ relations:
         - { store: main, table: scan_finding_events, contract: transactional }
       keys:
         - { columns: [scan_id, fingerprint], stability: stable, disclosure: retained }
+  finding_requirements:
+    database: root
+    kind: root
+    owner: scans
+    evidence: { kind: none }
+    untrusted: [requirement, version]
+    persistable: true
+    completeness: retained_body
+    reader: none
   scan_groups:
     database: root
     kind: root

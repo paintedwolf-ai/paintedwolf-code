@@ -492,6 +492,7 @@ func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 		t.Fatalf("claimed %q, want %q", claimed.ID, decisionID)
 	}
 	testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, decisionID, "child-1"))
+	testdbseed.InsertWorkerRound(t, q.store.db, decisionID)
 	_, err = sessiondecisions.NewSQL(q.store.db).Put(ctx, api.WorkerDecisionRequest{
 		ChildSessionID: "child-1", WorkerID: decisionID, Question: "Which format?",
 	})

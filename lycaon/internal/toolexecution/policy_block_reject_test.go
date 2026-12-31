@@ -286,8 +286,6 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 		{name: "snapshot_capture", field: "snapshot_capture", value: map[string]any{"caption": "snap"}},
 		{name: "socks_proxy", field: "socks_proxy", value: false},
 		{name: "terminal_capture", field: "terminal_capture", value: map[string]any{"winsize": map[string]any{"cols": 80, "rows": 24}}},
-		{name: "verification_false", field: "verification", value: false},
-		{name: "verification_true", field: "verification", value: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reg, err := tools.NewCatalogRegistry(cfg)

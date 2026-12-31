@@ -110,13 +110,12 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		"ask_user":     askUserNarrowed,
 		"wait":         webWait,
 		"complete_leg": baseSchema("complete_leg"),
-		"verify":       baseSchema("verify"),
 		"page_open":    baseSchema("page_open"),
 		"survey_repo":  baseSchema("survey_repo"),
 	}
 	offered := map[string]bool{
 		"command": true, "ask_user": true, "wait": true,
-		"complete_leg": true, "verify": true, "page_open": true, "survey_repo": true,
+		"complete_leg": true, "page_open": true, "survey_repo": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
 		s, ok := projected[tool]
@@ -169,7 +168,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		},
 		{
 			name: "tool path the projected schema lacks",
-			text: "Set `command.verification` on the call.",
+			text: "Set `command.capability_request` on the call.",
 		},
 		{
 			name: "call to a tool the turn does not offer",
@@ -177,7 +176,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		},
 		{
 			name: "pruned argument in a prohibited call",
-			text: "Never call `command(command=\"ls\", verification=true)`.",
+			text: "Never call `command(command=\"ls\", socks_proxy=true)`.",
 		},
 	}
 	for _, tc := range failingCases {

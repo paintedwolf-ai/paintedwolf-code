@@ -3,6 +3,7 @@ package guidance
 import (
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/osrefusal"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +58,81 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// RecordOutcomeNotices are record outcomes that the relation's catalog entry
+	// has a notice for.
+	RecordOutcomeNotices []RecordOutcomeNotice
+	// RecordOutcomesUnknown is set when records were written and their outcomes
+	// could not be read. RecordOutcomeUnknownRelations names the relations known.
+	RecordOutcomesUnknown         bool
+	RecordOutcomeUnknownRelations []recordrelations.Name
+}
+
+// RecordOutcomeNotice names the outcome that one record of a relation had.
+type RecordOutcomeNotice struct {
+	Relation recordrelations.Name
+	RowID    string
+	Outcome  string
+}
+
+// WithRecordOutcomeNotices appends unique record outcome notices in order.
+func (f ToolResultFacts) WithRecordOutcomeNotices(notices ...RecordOutcomeNotice) ToolResultFacts {
+	if len(notices) == 0 {
+		return f
+	}
+	out := slices.Clone(f.RecordOutcomeNotices)
+	for _, notice := range notices {
+		if !slices.Contains(out, notice) {
+			out = append(out, notice)
+		}
+	}
+	f.RecordOutcomeNotices = out
+	return f
+}
+
+// WithRecordOutcomesUnknown marks that the outcomes of written records could not
+// be read.
+func (f ToolResultFacts) WithRecordOutcomesUnknown(relations ...recordrelations.Name) ToolResultFacts {
+	f.RecordOutcomesUnknown = true
+	out := slices.Clone(f.RecordOutcomeUnknownRelations)
+	for _, rel := range relations {
+		if rel != "" && !slices.Contains(out, rel) {
+			out = append(out, rel)
+		}
+	}
+	f.RecordOutcomeUnknownRelations = out
+	return f
+}
+
+// RenderRecordOutcomeNotices writes each notice in its relation's own words.
+func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
+	var lines []string
+	for _, n := range notices {
+		rel, ok := recordrelations.Lookup(string(n.Relation))
+		if !ok {
+			continue
+		}
+		if text := rel.Write.OutcomeNotice(n.Outcome); text != "" {
+			row := strings.TrimSuffix(string(n.Relation)+" "+n.RowID, " ")
+			lines = append(lines, row+": "+text)
+		}
+	}
+	return lines
+}
+
+// RenderRecordOutcomeUnknown writes the catalog's notice for records whose
+// outcomes could not be read.
+func RenderRecordOutcomeUnknown(facts ToolResultFacts) string {
+	if !facts.RecordOutcomesUnknown {
+		return ""
+	}
+	if len(facts.RecordOutcomeUnknownRelations) == 0 {
+		return recordrelations.OutcomeNoticesUnknown
+	}
+	names := make([]string, len(facts.RecordOutcomeUnknownRelations))
+	for i, name := range facts.RecordOutcomeUnknownRelations {
+		names[i] = string(name)
+	}
+	return strings.Join(names, ", ") + ": " + recordrelations.OutcomeNoticesUnknown
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -275,6 +352,10 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
 	next = next.WithLostVersion(other.LostVersion)
 	next = next.WithSystemRefusal(other.SystemRefusal)
+	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
+	if other.RecordOutcomesUnknown {
+		next = next.WithRecordOutcomesUnknown(other.RecordOutcomeUnknownRelations...)
+	}
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {

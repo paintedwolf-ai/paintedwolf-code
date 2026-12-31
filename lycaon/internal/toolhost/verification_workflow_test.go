@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -62,11 +61,9 @@ func TestFailedCheckerSupersededByBrowserForSameGameAndSource(t *testing.T) {
 	testutil.FailErr(t, "create objective", err)
 	id := added.AddedItemIDs[0]
 	f.Runtime.ProgressStore = plans
-	receipts := f.Recorder.VerificationReceipts()
-	checker := native.VerifyTool{Progress: plans, Programs: f.Runtime, Inputs: native.ExecutionRevisions{Boundary: f.Boundary}, ChildReceipt: receipts.ReadChild, MatchingChild: receipts.MatchingChild}
 	// Settlement certifies only the exact checker, so the fixture writes its input beforehand.
 	testutil.FailErr(t, "write checker input", os.WriteFile(filepath.Join(f.ScratchDir, "game.py"), []byte("test"), 0o600))
-	raw, err := f.Invoke(t, ctx, "verify", map[string]any{"command": cmd, "objective_id": id}, checker.Run)
+	raw, err := f.Call(t, ctx, "verify "+id)
 	testutil.FailErr(t, "run failed checker", err)
 	state, err := plans.Snapshot(ctx, f.Session)
 	testutil.FailErr(t, "read failed verifier", err)
@@ -114,12 +111,11 @@ func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 	added, err := plans.Apply(ctx, f.Session, progress.Mutation{Add: []progress.AddRowSpec{{Label: "Check suite", Objective: &progress.ObjectiveSpec{Artifact: progress.VerificationArtifact{Kind: "source_tree", Version: version, Identity: identity}, Predicate: progress.VerificationPredicate{Kind: "suite", Selector: "example.test/game::TestMove", Expected: "pass", Checker: cmd}}}}}, progress.ApplyOptions{TurnID: "intent"})
 	testutil.FailErr(t, "adopt suite", err)
 	f.Runtime.ProgressStore = plans
-	receipts := f.Recorder.VerificationReceipts()
-	check := native.VerifyTool{Progress: plans, Programs: f.Runtime, ChildReceipt: receipts.ReadChild, MatchingChild: receipts.MatchingChild}
-	out, err := f.Invoke(t, ctx, "verify", map[string]any{"objective_id": added.AddedItemIDs[0], "command": cmd}, check.Run)
+	out, err := f.Call(t, ctx, "verify "+added.AddedItemIDs[0]+" | tail -n 1")
 	testutil.FailErr(t, "run suite", err)
-	var record progress.VerificationRecord
-	testutil.FailErr(t, "decode suite decision", json.Unmarshal([]byte(out), &record))
+	state, err := plans.Snapshot(ctx, f.Session)
+	testutil.FailErr(t, "read suite decision", err)
+	record := state.Rows[len(state.Rows)-1].Verification
 	if record.Decision.Status != "verified" || len(record.History) != 1 || record.History[0].Observation.Count != 1 {
 		t.Fatalf("suite outcome: %s", out)
 	}

@@ -233,22 +233,19 @@ func TestRemotePackageDestinationBannerGivesNonWideningRecovery(t *testing.T) {
 func TestVerifyUnverifiableBannerFiresOnConfineStop(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-verify"}
-	obs := confine.StampRefusal("verify", sess.ID,
+	obs := confine.StampRefusal("command", sess.ID,
 		confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
 		confine.RefusalContext{MediatedNetwork: []confine.EgressHost{{Host: "blocked.test", Allowed: false}}},
 	).Observation
-	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "verify",
-		map[string]any{"command": "check-service"},
-		`{"outcome":"unverifiable","unverifiable_reason":"boundary_refused"}`, 1, guidance.ToolResultFacts{Confine: obs})
+	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
+		map[string]any{"command": "check-service | verify"},
+		`{"outcome":"unverifiable","unverifiable_reason":"boundary_refused"}`, 1, guidance.ToolResultFacts{Confine: obs}.WithCode(policycode.VerifyUnverifiable))
 	out += facts.HostNote
 	if !strings.Contains(out, "Code: VERIFY_UNVERIFIABLE") {
 		t.Fatalf("verify confine stop carried no banner:\n%s", out)
 	}
 	if !strings.Contains(out, "blocked.test") || strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
 		t.Fatalf("verify did not carry the boundary refusal in its one decision:\n%s", out)
-	}
-	if !facts.HasCode(policycode.VerifyUnverifiable) {
-		t.Fatalf("OAR must state VERIFY_UNVERIFIABLE on facts: %#v", facts)
 	}
 }
 

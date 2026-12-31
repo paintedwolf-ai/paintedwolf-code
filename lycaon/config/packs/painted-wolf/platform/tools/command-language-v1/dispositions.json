@@ -2125,29 +2125,6 @@
       "command_forms": []
     },
     {
-      "tool": "verify",
-      "owner": "processes",
-      "disposition": "retain-domain-structured",
-      "command": "",
-      "lifecycle": "effect_attempt",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/verify.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a structured tool; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Retain verification contract",
-      "behavior_change_or_retention": "Shared external runner and selected-project checks; publication barrier; verdict separate from exit status",
-      "existing_semantic_difference": "Shared runner; selected check enforcement; passed/failed/unverifiable",
-      "implementing_issues": [
-        "P08",
-        "P11",
-        "P21",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": []
-    },
-    {
       "tool": "view_image",
       "owner": "visual",
       "disposition": "retain-domain-structured",
