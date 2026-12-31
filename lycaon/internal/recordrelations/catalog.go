@@ -96,6 +96,24 @@ func (e Evidence) Columns() []string {
 	return out
 }
 
+// Presentation is the action card of a read of the relation.
+type Presentation struct {
+	// Tool names the tool-presentation.yaml entry whose card the read has.
+	Tool string `yaml:"tool"`
+	// Noun is what a complete read states it found. Empty states no number.
+	Noun string `yaml:"noun,omitempty"`
+	// Total counts through columns instead of rows.
+	Total *Total `yaml:"total,omitempty"`
+}
+
+// Total declares a relation whose rows are counts: Sum is added up by Level,
+// and Whole is 1 on a row that counts its whole scope.
+type Total struct {
+	Sum   string `yaml:"sum"`
+	Level string `yaml:"level"`
+	Whole string `yaml:"whole"`
+}
+
 // ReadColumns declares the columns whose complete delivery is their
 // recipient's read of the row's message. It grounds no citation.
 type ReadColumns struct {
@@ -195,8 +213,9 @@ type Entry struct {
 	Requires     []Require    `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
-	Disambiguates []Require `yaml:"disambiguates,omitempty"`
-	Fields        []Field   `yaml:"fields,omitempty"`
+	Disambiguates []Require    `yaml:"disambiguates,omitempty"`
+	Presentation  Presentation `yaml:"presentation,omitempty"`
+	Fields        []Field      `yaml:"fields,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`

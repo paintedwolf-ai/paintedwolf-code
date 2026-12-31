@@ -364,7 +364,11 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 		}
 		if hasCapRunner || cell.IsBoundary {
 			for rIdx, refs := range refusalSets {
-				for _, running := range []bool{true, false} {
+				for _, state := range []struct {
+					running bool
+					handle  string
+				}{{true, runningJob}, {true, ""}, {false, ""}} {
+					running := state.running
 					if rIdx > 0 && !running && idx > 3 && !cell.IsBoundary {
 						continue
 					}
@@ -375,13 +379,13 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 					_ = h.takeAdvisories()
 					facts := guidance.ToolResultFacts{
 						Confine: confine.Observation{
-							Applied: true, Running: running, FailedStages: []string{"run"},
+							Applied: true, Running: running, RunningHandle: state.handle, FailedStages: []string{"run"},
 							Refusals: confine.SandboxRefusals{Refusals: refs},
 						},
 					}
 					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, facts)
 					h.EvalCount++
-					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t]", rIdx, running), cell, hasCapRunner)
+					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t,job=%s]", rIdx, running, state.handle), cell, hasCapRunner)
 					if running || toolName != "command" {
 						continue
 					}

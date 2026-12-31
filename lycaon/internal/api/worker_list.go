@@ -409,7 +409,7 @@ func projectHistoryMessage(
 		ArtifactRef:  m.ArtifactRef,
 		NeedsReply:   m.NeedsReply,
 		ReplyTo:      replyTo,
-		ReplyState:   wire.WorkerReplyState(m.ReplyState),
+		ReplyState:   m.ReplyState,
 		CreatedAt:    m.CreatedAt,
 	}
 	reads := coordReads

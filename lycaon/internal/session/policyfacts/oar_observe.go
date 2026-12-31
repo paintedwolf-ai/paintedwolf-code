@@ -27,7 +27,7 @@ import (
 )
 
 // ObserveConfine publishes post-invoke boundary facts.
-func ObserveConfine(gc *oar.GuardContext, handle string, obs confine.Observation) {
+func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	if gc == nil || !obs.Applied {
 		return
 	}
@@ -42,8 +42,8 @@ func ObserveConfine(gc *oar.GuardContext, handle string, obs confine.Observation
 	observeSandboxRefusals(gc, obs.Refusals)
 	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && hasFailedExecutableStage(obs.FailedStages, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
-	if obs.Running && handle != "" {
-		data["live_command_handles"] = []string{handle}
+	if obs.Running && obs.RunningHandle != "" {
+		data["live_command_handles"] = []string{obs.RunningHandle}
 	}
 	if dest := obs.Destination; dest != "" {
 		data["destination"] = dest

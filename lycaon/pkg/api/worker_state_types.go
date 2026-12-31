@@ -57,15 +57,6 @@ const (
 	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
 )
 
-// WorkerReplyState describes the lifecycle state of a message's reply request.
-type WorkerReplyState string
-
-const (
-	WorkerReplyStateWaiting  WorkerReplyState = "waiting"
-	WorkerReplyStateAnswered WorkerReplyState = "answered"
-	WorkerReplyStateEnded    WorkerReplyState = "ended"
-)
-
 // WorkerRoundStartedBy names what caused a worker round to start.
 type WorkerRoundStartedBy string
 
