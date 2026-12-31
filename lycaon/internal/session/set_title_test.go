@@ -162,6 +162,7 @@ func TestSourceAnalysisFailureAnnotatesPartialResult(t *testing.T) {
 	data["path"], data["parse_failure_count"], data["parse_paths"] = "Level.swift", 1, []string{"Level.swift"}
 	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SourceAnalysisUnavailable, data, &api.FeedbackSubject{Kind: "path", ID: "Level.swift"})
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn($A)", "structural": true}, "partial matches", 1, raised)
+	out += facts.HostNote
 	for _, want := range []string{"partial matches", "Code: SOURCE_ANALYSIS_UNAVAILABLE", "Level.swift", "timeout", "5000"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("feedback missing %q: %s", want, out)
@@ -170,7 +171,8 @@ func TestSourceAnalysisFailureAnnotatesPartialResult(t *testing.T) {
 	if !facts.HasCode(policycode.SourceAnalysisUnavailable) {
 		t.Fatalf("feedback code missing: %+v", facts)
 	}
-	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn"}, "no matches", 1, guidance.ToolResultFacts{})
+	plain, plainFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn"}, "no matches", 1, guidance.ToolResultFacts{})
+	plain += plainFacts.HostNote
 	if strings.Contains(plain, policycode.SourceAnalysisUnavailable.String()) {
 		t.Fatalf("invented parser failure: %s", plain)
 	}
@@ -188,6 +190,7 @@ func TestSyntaxOverrideFeedbackRecordsExplicitChoice(t *testing.T) {
 		"paths": []string{"b.swift"}, "syntax_override_reason": data["syntax_override_reason"],
 	}, &api.FeedbackSubject{Kind: "path", ID: "b.swift"})
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write", map[string]any{"path": "a.swift"}, "write completed", 1, raised)
+	out += facts.HostNote
 	for _, want := range []string{"write completed", "Code: SYNTAX_CHECK_OVERRIDDEN", "a.swift", "b.swift", "the language compiler accepts this file"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("override feedback missing %q: %s", want, out)

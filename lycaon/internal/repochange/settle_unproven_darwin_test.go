@@ -62,7 +62,6 @@ func TestFSEventsStreamResyncAndReorderedEvents(t *testing.T) {
 	testutil.FailErr(t, "resolve root", err)
 
 	w := &fseventsPlatformWatcher{
-		root:  root,
 		roots: []fseventsWatchRoot{{logical: root, resolved: resolved}},
 		wake:  make(chan struct{}, 1),
 	}

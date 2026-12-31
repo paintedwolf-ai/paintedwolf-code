@@ -208,8 +208,8 @@ func TestACheckoutWithLinkedStorageRegistersItsOwnWorktrees(t *testing.T) {
 		if !ok || reg.Kind != want.Kind || reg.CommonDir != want.CommonDir || reg.AdminDir != want.AdminDir {
 			t.Fatalf("%s: got (%+v, %t)", checkout, reg, ok)
 		}
-		if repo, ok := gitrepo.Discover(checkout); !ok || repo.CommonDir != shared {
-			t.Fatalf("%s: storage = %q, %t", checkout, repo.CommonDir, ok)
+		if repo, err := gitrepo.Discover(checkout); err != nil || repo.CommonDir != shared {
+			t.Fatalf("%s: storage = %q, %v", checkout, repo.CommonDir, err)
 		}
 	}
 }
