@@ -344,6 +344,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       }
     };
     const finish = (commit: boolean, ev?: PointerEvent) => {
+      if (activeDragCleanup === cleanup) activeDragCleanup = null;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
@@ -407,6 +408,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       if (from < to) to -= 1;
       moveFilesBuffer(projectId(), key, to);
     };
+    const cleanup = () => finish(false);
     const up = (ev: PointerEvent) => finish(true, ev);
     const cancel = () => finish(false);
     const onKey = (ke: KeyboardEvent) => {
@@ -416,9 +418,7 @@ export function createFilesTabDrag({ projectId, state, filesRoots, tabsElement, 
       }
     };
     activeDragCleanup?.();
-    activeDragCleanup = () => {
-      finish(false);
-    };
+    activeDragCleanup = cleanup;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
