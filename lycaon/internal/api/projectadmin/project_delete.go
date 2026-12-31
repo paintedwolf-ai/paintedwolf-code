@@ -20,7 +20,9 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 		return err
 	}
 	removedRootPaths := rootPathsOf(p)
-	dependents, err := s.dependents(ctx, removal)
+	allowCommands := s.Sessions.ProjectControl.FenceProjectBackground(id)
+	defer allowCommands()
+	confirmed, err := s.dependents(ctx, removal)
 	if err != nil {
 		return err
 	}
@@ -29,7 +31,7 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 		return err
 	}
 	defer resumeCatalog()
-	if _, err := s.endDependents(ctx, removal, dependents); err != nil {
+	if _, err := s.endDependents(ctx, removal, confirmed); err != nil {
 		return err
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {
@@ -41,8 +43,15 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 	resumeWatch, err := s.sourceWatch.SuspendProjectWatch(ctx, id)
 	defer resumeWatch()
 	// A project that stays is watched again.
-	removal.Released(func() { s.sourceWatch.ScheduleSourceWatch(context.WithoutCancel(ctx), id) })
+	removal.Released(func() { s.sourceWatch.ScheduleSourceWatchIfActive(context.WithoutCancel(ctx), id) })
 	if err != nil {
+		return err
+	}
+	dependents, err := s.recheck(ctx, removal, confirmed)
+	if err != nil {
+		return err
+	}
+	if ctx, err = removal.Gate.EnterPointOfNoReturn(ctx); err != nil {
 		return err
 	}
 	// Retiring a chat takes its lock, which a turn waiting for this project holds.
@@ -72,13 +81,19 @@ func (s *Removal) deleteProject(ctx context.Context, removal projectremoval.Remo
 			slog.WarnContext(ctx, "remove credential-file evidence after project delete", "project_id", id, "error", err)
 		}
 	}
+	var secretsErr error
 	if removeSecretValues != nil {
-		if err := removeSecretValues(); err != nil {
-			slog.WarnContext(ctx, "remove managed secrets after project delete", "project_id", id, "err", err)
-		}
+		secretsErr = removeSecretValues()
 	}
 	removal.Progress(wire.ProjectRemovalProgress{Phase: "files"})
 	s.finishProjectDeletion(ctx, id, dependents, removedRootPaths)
+	if secretsErr != nil {
+		slog.WarnContext(ctx, "remove managed secrets after project delete", "project_id", id, "err", secretsErr)
+		return &projectremoval.Failure{
+			Code:    wire.ApiErrorCodeProjectRemovalFailed,
+			Message: "The project was deleted, but some managed secrets could not be: " + secretsErr.Error(),
+		}
+	}
 	return nil
 }
 

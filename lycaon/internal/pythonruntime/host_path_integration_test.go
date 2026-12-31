@@ -156,20 +156,27 @@ func verifyAdmittedTmpAndSlashDualMount(t *testing.T, rt Runtime, backend Backen
 	tmpWS := newMemWorkspaceAdapter(map[string][]byte{"admitted.txt": []byte("from-admitted-tmp")})
 	slashWS := newMemWorkspaceAdapter(map[string][]byte{"root_marker.txt": []byte("from-slash-root")})
 
-	runOne := func(id string) error {
+	runOne := func(id, selfReady, peerReady string) error {
 		var out, errBuf bytes.Buffer
 		res, err := rt.Execute(context.Background(), Invocation{
 			ExecutionID: id,
 			Mode:        ModeCode,
 			CWD:         "/tmp",
-			Code: `import os
+			Code: `import os, time
 assert open("/tmp/admitted.txt").read() == "from-admitted-tmp"
 assert open("/root_marker.txt").read() == "from-slash-root"
 td = os.environ["TMPDIR"]
 assert td != "/tmp", f"private temp must not mount over /tmp: {td}"
+token = "` + id + `"
 p = os.path.join(td, "priv.txt")
-open(p, "w").write("private-ok")
-assert open(p).read() == "private-ok"
+open(p, "w").write(token)
+open("/tmp/` + selfReady + `", "w").write("ready")
+deadline = time.monotonic() + 5.0
+while not os.path.exists("/tmp/` + peerReady + `") and time.monotonic() < deadline:
+    time.sleep(0.01)
+assert os.path.exists("/tmp/` + peerReady + `"), "peer did not reach rendezvous"
+got = open(p).read()
+assert got == token, f"private temp file collided: got={got!r} want={token!r}"
 print("dual-mount-ok")
 `,
 			Mounts: []MountSpec{
@@ -190,8 +197,8 @@ print("dual-mount-ok")
 	}
 
 	errCh := make(chan error, 2)
-	go func() { errCh <- runOne("exec-concurrent-1-" + string(backend)) }()
-	go func() { errCh <- runOne("exec-concurrent-2-" + string(backend)) }()
+	go func() { errCh <- runOne("exec-concurrent-1-"+string(backend), "ready-1", "ready-2") }()
+	go func() { errCh <- runOne("exec-concurrent-2-"+string(backend), "ready-2", "ready-1") }()
 	for i := 0; i < 2; i++ {
 		if err := <-errCh; err != nil {
 			t.Fatalf("concurrent dual-mount execution failed: %v", err)

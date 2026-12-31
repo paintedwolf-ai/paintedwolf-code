@@ -19,7 +19,13 @@ import json
 import pathlib
 import sys
 from typing import Any, Mapping, Sequence
-from grounding.sidecar_results import failed_run, slot_divergence, wording_divergence, wording_invariance
+from grounding.sidecar_results import (
+    evaluate_run_result,
+    failed_run,
+    slot_divergence,
+    wording_divergence,
+    wording_invariance,
+)
 from grounding.inprocess_driver import (
     D1_EXPECTED_COMMIT,
     D1_EXPECTED_TREE,
@@ -335,6 +341,13 @@ def run_gb07_full_sidecar(
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
     passed_count = sum(1 for r in slot_results if r["passed"])
+    passed, _ = evaluate_run_result(
+        slot_count=len(slot_results),
+        passed_count=passed_count,
+        divergence_count=len(divergences_records),
+        wording_invariance_failures=len(invariance_failures),
+        dry_run=False,
+    )
     summary = {
         "card": "GB07",
         "run_id": run_id,
@@ -351,7 +364,7 @@ def run_gb07_full_sidecar(
         "failed_count": len(slot_results) - passed_count,
         "divergence_count": len(divergences_records),
         "wording_invariance_failures": len(invariance_failures),
-        "passed": passed_count == len(slot_results) and len(invariance_failures) == 0,
+        "passed": passed,
         "decision_045_note": "friction_units and worker_report_refusals are reported side by side and NEVER summed.",
         "run_manifest": manifest_dict,
         "wording_invariance": invariance,
@@ -440,7 +453,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
     )
 
-    inprocess_ok = True
+    inproc: dict[str, Any] | None = None
     if not args.sidecar_only and "G04" in args.parsed_families and args.shard == 0:
         inproc = run_gb07_inprocess(
             product_root=args.product_root,
@@ -450,14 +463,23 @@ def main(argv: list[str] | None = None) -> int:
             expected_tree=args.expected_tree,
         )
         summary["inprocess"] = inproc
-        inprocess_ok = bool(inproc["passed"])
-        summary["passed"] = bool(summary.get("passed", True)) and inprocess_ok
+
+    passed, exit_code = evaluate_run_result(
+        slot_count=int(summary.get("run_count", 0)),
+        passed_count=int(summary.get("passed_count", 0)),
+        divergence_count=int(summary.get("divergence_count", 0)),
+        wording_invariance_failures=int(summary.get("wording_invariance_failures", 0)),
+        inprocess=inproc,
+        dry_run=bool(summary.get("dry_run", args.dry_run)),
+    )
+    if inproc is not None:
+        summary["passed"] = passed
         (out_dir / "gb07-sidecar-summary.json").write_text(
             json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
         )
 
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if (summary["passed"] and inprocess_ok) else 1
+    return exit_code
 
 
 if __name__ == "__main__":

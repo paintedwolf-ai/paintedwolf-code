@@ -461,24 +461,35 @@ func (r *recordingBoardComparer) BoardComparison(_ context.Context, oldScan, new
 
 func TestCompareAssessmentMembersPairsByFolderAndScanner(t *testing.T) {
 	previous := []api.CodeScan{
-		{ID: "p1-a", CanonicalPath: "/repo/a", ScannerID: "sast"},
-		{ID: "p1-b", CanonicalPath: "/repo/b", ScannerID: "sast"},
+		{ID: "p1-a-sast", CanonicalPath: "/repo/a", ScannerID: "sast"},
+		{ID: "p1-a-sca", CanonicalPath: "/repo/a", ScannerID: "sca"},
+		{ID: "p1-b-sast", CanonicalPath: "/repo/b", ScannerID: "sast"},
 	}
 	current := []api.CodeScan{
-		{ID: "p2-b", CanonicalPath: "/repo/b", ScannerID: "sast"},
-		{ID: "p2-a", CanonicalPath: "/repo/a", ScannerID: "sast"},
+		{ID: "p2-b-sast", CanonicalPath: "/repo/b", ScannerID: "sast"},
+		{ID: "p2-a-sca", CanonicalPath: "/repo/a", ScannerID: "sca"},
+		{ID: "p2-a-sast", CanonicalPath: "/repo/a", ScannerID: "sast"},
 	}
 	comparer := &recordingBoardComparer{}
 	responses, ok := compareAssessmentMembers(t.Context(), comparer, previous, current)
-	if !ok || len(responses) != 2 {
-		t.Fatalf("compareAssessmentMembers = ok:%t len:%d, want true and 2", ok, len(responses))
+	if !ok || len(responses) != 3 {
+		t.Fatalf("compareAssessmentMembers = ok:%t len:%d, want true and 3", ok, len(responses))
 	}
-	want := [][2]string{{"p1-b", "p2-b"}, {"p1-a", "p2-a"}}
-	if len(comparer.pairs) != len(want) || comparer.pairs[0] != want[0] || comparer.pairs[1] != want[1] {
+	want := [][2]string{{"p1-b-sast", "p2-b-sast"}, {"p1-a-sca", "p2-a-sca"}, {"p1-a-sast", "p2-a-sast"}}
+	if len(comparer.pairs) != len(want) || comparer.pairs[0] != want[0] || comparer.pairs[1] != want[1] || comparer.pairs[2] != want[2] {
 		t.Fatalf("paired comparisons = %v, want %v", comparer.pairs, want)
 	}
 	// Missing folder in previous must not pair by scanner alone.
-	if _, ok := compareAssessmentMembers(t.Context(), comparer, previous[:1], current); ok {
+	if _, ok := compareAssessmentMembers(t.Context(), comparer, previous[:2], current); ok {
 		t.Fatal("compareAssessmentMembers paired unmatched folder by scanner alone")
+	}
+	// Different scanner on the same folder must not pair by folder alone.
+	wrongScanner := []api.CodeScan{
+		{ID: "p2-b-sast", CanonicalPath: "/repo/b", ScannerID: "sast"},
+		{ID: "p2-a-secret", CanonicalPath: "/repo/a", ScannerID: "secret"},
+		{ID: "p2-a-sast", CanonicalPath: "/repo/a", ScannerID: "sast"},
+	}
+	if _, ok := compareAssessmentMembers(t.Context(), comparer, previous, wrongScanner); ok {
+		t.Fatal("compareAssessmentMembers paired mismatched scanner on same folder")
 	}
 }

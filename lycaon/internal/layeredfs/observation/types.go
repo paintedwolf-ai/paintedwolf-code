@@ -193,16 +193,17 @@ type ScopeGenerationSnapshot struct {
 // VerificationBinding binds a verification receipt to checkpoint, observed sources,
 // attribution completeness, and enclosing scope source generation.
 type VerificationBinding struct {
-	ReceiptID                   string                  `json:"receipt_id"`
-	ViewID                      string                  `json:"view_id"`
-	CheckpointID                string                  `json:"checkpoint_id,omitempty"`
-	ObservedSources             []SourceObservation     `json:"observed_sources"`
-	ReadAttributionCompleteness AttributionCompleteness `json:"read_attribution_completeness"`
-	EnclosingScopeRoots         []string                `json:"enclosing_scope_roots"`
-	ScopeSourceGeneration       uint64                  `json:"scope_source_generation"`
-	RootSourceGenerations       map[string]uint64       `json:"root_source_generations,omitempty"`
-	RootWatchEpochs             map[string]WatchEpoch   `json:"root_watch_epochs,omitempty"`
-	BoundAt                     time.Time               `json:"bound_at"`
+	ReceiptID                   string                    `json:"receipt_id"`
+	ViewID                      string                    `json:"view_id"`
+	CheckpointID                string                    `json:"checkpoint_id,omitempty"`
+	ObservedSources             []SourceObservation       `json:"observed_sources"`
+	ReadAttributionCompleteness AttributionCompleteness   `json:"read_attribution_completeness"`
+	EnclosingScopeRoots         []string                  `json:"enclosing_scope_roots"`
+	ScopeSourceGeneration       uint64                    `json:"scope_source_generation"`
+	RootSourceGenerations       map[string]uint64         `json:"root_source_generations,omitempty"`
+	RootWatchEpochs             map[string]WatchEpoch     `json:"root_watch_epochs,omitempty"`
+	ChangedSinceStart           []layeredfs.QualifiedPath `json:"changed_since_start,omitempty"`
+	BoundAt                     time.Time                 `json:"bound_at"`
 }
 
 // ReceiptFreshnessResult reports whether a bound verification receipt remains fresh or is stale.

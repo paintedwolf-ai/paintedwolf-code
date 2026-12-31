@@ -80,12 +80,22 @@ export async function deliverDocumentCommand(client: LycaonClient | null, comman
   return document;
 }
 
-export async function resumeDocumentCommands(client: LycaonClient, document: EditorDocument, outbox: DocumentOutbox = documentOutbox(), recovered?: OutboxRecord[], read = () => outbox.read(document.id)): Promise<{ document: EditorDocument; records: OutboxRecord[] }> {
+export async function resumeDocumentCommands(
+  client: LycaonClient,
+  document: EditorDocument,
+  outbox: DocumentOutbox = documentOutbox(),
+  recovered?: OutboxRecord[],
+  read = () => outbox.read(document.id),
+  stopped: () => boolean = () => false,
+): Promise<{ document: EditorDocument; records: OutboxRecord[] }> {
   const records = recovered ?? await read();
   const commands = records.filter((record): record is PendingDocumentCommand =>
     record.kind === "command" && !record.historyBase)
     .sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.operationId.localeCompare(b.operationId));
+  let executed = false;
   for (const command of commands) {
+    if (stopped()) break;
+    executed = true;
     try {
       const response = await deliverDocumentCommand(client, command, outbox);
       if (response.revision >= document.revision) document = response;
@@ -93,5 +103,5 @@ export async function resumeDocumentCommands(client: LycaonClient, document: Edi
       if (!definitiveRejection(cause)) throw cause;
     }
   }
-  return { document, records: commands.length ? await read() : records };
+  return { document, records: executed && !stopped() ? await read() : records };
 }

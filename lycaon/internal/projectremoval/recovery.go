@@ -55,6 +55,7 @@ func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 		return row, err
 	}
 	o.settleManagedFiles(ctx, &row.Result)
+	passedPoint := row.Result.Progress != nil && row.Result.Progress.Phase != phasePreparing
 	row.Result.Progress = nil
 	if row.Result.RootID == "" {
 		row.Result.CleanupState = "interrupted"
@@ -64,6 +65,8 @@ func (o *Owner) replay(ctx context.Context, row record) (record, error) {
 	row.Result.Reason = reasons.stoppedRetained
 	if removed(row.Result) {
 		row.Result.Reason = reasons.stoppedRemoved
+	} else if passedPoint {
+		row.Result.Reason = reasons.stoppedPartial
 	}
 	row.conclude()
 	return row, o.Store.save(ctx, row)

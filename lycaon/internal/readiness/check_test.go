@@ -1,6 +1,9 @@
 package readiness
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +11,11 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 func granted(ports ...uint16) Access {
@@ -75,6 +82,19 @@ func TestCheckReportsWhatTheEndpointAnswered(t *testing.T) {
 		if got := HTTP(t.Context(), granted(port), "GET", url); got != (Result{Verdict: Silent}) {
 			t.Errorf("closed %s: request %+v", network, got)
 		}
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if got := TCP(canceledCtx, granted(port), host, port); got != (Result{Verdict: Unknown}) {
+			t.Errorf("canceled %s: connection %+v, want Unknown", network, got)
+		}
+		if got := HTTP(canceledCtx, granted(port), "GET", url); got != (Result{Verdict: Unknown}) {
+			t.Errorf("canceled %s: request %+v, want Unknown", network, got)
+		}
+		expiredCtx, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+		if got := HTTP(expiredCtx, granted(port), "GET", url); got != (Result{Verdict: Unknown}) {
+			t.Errorf("expired %s: request %+v, want Unknown", network, got)
+		}
+		cancelExpired()
 	}
 	if got := TCP(t.Context(), granted(80), "192.0.2.1", 80); got.Verdict != OutOfReach {
 		t.Errorf("connection outside loopback: %+v", got)
@@ -86,5 +106,21 @@ func TestCheckReportsWhatTheEndpointAnswered(t *testing.T) {
 	}
 	if got := TCP(t.Context(), granted(80), "name.invalid", 80); got.Verdict != Unknown {
 		t.Errorf("unresolvable name: %+v", got)
+	}
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"wrapped cancel", fmt.Errorf("dial: %w", context.Canceled), true},
+		{"wrapped deadline", fmt.Errorf("dial: %w", context.DeadlineExceeded), true},
+		{"wrapped descriptor capacity", fmt.Errorf("dial: %w", descriptors.ErrCapacity), true},
+		{"connection refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, false},
+		{"ordinary refusal", errors.New("connection refused"), false},
+	} {
+		if got := undecided(tc.err); got != tc.want {
+			t.Errorf("undecided(%s) = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

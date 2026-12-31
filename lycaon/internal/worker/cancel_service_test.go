@@ -171,14 +171,14 @@ func expireRuntimeRelease(q *SQLQueue, poller *LocalWorkerPoller) {
 }
 
 func TestAbortBoundsSlowWorkerAndPollerSettlesLateExit(t *testing.T) {
-	for name, abort := range map[string]func(context.Context, *CancelService) error{
-		"chat with a limit": func(ctx context.Context, svc *CancelService) error {
+	for name, abort := range map[string]func(context.Context, *CancelService, string) error{
+		"chat with a limit": func(ctx context.Context, svc *CancelService, _ string) error {
 			ctx, cancel := context.WithTimeout(ctx, time.Hour)
 			defer cancel()
 			return svc.AbortAllWorkers(ctx, "parent", testdbseed.DefaultProjectID, "user stopped")
 		},
-		"project": func(ctx context.Context, svc *CancelService) error {
-			return svc.AbortWorkersForProject(ctx, testdbseed.DefaultProjectID, "project deletion")
+		"project": func(ctx context.Context, svc *CancelService, job string) error {
+			return svc.AbortWorkerJobs(ctx, testdbseed.DefaultProjectID, []string{job}, "project deletion")
 		},
 	} {
 		t.Run(name, func(t *testing.T) { requireAbortBoundsSlowWorker(t, abort) })
@@ -203,7 +203,7 @@ func TestAbortOfAChatWaitsWithoutALimitOfItsOwn(t *testing.T) {
 	}
 }
 
-func requireAbortBoundsSlowWorker(t *testing.T, abort func(context.Context, *CancelService) error) {
+func requireAbortBoundsSlowWorker(t *testing.T, abort func(context.Context, *CancelService, string) error) {
 	t.Helper()
 	q := cancellationQueue(t)
 	exec := &slowUnwindingExecutor{
@@ -219,10 +219,10 @@ func requireAbortBoundsSlowWorker(t *testing.T, abort func(context.Context, *Can
 	<-exec.started
 
 	svc := &CancelService{Queue: q, Tasks: q.reads}
-	testutil.FailErr(t, "abort with release timeout", abort(t.Context(), svc))
+	testutil.FailErr(t, "abort with release timeout", abort(t.Context(), svc, id))
 
 	// A second sweep after timeout returns immediately without blocking or finalizing early.
-	testutil.FailErr(t, "repeat the abort after timeout", abort(t.Context(), svc))
+	testutil.FailErr(t, "repeat the abort after timeout", abort(t.Context(), svc, id))
 
 	// While the worker goroutine is still unwinding, the job remains running with
 	// cancellation requested and maintenance does not block or double-settle it.

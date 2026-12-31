@@ -53,6 +53,12 @@ func TestI13ForcedDetachLeavesNoRootDependents(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
+	// A forced removal ends only work that the caller has seen named.
+	missing, err := contractfixture.SettleRemoval(t.Context(), h.Server, project.ID, wire.ProjectRemovalRequest{RootID: rootID, Force: true})
+	testutil.FailErr(t, "force without digest", err)
+	if missing.RootState != "retained" || missing.FailureCode != string(wire.ApiErrorCodeRootBusy) || missing.DependentsDigest == "" {
+		t.Fatalf("force without digest = %+v", missing)
+	}
 	if removal := contractfixture.RemoveRoot(t, h.Server, project.ID, rootID, true); removal.RootState != "removed" {
 		t.Fatalf("force detach = %+v", removal)
 	}
@@ -283,6 +289,16 @@ func TestForcedDetachDigestBindingRejectsChangedDependentsBeforeSideEffects(t *t
 	h.Server.ServeHTTP(emptyW, emptyReq)
 	if emptyW.Code != http.StatusBadRequest {
 		t.Fatalf("empty dependents_digest status = %d want 400; body=%s", emptyW.Code, emptyW.Body.String())
+	}
+
+	// Forced removal without dependents_digest while dependents exist fails closed with root_busy.
+	noDigest, err := contractfixture.SettleRemoval(ctx, h.Server, project.ID, wire.ProjectRemovalRequest{RootID: rootID, Force: true})
+	testutil.FailErr(t, "removal without a digest", err)
+	if noDigest.RootState != "retained" || noDigest.FailureCode != "root_busy" || noDigest.DependentsDigest != digest1 {
+		t.Fatalf("no-digest forced removal = %+v want retained and root_busy", noDigest)
+	}
+	if got, ok := h.Workers.Tasks.Get("job-reviewed-1"); !ok || got.Status != wire.WorkerStatusRunning {
+		t.Fatalf("worker job-reviewed-1 status = %+v (ok=%v), want still running after no-digest force reject", got, ok)
 	}
 
 	// A new dependent arrives after review and before forced admission.

@@ -42,6 +42,6 @@ func (m *Asks) ReconcileCoordinatorAskProjection(ctx context.Context, sessionID 
 		}
 	}
 	if ask.State == runstate.CoordinatorAskAnswered {
-		m.Cards.StampFeedbackAnswer(ctx, sessionID, ask.RunID, ask.ID, ask.Response, ask.ResolvedByPersonID)
+		m.Cards.StampFeedbackAnswer(ctx, sessionID, ask.RunID, ask.ID, runstate.AnnouncementMessageID(ask.RunID, ask.ID), ask.Response, ask.ResolvedByPersonID)
 	}
 }

@@ -135,6 +135,7 @@ const clientInvocations: Record<ClientMethod, ClientInvocation> = {
   assessProjectRemoval: (c) => c.assessProjectRemoval("p1"),
   createProjectRemoval: (c) => c.createProjectRemoval("p1", empty()),
   getProjectRemoval: (c) => c.getProjectRemoval("p1", "op1"),
+  cancelProjectRemoval: (c) => c.cancelProjectRemoval("p1", "op1"),
   promoteProject: (c) => c.promoteProject("p1", empty()),
   cancelProjectPromotion: (c) => c.cancelProjectPromotion("p1"),
   cloneProject: (c) => c.cloneProject(empty()),
@@ -326,8 +327,8 @@ const clientInvocations: Record<ClientMethod, ClientInvocation> = {
   getProjectSourceRevisionReview: (c) => c.getProjectSourceRevisionReview("p1", { rootId: "r1", afterCommit: "abc123" }),
   listProjectSourceWalk: (c) => c.listProjectSourceWalk("p1"),
   listProjectSourceVersions: (c) => c.listProjectSourceVersions("p1", { fileId: "f1" }),
-  restoreProjectSourceVersion: (c) => c.restoreProjectSourceVersion("p1", "v1", empty()),
-  restoreProjectSourceCommitState: (c) => c.restoreProjectSourceCommitState("p1", "abc123", empty()),
+  restoreProjectSourceVersion: (c) => c.restoreProjectSourceVersion("p1", "v1", empty(), undefined, { checkoutTarget: "project" }),
+  restoreProjectSourceCommitState: (c) => c.restoreProjectSourceCommitState("p1", "abc123", empty(), undefined, { checkoutTarget: "project" }),
   getFileBriefing: (c) => c.getFileBriefing("p1", { path: "a.ts", root_id: "r1", presentation: "current" } as never),
   requestFileBriefing: (c) => c.requestFileBriefing("p1", empty()),
   completeProjectSourcePresentation: (c) => c.completeProjectSourcePresentation("p1", empty()),
@@ -347,23 +348,23 @@ const clientInvocations: Record<ClientMethod, ClientInvocation> = {
   getProjectSource: (c) => c.getProjectSource("p1", "a.ts"),
   getProjectSourceFormatSettings: (c) => c.getProjectSourceFormatSettings("p1", "a.ts", "r1"),
   getProjectSourceRaw: (c) => c.getProjectSourceRaw("p1", "a.ts", {}),
-  replaceProjectSource: (c) => c.replaceProjectSource("p1", empty()),
-  makeProjectSourceEditable: (c) => c.makeProjectSourceEditable("p1", empty()),
+  replaceProjectSource: (c) => c.replaceProjectSource("p1", empty(), undefined, { checkoutTarget: "project" }),
+  makeProjectSourceEditable: (c) => c.makeProjectSourceEditable("p1", empty(), undefined, { checkoutTarget: "project" }),
   getSourceWorkspace: (c) => c.getSourceWorkspace("p1"),
   openChatLocationFile: (c) => c.openChatLocationFile("p1", "loc1", empty()),
   openOutsideFile: (c) => c.openOutsideFile("p1", empty()),
   updateSourceChatLocation: (c) => c.updateSourceChatLocation("p1", "loc1", empty()),
-  createProjectSourceEntry: (c) => c.createProjectSourceEntry("p1", opBody()),
+  createProjectSourceEntry: (c) => c.createProjectSourceEntry("p1", opBody(), undefined, { checkoutTarget: "project" }),
   listSourceOperations: (c) => c.listSourceOperations("p1"),
   getSourceOperation: (c) => c.getSourceOperation("p1", "op1"),
   cancelSourceOperation: (c) => c.cancelSourceOperation("p1", "op1"),
   retrySourceOperation: (c) => c.retrySourceOperation("p1", "op1"),
   getProjectSourceHistory: (c) => c.getProjectSourceHistory("p1"),
-  undoProjectSourceHistory: (c) => c.undoProjectSourceHistory("p1", opBody()),
-  redoProjectSourceHistory: (c) => c.redoProjectSourceHistory("p1", opBody()),
-  renameProjectSource: (c) => c.renameProjectSource("p1", opBody()),
-  copyProjectSource: (c) => c.copyProjectSource("p1", opBody()),
-  deleteProjectSource: (c) => c.deleteProjectSource("p1", "a.ts", { operationId: "op1" }),
+  undoProjectSourceHistory: (c) => c.undoProjectSourceHistory("p1", opBody(), undefined, { checkoutTarget: "project" }),
+  redoProjectSourceHistory: (c) => c.redoProjectSourceHistory("p1", opBody(), undefined, { checkoutTarget: "project" }),
+  renameProjectSource: (c) => c.renameProjectSource("p1", opBody(), undefined, { checkoutTarget: "project" }),
+  copyProjectSource: (c) => c.copyProjectSource("p1", opBody(), undefined, { checkoutTarget: "project" }),
+  deleteProjectSource: (c) => c.deleteProjectSource("p1", "a.ts", { operationId: "op1", checkoutTarget: "project" }),
   getProjectSourceIndex: (c) => c.getProjectSourceIndex("p1"),
   searchProjectSource: (c) => c.searchProjectSource("p1", "needle"),
   listProjectSourceSymbols: (c) => c.listProjectSourceSymbols("p1", "a.ts"),
@@ -500,5 +501,45 @@ describe("client-impl observed request contract", () => {
     const validOtherOperation = assertOperationRequest("/v1/projects/p1/source", "DELETE");
     expect(validOtherOperation).toBe(API_OPERATIONS.deleteProjectSource);
     expect(validOtherOperation).not.toBe(API_OPERATIONS.renameProjectSource);
+  });
+
+  it("transmits base_sha256 on deleteProjectSource when a reviewed digest is supplied", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        urls.push(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "token",
+    });
+
+    await client.deleteProjectSource("p1", "a.ts", {
+      checkoutTarget: "project",
+      operationId: "op-digest",
+      baseSha256: "deadbeef0123456789",
+    });
+    await client.deleteProjectSource("p1", "b.ts", {
+      checkoutTarget: "project",
+      operationId: "op-nodigest",
+    });
+
+    expect(urls).toHaveLength(2);
+    const withDigest = new URL(urls[0]!);
+    expect(withDigest.pathname).toBe("/v1/projects/p1/source");
+    expect(withDigest.searchParams.get("base_sha256")).toBe("deadbeef0123456789");
+    expect(withDigest.searchParams.get("operation_id")).toBe("op-digest");
+    assertOperationQuery(withDigest.pathname + withDigest.search, "DELETE");
+
+    const withoutDigest = new URL(urls[1]!);
+    expect(withoutDigest.searchParams.has("base_sha256")).toBe(false);
+    assertOperationQuery(withoutDigest.pathname + withoutDigest.search, "DELETE");
   });
 });

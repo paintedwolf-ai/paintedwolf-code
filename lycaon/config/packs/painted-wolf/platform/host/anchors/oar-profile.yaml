@@ -656,6 +656,45 @@ host_facts:
  - name: paintedwolf.changes_waiting
    type: list<string>
    diagnostic: true
+ - name: paintedwolf.change_after_stop
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_by_schema_object
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_conflict_clause
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_ask_mode
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_in_background
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_not_permitted
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_row_unknown
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.change_value_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_accepts
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_trigger
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.plan_row_id
+   type: string
+   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
@@ -678,6 +717,48 @@ host_facts:
    type: int
    diagnostic: true
  - name: paintedwolf.database_limit_seconds
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_analysis
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_limit_database_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_databases
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_links
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_memory_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_name_bytes
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_objects
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_output_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_rows
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_script_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_session_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_statement_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_statements
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_value_kib
    type: int
    diagnostic: true
  - name: paintedwolf.database_objects
@@ -818,6 +899,12 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.database_write
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_command_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_command_refused
    type: bool
    diagnostic: true
  - name: paintedwolf.records_example
@@ -2569,6 +2656,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.state
    type: string
+   diagnostic: true
+ - name: paintedwolf.version_binary
+   type: bool
    diagnostic: true
  - name: paintedwolf.status
    type: string

@@ -66,14 +66,18 @@ async function mount(count = 200001) {
   return { ...mounted, fixture, scroll, navigate, selection, setVisible, setRevision, setActive };
 }
 
-function paintedRows(scroll: HTMLElement) {
-  flushScrollportFrameForTests(scroll);
+function paintedRowTop(scroll: HTMLElement, row: HTMLElement): number {
   const inner = scroll.querySelector<HTMLElement>(".den-files-tree-virtual__inner")!;
   const transform = inner.style.transform && (writtenTransforms.get(inner.style) ?? inner.style.transform);
   const shift = Number.parseFloat(transform.slice("translateY(".length)) || 0;
+  const offset = Number.parseFloat(row.style.getPropertyValue("--den-files-row-offset"));
+  return shift + offset - scroll.scrollTop;
+}
+
+function paintedRows(scroll: HTMLElement) {
+  flushScrollportFrameForTests(scroll);
   return [...scroll.querySelectorAll<HTMLElement>(".den-files-tree-virtual__row")].flatMap(row => {
-    const offset = Number.parseFloat(row.style.getPropertyValue("--den-files-row-offset"));
-    const top = shift + offset - scroll.scrollTop;
+    const top = paintedRowTop(scroll, row);
     const path = row.querySelector<HTMLElement>("[data-path]")?.dataset.path;
     return path && top + 26 > 0 && top < 300 ? [{ index: rank(path), top }] : [];
   }).sort((a, b) => a.top - b.top);
@@ -253,13 +257,26 @@ it("locates an uncached expanded target without rebuilding or rebasing the prese
 });
 
 it("animates scroll to center a newly revealed file when disclosing a closed folder", async () => {
-  const fixture = treeViewFixture([
+  const collapsedRows = [
     treeRow(".", "directory", true),
     ...Array.from({ length: 20 }, (_, i) => treeRow(`top-${i}.ts`)),
     treeRow("folder", "directory", false),
+    ...Array.from({ length: 30 }, (_, i) => treeRow(`bottom-${i}.ts`)),
+  ];
+  const expandedRows = [
+    treeRow(".", "directory", true),
+    ...Array.from({ length: 20 }, (_, i) => treeRow(`top-${i}.ts`)),
+    treeRow("folder", "directory", true),
     treeRow("folder/target.ts"),
     ...Array.from({ length: 30 }, (_, i) => treeRow(`bottom-${i}.ts`)),
-  ]);
+  ];
+  const fixture = treeViewFixture(collapsedRows);
+  fixture.update((command) => {
+    // The host opens the folders above a revealed file.
+    if (command.kind === "reveal" && command.address.path === "folder/target.ts") {
+      fixture.rows(expandedRows);
+    }
+  });
   const [active] = createSignal<{ rootId: string; path: string; revision: number } | null>(null);
   const [revision] = createSignal(0);
   let scroll!: HTMLDivElement;
@@ -280,6 +297,7 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
         createEntry={async (_kind, _root, path) => path} onReady={tree => { reveal = tree.revealPath; }} />
     </div><div data-files-tree-sticky-host /></div>);
   await waitFor(() => expect(scroll.querySelector('[data-path="top-1.ts"]')).not.toBeNull());
+  expect(scroll.querySelector('[data-path="folder/target.ts"]')).toBeNull();
   expect(scroll.scrollTop).toBe(0);
 
   const samples: number[] = [];
@@ -290,9 +308,19 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
     reveal("r1", "folder/target.ts", false);
     await waitFor(() => expect(scroll.querySelector('[data-path="folder/target.ts"]')).not.toBeNull());
     await waitFor(() => expect(scroll.scrollTop).toBeGreaterThan(0));
-    await elapse(150);
+    await elapse(400);
   } finally { cancelAnimationFrame(frame); }
+  expect(fixture.commands).toContainEqual({ kind: "reveal", address: { root_id: "r1", path: "folder/target.ts" } });
   expect(samples.filter(s => s > 0).length).toBeGreaterThan(3);
+  flushScrollportFrameForTests(scroll);
+  const targetRow = scroll
+    .querySelector<HTMLElement>('[data-path="folder/target.ts"]')
+    ?.closest<HTMLElement>(".den-files-tree-virtual__row");
+  expect(targetRow).not.toBeNull();
+  const top = paintedRowTop(scroll, targetRow!);
+  expect(Number.isFinite(top)).toBe(true);
+  expect(top).toBeGreaterThanOrEqual(0);
+  expect(top + 26).toBeLessThanOrEqual(scroll.clientHeight);
 });
 
 it.each([0, 700])("keeps painted rows at the browser's landed offset when a reveal write is clamped to %s", async limit => {

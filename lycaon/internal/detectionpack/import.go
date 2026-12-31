@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -121,21 +120,16 @@ func importPackWithHook(configDir string, contributed []Pack, req ImportRequest,
 }
 
 func applyImportDuplicatePolicy(configDir string, contributed []Pack, candidate Pack) (Pack, error) {
-	current, err := LoadCatalog(Input{ConfigDir: configDir, Contributed: contributed})
-	if err != nil {
-		return Pack{}, err
-	}
-	packs := make([]Pack, 0, len(current.Packs)+1)
-	for _, pack := range current.Packs {
-		if pack.ID != candidate.ID {
-			packs = append(packs, pack)
-		}
-	}
-	packs = append(packs, candidate)
-	sort.Slice(packs, func(i, j int) bool { return packs[i].ID < packs[j].ID })
-	_ = markDuplicateRuleIDs(packs)
+	packs, _ := mergePacksInPrecedenceOrder(Input{ConfigDir: configDir, Contributed: contributed}, &candidate)
+	warnings := markDuplicateRuleIDs(packs)
+	prefix := "pack " + candidate.ID + " "
 	for _, pack := range packs {
 		if pack.ID == candidate.ID {
+			for _, w := range warnings {
+				if strings.HasPrefix(w, prefix) {
+					pack.LoadWarnings = append(pack.LoadWarnings, w)
+				}
+			}
 			return pack, nil
 		}
 	}

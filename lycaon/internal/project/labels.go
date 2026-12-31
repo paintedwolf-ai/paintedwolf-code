@@ -12,6 +12,7 @@ import (
 
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var (
@@ -29,7 +30,7 @@ var (
 )
 
 // MaxRootDisplayLabelRunes limits root labels.
-const MaxRootDisplayLabelRunes = 64
+const MaxRootDisplayLabelRunes = api.UpdateProjectRootRequestLabelMaxLength
 
 // ErrInvalidRootLabel marks an invalid root label.
 var ErrInvalidRootLabel = errors.New("invalid root label")

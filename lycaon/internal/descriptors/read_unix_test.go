@@ -14,23 +14,33 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
-type cancelNoticeContext struct {
-	context.Context
-	mu         sync.Mutex
-	calls      int
-	registered chan struct{}
-}
-
-func (c *cancelNoticeContext) Done() <-chan struct{} {
-	c.mu.Lock()
-	c.calls++
-	if c.calls == 2 {
-		close(c.registered)
+// waitForBlockingPoll hooks the poll so the test acts only after waitFDReadable
+// has passed its pre-poll ctx.Err()/scopeCtx.Err() checks and is entering
+// unix.Poll(fds, -1). It returns a channel closed on entry and a channel that
+// receives the revents observed when poll(2) wakes.
+func waitForBlockingPoll(t *testing.T) (entering <-chan struct{}, woke <-chan [2]int16, restore func()) {
+	t.Helper()
+	enterCh := make(chan struct{})
+	wokeCh := make(chan [2]int16, 1)
+	var once, restoreOnce sync.Once
+	restore = func() {
+		restoreOnce.Do(func() { testHookBeforePoll, testHookAfterPoll = nil, nil })
 	}
-	c.mu.Unlock()
-	return c.Context.Done()
+	testHookBeforePoll = func() { once.Do(func() { close(enterCh) }) }
+	testHookAfterPoll = func(fds []unix.PollFd) {
+		if len(fds) != 2 {
+			return
+		}
+		select {
+		case wokeCh <- [2]int16{fds[0].Revents, fds[1].Revents}:
+		default:
+		}
+	}
+	t.Cleanup(restore)
+	return enterCh, wokeCh, restore
 }
 
 func TestReadFileContextAndFileReadyAfterExternalInheritance(t *testing.T) {
@@ -49,20 +59,24 @@ func TestReadFileContextAndFileReadyAfterExternalInheritance(t *testing.T) {
 	}
 
 	// Canceled read interrupts without consuming subsequent bytes.
-	baseCtx, cancel := context.WithCancel(t.Context())
+	entering, woke, restore := waitForBlockingPoll(t)
+	readCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	readCtx := &cancelNoticeContext{Context: baseCtx, registered: make(chan struct{})}
 	errCh := make(chan error, 1)
 	go func() {
 		var b [1]byte
 		_, rerr := ReadFileContext(readCtx, context.Background(), r, b[:])
 		errCh <- rerr
 	}()
-	<-readCtx.registered
+	<-entering
 	cancel()
 	if rerr := <-errCh; !errors.Is(rerr, context.Canceled) {
 		t.Fatalf("blocked ReadFileContext = %v, want context.Canceled", rerr)
 	}
+	if revents := <-woke; revents[1] == 0 {
+		t.Fatalf("poll did not wake via cancel pipe: revents=%v", revents)
+	}
+	restore()
 
 	// Buffered bytes: FileReady is true without consuming bytes, and ReadFileContext reads them.
 	_, err = w.WriteString("hi")
@@ -113,25 +127,29 @@ func TestReadFileContextEdgeCases(t *testing.T) {
 	}
 
 	// Blocked read wakes when scopeCtx is canceled.
-	scopeBase, cancelScope := context.WithCancel(t.Context())
+	scopeEntering, scopeWoke, restoreScope := waitForBlockingPoll(t)
+	scopeCtx, cancelScope := context.WithCancel(t.Context())
 	defer cancelScope()
-	scopeCtx := &cancelNoticeContext{Context: scopeBase, registered: make(chan struct{})}
 	scopeErrCh := make(chan error, 1)
 	go func() {
 		var b [1]byte
 		_, rerr := ReadFileContext(context.Background(), scopeCtx, r, b[:])
 		scopeErrCh <- rerr
 	}()
-	<-scopeCtx.registered
+	<-scopeEntering
 	cancelScope()
 	if rerr := <-scopeErrCh; !errors.Is(rerr, io.EOF) {
 		t.Fatalf("blocked read canceled by scopeCtx = %v, want io.EOF", rerr)
 	}
+	if revents := <-scopeWoke; revents[1] == 0 {
+		t.Fatalf("poll did not wake via scope cancel pipe: revents=%v", revents)
+	}
+	restoreScope()
 
 	// Blocked read wakes when bytes arrive on the pipe.
-	dataBase, cancelData := context.WithCancel(t.Context())
+	dataEntering, dataWoke, restoreData := waitForBlockingPoll(t)
+	dataCtx, cancelData := context.WithCancel(t.Context())
 	defer cancelData()
-	dataCtx := &cancelNoticeContext{Context: dataBase, registered: make(chan struct{})}
 	dataRes := make(chan string, 1)
 	go func() {
 		var b [4]byte
@@ -142,12 +160,16 @@ func TestReadFileContextEdgeCases(t *testing.T) {
 		}
 		dataRes <- string(b[:n])
 	}()
-	<-dataCtx.registered
+	<-dataEntering
 	_, err = w.WriteString("ok")
 	testutil.FailErr(t, "write wake bytes", err)
 	if got := <-dataRes; got != "ok" {
 		t.Fatalf("blocked read data = %q, want %q", got, "ok")
 	}
+	if revents := <-dataWoke; revents[0] == 0 {
+		t.Fatalf("poll did not wake via data descriptor: revents=%v", revents)
+	}
+	restoreData()
 
 	// Closed descriptor returns false for FileReady and an error for ReadFileContext.
 	testutil.FailErr(t, "close reader", r.Close())

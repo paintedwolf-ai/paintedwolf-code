@@ -238,7 +238,7 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 // reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
 	source := req.Facts.LastResultID
-	latest, replay, err := s.current(ctx, req.Actor, req.WorkerID, &source)
+	latest, replayed, err := s.current(ctx, req.Actor, req.WorkerID, &replay{source: source, since: req.Facts.UndoneAt})
 	if err != nil {
 		return Binding{}, err
 	}
@@ -246,8 +246,8 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	if sel.FromCheckpoint != "" && req.Facts.HasUnlandedBase() {
 		prepBaseResultID = req.Facts.BaseResultID
 	}
-	if latest.BindingGeneration > req.Facts.Generation && !replay {
-		latest, replay, err = s.current(ctx, req.Actor, req.WorkerID, nil)
+	if latest.BindingGeneration > req.Facts.Generation && !replayed {
+		latest, replayed, err = s.current(ctx, req.Actor, req.WorkerID, nil)
 		if err != nil {
 			return Binding{}, err
 		}
@@ -268,7 +268,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	// The facts call a lane lost; a lane recorded since they were read is not.
 	lost := req.Facts.LaneLost && latest.BindingGeneration == req.Facts.Generation
-	if replay && !lost && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
+	if replayed && !lost && latest.BaseResultID == prepBaseResultID && latest.StartLeftOut == req.Facts.StartLeftOut {
 		matched, priorRoots, err := LaneMatchesRoots(latest.PreparationRef, targetRoots)
 		if err != nil {
 			return Binding{}, workspaceMismatchForReadErr(latest.PreparationRef, targetRoots, err)
@@ -313,14 +313,18 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
 
+// replay names the switch a recorded preparation already made: one for the
+// source result, no older than since.
+type replay struct{ source, since string }
+
 // current checks the folder before handing out a recorded preparation.
 // A switch only needs the previous generation unless it replays a commit.
-func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *string) (workerrecords.PreparationRecord, bool, error) {
+func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *replay) (workerrecords.PreparationRecord, bool, error) {
 	prep, ok, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil || !ok {
 		return workerrecords.PreparationRecord{}, false, err
 	}
-	if replayOf != nil && (*replayOf == "" || prep.SourceResultID != *replayOf) {
+	if replayOf != nil && (replayOf.source == "" || prep.SourceResultID != replayOf.source || prep.CreatedAt < replayOf.since) {
 		return workerrecords.PreparationRecord{BindingGeneration: prep.BindingGeneration}, false, nil
 	}
 	if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {

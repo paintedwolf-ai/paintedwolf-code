@@ -3,6 +3,7 @@ package extpacks
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -162,6 +163,25 @@ func (e *EffectiveCatalog) InspectContributions(unitID string) []UnitContributio
 		return nil
 	}
 	return append([]UnitContribution(nil), u.Contributions...)
+}
+
+// UnitWithheld reports whether an installed pack provides unitID although the
+// catalog does not load it: the unit is off or in conflict, or its pack does
+// not contribute.
+func (e *EffectiveCatalog) UnitWithheld(unitID string) bool {
+	if e == nil || e.HasLoaded(unitID) {
+		return false
+	}
+	if len(e.InspectContributions(unitID)) > 0 {
+		return true
+	}
+	if e.input == nil {
+		return false
+	}
+	return slices.ContainsFunc(e.input.Packs, func(pack PackContent) bool {
+		return !e.PackContributed(pack.Pack.ID) &&
+			slices.ContainsFunc(pack.Units, func(unit InventoriedUnit) bool { return unit.ID == unitID })
+	})
 }
 
 // BootError rejects an incoherent platform or OAR policy set.

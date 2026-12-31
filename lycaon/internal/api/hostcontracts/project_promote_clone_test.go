@@ -300,6 +300,7 @@ func TestTryRunAndRecoverContinueCanceledPromotionInsteadOfSaving(t *testing.T) 
 			if !got.IsDraft || got.Promotion == nil || got.LeftoverDraftPath == "" {
 				t.Fatalf("project after refused cancel = %#v", got)
 			}
+			assertLeftoverKeepsTheirFile(t, got.LeftoverDraftPath, dest)
 			testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
 			if via == "try_run" {
 				promotion.TryRunPromotion(ctx, p.ID)
@@ -361,6 +362,7 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	if got.LeftoverDraftPath == "" {
 		t.Fatal("expected leftover_draft_path to name preserved copy")
 	}
+	assertLeftoverKeepsTheirFile(t, got.LeftoverDraftPath, dest)
 
 	// Clearing the preserved copy lets TryRunPromotion finish the cancel even while busy.
 	testutil.FailErr(t, "remove named prepared copy", os.RemoveAll(got.LeftoverDraftPath))
@@ -369,6 +371,22 @@ func TestCanceledPromotionOnBusyProjectNeverReportsWaitingForAndShowsReason(t *t
 	after := readProject(t, srv, p.ID)
 	if !after.IsDraft || after.Promotion != nil || after.LeftoverDraftPath != "" {
 		t.Fatalf("project after cancel on busy project = %#v want canceled draft", after)
+	}
+}
+
+// assertLeftoverKeepsTheirFile checks that a refused cancel put the empty chosen
+// folder back and that the folder it names holds the changed copy.
+func assertLeftoverKeepsTheirFile(t *testing.T, leftover, dest string) {
+	t.Helper()
+	entries, err := os.ReadDir(dest)
+	testutil.FailErr(t, "read the chosen folder after the refused cancel", err)
+	if len(entries) != 0 {
+		t.Fatalf("chosen folder %s after the refused cancel holds %v, want it empty", dest, entries)
+	}
+	kept, err := os.ReadFile(filepath.Join(leftover, "theirs.txt"))
+	testutil.FailErr(t, "read changed copy at "+leftover, err)
+	if string(kept) != "keep" {
+		t.Fatalf("changed copy = %q, want keep", kept)
 	}
 }
 
@@ -504,11 +522,25 @@ func TestSaveThatEndedOnAStoreFailureCanBeRetriedOrCanceled(t *testing.T) {
 				w := httptest.NewRecorder()
 				srv.ServeHTTP(w, contractfixture.NewAuthedRequest(http.MethodDelete, "/v1/projects/"+p.ID+"/promotion", nil))
 				got = readProject(t, srv, p.ID)
-				if committed := got.Promotion != nil; committed == got.IsDraft || (w.Code == http.StatusNoContent) == committed {
-					t.Fatalf("cancel status = %d, project = %#v", w.Code, got.Promotion)
-				}
-				if !got.IsDraft {
+				wantCommitted := write == "intent deleted"
+				if wantCommitted {
+					if w.Code != http.StatusConflict || got.IsDraft || got.Promotion == nil {
+						t.Fatalf("post-commit cancel status = %d, isDraft = %t, promotion = %#v, want 409 non-draft with promotion", w.Code, got.IsDraft, got.Promotion)
+					}
+					savedBytes, err := os.ReadFile(filepath.Join(destination, "idea.txt"))
+					testutil.FailErr(t, "read committed destination bytes", err)
+					if string(savedBytes) != "idea" {
+						t.Fatalf("committed destination bytes = %q, want %q", savedBytes, "idea")
+					}
 					return
+				}
+				if w.Code != http.StatusNoContent || !got.IsDraft || got.Promotion != nil {
+					t.Fatalf("pre-commit cancel status = %d, isDraft = %t, promotion = %#v, want 204 draft with nil promotion", w.Code, got.IsDraft, got.Promotion)
+				}
+				draftBytes, err := os.ReadFile(filepath.Join(p.Roots[0].Path, "idea.txt"))
+				testutil.FailErr(t, "read draft bytes after cancel", err)
+				if string(draftBytes) != "idea" {
+					t.Fatalf("draft bytes after cancel = %q, want %q", draftBytes, "idea")
 				}
 				_, err = srv.Admin.Project.Promotion.PromotionEngine().Create(t.Context(), p.ID, destination, false)
 				testutil.FailErr(t, "queue another save", err)

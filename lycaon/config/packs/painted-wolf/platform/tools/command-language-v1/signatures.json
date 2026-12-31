@@ -285,6 +285,6 @@
       }
     ],
     "bom_only": "A complete UTF-8 BOM with no text identifies UTF-8 Unicode text with BOM; UTF-16 BOM alone identifies empty UTF-16 text. A one-byte partial BOM is opaque data.",
-    "structural_validation": "ELF minimum16 bytes with valid class/data/version; Mach-O fixed32/64 header sizes; PE e_lfanew unsigned little-endian at60, bounded <=1MiB and PE signature plus COFF20; invalid offset is data. SQLite exact16-byte header. No full payload validity claim."
+    "structural_validation": "ELF minimum16 bytes with valid class/data/version; Mach-O fixed32/64 header sizes; PE e_lfanew unsigned little-endian at60, bounded <=64KiB and PE signature plus COFF20; invalid offset is data. SQLite exact16-byte header. No full payload validity claim."
   }
 }

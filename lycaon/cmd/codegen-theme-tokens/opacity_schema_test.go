@@ -63,7 +63,19 @@ func TestAuthorSchemaOpacityMatchesCompilerPlanes(t *testing.T) {
 			re, err := regexp.Compile(pat)
 			testutil.FailErr(t, "compile pattern for "+plane, err)
 
-			for _, valid := range []string{"#ffffff", "#ffffffFf", "#fffffffF", "#ffffffFF", "#ffffffff"} {
+			for _, valid := range []string{
+				"#ffffff",
+				"#FFFFFF",
+				"#FEFEFE",
+				"#ffffffFf",
+				"#fffffffF",
+				"#ffffffFF",
+				"#ffffffff",
+				"#FFFFFFff",
+				"#FFFFFFFf",
+				"#FFFFFFfF",
+				"#FFFFFFFF",
+			} {
 				if !re.MatchString(valid) {
 					t.Fatalf("schema pattern %q rejected valid opaque %s=%q", pat, plane, valid)
 				}
@@ -78,7 +90,7 @@ func TestAuthorSchemaOpacityMatchesCompilerPlanes(t *testing.T) {
 				}
 			}
 
-			for _, translucent := range []string{"#ffffff80", "#ffffff00", "#fffffffe"} {
+			for _, translucent := range []string{"#ffffff80", "#ffffff00", "#fffffffe", "#FFFFFF80", "#FFFFFFFE"} {
 				if re.MatchString(translucent) {
 					t.Fatalf("schema pattern %q admitted translucent %s=%q", pat, plane, translucent)
 				}
@@ -116,17 +128,19 @@ func TestAuthorSchemaOpacityMatchesCompilerPlanes(t *testing.T) {
 		}
 		re, err := regexp.Compile(pat)
 		testutil.FailErr(t, "compile selection pattern", err)
-		if !re.MatchString("#005fcc33") {
-			t.Fatalf("selection pattern %q rejected translucent hex", pat)
-		}
-		tokens := baseTokens()
-		tokens["selection"] = "#005fcc33"
-		if _, err := theme.Compile(theme.Declaration{
-			Name:       "Alpha Selection",
-			Appearance: theme.AppearanceLight,
-			Tokens:     tokens,
-		}); err != nil {
-			t.Fatalf("Compile rejected translucent selection: %v", err)
+		for _, sample := range []string{"#005fcc33", "#005FCC33"} {
+			if !re.MatchString(sample) {
+				t.Fatalf("selection pattern %q rejected translucent hex %q", pat, sample)
+			}
+			tokens := baseTokens()
+			tokens["selection"] = sample
+			if _, err := theme.Compile(theme.Declaration{
+				Name:       "Alpha Selection",
+				Appearance: theme.AppearanceLight,
+				Tokens:     tokens,
+			}); err != nil {
+				t.Fatalf("Compile rejected translucent selection %q: %v", sample, err)
+			}
 		}
 	})
 }

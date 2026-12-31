@@ -1,6 +1,8 @@
 import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type {
   Blueprint,
+  BlueprintTask,
+  BlueprintTasksError,
   Project,
   WorkflowRun,
   WorkflowSummary,
@@ -81,9 +83,35 @@ export type ChatBlueprintStateDeps = {
   exitWorkflow: (reason?: string) => void;
 };
 
+const BLUEPRINT_TASKS_UNSAVED_MESSAGE =
+  "Tasks do not match your unsaved edits. Save before approving.";
+
+const BLUEPRINT_TASKS_STALE_MESSAGE =
+  "Tasks do not match the current blueprint text. Reload before approving.";
+
+const BLUEPRINT_TASKS_MISSING_MESSAGE =
+  "Blueprint tasks are unavailable from the server. Reload before approving.";
+
+type BlueprintApprovalDecision =
+  | { allowed: true }
+  | {
+      allowed: false;
+      reason:
+        | "not_awaiting"
+        | "loading"
+        | "failed"
+        | "no_client"
+        | "no_document"
+        | "unsaved_draft"
+        | "stale"
+        | "tasks_error"
+        | "tasks_missing";
+      message: string;
+    };
+
 type BlueprintRead =
-  | { status: "loading" | "failed"; value?: Blueprint }
-  | { status: "ready"; value: Blueprint };
+  | { status: "loading" | "failed"; value?: Blueprint; finishedAt?: number }
+  | { status: "ready"; value: Blueprint; finishedAt: number };
 
 export type ChatBlueprintState = {
   name: Accessor<string | null>;
@@ -111,9 +139,26 @@ export type ChatBlueprintState = {
   bindBlueprintPath: (blueprintPath: string) => void;
   blueprintWarningFor: (blueprintPath: string) => string | null;
   blueprintLoadingFor: (blueprintPath: string) => boolean;
+  inlineApprovalDecisionFor: (blueprintPath: string) => BlueprintApprovalDecision;
   inlineApprovalFor: (blueprintPath: string) => "ready" | "failed" | "blocked";
   retryBlueprint: (blueprintPath: string) => void;
+  /** The title from the same read as the text; null while no read has a value. */
+  blueprintTitleFor: (blueprintPath: string) => string | null;
   blueprintContentFor: (blueprintPath: string) => string | null;
+  blueprintDisplayContentFor: (blueprintPath: string) => string | null;
+  blueprintTasksFor: (blueprintPath: string) => readonly BlueprintTask[] | null;
+  blueprintTasksErrorFor: (blueprintPath: string) => BlueprintTasksError | null;
+  blueprintTasksMissingFor: (blueprintPath: string) => boolean;
+  reviewServerContent: Accessor<string | null>;
+  reviewDisplayContent: Accessor<string | null>;
+  reviewTasks: Accessor<readonly BlueprintTask[] | null>;
+  reviewTasksError: Accessor<BlueprintTasksError | null>;
+  reviewTasksMissing: Accessor<boolean>;
+  reviewTasksLoading: Accessor<boolean>;
+  reviewTasksStale: Accessor<boolean>;
+  reviewTasksStaleMessage: Accessor<string | null>;
+  reviewApprovalDecision: Accessor<BlueprintApprovalDecision>;
+  reviewCanApprove: Accessor<boolean>;
 };
 
 async function sha256Hex(value: string): Promise<string> {
@@ -137,6 +182,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   let reviewInstance = 0;
   let documentSession: ProjectFileDocumentSession | null = null;
   const fetchSeq = new Map<string, number>();
+  let finishCounter = 0;
 
   /** The catalog run when its recipe declares a blueprint, else null. */
   const blueprintRun = (): WorkflowRun | null => {
@@ -185,25 +231,31 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       sessionId: string;
       projectId: string;
       projectDir: string;
+      runId: string;
       blueprintPath?: string;
       refreshBlueprint?: boolean;
     },
-  ): Promise<never> => {
+  ): Promise<void> => {
     if (err instanceof LycaonApiError && isApiErrorCodeStaleReview(err.code)) {
-      if (deps.sessionId() === context.sessionId && projectId() === context.projectId) {
-        if (context.refreshBlueprint && context.blueprintPath) {
-          // Block another approval before the workflow refresh can yield.
-          fetchBlueprint(context.blueprintPath, context.projectId);
-          if (awaitingApproval()) setRevisionChangedAtReview(true);
-        }
-        await refreshWorkflowState(
-          deps.appStore,
-          deps.clientOrThrow(),
-          context.sessionId,
-          context.projectDir,
-          deps.projects,
-        ).catch(() => undefined);
+      // Closing or reopening the review keeps its run, and the person must still learn of the refusal.
+      const sameRun = () =>
+        deps.catalogRun()?.id === context.runId &&
+        deps.sessionId() === context.sessionId &&
+        projectId() === context.projectId;
+      if (!sameRun()) return;
+      if (context.refreshBlueprint && context.blueprintPath) {
+        // Block another approval before the workflow refresh can yield.
+        fetchBlueprint(context.blueprintPath, context.projectId);
+        if (awaitingApproval()) setRevisionChangedAtReview(true);
       }
+      await refreshWorkflowState(
+        deps.appStore,
+        deps.clientOrThrow(),
+        context.sessionId,
+        context.projectDir,
+        deps.projects,
+      ).catch(() => undefined);
+      if (!sameRun()) return;
       throw new Error(copy);
     }
     throw err;
@@ -255,12 +307,95 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
   ) => `${targetProjectId}\0${blueprintPath.trim()}\0${runId}\0${clientId}\0${planStamp}`;
   const blueprintKey = (blueprintPath: string) => blueprintKeyForProject(projectId(), blueprintPath);
   const readFor = (path: string) => reads().get(blueprintKey(path));
+  const latestReadValue = (
+    targetProjectId: string,
+    blueprintPath: string,
+    clientId: number,
+    runId?: string,
+  ): Blueprint | undefined => {
+    const prefix = runId !== undefined
+      ? `${targetProjectId}\0${blueprintPath.trim()}\0${runId}\0${clientId}\0`
+      : `${targetProjectId}\0${blueprintPath.trim()}\0`;
+    let latest: Blueprint | undefined;
+    let latestFinish = -1;
+    for (const [k, entry] of reads()) {
+      if (!entry.value || !k.startsWith(prefix)) continue;
+      if (runId === undefined) {
+        const parts = k.split("\0");
+        if (parts[3] !== String(clientId)) continue;
+      }
+      const finish = entry.finishedAt ?? 0;
+      if (finish >= latestFinish) {
+        latestFinish = finish;
+        latest = entry.value;
+      }
+    }
+    return latest;
+  };
+  const displayValueFor = (path: string): Blueprint | undefined => {
+    const exact = readFor(path)?.value;
+    if (exact) return exact;
+    if (blueprintRun()) return undefined;
+    return latestReadValue(projectId(), path, clientIdentity(getLycaonClient()));
+  };
+  const blueprintTitleFor = (path: string) => {
+    const value = displayValueFor(path);
+    return value ? value.title.trim() || "Blueprint" : null;
+  };
   const name = () => {
     const path = activeBlueprintPath();
-    return path ? readFor(path)?.value?.title ?? null : null;
+    return path ? blueprintTitleFor(path) : null;
   };
 
-  const blueprintContentFor = (path: string) => readFor(path)?.value?.content ?? null;
+  const blueprintContentFor = (path: string) => displayValueFor(path)?.content ?? null;
+
+  const blueprintDisplayContentFor = (path: string) =>
+    displayValueFor(path)?.display_content ?? null;
+
+  const blueprintTasksFor = (path: string): readonly BlueprintTask[] | null => {
+    const read = readFor(path);
+    return read?.status === "ready" ? (read.value.tasks ?? null) : null;
+  };
+
+  const blueprintTasksErrorFor = (path: string): BlueprintTasksError | null => {
+    const read = readFor(path);
+    return read?.status === "ready" ? (read.value.tasks_error ?? null) : null;
+  };
+
+  // One rule decides whether a read carries server-parsed tasks that can be approved.
+  const readTasksApprovalDecision = (
+    read: BlueprintRead | undefined,
+  ): BlueprintApprovalDecision => {
+    if (read?.status === "failed") {
+      return {
+        allowed: false,
+        reason: "failed",
+        message: "Could not load the current blueprint.",
+      };
+    }
+    if (read?.status !== "ready") {
+      return {
+        allowed: false,
+        reason: "loading",
+        message: "Loading tasks…",
+      };
+    }
+    if (read.value.tasks_error) {
+      return {
+        allowed: false,
+        reason: "tasks_error",
+        message: read.value.tasks_error.message || read.value.tasks_error.reason,
+      };
+    }
+    if (!read.value.tasks?.length) {
+      return {
+        allowed: false,
+        reason: "tasks_missing",
+        message: BLUEPRINT_TASKS_MISSING_MESSAGE,
+      };
+    }
+    return { allowed: true };
+  };
 
   // A cached preview stays visible during a refresh. Only a completed
   // read of the current plan can authorize approval from the transcript.
@@ -268,12 +403,116 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const read = readFor(path);
     return read?.status === "loading" && !read.value;
   };
-  const inlineApprovalFor: ChatBlueprintState["inlineApprovalFor"] = (path) => {
-    if (!canApprove() || activeBlueprintPath() !== path.trim()) return "blocked";
-    const read = readFor(path);
-    if (read?.status === "failed") return "failed";
-    return read?.status === "ready" && getLycaonClient() ? "ready" : "blocked";
+  const inlineApprovalDecisionFor = (path: string): BlueprintApprovalDecision => {
+    if (!canApprove() || activeBlueprintPath() !== path.trim()) {
+      return {
+        allowed: false,
+        reason: "not_awaiting",
+        message: "Blueprint is not ready for approval.",
+      };
+    }
+    if (!getLycaonClient()) {
+      return {
+        allowed: false,
+        reason: "no_client",
+        message: "Not connected to the host.",
+      };
+    }
+    return readTasksApprovalDecision(readFor(path));
   };
+  const blueprintTasksMissingFor = (path: string): boolean => {
+    const decision = inlineApprovalDecisionFor(path);
+    return !decision.allowed && decision.reason === "tasks_missing";
+  };
+  const inlineApprovalFor: ChatBlueprintState["inlineApprovalFor"] = (path) => {
+    const decision = inlineApprovalDecisionFor(path);
+    if (decision.allowed) return "ready";
+    return decision.reason === "failed" ? "failed" : "blocked";
+  };
+
+  const activeRead = () => {
+    const path = activeBlueprintPath();
+    return path ? readFor(path) : undefined;
+  };
+  const openReviewBuffer = () => {
+    const key = documentBufferKey();
+    return key ? projectFilesState(projectId()).byKey[key] : undefined;
+  };
+  const reviewServerContent = () => activeRead()?.value?.content ?? null;
+  const reviewDisplayContent = () => activeRead()?.value?.display_content ?? null;
+  const reviewTasksLoading = () => activeRead()?.status === "loading";
+  const reviewTasksStale = () => {
+    const buf = openReviewBuffer();
+    if (buf?.dirty) return true;
+    const read = activeRead();
+    if (!buf || read?.status !== "ready") return false;
+    const base = readBufferBaseContent(projectId(), documentBufferKey());
+    return base !== null && base !== read.value.content;
+  };
+  const reviewTasksStaleMessage = (): string | null => {
+    if (openReviewBuffer()?.dirty) return BLUEPRINT_TASKS_UNSAVED_MESSAGE;
+    return reviewTasksStale() ? BLUEPRINT_TASKS_STALE_MESSAGE : null;
+  };
+  const reviewTasks = (): readonly BlueprintTask[] | null => {
+    const read = activeRead();
+    if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return null;
+    return read.value.tasks ?? null;
+  };
+  const reviewTasksError = (): BlueprintTasksError | null => {
+    const read = activeRead();
+    if (reviewTasksLoading() || reviewTasksStale() || read?.status !== "ready") return null;
+    return read.value.tasks_error ?? null;
+  };
+  const reviewApprovalDecision = (): BlueprintApprovalDecision => {
+    if (!canApprove()) {
+      return {
+        allowed: false,
+        reason: "not_awaiting",
+        message: "Blueprint is not ready for approval.",
+      };
+    }
+    if (!getLycaonClient()) {
+      return {
+        allowed: false,
+        reason: "no_client",
+        message: "Not connected to the host.",
+      };
+    }
+    if (reviewOpen() && !documentBufferKey()) {
+      return {
+        allowed: false,
+        reason: "no_document",
+        message: "The blueprint file is unavailable.",
+      };
+    }
+    const buf = openReviewBuffer();
+    if (buf?.dirty) {
+      return {
+        allowed: false,
+        reason: "unsaved_draft",
+        message: BLUEPRINT_TASKS_UNSAVED_MESSAGE,
+      };
+    }
+    const read = activeRead();
+    const readDecision = readTasksApprovalDecision(read);
+    if (!readDecision.allowed) return readDecision;
+    if (buf && read?.status === "ready") {
+      const base = readBufferBaseContent(projectId(), documentBufferKey());
+      if (base !== null && base !== read.value.content) {
+        return {
+          allowed: false,
+          reason: "stale",
+          message: BLUEPRINT_TASKS_STALE_MESSAGE,
+        };
+      }
+    }
+    return { allowed: true };
+  };
+  const reviewTasksMissing = (): boolean => {
+    const decision = reviewApprovalDecision();
+    return !decision.allowed && decision.reason === "tasks_missing";
+  };
+  const reviewCanApprove = () => reviewApprovalDecision().allowed;
 
   const fetchBlueprint = (blueprintPath: string, explicitProjectId?: string) => {
     const client = getLycaonClient();
@@ -285,16 +524,20 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const key = blueprintKeyForProject(targetProjectId, blueprintPath, runId, clientId, planStamp);
     const seq = (fetchSeq.get(key) ?? 0) + 1;
     fetchSeq.set(key, seq);
-    const cached = reads().get(key)?.value;
+    const existing = reads().get(key);
+    const cached =
+      existing?.value ??
+      latestReadValue(targetProjectId, blueprintPath, clientId, runId);
+    const cachedFinish = existing?.finishedAt;
     const publish = (read: BlueprintRead) => {
       if (fetchSeq.get(key) === seq && getLycaonClient() === client) {
         setReads(prior => new Map(prior).set(key, read));
       }
     };
-    publish({ status: "loading", value: cached });
+    publish({ status: "loading", value: cached, finishedAt: cachedFinish });
     void blueprintAtPath(client, targetProjectId, blueprintPath).then(
-      value => publish({ status: "ready", value }),
-      () => publish({ status: "failed", value: cached }),
+      value => publish({ status: "ready", value, finishedAt: ++finishCounter }),
+      () => publish({ status: "failed", value: cached, finishedAt: cachedFinish }),
     );
   };
 
@@ -308,9 +551,8 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       scope: JSON.stringify([deps.sessionId(), blueprintRun()?.id, path]),
       approval: awaitingApproval(),
       revision: deps.catalogRun()?.ui?.plan_revision_at ?? "",
-      path,
     };
-  }, ({ scope, approval, revision, path }) => untrack(() => {
+  }, ({ scope, approval, revision }) => untrack(() => {
     if (scope !== lastBlueprintScope) {
       lastBlueprintScope = scope;
       lastBlueprintRevision = "";
@@ -325,8 +567,6 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     if (revisionChanged && approval && lastRevisionAwaiting) {
       setRevisionChangedAtReview(true);
     }
-    // A revised blueprint replaces its text in place.
-    if (revisionChanged && path) fetchBlueprint(path);
     lastBlueprintRevision = revision;
     lastRevisionAwaiting = approval;
   }, false));
@@ -421,6 +661,12 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     const targetSessionId = pinned?.sessionId ?? deps.sessionId();
     const targetKey = pinned ? pinned.bufferKey : documentBufferKey();
     const targetSession = documentSession;
+    const refreshSavedBlueprint = () => {
+      const savedPath = activeBlueprintPath();
+      if (savedPath && projectId() === targetProjectId) {
+        fetchBlueprint(savedPath, targetProjectId);
+      }
+    };
     if (targetSession) {
       const saved = await targetSession.save();
       if (!saved) return { ok: false, savedContent: null };
@@ -431,6 +677,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       ) {
         return { ok: false, savedContent: null };
       }
+      refreshSavedBlueprint();
       return { ok: true, savedContent: readBufferBaseContent(targetProjectId, targetKey) };
     }
     if (!targetKey || !projectFilesState(targetProjectId).byKey[targetKey]?.dirty) {
@@ -443,12 +690,20 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       sessionId: targetSessionId,
     });
     if (result.status === "saved") {
+      refreshSavedBlueprint();
       return { ok: true, savedContent: readBufferBaseContent(targetProjectId, targetKey) };
     }
     if (result.status === "clean") {
       return { ok: true, savedContent: null };
     }
-    setError(result.message);
+    // The error belongs to the document it was saved for, not to a review opened since.
+    if (
+      projectId() === targetProjectId &&
+      deps.sessionId() === targetSessionId &&
+      documentBufferKey() === targetKey
+    ) {
+      setError(result.message);
+    }
     return { ok: false, savedContent: null };
   };
 
@@ -473,15 +728,21 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
         ? projectFilesState(clickedProjectId).byKey[clickedBufferKey]
         : undefined;
       const hasExplicitReviewedContent = Boolean(options && "reviewedContent" in options);
-      const hadDirtyBuffer = !hasExplicitReviewedContent && Boolean(openBuffer?.dirty);
-      const deliberateDraftContent =
-        hadDirtyBuffer && openBuffer
-          ? (openBuffer.documentId
-              ? editorReplica(openBuffer.documentId)?.history.state.doc.toString() ?? null
-              : openBuffer.content.state === "source"
-                ? openBuffer.content.text
-                : null)
-          : null;
+      const decision = hasExplicitReviewedContent
+        ? inlineApprovalDecisionFor(clickedPath)
+        : reviewApprovalDecision();
+      if (!decision.allowed) {
+        if (
+          decision.reason === "unsaved_draft" ||
+          decision.reason === "stale" ||
+          decision.reason === "tasks_error" ||
+          decision.reason === "tasks_missing" ||
+          decision.reason === "no_document"
+        ) {
+          throw new Error(decision.message);
+        }
+        return;
+      }
       const currentReview = () => !hasExplicitReviewedContent || (
         blueprintPath?.trim() === clickedPath &&
         inlineApprovalFor(clickedPath) === "ready" &&
@@ -517,31 +778,7 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       };
 
       setError(null);
-      let savedContent: string | null = null;
-      if (!hasExplicitReviewedContent) {
-        const flushed = await flushPendingEdits({
-          projectId: clickedProjectId,
-          sessionId: clickedSessionId,
-          bufferKey: clickedBufferKey,
-        });
-        if (!flushed.ok) return;
-        savedContent = flushed.savedContent;
-      }
-      if (!isSameScope()) return;
-
-      let approvedContent: string | null;
-      if (hadDirtyBuffer) {
-        approvedContent = deliberateDraftContent ?? savedContent;
-        // If newer content replaced the buffer after save before continuation, refuse to approve it unseen.
-        const currentBase = readBufferBaseContent(clickedProjectId, clickedBufferKey);
-        if (approvedContent == null || (currentBase != null && currentBase !== approvedContent)) {
-          fetchBlueprint(clickedPath, clickedProjectId);
-          throw new Error("The blueprint changed. Review it and approve again.");
-        }
-      } else {
-        approvedContent = displayedContent;
-      }
-      if (approvedContent == null) {
+      if (displayedContent == null || (cachedBlueprint && displayedContent !== cachedBlueprint.content)) {
         fetchBlueprint(clickedPath, clickedProjectId);
         throw new Error("The blueprint changed. Review it and approve again.");
       }
@@ -549,12 +786,18 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
       const client = deps.clientOrThrow();
       const blueprintId =
         cachedBlueprint?.id ?? (await blueprintIdAtPath(client, clickedProjectId, clickedPath));
-      const contentDigest = await sha256Hex(approvedContent);
-      // Verify scope again after asynchronous hashing and before posting.
+      const contentDigest = await sha256Hex(displayedContent);
+      // Verify scope and clean buffer state again after asynchronous hashing and before posting.
       if (!isSameScope()) return;
-      if (hadDirtyBuffer) {
+      if (!hasExplicitReviewedContent) {
+        const latestBuffer = clickedBufferKey
+          ? projectFilesState(clickedProjectId).byKey[clickedBufferKey]
+          : undefined;
+        if (latestBuffer?.dirty) {
+          throw new Error(BLUEPRINT_TASKS_UNSAVED_MESSAGE);
+        }
         const currentBase = readBufferBaseContent(clickedProjectId, clickedBufferKey);
-        if (currentBase != null && currentBase !== approvedContent) {
+        if (currentBase != null && currentBase !== displayedContent) {
           fetchBlueprint(clickedPath, clickedProjectId);
           throw new Error("The blueprint changed. Review it and approve again.");
         }
@@ -574,10 +817,12 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
             sessionId: clickedSessionId,
             projectId: clickedProjectId,
             projectDir: clickedProjectDir,
+            runId: clickedRunId,
             blueprintPath: clickedPath,
             refreshBlueprint: true,
           },
         );
+        return;
       }
       if (
         reviewInstance === clickedReviewInstance &&
@@ -649,8 +894,10 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
             sessionId: clickedSessionId,
             projectId: clickedProjectId,
             projectDir: clickedProjectDir,
+            runId: clickedRunId,
           },
         );
+        return;
       }
       if (
         reviewInstance === clickedReviewInstance &&
@@ -709,8 +956,24 @@ export function createChatBlueprintState(deps: ChatBlueprintStateDeps): ChatBlue
     bindBlueprintPath,
     blueprintWarningFor,
     blueprintLoadingFor,
+    inlineApprovalDecisionFor,
     inlineApprovalFor,
     retryBlueprint,
+    blueprintTitleFor,
     blueprintContentFor,
+    blueprintDisplayContentFor,
+    blueprintTasksFor,
+    blueprintTasksErrorFor,
+    blueprintTasksMissingFor,
+    reviewServerContent,
+    reviewDisplayContent,
+    reviewTasks,
+    reviewTasksError,
+    reviewTasksMissing,
+    reviewTasksLoading,
+    reviewTasksStale,
+    reviewTasksStaleMessage,
+    reviewApprovalDecision,
+    reviewCanApprove,
   };
 }

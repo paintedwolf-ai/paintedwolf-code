@@ -58,12 +58,24 @@ func TestInvalidRegexMatchError(t *testing.T) {
 func TestCaseInsensitiveReplaceMatcherPreservesUnicodeByteRanges(t *testing.T) {
 	m, err := compileReplaceMatcher(TextExpr{Text: "k"}, MatchFlags{})
 	testutil.FailErr(t, "compile Unicode replace matcher", err)
-	line := "temperature in \u212a"
+	line := "a\u212ab"
 	spans := m.findAll(line, "K")
 	if len(spans) != 1 {
 		t.Fatalf("spans = %v, want one Kelvin-sign match", spans)
 	}
-	if frag := spans[0].fragment; frag != "K" {
-		t.Fatalf("expand = %q", frag)
+	if spans[0].start != 1 || spans[0].end != 1+len("\u212a") {
+		t.Fatalf("span = [%d,%d), want [1,%d) for full UTF-8 Kelvin sign", spans[0].start, spans[0].end, 1+len("\u212a"))
+	}
+	if got := line[:spans[0].start] + spans[0].fragment + line[spans[0].end:]; got != "aKb" {
+		t.Fatalf("spliced Unicode replacement = %q, want %q", got, "aKb")
+	}
+
+	asciiLine := "akb"
+	asciiSpans := m.findAll(asciiLine, "K")
+	if len(asciiSpans) != 1 {
+		t.Fatalf("ascii spans = %v, want 1", asciiSpans)
+	}
+	if got := asciiLine[:asciiSpans[0].start] + asciiSpans[0].fragment + asciiLine[asciiSpans[0].end:]; got != "aKb" {
+		t.Fatalf("spliced ASCII replacement = %q, want %q", got, "aKb")
 	}
 }

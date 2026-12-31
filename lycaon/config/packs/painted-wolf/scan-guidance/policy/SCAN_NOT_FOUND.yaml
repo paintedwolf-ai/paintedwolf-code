@@ -7,7 +7,7 @@ selector:
     - {class: program_execution}
     - {argument: scan_ids}
     - {argument: completion}
-requires_facts: [paintedwolf.database_discovery, paintedwolf.database_query, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_discovery, paintedwolf.database_generation, paintedwolf.database_lost_attachments, paintedwolf.database_lost_functions, paintedwolf.database_lost_parameters, paintedwolf.database_lost_rows, paintedwolf.database_lost_temporary, paintedwolf.database_query, paintedwolf.database_resume, paintedwolf.database_resume_line, paintedwolf.database_resume_repeat, paintedwolf.database_resume_saved, paintedwolf.database_resume_text, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,8 +15,10 @@ x-paintedwolf-emit: guard:scan_drilldown
 message: '{% if paintedwolf.database_query %}Scan id not found for this root{% else %}Scan id not found for this project{% endif %}'
 what: '{% if paintedwolf.database_query %}scan_id does not match a stored scan row in this root database.{% else %}scan_id does not match a stored scan row for the session folder.{% endif %}'
 cause: '{% if paintedwolf.database_query %}The supplied id is missing, truncated, stale, or belongs to a different root.{% else %}The supplied id is missing, truncated, stale, or not from the host scan store.{% endif %}'
-why: '{% if paintedwolf.database_query %}Scan queries read persisted ingest keyed by the full per-engine scan UUID in that root''s database.{% else %}Drill-down reads persisted ingest keyed by the full per-engine scan UUID.{% endif %}'
-fix: 'For bound work, report the missing assigned id; do not substitute ambient scans. {{ paintedwolf.next_steps }}'
+why: >-
+  {% if paintedwolf.database_query %}Scan queries read persisted ingest keyed by the full per-engine scan UUID in that root's database.{% else %}Drill-down reads persisted ingest keyed by the full per-engine scan UUID.{% endif %}{% if paintedwolf.database_commits %} Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}{% if paintedwolf.database_generation %}, saved as generation {{ paintedwolf.database_generation }}{% endif %}.{% endif %}
+fix: >-
+  For bound work, report the missing assigned id; do not substitute ambient scans.{% if paintedwolf.database_commits %} Keep the confirmed commits and do not replay them.{% endif %}{% if paintedwolf.database_resume %} {{ paintedwolf.database_resume }}{% endif %} {{ paintedwolf.next_steps }}
 instead: 'Preserve bound scan_ids; {% if paintedwolf.database_query %}resolve unbound ids from scan_runs before querying.{% else %}resolve unbound ids before drill-down.{% endif %}'
 x-paintedwolf-scenarios:
   - id: default
@@ -26,6 +28,21 @@ x-paintedwolf-scenarios:
       profile: coordinator
       scan_id: deadbeef
       tool: command
+  - id: after_commit
+    vars:
+      database_discovery: '"$db/app.db"'
+      database_query: true
+      database_commits: 1
+      database_generation: 47
+      database_resume_line: 3
+      database_resume_text: '`SELECT * FROM scan_findings`'
+      profile: coordinator
+      scan_id: deadbeef
+      tool: command
+    expect_contains:
+      - "Confirmed database commits in this invocation: 1, saved as generation 47."
+      - "Keep the confirmed commits and do not replay them."
+      - "Continue from `SELECT * FROM scan_findings` on line 3"
   - id: scan_tool
     vars:
       profile: coordinator

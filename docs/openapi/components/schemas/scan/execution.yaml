@@ -18,6 +18,9 @@ components:
           type: string
           format: date-time
           description: Historical result bodies were removed by an explicit retention policy at this time.
+        details_unavailable:
+          type: boolean
+          description: True when finding details or counts for this scan are unavailable to the caller, so zero counts do not mean zero findings.
         canonical_path:
           type: string
         categories:

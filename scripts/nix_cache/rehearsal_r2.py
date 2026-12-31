@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 from .adapter import nix, path_info, verify
 from .admission import inventory

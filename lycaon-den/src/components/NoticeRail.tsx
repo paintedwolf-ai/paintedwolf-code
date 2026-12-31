@@ -8,7 +8,7 @@ import {
   untrack,
 } from "solid-js";
 import type { AppNotice } from "../notices/notice-model.ts";
-import { noticeActions } from "../notices/notice-actions.ts";
+import { resolvedNoticeActions } from "../notices/notice-actions.ts";
 import { SPEND_CEILING_NOTICE_CODE } from "../settings/budgets/spend-ceiling-readout.ts";
 import { DenButton } from "./primitives/DenButton.tsx";
 import { Scrollport } from "./primitives/Scrollport.tsx";
@@ -48,7 +48,7 @@ function summaryLine(notice: AppNotice): string {
 }
 
 function actionsFor(notice: AppNotice) {
-  return notice.interaction?.actions ?? noticeActions(notice).map((action) => ({ ...action, dismiss: true }));
+  return resolvedNoticeActions(notice);
 }
 
 /** Inline status rail — document flow, never modal or fixed overlay. */

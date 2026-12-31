@@ -2,6 +2,7 @@ package search
 
 import (
 	"bytes"
+	"encoding/csv"
 	"strings"
 	"testing"
 
@@ -69,11 +70,33 @@ func TestWriteCSVStableColumns(t *testing.T) {
 	if len(lines) < 2 {
 		t.Fatalf("csv lines = %d", len(lines))
 	}
-	if lines[0] != strings.Join(ExportCSVColumns(), ",") {
+	cols := ExportCSVColumns()
+	if lines[0] != strings.Join(cols, ",") {
 		t.Fatalf("header = %q", lines[0])
 	}
-	if !strings.Contains(lines[1], "proj-a") || !strings.Contains(lines[1], "Alpha") || !strings.Contains(lines[1], "root-a") {
-		t.Fatalf("row = %q", lines[1])
+	records, err := csv.NewReader(strings.NewReader(lines[0] + "\n" + lines[1] + "\n")).ReadAll()
+	testutil.FailErr(t, "parse CSV output", err)
+	if len(records) != 2 || len(records[1]) != len(cols) {
+		t.Fatalf("parsed csv = %+v, want 2 rows of %d columns", records, len(cols))
+	}
+	byCol := make(map[string]string, len(cols))
+	for i, col := range cols {
+		byCol[col] = records[1][i]
+	}
+	for col, want := range map[string]string{
+		"hit_id":       "24ad5ac9-3279-8302-853e-5d7976f9ab44",
+		"kind":         HitKindFinding,
+		"source":       SourceFinding,
+		"project_id":   "proj-a",
+		"root_id":      "root-a",
+		"project_name": "Alpha",
+		"path":         "src/a.go",
+		"line":         "12",
+		"snippet":      "finding",
+	} {
+		if byCol[col] != want {
+			t.Fatalf("column %q = %q, want %q (row=%+v)", col, byCol[col], want, byCol)
+		}
 	}
 	if lines[len(lines)-1] != "# truncated: true" {
 		t.Fatalf("truncation note = %q", lines[len(lines)-1])

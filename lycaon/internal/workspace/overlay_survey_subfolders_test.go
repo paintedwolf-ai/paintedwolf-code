@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -186,19 +187,19 @@ func TestSurveyFiltersPrivateChildrenBeforeIndexHasParents(t *testing.T) {
 		}
 		return rel != "blocked"
 	}}
-	var files []string
+	var rows []string
 	err = OverlaySurveyWalk(t.Context(), root, opts, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		if entry.IsDir {
-			t.Fatalf("unexpected directory row %q during warmup", entry.Rel)
+		if entry.IsDir != (entry.Rel == "open") {
+			t.Errorf("row %q: folder=%v", entry.Rel, entry.IsDir)
 		}
-		files = append(files, entry.Rel)
+		rows = append(rows, entry.Rel)
 		return sandbox.SurveyContinue, nil
 	})
 	testutil.FailErr(t, "walk during warmup", err)
 	if !maps.Equal(checks, map[string]int{"open": 1, "blocked": 1}) {
 		t.Errorf("directory checks %v, want open and blocked once each", checks)
 	}
-	if len(files) != 2 || files[0] != "open/first" || files[1] != "open/second" {
-		t.Errorf("got files %v, want both open children in order", files)
+	if want := []string{"open", "open/first", "open/second"}; !slices.Equal(rows, want) {
+		t.Errorf("got rows %v, want %v", rows, want)
 	}
 }

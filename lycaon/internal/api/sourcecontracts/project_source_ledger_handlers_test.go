@@ -56,7 +56,7 @@ func TestRestoreProjectSourceVersionMakesSelectedBytesCurrent(t *testing.T) {
 	})
 	testutil.FailErr(t, "marshal restore request", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+p.ID+"/source/versions/"+versionID+"/restore",
+		"/v1/projects/"+p.ID+"/source/versions/"+versionID+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -99,7 +99,7 @@ func TestRestoreProjectSourceVersionRejectsUnavailableBytesWithoutMutation(t *te
 	})
 	testutil.FailErr(t, "marshal unavailable restore", err)
 	req := contractfixture.NewAuthedRequest(http.MethodPost,
-		"/v1/projects/"+p.ID+"/source/versions/"+versionID+"/restore",
+		"/v1/projects/"+p.ID+"/source/versions/"+versionID+"/restore?checkout_target=project",
 		bytes.NewReader(body))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)

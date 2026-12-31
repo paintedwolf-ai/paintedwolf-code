@@ -28,7 +28,7 @@ import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { clearWebIndexViaLocalData } from "../../../settings/storage/local-data-actions.ts";
 import { confirmDestructive } from "../../../platform/interaction/confirm-dialog.ts";
-import { reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenseReadOnlyList } from "../DenseReadOnlyList.tsx";
@@ -108,36 +108,38 @@ export function WebResearchSettingsPanel(props: Props) {
     if (next && pendingPrefs === 0) syncPrefs(next);
   });
 
+  const writer = createSettingsWriter({
+    client: () => props.client,
+  });
+
   const queuePrefs = (snap: ReturnType<typeof prefsSnapshot>) => {
     const revision = ++prefsRevision;
     pendingPrefs++;
-    const client = props.client;
     prefsQueue = prefsQueue.then(async () => {
-      try {
-        const next = await client.updateWebResearchSettings(snap);
-        if (disposed || revision !== prefsRevision) return;
-        setPrefsError(undefined);
-        settingsQuery.publish(next);
-        syncPrefs(next);
-      } catch (err) {
-        const msg = err instanceof Error
-          ? err.message
-          : WEB_RESEARCH_SETTINGS_COPY.prefsError;
-        reportSettingsWriteError({
-          setting: "Web research",
-          message: msg,
-          error: err,
-          isVisible: () => !disposed,
-          superseded: revision !== prefsRevision,
-          cancelled: props.client !== client,
-          showInline: setPrefsError,
-        });
-        if (!disposed && revision === prefsRevision) {
-          const next = await settingsQuery.refresh();
-          if (next && !disposed && revision === prefsRevision) syncPrefs(next);
-        }
-      } finally {
-        pendingPrefs--;
+      let failed = false;
+      await writer.run({
+        setting: "Web research",
+        write: ({ client }) => client.updateWebResearchSettings(snap),
+        isSuperseded: () => revision !== prefsRevision,
+        formatError: (err) =>
+          err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.prefsError,
+        showInline: setPrefsError,
+        onSuccess: (next) => {
+          if (disposed || revision !== prefsRevision) return;
+          setPrefsError(undefined);
+          settingsQuery.publish(next);
+          syncPrefs(next);
+        },
+        onError: () => {
+          failed = true;
+        },
+        onFinally: () => {
+          pendingPrefs--;
+        },
+      });
+      if (failed && !disposed && revision === prefsRevision) {
+        const next = await settingsQuery.refresh();
+        if (next && !disposed && revision === prefsRevision) syncPrefs(next);
       }
     });
   };
@@ -198,27 +200,22 @@ export function WebResearchSettingsPanel(props: Props) {
 
   const clearIndex = async () => {
     if (!(await confirmClearIndex())) return;
-    const client = props.client;
     const target = index.capture();
     setClearingIndex(true);
     setClearIndexError(undefined);
-    try {
-      target.publish(await clearWebIndexViaLocalData(client));
-    } catch (err) {
-      const msg = err instanceof Error
-        ? err.message
-        : WEB_RESEARCH_SETTINGS_COPY.clearIndexError;
-      reportSettingsWriteError({
-        setting: "Web research index",
-        message: msg,
-        error: err,
-        isVisible: () => !disposed,
-        cancelled: props.client !== client,
-        showInline: setClearIndexError,
-      });
-    } finally {
-      if (!disposed) setClearingIndex(false);
-    }
+    await writer.run({
+      setting: "Web research index",
+      write: ({ client }) => clearWebIndexViaLocalData(client),
+      formatError: (err) =>
+        err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.clearIndexError,
+      showInline: setClearIndexError,
+      onSuccess: (next) => {
+        target.publish(next);
+      },
+      onFinally: () => {
+        if (!disposed) setClearingIndex(false);
+      },
+    });
   };
 
   const currentStatus = (): WebResearchProvidersResponse => {

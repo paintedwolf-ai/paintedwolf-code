@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -35,9 +36,10 @@ type RootDependentOverlay struct {
 	MergedFiles []string `json:"merged_files,omitempty"`
 }
 
-// RootDependentSession is a busy coordinator session bound to a root mid-turn.
+// RootDependentSession is a chat that prepares or runs a turn.
 type RootDependentSession struct {
 	SessionID string            `json:"session_id"`
+	Title     string            `json:"title,omitempty"`
 	Status    api.SessionStatus `json:"status"`
 }
 
@@ -174,6 +176,70 @@ func mergedFiles(changes []RootDependentOverlay) []string {
 	return append([]string{}, projectroot.UnionPaths(files)...)
 }
 
+// DocumentPaths names each document by its path, or by its ID when it has none.
+func (d RootDependents) DocumentPaths() []string {
+	return namesOf(len(d.Documents), func(i int) (string, string) { return d.Documents[i].Path, d.Documents[i].DocumentID })
+}
+
+// SessionTitles names each chat by its title, or by its ID when it has none.
+func (d RootDependents) SessionTitles() []string {
+	return namesOf(len(d.Sessions), func(i int) (string, string) { return d.Sessions[i].Title, d.Sessions[i].SessionID })
+}
+
+func (d RootDependents) commandNames() []string {
+	return namesOf(len(d.BackgroundProcesses), func(i int) (string, string) {
+		p := d.BackgroundProcesses[i].ProjectBackgroundProcess
+		return p.Command, p.ProcessID
+	})
+}
+
+func namesOf(n int, item func(int) (name, id string)) []string {
+	var out []string
+	for i := range n {
+		name, id := item(i)
+		if shown := cmp.Or(strings.TrimSpace(name), strings.TrimSpace(id)); shown != "" {
+			out = append(out, shown)
+		}
+	}
+	return out
+}
+
+// Running names what still runs, for a person.
+func (d RootDependents) Running() []string {
+	var out []string
+	for _, title := range d.SessionTitles() {
+		out = append(out, "chat "+title)
+	}
+	for _, w := range d.Workers {
+		out = append(out, "worker "+w.JobID)
+	}
+	for _, command := range d.commandNames() {
+		out = append(out, "command "+command)
+	}
+	return out
+}
+
+// Adds reports whether live holds work or documents that are not in d. The
+// change of a worker in d is not new.
+func (d RootDependents) Adds(live RootDependents) bool {
+	return adds(d.Workers, live.Workers, func(w RootDependentWorker) string { return w.JobID }) ||
+		adds(d.Sessions, live.Sessions, func(s RootDependentSession) string { return s.SessionID }) ||
+		adds(d.BackgroundProcesses, live.BackgroundProcesses, func(p RootDependentBackgroundProcess) string {
+			return p.ProjectBackgroundProcess.SessionID + "\x00" + p.ProjectBackgroundProcess.ProcessID
+		}) ||
+		adds(d.Documents, live.Documents, func(doc RootDependentDocument) string { return doc.DocumentID + "\x00" + doc.Path }) ||
+		slices.ContainsFunc(live.Overlays, func(o RootDependentOverlay) bool {
+			return !slices.ContainsFunc(d.Overlays, func(known RootDependentOverlay) bool { return known.OverlayID == o.OverlayID }) &&
+				!slices.ContainsFunc(d.Workers, func(w RootDependentWorker) bool { return w.JobID == o.JobID })
+		})
+}
+
+func adds[T any](known, live []T, key func(T) string) bool {
+	return slices.ContainsFunc(live, func(item T) bool {
+		return !slices.ContainsFunc(known, func(other T) bool { return key(other) == key(item) })
+	})
+}
+
 // Details returns the enumerated dependents for structured root_busy rejects.
 func (d RootDependents) Details() map[string]any {
 	workers := make([]map[string]any, 0, len(d.Workers))
@@ -196,10 +262,14 @@ func (d RootDependents) Details() map[string]any {
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
 	for _, s := range d.Sessions {
-		sessions = append(sessions, map[string]any{
+		entry := map[string]any{
 			"session_id": s.SessionID,
 			"status":     string(s.Status),
-		})
+		}
+		if title := strings.TrimSpace(s.Title); title != "" {
+			entry["title"] = title
+		}
+		sessions = append(sessions, entry)
 	}
 	documents := make([]map[string]any, 0, len(d.Documents))
 	for _, d := range d.Documents {
@@ -303,10 +373,9 @@ func (m *Service) dependentsOf(ctx context.Context, projectID string, roots []pr
 				continue
 			}
 			sessionIDs[sess.ID] = struct{}{}
-			// With several folders a chat reaches all of them.
-			elsewhere := folder != nil && len(roots) <= 1 && strings.TrimSpace(sess.WorkspaceRootID) != folder.ID
-			if sess.Status == api.SessionStatusBusy && !elsewhere {
-				out.Sessions = append(out.Sessions, RootDependentSession{SessionID: sess.ID, Status: sess.Status})
+			// A chat reaches every folder of its project.
+			if sess.Status.IsWorking() {
+				out.Sessions = append(out.Sessions, RootDependentSession{SessionID: sess.ID, Title: strings.TrimSpace(sess.Title), Status: sess.Status})
 			}
 		}
 	}

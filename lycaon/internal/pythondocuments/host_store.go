@@ -305,6 +305,24 @@ func statBackingMeta(info os.FileInfo) (dev, ino uint64, backingID string, atime
 	return dev, ino, backingID, atime
 }
 
+// PinnedRevision is the revision a snapshot of the draft carries. A conflict names the live
+// document through it too, so both revisions compare part by part.
+func (d EditorDraft) PinnedRevision(rootID, branch string) DocumentRevision {
+	diskSHA := d.BaseSHA256
+	if diskSHA == "" {
+		diskSHA = SHA256Hex(d.Bytes)
+	}
+	return DocumentRevision{
+		RootID:       rootID,
+		Branch:       branch,
+		DocumentID:   d.DocumentID,
+		Version:      d.Revision,
+		DiskSHA256:   diskSHA,
+		UnsavedDraft: d.Unsaved,
+		Absent:       d.Absent,
+	}
+}
+
 func snapshotFromEditorDraft(target pythonruntime.CanonicalTarget, draft EditorDraft, linfo os.FileInfo, lstatErr error, read bool) DocumentSnapshot {
 	diskSHA := draft.BaseSHA256
 	if read && diskSHA == "" {

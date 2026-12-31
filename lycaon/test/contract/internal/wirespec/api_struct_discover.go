@@ -297,6 +297,7 @@ func wireFieldNames(fields []Field) []string {
 // StructGoInternal records why exported structs have no wire projection.
 var StructGoInternal = map[string]string{
 	"WorkerFolders":         "host-only branch and state paths excluded from WorkerTask JSON",
+	"ScanClaim":             "host-only scanner lease excluded from CodeScan JSON",
 	"BoardSnapshot":         "board assembly shape; BoardView is what serializes",
 	"BoardHostSlice":        "BoardSnapshot member; not carried by BoardView",
 	"BoardOrientationRoot":  "BoardSnapshot member; not carried by BoardView",

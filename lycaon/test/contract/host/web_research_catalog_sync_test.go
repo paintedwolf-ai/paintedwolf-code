@@ -35,9 +35,13 @@ func TestWebResearchCatalogRegistrySubset(t *testing.T) {
 	reg := webresearch.NewRegistry(cat, nil)
 	contractcheck.FailErr(t, "RegisterCatalogProviders", webresearch.RegisterCatalogProviders(t.Context(), reg))
 
-	for _, id := range cat.IDs() {
-		if reg.Get(id) == nil {
-			t.Fatalf("registry missing catalog provider %q", id)
+	for _, entry := range cat.Entries() {
+		p := reg.Get(entry.ID)
+		if p == nil {
+			t.Fatalf("registry missing catalog provider %q", entry.ID)
+		}
+		if p.ID() != entry.ID {
+			t.Fatalf("registered provider for %q reported ID %q", entry.ID, p.ID())
 		}
 	}
 }

@@ -21,6 +21,35 @@ type presenceDrafts struct {
 	readTask  func(context.Context, string) (*api.WorkerTask, bool, error)
 	projects  *project.SQLRegistry
 	documents *editordoc.Service
+	// binding reads the worktree of the chat a session belongs to.
+	binding func(ctx context.Context, sessionID string) (project.Binding, bool, error)
+}
+
+// checkout resolves the project in the checkout a session's chat works in.
+func (d presenceDrafts) checkout(ctx context.Context, projectID, sessionID string) (*project.Project, error) {
+	if d.projects == nil {
+		return nil, errors.New("worker draft project unavailable")
+	}
+	p, err := d.projects.Get(ctx, projectID)
+	if err != nil || d.binding == nil || strings.TrimSpace(sessionID) == "" {
+		return p, err
+	}
+	binding, bound, err := d.binding(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !bound {
+		return p, nil
+	}
+	return project.WithWorktree(p, binding), nil
+}
+
+func (d presenceDrafts) RootBranch(ctx context.Context, chat agentpresence.ChatRef, rootID string) (string, error) {
+	p, err := d.checkout(ctx, chat.ProjectID, chat.SessionID)
+	if err != nil {
+		return "", err
+	}
+	return string(p.BranchForRoot(rootID)), nil
 }
 
 func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpresence.DraftFile, error) {
@@ -31,7 +60,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 	if err != nil || !ok {
 		return nil, err
 	}
-	if task == nil || d.projects == nil {
+	if task == nil {
 		return nil, errors.New("worker draft project unavailable")
 	}
 	roots := worker.TaskRootRefs(ctx, task, d.projects)
@@ -50,7 +79,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 			continue
 		}
 		file := agentpresence.DraftFile{Target: agentpresence.Target{RootID: root.ID, Path: rel}}
-		if d.changedLines(ctx, task, promote, root.ID, rel, &file) {
+		if d.changedLines(ctx, p, promote, root.ID, rel, &file) {
 			files = append(files, file)
 		}
 	}
@@ -61,7 +90,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 // deleted, binary, or unreadable file leaves the draft whole-file. It reports
 // false for a branch file whose bytes still match the primary file, which
 // promotion would not change.
-func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, promote *worker.PromoteResult, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
+func (d presenceDrafts) changedLines(ctx context.Context, p *project.Project, promote *worker.PromoteResult, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
 	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(ctx, rootID, scopeRel)
 	if err == nil && branchPresent && primaryBytes != nil && bytes.Equal(primaryBytes, branchBytes) {
 		return false
@@ -70,7 +99,7 @@ func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, 
 		return true
 	}
 	before := string(primaryBytes)
-	text, open, err := d.documents.PathText(ctx, task.ProjectID, file.RootID, file.Path)
+	text, open, err := d.documents.PathText(ctx, p, file.RootID, file.Path)
 	if err != nil {
 		return true
 	}

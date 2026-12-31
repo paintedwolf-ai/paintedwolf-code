@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { WhatsNewDialog } from "./WhatsNewDialog.tsx";
 import { REPOSITORY_URL } from "../../../shared/brand.ts";
 
@@ -97,7 +98,13 @@ describe("WhatsNewDialog", () => {
   });
 
   it("copies the website page for this release", async () => {
-    render(() => (
+    writeClipboardText.mockClear();
+    openAppLink.mockClear();
+    let resolveCopy!: () => void;
+    writeClipboardText.mockImplementationOnce(
+      () => new Promise<undefined>((resolve) => { resolveCopy = () => resolve(undefined); }),
+    );
+    const { unmount } = render(() => (
       <WhatsNewDialog
         open
         version="v1.2.0"
@@ -107,12 +114,38 @@ describe("WhatsNewDialog", () => {
       />
     ));
 
-    fireEvent.click(screen.getByTestId("whats-new-dialog-copy-link"));
+    const copyButton = screen.getByTestId("whats-new-dialog-copy-link");
+    expect(copyButton.textContent).toBe("Copy release link");
+
+    fireEvent.click(copyButton);
     expect(writeClipboardText).toHaveBeenCalledWith("https://paintedwolf.ai/releases/1.2.0/");
+    expect(copyButton.textContent).toBe("Copy release link");
+
+    resolveCopy();
     await waitFor(() => {
+      expect(copyButton.textContent).toBe("Link copied");
     });
 
     fireEvent.click(screen.getByTestId("whats-new-dialog-star"));
     expect(openAppLink).toHaveBeenCalledWith(REPOSITORY_URL);
+    unmount();
+
+    // A rejected clipboard write never claims the link was copied.
+    writeClipboardText.mockRejectedValueOnce(new Error("clipboard denied"));
+    render(() => (
+      <WhatsNewDialog
+        open
+        version="v1.2.0"
+        notes="### Added"
+        onClose={() => undefined}
+        onGotIt={() => undefined}
+      />
+    ));
+    const retryCopy = screen.getByTestId("whats-new-dialog-copy-link");
+    fireEvent.click(retryCopy);
+    await Promise.resolve();
+    await Promise.resolve();
+    flush();
+    expect(retryCopy.textContent).toBe("Copy release link");
   });
 });

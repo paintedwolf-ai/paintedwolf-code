@@ -74,6 +74,7 @@ describe("scan-display", () => {
   });
 
   it("labels malware reports and nothing else", () => {
+    expect(advisoryKindLabel({ kind: "malicious_package" })).toBe("Malicious package");
     expect(advisoryKindLabel({ kind: "vulnerability" })).toBe("");
     expect(advisoryKindLabel(undefined)).toBe("");
   });

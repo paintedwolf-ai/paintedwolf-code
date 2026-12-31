@@ -200,8 +200,9 @@ export function createConnectionEvents(ports: EventPorts) {
       ports.host.assertCurrent(generation, client);
       await ports.reconcile.reconcileActiveShellProject(appStore, client);
       ports.host.assertCurrent(generation, client);
+      let eventCursor: string | undefined;
       if (appStore.state.currentSession?.id) {
-        await reconcileActiveScope(appStore, client, projects, {
+        eventCursor = await reconcileActiveScope(appStore, client, projects, {
           onSessionGone: ports.reconcile.handleSessionGone,
           resumeVisible: true,
           resumeEvents: false,
@@ -211,6 +212,7 @@ export function createConnectionEvents(ports: EventPorts) {
       ports.host.assertCurrent(generation, client);
       sourceResyncedBeforeOpen = true;
       for (const listener of attentionResyncListeners) listener();
+      return eventCursor;
     };
 
     eventSubscription = subscribeEvents(connection, projectId, {

@@ -139,7 +139,9 @@ func TestBeforeToolHoldsATaskWhileItsWorkflowIsUnread(t *testing.T) {
 	unread := errors.New("run cannot be read")
 	svc := preInvokeService(t, stubState{state: surface.ImplementSessionState{WorkflowUnread: unread}})
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
-	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{"prompt": "work", "agent_type": "path-explorer"}); !errors.Is(err, unread) {
+	if _, _, err := svc.BeforeTool(t.Context(), sess, nil, "task", map[string]any{
+		"agent_type": "path-explorer", "brief": map[string]any{"goal": "work", "done_when": []any{"done"}},
+	}); !errors.Is(err, unread) {
 		t.Fatalf("task while the workflow is unread = %v", err)
 	}
 }
@@ -280,14 +282,23 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 			{ID: "p3", State: progress.ProgressStatePending, Label: "Newly added item"},
 		},
 	}.WithDocumentVersion(3)
+	for i := 0; i < synthesisDelayMaxPerPrompt; i++ {
+		reject, blocked = svc.BeforeFinish(
+			t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
+		)
+		if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout || errors.Is(reject, guidance.ErrCloseoutStopped) {
+			t.Fatalf("substantive checklist change attempt %d: got blocked=%v reject=%v, want normal corrective %s", i+1, blocked, reject, policycode.ProgressOpenBeforeCloseout)
+		}
+	}
+	// Exhausting unchanged p3 must stop continuation before the next user intent.
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout || errors.Is(reject, guidance.ErrCloseoutStopped) {
-		t.Fatalf("substantive checklist change: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, policycode.ProgressOpenBeforeCloseout)
+	if !blocked || reject == nil || reject.Code() != policycode.ProgressOpenBeforeCloseout || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("exhausted p3: got blocked=%v reject=%v, want ErrCloseoutStopped", blocked, reject)
 	}
 
-	// A new user intent resets the cycle allowance.
+	// A new user intent resets the exhausted cycle allowance.
 	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "next user prompt"})
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,

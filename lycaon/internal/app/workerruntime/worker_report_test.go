@@ -82,7 +82,9 @@ func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	store := sessionstore.NewSQL(database)
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-	child, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	parent, err := store.Sessions.Get(t.Context(), "parent")
+	testutil.FailErr(t, "load parent session", err)
+	child, err := store.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer", Prompt: "Inspect source"})
 	testutil.FailErr(t, "create child session", err)
 	host := session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	runtime := New(database, nil, worker.WorkersConfig{})
@@ -95,11 +97,9 @@ func TestWorkerReportAssemblesSummaryInputFromDurableChild(t *testing.T) {
 	})
 	invocation := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}
 	record, err := runtime.DecodeCompleteLeg(t.Context(), map[string]any{"leg_status": "partial", "brief": "Observed result"}, invocation, nil)
-	if err != nil && (strings.Contains(err.Error(), "services unavailable") || strings.Contains(err.Error(), "does not match job") || errors.Is(err, sessionstore.ErrSessionNotFound)) {
-		t.Fatalf("durable input assembly failed: %v", err)
-	}
-	if err == nil && record == nil {
-		t.Fatalf("acceptance returned neither record nor error: %+v", record)
+	testutil.FailErr(t, "assemble worker report from durable child", err)
+	if record == nil || record.WorkerID != id || record.Report == nil || record.Report.LegStatus != "partial" || record.Report.Brief != "Observed result" {
+		t.Fatalf("unexpected assembled worker report: %+v", record)
 	}
 }
 

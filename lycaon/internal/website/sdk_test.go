@@ -1,8 +1,10 @@
 package website
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -277,14 +279,49 @@ func TestMergeSDKRejectsOverlayDrift(t *testing.T) {
 	}
 }
 
-// The tutorial page renders the fixture's bytes, manifest first.
+// The tutorial page renders the fixture's bytes, manifest first, matching an
+// independent walk of the fixture directory.
 func TestMergeSDKProjectsTutorialPackBytes(t *testing.T) {
 	out, root := mergeComplete(t)
-	if len(out.Tutorial) == 0 || out.Tutorial[0].Path != "extension.yaml" {
-		t.Fatalf("tutorial files = %+v", out.Tutorial)
+	fixtureRoot := filepath.Join(root, "config", "fixtures", "tutorial-pack")
+	var wantPaths []string
+	if err := filepath.WalkDir(fixtureRoot, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(fixtureRoot, path)
+		if err != nil {
+			return err
+		}
+		wantPaths = append(wantPaths, filepath.ToSlash(rel))
+		return nil
+	}); err != nil {
+		t.Fatalf("walk tutorial fixture: %v", err)
+	}
+	slices.SortFunc(wantPaths, func(a, b string) int {
+		if a == "extension.yaml" {
+			return -1
+		}
+		if b == "extension.yaml" {
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	if len(wantPaths) == 0 || wantPaths[0] != "extension.yaml" {
+		t.Fatalf("tutorial fixture walk = %v, want non-empty with extension.yaml first", wantPaths)
+	}
+	gotPaths := make([]string, len(out.Tutorial))
+	for i, f := range out.Tutorial {
+		gotPaths[i] = f.Path
+	}
+	if !slices.Equal(gotPaths, wantPaths) {
+		t.Fatalf("tutorial paths = %v, want %v", gotPaths, wantPaths)
 	}
 	for _, f := range out.Tutorial {
-		want, err := os.ReadFile(filepath.Join(root, "config", "fixtures", "tutorial-pack", filepath.FromSlash(f.Path)))
+		want, err := os.ReadFile(filepath.Join(fixtureRoot, filepath.FromSlash(f.Path)))
 		if err != nil || string(want) != f.Body {
 			t.Errorf("tutorial file %q diverges from the fixture: %v", f.Path, err)
 		}

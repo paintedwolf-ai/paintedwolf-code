@@ -9,7 +9,6 @@ import type { NoticeInput } from "../../notices/notice-model.ts";
 import { mergedFilesNotice } from "./removal-question.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type { ConfirmDestructivePresenter, ConfirmDestructiveRequest } from "../../platform/interaction/confirm-dialog.ts";
-import { sameRunningCommandList, type RunningCommandSummary } from "../../session/confirm-chat-delete.ts";
 
 /** Consecutive unanswered status reads before the outcome is reported as unconfirmed. */
 const STATUS_TRANSPORT_RETRIES = 8;
@@ -17,8 +16,10 @@ const STATUS_TRANSPORT_RETRIES = 8;
 const statusPause = (unanswered: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.min(15_000, 1000 * 2 ** Math.min(unanswered, 4))));
 
-export type RemovalClient = Pick<LycaonClient, "createProjectRemoval" | "getProjectRemoval"> &
-  Partial<Pick<LycaonClient, "listProjectBackgroundProcesses">>;
+export type RemovalClient = Pick<LycaonClient, "createProjectRemoval" | "getProjectRemoval" | "cancelProjectRemoval">;
+
+/** Cancels a removal that can still be canceled; null once it was asked to. */
+export type CancelRemoval = (() => Promise<void>) | null;
 
 export type RemovalTiming = {
   /** Waits before the next status read; `unanswered` counts consecutive transport gaps. */
@@ -33,28 +34,10 @@ type RemovalSubject = {
   target: { kind: "project" } | { kind: "folder"; rootId: string };
   /** Builds the first request; skipped when the outcome of an earlier removal is found. */
   begin: () => Promise<Omit<ProjectRemovalRequest, "operation_id" | "root_id">>;
-  question: (
-    result: ProjectRemovalResult,
-    commands: readonly RunningCommandSummary[],
-    kept: boolean,
-  ) => ConfirmDestructiveRequest;
-  /** Commands the person saw before the first attempt. */
-  reviewedCommands?: () => readonly RunningCommandSummary[] | undefined;
-  /** Whether a running command belongs to the subject, given those already shown. */
-  owns?: (command: RunningCommandSummary, shown: readonly RunningCommandSummary[]) => boolean;
-  progress?: (progress: ProjectRemovalProgress) => void;
+  question: (result: ProjectRemovalResult, kept: boolean) => ConfirmDestructiveRequest;
+  progress?: (progress: ProjectRemovalProgress, cancel?: CancelRemoval) => void;
   unconfirmed: ClientNoticeKind;
 };
-
-export async function runningCommands(client: RemovalClient, projectId: string) {
-  if (typeof client.listProjectBackgroundProcesses !== "function") return null;
-  try {
-    const { processes } = await client.listProjectBackgroundProcesses(projectId);
-    return (processes ?? []).filter((process) => process.running);
-  } catch {
-    return null;
-  }
-}
 
 function isUnknownRemoval(error: unknown): boolean {
   const cause = error instanceof Error ? error.cause : undefined;
@@ -69,6 +52,7 @@ function isUnknownRemoval(error: unknown): boolean {
 export function createRemovalOperation(options: RemovalTiming & {
   confirm: ConfirmDestructivePresenter;
   notify: (notice: NoticeInput) => void;
+  report: (error: unknown) => void;
   /** Runs one attempt apart from other changes of the project's folders. */
   exclusive?: <T>(attempt: () => Promise<T>) => Promise<T>;
 }) {
@@ -113,9 +97,25 @@ export function createRemovalOperation(options: RemovalTiming & {
       // The host answers with the removal that already runs for the same subject.
       const operationId = accepted.operation_id;
       if (result.progress) pending.set(key, { operationId, told });
+      let canceling = false;
+      const show = () => {
+        if (!result.progress) return;
+        if (result.progress.phase === "preparing") subject.progress?.(result.progress, canceling ? null : cancel);
+        else subject.progress?.(result.progress);
+      };
+      const cancel = async () => {
+        if (canceling) return;
+        try {
+          await client.cancelProjectRemoval(projectId, operationId);
+          canceling = true;
+          show();
+        } catch (error) {
+          options.report(error);
+        }
+      };
       while (result.progress) {
         const current = JSON.stringify(result.progress);
-        if (current !== lastProgress) subject.progress?.(result.progress);
+        if (current !== lastProgress) show();
         lastProgress = current;
         await pause(0);
         result = await readStatus(operationId);
@@ -151,20 +151,6 @@ export function createRemovalOperation(options: RemovalTiming & {
       }
     };
 
-    /** Asks again whenever the running commands changed while the question was open. */
-    const confirmed = async (result: ProjectRemovalResult, kept: boolean) => {
-      let shown: readonly RunningCommandSummary[] =
-        result.background_processes ?? subject.reviewedCommands?.() ?? [];
-      for (;;) {
-        if (!(await options.confirm(subject.question(result, shown, kept)))) return false;
-        const live = await runningCommands(client, projectId);
-        const current = shown;
-        const affected = live?.filter((command) => subject.owns?.(command, current) ?? true);
-        if (!affected || sameRunningCommandList(shown, affected)) return true;
-        shown = affected;
-      }
-    };
-
     if (open) {
       const previous = await exclusive(() => earlier(open.operationId));
       if (previous) {
@@ -177,14 +163,15 @@ export function createRemovalOperation(options: RemovalTiming & {
     const root = target.kind === "folder" ? { root_id: target.rootId } : {};
     let request: ProjectRemovalRequest = { ...(await subject.begin()), operation_id: newID(), ...root };
     let result = await exclusive(() => settle(request));
-    while (result.failure_code === API_ERROR_CODE.ROOT_BUSY) {
+    // Work is ended only by the digest that names it, so an answer without one ends the removal.
+    while (result.failure_code === API_ERROR_CODE.ROOT_BUSY && result.dependents_digest) {
       result.merged_files?.forEach((file) => told.add(file));
-      if (!(await confirmed(result, request.force))) return null;
+      if (!(await options.confirm(subject.question(result, request.force)))) return null;
       request = {
         ...request,
         force: true,
         operation_id: newID(),
-        ...(result.dependents_digest ? { dependents_digest: result.dependents_digest } : {}),
+        dependents_digest: result.dependents_digest,
       };
       result = await exclusive(() => settle(request));
     }

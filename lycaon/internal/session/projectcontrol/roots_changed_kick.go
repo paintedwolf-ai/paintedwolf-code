@@ -23,6 +23,11 @@ type droppableAnchors interface {
 	Drop(sessionID string, id anchor.ID)
 }
 
+type pendingRootBaseline struct {
+	roots        []projectroot.RootRef
+	activeRootID string
+}
+
 // EnqueueRootsChangedKick records a project root change and queues one
 // notice per open session of the project for its next turn boundary. If
 // another change arrives before that turn runs, the pending notice is
@@ -77,27 +82,37 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 		if sess == nil || sess.ProjectID != projectID {
 			continue
 		}
-		if data, visible := folderChange(sess, change, before, after); visible && !m.promptListsFolders(ctx, sess) {
+		priorActiveRootID := sess.WorkspaceRootID
+		if prevRoot, ok := m.reassignedFromRoot.LoadAndDelete(sess.ID); ok {
+			priorActiveRootID = prevRoot.(string)
+		}
+		if data, visible := folderChange(sess, change, before, after, priorActiveRootID); visible && !m.promptListsFolders(ctx, sess) {
 			err := save(sess, data)
 			if err == nil {
 				continue
 			}
 			slog.WarnContext(ctx, "queue a folder change that could not be saved", "session_id", sess.ID, "error", err)
 		}
-		baseline := before
+		baseline := pendingRootBaseline{
+			roots:        before,
+			activeRootID: priorActiveRootID,
+		}
 		if hasProbe && probe.HasLatest(sess.ID, anchor.ProjectRootsChanged) {
 			if saved, ok := m.pendingRootBaselines.Load(sess.ID); ok {
-				baseline = saved.([]projectroot.RootRef)
+				baseline = saved.(pendingRootBaseline)
 			}
 		} else {
-			m.pendingRootBaselines.Store(sess.ID, append([]projectroot.RootRef(nil), before...))
+			m.pendingRootBaselines.Store(sess.ID, pendingRootBaseline{
+				roots:        append([]projectroot.RootRef(nil), before...),
+				activeRootID: priorActiveRootID,
+			})
 		}
 		sessionChange := change
-		if !slices.Equal(baseline, before) {
-			sessionChange = projectroot.DiffRoots(baseline, after)
+		if !slices.Equal(baseline.roots, before) {
+			sessionChange = projectroot.DiffRoots(baseline.roots, after)
 			sessionChange.Generation = change.Generation
 		}
-		data, visible := folderChange(sess, sessionChange, baseline, after)
+		data, visible := folderChange(sess, sessionChange, baseline.roots, after, baseline.activeRootID)
 		if !visible {
 			m.pendingRootBaselines.Delete(sess.ID)
 			if drop, ok := m.anchors.(droppableAnchors); ok {
@@ -110,9 +125,9 @@ func (m *Service) rootsChanged(ctx context.Context, projectID string, before, af
 }
 
 // folderChange returns what the notice of a change says to one chat, and whether
-// the chat can see any of it.
-func folderChange(sess *api.Session, change projectroot.RootChange, before, after []projectroot.RootRef) (map[string]any, bool) {
-	prevFolder, prevOK := sessionFolder(before, sess.WorkspaceRootID)
+// the chat can see any of it. priorRootID was the chat's folder before.
+func folderChange(sess *api.Session, change projectroot.RootChange, before, after []projectroot.RootRef, priorRootID string) (map[string]any, bool) {
+	prevFolder, prevOK := sessionFolder(before, priorRootID)
 	newFolder, newOK := sessionFolder(after, sess.WorkspaceRootID)
 	folderChanged := prevOK != newOK ||
 		prevFolder.ID != newFolder.ID ||
@@ -169,6 +184,8 @@ func (m *Service) ObserveSessionPosture(ctx context.Context, sessionID string, c
 	if hasProbe && probe.HasLatest(sessionID, anchor.ProjectPostureChanged) {
 		if saved, ok := m.pendingPostureBaselines.Load(sessionID); ok {
 			baseline = saved.(gate.Posture)
+		} else if prompts.PostureChangedKickNeeded(before, current) {
+			m.pendingPostureBaselines.Store(sessionID, before)
 		}
 	} else if prompts.PostureChangedKickNeeded(before, current) {
 		m.pendingPostureBaselines.Store(sessionID, before)

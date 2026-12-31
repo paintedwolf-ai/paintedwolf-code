@@ -48,7 +48,7 @@ func (m *Service) ChatsToTell(ctx context.Context, projectID string, ended RootD
 		}
 		if sess != nil && sess.ProjectID == projectID && !sess.IsWorkerChild() {
 			place[sess.ID] = len(notices)
-			notices = append(notices, projectremoval.ChatNotice{ChatID: sess.ID})
+			notices = append(notices, projectremoval.ChatNotice{ChatID: sess.ID, RootID: sess.WorkspaceRootID})
 		}
 	}
 	// The work of a deleted chat has no chat to go to.
@@ -105,7 +105,7 @@ func (m *Service) TellChatOfRemovedFolder(ctx context.Context, projectID, operat
 		return err
 	}
 	before := owed.Roots()
-	data, visible := folderChange(sess, projectroot.DiffRoots(before, after), before, after)
+	data, visible := folderChange(sess, projectroot.DiffRoots(before, after), before, after, chat.RootID)
 	if !visible {
 		return nil
 	}

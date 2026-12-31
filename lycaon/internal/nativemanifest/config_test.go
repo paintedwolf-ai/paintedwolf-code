@@ -130,10 +130,28 @@ func TestBundledProcessSpawningToolsValid(t *testing.T) {
 }
 
 func TestValidateSpawnsProcessRejectsDuplicateAndUnknown(t *testing.T) {
-	cfg := nativemanifest.Config{SpawnsProcess: []string{"command", "command", "missing"}}
-	if err := cfg.ValidateSpawnsProcess(func(tool string) bool { return tool == "command" }); err == nil {
-		t.Fatal("expected duplicate and unknown process tools to be rejected")
-	}
+	known := func(tool string) bool { return tool == "command" }
+
+	t.Run("valid", func(t *testing.T) {
+		cfg := nativemanifest.Config{SpawnsProcess: []string{"command"}}
+		if err := cfg.ValidateSpawnsProcess(known); err != nil {
+			t.Fatalf("valid spawns_process rejected: %v", err)
+		}
+	})
+
+	t.Run("duplicate", func(t *testing.T) {
+		cfg := nativemanifest.Config{SpawnsProcess: []string{"command", "command"}}
+		if err := cfg.ValidateSpawnsProcess(known); err == nil {
+			t.Fatal("expected duplicate process tool to be rejected")
+		}
+	})
+
+	t.Run("unknown", func(t *testing.T) {
+		cfg := nativemanifest.Config{SpawnsProcess: []string{"missing"}}
+		if err := cfg.ValidateSpawnsProcess(known); err == nil {
+			t.Fatal("expected unknown process tool to be rejected")
+		}
+	})
 }
 
 func TestBundledMultiRootIsClosed(t *testing.T) {

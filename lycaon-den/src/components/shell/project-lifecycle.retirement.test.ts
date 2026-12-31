@@ -16,14 +16,14 @@ const seams = vi.hoisted(() => ({
   client: null as ReturnType<typeof createLycaonClient> | null,
   prepare: vi.fn(async () => undefined), retire: vi.fn(), thumbnail: vi.fn(), invalidate: vi.fn(async () => undefined),
   report: vi.fn(), notify: vi.fn((_notice: import("../../notices/notice-model.ts").NoticeInput) => {}), assess: vi.fn(), remove: vi.fn(), lookup: vi.fn(),
-  readProject: vi.fn(), listBg: vi.fn(), confirm: vi.fn(),
+  readProject: vi.fn(), cancel: vi.fn(), confirm: vi.fn(),
 }));
 vi.mock("../../files/documents/project-files-buffer-lifecycle.ts", () => ({ prepareFilesRootDetach: seams.prepare, dropFilesBuffersForRoot: vi.fn() }));
 vi.mock("../../home/thumbnail-store.ts", () => ({ forgetProjectThumbnail: seams.thumbnail }));
 vi.mock("../../contributions/contribution-store.ts", () => ({ invalidateContributionFrame: seams.invalidate }));
 vi.mock("../../platform/interaction/confirm-dialog.ts", () => ({ confirmDestructive: (...args: unknown[]) => seams.confirm(...args) }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getEntityRetire: () => ({ project: seams.retire }),
-  getLycaonClient: () => seams.client ?? ({ assessProjectRemoval: seams.assess, createProjectRemoval: seams.remove, getProjectRemoval: seams.lookup, getProject: seams.readProject, listProjectBackgroundProcesses: seams.listBg }),
+  getLycaonClient: () => seams.client ?? ({ assessProjectRemoval: seams.assess, createProjectRemoval: seams.remove, getProjectRemoval: seams.lookup, cancelProjectRemoval: seams.cancel, getProject: seams.readProject }),
   noticeReporterFor: () => ({ reportError: seams.report, publish: seams.notify }) }));
 
 describe("workspace project retirement", () => {
@@ -85,12 +85,129 @@ it("updates one existing app notice with host progress and withdraws it at settl
   expect(seams.report).not.toHaveBeenCalled();
 });
 
+it("offers Cancel deletion during preparing, hides it once chats begin, and reports 409 reason", async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  onTestFinished(() => { registerNoticePublisher(null); vi.useRealTimers(); });
+  seams.notify.mockImplementation((notice) => notices.publish(notice, APP_SCOPE));
+  seams.cancel.mockRejectedValueOnce(
+    new LycaonApiError("Project deletion has already started and can no longer be canceled.", 409, "project_busy"),
+  );
+  seams.assess.mockResolvedValue({ assessment_token: "assessment", extensions: [] });
+  seams.remove.mockResolvedValue({
+    operation_id: "op-cancel-1",
+    project_state: "unknown",
+    progress: { phase: "preparing", completed: 0, total: 0 },
+  });
+  seams.lookup
+    .mockResolvedValueOnce({
+      operation_id: "op-cancel-1",
+      project_state: "unknown",
+      progress: { phase: "chats", completed: 1, total: 2 },
+    })
+    .mockResolvedValueOnce({ project_state: "deleted", cleanup_state: "removed" });
+
+  const controller = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createWorkspaceProjectRemoval({ shell: createShellStore("connected"), projects: {
+      byId: () => ({ roots: [] }), summary: () => ({ displayName: "Garden" }), drop: vi.fn(),
+    } as never, recents: { removeRecentsForProject: vi.fn() } as never });
+  });
+  const done = controller.deleteProject("project", { confirmed: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  const preparingRows = selectAppNotices(notices.index());
+  expect(preparingRows).toHaveLength(1);
+  const cancelAction = preparingRows[0]?.interaction?.actions?.find((a) => a.label === "Cancel deletion");
+  expect(cancelAction).toBeDefined();
+  cancelAction?.run?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seams.cancel).toHaveBeenCalledTimes(1);
+  expect(seams.report).toHaveBeenCalledWith(
+    expect.objectContaining({ status: 409, message: expect.stringContaining("already started") }),
+  );
+
+  await vi.advanceTimersByTimeAsync(1000);
+  const chatsRows = selectAppNotices(notices.index());
+  expect(chatsRows).toHaveLength(1);
+  expect(chatsRows[0]?.interaction).toBeUndefined();
+
+  await vi.advanceTimersByTimeAsync(1000);
+  await done;
+});
+
+it("hides Cancel deletion and shows Cancelling after accepted cancel, and shows canceled result as info", async () => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  const notices = createNoticeStore();
+  registerNoticePublisher(notices);
+  onTestFinished(() => { registerNoticePublisher(null); vi.useRealTimers(); });
+  seams.notify.mockImplementation((notice) => notices.publish(notice, APP_SCOPE));
+  seams.cancel.mockResolvedValueOnce({
+    operation_id: "op-cancel-ok",
+    project_state: "unknown",
+    progress: { phase: "preparing", completed: 0, total: 0 },
+  });
+  seams.assess.mockResolvedValue({ assessment_token: "assessment", extensions: [] });
+  seams.remove.mockResolvedValue({
+    operation_id: "op-cancel-ok",
+    project_state: "unknown",
+    progress: { phase: "preparing", completed: 0, total: 0 },
+  });
+  seams.lookup
+    .mockResolvedValueOnce({
+      operation_id: "op-cancel-ok",
+      project_state: "unknown",
+      progress: { phase: "preparing", completed: 0, total: 0 },
+    })
+    .mockResolvedValueOnce({
+      operation_id: "op-cancel-ok",
+      project_state: "retained",
+      cleanup_state: "retained",
+      failure_code: "project_removal_canceled",
+      reason: "Project deletion was canceled. In-flight work may already have been stopped.",
+    });
+
+  const controller = createRoot((dispose) => {
+    onTestFinished(dispose);
+    return createWorkspaceProjectRemoval({
+      shell: createShellStore("connected"),
+      projects: { byId: () => ({ roots: [] }), summary: () => ({ displayName: "Garden" }), drop: vi.fn() } as never,
+      recents: { removeRecentsForProject: vi.fn(async () => undefined) } as never,
+    });
+  });
+  const done = controller.deleteProject("project", { confirmed: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  const preparingRows = selectAppNotices(notices.index());
+  const cancelAction = preparingRows[0]?.interaction?.actions?.find((a) => a.label === "Cancel deletion");
+  expect(cancelAction).toBeDefined();
+  cancelAction?.run?.();
+  await vi.advanceTimersByTimeAsync(0);
+
+  const cancelingRows = selectAppNotices(notices.index());
+  expect(cancelingRows).toHaveLength(1);
+  expect(cancelingRows[0]?.interaction).toBeUndefined();
+  expect(cancelingRows[0]?.message).toContain("Cancelling");
+
+  await vi.advanceTimersByTimeAsync(2000);
+  await done;
+
+  const finalRows = selectAppNotices(notices.index());
+  expect(finalRows).toHaveLength(1);
+  expect(finalRows[0]?.code).toBe("project_removal_canceled");
+  expect(finalRows[0]?.severity).toBe("info");
+  expect(finalRows[0]?.message).toContain("may already have been stopped");
+});
+
 const folderRemoval = (result: Partial<ProjectRemovalResult> = {}): ProjectRemovalResult => ({
   operation_id: "op", project_id: "project", root_id: "root-2", project_state: "retained", root_state: "removed", cleanup_state: "not_requested",
   extensions: [], reason: "", failure_code: "", documents: 0, sessions: 0, workers: 0, overlays: 0, ...result,
 });
 const busyFolder = (left: Partial<ProjectRemovalResult>) =>
-  folderRemoval({ root_state: "retained", failure_code: "root_busy", reason: "The folder has in-flight dependents.", ...left });
+  folderRemoval({ root_state: "retained", failure_code: "root_busy", dependents_digest: "digest", reason: "The folder has in-flight dependents.", ...left });
 const command = (id: string, extra: Record<string, unknown> = {}) => ({
   process_id: id, project_id: "project", session_id: "s", session_title: "Chat", session_archived: false, command: "serve", working_dir: ".",
   started_at: "2026-10-30T12:00:00Z", root_id: "root-2", ports: [], running: true, ...extra,
@@ -104,7 +221,6 @@ describe("removing a folder", () => {
     seams.lookup.mockReset();
     seams.notify.mockReset();
     seams.readProject.mockReset().mockResolvedValue(updated);
-    seams.listBg.mockReset().mockResolvedValue({ processes: [] });
     seams.confirm.mockReset().mockResolvedValue(true);
     const upsert = vi.fn();
     const lifecycle = createRoot((dispose) => {
@@ -121,38 +237,34 @@ describe("removing a folder", () => {
     return { lifecycle, upsert, requests, questions, remove: () => lifecycle.detachProjectRoot("project", "root-2") };
   }
 
-  it("lists the affected commands and asks again when they change before the forced removal", async () => {
+  it("names the work the host found and asks again when it changed before the forced removal", async () => {
     const f = folders();
     const first = command("bg_1", { command: "python3 -m http.server 8000", ports: ["127.0.0.1:8000"], session_title: "Idle server chat" });
     const second = command("bg_2", { command: "npm run watch", session_title: "Archived watcher", session_archived: true });
-    seams.remove.mockResolvedValueOnce(busyFolder({ background_processes: [first] })).mockResolvedValueOnce(folderRemoval());
-    seams.listBg.mockResolvedValue({ processes: [first, second] });
+    seams.remove
+      .mockResolvedValueOnce(busyFolder({ background_processes: [first], documents: 1, document_paths: ["src/a.ts"] }))
+      .mockResolvedValueOnce(busyFolder({ background_processes: [first, second], sessions: 1, session_titles: ["Garden chat"], dependents_digest: "later" }))
+      .mockResolvedValueOnce(folderRemoval());
     await f.remove();
     expect(f.questions()).toHaveLength(2);
     const [before, after] = f.questions();
     expect(before).toContain(formatBackgroundCommandWithChat(first));
+    expect(before).toContain("src/a.ts");
     expect(before).not.toContain(second.command);
     expect(after).toContain(formatBackgroundCommandWithChat(first));
     expect(after).toContain(formatBackgroundCommandWithChat(second));
-    expect(f.requests().map(({ root_id, force }) => [root_id, force])).toEqual([["root-2", false], ["root-2", true]]);
-    expect(f.requests()[0]?.operation_id).not.toBe(f.requests()[1]?.operation_id);
+    expect(after).toContain("Garden chat");
+    expect(f.requests().map(({ root_id, force, dependents_digest }) => [root_id, force, dependents_digest]))
+      .toEqual([["root-2", false, undefined], ["root-2", true, "digest"], ["root-2", true, "later"]]);
+    expect(new Set(f.requests().map(({ operation_id }) => operation_id)).size).toBe(3);
   });
 
-  it("asks only about commands of the folder", async () => {
+  it("ends no work that the host did not name by a digest", async () => {
     const f = folders();
-    // A command in a folder inside this one is listed under the inner folder.
-    const inner = command("bg_1", { root_id: "inner" });
-    for (const list of [
-      () => seams.listBg.mockResolvedValue({ processes: [inner, command("bg_2", { root_id: "elsewhere" })] }),
-      () => seams.listBg.mockRejectedValue(new Error("unreadable")),
-    ]) {
-      list();
-      seams.confirm.mockClear();
-      seams.remove.mockResolvedValueOnce(busyFolder({ background_processes: [inner] })).mockResolvedValueOnce(folderRemoval());
-      await f.remove();
-      expect(seams.confirm).toHaveBeenCalledOnce();
-      expect(f.requests().at(-1)?.force).toBe(true);
-    }
+    seams.remove.mockResolvedValueOnce(busyFolder({ workers: 1, dependents_digest: undefined }));
+    await expect(f.remove()).rejects.toMatchObject({ code: "root_busy" });
+    expect(seams.confirm).not.toHaveBeenCalled();
+    expect(f.requests().map(({ force }) => force)).toEqual([false]);
   });
 
   it("accounts for each changed file once across the question and the outcome", async () => {
@@ -302,19 +414,6 @@ describe("removing a folder", () => {
       expect.objectContaining({ kind: "folder_removal_unconfirmed" }),
     ]);
     expect(f.upsert).not.toHaveBeenCalled();
-  });
-
-  it("requires fresh consent and forwards dependents_digest when host admission rejects a stale digest", async () => {
-    const f = folders();
-    seams.remove
-      .mockResolvedValueOnce(busyFolder({ documents: 1, workers: 1, dependents_digest: "digest-initial" }))
-      .mockResolvedValueOnce(busyFolder({ documents: 2, sessions: 1, workers: 1, overlays: 1, dependents_digest: "digest-refreshed" }))
-      .mockResolvedValueOnce(folderRemoval());
-    await f.remove();
-    expect(f.upsert).toHaveBeenCalledWith(updated);
-    expect(f.questions()).toHaveLength(2);
-    expect(f.requests()[1]).toMatchObject({ force: true, root_id: "root-2", dependents_digest: "digest-initial" });
-    expect(f.requests()[2]).toMatchObject({ force: true, root_id: "root-2", dependents_digest: "digest-refreshed" });
   });
 
   it.each(["before", "after", "none"] as const)(

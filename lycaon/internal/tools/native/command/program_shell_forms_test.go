@@ -211,15 +211,32 @@ func TestNestedCommandDestinations(t *testing.T) {
 					source = "git bisect start HEAD HEAD~2 && " + source
 				}
 				out, _ := f.RunToCompletion(t, source)
-				got, status := out.Stdout, 0
+				got, opposite, status := out.Stdout, out.Stderr, 0
 				if leaf.name == "stderr" {
-					got = out.Stderr
+					got, opposite = out.Stderr, out.Stdout
 					if !gitCheck {
 						status = 1
 					}
 				}
-				if out.Refusal != nil || out.Status != status || strings.Count("\n"+got, "\n"+leaf.want) != 1 {
-					t.Fatalf("%s: want line %q and status %d, got %+v", source, leaf.want, status, out)
+				countCompleteLines := func(stream, wantLine string) int {
+					if stream == "" {
+						return 0
+					}
+					want := strings.TrimSuffix(wantLine, "\n")
+					trimmed := strings.TrimSuffix(stream, "\n")
+					n := 0
+					for _, line := range strings.Split(trimmed, "\n") {
+						if line == want {
+							n++
+						}
+					}
+					return n
+				}
+				if out.Refusal != nil || out.Status != status ||
+					!strings.Contains(got, leaf.want) ||
+					countCompleteLines(got, leaf.want) != 1 ||
+					countCompleteLines(opposite, leaf.want) != 0 {
+					t.Fatalf("%s: want complete line %q once on %s and 0 on opposite stream with status %d, got %+v", source, leaf.want, leaf.name, status, out)
 				}
 			})
 		}

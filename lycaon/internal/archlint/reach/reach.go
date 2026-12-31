@@ -73,7 +73,7 @@ type pass struct {
 	keysSet   map[string]bool
 	keysRead  map[string]archlint.Finding
 	embedded  map[types.Object]string // //go:embed variables → their file's text
-	queried   map[string]bool         // texts of the schemas Config.Queried names
+	queried   map[sqlText]bool        // scoped schemas Config.Queried names
 	product   productFlow
 	config    configFlow
 }

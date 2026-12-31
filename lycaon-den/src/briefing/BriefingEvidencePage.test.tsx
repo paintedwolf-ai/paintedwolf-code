@@ -1,4 +1,4 @@
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { EditorView } from "@codemirror/view";
 import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -224,6 +224,28 @@ describe("BriefingEvidencePage", () => {
     render(() => <BriefingEvidencePage projectId="p" recordId="gone" client={missing} />);
     await screen.findByText(copy.expired);
     expect(screen.queryByTestId("briefing-evidence-section")).toBeNull();
+  });
+
+  it("says a failed read failed, then shows only the next record", async () => {
+    const next = { ...record, record_id: hash("n") };
+    const reads = client(async (_project, id) => {
+      if (id === next.record_id) return next;
+      throw new LycaonApiError("busy", 500, "internal_error");
+    });
+    const [recordId, setRecordId] = createSignal(hash("f"));
+    render(() => <BriefingEvidencePage projectId="p" recordId={recordId()} client={reads} />);
+    expect((await screen.findByRole("alert")).textContent).toBe(copy.loadFailed);
+    expect(screen.queryByText(copy.expired)).toBeNull();
+    flush(() => setRecordId(next.record_id));
+    await waitFor(() => expect(screen.getAllByTestId("briefing-evidence-section")).toHaveLength(3));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers a long input whole without a resize observer", async () => {
+    stubLayout((body) => (body.textContent?.includes("SUPPLIED_INTENT") ? 1000 : 50));
+    vi.stubGlobal("ResizeObserver", undefined);
+    const page = await shown();
+    await waitFor(() => expect(within(page).getAllByTestId("briefing-evidence-show-all")).toHaveLength(1));
   });
 
   it("remembers bounded return anchors and focuses the caller on Back", async () => {

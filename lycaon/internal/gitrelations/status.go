@@ -15,6 +15,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
+	if r.cfg.ViewUnavailable {
+		return nil, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil
+	}
 	state, repo, subPrefix := r.discover()
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil

@@ -70,7 +70,7 @@ func TestRestoreReplaysUncheckpointedDurableFiles(t *testing.T) {
 
 func TestRestoreCompletesWithUnusableProgress(t *testing.T) {
 	t.Parallel()
-	for _, damage := range []string{"cursor", "destination", "directory", "destination-directory", "destination-loop"} {
+	for _, damage := range []string{"cursor", "destination", "directory", "destination-directory", "destination-loop", "folder-link"} {
 		t.Run(damage, func(t *testing.T) { t.Parallel(); testRestoreReplayPrefix(t, restoreProgressFiles+1, damage) })
 	}
 }
@@ -112,6 +112,10 @@ func testRestoreReplayPrefix(t *testing.T, prefix int, damage string) {
 		} else {
 			testutil.FailErr(t, "replace destination with symlink loop", os.Symlink(filepath.Base(destination), destination))
 		}
+	case "folder-link":
+		moved := filepath.Join(t.TempDir(), "drafts")
+		testutil.FailErr(t, "move restored folder", os.Rename(filepath.Join(root, "drafts"), moved))
+		testutil.FailErr(t, "link restored folder", os.Symlink(moved, filepath.Join(root, "drafts")))
 	case "destination":
 		testutil.FailErr(t, "change checkpointed destination", os.WriteFile(filepath.Join(root, restore.marker.Files[0].RelPath), []byte("wrong"), 0600))
 	}
@@ -135,6 +139,58 @@ func testRestoreReplayPrefix(t *testing.T, prefix int, damage string) {
 	}
 	if _, err := os.Stat(PendingMarkerPath(root)); !os.IsNotExist(err) {
 		t.Fatalf("restore decision remains: %v", err)
+	}
+}
+
+// An upper folder that is closed or replaced by a file or a link means the file
+// below it is not installed. Applying puts the folders back, so inspection must
+// not stop there.
+func TestInstalledFileIsNotSeenThroughAReplacedUpperFolder(t *testing.T) {
+	t.Parallel()
+	entry := PendingFile{RelPath: "projects/one/body", SHA256: sha256Hex([]byte("body")), Size: 4}
+	for _, tc := range []struct {
+		name    string
+		replace func(t *testing.T, upper string)
+		valid   bool
+	}{
+		{"intact", func(*testing.T, string) {}, true},
+		{"missing", func(t *testing.T, upper string) { testutil.FailErr(t, "remove", os.RemoveAll(upper)) }, false},
+		{"file", func(t *testing.T, upper string) {
+			testutil.FailErr(t, "remove", os.RemoveAll(upper))
+			testutil.FailErr(t, "write file", os.WriteFile(upper, nil, 0o600))
+		}, false},
+		{"closed folder", func(t *testing.T, upper string) {
+			testutil.FailErr(t, "close", os.Chmod(upper, 0o200))
+		}, false},
+		{"link loop", func(t *testing.T, upper string) {
+			testutil.FailErr(t, "remove", os.RemoveAll(upper))
+			testutil.FailErr(t, "link to itself", os.Symlink(filepath.Base(upper), upper))
+		}, false},
+		{"link to moved folder", func(t *testing.T, upper string) {
+			moved := filepath.Join(t.TempDir(), "moved")
+			testutil.FailErr(t, "move", os.Rename(upper, moved))
+			testutil.FailErr(t, "link", os.Symlink(moved, upper))
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			body := filepath.Join(root, filepath.FromSlash(entry.RelPath))
+			testutil.FailErr(t, "create folders", os.MkdirAll(filepath.Dir(body), 0o700))
+			testutil.FailErr(t, "write body", os.WriteFile(body, []byte("body"), 0o600))
+			tc.replace(t, filepath.Join(root, "projects"))
+			restore := &pendingRestore{markerPath: filepath.Join(root, "pending.json")}
+			valid, err := restore.verifyInstalledEntry(entry)
+			if err != nil || valid != tc.valid {
+				t.Fatalf("installed = %v, %v; want %v", valid, err, tc.valid)
+			}
+			testutil.FailErr(t, "put the folders back", ensureDirectoryPath(root, filepath.Dir(body)))
+			info, err := os.Lstat(filepath.Dir(body))
+			testutil.FailErr(t, "inspect folder", err)
+			if !info.IsDir() {
+				t.Fatalf("folder is %v", info.Mode())
+			}
+		})
 	}
 }
 

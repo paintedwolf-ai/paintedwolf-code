@@ -265,7 +265,7 @@ func TestFileRequestRecoveryCreateEntryMatchesNormalResponse(t *testing.T) {
 			}
 			liveBytes, err := json.Marshal(livePayload)
 			testutil.FailErr(t, "encode live request", err)
-			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/"+f.project.ID+"/source", bytes.NewReader(liveBytes))
+			httpReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/"+f.project.ID+"/source?checkout_target=project", bytes.NewReader(liveBytes))
 			httpReq.Header.Set("Authorization", "Bearer test-token")
 			httpReq.Header.Set("Content-Type", "application/json")
 			httpRec := httptest.NewRecorder()

@@ -309,7 +309,7 @@ func awaitFaultRetry(ctx context.Context, policy ProviderHTTPRetry, attempt int,
 		Reason:      retryReasonForFault(fault),
 		Silence:     silenceOf(fault),
 	})
-	return SleepHTTPRetry(ctx, wait)
+	return policy.sleepFn()(ctx, wait)
 }
 
 // silenceOf returns only observed post-delivery silence.

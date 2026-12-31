@@ -50,7 +50,7 @@ export function TablePager(props: Props) {
   const testId = () => props.testId ?? "table-pager";
   const visible = () => {
     const offset = window();
-    return offset ? offset.pageCount > 1 : props.page > 0 || !!props.hasNext;
+    return offset ? offset.pageCount > 1 : props.page > 0 || (props.shownPage ?? 0) > 0 || !!props.hasNext;
   };
   const rangeLabel = () => {
     const offset = shownWindow();
@@ -72,7 +72,7 @@ export function TablePager(props: Props) {
   };
   const pageSizer = () => {
     const offset = shownWindow();
-    if (!offset) return `Page ${widestDigits(props.page + 1, 2)}`;
+    if (!offset) return `Page ${widestDigits(Math.max(props.page, props.shownPage ?? 0) + 1, 2)}`;
     const digits = widestDigits(offset.pageCount);
     return `Page ${digits} of ${digits}`;
   };

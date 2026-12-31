@@ -141,11 +141,46 @@ func TestReviewedInputsKnownGrammarAndCanonicalKeys(t *testing.T) {
 			t.Fatal("refused restore leaked lease")
 		}
 	}
-	if _, _, err := RestoreReviewedOperationInputs(t.Context(), memory, "unknown", "", "{}"); err == nil {
-		t.Fatal("unknown representation accepted")
+	valid, releaseValid, err := NewReviewedOperationInputs(t.Context(), memory, map[string]any{"path": "ok.txt"})
+	testutil.FailErr(t, "encode valid reviewed input", err)
+	defer func() {
+		releaseValid()
+		if memory.held != 0 {
+			t.Fatalf("final held balance = %d, want 0", memory.held)
+		}
+	}()
+	heldBefore := memory.held
+
+	// Positive control: canonical capture with its matching representation and digest restores cleanly.
+	restored, releaseRestored, err := RestoreReviewedOperationInputs(t.Context(), memory, valid.Representation(), valid.ArgumentsDigest(), valid.CanonicalArguments())
+	testutil.FailErr(t, "restore valid reviewed input", err)
+	if restored != valid || releaseRestored == nil {
+		t.Fatalf("valid restore diverged: %+v", restored)
 	}
-	if _, _, err := RestoreReviewedOperationInputs(t.Context(), memory, LosslessOperationArgumentsV1, "wrong", "{}"); err == nil {
-		t.Fatal("incorrect digest accepted")
+	releaseRestored()
+	if memory.held != heldBefore {
+		t.Fatalf("valid restore leaked lease: held=%d want %d", memory.held, heldBefore)
+	}
+
+	// Well-formed digest mismatch on canonical bytes must fail independently of grammar validation.
+	otherSum := sha256.Sum256([]byte("different-canonical-payload"))
+	wrongDigest := hex.EncodeToString(otherSum[:])
+	if wrongDigest == valid.ArgumentsDigest() {
+		t.Fatal("test digest collided with fixture digest")
+	}
+	if _, release, err := RestoreReviewedOperationInputs(t.Context(), memory, valid.Representation(), wrongDigest, valid.CanonicalArguments()); err == nil || release != nil {
+		t.Fatal("incorrect well-formed digest accepted for valid canonical payload")
+	}
+	if memory.held != heldBefore {
+		t.Fatalf("digest mismatch leaked lease: held=%d want %d", memory.held, heldBefore)
+	}
+
+	// Unknown representation on valid digest and canonical bytes must fail without leaking a lease.
+	if _, release, err := RestoreReviewedOperationInputs(t.Context(), memory, "unknown", valid.ArgumentsDigest(), valid.CanonicalArguments()); err == nil || release != nil {
+		t.Fatal("unknown representation accepted for valid canonical payload")
+	}
+	if memory.held != heldBefore {
+		t.Fatalf("unknown representation leaked lease: held=%d want %d", memory.held, heldBefore)
 	}
 }
 

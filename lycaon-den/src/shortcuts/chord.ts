@@ -350,14 +350,13 @@ export function eventToBareKey(event: KeyboardEventLike): string | null {
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   // Produced punctuation takes precedence over its physical key.
   if (event.key === "?") return "?";
-  // Shifted letters are not bare sequence keys.
+  // Shifted keys (including named keys such as Shift+Enter) are not bare sequence keys.
+  if (event.shiftKey) return null;
   const fromCode = keyFromCode(event.code);
   if (fromCode && /^[A-Z0-9]$/.test(fromCode)) {
-    if (event.shiftKey) return null;
     return fromCode;
   }
   if (fromCode && (PUNCT_KEYS.has(fromCode) || fromCode === "Space")) {
-    if (event.shiftKey) return null;
     return fromCode;
   }
   const fromKey = normalizeKeyToken(event.key === " " ? "Space" : event.key);
@@ -365,7 +364,6 @@ export function eventToBareKey(event: KeyboardEventLike): string | null {
   if (isChordModifier(fromKey)) {
     return null;
   }
-  if (event.shiftKey && /^[A-Z]$/.test(fromKey)) return null;
   return fromKey;
 }
 

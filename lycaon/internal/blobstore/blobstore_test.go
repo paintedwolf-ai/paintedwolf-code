@@ -1,6 +1,7 @@
 package blobstore_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -122,6 +123,12 @@ func TestPutRefusesCorruptContentAddressedEntry(t *testing.T) {
 	store := newStore(t)
 	first, err := store.Put("a.txt", strings.NewReader("same"), bytebound.Materialization(10))
 	testutil.FailErr(t, "put first", err)
+	// A readable entry holding other content is refused by its digest.
+	_, err = store.PutAt(t.Context(), first.Rel, strings.NewReader("evil"), bytebound.Materialization(10))
+	testutil.FailErr(t, "replace body with other content", err)
+	if _, err := store.Put("a.txt", strings.NewReader("same"), bytebound.Materialization(10)); err == nil || !strings.Contains(err.Error(), "contains different bytes") {
+		t.Fatalf("put over other content = %v, want refusal of the different bytes", err)
+	}
 	testutil.FailErr(t, "corrupt body", os.WriteFile(filepath.Join(store.Root, filepath.FromSlash(first.Rel)), []byte("evil"), 0o600))
 	if _, err := store.Put("a.txt", strings.NewReader("same"), bytebound.Materialization(10)); err == nil {
 		t.Fatal("corrupt content-addressed entry was accepted as a deduplicated body")
@@ -778,4 +785,66 @@ func TestRetainReleasesAcquiredClaimsOnAllErrorPaths(t *testing.T) {
 			t.Fatal("first blob remained retained after stat error on second blob")
 		}
 	})
+}
+
+func TestPutStreamRetainedReleasesMarkerWhenMarkerBlocked(t *testing.T) {
+	store := newStore(t)
+	const (
+		opID    = "op-put-retained-blocked"
+		name    = "blocked.txt"
+		payload = "payload"
+	)
+	contentSum := sha256.Sum256([]byte(payload))
+	idSum := sha256.Sum256([]byte(hex.EncodeToString(contentSum[:]) + "\x00" + name))
+	digest := hex.EncodeToString(idSum[:])
+	claimSum := sha256.Sum256([]byte(opID))
+	claimID := hex.EncodeToString(claimSum[:])
+
+	// An empty directory at the marker path causes touchRetentionMarker to fail,
+	// and releaseRetentionMarker removes it so the blob is not left retained.
+	markerPath := filepath.Join(store.Root, store.Dir, ".retentions", digest, claimID)
+	testutil.FailErr(t, "seed blocking marker directory", os.MkdirAll(markerPath, 0o700))
+
+	_, err := store.PutStreamRetained(t.Context(), opID, name, strings.NewReader(payload), bytebound.Materialization(1<<20), noopStreamMemory{})
+	if err == nil {
+		t.Fatal("PutStreamRetained succeeded despite blocked retention marker")
+	}
+	if _, statErr := os.Stat(markerPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("blocked marker path %s still exists after failed PutStreamRetained: %v", markerPath, statErr)
+	}
+	discarded, err := store.DiscardStagedBefore(digest, time.Time{})
+	testutil.FailErr(t, "discard unretained blob after failed PutStreamRetained", err)
+	if !discarded {
+		t.Fatal("blob remained retained after touchRetentionMarker failure")
+	}
+}
+
+type noopStreamMemory struct{}
+
+func (noopStreamMemory) Reserve(context.Context, int64) (func(), error) { return func() {}, nil }
+
+func TestPutStreamRetainedKeepsBlobThroughConcurrentDiscard(t *testing.T) {
+	store := newStore(t)
+	blobA, err := store.PutStreamRetained(t.Context(), "op-a", "stream.bin", strings.NewReader("same output"), bytebound.Materialization(64), noopStreamMemory{})
+	testutil.FailErr(t, "put retained stream A", err)
+	blobB, err := store.PutStreamRetained(t.Context(), "op-b", "stream.bin", strings.NewReader("same output"), bytebound.Materialization(64), noopStreamMemory{})
+	testutil.FailErr(t, "put retained stream B", err)
+	if blobA.ID != blobB.ID {
+		t.Fatalf("identical streams produced different ids: %s vs %s", blobA.ID, blobB.ID)
+	}
+	testutil.FailErr(t, "release A claim", store.Release("op-a", []string{blobA.ID}))
+	removed, err := store.DiscardStagedBefore(blobA.ID, time.Now().Add(time.Second))
+	testutil.FailErr(t, "discard while B retains", err)
+	if removed {
+		t.Fatal("discard removed blob while another PutStreamRetained claim was still active")
+	}
+	if _, err := store.Resolve(blobB.ID); err != nil {
+		t.Fatalf("surviving retained blob disappeared: %v", err)
+	}
+	testutil.FailErr(t, "release B claim", store.Release("op-b", []string{blobB.ID}))
+	removed, err = store.DiscardStagedBefore(blobB.ID, time.Time{})
+	testutil.FailErr(t, "discard after last claim released", err)
+	if !removed {
+		t.Fatal("blob was not removed after last retention claim was released")
+	}
 }

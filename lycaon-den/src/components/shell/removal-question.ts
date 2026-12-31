@@ -1,15 +1,31 @@
 import type { ProjectRemovalResult } from "../../api/types.ts";
 import type { ConfirmDestructiveRequest } from "../../platform/interaction/confirm-dialog.ts";
-import { formatBackgroundCommandWithChat, type RunningCommandSummary } from "../../session/confirm-chat-delete.ts";
+import { formatBackgroundCommandWithChat } from "../../session/confirm-chat-delete.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
 
-type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "failed_overlays" | "canceled_overlays" | "merged_files">;
+type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "failed_overlays" | "canceled_overlays" | "merged_files" | "document_paths" | "session_titles" | "background_processes">;
 
 const SUBJECTS = {
-  folder: { title: "Remove folder", force: "Remove anyway", commands: "bound to this folder" },
-  project: { title: "Delete project", force: "Delete anyway", commands: "in this project" },
+  folder: {
+    title: "Remove folder", force: "Remove anyway", wait: "Wait and remove", removing: "removing the folder",
+    chats: "Active chats of this project that may use this folder:", commands: "bound to this folder",
+  },
+  project: {
+    title: "Delete project", force: "Delete anyway", wait: "Wait and delete", removing: "deleting the project",
+    chats: "Active chats:", commands: "in this project",
+  },
 } as const;
+
+const MAX_NAMED = 5;
+
+function named(heading: string, items: readonly string[] | undefined, count: number): string[] {
+  const names = (items ?? []).map((item) => item.trim()).filter(Boolean);
+  if (names.length === 0) return [];
+  const shown = names.slice(0, MAX_NAMED);
+  const remaining = Math.max(names.length, count) - shown.length;
+  return [heading, ...shown.map((name) => `• ${name}`), ...(remaining > 0 ? [`• and ${remaining} more`] : [])];
+}
 
 /** Says which files an interrupted merge was changing, or nothing when there are none. */
 function mergedFilesSentence(files: readonly string[] | undefined): string {
@@ -52,19 +68,20 @@ function removalWorkSummary(subject: keyof typeof SUBJECTS, work: RemovalWork, c
     .filter(([count]) => count > 0)
     .map(([, named]) => named);
   const files = work.documents > 0 ? [counted(work.documents, "open or unsaved file")] : [];
+  const listed = [...files, ...running];
   const merged = mergedFilesSentence(work.merged_files);
   const loss = "Any edits made before removal completes may also be lost. This cannot be undone.";
   const sentences = kept
     ? [
-        running.length > 0
-          ? `The ${subject} was not removed, because this could not be stopped or discarded: ${running.join(", ")}.`
+        listed.length > 0
+          ? `The ${subject} was not removed, because this still uses it: ${listed.join(", ")}.`
           : `The ${subject} was not removed.`,
         merged,
-        files.length > 0 ? `You can try again, which also discards ${files.join("")}.` : "You can try again.",
+        listed.length > 0 ? "Trying again discards or stops it." : "You can try again.",
         loss,
       ]
     : [
-        `${[...files, ...running].join(", ") || "In-flight project work"} will be discarded or stopped.`,
+        `${listed.join(", ")} will be discarded or stopped.`,
         merged,
         loss,
       ];
@@ -75,11 +92,22 @@ function removalWorkSummary(subject: keyof typeof SUBJECTS, work: RemovalWork, c
 export function removalQuestion(
   subject: keyof typeof SUBJECTS,
   work: RemovalWork,
-  commands: readonly RunningCommandSummary[],
   kept: boolean,
 ): ConfirmDestructiveRequest {
-  const { title, force, commands: place } = SUBJECTS[subject];
-  const lines = [removalWorkSummary(subject, work, commands.length, kept)];
+  const { title, force, wait, removing, chats, commands: place } = SUBJECTS[subject];
+  const commands = work.background_processes ?? [];
+  if (!kept && !work.merged_files?.length && work.documents + work.sessions + work.workers + work.overlays + commands.length === 0) {
+    return {
+      title,
+      message: `This project is finishing background work that cannot be stopped from here. Continuing will wait for it to finish before ${removing}. You can cancel if you do not want to wait.`,
+      okLabel: wait,
+    };
+  }
+  const lines = [
+    removalWorkSummary(subject, work, commands.length, kept),
+    ...named("Open or unsaved files:", work.document_paths, work.documents),
+    ...named(chats, work.session_titles, work.sessions),
+  ];
   if (commands.length > 0) {
     lines.push(
       `${counted(commands.length, "background command")} ${place} will stop:`,

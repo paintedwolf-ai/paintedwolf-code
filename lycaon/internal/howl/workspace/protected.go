@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -23,7 +24,7 @@ func (f *Frame) checkEntry(ctx context.Context) error {
 	for {
 		prior := f.LinkChecks()
 		if prior >= LinkEntryLimit {
-			return shell.ErrQuota
+			return shell.Quota(hardening.BoundLinks, LinkEntryLimit)
 		}
 		if f.linkChecks.CompareAndSwap(prior, prior+1) {
 			return nil

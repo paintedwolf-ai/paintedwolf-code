@@ -240,6 +240,56 @@ func TestDuplicateRuleIDInsideOnePackDisablesBoth(t *testing.T) {
 	}
 }
 
+// An intra-pack duplicate must stay off even when another pack also defines that id.
+func TestDuplicateRuleIDInsideOnePackStaysOffWhenSecondPackSharesID(t *testing.T) {
+	t.Parallel()
+	const id = "44444444-4444-4444-8444-444444444444"
+	packs := []Pack{
+		{ID: "dup-first", Source: SourceExtension, Rules: []Rule{
+			{ID: id, Slug: "dup-a", Supported: true},
+			{ID: id, Slug: "dup-b", Supported: true},
+		}},
+		{ID: "clean-second", Source: SourceDevice, Rules: []Rule{
+			{ID: id, Slug: "winner", Supported: true},
+		}},
+		{ID: "clean-third", Source: SourceDevice, Rules: []Rule{
+			{ID: id, Slug: "later", Supported: true},
+		}},
+	}
+	markDuplicateRuleIDs(packs)
+	for i, r := range packs[0].Rules {
+		if r.Supported || !strings.Contains(r.UnsupportedReason, "inside this pack") {
+			t.Fatalf("dup-first[%d] = %+v, want both inactive for intra-pack duplicate", i, r)
+		}
+	}
+	if !packs[1].Rules[0].Supported {
+		t.Fatalf("clean-second rule must stay active when dup-first is invalid: %+v", packs[1].Rules[0])
+	}
+	if packs[2].Rules[0].Supported || !strings.Contains(packs[2].Rules[0].UnsupportedReason, "already used by winner in clean-second") {
+		t.Fatalf("clean-third rule must yield to clean-second: %+v", packs[2].Rules[0])
+	}
+
+	// Reverse: a clean first pack stays on while a later pack with duplicates loses both.
+	reverse := []Pack{
+		{ID: "clean-first", Source: SourceBundled, Rules: []Rule{
+			{ID: id, Slug: "incumbent", Supported: true},
+		}},
+		{ID: "dup-second", Source: SourceDevice, Rules: []Rule{
+			{ID: id, Slug: "dup-x", Supported: true},
+			{ID: id, Slug: "dup-y", Supported: true},
+		}},
+	}
+	markDuplicateRuleIDs(reverse)
+	if !reverse[0].Rules[0].Supported {
+		t.Fatalf("clean-first rule must stay active: %+v", reverse[0].Rules[0])
+	}
+	for i, r := range reverse[1].Rules {
+		if r.Supported || !strings.Contains(r.UnsupportedReason, "inside this pack") {
+			t.Fatalf("dup-second[%d] = %+v, want both inactive for intra-pack duplicate", i, r)
+		}
+	}
+}
+
 func TestDisabledStateApplied(t *testing.T) {
 	t.Parallel()
 	cfg := t.TempDir()
@@ -315,6 +365,7 @@ detection:
 
 func TestMatcherPanicRecovered(t *testing.T) {
 	t.Parallel()
+	node := &panicOnceNode{}
 	r := mustRule(t, `title: Panic
 id: cccccccc-cccc-4ccc-8ccc-cccccccccccc
 description: d
@@ -323,26 +374,62 @@ level: high
 detection:
   sel: {Image: x}
   condition: sel`)
-	r.condition = panicNode{}
+	r.condition = node
 	cat := &Catalog{Packs: []Pack{{
 		ID: "panic-pack", Enabled: true, Source: SourceDevice, Rules: []Rule{r},
 	}}}
 	m := NewMatcher(cat)
-	_, ok := m.Match(testEvent("command", "x", "/p", true, "proxy", "s"))
-	if ok {
+	ev := testEvent("command", "x", "/p", true, "proxy", "s")
+	if _, ok := m.Match(ev); ok {
 		t.Fatal("expected no match after panic")
 	}
-	// Second call still ok (rule skipped).
-	_, ok = m.Match(testEvent("command", "x", "/p", true, "proxy", "s"))
-	if ok {
+	if node.calls != 1 {
+		t.Fatalf("first call eval count = %d, want 1", node.calls)
+	}
+	// Second call must skip the panicked rule without evaluating it again.
+	if _, ok := m.Match(ev); ok {
 		t.Fatal("expected continued skip")
+	}
+	if node.calls != 1 {
+		t.Fatalf("panicked rule was re-evaluated: calls = %d, want 1", node.calls)
+	}
+
+	// A healthy sibling rule still matches when another rule panics and stays skipped.
+	siblingNode := &panicOnceNode{}
+	panicker := r
+	panicker.condition = siblingNode
+	healthy := mustRule(t, `title: Healthy
+id: dddddddd-dddd-4ddd-8ddd-dddddddddddd
+description: d
+logsource: {product: lycaon, service: tool_exec}
+level: medium
+detection:
+  sel: {Image: x}
+  condition: sel`)
+	mWithSibling := NewMatcher(&Catalog{Packs: []Pack{{
+		ID: "mixed-pack", Enabled: true, Source: SourceDevice, Rules: []Rule{panicker, healthy},
+	}}})
+	for attempt := 1; attempt <= 2; attempt++ {
+		hit, ok := mWithSibling.Match(ev)
+		if !ok || hit.RuleID != healthy.ID {
+			t.Fatalf("attempt %d: hit=%+v ok=%v, want healthy rule %s", attempt, hit, ok, healthy.ID)
+		}
+		if siblingNode.calls != 1 {
+			t.Fatalf("attempt %d: panicked rule calls = %d, want 1", attempt, siblingNode.calls)
+		}
 	}
 }
 
-type panicNode struct{}
+type panicOnceNode struct {
+	calls int
+}
 
-func (panicNode) eval(map[string]selection, func(string) (any, bool)) bool {
-	panic("injected")
+func (n *panicOnceNode) eval(map[string]selection, func(string) (any, bool)) bool {
+	n.calls++
+	if n.calls == 1 {
+		panic("injected")
+	}
+	return true
 }
 
 func TestMatcherEmptyCatalog(t *testing.T) {

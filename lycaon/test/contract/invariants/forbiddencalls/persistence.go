@@ -177,17 +177,6 @@ var wireQueries = []invariants.Invariant{{
 				if len(call.Args) != 1 {
 					return
 				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok {
-					return
-				}
-				query, ok := sel.X.(*ast.CallExpr)
-				if !ok {
-					return
-				}
-				if qres := r.ResolveCall(f, query); !qres.IsResolved() || !qres.Object.IsMethod("net/url", "URL", "Query") {
-					return
-				}
 				if key, status := r.StringValue(f, r.Argument(call, 0), invariants.AcceptUse("only fixed query keys identify a retired spelling")); status == invariants.StringConstant && contains([]string{"project", "project_dir", "session"}, key) {
 					r.ReportAt(call.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(call.Pos())}, "URL.Query().Get(%q); use project_id or session_id", key)
 				}

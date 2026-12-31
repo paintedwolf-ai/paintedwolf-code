@@ -53,6 +53,26 @@ func TestCheckPlainToolArgsControlAndBoundaries(t *testing.T) {
 			}
 		})
 	}
+
+	nestedSchemas := map[string]map[string]any{
+		"demo": {
+			"type": "object",
+			"properties": map[string]any{
+				"top": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"nested_only": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+	}
+	if got := toolvocabtest.CheckPlainToolArgs("nested.md", "Call demo nested_only:value.", nestedSchemas); len(got) != 1 || got[0].Field != "nested_only" {
+		t.Fatalf("nested property accepted as top-level arg: %+v", got)
+	}
+	if got := toolvocabtest.CheckPlainToolArgs("slash.md", "Call demo missing:/etc/hosts.", nestedSchemas); len(got) != 1 || got[0].Field != "missing" {
+		t.Fatalf("non-URL slash value was skipped: %+v", got)
+	}
 }
 
 func TestPlainToolArgsCorpusClean(t *testing.T) {

@@ -72,14 +72,27 @@ func TestHardLinkCannotAlterProtectedTarget(t *testing.T) {
 
 	// Content write through the hard-link name atomically replaces only the alias
 	// entry and never mutates the protected inode.
+	const aliasUpdate = "attacker overwrite\n"
 	writeTool := &native.WriteTool{Boundary: boundary}
-	_, err = writeTool.Apply(t.Context(), native.WriteInput{Path: "innocent-link.txt", Content: "attacker overwrite\n"}, escapeToolContext(project))
+	_, err = writeTool.Apply(t.Context(), native.WriteInput{Path: "innocent-link.txt", Content: aliasUpdate}, escapeToolContext(project))
 	testutil.FailErr(t, "atomic write on alias", err)
 
 	afterPolicy, err := os.ReadFile(protectedFile)
 	testutil.FailErr(t, "read protected file after write", err)
 	if string(afterPolicy) != originalPolicy {
 		t.Fatalf("protected file was modified through hard link: %q", string(afterPolicy))
+	}
+	afterAlias, err := os.ReadFile(hardLink)
+	testutil.FailErr(t, "read alias file after write", err)
+	if string(afterAlias) != aliasUpdate {
+		t.Fatalf("alias file content = %q, want %q", string(afterAlias), aliasUpdate)
+	}
+	protectedInfo, err := os.Stat(protectedFile)
+	testutil.FailErr(t, "stat protected file after write", err)
+	aliasInfo, err := os.Stat(hardLink)
+	testutil.FailErr(t, "stat alias file after write", err)
+	if os.SameFile(protectedInfo, aliasInfo) {
+		t.Fatal("alias still shares an inode with the protected file after atomic write")
 	}
 
 	host := newGovernedHost(t, boundary)

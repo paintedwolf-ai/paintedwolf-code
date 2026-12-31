@@ -34,9 +34,14 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		return InventoryEntry{}, err
 	}
 	if e.core != nil {
+		var startBoot string
+		var startVal uint64
+		if e.tracker != nil {
+			startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
+		}
 		attr, err := e.core.LstatAttrs(nq)
 		if e.tracker != nil {
-			e.tracker.ObserveLookupResult(nq, attr, err)
+			e.tracker.ObserveLookupResultWithEpoch(nq, attr, err, startBoot, startVal, true)
 		}
 		if err != nil {
 			return InventoryEntry{}, err
@@ -46,6 +51,11 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 	absPath, err := e.ResolveMountedPath(nq)
 	if err != nil {
 		return InventoryEntry{}, err
+	}
+	var startBoot string
+	var startVal uint64
+	if e.tracker != nil {
+		startBoot, startVal = e.tracker.WatchEpochForRoot(nq.RootID)
 	}
 	info, err := os.Lstat(absPath)
 	if err != nil {
@@ -63,7 +73,7 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
 	}
 	if e.tracker != nil {
-		e.tracker.ObserveLookupResult(nq, attr, nil)
+		e.tracker.ObserveLookupResultWithEpoch(nq, attr, nil, startBoot, startVal, true)
 	}
 	return e.attrToInventoryEntry(nq, attr), nil
 }
@@ -82,6 +92,11 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 	if _, err := e.ResolveMountedPath(nq); err != nil {
 		return EvidenceReadResult{}, err
 	}
+	var startEpochBoot string
+	var startEpochVal uint64
+	if e.tracker != nil {
+		startEpochBoot, startEpochVal = e.tracker.WatchEpochForRoot(nq.RootID)
+	}
 	data, layer, mode, modTime, ino, dev, err := e.readMountedOrCore(nq)
 	if err != nil {
 		if e.tracker != nil && errors.Is(err, fs.ErrNotExist) {
@@ -97,6 +112,7 @@ func (e *Engine) ReadEvidence(_ context.Context, qpath layeredfs.QualifiedPath) 
 		obs = e.tracker.RecordServerFSObservation(layeredfs.ObservationEvent{
 			ViewID: e.viewID, Path: nq, Layer: layer, Kind: layeredfs.ObserveRead,
 			Size: int64(len(data)), ModTimeNS: modTime, SHA256: digest, Ino: ino, Dev: dev,
+			WatchEpochBootID: startEpochBoot, WatchEpochValue: startEpochVal, HasWatchEpoch: true,
 		})
 	}
 	return EvidenceReadResult{
@@ -191,7 +207,8 @@ func (e *Engine) ReadCheckpointEntry(ctx context.Context, checkpointID string, q
 	if err != nil {
 		return EvidenceReadResult{}, err
 	}
-	m, err := e.ckptStore.LoadManifest(strings.TrimSpace(checkpointID))
+	// ReadBlob verifies the one file asked for. Damage to another must not hide it.
+	m, err := e.ckptStore.ReadManifest(strings.TrimSpace(checkpointID))
 	if err != nil {
 		return EvidenceReadResult{}, err
 	}
@@ -263,6 +280,7 @@ func (e *Engine) SearchWorkspace(ctx context.Context, req SearchRequest) (Search
 	}
 	candidates, _ := e.mergeIndexAndDelta(idxRes, delta, allowed, prefix, 0)
 	inspected := make(map[layeredfs.QualifiedPath]bool, len(candidates))
+	allRead := true
 
 	for _, cand := range candidates {
 		if err := ctx.Err(); err != nil {
@@ -283,17 +301,19 @@ func (e *Engine) SearchWorkspace(ctx context.Context, req SearchRequest) (Search
 		}
 		inspected[cand.Path] = true
 		res.Accounting.FilesInspected++
-		e.inspectSearchCandidate(ctx, cand.Path, cand.IsIndexDerived, ckptID, req.Query, &res)
+		allRead = e.inspectSearchCandidate(ctx, cand.Path, cand.IsIndexDerived, ckptID, req.Query, &res) && allRead
 	}
 	if req.AllowScopedTraversal && ckptID == "" {
-		if err := e.traverseDeclaredSearchScope(ctx, roots, prefix, req, inspected, &res); err != nil {
+		if err := e.traverseDeclaredSearchScope(ctx, roots, prefix, req, inspected, allRead, &res); err != nil {
 			return res, err
 		}
 	}
 	return res, nil
 }
 
-func (e *Engine) inspectSearchCandidate(ctx context.Context, qpath layeredfs.QualifiedPath, isIndexDerived bool, ckptID, query string, res *SearchResult) {
+// inspectSearchCandidate adds the matches in one file. It reports false when the
+// file exists but could not be read.
+func (e *Engine) inspectSearchCandidate(ctx context.Context, qpath layeredfs.QualifiedPath, isIndexDerived bool, ckptID, query string, res *SearchResult) bool {
 	var ev EvidenceReadResult
 	var err error
 	if ckptID != "" {
@@ -303,7 +323,11 @@ func (e *Engine) inspectSearchCandidate(ctx context.Context, qpath layeredfs.Qua
 		ev, err = e.ReadEvidence(ctx, qpath)
 	}
 	if err != nil {
-		return
+		if errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		res.IncompleteScope = true
+		return false
 	}
 	obsCopy := ev.Observation
 	if query == "" {
@@ -311,7 +335,7 @@ func (e *Engine) inspectSearchCandidate(ctx context.Context, qpath layeredfs.Qua
 			Path: qpath, Line: 1, Layer: ev.Layer, Source: ev.Source,
 			IsIndexDerived: isIndexDerived, ConfirmedViaMount: ckptID == "", Observation: &obsCopy,
 		})
-		return
+		return true
 	}
 	qBytes := []byte(query)
 	for i, line := range bytes.Split(ev.Content, []byte("\n")) {
@@ -323,9 +347,12 @@ func (e *Engine) inspectSearchCandidate(ctx context.Context, qpath layeredfs.Qua
 			})
 		}
 	}
+	return true
 }
 
-func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string, prefix string, req SearchRequest, inspected map[layeredfs.QualifiedPath]bool, res *SearchResult) error {
+// traverseDeclaredSearchScope reads what the index did not cover. The scope is
+// complete only if every folder and file in it could be read.
+func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string, prefix string, req SearchRequest, inspected map[layeredfs.QualifiedPath]bool, allRead bool, res *SearchResult) error {
 	startRel := "."
 	if prefix != "" {
 		startRel = path.Clean(prefix)
@@ -349,6 +376,9 @@ func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string
 			res.Accounting.DirsVisited++
 			children, err := e.ListDirectory(ctx, layeredfs.QualifiedPath{RootID: rootID, Rel: dirRel}, "")
 			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					allRead = false
+				}
 				continue
 			}
 			for _, child := range children {
@@ -368,10 +398,14 @@ func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string
 					}
 					inspected[child.Path] = true
 					res.Accounting.FilesInspected++
-					e.inspectSearchCandidate(ctx, child.Path, false, "", req.Query, res)
+					allRead = e.inspectSearchCandidate(ctx, child.Path, false, "", req.Query, res) && allRead
 				}
 			}
 		}
+	}
+	if !allRead {
+		res.IncompleteScope = true
+		return nil
 	}
 	res.IncompleteScope = false
 	res.Coverage = CoverageComplete

@@ -134,6 +134,7 @@ func (t tool) resolve(root, rel string) (Source, bool, error) {
 				// Found, but exceeds MaxFileBytes: stop searching so neither defaults
 				// nor parent configurations apply.
 				return Source{}, false, nil
+			case fileReadOK:
 			}
 			doc, readable := decode(f.format, body)
 			if !readable {

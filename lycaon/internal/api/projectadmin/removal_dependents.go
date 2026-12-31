@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectremoval"
@@ -58,34 +59,47 @@ func (s *Removal) hold(ctx context.Context, id string) (func(context.Context) er
 	return drain, finish, nil
 }
 
-// dependents lists the work that uses the folder, or any of the project. Without
-// force, any such work refuses the removal.
+// dependents lists the work that uses the folder, or any of the project. Such
+// work refuses the removal, unless it is forced and the person confirmed exactly
+// this work.
 func (s *Removal) dependents(ctx context.Context, removal projectremoval.Removal) (projectcontrol.RootDependents, error) {
-	var found projectcontrol.RootDependents
-	var err error
-	if removal.RootID != "" {
-		found, err = s.Sessions.ProjectControl.RootDependents(ctx, removal.ProjectID, removal.RootID)
-	} else {
-		found, err = s.Sessions.ProjectControl.ProjectDependents(ctx, removal.ProjectID)
+	found, err := s.currentDependents(ctx, removal)
+	if err != nil || !found.HasAny() {
+		return found, err
 	}
+	digest, err := found.Digest()
 	if err != nil {
 		return found, err
 	}
-	found, err = s.Roots.withEditorDocumentDependents(ctx, found, removal.ProjectID, removal.RootID)
-	if err == nil && found.HasAny() {
-		if !removal.Force {
-			err = stillInUse(removal, projectcontrol.StillInUseError{Dependents: found})
-		} else if removal.DependentsDigest != "" {
-			liveDigest, digestErr := found.Digest()
-			if digestErr != nil {
-				return found, digestErr
-			}
-			if liveDigest != removal.DependentsDigest {
-				err = stillInUse(removal, projectcontrol.StillInUseError{Dependents: found})
-			}
-		}
+	if !removal.Force || removal.DependentsDigest != digest {
+		err = stillInUse(removal, projectcontrol.StillInUseError{Dependents: found})
 	}
 	return found, err
+}
+
+func (s *Removal) currentDependents(ctx context.Context, removal projectremoval.Removal) (projectcontrol.RootDependents, error) {
+	return s.Sessions.ProjectControl.CurrentDependents(ctx, removal.ProjectID, removal.RootID, s.openDocuments(removal))
+}
+
+func (s *Removal) openDocuments(removal projectremoval.Removal) func(context.Context) ([]projectcontrol.RootDependentDocument, error) {
+	return func(ctx context.Context) ([]projectcontrol.RootDependentDocument, error) {
+		return s.Roots.openEditorDocuments(ctx, removal.ProjectID, removal.RootID)
+	}
+}
+
+// recheck finds what appeared while the project came to rest. Only documents
+// that the person confirmed may be left.
+func (s *Removal) recheck(ctx context.Context, removal projectremoval.Removal, confirmed projectcontrol.RootDependents) (projectcontrol.RootDependents, error) {
+	left, err := s.currentDependents(ctx, removal)
+	if err != nil {
+		return left, err
+	}
+	work := left
+	work.Documents = nil
+	if work.HasAny() || confirmed.Adds(left) {
+		return left, stillInUse(removal, projectcontrol.StillInUseError{Dependents: left, Unconfirmed: true})
+	}
+	return left, nil
 }
 
 // endDependents ends the work of a forced removal, which records what it leaves.
@@ -93,30 +107,35 @@ func (s *Removal) endDependents(ctx context.Context, removal projectremoval.Remo
 	if !dependents.HasAny() {
 		return projectcontrol.RootDependents{}, nil
 	}
+	hooks := projectcontrol.ForceCancelHooks{
+		ReadDocuments: s.openDocuments(removal), LeavesChanged: removal.LeavesChanged,
+		OnWorkStopped: removal.Gate.RecordWorkStopped, OnOverlayDiscarded: removal.Gate.RecordOverlayDiscarded,
+	}
 	var ended projectcontrol.RootDependents
 	var err error
 	if removal.RootID != "" {
-		ended, err = s.Sessions.ProjectControl.ForceCancelForRootDetach(ctx, removal.ProjectID, removal.RootID, dependents, removal.LeavesChanged)
+		ended, err = s.Sessions.ProjectControl.ForceCancelForRootDetach(ctx, removal.ProjectID, removal.RootID, dependents, hooks)
 	} else {
-		ended, err = s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, removal.ProjectID, dependents, removal.LeavesChanged)
+		ended, err = s.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, removal.ProjectID, dependents, hooks)
 	}
 	if left, ok := errors.AsType[*projectcontrol.StillInUseError](err); ok {
 		slog.WarnContext(ctx, "work did not end for a forced removal", "project_id", removal.ProjectID, "root_id", removal.RootID, "error", err)
-		left.Dependents.Documents = dependents.Documents
 		return ended, stillInUse(removal, *left)
 	}
 	return ended, err
 }
 
-// awaitAdmittedTurns waits for them in a forced removal; otherwise they refuse it.
+// awaitAdmittedTurns waits for them in a forced removal; otherwise they are the
+// reason to ask.
 func (s *Removal) awaitAdmittedTurns(ctx context.Context, removal projectremoval.Removal) error {
 	if removal.Force {
 		return removal.Drained(ctx)
 	}
-	if !s.MutationGate.MutationDrained(removal.ProjectID) {
-		return project.ErrProjectBusy
+	if s.MutationGate.MutationDrained(removal.ProjectID) {
+		return nil
 	}
-	return nil
+	// The answer names nothing that could be stopped; confirming it waits.
+	return stillInUse(removal, projectcontrol.StillInUseError{})
 }
 
 func stillInUse(removal projectremoval.Removal, left projectcontrol.StillInUseError) error {
@@ -131,6 +150,12 @@ func stillInUse(removal projectremoval.Removal, left projectcontrol.StillInUseEr
 	if removal.RootID != "" {
 		message = "The folder has in-flight dependents."
 	}
+	if running := dependents.Running(); left.Err != nil && len(running) > 0 {
+		message = "Some work could not be stopped: " + strings.Join(running, ", ") + "."
+	}
+	if removal.Gate.WorkMayHaveBeenStopped() {
+		message += " In-flight work may already have been stopped."
+	}
 	digest, err := dependents.Digest()
 	if err != nil {
 		return err
@@ -139,6 +164,7 @@ func stillInUse(removal projectremoval.Removal, left projectcontrol.StillInUseEr
 		Code: wire.ApiErrorCodeRootBusy, Message: message,
 		Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays),
 		FailedOverlays: dependents.OverlaysOf(wire.WorkerStatusFailed), CanceledOverlays: dependents.OverlaysOf(wire.WorkerStatusCanceled),
+		DocumentPaths: dependents.DocumentPaths(), SessionTitles: dependents.SessionTitles(),
 		MergedFiles: left.MergedFiles(), BackgroundProcesses: commands, DependentsDigest: digest,
 	}
 }

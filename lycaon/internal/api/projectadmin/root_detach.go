@@ -27,7 +27,9 @@ func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal
 			break
 		}
 	}
-	dependents, err := s.dependents(ctx, removal)
+	allowCommands := s.Sessions.ProjectControl.FenceRootBackground(id, detached.Path)
+	defer allowCommands()
+	confirmed, err := s.dependents(ctx, removal)
 	if err != nil {
 		return err
 	}
@@ -36,11 +38,18 @@ func (s *Removal) removeRoot(ctx context.Context, removal projectremoval.Removal
 		return err
 	}
 	defer resumeCatalog()
-	ended, err := s.endDependents(ctx, removal, dependents)
+	ended, err := s.endDependents(ctx, removal, confirmed)
 	if err != nil {
 		return err
 	}
 	if err := s.awaitAdmittedTurns(ctx, removal); err != nil {
+		return err
+	}
+	dependents, err := s.recheck(ctx, removal, confirmed)
+	if err != nil {
+		return err
+	}
+	if ctx, err = removal.Gate.EnterPointOfNoReturn(ctx); err != nil {
 		return err
 	}
 	mutationCtx := ctx
@@ -99,21 +108,19 @@ func (s *Roots) finishRootRemoval(ctx context.Context, change *project.RootChang
 	s.Projects.publishProjectLifecycleEvent(ctx, wire.ProjectEventUpdated, change.After)
 }
 
-func (s *Roots) withEditorDocumentDependents(ctx context.Context, dependents projectcontrol.RootDependents, projectID, rootID string) (projectcontrol.RootDependents, error) {
+func (s *Roots) openEditorDocuments(ctx context.Context, projectID, rootID string) ([]projectcontrol.RootDependentDocument, error) {
 	if s.sourceEditor.EditorDocuments == nil {
-		return dependents, nil
+		return nil, nil
 	}
 	documents, err := s.sourceEditor.EditorDocuments.LifecycleDependents(ctx, projectID, rootID)
 	if err != nil {
-		return projectcontrol.RootDependents{}, err
+		return nil, err
 	}
+	open := make([]projectcontrol.RootDependentDocument, 0, len(documents))
 	for _, document := range documents {
-		dependents.Documents = append(dependents.Documents, projectcontrol.RootDependentDocument{
-			DocumentID: document.ID,
-			Path:       document.Path,
-		})
+		open = append(open, projectcontrol.RootDependentDocument{DocumentID: document.ID, Path: document.Path})
 	}
-	return dependents, nil
+	return open, nil
 }
 
 func (s *Roots) forgetRemovedEditorDocuments(dependents projectcontrol.RootDependents) {

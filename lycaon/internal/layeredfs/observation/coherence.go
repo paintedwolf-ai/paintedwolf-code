@@ -28,6 +28,12 @@ func (c *CoherenceTracker) RecordTrunkChange(ev TrunkChangeEvent) []Invalidation
 		deleted:    ev.Kind == TrunkDelete,
 		updatedAt:  t.clock(),
 	}
+	if ev.Kind == TrunkCreate || ev.Kind == TrunkDelete || ev.Kind == TrunkRename {
+		recordParentFolderChangeLocked(t, qpath, ev, gen)
+		if ev.PreviousPath != nil {
+			recordParentFolderChangeLocked(t, normalizeQPath(*ev.PreviousPath), ev, gen)
+		}
+	}
 
 	isPrivate := isPrivateOrRetainedPathLocked(t, qpath)
 	var dispatched []InvalidationEvent

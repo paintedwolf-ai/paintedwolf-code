@@ -44,6 +44,61 @@ func TestSourceObservationsIntentBoundaryUsesUserTimestamp(t *testing.T) {
 	}
 }
 
+func TestEarlierTurnCheckFinishingInCurrentTurnIsPriorInGateAndSummary(t *testing.T) {
+	ctx := t.Context()
+	sessions := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	sess.ProjectID, sess.WorkspacePath = "project", t.TempDir()
+
+	m := New(sessions.Sessions, sessions.Transcript, scope.New(sessions.Sessions), nil)
+	m.SetDataDir(t.TempDir())
+	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	m.SetRevisionSource(func(context.Context, string) (string, string) { return "rev-1", "root-1" })
+
+	t1 := time.Now().UTC().Add(-2 * time.Minute)
+	t2 := t1.Add(time.Minute)
+	history := []api.Message{
+		{ID: "intent-1", Role: api.MessageRoleUser, CreatedAt: t1},
+		{ID: "intent-2", Role: api.MessageRoleUser, CreatedAt: t2},
+	}
+
+	// Gate and summary both treat a check begun under intent-1 as prior, even if it ends after intent-2 starts.
+	priorRec := checkRecord("chk-prior", "rev-1", "root-1", t2.Add(5*time.Second))
+	priorRec.RunID = sess.ID
+	priorRec.Artifacts["user_intent_id"] = "intent-1"
+	testutil.FailErr(t, "append prior check", m.evidenceStore.Append(ctx, m.EvidenceRootFor(sess), priorRec))
+
+	passed, _, _, err := m.GateState(ctx, sess, history)
+	testutil.FailErr(t, "GateState with prior-intent check", err)
+	if passed {
+		t.Fatal("GateState must not count a check started in an earlier user intent")
+	}
+	summary := BuildVerificationSummary(SummaryInput{
+		SessionID:         sess.ID,
+		Records:           []evidence.Record{priorRec},
+		CurrentRevision:   "rev-1",
+		CurrentRootDigest: "root-1",
+		IntentBoundary:    t2,
+		CurrentTurnID:     "intent-2",
+	})
+	if len(summary.Attempts) == 0 || !summary.Attempts[0].PriorUserIntent {
+		t.Fatalf("summary must classify earlier-intent check as prior, got %+v", summary.Attempts)
+	}
+
+	// Control: check started under current intent-2 counts in both gate and summary.
+	curRec := checkRecord("chk-current", "rev-1", "root-1", t2.Add(10*time.Second))
+	curRec.RunID = sess.ID
+	curRec.Artifacts["user_intent_id"] = "intent-2"
+	testutil.FailErr(t, "append current check", m.evidenceStore.Append(ctx, m.EvidenceRootFor(sess), curRec))
+
+	passed, _, _, err = m.GateState(ctx, sess, history)
+	testutil.FailErr(t, "GateState with current-intent check", err)
+	if !passed {
+		t.Fatal("GateState must count a passing check from the current user intent")
+	}
+}
+
 func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(t *testing.T) {
 	ctx := t.Context()
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)

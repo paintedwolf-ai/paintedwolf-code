@@ -38,9 +38,26 @@ func DeleteProject(t *testing.T, srv *hostapi.Server, projectID string) {
 // RemoveRoot removes a folder as Den does and returns the settled outcome.
 func RemoveRoot(t testing.TB, host http.Handler, projectID, rootID string, force bool) wire.ProjectRemovalResult {
 	t.Helper()
-	result, err := SettleRemoval(t.Context(), host, projectID, wire.ProjectRemovalRequest{RootID: rootID, Force: force})
+	settle := SettleRemoval
+	if force {
+		settle = ForceRemoval
+	}
+	result, err := settle(t.Context(), host, projectID, wire.ProjectRemovalRequest{RootID: rootID})
 	testutil.FailErr(t, "remove folder", err)
 	return result
+}
+
+// ForceRemoval removes a folder or project and ends the work that each answer names.
+func ForceRemoval(ctx context.Context, host http.Handler, projectID string, removal wire.ProjectRemovalRequest) (wire.ProjectRemovalResult, error) {
+	result, err := SettleRemoval(ctx, host, projectID, removal)
+	for range 3 {
+		if err != nil || result.DependentsDigest == "" {
+			break
+		}
+		removal.Force, removal.DependentsDigest = true, result.DependentsDigest
+		result, err = SettleRemoval(ctx, host, projectID, removal)
+	}
+	return result, err
 }
 
 // SettleRemoval sends a removal under a new operation id and reads it until it settles.

@@ -78,12 +78,12 @@ func TestInspectGuessableValueHitsWithoutTheList(t *testing.T) {
 func TestInspectQuoteStripAndCaseFold(t *testing.T) {
 	ins := testInspector(t)
 	quoted := ins.Inspect("command", map[string]any{"command": `htpasswd -b user "password"`})
-	if !hasAssignment(quoted, "htpasswd") {
-		t.Fatalf("quoted mint must hit: assignments=%v", assignments(quoted))
+	if len(quoted) != 1 || quoted[0].Assignment != "htpasswd" || quoted[0].Value != "password" {
+		t.Fatalf("quoted mint = %+v, want htpasswd=password", quoted)
 	}
 	folded := ins.Inspect("command", map[string]any{"command": "htpasswd -b user Password"})
-	if !hasAssignment(folded, "htpasswd") {
-		t.Fatalf("case-fold mint must hit: assignments=%v", assignments(folded))
+	if len(folded) != 1 || folded[0].Assignment != "htpasswd" || folded[0].Value != "Password" {
+		t.Fatalf("case-fold mint = %+v, want htpasswd=Password", folded)
 	}
 }
 
@@ -115,8 +115,22 @@ func TestInspectSQLIdentifiedBy(t *testing.T) {
 	hits := ins.Inspect("command", map[string]any{
 		"command": `mysql -e "ALTER USER u IDENTIFIED BY 'password'"`,
 	})
-	if !hasAssignment(hits, "IDENTIFIED BY") {
-		t.Fatalf("SQL mint must hit: assignments=%v", assignments(hits))
+	if len(hits) != 1 || hits[0].Assignment != "IDENTIFIED BY" || hits[0].Value != "password" {
+		t.Fatalf("SQL mint = %+v, want single IDENTIFIED BY=password", hits)
+	}
+
+	multi := ins.Inspect("command", map[string]any{
+		"command": `mysql -e "ALTER USER a IDENTIFIED BY 'first-secret'; ALTER USER b IDENTIFIED BY 'second-secret'"`,
+	})
+	if len(multi) != 2 || multi[0].Value != "first-secret" || multi[1].Value != "second-secret" {
+		t.Fatalf("multi SQL mint = %+v, want [first-secret, second-secret]", multi)
+	}
+
+	mixed := ins.Inspect("command", map[string]any{
+		"command": `mysql -e "ALTER USER a IDENTIFIED BY '{{paintedwolf-secret:123e4567-e89b-42d3-a456-426614174000}}'; ALTER USER b IDENTIFIED BY 'literal-second'"`,
+	})
+	if len(mixed) != 1 || mixed[0].Assignment != "IDENTIFIED BY" || mixed[0].Value != "literal-second" {
+		t.Fatalf("mixed SQL mint = %+v, want literal-second after reference", mixed)
 	}
 }
 
@@ -141,49 +155,54 @@ func TestQuotedAfterUnicodeOffsets(t *testing.T) {
 		name    string
 		input   string
 		pattern string
-		want    string
-		wantOK  bool
+		want    []string
 	}{
 		{
 			name:    "plain ASCII",
 			input:   "prefix LABEL 'MixedCaseValue' suffix",
 			pattern: "label",
-			want:    "MixedCaseValue",
-			wantOK:  true,
+			want:    []string{"MixedCaseValue"},
 		},
 		{
 			name:    "equal-width Unicode prefix",
 			input:   `ééé LABEL "AlphaBeta" end`,
 			pattern: "label",
-			want:    "AlphaBeta",
-			wantOK:  true,
+			want:    []string{"AlphaBeta"},
 		},
 		{
-			name:    "width-changing lowercase prefix (U+0130)",
-			input:   "İİ LABEL \"ExactOriginal\" tail",
+			name:    "width-changing lowercase prefix (U+0130) keeps exact boundary before second quote",
+			input:   "İİ LABEL \"ExactOriginal\" \"Other\"",
 			pattern: "label",
-			want:    "ExactOriginal",
-			wantOK:  true,
+			want:    []string{"ExactOriginal"},
 		},
 		{
-			name:    "width-changing pattern rune (U+212A Kelvin)",
-			input:   "prefix Key \"FoldedKeyValue\"",
+			name:    "width-changing shrinking prefix and pattern rune (U+212A Kelvin) does not slip backward into prior quote",
+			input:   "KKK 'Wrong' Key \"FoldedKeyValue\"",
 			pattern: "key",
-			want:    "FoldedKeyValue",
-			wantOK:  true,
+			want:    []string{"FoldedKeyValue"},
+		},
+		{
+			name:    "multiple occurrences after Unicode prefixes",
+			input:   "İİ LABEL 'FirstVal'; KK LABEL 'SecondVal'",
+			pattern: "label",
+			want:    []string{"FirstVal", "SecondVal"},
 		},
 		{
 			name:    "absent marker returns no match",
 			input:   "İİ OTHER \"Unmatched\"",
 			pattern: "label",
-			want:    "",
-			wantOK:  false,
+			want:    nil,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := quotedAfter(tc.input, tc.pattern)
-			if ok != tc.wantOK || got != tc.want {
-				t.Fatalf("quotedAfter(%q, %q) = (%q, %v), want (%q, %v)", tc.input, tc.pattern, got, ok, tc.want, tc.wantOK)
+			got := quotedAllAfter(tc.input, tc.pattern)
+			if len(got) != len(tc.want) {
+				t.Fatalf("quotedAllAfter(%q, %q) = %q, want %q", tc.input, tc.pattern, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("quotedAllAfter(%q, %q)[%d] = %q, want %q", tc.input, tc.pattern, i, got[i], tc.want[i])
+				}
 			}
 		})
 	}

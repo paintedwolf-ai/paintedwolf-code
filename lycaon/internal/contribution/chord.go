@@ -84,6 +84,9 @@ func validateChord(chord string) error {
 	if err := validateKey(key); err != nil {
 		return fmt.Errorf("chord %q: %w", chord, err)
 	}
+	if key == "?" && seen["Shift"] {
+		return fmt.Errorf("chord %q: ? already implies Shift; omit Shift", chord)
+	}
 	return nil
 }
 
@@ -118,10 +121,13 @@ func bindingProducible(platform, binding string) bool {
 	if len(parts) != 1 {
 		return false
 	}
-	mods, _ := splitChord(parts[0])
+	mods, key := splitChord(parts[0])
 	held := map[string]bool{}
 	for _, token := range mods {
 		held[token] = true
+	}
+	if key == "?" && held["Shift"] {
+		return false
 	}
 	return !held[modKey[hostos.CatalogPlatform(platform).Conventions().ShortcutModifier]]
 }

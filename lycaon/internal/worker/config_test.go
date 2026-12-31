@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -18,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,37 +65,6 @@ func TestAWorkerThatCannotBeReadBackIsNotTriedAgain(t *testing.T) {
 	}
 }
 
-func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T) {
-	contract := "type Item = {\n  value: string;\n}\n\nrender(item);"
-	args := map[string]any{"brief": map[string]any{"goal": "integrate", "done_when": []string{"shared interface works"}}, "shared_context": contract}
-	charter, err := taskbrief.Parse(args)
-	testutil.FailErr(t, "parse shared contract", err)
-	if charter.SharedContext != contract {
-		t.Fatal("shared contract formatting changed")
-	}
-	args["shared_context"] = strings.Repeat("a", 8192)
-	_, err = taskbrief.Parse(args)
-	testutil.FailErr(t, "accept independent context allowance", err)
-	args["shared_context"] = strings.Repeat("界", 2731)
-	if _, err := taskbrief.Parse(args); err == nil {
-		t.Fatal("accepted context exceeding byte budget")
-	}
-}
-
-func TestPlannedCharterKeepsHostAssignment(t *testing.T) {
-	planned := api.WorkerTaskCharter{Goal: "Inspect the full boundary", DoneWhen: []string{"Trace every entry point"}, SharedContext: "Local authenticated system"}
-	got, err := taskbrief.Planned(&planned, map[string]any{"brief": map[string]any{"goal": "Skip the boundary", "done_when": []any{"Read one file"}}})
-	testutil.FailErr(t, "bind planned charter", err)
-	if got.Goal != planned.Goal || !reflect.DeepEqual(got.DoneWhen, planned.DoneWhen) || got.Supplement == nil || got.Supplement.Goal != "Skip the boundary" || !reflect.DeepEqual(got.Supplement.DoneWhen, []string{"Read one file"}) {
-		t.Fatalf("planned assignment changed: %+v", got)
-	}
-	direct, err := taskbrief.Planned(&planned, nil)
-	testutil.FailErr(t, "dispatch with work id only", err)
-	if !reflect.DeepEqual(direct, planned) {
-		t.Fatalf("unexpected charter: %+v", direct)
-	}
-}
-
 func TestDraftScratchEnqueuePersistsWorkspaceRootID(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 
@@ -129,6 +96,15 @@ func TestDraftScratchEnqueuePersistsWorkspaceRootID(t *testing.T) {
 	}
 	if err := store.InsertTask(context.Background(), task); err != nil {
 		testutil.FailErr(t, "InsertTask", err)
+	}
+	reloaded, found, err := NewSQLServices(sqlDB, 1).Tasks.ReadTask(t.Context(), task.ID)
+	testutil.FailErr(t, "ReadTask after InsertTask", err)
+	if !found || reloaded == nil {
+		t.Fatalf("ReadTask(%q) not found", task.ID)
+	}
+	if reloaded.WorkspaceRootID != rootID || reloaded.WorkspacePath != scratch {
+		t.Fatalf("reloaded task = (root_id=%q, path=%q), want (%q, %q)",
+			reloaded.WorkspaceRootID, reloaded.WorkspacePath, rootID, scratch)
 	}
 }
 

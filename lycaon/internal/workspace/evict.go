@@ -185,10 +185,13 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 			return SandboxLayout{}, err
 		}
 		cleanup := context.WithoutCancel(ctx)
-		if _, releaseErr := m.releaseBranchViews(cleanup, binding.Root); releaseErr != nil {
-			return SandboxLayout{}, errors.Join(err, releaseErr)
+		var losses releaseLosses
+		_, releaseErr := m.releaseBranchViews(cleanup, binding.Root, &losses)
+		if releaseErr == nil {
+			releaseErr = binding.discardFailedCopy(cleanup, m.stateRoot, project)
 		}
-		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(cleanup, m.stateRoot, project))
+		losses.finish(&releaseErr)
+		return SandboxLayout{}, errors.Join(err, releaseErr)
 	}
 	m.advanceIncarnation(binding.Root)
 	TouchBranchUse(m.stateRoot, binding.Root)

@@ -73,6 +73,9 @@ func TestDurableStoreFirstAccessPrunesOrphanBlobs(t *testing.T) {
 	if _, ok := readArtifactBlob(f.blobDir(t), orphanHash, int64(len(orphan))); ok {
 		t.Fatal("orphan blob survived reconciliation")
 	}
+	if _, statErr := os.Stat(filepath.Join(f.blobDir(t), orphanHash)); !os.IsNotExist(statErr) {
+		t.Fatalf("orphan blob file still exists on disk: %v", statErr)
+	}
 }
 
 func TestArtifactBlobPruningIsBounded(t *testing.T) {
@@ -96,6 +99,21 @@ func TestArtifactBlobPruningIsBounded(t *testing.T) {
 	testutil.FailErr(t, "prune second batch", err)
 	if !done || checked != artifactPruneBatchSize+1 {
 		t.Fatalf("second batch: done=%v checked=%d", done, checked)
+	}
+}
+
+func TestArtifactBlobPruningDoesNotTreatReadErrorAsDone(t *testing.T) {
+	dir := t.TempDir()
+	opened, err := os.Open(dir)
+	testutil.FailErr(t, "open dir", err)
+	testutil.FailErr(t, "close dir", opened.Close())
+
+	state := &artifactPruneState{dir: opened}
+	done, err := pruneArtifactBlobBatch(dir, state, func(string) (bool, error) {
+		return true, nil
+	})
+	if err == nil || done {
+		t.Fatalf("pruneArtifactBlobBatch on closed dir = (done=%v, err=%v), want (false, non-nil error)", done, err)
 	}
 }
 
@@ -258,6 +276,33 @@ func TestDurableStoreListProjectUsesStableSeekPages(t *testing.T) {
 	testutil.FailErr(t, "list after delete", err)
 	if len(afterDelete.SessionIDs) != 2 || afterDelete.SessionIDs[0] != "tree-a" || afterDelete.SessionIDs[1] != "tree-b" {
 		t.Fatalf("session_ids after deleting newest tree-b artifact = %+v want [tree-a, tree-b]", afterDelete.SessionIDs)
+	}
+
+	// Equal timestamps across a page boundary must still seek stably by ID without duplicates or skips.
+	const tiedTS = "2026-01-01T00:00:00.000000000Z"
+	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE artifacts SET created_at = ? WHERE project_id = ?`, tiedTS, f.project)
+	testutil.FailErr(t, "tie created_at", err)
+	tiePage1, err := f.store.ListProject(t.Context(), f.project, ArtifactPageQuery{Limit: 2})
+	testutil.FailErr(t, "tied page 1", err)
+	if len(tiePage1.Items) != 2 || tiePage1.NextCreatedAt != tiedTS || tiePage1.NextID == "" {
+		t.Fatalf("tied page 1 = %+v want 2 items with cursor", tiePage1)
+	}
+	tiePage2, err := f.store.ListProject(t.Context(), f.project, ArtifactPageQuery{
+		BeforeCreatedAt: tiePage1.NextCreatedAt, BeforeID: tiePage1.NextID, Limit: 2,
+	})
+	testutil.FailErr(t, "tied page 2", err)
+	if len(tiePage2.Items) != 1 || tiePage2.NextCreatedAt != "" || tiePage2.NextID != "" {
+		t.Fatalf("tied page 2 = %+v want terminal 1 item", tiePage2)
+	}
+	tieSeen := map[string]struct{}{}
+	for _, item := range append(tiePage1.Items, tiePage2.Items...) {
+		if _, dup := tieSeen[item.ID]; dup {
+			t.Fatalf("duplicate artifact %s across equal-timestamp page boundary", item.ID)
+		}
+		tieSeen[item.ID] = struct{}{}
+	}
+	if len(tieSeen) != 3 {
+		t.Fatalf("tied paged count = %d, want 3", len(tieSeen))
 	}
 }
 

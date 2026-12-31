@@ -10,7 +10,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -57,19 +59,36 @@ func TestLatestDecisionIsTheSessionsNewestReceipt(t *testing.T) {
 	if _, found, err := (*Service)(nil).LatestDecision(t.Context(), "session"); found || err != nil {
 		t.Fatalf("unconfigured service found a decision: %v", err)
 	}
-	repository := &decisionReceiptStore{}
-	s := &Service{sessionStore: repository, compactionStore: repository, turnStore: repository, Ledger: turnload.NewLedger()}
-	if _, found, _ := s.LatestDecision(t.Context(), "session"); found {
-		t.Fatal("a decision was found before any was recorded")
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	sessA, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session A", err)
+	sessB, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session B", err)
+	sessEmpty, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create empty session", err)
+
+	s := &Service{sessionStore: repos.Sessions, compactionStore: repos.Compaction, turnStore: repos.Turns, Ledger: turnload.NewLedger()}
+	if _, found, err := s.LatestDecision(t.Context(), sessA.ID); err != nil || found {
+		t.Fatalf("a decision was found before any was recorded: found=%v err=%v", found, err)
 	}
-	for _, engine := range []string{"first", "second"} {
-		_, err := repository.PutTurnLoadReceipt(t.Context(), store.TurnLoadReceipt{SessionID: "session", Engine: engine})
-		testutil.FailErr(t, "record decision", err)
+	// Interleave receipts across sessions with another session holding the newest global ID.
+	for _, rec := range []store.TurnLoadReceipt{
+		{SessionID: sessA.ID, Engine: "first"},
+		{SessionID: sessB.ID, Engine: "other-mid"},
+		{SessionID: sessA.ID, Engine: "second"},
+		{SessionID: sessB.ID, Engine: "other-newest"},
+	} {
+		rec.Trigger = store.TurnLoadTriggerTurn
+		_, err := repos.Turns.PutTurnLoadReceipt(t.Context(), rec)
+		testutil.FailErr(t, "record decision "+rec.Engine, err)
 	}
-	latest, found, err := s.LatestDecision(t.Context(), "session")
-	testutil.FailErr(t, "read latest decision", err)
-	if !found || latest.ID != 2 || latest.Engine != "second" {
-		t.Fatalf("latest = %+v", latest)
+	latest, found, err := s.LatestDecision(t.Context(), sessA.ID)
+	testutil.FailErr(t, "read latest decision for session A", err)
+	if !found || latest.SessionID != sessA.ID || latest.Engine != "second" {
+		t.Fatalf("latest for session A = %+v (found=%v), want session A engine=second", latest, found)
+	}
+	if _, found, err := s.LatestDecision(t.Context(), sessEmpty.ID); err != nil || found {
+		t.Fatalf("empty session unexpectedly returned receipt: found=%v err=%v", found, err)
 	}
 }
 

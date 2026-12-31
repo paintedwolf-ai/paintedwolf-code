@@ -440,7 +440,7 @@ func checkWW06RestartAfterFailedRender(t *testing.T, base time.Time) {
 	if !strings.Contains(block, rec.Handle) || !strings.Contains(block, "cmd-render-1") {
 		t.Fatalf("retry render missing watch observation block: %q", block)
 	}
-	testutil.FailErr(t, "commit retry turn", eng2.CommitTurnContext(t.Context(), coordSess.ID, "resp-retry-1"))
+	testutil.FailErr(t, "commit retry turn", eng2.CommitTurnContext(t.Context(), coordSess.ID, "resp-retry-1", nil))
 	eng2.EndPromptTurn(coordSess.ID)
 
 	view, err := store.Inspect(t.Context(), owner, rec.Handle)
@@ -1410,7 +1410,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 
 		for len(store.wakes.queue) > 0 {
 			id := <-store.wakes.queue
-			store.runWake(ctx, id)
+			store.wakes.runWake(ctx, id)
 			model.tryAmbientWake(model.Sessions[id])
 		}
 		if divergence := replay.checkStoreParity(ctx, store, model, sessionIDs); divergence != nil {

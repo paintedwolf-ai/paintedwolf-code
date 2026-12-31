@@ -230,3 +230,58 @@ describe("review comparison selectors", () => {
     expect(reviewed.has("presentation_after_ordinal")).toBe(false);
   });
 });
+
+describe("cancelProjectRemoval", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends DELETE and decodes the removal result from HTTP 202", async () => {
+    const acceptedBody = {
+      operation_id: "op1",
+      project_id: "p1",
+      project_state: "unknown",
+      cleanup_state: "not_requested",
+      extensions: [],
+      reason: "",
+      failure_code: "",
+      documents: 0,
+      sessions: 0,
+      workers: 0,
+      overlays: 0,
+      progress: { phase: "preparing", completed: 0, total: 1 },
+    };
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        jsonResponse(acceptedBody, 202),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({
+      baseUrl: "http://127.0.0.1:8787",
+      apiToken: "token",
+    });
+
+    const result = await client.cancelProjectRemoval("p1", "op1");
+    expect(result).toEqual(acceptedBody);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("http://127.0.0.1:8787/v1/projects/p1/removals/op1");
+    expect(init?.method).toBe("DELETE");
+  });
+});
+
+describe("deleteSession", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names the background commands the person reviewed", async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+
+    await client.deleteSession("s1", { backgroundAdmission: "reviewed", expectedBackgroundProcesses: ["proc-1", "proc-2"] });
+    await client.deleteSession("s2", { backgroundAdmission: "uncertain" });
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "http://127.0.0.1:8787/v1/sessions/s1?background_admission=reviewed&expected_background_processes=proc-1&expected_background_processes=proc-2",
+      "http://127.0.0.1:8787/v1/sessions/s2?background_admission=uncertain",
+    ]);
+  });
+});

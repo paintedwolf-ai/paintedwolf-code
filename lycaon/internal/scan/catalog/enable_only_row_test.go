@@ -14,8 +14,11 @@ func TestEnableOnlyRowCoversEveryEntryField(t *testing.T) {
 	if !isEnableOnlyRow(base) {
 		t.Fatal("a row setting only its ID and enabled flag is not enable-only")
 	}
+	// Independently list the only entry fields a project row may set so a
+	// production change to projectRowFields cannot silently weaken this check.
+	allowed := map[string]bool{"ID": true, "Enabled": true}
 	for _, field := range reflect.VisibleFields(reflect.TypeOf(base)) {
-		if projectRowFields[field.Name] || field.Tag.Get("yaml") == "-" {
+		if allowed[field.Name] || field.Tag.Get("yaml") == "-" {
 			continue
 		}
 		row := base

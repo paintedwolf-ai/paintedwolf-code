@@ -53,11 +53,17 @@ func (BeancountExternalScanner) Serialize(payload any, buf []byte) int {
 	if count > 255 {
 		count = 255
 	}
+	maxEntries := (len(buf) - (i + 1)) / 2
+	if count > maxEntries {
+		count = maxEntries
+	}
 	buf[i] = byte(count)
 	i++
-	for j := 1; j < len(s.orgSectionStack) && i < len(buf); j++ {
-		buf[i] = byte(s.orgSectionStack[j])
-		i++
+	for j := 1; j <= count && i+2 <= len(buf); j++ {
+		v := uint16(s.orgSectionStack[j])
+		buf[i] = byte(v)
+		buf[i+1] = byte(v >> 8)
+		i += 2
 	}
 	return i
 }
@@ -66,27 +72,29 @@ func (BeancountExternalScanner) Deserialize(payload any, buf []byte) {
 	s.orgSectionStack = s.orgSectionStack[:0]
 	s.orgSectionStack = append(s.orgSectionStack, 0)
 	s.eofReturned = false
-	if len(buf) == 0 {
+	if len(buf) < 3 {
 		return
 	}
 	i := 0
-	s.eofReturned = buf[i] != 0
+	eof := buf[i] != 0
 	i++
-	if i >= len(buf) {
-		return
-	}
 	// Skip indent count
 	indentCount := int(buf[i])
 	i++
-	i += indentCount // skip indent data
-	if i >= len(buf) {
+	if i+indentCount >= len(buf) {
 		return
 	}
+	i += indentCount // skip indent data
 	sectionCount := int(buf[i])
 	i++
-	for j := 0; j < sectionCount && i < len(buf); j++ {
-		s.orgSectionStack = append(s.orgSectionStack, int16(buf[i]))
-		i++
+	if i+sectionCount*2 != len(buf) {
+		return
+	}
+	s.eofReturned = eof
+	for j := 0; j < sectionCount; j++ {
+		v := uint16(buf[i]) | uint16(buf[i+1])<<8
+		s.orgSectionStack = append(s.orgSectionStack, int16(v))
+		i += 2
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -109,7 +110,7 @@ func TestAuthorityEditorPresetCeilings(t *testing.T) {
 	verified.Context = api.CommandInvokeContext{Path: "main.go", FindingID: "f-1", DocumentRevision: 4}
 	authority := PolicyAuthority{
 		FindingNamesPath: func(_ context.Context, _, path string) (bool, error) { return path == "main.go", nil },
-		DocumentRevision: func(_ context.Context, _, _, _ string) (int64, bool, error) { return 4, true, nil },
+		DocumentRevision: func(context.Context, *project.Project, string, string) (int64, bool, error) { return 4, true, nil },
 	}
 	if err := authority.Authorize(context.Background(), verified); err != nil {
 		t.Fatalf("verified finding + matching revision must authorize: %v", err)
@@ -150,7 +151,7 @@ func TestAuthorityReadOnlyPresetRevisionIsOptionalButVerified(t *testing.T) {
 	stale := base
 	stale.Context = api.CommandInvokeContext{Path: "main.go", DocumentRevision: 2}
 	err := (PolicyAuthority{
-		DocumentRevision: func(_ context.Context, _, _, _ string) (int64, bool, error) { return 7, true, nil },
+		DocumentRevision: func(context.Context, *project.Project, string, string) (int64, bool, error) { return 7, true, nil },
 	}).Authorize(context.Background(), stale)
 	if err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("a supplied stale revision must reject even read-only, got %v", err)

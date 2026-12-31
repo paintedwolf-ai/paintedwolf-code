@@ -3,17 +3,20 @@ package hostresources
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -44,14 +47,43 @@ resources:
 		t.Fatalf("catalog = %#v", catalog)
 	}
 
-	invalidCases := [][]byte{
-		[]byte("version: 1\nresources:\n  - id: bad_id\n    label: Bad\n    category: Test\n    description: Bad\n    discover: {executable: {names: [bad]}}\n"),
-		[]byte("version: 1\nresources:\n  - id: bad\n    label: Bad\n    category: Test\n    description: Bad\n    surprise: true\n    discover: {executable: {names: [bad]}}\n"),
-		[]byte("version: 1\nresources:\n  - id: remote\n    label: Remote\n    category: Test\n    description: Remote\n    discover: {loopback_http: {urls: [https://example.com]}}\n"),
+	validLoopback := []byte(`version: 1
+resources:
+  - id: local-api
+    family: developer.services
+    label: Local API
+    category: Services
+    description: Local API service.
+    surfaces: [process_exec]
+    realizations:
+      - platforms: [macos, linux]
+        discover:
+          loopback_http: {urls: ["http://127.0.0.1:8080/health"]}
+`)
+	if _, err := ParseCatalog(validLoopback, "test"); err != nil {
+		t.Fatalf("parse valid loopback catalog: %v", err)
 	}
-	for i, data := range invalidCases {
-		if _, err := ParseCatalog(data, "test"); err == nil {
-			t.Fatalf("case %d: expected validation failure", i)
+
+	invalidCases := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "invalid id",
+			data: []byte(strings.Replace(string(valid), "id: docker", "id: bad_id", 1)),
+		},
+		{
+			name: "unknown field",
+			data: []byte(strings.Replace(string(valid), "    description: Docker runtime.\n", "    description: Docker runtime.\n    surprise: true\n", 1)),
+		},
+		{
+			name: "remote loopback url",
+			data: []byte(strings.Replace(string(validLoopback), "http://127.0.0.1:8080/health", "https://example.com", 1)),
+		},
+	}
+	for _, tc := range invalidCases {
+		if _, err := ParseCatalog(tc.data, "test"); err == nil {
+			t.Fatalf("%s: expected validation failure", tc.name)
 		}
 	}
 }
@@ -227,9 +259,14 @@ func TestLoopbackHTTPRejectsRedirectsAndFindsService(t *testing.T) {
 }
 
 func TestLoopbackDialRejectsNonLoopbackAddress(t *testing.T) {
-	dial := loopbackDialContext(100 * time.Millisecond)
-	if _, err := dial(context.Background(), "tcp", "192.0.2.1:80"); err == nil {
-		t.Fatal("expected non-loopback address rejection")
+	service := httptest.NewServer(http.NotFoundHandler())
+	defer service.Close()
+	dial := loopbackDialContext(10 * time.Second)
+	connection, err := dial(t.Context(), "tcp", service.Listener.Addr().String())
+	testutil.FailErr(t, "dial loopback service", err)
+	testutil.FailErr(t, "close loopback connection", connection.Close())
+	if _, err := dial(t.Context(), "tcp", "192.0.2.1:80"); err == nil || !strings.Contains(err.Error(), "resolved no loopback address") {
+		t.Fatalf("non-loopback dial = %v, want refusal before any connection", err)
 	}
 }
 
@@ -666,5 +703,91 @@ func TestResourceProbePathsRequireBoundCatalogTokens(t *testing.T) {
 	env.homeDir = "{config_dir}"
 	if _, ok := expandPath("{home}/probe", env); ok {
 		t.Error("environment supplied a second template expansion")
+	}
+}
+
+func TestEachClientEnvPointsAtItsOwnSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "pw-dual-sock-") //nolint:usetesting // Unix socket addresses have a kernel byte limit.
+	testutil.FailErr(t, "socket dir", err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	firstSocket := filepath.Join(dir, "first.sock")
+	firstListener, err := net.Listen("unix", firstSocket)
+	testutil.FailErr(t, "listen first socket", err)
+	t.Cleanup(func() { _ = firstListener.Close() })
+
+	secondSocket := filepath.Join(dir, "second.sock")
+	secondListener, err := net.Listen("unix", secondSocket)
+	testutil.FailErr(t, "listen second socket", err)
+	t.Cleanup(func() { _ = secondListener.Close() })
+
+	_, firstRef := confine.SocketEndpointReferences(firstSocket)
+	_, secondRef := confine.SocketEndpointReferences(secondSocket)
+
+	// Two sockets and two client variables: each variable binds to its own socket.
+	bothDef := Definition{
+		ID: "dual", Family: "containers.local", Label: "Dual", Category: "Containers", Description: "Dual sockets.",
+		Surfaces: []ExecutionSurface{SurfaceProcessExec},
+		Realizations: []Realization{{
+			Discover: Expression{All: []Expression{
+				{Path: &PathProbe{Kind: "socket", Paths: []string{firstSocket}, Capture: "first_sock"}},
+				{Path: &PathProbe{Kind: "socket", Paths: []string{secondSocket}, Capture: "second_sock"}},
+			}},
+			Connections: []ConnectionTemplate{
+				{Mode: ConnectionLocalService, Transport: LocalServiceUnixSocket, TargetFrom: "first_sock", ClientEnv: "FIRST_HOST"},
+				{Mode: ConnectionLocalService, Transport: LocalServiceUnixSocket, TargetFrom: "second_sock", ClientEnv: "SECOND_HOST"},
+			},
+		}},
+		origin: "test",
+	}
+	service := serviceForPath(t, bothDef, nil)
+	resolution, unmet := service.ResolveAction(t.Context(), []string{"dual"}, ProjectContext{}, []ExecutionSurface{SurfaceProcessExec})
+	if len(unmet) != 0 {
+		t.Fatalf("both sockets unmet = %v", unmet)
+	}
+	if want := []string{"FIRST_HOST=" + firstRef, "SECOND_HOST=" + secondRef}; !slices.Equal(resolution.ClientEnv, want) {
+		t.Fatalf("both sockets ClientEnv = %v, want %v", resolution.ClientEnv, want)
+	}
+
+	// First socket missing, second present: only SECOND_HOST is emitted, never FIRST_HOST pointing at secondSocket.
+	missingFirstDef := Definition{
+		ID: "dual", Family: "containers.local", Label: "Dual", Category: "Containers", Description: "Dual sockets.",
+		Surfaces: []ExecutionSurface{SurfaceProcessExec},
+		Realizations: []Realization{{
+			Discover: Expression{Any: []Expression{
+				{Path: &PathProbe{Kind: "socket", Paths: []string{filepath.Join(dir, "missing.sock")}, Capture: "first_sock"}},
+				{Path: &PathProbe{Kind: "socket", Paths: []string{secondSocket}, Capture: "second_sock"}},
+			}},
+			Connections: []ConnectionTemplate{
+				{Mode: ConnectionLocalService, Transport: LocalServiceUnixSocket, TargetFrom: "first_sock", ClientEnv: "FIRST_HOST"},
+				{Mode: ConnectionLocalService, Transport: LocalServiceUnixSocket, TargetFrom: "second_sock", ClientEnv: "SECOND_HOST"},
+			},
+		}},
+		origin: "test",
+	}
+	service = serviceForPath(t, missingFirstDef, nil)
+	resolution, unmet = service.ResolveAction(t.Context(), []string{"dual"}, ProjectContext{}, []ExecutionSurface{SurfaceProcessExec})
+	if len(unmet) != 0 {
+		t.Fatalf("missing-first unmet = %v", unmet)
+	}
+	if want := []string{"SECOND_HOST=" + secondRef}; !slices.Equal(resolution.ClientEnv, want) {
+		t.Fatalf("missing-first ClientEnv = %v, want %v", resolution.ClientEnv, want)
+	}
+
+	// Only the socket whose template declared ClientEnv matches ResourcesForSockets.
+	partialEnvDef := bothDef
+	partialEnvDef.Realizations = []Realization{{
+		Discover: bothDef.Realizations[0].Discover,
+		Connections: []ConnectionTemplate{
+			{Mode: ConnectionLocalService, Transport: LocalServiceUnixSocket, TargetFrom: "first_sock", ClientEnv: "FIRST_HOST"},
+			{Mode: ConnectionLocalService, Transport: LocalServiceUnixSocket, TargetFrom: "second_sock"},
+		},
+	}}
+	service = serviceForPath(t, partialEnvDef, nil)
+	if got := service.ResourcesForSockets(t.Context(), ProjectContext{}, []string{firstSocket}); !slices.Equal(got, []string{"dual"}) {
+		t.Fatalf("ResourcesForSockets(firstSocket) = %v, want [dual]", got)
+	}
+	if got := service.ResourcesForSockets(t.Context(), ProjectContext{}, []string{secondSocket}); len(got) != 0 {
+		t.Fatalf("ResourcesForSockets(secondSocket without ClientEnv) = %v, want empty", got)
 	}
 }

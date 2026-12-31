@@ -99,8 +99,8 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 		t.Fatal("current store has migration scratch budget")
 	}
 	steps[1].ScratchBytes = ^uint64(0)
-	if _, err := New(third, []Released{{Baseline: first}, {Baseline: second}}, steps); err == nil {
-		t.Fatal("overflowed working-space budget accepted")
+	if _, err := New(third, releasedThrough(second, steps[0]), steps); err == nil || !strings.Contains(err.Error(), "overflow") {
+		t.Fatalf("overflowed working-space budget err = %v, want overflow error", err)
 	}
 }
 
@@ -190,7 +190,7 @@ func TestDropReleasedEnforcesRegisteredRetirements(t *testing.T) {
 	testutil.FailErr(t, "open retirement fixture", err)
 	defer func() { _ = database.Close() }()
 	database.SetMaxOpenConns(1)
-	_, err = database.Exec(`CREATE TABLE legacy(kept TEXT, obsolete TEXT)`)
+	_, err = database.Exec(`CREATE TABLE legacy(kept TEXT, obsolete TEXT); CREATE TABLE unregistered(x TEXT)`)
 	testutil.FailErr(t, "seed retirement fixture", err)
 	colRetirement := Retirement{Table: "legacy", Column: "obsolete", Capture: "SELECT obsolete FROM legacy", Rebuild: "SELECT kept FROM legacy"}
 	tblRetirement := Retirement{Table: "legacy", Capture: "SELECT kept FROM legacy", Rebuild: "SELECT kept FROM legacy"}
@@ -208,8 +208,23 @@ func TestDropReleasedEnforcesRegisteredRetirements(t *testing.T) {
 	if err := DropReleased(t.Context(), tx, "retire-step", Retirement{Table: "unregistered"}); err == nil {
 		t.Fatal("unregistered retirement accepted")
 	}
+	var unregExists int
+	testutil.FailErr(t, "check unregistered table kept", tx.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='unregistered'`).Scan(&unregExists))
+	if unregExists != 1 {
+		t.Fatal("unregistered table was dropped despite guard")
+	}
 	testutil.FailErr(t, "drop registered column", DropReleased(t.Context(), tx, "retire-step", colRetirement))
+	var obsoleteCol int
+	testutil.FailErr(t, "check column dropped", tx.QueryRow(`SELECT count(*) FROM pragma_table_info('legacy') WHERE name='obsolete'`).Scan(&obsoleteCol))
+	if obsoleteCol != 0 {
+		t.Fatal("registered column retirement did not drop legacy.obsolete")
+	}
 	testutil.FailErr(t, "drop registered table", DropReleased(t.Context(), tx, "retire-step", tblRetirement))
+	var legacyExists int
+	testutil.FailErr(t, "check table dropped", tx.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='legacy'`).Scan(&legacyExists))
+	if legacyExists != 0 {
+		t.Fatal("registered table retirement did not drop legacy")
+	}
 	testutil.FailErr(t, "commit retirement transaction", tx.Commit())
 }
 

@@ -2,9 +2,12 @@ package commandprogram
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -111,20 +114,66 @@ func (s *substitutionStatus) record(executionID string, status int) {
 // eligibility collects whether every producer under a redirected statement was
 // typed publication eligible. Pipeline stages may report concurrently.
 type eligibility struct {
-	mu sync.Mutex
-	ok bool
+	mu     sync.Mutex
+	ok     bool
+	reason string
 }
 
 func newEligibility() *eligibility { return &eligibility{ok: true} }
 func (p *eligibility) mark(eligible bool) {
+	p.markWithReason(eligible, "")
+}
+func (p *eligibility) markWithReason(eligible bool, reason string) {
 	p.mu.Lock()
-	p.ok = p.ok && eligible
+	if !eligible {
+		p.ok = false
+		if p.reason == "" && reason != "" {
+			p.reason = reason
+		}
+	}
 	p.mu.Unlock()
 }
 func (p *eligibility) eligible() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.ok
+}
+func (p *eligibility) ineligibilityReason() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reason
+}
+
+func ineligibilityReason(command string, result toolcontract.ProducerResult) string {
+	if command == "" {
+		command = "a command"
+	}
+	return fmt.Sprintf("%s ended with %d", visibleDiagnosticText(command), result.Status)
+}
+
+func visibleDiagnosticText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f || !unicode.IsPrint(r) {
+				if r <= 0xff {
+					_, _ = fmt.Fprintf(&b, `\x%02x`, r)
+				} else {
+					_, _ = fmt.Fprintf(&b, `\u%04x`, r)
+				}
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
 }
 
 func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {

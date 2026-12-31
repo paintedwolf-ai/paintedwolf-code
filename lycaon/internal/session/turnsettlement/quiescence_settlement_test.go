@@ -219,9 +219,15 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterDeferredRegistration(t *testing
 	}
 
 	testutil.FailErr(t, "finish turn with pending stale wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
-	finishExec()
 	if !h.svc.Pending(h.sess.ID) {
 		t.Fatal("expected deferred quiescence settlement to be retained after Finish")
+	}
+	if got := collectIdleDispositions(t, h.eventCh); len(got) != 0 {
+		t.Fatalf("unexpected premature idle events before releasing execution: %v", got)
+	}
+	finishExec()
+	if !h.svc.Pending(h.sess.ID) {
+		t.Fatal("expected deferred quiescence settlement to remain pending before Drain")
 	}
 	if got := collectIdleDispositions(t, h.eventCh); len(got) != 0 {
 		t.Fatalf("unexpected premature idle events before drain: %v", got)

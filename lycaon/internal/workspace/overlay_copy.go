@@ -33,7 +33,9 @@ func (e *SettlementError) Unwrap() error { return e.Err }
 
 // DestroyWorkerWorkspace settles recorded and live writers before giving up
 // the last reference. It takes exclusive use before releasing the reference.
-func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) error {
+func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) (resultErr error) {
+	var losses releaseLosses
+	defer losses.finish(&resultErr)
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
 	}
@@ -51,7 +53,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	defer locks.close()
-	metadata, err := m.releaseWorkerFiles(ctx, project, binding)
+	metadata, err := m.releaseWorkerFiles(ctx, project, binding, &losses)
 	if err != nil || metadata != metadataGone {
 		return err
 	}
@@ -61,8 +63,8 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 
-func (m *Manager) releaseWorkerFiles(ctx context.Context, project *os.Root, binding *Binding) (metadataResult, error) {
-	result, err := releaseFolder(ctx, m.stateRoot, project, m.PrepareFolderRelease, binding)
+func (m *Manager) releaseWorkerFiles(ctx context.Context, project *os.Root, binding *Binding, losses *releaseLosses) (metadataResult, error) {
+	result, err := releaseFolder(ctx, m.stateRoot, project, m.PrepareFolderRelease, binding, losses)
 	if err == nil && result == metadataGone {
 		releaseBranchClaimState(binding.Root)
 		m.advanceIncarnation(binding.Root)
@@ -70,8 +72,8 @@ func (m *Manager) releaseWorkerFiles(ctx context.Context, project *os.Root, bind
 	return result, err
 }
 
-func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, root, jobID string) error {
-	mounted, err := m.settleMountedBranch(ctx, root, jobID, binding.View)
+func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, root, jobID string, losses *releaseLosses) error {
+	mounted, err := m.settleMountedBranch(ctx, root, jobID, binding.View, losses)
 	if err != nil {
 		return err
 	}
@@ -80,14 +82,14 @@ func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, ro
 		forgetSettledBranchClaim(root)
 		return nil
 	}
-	settled, err := m.releaseBranchViews(ctx, root)
+	settled, err := m.releaseBranchViews(ctx, root, losses)
 	if err != nil {
 		return err
 	}
 	if binding.Adapter == nil || binding.View == nil || settled[binding.View.ViewID] {
 		return nil
 	}
-	return releaseAdapterView(ctx, binding.Adapter, binding.View.ViewID)
+	return releaseAdapterView(ctx, binding.Adapter, binding.View.ViewID, losses)
 }
 
 // releaseBranchRetention drops what recovery retained for a worker whose branch is going away, for a
@@ -108,7 +110,7 @@ func (m *Manager) releaseBranchRetention(ctx context.Context, proof *recovery.Wo
 
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must
 // keep the branch and its metadata: the view is still in custody, and the directory may still be a mount.
-func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID string, view *adapter.PreparedView) (bool, error) {
+func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID string, view *adapter.PreparedView, losses *releaseLosses) (bool, error) {
 	services, err := m.layered() //nolint:contextcheck // The private Git store opens once for the engine.
 	if err != nil {
 		return false, err
@@ -118,12 +120,14 @@ func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID str
 	branchClaimsMu.RUnlock()
 	bound := view != nil && rec.claimed != nil && rec.claimed.Prepared == view
 	if rec.layered != nil && (rec.layered.services == services || bound) {
-		return true, settleBranchLayeredView(ctx, branchRoot, rec.layered)
+		return true, settleBranchLayeredView(ctx, branchRoot, rec.layered, losses)
 	}
 	if !services.coordinator.SettlementUnresolved(jobID) {
 		return false, nil
 	}
-	return true, services.coordinator.ReleaseWorkerView(ctx, jobID, services.retention)
+	receipt, err := services.coordinator.ReleaseWorkerView(ctx, jobID, services.retention)
+	losses.record(receipt)
+	return true, err
 }
 
 func (meta *JobMeta) markSnapshotCompleteWithClaim(choice WorkspaceStrategySelection, view *adapter.PreparedView, journal string, parents, hints []string) {

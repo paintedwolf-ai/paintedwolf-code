@@ -172,6 +172,7 @@ export function createProjectLifecycle(options: {
     confirm: confirmDestructive,
     exclusive: mutateProjectRoots,
     notify: (notice) => noticeReporterFor(APP_SCOPE).publish(notice),
+    report: (error) => noticeReporterFor(APP_SCOPE).reportError(error),
   });
 
   async function detachProjectRoot(projectId: string, rootId: string) {
@@ -182,13 +183,10 @@ export function createProjectLifecycle(options: {
       projectId,
       target: { kind: "folder", rootId },
       begin: async () => ({ assessment_token: "", remove_extensions: [], force: false }),
-      question: (result, commands, kept) => ({
-        ...removalQuestion("folder", result, commands, kept),
-        onOpenRunning: commands.length > 0 && options.onOpenRunning ? () => options.onOpenRunning?.(projectId) : undefined,
+      question: (result, kept) => ({
+        ...removalQuestion("folder", result, kept),
+        onOpenRunning: result.background_processes?.length && options.onOpenRunning ? () => options.onOpenRunning?.(projectId) : undefined,
       }),
-      // A command in a folder inside this one is listed under the inner folder.
-      owns: (command, shown) =>
-        command.root_id === rootId || shown.some((other) => (other.process_id ?? other.handle) === command.process_id),
       unconfirmed: "folder_removal_unconfirmed",
     });
     if (!result) return;
@@ -240,23 +238,42 @@ export function createWorkspaceProjectRemoval(
     },
     report: (error) => noticeReporterFor(APP_SCOPE).reportError(error),
     notify: (notice) => noticeReporterFor(APP_SCOPE).publish(notice),
-    progress: (projectId, progress) => {
+    progress: (projectId, progress, cancel) => {
       if (!progress) {
         withdrawNotice("project_removal_running");
         return;
       }
-      const phase = {
-        preparing: "Preparing deletion",
-        chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
-        project_data: "Deleting project data",
-        files: "Removing managed project files",
-        extensions: "Removing selected extensions",
-      }[progress.phase];
+      const phase =
+        cancel === null && progress.phase === "preparing"
+          ? "Cancelling"
+          : {
+              preparing: "Preparing deletion",
+              chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
+              project_data: "Deleting project data",
+              files: "Removing managed project files",
+              extensions: "Removing selected extensions",
+            }[progress.phase];
       noticeReporterFor(APP_SCOPE).publish({
         code: "project_removal_running",
         title: CLIENT_NOTICES.project_removal_running.title,
         message: `${props.projects.summary(projectId)?.displayName ?? "Project"}: ${phase}. You can keep using other projects.`,
         severity: "info",
+        interaction:
+          typeof cancel === "function"
+            ? {
+                actions: [
+                  {
+                    id: "cancel-project-removal",
+                    label: "Cancel deletion",
+                    variant: "secondary",
+                    dismiss: false,
+                    run: () => {
+                      void cancel();
+                    },
+                  },
+                ],
+              }
+            : undefined,
       });
     },
     extensionsChanged: () => { void invalidateContributionFrame(); },

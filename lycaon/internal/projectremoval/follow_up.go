@@ -42,7 +42,9 @@ type Folder struct {
 
 // ChatNotice names the ended work of one chat. It is empty for a chat that lost none.
 type ChatNotice struct {
-	ChatID  string        `json:"chat_id"`
+	ChatID string `json:"chat_id"`
+	// RootID is the chat's folder before the removal.
+	RootID  string        `json:"root_id"`
 	Workers []EndedWorker `json:"workers"`
 	Changes []EndedChange `json:"changes"`
 }

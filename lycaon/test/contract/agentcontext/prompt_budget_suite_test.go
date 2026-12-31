@@ -33,19 +33,23 @@ func TestPromptSizePolicyRefusesACategoryWithoutAHardLimit(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(promptBudgetPolicyFile(contractcheck.RepoRoot(t)))
 	contractcheck.FailErr(t, "read prompt budgets", err)
-	var document map[string]any
-	contractcheck.FailErr(t, "decode prompt budgets", yaml.Unmarshal(raw, &document))
-	limits := document["sizes"].(map[string]any)["limits"].(map[string]any)
-	for name, limit := range limits {
-		delete(limit.(map[string]any), "limit")
+	var base map[string]any
+	contractcheck.FailErr(t, "decode prompt budgets", yaml.Unmarshal(raw, &base))
+	baseLimits := base["sizes"].(map[string]any)["limits"].(map[string]any)
+	if len(baseLimits) == 0 {
+		t.Fatal("prompt budgets declare no size categories")
+	}
+	for name := range baseLimits {
+		var document map[string]any
+		contractcheck.FailErr(t, "decode prompt budgets copy", yaml.Unmarshal(raw, &document))
+		limits := document["sizes"].(map[string]any)["limits"].(map[string]any)
+		delete(limits[name].(map[string]any), "limit")
 		edited, err := yaml.Marshal(document)
 		contractcheck.FailErr(t, "encode prompt budgets", err)
 		if _, err := decodePromptSizePolicy(edited); err == nil {
 			t.Fatalf("accepted %s without a hard limit", name)
 		}
-		return
 	}
-	t.Fatal("prompt budgets declare no size categories")
 }
 
 func TestPromptBudgetCatalogMatchesRegistry(t *testing.T) {

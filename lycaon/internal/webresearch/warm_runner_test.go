@@ -394,3 +394,60 @@ func TestWarmRunnerRunsFirstCycleImmediately(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestWarmRunnerOneProjectWithoutModelDoesNotStopOthers(t *testing.T) {
+	t.Run("stackWarm", func(t *testing.T) {
+		discovery := NewDiscovery(newTestCrawler())
+		discovery.slots = make(chan struct{}, 2)
+		index := testIndex(t)
+		dirA := t.TempDir()
+		dirB := t.TempDir()
+		writeFile(t, dirA, "package.json", `{"dependencies":{"widget-alpha":"^1.0"}}`)
+		writeFile(t, dirB, "package.json", `{"dependencies":{"widget-beta":"^1.0"}}`)
+
+		w := NewWarmer(discovery, index, nil, nil, warmTestCfg(t))
+		runner := &WarmRunner{
+			W:     w,
+			Roots: func(context.Context) ([]string, error) { return []string{dirA, dirB}, nil },
+			Live:  warmTestLive,
+		}
+		runner.stackWarm(context.Background(), 10, WarmingFull)
+		index.Flush()
+		acts, err := index.RecentActivity(context.Background(), 10)
+		testutil.FailErr(t, "activity", err)
+		seedAttempts := 0
+		for _, a := range acts {
+			if a.Trigger == api.IndexWarmingTriggerStack && a.Tier == api.IndexWarmingTierSeed {
+				seedAttempts++
+			}
+		}
+		if seedAttempts != 2 {
+			t.Fatalf("stack seed attempts across two projects = %d, want 2 (acts=%+v)", seedAttempts, acts)
+		}
+	})
+
+	t.Run("starvedRewarm", func(t *testing.T) {
+		discovery := NewDiscovery(newTestCrawler())
+		discovery.slots = make(chan struct{}, 2)
+		index := testIndex(t)
+		index.QueueSearchOutcome(t.Context(), "alpha rare widget", "proj-a", t.TempDir(), 0, 10)
+		index.QueueSearchOutcome(t.Context(), "beta rare widget", "proj-b", t.TempDir(), 0, 10)
+		index.Flush()
+
+		w := NewWarmer(discovery, index, nil, nil, warmTestCfg(t))
+		runner := &WarmRunner{W: w, Live: warmTestLive}
+		runner.starvedRewarm(context.Background(), 10)
+		index.Flush()
+		acts, err := index.RecentActivity(context.Background(), 10)
+		testutil.FailErr(t, "activity", err)
+		starvedAttempts := 0
+		for _, a := range acts {
+			if a.Trigger == api.IndexWarmingTriggerStarved && a.Tier == api.IndexWarmingTierSeed {
+				starvedAttempts++
+			}
+		}
+		if starvedAttempts != 2 {
+			t.Fatalf("starved rewarm attempts across two projects = %d, want 2 (acts=%+v)", starvedAttempts, acts)
+		}
+	})
+}

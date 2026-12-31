@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -302,24 +303,43 @@ func TestPipelineDrainInvariant_ForegroundCancellation_DetachedDrainCeiling(t *t
 	defer cancel()
 
 	done := make(chan struct{})
+	var (
+		res    *PipelineResult
+		runErr error
+	)
 	go func() {
 		defer close(done)
-		_, _ = RunPipeline(ctx, []Stage{{Name: binary, Args: args}}, opts)
+		res, runErr = RunPipeline(ctx, []Stage{{Name: binary, Args: args}}, opts)
 	}()
 
 	leaderPid := waitForPIDFile(t, filepath.Join(dir, "leader.pid"))
 	grandchildPid := waitForPIDFile(t, filepath.Join(dir, "grandchild.pid"))
-	t.Cleanup(func() {
-		_ = syscall.Kill(grandchildPid, syscall.SIGKILL)
+	if grandchildInc, ok := osprocess.IncarnationOf(grandchildPid); ok {
+		t.Cleanup(func() { _ = osprocess.Signal(grandchildInc, syscall.SIGKILL) })
+	}
+	testutil.WaitFor(t, "detached grandchild writes to held stdout", func() bool {
+		return tw.bytesWritten.Load() > 0
 	})
 
 	// Cancel leader; detached grandchild continues holding pipes open.
+	cancelAt := time.Now()
 	cancel()
 
 	select {
 	case <-done:
 	case <-t.Context().Done():
 		t.Fatal("cancelled pipeline with detached holder did not settle")
+	}
+
+	elapsed := time.Since(cancelAt)
+	if maxElapsed := PipelineWaitDelay + 3*time.Second; elapsed > maxElapsed {
+		t.Fatalf("cancelled pipeline with detached holder took %v, want <= %v", elapsed, maxElapsed)
+	}
+	if runErr != nil {
+		t.Fatalf("cancelled pipeline err = %v, want nil", runErr)
+	}
+	if res == nil || res.TimedOut || res.ExitCode == 0 || res.Signal == "" {
+		t.Fatalf("cancelled pipeline res = %+v, want non-timed-out signaled non-zero result", res)
 	}
 
 	// Invariant: Leader reaped.
@@ -342,6 +362,7 @@ func TestPipelineDrainInvariant_AsyncPipelineDrainCeiling(t *testing.T) {
 		InlineEnv: env,
 	}
 
+	startedAt := time.Now()
 	async, err := StartPipelineAsync(context.Background(), []Stage{{Name: binary, Args: args}}, opts, tw, io.Discard)
 	testutil.FailErr(t, "start async pipeline", err)
 	t.Cleanup(async.Kill)
@@ -350,6 +371,11 @@ func TestPipelineDrainInvariant_AsyncPipelineDrainCeiling(t *testing.T) {
 	case <-async.Done():
 	case <-t.Context().Done():
 		t.Fatal("async pipeline did not settle under drain ceiling")
+	}
+
+	elapsed := time.Since(startedAt)
+	if maxElapsed := PipelineWaitDelay + 3*time.Second; elapsed > maxElapsed {
+		t.Fatalf("async pipeline settled in %v, want <= %v", elapsed, maxElapsed)
 	}
 
 	result, err := async.Wait()

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -242,14 +241,6 @@ func (r *removalRegistry) Delete(ctx context.Context, id string) error {
 	return r.Registry.Delete(ctx, id)
 }
 
-// removalOutcome is what a person hears from one removal.
-type removalOutcome struct {
-	removed bool
-	code    string
-	workers int
-	text    string
-}
-
 func (p *changingProject) call(method, path string, body any) []byte {
 	p.t.Helper()
 	raw, err := json.Marshal(body)
@@ -269,93 +260,85 @@ func (p *changingProject) decode(raw []byte, out any) {
 	}
 }
 
-// removeFolder answers only when it is done, so it runs beside the test.
-func (p *changingProject) removeFolder(rootID string, force bool) (outcome func() removalOutcome) {
+// remove asks for the removal of a folder, or of the project without one. A
+// digest confirms the work that an earlier answer named.
+func (p *changingProject) remove(rootID, digest string) (outcome func() api.ProjectRemovalResult) {
 	p.t.Helper()
-	answered := make(chan []byte, 1)
-	go func() { answered <- p.call(http.MethodDelete, fmt.Sprintf("/roots/%s?force=%v", rootID, force), nil) }()
-	return func() removalOutcome {
-		p.t.Helper()
-		raw := testutil.Receive(p.t, "the removal answers", answered)
-		var answer struct {
-			Project *api.Project `json:"project"`
-			Code    string       `json:"code"`
-			Details struct {
-				Workers []json.RawMessage `json:"workers"`
-			} `json:"details"`
-		}
-		p.decode(raw, &answer)
-		return removalOutcome{removed: answer.Project != nil && len(answer.Project.Roots) == 0, code: answer.Code, workers: len(answer.Details.Workers), text: string(raw)}
+	request := api.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: rootID, Force: digest != "", DependentsDigest: digest}
+	if rootID == "" {
+		var assessment api.ProjectRemovalAssessment
+		p.decode(p.call(http.MethodGet, "/removal-assessment", nil), &assessment)
+		request.AssessmentToken = assessment.AssessmentToken
 	}
-}
-
-func (p *changingProject) removeProject(force bool) (outcome func() removalOutcome) {
-	p.t.Helper()
-	var assessment api.ProjectRemovalAssessment
-	p.decode(p.call(http.MethodGet, "/removal-assessment", nil), &assessment)
-	operation := uuid.NewString()
-	p.call(http.MethodPost, "/removals", api.ProjectRemovalRequest{OperationID: operation, AssessmentToken: assessment.AssessmentToken, Force: force})
-	return func() removalOutcome {
+	p.call(http.MethodPost, "/removals", request)
+	return func() api.ProjectRemovalResult {
 		p.t.Helper()
-		var raw []byte
 		var result api.ProjectRemovalResult
 		testutil.WaitFor(p.t, "the removal ends", func() bool {
-			raw = p.call(http.MethodGet, "/removals/"+operation, nil)
-			p.decode(raw, &result)
-			return result.ProjectState != "unknown"
+			result = api.ProjectRemovalResult{}
+			p.decode(p.call(http.MethodGet, "/removals/"+request.OperationID, nil), &result)
+			return result.OperationID != "" && result.Progress == nil
 		})
-		return removalOutcome{removed: result.ProjectState == "deleted", code: result.FailureCode, workers: result.Workers, text: string(raw)}
+		return result
 	}
 }
 
-// A removal and the turn that waits for it do not wait for each other: the plain
-// one asks and leaves the worker to run, the forced one ends it before its turn.
+// A removal and a worker's turn do not wait for each other: a plain removal asks
+// and leaves the worker to run, a confirmed one ends it in the middle of its turn.
 func TestARemovalMeetsAWorkerThatWaitsForIt(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	for _, tc := range []struct {
-		name                string
-		wholeProject, force bool
+		name                    string
+		wholeProject, confirmed bool
 	}{
 		{name: "folder/plain"},
-		{name: "folder/forced", force: true},
+		{name: "folder/confirmed", confirmed: true},
 		{name: "project/plain", wholeProject: true},
-		{name: "project/forced", wholeProject: true, force: true},
+		{name: "project/confirmed", wholeProject: true, confirmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newChangingProject(t, reportsAtOnce)
+			working := make(chan struct{})
+			p := newChangingProject(t, func(ctx context.Context, call int) modelcall.Completion {
+				if tc.confirmed && call == 1 {
+					close(working)
+					<-ctx.Done()
+				}
+				return reportsAtOnce(ctx, call)
+			})
 			admin := p.h.Server.Admin.Project
-			registered, err := admin.Roots.Registry.Get(p.ctx, p.sess.ProjectID)
-			testutil.FailErr(t, "read the project", err)
+			rootID := ""
+			if !tc.wholeProject {
+				registered, err := admin.Roots.Registry.Get(p.ctx, p.sess.ProjectID)
+				testutil.FailErr(t, "read the project", err)
+				rootID = registered.Roots[0].ID
+			}
 			reg := &removalRegistry{Registry: admin.Roots.Registry, gate: p.gate,
-				held: make(chan struct{}), met: make(chan struct{})}
+				held: make(chan struct{}), met: make(chan struct{}), deleting: func() {}}
 			admin.Roots.Registry, admin.Removal.Registry = reg, reg
 			p.h.Start(t)
 
-			var outcome func() removalOutcome
-			if tc.wholeProject {
-				outcome = p.removeProject(tc.force)
-			} else {
-				outcome = p.removeFolder(registered.Roots[0].ID, tc.force)
-			}
+			outcome := p.remove(rootID, "")
 			testutil.AwaitClosed(t, "the removal holds the project", reg.held)
 			job := p.startReader()
 			p.awaitTurnAtGate(job)
+			close(reg.met)
+			asked := outcome()
+			if asked.FailureCode != string(api.ApiErrorCodeRootBusy) || asked.Workers != 1 || asked.DependentsDigest == "" {
+				t.Fatalf("plain removal = %+v, want the question to name the worker", asked)
+			}
+			if !tc.confirmed {
+				p.requireOneAttempt(job, api.WorkerStatusComplete, "succeeded")
+				return
+			}
+
+			testutil.AwaitClosed(t, "the worker works", working)
 			var ended api.WorkerStatus
 			var attempts []string
 			note := func() { ended, attempts = p.task(job).Status, p.attempts(job) }
 			reg.deleting = note
-			close(reg.met)
-
-			if !tc.force {
-				got := outcome()
-				if got.removed || got.code != string(api.ApiErrorCodeRootBusy) || got.workers != 1 {
-					t.Fatalf("plain removal = %s, want the question to name the worker", got.text)
-				}
-				p.requireOneAttempt(job, api.WorkerStatusComplete, "succeeded")
-				return
-			}
-			if got := outcome(); !got.removed {
-				t.Fatalf("forced removal = %s, want it done", got.text)
+			got := p.remove(rootID, asked.DependentsDigest)()
+			if tc.wholeProject && got.ProjectState != "deleted" || !tc.wholeProject && got.RootState != "removed" {
+				t.Fatalf("confirmed removal = %+v, want it done", got)
 			}
 			if !tc.wholeProject {
 				note()
@@ -363,8 +346,8 @@ func TestARemovalMeetsAWorkerThatWaitsForIt(t *testing.T) {
 			if ended != api.WorkerStatusCanceled || !slices.Equal(attempts, []string{"canceled"}) {
 				t.Errorf("worker = %s with attempts %v, want it canceled in its one attempt", ended, attempts)
 			}
-			if got := p.calls.Load(); got != 0 {
-				t.Errorf("the stopped worker asked its model %d times, want none", got)
+			if got := p.calls.Load(); got != 1 {
+				t.Errorf("the stopped worker asked its model %d times, want once", got)
 			}
 		})
 	}

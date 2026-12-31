@@ -399,3 +399,61 @@ webE2e("Escape defers a pre-1.1 model choice without persisting a host decision"
   await expect(page.getByTestId("onboarding-progress")).toHaveText("1 / 1");
   expect(mutations).toEqual([]);
 });
+
+webE2e("onboarding gate centers the setup stack below the brand and clears it in short windows", async ({ page, request }) => {
+  await apiEnsureDefaultModel(request);
+  await serveCatalog(page, true);
+  await seedFirstRunUnset(page);
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.goto("/");
+
+  const gate = page.getByTestId("onboarding-gate");
+  await expect(gate).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId("onboarding-local-model")).toBeVisible({ timeout: 15_000 });
+
+  const measure = () =>
+    page.evaluate(() => {
+      const inner = document.querySelector<HTMLElement>(".onboarding-gate__inner");
+      const brand = document.querySelector<HTMLElement>(".onboarding-gate__brand");
+      const stack = document.querySelector<HTMLElement>(".onboarding-gate__stack");
+      if (!inner || !brand || !stack) return null;
+      const ir = inner.getBoundingClientRect();
+      const br = brand.getBoundingClientRect();
+      const sr = stack.getBoundingClientRect();
+      const padTop = Number.parseFloat(getComputedStyle(inner).paddingTop) || 0;
+      return {
+        inner: { top: ir.top, bottom: ir.bottom, left: ir.left, width: ir.width, padTop },
+        brand: { top: br.top, bottom: br.bottom },
+        stack: { top: sr.top, bottom: sr.bottom, left: sr.left, width: sr.width },
+      };
+    });
+
+  const tall = await measure();
+  expect(tall).not.toBeNull();
+  const tallBandTop = tall!.inner.top + tall!.inner.padTop;
+  const tallTopGap = tall!.stack.top - tallBandTop;
+  const tallBottomGap = tall!.inner.bottom - tall!.stack.bottom;
+  // Brand stays below the draggable chrome inset and clear of the centered stack.
+  expect(tall!.brand.top).toBeGreaterThanOrEqual(48);
+  expect(tall!.stack.top).toBeGreaterThanOrEqual(tall!.brand.bottom + 12);
+  // In a tall window, margin-block: auto vertically centers the stack in the band below the brand.
+  expect(tallTopGap).toBeGreaterThan(20);
+  expect(Math.abs(tallTopGap - tallBottomGap)).toBeLessThanOrEqual(4);
+  // Horizontally centered inside the setup column.
+  expect(
+    Math.abs(
+      (tall!.stack.left + tall!.stack.width / 2) -
+        (tall!.inner.left + tall!.inner.width / 2),
+    ),
+  ).toBeLessThanOrEqual(2);
+
+  // In a short window where the step exceeds the band, the stack sits at the
+  // top of the padded band and never slides over the brand wordmark.
+  await page.setViewportSize({ width: 1280, height: 360 });
+  const short = await measure();
+  expect(short).not.toBeNull();
+  const shortBandTop = short!.inner.top + short!.inner.padTop;
+  expect(short!.brand.top).toBeGreaterThanOrEqual(48);
+  expect(short!.stack.top).toBeGreaterThanOrEqual(short!.brand.bottom);
+  expect(Math.abs(short!.stack.top - shortBandTop)).toBeLessThanOrEqual(2);
+});

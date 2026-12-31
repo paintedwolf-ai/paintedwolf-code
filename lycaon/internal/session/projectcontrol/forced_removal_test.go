@@ -6,10 +6,11 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -19,6 +20,14 @@ import (
 type removalWorld struct {
 	promotionFixture
 	tasks []api.WorkerTask
+	// chats are the chats of the project; a refused stop leaves them running.
+	chats   []*api.Session
+	stopErr error
+	// endsAt is when work ends that no stop reached; zero means never.
+	endsAt time.Time
+	// refuses is the change that cannot be closed when rejectErr is set; empty
+	// means every one.
+	refuses string
 	// left is the merge status that a stopped worker leaves behind.
 	left                api.WorkerMergeStatus
 	abortErr, rejectErr error
@@ -45,6 +54,14 @@ func (w *removalWorld) record(files []string) error {
 }
 
 func (w *removalWorld) List(_ context.Context, _ string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	if !w.endsAt.IsZero() && !time.Now().Before(w.endsAt) {
+		for i := range w.tasks {
+			w.tasks[i].Status = api.WorkerStatusCanceled
+		}
+		for _, chat := range w.chats {
+			chat.Status = api.SessionStatusIdle
+		}
+	}
 	var out []api.WorkerTask
 	for _, task := range w.tasks {
 		if len(statuses) == 0 || slices.Contains(statuses, task.Status) {
@@ -54,21 +71,21 @@ func (w *removalWorld) List(_ context.Context, _ string, statuses ...api.WorkerS
 	return out, nil
 }
 
-func (w *removalWorld) AbortWorkersForRoot(context.Context, string, string, []projectroot.RootRef, string) error {
+func (w *removalWorld) AbortWorkerJobs(_ context.Context, _ string, jobIDs []string, _ string) error {
 	for i := range w.tasks {
-		if w.abortStops && w.tasks[i].Status.IsUnsettled() {
+		if w.abortStops && w.tasks[i].Status.IsUnsettled() && slices.Contains(jobIDs, w.tasks[i].ID) {
 			w.tasks[i].Status, w.tasks[i].MergeStatus = api.WorkerStatusCanceled, w.left
 		}
 	}
 	return w.abortErr
 }
 
-func (w *removalWorld) AbortWorkersForProject(ctx context.Context, project, _ string) error {
-	return w.AbortWorkersForRoot(ctx, project, "", nil, "")
-}
-
 func (w *removalWorld) GiveUpOverlay(_ context.Context, id, _ string, leaves func([]string) error) (api.OverlayRejectOutcome, error) {
-	if err := errors.Join(leaves(w.merged[id]), w.rejectErr); err != nil {
+	err := leaves(w.merged[id])
+	if w.refuses == "" || w.refuses == id {
+		err = errors.Join(err, w.rejectErr)
+	}
+	if err != nil {
 		return api.OverlayRejectOutcome{MergedFiles: w.merged[id]}, err
 	}
 	w.rejected = append(w.rejected, id)
@@ -86,7 +103,9 @@ func (w *removalWorld) service(t *testing.T) *Service {
 	for i := range w.tasks {
 		w.tasks[i].ParentSessionID, w.tasks[i].WorkspaceRootID = "session", "root"
 	}
-	s := New(&detachSessions{}, nil, nil, w, w, w, w)
+	sessions := &detachSessions{sessions: w.chats}
+	stops := &detachActions{sessions: sessions, abortErr: w.stopErr}
+	s := New(sessions, stops, stops, w, w, w, w)
 	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "root", Path: t.TempDir(), IsPrimary: true}}}})
 	s.SetWorkers(w)
 	s.SetWorkerAbort(w)
@@ -118,12 +137,12 @@ func TestLeftFilesAreRecordedBeforeAChangeCloses(t *testing.T) {
 			if got := before.MergedFiles(); !slices.Equal(got, []string{"a.txt", "a.txt "}) {
 				t.Fatalf("review merged two distinct filenames: %q", got)
 			}
-			_, err = s.ForceCancelForRootDetach(t.Context(), "project", "root", before, func(files []string) error {
+			_, err = s.ForceCancelForRootDetach(t.Context(), "project", "root", before, ForceCancelHooks{LeavesChanged: func(files []string) error {
 				if len(w.rejected) > 0 && len(w.recorded) < 2 {
 					t.Error("a change closed before its files were recorded")
 				}
 				return w.record(files)
-			})
+			}})
 			if want := cmp.Or(tc.recordErr, tc.rejectErr); !errors.Is(err, want) {
 				t.Fatalf("removal = %v; want %v", err, want)
 			}
@@ -187,53 +206,120 @@ func TestForcedRemovalEndsWorkOrNamesIt(t *testing.T) {
 			open: []string{"applying"}, err: refused,
 		},
 		{
-			name: "a stop reports an error",
-			world: removalWorld{abortStops: true, abortErr: refused,
+			name: "a change stays when an earlier one cannot be given up",
+			world: removalWorld{rejectErr: refused, refuses: "second", tasks: []api.WorkerTask{
+				{ID: "first", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+				{ID: "second", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+				{ID: "third", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+			}},
+			rejected: []string{"first"}, open: []string{"second", "third"}, err: refused,
+		},
+		{
+			name: "a stop reports an error but the work ended",
+			world: removalWorld{abortStops: true, abortErr: refused, left: api.WorkerMergeStatusPending,
 				tasks: []api.WorkerTask{{ID: "running", Status: api.WorkerStatusRunning}}},
-			err: refused,
+			rejected: []string{"running"},
+		},
+		{
+			name: "a stop is refused and the work goes on",
+			world: removalWorld{abortErr: refused, tasks: []api.WorkerTask{
+				{ID: "running", Status: api.WorkerStatusRunning},
+				{ID: "finished", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+			}},
+			workers: []string{"running"}, open: []string{"finished"}, err: refused,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &tc.world
-			s := w.service(t)
-			before, err := s.RootDependents(t.Context(), "project", "root")
-			if err != nil || !before.HasAny() {
-				t.Fatalf("dependents = %+v, %v; want the work of the folder", before, err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				w := &tc.world
+				s := w.service(t)
+				before, err := s.RootDependents(t.Context(), "project", "root")
+				if err != nil || !before.HasAny() {
+					t.Fatalf("dependents = %+v, %v; want the work of the folder", before, err)
+				}
 
-			ended, err := s.ForceCancelForRootDetach(t.Context(), "project", "root", before, w.record)
-			if !slices.Equal(w.rejected, tc.rejected) {
-				t.Errorf("rejected = %v; want %v", w.rejected, tc.rejected)
-			}
-			left, inUse := errors.AsType[*StillInUseError](err)
-			if want := len(tc.workers)+len(tc.open) > 0; inUse != want {
-				t.Fatalf("error = %v; still in use = %v, want %v", err, inUse, want)
-			}
-			cause := err
-			if inUse {
-				cause = left.Err
-			}
-			if !errors.Is(cause, tc.err) {
-				t.Errorf("cause = %v; want %v", cause, tc.err)
-			}
-			if inUse {
-				var workers, open []string
-				for _, worker := range left.Dependents.Workers {
-					workers = append(workers, worker.JobID)
+				ended, err := s.ForceCancelForRootDetach(t.Context(), "project", "root", before, ForceCancelHooks{LeavesChanged: w.record})
+				if !slices.Equal(w.rejected, tc.rejected) {
+					t.Errorf("rejected = %v; want %v", w.rejected, tc.rejected)
 				}
-				for _, change := range left.Dependents.Overlays {
-					open = append(open, change.JobID)
+				left, inUse := errors.AsType[*StillInUseError](err)
+				if want := len(tc.workers)+len(tc.open) > 0; inUse != want {
+					t.Fatalf("error = %v; still in use = %v, want %v", err, inUse, want)
 				}
-				if !slices.Equal(workers, tc.workers) || !slices.Equal(open, tc.open) {
-					t.Errorf("left = %v, %v; want %v, %v", workers, open, tc.workers, tc.open)
+				cause := err
+				if inUse {
+					cause = left.Err
 				}
+				if !errors.Is(cause, tc.err) {
+					t.Errorf("cause = %v; want %v", cause, tc.err)
+				}
+				if inUse {
+					var workers, open []string
+					for _, worker := range left.Dependents.Workers {
+						workers = append(workers, worker.JobID)
+					}
+					for _, change := range left.Dependents.Overlays {
+						open = append(open, change.JobID)
+					}
+					if !slices.Equal(workers, tc.workers) || !slices.Equal(open, tc.open) {
+						t.Errorf("left = %v, %v; want %v, %v", workers, open, tc.workers, tc.open)
+					}
+				}
+				if err != nil {
+					return
+				}
+				if len(ended.Workers) != len(before.Workers) || len(ended.Overlays) == 0 {
+					t.Errorf("ended = %+v; want the stopped workers and the changes given up", ended)
+				}
+			})
+		})
+	}
+}
+
+// What the person did not agree to end ends the attempt before a change closes.
+func TestForcedRemovalAsksAgainWhenWorkAppears(t *testing.T) {
+	pending := api.WorkerTask{ID: "change", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}
+	known := RootDependents{Overlays: []RootDependentOverlay{{OverlayID: "change", JobID: "change"}}, Documents: []RootDependentDocument{{DocumentID: "one", Path: "a.go"}}}
+	documents := func(paths ...string) func(context.Context) ([]RootDependentDocument, error) {
+		return func(context.Context) ([]RootDependentDocument, error) {
+			var out []RootDependentDocument
+			for _, path := range paths {
+				out = append(out, RootDependentDocument{DocumentID: "one", Path: path})
 			}
-			if err != nil {
-				return
+			return out, nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		world removalWorld
+		docs  func(context.Context) ([]RootDependentDocument, error)
+	}{
+		"a worker":   {removalWorld{tasks: []api.WorkerTask{pending, {ID: "new", Status: api.WorkerStatusRunning}}}, documents("a.go")},
+		"a chat":     {removalWorld{tasks: []api.WorkerTask{pending}, chats: []*api.Session{{ID: "new", ProjectID: "project", Status: api.SessionStatusBusy}}}, documents("a.go")},
+		"a change":   {removalWorld{tasks: []api.WorkerTask{pending, {ID: "new", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending}}}, documents("a.go")},
+		"a document": {removalWorld{tasks: []api.WorkerTask{pending}}, documents("a.go", "b.go")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := tc.world.service(t).ForceCancelForProjectDelete(t.Context(), "project", known, ForceCancelHooks{ReadDocuments: tc.docs})
+			if left, inUse := errors.AsType[*StillInUseError](err); !inUse || !left.Unconfirmed {
+				t.Errorf("error = %v; want work that nobody agreed to end", err)
 			}
-			if len(ended.Workers) != len(before.Workers) || len(ended.Overlays) == 0 {
-				t.Errorf("ended = %+v; want the stopped workers and the changes given up", ended)
+			if len(tc.world.rejected) > 0 {
+				t.Errorf("closed = %v; want every change kept", tc.world.rejected)
 			}
 		})
 	}
+}
+
+// A worker may take a while to exit, and a chat may end by itself.
+func TestForcedRemovalWaitsForWorkToEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := &removalWorld{stopErr: errors.New("no such chat"), chats: []*api.Session{{ID: "chat", ProjectID: "project", Status: api.SessionStatusBusy}}, tasks: []api.WorkerTask{{ID: "slow", Status: api.WorkerStatusRunning}}}
+		s := w.service(t)
+		before, err := s.ProjectDependents(t.Context(), "project")
+		testutil.FailErr(t, "list the work", err)
+		w.endsAt = time.Now().Add(6 * time.Second)
+		if _, err := s.ForceCancelForProjectDelete(t.Context(), "project", before, ForceCancelHooks{}); err != nil {
+			t.Fatalf("removal = %v; want it to wait for the end of the work", err)
+		}
+	})
 }

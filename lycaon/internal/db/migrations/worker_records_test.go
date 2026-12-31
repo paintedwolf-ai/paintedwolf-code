@@ -218,4 +218,13 @@ func assertUpgradeFailedJobs(t *testing.T, database *sql.DB) {
 			t.Fatalf("%s after upgrade = (status=%q, error=%q), want (failed, %q)", tc.jobID, status, errText, tc.wantErr)
 		}
 	}
+	var consumerLeg, producerLeg string
+	testutil.FailErr(t, "read dependency edge direction", database.QueryRow(`
+		SELECT cw.leg_id, pw.leg_id
+		FROM worker_dependencies d
+		JOIN workers cw ON cw.id = d.worker_id
+		JOIN workers pw ON pw.id = d.producer_worker_id`).Scan(&consumerLeg, &producerLeg))
+	if consumerLeg != "leg-b" || producerLeg != "leg-a" {
+		t.Fatalf("dependency edge = (%q -> %q), want (leg-b -> leg-a)", consumerLeg, producerLeg)
+	}
 }

@@ -1,4 +1,5 @@
 import { createMemo, onCleanup, untrack } from "solid-js";
+import { LatestOperation } from "../../shared/latest-operation.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { NavigationReference } from "../../api/types.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
@@ -46,27 +47,40 @@ export function createMessageNavigation(props: Props, active: () => boolean) {
     return response ? buildProseNavigationIndex(response.references) : props.navigation;
   });
   let clickAbort: AbortController | undefined;
-  onCleanup(() => clickAbort?.abort());
+  const clickOp = new LatestOperation({
+    current: () => scope(),
+    equals: (a, b) => a === b,
+  });
+  onCleanup(() => {
+    clickOp.invalidate();
+    clickAbort?.abort();
+  });
   const resolve = async (referenceId: string, candidateIndex?: number): Promise<NavigationReference | undefined> => {
+    const token = clickOp.begin();
     clickAbort?.abort();
     clickAbort = new AbortController();
     const abort = clickAbort;
     const { client, sessionId, messageId } = props;
     const source = content();
-    const requestScope = scope();
     if (!client || !sessionId || !messageId) {
+      if (!token.finish()) return undefined;
       const ref = untrack(navigation)?.references.get(referenceId);
       if (candidateIndex == null) return ref;
       const target = ref?.candidates?.[candidateIndex];
       return ref && target ? { ...ref, ...target, status: "resolved", candidates: undefined } : undefined;
     }
-    const hash = await navigationContentHash(source);
-    abort.signal.throwIfAborted();
-    const response = await client.resolveMessageNavigation(sessionId, {
-      message_id: messageId, content_sha256: hash, reference_id: referenceId, candidate_index: candidateIndex,
-    }, abort.signal);
-    if (abort.signal.aborted || requestScope !== scope() || response.content_sha256 !== hash) return undefined;
-    return response.references.find((ref) => ref.id === referenceId);
+    try {
+      const hash = await navigationContentHash(source);
+      abort.signal.throwIfAborted();
+      if (!token.isCurrent()) return undefined;
+      const response = await client.resolveMessageNavigation(sessionId, {
+        message_id: messageId, content_sha256: hash, reference_id: referenceId, candidate_index: candidateIndex,
+      }, abort.signal);
+      if (!token.finish() || abort.signal.aborted || response.content_sha256 !== hash) return undefined;
+      return response.references.find((ref) => ref.id === referenceId);
+    } finally {
+      token.finish();
+    }
   };
   return { navigation, error: query.error, resolve };
 }

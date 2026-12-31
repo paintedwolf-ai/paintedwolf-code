@@ -67,7 +67,12 @@ function seedStore(runs: WorkflowRun[]) {
 
 describe("AssistantChatTurn report download", () => {
   it("shows Download report on a grounded closeout of a report-enabled terminal run", async () => {
-    const store = seedStore([completeRun]);
+    const unrelatedRun: WorkflowRun = {
+      ...completeRun,
+      id: "run-unrelated",
+      ui: { current_phase_label: "Other", report_available: false },
+    };
+    const store = seedStore([unrelatedRun, completeRun]);
     const blob = new Blob(["%PDF"], { type: "application/pdf" });
     const getWorkflowRunReport = vi
       .fn()

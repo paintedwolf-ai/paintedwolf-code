@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -72,35 +71,24 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	return s.cancelTask(ctx, task, sessionID, workerrecords.NewStop(workerrecords.StopByCoordinator, reason))
 }
 
-// AbortWorkersForRoot immediately aborts in-flight jobs whose sandbox includes rootID.
-func (s *CancelService) AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error {
-	if s == nil || s.Queue == nil || s.Tasks == nil {
+// AbortWorkerJobs immediately aborts only the specified unsettled jobs belonging to projectID.
+func (s *CancelService) AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error {
+	if s == nil || s.Queue == nil || s.Tasks == nil || len(jobIDs) == 0 {
 		return nil
 	}
 	projectID = strings.TrimSpace(projectID)
-	rootID = strings.TrimSpace(rootID)
-	if projectID == "" || rootID == "" {
+	if projectID == "" {
 		return nil
 	}
-	detached, ok := projectroot.RootRefByID(projectRoots, rootID)
-	if !ok {
+	want := make(map[string]struct{}, len(jobIDs))
+	for _, id := range jobIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = struct{}{}
+		}
+	}
+	if len(want) == 0 {
 		return nil
 	}
-	return s.abortProjectTasks(ctx, projectID, reason, func(task api.WorkerTask) bool {
-		return projectroot.WorkerTaskBindsRoot(task, detached, projectRoots)
-	})
-}
-
-// AbortWorkersForProject immediately aborts every in-flight job of a project.
-func (s *CancelService) AbortWorkersForProject(ctx context.Context, projectID, reason string) error {
-	projectID = strings.TrimSpace(projectID)
-	if s == nil || s.Tasks == nil || s.Queue == nil || projectID == "" {
-		return nil
-	}
-	return s.abortProjectTasks(ctx, projectID, reason, func(api.WorkerTask) bool { return true })
-}
-
-func (s *CancelService) abortProjectTasks(ctx context.Context, projectID, reason string, selects func(api.WorkerTask) bool) error {
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
 	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
@@ -109,7 +97,7 @@ func (s *CancelService) abortProjectTasks(ctx context.Context, projectID, reason
 	}
 	var selected []api.WorkerTask
 	for _, task := range tasks {
-		if selects(task) {
+		if _, ok := want[task.ID]; ok {
 			selected = append(selected, task)
 		}
 	}

@@ -226,19 +226,55 @@ func TestEnqueueWithoutADatabaseReportsNotWired(t *testing.T) {
 }
 
 func TestDrainCallsOnDeliveredAfterPublish(t *testing.T) {
-	sqlDB := testDB(t)
-	hub := &recordingHub{}
-	outbox := New(sqlDB, hub)
-	var got []api.EventTopic
-	outbox.OnDelivered = func(_ context.Context, delivered DeliveredEvent) {
-		got = append(got, delivered.Topic)
-	}
-	testutil.FailErr(t, "enqueue",
-		outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: testEventID("ev-1")}, map[string]string{}))
-	testutil.FailErr(t, "drain", outbox.drain(t.Context()))
-	if len(got) != 1 || got[0] != testTopic {
-		t.Fatalf("OnDelivered topics = %v want [%s]", got, testTopic)
-	}
+	t.Run("runs after hub publish", func(t *testing.T) {
+		sqlDB := testDB(t)
+		hub := &recordingHub{}
+		outbox := New(sqlDB, hub)
+		eventID := testEventID("ev-1")
+		var got []api.EventTopic
+		var publishedAtCallback []string
+		outbox.OnDelivered = func(_ context.Context, delivered DeliveredEvent) {
+			got = append(got, delivered.Topic)
+			publishedAtCallback = hub.deliveries()
+		}
+		testutil.FailErr(t, "enqueue",
+			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: eventID}, map[string]string{}))
+		testutil.FailErr(t, "drain", outbox.drain(t.Context()))
+		if len(got) != 1 || got[0] != testTopic {
+			t.Fatalf("OnDelivered topics = %v want [%s]", got, testTopic)
+		}
+		if !slices.Equal(publishedAtCallback, []string{eventID}) {
+			t.Fatalf("hub deliveries when OnDelivered ran = %v, want [%s] (publish must precede callback)", publishedAtCallback, eventID)
+		}
+	})
+
+	t.Run("skipped when publish fails", func(t *testing.T) {
+		sqlDB := testDB(t)
+		hub := &recordingHub{failures: 1}
+		outbox := New(sqlDB, hub)
+		eventID := testEventID("ev-fail-then-ok")
+		var got []api.EventTopic
+		var publishedAtCallback []string
+		outbox.OnDelivered = func(_ context.Context, delivered DeliveredEvent) {
+			got = append(got, delivered.Topic)
+			publishedAtCallback = hub.deliveries()
+		}
+		testutil.FailErr(t, "enqueue",
+			outbox.Enqueue(t.Context(), testTopic, events.PublishKey{Project: "018eca20-5608-7a55-824f-920998f472b2", EventID: eventID}, map[string]string{}))
+		if err := outbox.drain(t.Context()); err == nil {
+			t.Fatal("expected drain to fail when hub.Publish fails")
+		}
+		if len(got) != 0 {
+			t.Fatalf("OnDelivered ran on failed publish: %v", got)
+		}
+		testutil.FailErr(t, "retry drain", outbox.drain(t.Context()))
+		if len(got) != 1 || got[0] != testTopic {
+			t.Fatalf("OnDelivered after retry = %v want [%s]", got, testTopic)
+		}
+		if !slices.Equal(publishedAtCallback, []string{eventID, eventID}) {
+			t.Fatalf("hub deliveries when OnDelivered ran after retry = %v, want two publish attempts for %s", publishedAtCallback, eventID)
+		}
+	})
 }
 
 // Reject invalid scope before it can block FIFO delivery.

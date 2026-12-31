@@ -281,6 +281,48 @@ describe("project chats rows", () => {
     unmount();
   });
 
+  it("archives and deletes exactly the chats selected on two pages", async () => {
+    const pages = {
+      first: [chat({ id: "chat-a", title: "Chat A" }), chat({ id: "chat-b", title: "Chat B" })],
+      second: [chat({ id: "chat-c", title: "Chat C" }), chat({ id: "chat-d", title: "Chat D" })],
+    };
+    listProjectSessions.mockImplementation(async (_projectId: string, opts?: { cursor?: string }) =>
+      opts?.cursor
+        ? { sessions: pages.second, total: 30 }
+        : { sessions: pages.first, total: 30, next_cursor: "page-2" });
+    listProjectBackgroundProcesses.mockResolvedValue({ processes: [] });
+    // A refused archive keeps the selection for the delete.
+    const onSetArchived = vi.fn(async (_row: SessionSummary, _archived: boolean) => false);
+    const onDeleteSession = vi.fn(async (_row: SessionSummary, _opts?: DeleteSessionCallOptions) => true);
+    render(() => (
+      <>
+        <ConfirmDestructiveHost />
+        <ProjectChatsView
+          projectId="proj-1"
+          appStore={createAppStore()}
+          onOpenSession={vi.fn()}
+          onSetArchived={onSetArchived}
+          onSetPinned={vi.fn(async () => true)}
+          onDeleteSession={onDeleteSession}
+        />
+      </>
+    ));
+    fireEvent.click(await screen.findByTestId("chat-list-select-chat-a"));
+    flush();
+    fireEvent.click(screen.getByTestId("project-chats-pager-next"));
+    fireEvent.click(await screen.findByTestId("chat-list-select-chat-d"));
+    flush();
+
+    fireEvent.click(screen.getByTestId("project-chats-bulk-archive"));
+    await waitFor(() => expect(onSetArchived.mock.calls.map(([row]) => row.id)).toEqual(["chat-a", "chat-d"]));
+
+    fireEvent.click(screen.getByTestId("project-chats-bulk-delete"));
+    const dialog = await screen.findByTestId("confirm-destructive-dialog");
+    expect(dialog.textContent).toContain("2");
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await waitFor(() => expect(onDeleteSession.mock.calls.map(([row]) => row.id)).toEqual(["chat-a", "chat-d"]));
+  });
+
   it("routes active and archived context-menu actions exclusively to their own callbacks", async () => {
     let archivedRows: SessionSummary[] = [
       chat({

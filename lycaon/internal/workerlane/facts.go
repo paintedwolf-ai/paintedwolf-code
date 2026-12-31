@@ -72,6 +72,10 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if err != nil {
 		return Facts{}, err
 	}
+	changes, undoneAt, err := s.changeStates(ctx, actor, workerID)
+	if err != nil {
+		return Facts{}, err
+	}
 	if a.Write && !a.Reviewer {
 		if err := s.loadBaseState(ctx, actor, workerID, &f); err != nil {
 			return Facts{}, err
@@ -80,7 +84,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 			return Facts{}, fmt.Errorf("%w: %s", ErrStackedBaseUnavailable, f.BaseUnknownReason)
 		}
 		if hasLane {
-			err = f.readLane(ctx, state, lineage, prep.PreparationRef, workerID, a.BaseJobID, rounds)
+			err = f.readLane(ctx, state, lineage, prep.PreparationRef, workerID, a.BaseJobID, rounds, prep.CreatedAt < undoneAt)
 		} else if a.BaseJobID != "" {
 			err = f.readBase(ctx, lineage, checkpoints, a.BaseJobID)
 		} else if f.HasUnlandedBase() {
@@ -90,10 +94,6 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 		if err != nil {
 			return Facts{}, err
 		}
-	}
-	changes, err := s.changeStates(ctx, actor, workerID)
-	if err != nil {
-		return Facts{}, err
 	}
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
@@ -105,7 +105,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, lineage *result
 	if last < 0 {
 		return f, nil
 	}
-	f.LastResultID = rounds[last].ResultID
+	f.LastResultID, f.UndoneAt = rounds[last].ResultID, undoneAt
 	for i := last; i >= 0; i-- {
 		r := rounds[i]
 		if r.CheckpointID == "" {
@@ -147,14 +147,19 @@ func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, ch
 }
 
 // readLane decides whether the next round can build on what the lane holds.
-func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID, baseJobID string, rounds []workerrecords.Round) error {
+// beforeUndo reports a lane prepared before a rewind undid a landing.
+func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID, baseJobID string, rounds []workerrecords.Round, beforeUndo bool) error {
 	holds, err := state.Holds(ctx, root, func(checkpointID string) bool {
 		return slices.ContainsFunc(rounds, func(r workerrecords.Round) bool {
 			return r.SettledAt != "" && r.CheckpointID == checkpointID
 		})
 	})
-	if err != nil || len(holds) == 0 {
+	if err != nil {
 		return err
+	}
+	if len(holds) == 0 {
+		f.LaneUndone = beforeUndo
+		return nil
 	}
 	if f.BuildFrom, f.LaneRefused, err = lineage.RestartPoint(holds[0]); err != nil {
 		return err
@@ -169,16 +174,20 @@ func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultli
 	return err
 }
 
-func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, error) {
+// changeStates lists each result's recorded change and when a rewind last
+// undid one of the worker's landings.
+func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, string, error) {
 	dispositions, err := s.records.Dispositions(ctx, actor, workerID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	undoneAt := ""
 	out := make(map[string]string, len(dispositions))
 	for _, d := range dispositions {
 		out[d.ResultID] = d.ChangeState
+		undoneAt = max(undoneAt, d.UndoneAt)
 	}
-	return out, nil
+	return out, undoneAt, nil
 }
 
 // loadBaseState reads the worker's recorded base result and classifies it once

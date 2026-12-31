@@ -144,6 +144,7 @@ const (
 	maxSymrefDepth         = 16
 	maxLooseRefBytes       = 4 << 10
 	maxPackedRefsLineBytes = 64 << 10
+	maxRefReadAttempts     = 5
 )
 
 // maxPackedRefsBytes caps total bytes streamed from packed-refs.
@@ -311,52 +312,64 @@ func readLooseRef(home, ref string) (value string, found bool, err error) {
 }
 
 func readLooseRefIn(root *os.Root, rel, ref string) (string, bool, error) {
-	linfo, err := root.Lstat(rel)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if linfo.Mode()&fs.ModeSymlink != 0 {
-		return "", false, fmt.Errorf("ref %q is a symlink", ref)
-	}
-	if linfo.IsDir() {
-		if rel == "HEAD" {
-			return "", false, fmt.Errorf("ref %q is a directory", ref)
+	for attempt := range maxRefReadAttempts {
+		linfo, err := root.Lstat(rel)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil
 		}
-		return "", false, nil
+		if err != nil {
+			return "", false, err
+		}
+		if linfo.Mode()&fs.ModeSymlink != 0 {
+			return "", false, fmt.Errorf("ref %q is a symlink", ref)
+		}
+		if linfo.IsDir() {
+			if rel == "HEAD" {
+				return "", false, fmt.Errorf("ref %q is a directory", ref)
+			}
+			return "", false, nil
+		}
+		if !linfo.Mode().IsRegular() {
+			return "", false, fmt.Errorf("ref %q is not a regular file", ref)
+		}
+		f, err := gitrepo.OpenFileIn(root, rel)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return "", false, err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return "", false, err
+		}
+		if !os.SameFile(linfo, info) {
+			_ = f.Close()
+			if attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return "", false, fmt.Errorf("ref %q changed during read", ref)
+		}
+		if info.Size() > maxLooseRefBytes {
+			_ = f.Close()
+			return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
+		_ = f.Close()
+		if err != nil {
+			return "", false, err
+		}
+		if int64(len(raw)) > maxLooseRefBytes {
+			return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+		}
+		value := trimGitSpace(raw)
+		if _, symbolic := headSymref(value); !symbolic && !validObjectID(value) {
+			return "", false, fmt.Errorf("loose ref %q is damaged", ref)
+		}
+		return value, true, nil
 	}
-	if !linfo.Mode().IsRegular() {
-		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
-	}
-	f, err := gitrepo.OpenFileIn(root, rel)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return "", false, err
-	}
-	if !os.SameFile(linfo, info) {
-		return "", false, fmt.Errorf("ref %q changed during read", ref)
-	}
-	if info.Size() > maxLooseRefBytes {
-		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
-	if err != nil {
-		return "", false, err
-	}
-	if len(raw) > maxLooseRefBytes {
-		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
-	}
-	value := trimGitSpace(raw)
-	if _, symbolic := headSymref(value); !symbolic && !validObjectID(value) {
-		return "", false, fmt.Errorf("loose ref %q is damaged", ref)
-	}
-	return value, true, nil
+	return "", false, fmt.Errorf("ref %q changed during read", ref)
 }
 
 // linkError refuses a link in the storage of a repository that is not followed.
@@ -436,35 +449,52 @@ func parsePackedRefLine(line string) (oid, ref string, extra, isEntry bool, err 
 }
 
 func scanPackedRefsIn(root *os.Root, commonDir string, visit func(oid, ref string, extra bool) (bool, error)) (bool, error) {
-	linfo, err := root.Lstat("packed-refs")
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if linfo.Mode()&fs.ModeSymlink != 0 {
-		if commonDir != "" {
-			return false, refusedLink(commonDir, "packed-refs")
+	var f *os.File
+	var info fs.FileInfo
+	for attempt := range maxRefReadAttempts {
+		linfo, err := root.Lstat("packed-refs")
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
 		}
-		return false, fmt.Errorf("packed-refs is a symlink")
+		if err != nil {
+			return false, err
+		}
+		if linfo.Mode()&fs.ModeSymlink != 0 {
+			if commonDir != "" {
+				return false, refusedLink(commonDir, "packed-refs")
+			}
+			return false, fmt.Errorf("packed-refs is a symlink")
+		}
+		if !linfo.Mode().IsRegular() {
+			return false, fmt.Errorf("packed-refs is not a regular file")
+		}
+		// Git replaces the file as a whole; the one opened is complete.
+		opened, err := gitrepo.OpenFileIn(root, "packed-refs")
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) && attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return false, err
+		}
+		st, err := opened.Stat()
+		if err != nil {
+			_ = opened.Close()
+			return false, err
+		}
+		if !os.SameFile(linfo, st) {
+			_ = opened.Close()
+			if attempt+1 < maxRefReadAttempts {
+				continue
+			}
+			return false, fmt.Errorf("packed-refs changed during read")
+		}
+		f, info = opened, st
+		break
 	}
-	if !linfo.Mode().IsRegular() {
-		return false, fmt.Errorf("packed-refs is not a regular file")
-	}
-	// Git replaces the file as a whole; the one opened is complete.
-	f, err := gitrepo.OpenFileIn(root, "packed-refs")
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return false, err
-	}
-	if !os.SameFile(linfo, info) {
+	if f == nil {
 		return false, fmt.Errorf("packed-refs changed during read")
 	}
+	defer func() { _ = f.Close() }()
 	limit := maxPackedRefsBytes
 	if limit > 0 && info.Size() > limit {
 		return false, fmt.Errorf("packed-refs exceeds %d bytes", limit)

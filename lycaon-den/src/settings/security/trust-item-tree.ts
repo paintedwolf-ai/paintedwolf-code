@@ -1,4 +1,5 @@
 import type { ProjectRoot, TrustSurfaceItem } from "../../api/types.ts";
+import { slashPath } from "../../platform/files/reveal-in-file-manager.ts";
 
 export type TrustTreeRoot = Pick<ProjectRoot, "id" | "label">;
 
@@ -37,7 +38,7 @@ export function trustItemTree(
   );
 
   items.forEach((item, sourceIndex) => {
-    const path = item.path.trim().replaceAll("\\", "/");
+    const path = slashPath(item.path.trim());
     const parts = path.split("/").filter(Boolean);
     if (showRootBranches) {
       parts.unshift(`@${rootLabels.get(item.root_id) ?? item.root_id}`);

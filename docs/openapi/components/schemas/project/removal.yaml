@@ -58,6 +58,11 @@ components:
             Active background commands running in this project that removing the
             project will terminate.
           items: {$ref: '../events.yaml#/components/schemas/ProjectBackgroundProcess'}
+        background_processes_state:
+          description: >-
+            Whether the running background commands could be read. When unknown,
+            background_processes is absent and commands may still be running.
+          $ref: ../project-removal-check-state.generated.yaml#/components/schemas/ProjectRemovalCheckState
     ProjectRemovalRequest:
       x-go-generate: true
       type: object
@@ -87,9 +92,9 @@ components:
         dependents_digest:
           type: string
           description: >-
-            Canonical digest of the blocking dependents previously reviewed by
-            the caller. When supplied on a forced removal, the host verifies
-            that the live dependent set still matches before ending any work.
+            Canonical digest of the dependents that an earlier root_busy result
+            named to the caller. Required when force is true and dependents are
+            present. The host ends no work when the live dependents differ.
     ProjectRemovalProgress:
       x-go-generate: true
       type: object
@@ -157,6 +162,18 @@ components:
             Files that an interrupted merge left changed and that cannot be
             restored, named by their folder. The removal leaves them as they are.
           items: {type: string}
+        document_paths:
+          type: array
+          description: >-
+            Paths or identifiers of open or unsaved documents that blocked an
+            unforced removal.
+          items: {type: string}
+        session_titles:
+          type: array
+          description: >-
+            Titles or identifiers of active or preparing chats that blocked an
+            unforced removal.
+          items: {type: string}
         background_processes:
           type: array
           description: >-
@@ -164,5 +181,4 @@ components:
           items: {$ref: '../events.yaml#/components/schemas/ProjectBackgroundProcess'}
         dependents_digest:
           type: string
-          description: >-
-            Canonical digest of the blocking dependents when failure_code is root_busy.
+          description: Canonical digest of the dependents when failure_code is root_busy.

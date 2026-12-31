@@ -3,9 +3,7 @@ package toolhost
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -227,6 +225,10 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if err != nil && !errors.As(err, &unpublished) {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
+			actual, draftErr := b.draft(ctx, doc.ID)
+			if draftErr != nil {
+				return pythondocuments.DocumentRevision{}, true, errors.Join(err, draftErr)
+			}
 			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
 				Conflict: pythonruntime.RevisionConflict{
 					Target: pythonruntime.CanonicalTarget{
@@ -236,8 +238,15 @@ func (b *editorDocumentsBridge) PublishDraft(
 						DocumentID: doc.ID,
 						RelPath:    relPath,
 					},
-					ExpectedRevision: fmt.Sprintf("doc=%s|rev=%d", base.ID(), base.Revision()),
-					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
+					ExpectedRevision: pythondocuments.DocumentRevision{
+						RootID:     rootID,
+						Branch:     branch,
+						DocumentID: base.ID(),
+						Version:    base.Revision(),
+						DiskSHA256: base.DiskSHA256(),
+						Absent:     base.Absent(),
+					}.Identity(),
+					ActualRevision: actual.PinnedRevision(rootID, branch).Identity(),
 				},
 			}
 		}

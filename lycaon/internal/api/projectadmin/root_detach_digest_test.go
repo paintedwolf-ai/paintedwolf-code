@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/editoradmin"
 	"github.com/lycaon/lycaon/internal/api/sourceapi"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectremoval"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -101,6 +106,9 @@ func TestRemovalDependentsDigestGuardPaths(t *testing.T) {
 		t.Fatalf("stale digest err = %v, want root_busy failure with refreshed digest != %q", err, digest1)
 	}
 	digest2 := staleFailure.DependentsDigest
+	if _, err = removal.dependents(t.Context(), projectremoval.Removal{ProjectID: created.ID, RootID: rootID, Force: true}); !errors.As(err, &staleFailure) || staleFailure.DependentsDigest != digest2 {
+		t.Fatalf("force without a digest = %v; want root_busy with the digest to confirm", err)
+	}
 
 	// 3. Matching digest passes the guard.
 	found, err := removal.dependents(t.Context(), projectremoval.Removal{
@@ -114,5 +122,113 @@ func TestRemovalDependentsDigestGuardPaths(t *testing.T) {
 	}
 	if len(found.Workers) != 2 {
 		t.Fatalf("workers = %d, want 2", len(found.Workers))
+	}
+}
+
+type probeWorkersOnList struct {
+	onList func()
+	stubRootWorkers
+}
+
+func (p *probeWorkersOnList) List(ctx context.Context, project string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	p.onList()
+	return p.stubRootWorkers.List(ctx, project, statuses...)
+}
+
+func TestARemovalKeepsCommandsOutOfItsFolder(t *testing.T) {
+	registry := projecttest.NewRegistry(t)
+	rootDir, otherDir := t.TempDir(), t.TempDir()
+	created, err := registry.Create(t.Context(), project.CreateParams{
+		Roots: []project.AttachRootParams{{Path: rootDir, Label: "Work"}, {Path: otherDir, Label: "Other"}},
+	})
+	testutil.FailErr(t, "create project", err)
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close process registry", bg.Lifecycle.Close(context.WithoutCancel(t.Context())))
+	})
+	start := func(dir string) error {
+		_, err := bg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+			SessionID: "chat", ProjectID: created.ID, Cwd: dir, CommandLine: "watch",
+			Run: func(ctx context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+				<-ctx.Done()
+				return bgprocess.ProgramJobResult{}, ctx.Err()
+			},
+		})
+		return err
+	}
+	var inFolder, elsewhere error
+	var probe sync.Once
+	workers := &probeWorkersOnList{onList: func() {
+		probe.Do(func() { inFolder, elsewhere = start(rootDir), start(otherDir) })
+	}}
+	workers.tasks = []wire.WorkerTask{{ID: "job", ProjectID: created.ID, WorkspaceRootID: created.Roots[0].ID, Status: wire.WorkerStatusRunning}}
+	pc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
+	pc.SetProjects(registry)
+	pc.SetWorkers(workers)
+	pc.SetProcesses(bg)
+	removal := &Removal{Registry: registry, Roots: &Roots{sourceEditor: &editoradmin.Handler{}}, Sessions: &session.Host{ProjectControl: pc}}
+	err = removal.removeRoot(t.Context(), projectremoval.Removal{ProjectID: created.ID, RootID: created.Roots[0].ID})
+	if failure, ok := errors.AsType[*projectremoval.Failure](err); !ok || failure.Code != wire.ApiErrorCodeRootBusy {
+		t.Fatalf("removal = %v; want root_busy", err)
+	}
+	if !errors.Is(inFolder, bgprocess.ErrTeardownInProgress) || elsewhere != nil {
+		t.Errorf("start in the folder = %v, in another = %v; want only the first refused", inFolder, elsewhere)
+	}
+	testutil.FailErr(t, "start after the refusal", start(rootDir))
+}
+
+type stubbornWorkers struct{ asked chan struct{} }
+
+func (a *stubbornWorkers) AbortWorkerJobs(context.Context, string, []string, string) error {
+	close(a.asked)
+	return errors.New("refused")
+}
+
+// A cancel does not wait for work that will not stop, and says what may have ended.
+func TestACancelEndsTheWaitForWorkThatDoesNotStop(t *testing.T) {
+	registry := projecttest.NewRegistry(t)
+	created, err := registry.Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir(), Label: "Work"}, {Path: t.TempDir(), Label: "Other"}}})
+	testutil.FailErr(t, "create project", err)
+	for subject, rootID := range map[string]string{"project": "", "folder": created.Roots[0].ID} {
+		t.Run(subject, func(t *testing.T) {
+			abort := &stubbornWorkers{asked: make(chan struct{})}
+			pc := projectcontrol.New(nil, nil, nil, nil, nil, nil, nil)
+			pc.SetProjects(registry)
+			pc.SetWorkers(&stubRootWorkers{tasks: []wire.WorkerTask{{ID: "job", ProjectID: created.ID, WorkspaceRootID: created.Roots[0].ID, Status: wire.WorkerStatusRunning}}})
+			pc.SetWorkerAbort(abort)
+			removal := &Removal{
+				Registry: registry, MutationGate: project.NewMutationGate(), Sessions: &session.Host{ProjectControl: pc},
+				Roots: &Roots{sourceEditor: &editoradmin.Handler{}}, sourceWatch: &sourceapi.Watch{},
+			}
+			var stopped bool
+			done := make(chan struct{})
+			owner := &projectremoval.Owner{
+				Projects: registry, Store: projectremoval.NewStore(testdbfixture.Open(t, "removal-cancel.db")), Hold: removal.hold,
+				Run: func(_ context.Context, work func(context.Context)) {
+					go func() { defer close(done); work(context.WithoutCancel(t.Context())) }()
+				},
+				Delete: func(ctx context.Context, r projectremoval.Removal) error {
+					err := removal.remove(ctx, r)
+					stopped = r.Gate.WorkMayHaveBeenStopped()
+					return err
+				},
+			}
+			found, err := pc.CurrentDependents(t.Context(), created.ID, rootID, nil)
+			testutil.FailErr(t, "list the work", err)
+			digest, err := found.Digest()
+			testutil.FailErr(t, "digest", err)
+			req := wire.ProjectRemovalRequest{OperationID: uuid.NewString(), RootID: rootID, Force: true, DependentsDigest: digest}
+			_, err = owner.Remove(t.Context(), created.ID, req)
+			testutil.FailErr(t, "accept removal", err)
+			<-abort.asked
+			_, err = owner.Cancel(t.Context(), created.ID, req.OperationID)
+			testutil.FailErr(t, "cancel", err)
+			<-done
+			result, err := owner.Result(t.Context(), created.ID, req.OperationID)
+			testutil.FailErr(t, "read the outcome", err)
+			if result.FailureCode != string(wire.ApiErrorCodeProjectRemovalCanceled) || result.ProjectState != "retained" || !stopped {
+				t.Errorf("result = %+v, stopped %v; want a cancel after work was asked to stop", result, stopped)
+			}
+		})
 	}
 }

@@ -222,9 +222,11 @@ func closesFence(line string, ch byte, minLen int) bool {
 	return n >= minLen && strings.TrimSpace(rest[n:]) == ""
 }
 
-// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass,
-// ignoring indented code lines (4+ spaces or tab) and lines inside fenced code blocks.
+// parsePlanSections parses whole H1/H2 heading lines and their bodies in one pass
+// from the markdown body (after any YAML frontmatter), ignoring indented code lines
+// (4+ spaces or tab) and lines inside fenced code blocks.
 func parsePlanSections(text string) []planSection {
+	_, body := blueprintfile.SplitMarkdownFrontmatter(text)
 	var sections []planSection
 	var currentHeading string
 	var bodyLines []string
@@ -241,7 +243,7 @@ func parsePlanSections(text string) []planSection {
 		})
 		bodyLines = nil
 	}
-	for _, rawLine := range strings.Split(text, "\n") {
+	for _, rawLine := range strings.Split(body, "\n") {
 		line := strings.TrimRight(rawLine, "\r")
 		if inFence {
 			if closesFence(line, fenceChar, fenceLen) {

@@ -21,7 +21,7 @@ func TestVendorPins(t *testing.T) {
 	)
 	pin := "vendors:\n  - id: demo\n    upstream: https://example.org/demo\n    include: [rules]\n" +
 		"    commit: " + strings.Repeat("a", 40) + "\n    tree_sha256: " + strings.Repeat("b", 64) + "\n"
-	scanner := pin + "    paths: [rules]\n"
+	scanner := pin + "    paths: [vendor/demo]\n"
 	for _, tc := range []struct {
 		name, file string
 		line       int
@@ -42,10 +42,10 @@ func TestVendorPins(t *testing.T) {
 			}
 			return map[string]string{ledger: data}
 		}},
-		{"scan-rule-vendors-carry-rule-files", ledger, 2, "demo", func(control bool) map[string]string {
+		{"scan-rule-vendors-carry-rule-files", ledger, 2, "demo:vendor/demo", func(control bool) map[string]string {
 			files := map[string]string{ledger: scanner, license: "MIT"}
 			if control {
-				files[ruleFile] = "rules: []"
+				files[ruleFile] = "rules: [{id: demo}]"
 			}
 			return files
 		}},

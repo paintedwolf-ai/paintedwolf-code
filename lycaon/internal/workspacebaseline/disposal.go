@@ -56,7 +56,7 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		if err := record.EachIdentity(ctx, roots, func(e Entry) error {
 			name := layeredfs.QualifiedPath{RootID: e.RootID, Rel: e.ScopeRel}
-			if e.File.Deleted {
+			if e.File.Deleted || os.FileMode(e.File.Mode).IsDir() {
 				delete(files, name)
 			} else {
 				files[name] = true

@@ -49,6 +49,10 @@ func (r *SQLRegistry) AttachRoot(ctx context.Context, id string, params AttachRo
 func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params AttachRootParams) (*RootChange, error) {
 	lock := r.folders.acquire(id)
 	defer lock.Unlock()
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -81,6 +85,7 @@ func (r *SQLRegistry) attachRootLocked(ctx context.Context, id string, params At
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
@@ -113,6 +118,10 @@ func (r *SQLRegistry) DetachRoot(ctx context.Context, id, rootID string) (*RootC
 func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (*RootChange, error) {
 	lock := r.folders.acquire(id)
 	defer lock.Unlock()
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -226,6 +235,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err
@@ -271,6 +281,10 @@ func (r *SQLRegistry) PatchRoot(ctx context.Context, id, rootID string, params P
 func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, params PatchRootParams) (*RootChange, error) {
 	lock := r.folders.acquire(id)
 	defer lock.Unlock()
+	leftover, err := r.leftoverDraftForProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -370,7 +384,9 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 		rootContextChanged = true
 	}
 	if !changed {
-		return &RootChange{Before: before, After: cloneProject(before)}, nil
+		after := cloneProject(before)
+		after.LeftoverDraft = leftover
+		return &RootChange{Before: before, After: after}, nil
 	}
 	if rootContextChanged {
 		if err := q.BumpProjectRootsGeneration(ctx, id); err != nil {
@@ -381,6 +397,7 @@ func (r *SQLRegistry) patchRootLocked(ctx context.Context, id, rootID string, pa
 	if err != nil {
 		return nil, err
 	}
+	after.LeftoverDraft = leftover
 	publish, err := r.databases.record(ctx, q, before, after)
 	if err != nil {
 		return nil, err

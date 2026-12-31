@@ -64,6 +64,7 @@ class HostedScheduleTests(unittest.TestCase):
         self.assertIn("Estimate basis: `catalog-budget`", summary)
         self.assertIn(f"`{BEHAVIOR} 2/{SHARDS}`", summary)
         self.assertIn("Nightly timing source: run 30.", summary)
-        self.assertIn(f"| 2 | {RUNNER} |  | reject | 3600 |", summary)
+        runner_seconds = hosted_plan.lanes()[RUNNER]["minutes"] * 60
+        self.assertIn(f"| 2 | {RUNNER} |  | reject | {runner_seconds} |", summary)
         behavior_seconds = hosted_plan.lanes()[BEHAVIOR]["minutes"] * 60
         self.assertIn(f"| 3 | {BEHAVIOR} | 1/{SHARDS} | critical | {behavior_seconds} |", summary)

@@ -5,12 +5,11 @@ import type {
   ProjectRemovalProgress,
 } from "../../api/types.ts";
 import type { ConfirmDestructivePresenter } from "../../platform/interaction/confirm-dialog.ts";
-import { sameRunningCommandList } from "../../session/confirm-chat-delete.ts";
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
-import { MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
-import { createRemovalOperation, runningCommands, type RemovalClient, type RemovalTiming } from "./removal-operation.ts";
+import { API_ERROR_CODE, MANAGED_FILES_STATE, PROJECT_REMOVAL_CHECK_STATE } from "../../api/vocab.generated.ts";
+import { createRemovalOperation, type CancelRemoval, type RemovalClient, type RemovalTiming } from "./removal-operation.ts";
 import { removalQuestion } from "./removal-question.ts";
 
 type ProjectRemovalClient = RemovalClient & Pick<LycaonClient, "assessProjectRemoval">;
@@ -32,7 +31,7 @@ export function createProjectRemoval(options: RemovalTiming & {
   report: (error: unknown) => void;
   notify: (notice: NoticeInput) => void;
   extensionsChanged: () => void;
-  progress?: (projectId: string, progress: ProjectRemovalProgress | null) => void;
+  progress?: (projectId: string, progress: ProjectRemovalProgress | null, cancel?: CancelRemoval) => void;
 }) {
   const active = new Map<string, Promise<void>>();
   const removeProject = createRemovalOperation(options);
@@ -48,25 +47,19 @@ export function createProjectRemoval(options: RemovalTiming & {
     } catch {
       // Deletion can proceed while keeping extensions.
     }
-    let shownBackground = assessment?.background_processes;
-    for (;;) {
-      const hasBackground = Boolean(shownBackground?.length);
-      const skipReview = Boolean(
-        opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
-      );
-      const selected = skipReview
-        ? []
-        : shownBackground
-          ? await options.review(assessment, projectId, shownBackground)
-          : await options.review(assessment, projectId);
-      if (selected === null) throw new RemovalCancelled();
-      const live = await runningCommands(client, projectId);
-      if (live && !sameRunningCommandList(shownBackground ?? [], live)) {
-        shownBackground = live;
-        continue;
-      }
-      return { selected, token: assessment?.assessment_token ?? "", commands: shownBackground };
-    }
+    const shownBackground = assessment?.background_processes ?? [];
+    const mayStopCommands = shownBackground.length > 0 ||
+      assessment?.background_processes_state === PROJECT_REMOVAL_CHECK_STATE.UNKNOWN;
+    const skipReview = Boolean(
+      opts?.confirmed && assessment && assessment.extensions.length === 0 && !mayStopCommands,
+    );
+    const selected = skipReview
+      ? []
+      : shownBackground.length > 0
+        ? await options.review(assessment, projectId, shownBackground)
+        : await options.review(assessment, projectId);
+    if (selected === null) throw new RemovalCancelled();
+    return { selected, token: assessment?.assessment_token ?? "" };
   };
 
   const remove = async (
@@ -78,7 +71,6 @@ export function createProjectRemoval(options: RemovalTiming & {
       options.report(clientNoticeError("offline"));
       return;
     }
-    let reviewedCommands: readonly ProjectBackgroundProcess[] | undefined;
     try {
       const result = await removeProject(client, {
         projectId,
@@ -86,16 +78,14 @@ export function createProjectRemoval(options: RemovalTiming & {
         begin: async () => {
           await options.prepare(projectId);
           const reviewed = await review(client, projectId, opts);
-          reviewedCommands = reviewed.commands;
           return {
             assessment_token: reviewed.token,
             remove_extensions: reviewed.selected,
             force: false,
           };
         },
-        question: (result, commands, kept) => removalQuestion("project", result, commands, kept),
-        reviewedCommands: () => reviewedCommands,
-        progress: (progress) => options.progress?.(projectId, progress),
+        question: (result, kept) => removalQuestion("project", result, kept),
+        progress: (progress, cancel) => options.progress?.(projectId, progress, ...(cancel === undefined ? [] : [cancel])),
         unconfirmed: "project_removal_unconfirmed",
       });
       if (!result) return;
@@ -116,12 +106,19 @@ export function createProjectRemoval(options: RemovalTiming & {
           options.report(error);
         }
       }
-      const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
+      const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING && result.project_state === "deleted"
         ? "The project was removed. Cleanup of its managed files is pending."
         : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
           ? "The project was removed. Its managed files could not be identified for cleanup."
           : "";
-      if (result.reason || managedFilesMessage || result.project_state !== "deleted") {
+      if (result.failure_code === API_ERROR_CODE.PROJECT_REMOVAL_CANCELED) {
+        options.notify({
+          code: "project_removal_canceled",
+          title: "Project deletion canceled",
+          message: result.reason || "Project deletion was canceled.",
+          severity: "info",
+        });
+      } else if (result.reason || managedFilesMessage || result.project_state !== "deleted") {
         const copy = CLIENT_NOTICES.project_removal_incomplete;
         options.notify({
           code: "project_removal_incomplete",

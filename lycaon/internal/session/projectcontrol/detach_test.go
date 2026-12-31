@@ -51,15 +51,19 @@ func (s *detachSessions) UpdateSession(_ context.Context, id string, fn func(*ap
 }
 
 type detachActions struct {
-	sessions        *detachSessions
-	stopped, idle   []string
-	roots, projects []string
-	noticeErr       map[string]error
-	notices         []savedNotice
+	sessions      *detachSessions
+	stopped, idle []string
+	jobs          []string
+	abortErr      error
+	noticeErr     map[string]error
+	notices       []savedNotice
 }
 
 func (a *detachActions) Abort(_ context.Context, id, _ string) error {
 	a.stopped = append(a.stopped, id)
+	if a.abortErr != nil {
+		return a.abortErr
+	}
 	for _, sess := range a.sessions.sessions {
 		if sess != nil && sess.ID == id {
 			sess.Status = api.SessionStatusIdle
@@ -87,13 +91,8 @@ func (a *detachActions) SaveNotice(_ context.Context, chat, message string, id a
 	a.notices = append(a.notices, savedNotice{chat, message, id, items})
 	return a.noticeErr[chat]
 }
-func (a *detachActions) AbortWorkersForRoot(_ context.Context, _, root string, _ []projectroot.RootRef, _ string) error {
-	a.roots = append(a.roots, root)
-	return nil
-}
-
-func (a *detachActions) AbortWorkersForProject(_ context.Context, project, _ string) error {
-	a.projects = append(a.projects, project)
+func (a *detachActions) AbortWorkerJobs(_ context.Context, _ string, jobIDs []string, _ string) error {
+	a.jobs = append(a.jobs, jobIDs...)
 	return nil
 }
 
@@ -114,10 +113,10 @@ func TestProjectDeleteStopsDependenciesAndRetargetsDetachedSessions(t *testing.T
 	if !deps.HasAny() || len(deps.Details()["sessions"].([]map[string]any)) != 1 {
 		t.Fatal("dependency details lost busy session")
 	}
-	if _, err = s.ForceCancelForProjectDelete(t.Context(), "project", deps, func([]string) error { return nil }); err != nil {
+	if _, err = s.ForceCancelForProjectDelete(t.Context(), "project", deps, ForceCancelHooks{}); err != nil {
 		t.Fatalf("s.ForceCancelForProjectDelete failed: %v", err)
 	}
-	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || !reflect.DeepEqual(actions.projects, []string{"project"}) {
+	if !reflect.DeepEqual(actions.stopped, []string{"busy"}) || !reflect.DeepEqual(actions.idle, actions.stopped) || len(actions.jobs) != 0 {
 		t.Fatalf("actions=%+v", actions)
 	}
 	s.ReassignSessionsAfterRootDetach(t.Context(), "project", "one", []projectroot.RootRef{{ID: "two", Path: t.TempDir(), IsPrimary: true}})
@@ -205,6 +204,42 @@ func TestChatsHearWhatTheRemovalOfAFolderDid(t *testing.T) {
 	testutil.FailErr(t, "tell a deleted chat", s.TellChatOfRemovedFolder(t.Context(), "project", operation, owed, projectremoval.ChatNotice{ChatID: "gone"}))
 }
 
+// A chat reaches every folder of its project, also one that prepares its turn or
+// records no folder, and a project without folders still has work.
+func TestDependentsIncludeEveryWorkingChat(t *testing.T) {
+	sessions := &detachSessions{sessions: []*api.Session{
+		{ID: "no-folder", ProjectID: "project", Title: "First", Status: api.SessionStatusBusy},
+		{ID: "preparing", ProjectID: "project", WorkspaceRootID: "one", Status: api.SessionStatusPreparing},
+		{ID: "idle", ProjectID: "project", WorkspaceRootID: "one", Status: api.SessionStatusIdle},
+	}}
+	for name, roots := range map[string][]project.Root{
+		"one folder":  {{ID: "one", Path: t.TempDir(), IsPrimary: true}},
+		"two folders": {{ID: "one", Path: t.TempDir(), IsPrimary: true}, {ID: "two", Path: t.TempDir()}},
+		"no folder":   nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := New(sessions, nil, nil, nil, nil, nil, nil)
+			s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: roots}})
+			s.SetWorkers(&removalWorld{tasks: []api.WorkerTask{
+				{ID: "running", ParentSessionID: "no-folder", Status: api.WorkerStatusRunning},
+				{ID: "change", ParentSessionID: "no-folder", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
+			}})
+			deps, err := s.ProjectDependents(t.Context(), "project")
+			testutil.FailErr(t, "list the work", err)
+			if !reflect.DeepEqual(deps.SessionTitles(), []string{"First", "preparing"}) || len(deps.Workers) != 1 || len(deps.Overlays) != 1 {
+				t.Errorf("dependents = %+v; want both working chats, the worker and the change", deps)
+			}
+			for _, root := range roots {
+				bound, err := s.RootDependents(t.Context(), "project", root.ID)
+				testutil.FailErr(t, "list the work of a folder", err)
+				if len(bound.Sessions) != 2 {
+					t.Errorf("chats of folder %s = %+v; want both", root.ID, bound.Sessions)
+				}
+			}
+		})
+	}
+}
+
 type quiescentAdmission struct{ complete bool }
 
 func (a quiescentAdmission) RoundComplete(context.Context, string) bool { return a.complete }
@@ -274,8 +309,7 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 	if len(bound.BackgroundProcesses) != 1 || bound.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != insideJob || bound.BackgroundProcesses[0].ProjectBackgroundProcess.RootID != "inner" {
 		t.Fatalf("outer folder inventory = %+v, want the job inside its nested root", bound)
 	}
-	leaves := func([]string) error { return nil }
-	_, err = s.ForceCancelForRootDetach(ctx, p.ID, "outer", bound, leaves)
+	_, err = s.ForceCancelForRootDetach(ctx, p.ID, "outer", bound, ForceCancelHooks{})
 	testutil.FailErr(t, "end folder work", err)
 	for len(p.Roots) > 0 {
 		before := p.SourceRoots()
@@ -293,7 +327,7 @@ func TestRemovalNamesTheCommandsItStopsEvenWithoutAttachedFolders(t *testing.T) 
 	if len(left.BackgroundProcesses) != 1 || left.BackgroundProcesses[0].ProjectBackgroundProcess.ProcessID != outsideJob || left.waitsFor() != project.PromotionWaitNone {
 		t.Errorf("without folders = %+v, want the outside job, which cannot hold a folder move", left)
 	}
-	_, err = s.ForceCancelForProjectDelete(ctx, p.ID, left, leaves)
+	_, err = s.ForceCancelForProjectDelete(ctx, p.ID, left, ForceCancelHooks{})
 	testutil.FailErr(t, "end project work", err)
 	running := reg.AllRunningBackgroundProcesses(ctx)
 	if len(running) != 1 || running[0].Handle != foreign {

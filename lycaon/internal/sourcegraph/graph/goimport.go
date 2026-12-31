@@ -111,7 +111,8 @@ func bindGoImport(o origins, noteLeftOut func(lang, set string), from caller, re
 		if ref.module == "" && clause != ref.pkg {
 			continue
 		}
-		found, cert, set := o.goPackageFunctions(dir, clause, ref.name)
+		tested := isGoTest(from.path) && path.Dir(from.path) == dir
+		found, cert, set := o.goPackageFunctions(dir, clause, ref.name, tested)
 		if cert == uncertainLeftOut {
 			leftOut = set
 			break

@@ -23,8 +23,15 @@ func (m *Service) ReassignSessionsAfterRootDetach(ctx context.Context, projectID
 	if r, err := projectroot.PrimaryRoot(after); err == nil {
 		replacement = r.ID
 	}
+	if sessions, err := m.sessionStore.List(ctx); err == nil {
+		for _, sess := range sessions {
+			if sess != nil && sess.ProjectID == projectID && sess.WorkspaceRootID == detachedRootID {
+				m.reassignedFromRoot.Store(sess.ID, detachedRootID)
+			}
+		}
+	}
 	if err := m.sessionStore.ReassignSessionsWorkspaceRoot(ctx, projectID, detachedRootID, replacement); err != nil {
-		slog.WarnContext(ctx, "retarget chats of a removed folder", "project_id", projectID, "error", err)
+		slog.WarnContext(ctx, "reassign sessions after root detach", "project_id", projectID, "from_root_id", detachedRootID, "to_root_id", replacement, "err", err)
 	}
 }
 
@@ -45,8 +52,10 @@ func (m *Service) InvalidateSessionWorkspacePaths(ctx context.Context, projectID
 		if sess == nil || sess.ProjectID != projectID {
 			continue
 		}
-		_ = m.sessionStore.UpdateSession(ctx, sess.ID, func(s *api.Session) {
+		if err := m.sessionStore.UpdateSession(ctx, sess.ID, func(s *api.Session) {
 			s.WorkspacePath = ""
-		})
+		}); err != nil {
+			slog.WarnContext(ctx, "invalidate session workspace path", "project_id", projectID, "session_id", sess.ID, "err", err)
+		}
 	}
 }

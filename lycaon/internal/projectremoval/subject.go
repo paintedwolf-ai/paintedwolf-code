@@ -16,6 +16,8 @@ type Removal struct {
 	RootID           string
 	Force            bool
 	DependentsDigest string
+	// Gate settles whether a cancel or the removal wins.
+	Gate *CancelGate
 	// Drained waits for the turns that the project had already admitted.
 	Drained func(context.Context) error
 	// Released runs work once the project admits turns again.
@@ -80,7 +82,11 @@ func hasRoot(p *project.Project, rootID string) bool {
 }
 
 // outcomeReasons tells a person what became of the subject.
-type outcomeReasons struct{ removed, retained, unknown, stoppedRemoved, stoppedRetained string }
+type outcomeReasons struct {
+	removed, retained, unknown, stoppedRemoved, stoppedRetained string
+	// partial and stoppedPartial apply after the point of no return.
+	partial, stoppedPartial string
+}
 
 func reasonsFor(folder bool) outcomeReasons {
 	if folder {
@@ -90,6 +96,8 @@ func reasonsFor(folder bool) outcomeReasons {
 			unknown:         "The app could not confirm whether the folder was removed.",
 			stoppedRemoved:  "The folder was removed, but the app stopped before the removal had finished.",
 			stoppedRetained: "The app stopped during the removal. The folder is still part of the project.",
+			partial:         "The folder could not be removed from the project.",
+			stoppedPartial:  "The app stopped during the removal. The folder is still part of the project.",
 		}
 	}
 	const interrupted = "Removal was interrupted. Review the project and extension settings before starting another operation."
@@ -99,5 +107,7 @@ func reasonsFor(folder bool) outcomeReasons {
 		unknown:         "The project removal outcome could not be confirmed. Extensions were kept.",
 		stoppedRemoved:  interrupted,
 		stoppedRetained: interrupted,
+		partial:         "Some or all chats are already deleted, but the project itself is still there. Delete the project again to finish.",
+		stoppedPartial:  "Deletion was interrupted after it started. Some or all chats are already deleted, but the project itself is still there. Delete the project again to finish.",
 	}
 }

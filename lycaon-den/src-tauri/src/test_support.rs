@@ -4,6 +4,7 @@
 pub mod private_display;
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -68,6 +69,31 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
+}
+
+/// Reads one whole HTTP request, its headers and its `Content-Length` body.
+///
+/// A client may send headers and body separately. A fake server that answers
+/// and closes with the body unread resets the connection, and the client can
+/// lose the response.
+pub fn read_http_request(stream: &mut impl Read) -> String {
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).expect("read request headers");
+        request.push(byte[0]);
+    }
+    let headers = String::from_utf8(request).expect("request headers are text");
+    let length = headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .map_or(0, |(_, value)| {
+            value.trim().parse().expect("parse request Content-Length")
+        });
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).expect("read request body");
+    headers + &String::from_utf8(body).expect("request body is text")
 }
 
 /// Builds a descriptor-executable fixture independent of the host's utilities.

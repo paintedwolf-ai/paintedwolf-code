@@ -296,7 +296,11 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
-	results, err = projectActionResults(ctx, h.Projector, h.CaptureScope, results)
+	return h.actReport(ctx, results, mark)
+}
+
+func (h *HeldPage) actReport(ctx context.Context, results []json.RawMessage, mark evidenceMark) (ActReport, error) {
+	projected, err := projectActionResults(ctx, h.Projector, h.CaptureScope, results)
 	if err != nil {
 		return ActReport{}, err
 	}
@@ -304,7 +308,7 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 	if err != nil {
 		return ActReport{}, err
 	}
-	return ActReport{Results: results, Evidence: evidence, RoutesActive: h.drive.routes.len()}, nil
+	return ActReport{Results: projected, Evidence: evidence, RoutesActive: h.drive.routes.len()}, nil
 }
 
 // Snapshot returns the universal {state, snapshot, log, artifact} without closing the page.
@@ -455,10 +459,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 	defer finishDriving()
 	report, err := held.Act(ctx, req.Actions, onAction)
 	if err != nil {
-		return CaptureResult{
-			ActionLog: report.Results,
-			Downloads: held.downloads.finish(ctx),
-		}, err
+		return CaptureResult{Downloads: held.downloads.finish(ctx)}, err
 	}
 	out, err := held.Snapshot(ctx, SnapshotOpts{Selector: req.Selector, Caption: req.Caption})
 	if err != nil {

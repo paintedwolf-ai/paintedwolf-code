@@ -1,6 +1,7 @@
 import type { MessageEvent } from "../../../api/types.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import { queueWorkerTranscriptPatch } from "../../worker/worker-transcript-coalesce.ts";
+import { latestMessageSnapshot } from "./messages-equal.ts";
 
 const MAX_BUFFERED_SESSIONS = 64;
 const MAX_BUFFERED_ROWS_PER_SESSION = 512;
@@ -17,6 +18,8 @@ export function bufferChildMessageEvent(
   const messageId = event.message.id.trim();
   if (!sid || !messageId) return;
   const rows = pendingByChildSession.get(sid) ?? new Map<string, MessageEvent>();
+  const previous = rows.get(messageId);
+  if (previous && latestMessageSnapshot(previous.message, event.message) === previous.message) return;
   rows.delete(messageId);
   rows.set(messageId, event);
   while (rows.size > MAX_BUFFERED_ROWS_PER_SESSION) {

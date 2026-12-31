@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -331,11 +332,44 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 					docs.mu.Unlock()
 				}
 
-				if _, err := documentstest.Publish(ctx, overlay); err == nil {
+				report, err := documentstest.Publish(ctx, overlay)
+				if err == nil {
 					t.Fatal("expected settlement error")
+				}
+				if tcCase.conflict {
+					var conflictErr *pythondocuments.RevisionConflictError
+					if !errors.As(err, &conflictErr) {
+						t.Fatalf("expected typed RevisionConflictError, got %T: %v", err, err)
+					}
+					if conflictErr.Conflict.Target.RootID != "r1" || conflictErr.Conflict.Target.RelPath != "draft.txt" ||
+						!strings.HasPrefix(conflictErr.Conflict.ExpectedRevision, "doc=doc-draft|rev=3|sha256=") ||
+						!strings.HasPrefix(conflictErr.Conflict.ActualRevision, "doc=doc-draft|rev=4|sha256=") {
+						t.Fatalf("conflict identity/revisions mismatch: %+v", conflictErr.Conflict)
+					}
+					if report == nil || len(report.Conflicts) != 1 || report.Conflicts[0] != conflictErr.Conflict {
+						t.Fatalf("expected 1 matching settlement conflict, got report=%+v want=%+v", report, conflictErr.Conflict)
+					}
+				}
+				if tcCase.pubErr != nil && !errors.Is(err, tcCase.pubErr) {
+					t.Fatalf("expected publication error %v, got %v", tcCase.pubErr, err)
 				}
 				if len(out.FileEdits) != 0 {
 					t.Fatalf("recorded edits on failed editor publish: %+v", out.FileEdits)
+				}
+				wantLive := "user-v1\n"
+				if tcCase.conflict {
+					wantLive = "user-v2\n"
+				}
+				docs.mu.Lock()
+				gotLive := docs.docs["r1/draft.txt"].Text
+				docs.mu.Unlock()
+				if gotLive != wantLive {
+					t.Fatalf("live editor text = %q, want %q", gotLive, wantLive)
+				}
+				diskBytes, readErr := os.ReadFile(filepath.Join(dir, "draft.txt"))
+				testutil.FailErr(t, "read disk draft.txt after failed settle", readErr)
+				if string(diskBytes) != "saved\n" {
+					t.Fatalf("disk draft.txt modified on failed settle: %q", string(diskBytes))
 				}
 			})
 		}

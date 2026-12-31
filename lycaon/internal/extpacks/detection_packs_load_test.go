@@ -180,18 +180,46 @@ func TestOwnRefusedForDetectionUnits(t *testing.T) {
 	a := inventoryUnitPack(t, dir, "pack-a", "acme/a")
 	b := inventoryUnitPack(t, dir, "pack-b", "acme/b")
 
+	const (
+		qualA  = "host/detection-packs/acme/a:fixture-cloud/rules/destroy"
+		qualB  = "host/detection-packs/acme/b:fixture-cloud/rules/destroy"
+		unqual = "host/detection-packs/fixture-cloud/rules/destroy"
+	)
+
+	baseline := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
+		Packs:   []extpacks.PackContent{a, b},
+		Desired: enabledExtensionPacks("acme/a", "acme/b"),
+	})
+	basePacks, _ := extpacks.LoadEffectiveDetectionPacks(baseline)
+
 	desired := enabledExtensionPacks("acme/a", "acme/b")
-	desired.Own = map[string]string{"host/detection-packs/fixture-cloud/rules/destroy": "acme/b"}
+	desired.Own = map[string]string{
+		qualA:  "acme/b",
+		unqual: "acme/b",
+	}
 	eff := extpacks.Resolve(t.Context(), extpacks.ResolveInput{
 		Packs:   []extpacks.PackContent{a, b},
 		Desired: desired,
 	})
-	if !hasDiagnostic(eff.Diagnostics, extpacks.DiagOwnRefused, "host/detection-packs/fixture-cloud/rules/destroy") {
-		t.Fatalf("expected own_refused, got %v", eff.Diagnostics)
+	if !hasDiagnostic(eff.Diagnostics, extpacks.DiagOwnRefused, qualA) {
+		t.Fatalf("expected own_refused for qualified ID %q, got %v", qualA, eff.Diagnostics)
 	}
-	// A refused `own:` entry leaves the unit conflicted.
-	if eff.HasLoaded("host/detection-packs/fixture-cloud/rules/destroy") {
-		t.Fatal("a contested detection rule must not load")
+	if !hasDiagnostic(eff.Diagnostics, extpacks.DiagOwnRefused, unqual) {
+		t.Fatalf("expected own_refused for unqualified ID %q, got %v", unqual, eff.Diagnostics)
+	}
+	if len(eff.Desired.Own) != 0 {
+		t.Fatalf("refused own entries were not removed from Desired.Own: %+v", eff.Desired.Own)
+	}
+	if eff.HasLoaded(unqual) {
+		t.Fatal("unqualified detection selector must not load")
+	}
+	if eff.HasLoaded(qualA) != baseline.HasLoaded(qualA) || eff.HasLoaded(qualB) != baseline.HasLoaded(qualB) || !eff.HasLoaded(qualA) || !eff.HasLoaded(qualB) {
+		t.Fatalf("qualified detection units diverged from no-own resolution: eff=(%t,%t) baseline=(%t,%t)",
+			eff.HasLoaded(qualA), eff.HasLoaded(qualB), baseline.HasLoaded(qualA), baseline.HasLoaded(qualB))
+	}
+	packs, _ := extpacks.LoadEffectiveDetectionPacks(eff)
+	if len(packs) != len(basePacks) || len(packs) != 1 || packs[0].ProviderPackID != basePacks[0].ProviderPackID || len(packs[0].Rules) != len(basePacks[0].Rules) {
+		t.Fatalf("loaded detection packs diverged from no-own resolution: got %+v, want %+v", packs, basePacks)
 	}
 }
 

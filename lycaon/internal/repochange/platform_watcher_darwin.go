@@ -88,12 +88,16 @@ func newPlatformWatcher(root string) (PlatformWatcher, error) {
 }
 
 func admitFSEventStream(resolved string) (*fseventsStreamPump, error) {
+	return admitFSEventStreamWith(resolved, (*fsevents.EventStream).Start)
+}
+
+func admitFSEventStreamWith(resolved string, start func(*fsevents.EventStream) error) (*fseventsStreamPump, error) {
 	cost := 32 + len(strings.Split(resolved, string(os.PathSeparator)))
 	lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, cost)
 	if !ok {
 		return nil, descriptors.ErrCapacity
 	}
-	stream, err := startFSEventStreamPaths([]string{resolved}, (*fsevents.EventStream).Start)
+	stream, err := startFSEventStreamPaths([]string{resolved}, start)
 	if err != nil {
 		lease.Release()
 		descriptors.Process().NoteError(err)

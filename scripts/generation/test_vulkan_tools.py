@@ -156,7 +156,7 @@ class VulkanToolTests(unittest.TestCase):
                 cache = Path(temporary)
                 destination = cache / vulkan_tools.CACHE_NAME
                 self.write_executable(destination / "bin/glslc")
-                (destination / ".sha256").write_text(vulkan_tools.SHA256 + "\n")
+                (destination / ".sha256").write_text(digest + "\n")
                 if broken == "missing":
                     (destination / "bin/glslc").unlink()
                 else:

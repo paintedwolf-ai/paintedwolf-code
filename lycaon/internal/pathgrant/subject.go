@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
 )
@@ -122,6 +123,13 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 		return Subject{}, &SubjectError{Code: ErrCodePathTooLong, Path: raw}
 	}
 	if canonical == "" {
+		if spelled := absoluteSpelling(raw); len(spelled) > MaxCanonicalPathBytes && systemRefusesLength(spelled) {
+			return Subject{}, &SubjectError{
+				Code:   ErrCodePathTooLong,
+				Path:   raw,
+				Detail: fmt.Sprintf("path is %d bytes, maximum is %d", len(spelled), MaxCanonicalPathBytes),
+			}
+		}
 		return Subject{}, &SubjectError{
 			Code:   ErrCodeNotAbsolute,
 			Path:   raw,
@@ -193,6 +201,14 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 		Exact:     exact,
 		Create:    create,
 	}, nil
+}
+
+// systemRefusesLength reports a path the system cannot look up for its length.
+// macOS stops at MaxCanonicalPathBytes and Linux at 4095, so no canonical name
+// exists to measure.
+func systemRefusesLength(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, syscall.ENAMETOOLONG)
 }
 
 // OutputRedirectSubject builds a Subject for a shell output redirect target.
