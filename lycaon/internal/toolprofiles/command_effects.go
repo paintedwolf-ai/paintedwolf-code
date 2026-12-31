@@ -43,7 +43,8 @@ func (p *ProfilePolicyEngine) ProfileRecordsReach(
 	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
-// PinnedRecordsReach delegates to the boundary's pinned snapshot reach when supported.
+// PinnedRecordsReach delegates to the boundary's pinned snapshot reach; it
+// describes what a turn is shown and grants nothing.
 func (p *ProfilePolicyEngine) PinnedRecordsReach(
 	ctx context.Context,
 	sessionID string,
@@ -53,12 +54,13 @@ func (p *ProfilePolicyEngine) PinnedRecordsReach(
 	if p == nil {
 		return recordrelations.Reach{}, false
 	}
-	if source, ok := p.boundary.(interface {
+	source, ok := p.boundary.(interface {
 		PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-	}); ok {
-		return source.PinnedRecordsReach(ctx, sessionID, profileID, topology)
+	})
+	if !ok {
+		return recordrelations.Reach{}, false
 	}
-	return p.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+	return source.PinnedRecordsReach(ctx, sessionID, profileID, topology)
 }
 
 // FreezeCommandProfile captures the same complete effective profile for effect

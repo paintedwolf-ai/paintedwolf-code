@@ -334,7 +334,7 @@ func TestCitationUncreditedProvenanceAndExecutableRecovery(t *testing.T) {
 			return ok && meta.Kind != recordrelations.SessionKind
 		}),
 	)
-	// Real Metadata.ProgramTable with no records authority bound fails closed.
+	// ProgramTable with no records authority bound fails closed.
 	unboundReach := toolreach.Offered([]string{"command"}).WithProgramTable(realUnboundTable.WithRecordRelations(nil))
 	unauthorizedReach := toolreach.Offered([]string{"read_file"})
 	bothRoots := map[string]bool{"root-a": true, "root-b": true}

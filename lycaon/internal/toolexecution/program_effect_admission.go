@@ -172,19 +172,13 @@ type turnRecords struct{ reach recordrelations.Reach }
 
 func (e *Metadata) turnRecords(ctx context.Context, filter platform.ToolFilter) (turnRecords, error) {
 	sessionID := sandbox.SessionIDFromContext(ctx)
-	var reach recordrelations.Reach
-	var ok bool
-	if pinned, hasPinned := e.policy.(interface {
+	policy, ok := e.policy.(interface {
 		PinnedRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-	}); hasPinned {
-		reach, ok = pinned.PinnedRecordsReach(ctx, sessionID, filter.ProfileID, filter.RecordTopology)
-	} else if policy, hasPolicy := e.policy.(interface {
-		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-	}); hasPolicy {
-		reach, ok = policy.ProfileRecordsReach(ctx, sessionID, filter.ProfileID, filter.RecordTopology)
-	} else {
+	})
+	if !ok {
 		return turnRecords{}, fmt.Errorf("host records authority required")
 	}
+	reach, ok := policy.PinnedRecordsReach(ctx, sessionID, filter.ProfileID, filter.RecordTopology)
 	if !ok {
 		reach = recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}
 	}

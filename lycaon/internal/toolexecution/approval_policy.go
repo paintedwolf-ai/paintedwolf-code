@@ -67,7 +67,8 @@ func (p *ApprovalPolicyEngine) ProfileRecordsReach(
 	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }
 
-// PinnedRecordsReach delegates to the underlying profile policy engine.
+// PinnedRecordsReach delegates to the underlying profile policy engine; it
+// describes what a turn is shown and grants nothing.
 func (p *ApprovalPolicyEngine) PinnedRecordsReach(
 	ctx context.Context,
 	sessionID string,
