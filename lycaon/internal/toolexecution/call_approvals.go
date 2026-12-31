@@ -145,7 +145,7 @@ func (c *callApprovals) coversFurther(approval *hitl.ApprovalResult) bool {
 func (c *callApprovals) furtherStages(tc tools.ToolContext, args map[string]any, approval *hitl.ApprovalResult) string {
 	if c == nil || c.action == tc.EffectActionID() || approval == nil || approval.Decision == nil || len(approval.MatchedRules) == 0 ||
 		len(tc.Invocation.NativeStages) != 1 || len(tc.Invocation.NativeStages[0].Argv) == 0 ||
-		len(approval.FileAccess) > 0 || approval.HostResourceApproval || approval.DetectionCitation != nil {
+		len(approval.FileAccess) > 0 || approval.HostResourceApproval || len(approval.Detections) > 0 {
 		return ""
 	}
 	if _, stops := commandprogram.StopTargetLines(args); stops {
@@ -255,7 +255,7 @@ func (c *callApprovals) wholeCallApprovals() []*hitl.ApprovalResult {
 // is shown for the stage that names it.
 func wholeCallReasons(approval *hitl.ApprovalResult) *hitl.ApprovalResult {
 	shared := *approval
-	shared.DetectionCitation = nil
+	shared.Detections = nil
 	shared.Shown.Files = nil
 	return &shared
 }
