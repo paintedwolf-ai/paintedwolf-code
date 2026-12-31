@@ -218,7 +218,7 @@ func TestRecordBoundsEachList(t *testing.T) {
 	for i := 1; i < MaxItems+3; i++ {
 		findings = append(findings, api.ViewReportFinding{Fingerprint: fmt.Sprint(i), RuleID: "r", Level: api.FindingLevelInfo})
 	}
-	var reports []api.ProjectViewReport
+	var reports []viewstate.Report
 	reports = append(reports, report("w-findings", api.ReplaceProjectViewRequest{Findings: findings}))
 	// Include invalid root, duplicate, and >MaxItems distinct valid diffs.
 	reports = append(reports, report("w-diff-bad", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: "unknown-root", Path: "bad.go"}}))
