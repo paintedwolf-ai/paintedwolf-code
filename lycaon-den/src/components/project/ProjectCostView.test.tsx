@@ -520,7 +520,9 @@ describe("ProjectCostView", () => {
     expect(await screen.findByText("$7.00")).toBeTruthy();
 
     resolveOld({ ...report, summary: cost("project", 99) });
+    await oldRefresh;
     await Promise.resolve();
+    await new Promise((done) => setTimeout(done, 0));
     expect(screen.queryByText("$99.00")).toBeNull();
     expect(screen.getByText("$7.00")).toBeTruthy();
   });

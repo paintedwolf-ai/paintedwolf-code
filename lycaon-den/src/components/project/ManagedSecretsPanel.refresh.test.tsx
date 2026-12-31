@@ -51,7 +51,9 @@ describe("managed secret refresh boundaries", () => {
     await screen.findByText("Current project key");
     old.resolve({ secrets: [{ ...secret, name: "Previous project key" }], count: 1 });
     await old.promise;
-    await waitFor(() => expect(screen.queryByText("Previous project key")).toBeNull());
+    await Promise.resolve();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.queryByText("Previous project key")).toBeNull();
     expect(screen.getByText("Current project key")).toBeTruthy();
   });
 
@@ -70,6 +72,8 @@ describe("managed secret refresh boundaries", () => {
     await waitFor(() => expect(screen.getByTestId("managed-secret-card").textContent).toContain("Second service"));
     old.resolve({ uses: [{ session_id: "old-session", tool_call_id: "old-call", tool_name: "old-tool", outcome: "resolved", delivery: "handed_off", used_at: "2026-09-01T11:00:00Z" }] });
     await old.promise;
-    await waitFor(() => expect(screen.queryByText(/old-tool/)).toBeNull());
+    await Promise.resolve();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(screen.queryByText(/old-tool/)).toBeNull();
   });
 });

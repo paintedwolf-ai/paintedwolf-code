@@ -8,6 +8,7 @@ import {
   createMemo,
   createSignal,
   onCleanup,
+  untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { LatestOperation } from "../../shared/latest-operation.ts";
@@ -227,17 +228,7 @@ export function SidebarScopePicker(props: Props) {
     setPinsLoading(false);
   });
 
-  createEffect(() => ({ c: props.client, pid: props.projectId }), ({ c, pid }) => {
-    currentPinsTarget = { client: c, projectId: pid.trim() };
-    removedPinIds.clear();
-    setPinsLoading(false);
-    if (!c || !pid.trim()) {
-      pinsLoadOp.invalidate();
-      setPinsState(() => unloaded<SourcePin[]>());
-      setNextPinCursor("");
-      return;
-    }
-    // Reset pin state when the project changes.
+  const loadInitialPins = (c: LycaonClient, pid: string) => {
     setPinsState(() => loading<SourcePin[]>());
     setNextPinCursor("");
     void pinsLoadOp.runRead(
@@ -261,11 +252,37 @@ export function SidebarScopePicker(props: Props) {
         },
       },
     );
+  };
+
+  createEffect(() => ({ c: props.client, pid: props.projectId }), ({ c, pid }) => {
+    currentPinsTarget = { client: c, projectId: pid.trim() };
+    removedPinIds.clear();
+    setPinsLoading(false);
+    if (!c || !pid.trim()) {
+      pinsLoadOp.invalidate();
+      setPinsState(() => unloaded<SourcePin[]>());
+      setNextPinCursor("");
+      return;
+    }
+    // Reset pin state when the project changes.
+    loadInitialPins(c, pid);
     return () => {
       pinsLoadOp.invalidate();
       setPinsLoading(false);
     };
   });
+
+  createEffect(pickerOpen, (open) => {
+    if (!open) return;
+    untrack(() => {
+      const c = props.client;
+      const pid = props.projectId;
+      if (!c || !pid.trim()) return;
+      if (errorOf(pinsState()) !== undefined && pins().length === 0) {
+        loadInitialPins(c, pid);
+      }
+    }, false);
+  }, { defer: true });
 
   const loadOlderPins = async () => {
     const c = props.client;

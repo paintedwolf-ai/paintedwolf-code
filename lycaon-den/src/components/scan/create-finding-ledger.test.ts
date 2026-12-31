@@ -40,8 +40,9 @@ describe("createFindingLedger", () => {
       ledger.setText("sql injection");
       flush();
       expect(ledger.exportQuery().text).toBe("sql injection");
+      expect(queryProjectFindings).not.toHaveBeenCalled();
 
-      // Clearing filters cancels the pending debounced text update.
+      // Clearing filters cancels the pending debounced text update and triggers no stale search.
       ledger.clearFilters();
       flush();
       expect(ledger.exportQuery().text).toBeUndefined();
