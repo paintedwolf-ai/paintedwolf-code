@@ -291,11 +291,12 @@ export function createProjectRemoval(options: {
           options.report(error);
         }
       }
-      const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
-        ? "The project was removed. Cleanup of its managed files is pending."
-        : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
-          ? "The project was removed. Its managed files could not be identified for cleanup."
-          : "";
+      const managedFilesMessage =
+        result.managed_files_state === MANAGED_FILES_STATE.PENDING && result.project_state === "deleted"
+          ? "The project was removed. Cleanup of its managed files is pending."
+          : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
+            ? "The project was removed. Its managed files could not be identified for cleanup."
+            : "";
       if (result.failure_code === "project_removal_canceled") {
         options.notify({
           code: "project_removal_canceled",

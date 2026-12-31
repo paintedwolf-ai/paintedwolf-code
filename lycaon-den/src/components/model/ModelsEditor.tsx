@@ -99,14 +99,21 @@ export function ModelsEditor(props: Props) {
       if (!policy) return;
       props.settingsStore.actions.setError(undefined);
       const { projectId } = projectScope();
+      const sameProject = () => {
+        try {
+          return projectScope().projectId === projectId;
+        } catch {
+          return props.projectId === projectId;
+        }
+      };
       try {
         const patch = assignmentPatch(policy, props.settingsStore.state.modelPolicy);
         const updated = await props.client.updateModelPolicySettings(patch, projectId);
-        if (projectScope().projectId === projectId) {
+        if (sameProject()) {
           props.settingsStore.actions.setModelPolicy(updated);
         }
       } catch (err) {
-        if (projectScope().projectId === projectId) {
+        if (sameProject()) {
           props.settingsStore.actions.setError(
             err instanceof Error ? err.message : String(err),
           );

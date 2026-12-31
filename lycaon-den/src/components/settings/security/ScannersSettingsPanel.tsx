@@ -277,16 +277,18 @@ export function ScannersSettingsPanel(props: Props) {
     const opGen = scopeGen;
     const projectId = scopedProjectId();
     let created = false;
+    let writeClient: typeof props.client;
     setSaving(true);
     setSaveError(undefined);
     await writer.run({
       setting: "Security scanner selection",
       write: async ({ client, isCurrent }) => {
+        writeClient = client;
         if (!candidate.scanner && !hasUnresolved(client, candidate.id)) {
           await client.createScanner({ source: "catalog", catalog_id: candidate.id });
+          recordUnresolved(client, candidate.id);
           if (!isCurrent() || opGen !== scopeGen) {
             if (!disposed) {
-              recordUnresolved(client, candidate.id);
               if (props.client === client) void reload().catch(() => undefined);
             }
             return false;
@@ -304,12 +306,12 @@ export function ScannersSettingsPanel(props: Props) {
       },
       onSuccess: (completed, attempt) => {
         if (!completed || !attempt.isCurrent() || opGen !== scopeGen) return;
-        clearUnresolved(attempt.client, candidate.id);
         setPickerSlot(undefined);
       },
       reload: async (completed) => {
         if (!completed) return;
         await reload();
+        if (writeClient) clearUnresolved(writeClient, candidate.id);
       },
       onError: (_err, attempt) => {
         if (attempt.isCurrent() && opGen === scopeGen && created) {
