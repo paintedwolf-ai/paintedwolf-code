@@ -192,3 +192,20 @@ func TestVolumeFoldsCaseBoundaries(t *testing.T) {
 		t.Fatalf("volumeFoldsCase(symDir) = %v, want %v", got, wantFolds)
 	}
 }
+
+func TestPathEqualAndAtOrUnderPreserveEdgeWhitespace(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "a")
+	trailing := filepath.Join(dir, "a ")
+	leading := filepath.Join(dir, " a")
+
+	if PathEqual(plain, trailing) || PathEqual(plain, leading) {
+		t.Fatalf("PathEqual must not trim edge whitespace: %q vs %q / %q", plain, trailing, leading)
+	}
+	if PathAtOrUnder(filepath.Join(trailing, "child"), plain) {
+		t.Fatalf("PathAtOrUnder must not treat %q child as under %q", trailing, plain)
+	}
+	if !PathAtOrUnder(filepath.Join(trailing, "child"), trailing) {
+		t.Fatalf("PathAtOrUnder must match child under %q", trailing)
+	}
+}

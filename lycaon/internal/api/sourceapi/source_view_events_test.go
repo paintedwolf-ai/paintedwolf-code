@@ -1,6 +1,7 @@
 package sourceapi
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -97,5 +98,37 @@ checkUnchanged:
 	event := awaitEvent("")
 	if event.IntentRevision == settled.IntentRevision {
 		t.Fatalf("intent change event=%+v", event)
+	}
+}
+
+// A refresh can be in flight while the same complete tree still serves frames.
+func TestTreePublicationTracksThePresentedTreeDuringRefresh(t *testing.T) {
+	ready := wire.SourceTreeView{
+		Kind: "tree", State: wire.SourceViewStateReady, IntentRevision: "first", ProjectionRevision: "visible",
+		Extent: wire.SourceViewExtent{Rows: 2, Complete: true},
+	}
+	key := func(tree wire.SourceTreeView) [sha256.Size]byte {
+		t.Helper()
+		id, err := sourceViewPublication(wire.SourceView{Tree: &tree})
+		testutil.FailErr(t, "capture publication", err)
+		return id
+	}
+	current := key(ready)
+	refresh := ready
+	refresh.LoadingDirectories = 1
+	if key(refresh) != current {
+		t.Fatal("a directory read announced the same complete tree again")
+	}
+	for name, change := range map[string]func(*wire.SourceTreeView){
+		"projection": func(tree *wire.SourceTreeView) { tree.ProjectionRevision = "changed" },
+		"extent":     func(tree *wire.SourceTreeView) { tree.Extent.Rows++ },
+		"state":      func(tree *wire.SourceTreeView) { tree.State = wire.SourceViewStatePreparing },
+		"intent":     func(tree *wire.SourceTreeView) { tree.IntentRevision = "second" },
+	} {
+		next := refresh
+		change(&next)
+		if key(next) == current {
+			t.Errorf("a changed %s was hidden by the directory read", name)
+		}
 	}
 }

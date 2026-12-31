@@ -2,6 +2,7 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -94,12 +95,24 @@ type objectFlow struct {
 	record      func(...evidence.FileChange)
 }
 
+// repositoryMakers create a repository and read none from the current folder.
+var repositoryMakers = map[string]bool{"git clone": true, "git init": true}
+
 // followObjects tells the program's provenance that the command reads the
 // repository's object store. A command that also moves content between the store
 // and files reports it with reportPlacedFiles and reportStoredFiles.
 func followObjects(ctx context.Context, command, dir string) (context.Context, error) {
-	repo, ok := gitrepo.Discover(dir)
-	if !ok || repo.CommonDir == "" {
+	if repositoryMakers[command] {
+		return ctx, nil
+	}
+	repo, err := gitrepo.Discover(dir)
+	if errors.Is(err, gitrepo.ErrNotRepository) {
+		return ctx, nil
+	}
+	if err != nil {
+		return ctx, err
+	}
+	if repo.CommonDir == "" {
 		return ctx, nil
 	}
 	if filled, writes := objectWriters[command]; writes || objectStorers[command] {

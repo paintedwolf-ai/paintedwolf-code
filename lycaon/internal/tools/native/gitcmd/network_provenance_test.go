@@ -97,3 +97,18 @@ func TestGitCommandsReportWhatTheyMoveBetweenStoreAndFiles(t *testing.T) {
 		t.Fatalf("git merge goes on without the store's origin: %v", err)
 	}
 }
+
+// A folder whose Git pointer leads nowhere stops the commands that read its
+// repository, and not those that make another one.
+func TestABrokenRepositoryStopsOnlyWhatReadsIt(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "write pointer", os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: nowhere\n"), 0o644))
+	for _, forms := range []map[string]operandRule{readForms, mutateForms} {
+		for name := range forms {
+			_, err := followObjects(t.Context(), name, dir)
+			if stopped, makes := err != nil, name == "git clone" || name == "git init"; stopped == makes {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+	}
+}

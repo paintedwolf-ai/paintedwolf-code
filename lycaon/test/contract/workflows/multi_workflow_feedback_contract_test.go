@@ -53,7 +53,7 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 			Workflow: feedback.WorkflowEvaluationContext{
 				WorkflowID: "plan", CurrentPhase: "approve", FailedLeaves: []string{"human_approval"}, RunActive: true,
 			},
-		}).Output
+		}).Facts.HostNote
 		if strings.Contains(out, "WORKFLOW_GATE_BLOCKED") || strings.Contains(out, "blocked=human_approval") {
 			t.Fatalf("unexpected WORKFLOW_GATE_BLOCKED:\n%s", out)
 		}
@@ -69,7 +69,7 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 			Workflow: feedback.WorkflowEvaluationContext{
 				WorkflowID: "plan", CurrentPhase: "approve", FailedLeaves: []string{"human_approval"}, RunActive: true,
 			},
-		}).Output
+		}).Facts.HostNote
 		assertContainsAll(t, out, "phase=approve", "blocked=human_approval", "Gate blocked: human_approval", "WORKFLOW_GATE_BLOCKED")
 	})
 
@@ -85,7 +85,7 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 				FailedLeaves: []string{"parallel_stages_complete"}, RunActive: true,
 			},
 		})
-		assertContainsAll(t, got.Output, "phase=hunt", "blocked=parallel_stages_complete", "WORKFLOW_GATE_BLOCKED")
+		assertContainsAll(t, got.Facts.HostNote, "phase=hunt", "blocked=parallel_stages_complete", "WORKFLOW_GATE_BLOCKED")
 		if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
 			t.Fatalf("resolution = %q want completed", got.Facts.Resolution())
 		}
@@ -104,7 +104,7 @@ func TestMultiWorkflowEnrichCitesPhaseAndStructuredGateFeedback(t *testing.T) {
 					FailedLeaves: []string{"fanout_planned"}, RunActive: true,
 				},
 			})
-			assertContainsAll(t, got.Output, "WORKFLOW_GATE_BLOCKED")
+			assertContainsAll(t, got.Facts.HostNote, "WORKFLOW_GATE_BLOCKED")
 			if got.Facts.Resolution() != api.ToolResultOutcomeCompleted {
 				t.Fatalf("%s: resolution = %q want completed", tool, got.Facts.Resolution())
 			}

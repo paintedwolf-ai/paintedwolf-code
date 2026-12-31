@@ -165,7 +165,7 @@ func TestProbeAndPrepareFUSELinux(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected MountFactsForView for %s", viewID)
 	}
-	if mf.FilesystemType != "fuse."+fuselinux.DefaultSubtype || mf.ProtocolMajor != 7 || mf.ProtocolMinor != 31 {
+	if mf.FilesystemType != "fuse."+fuselinux.DefaultSubtype || mf.ProtocolMajor != fuselinux.FUSEProtocolMajor || mf.ProtocolMinor != fuselinux.FUSEProtocolMinor {
 		t.Fatalf("unexpected MountFacts: %+v", mf)
 	}
 	if strings.Contains(mf.MountOptions, "allow_other") || strings.Contains(mf.SuperOptions, "allow_other") {

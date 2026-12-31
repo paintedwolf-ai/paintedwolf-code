@@ -115,7 +115,7 @@ func (r *MockRegistry) Get(id string) (scan.CodeScanner, error) {
 	return nil, fmt.Errorf("scanner %q not found", id)
 }
 
-func (r *MockRegistry) List(categories ...api.ScanCategory) []scan.ScannerMeta {
+func (r *MockRegistry) List(categories ...api.ScanCategory) ([]scan.ScannerMeta, error) {
 	var out []scan.ScannerMeta
 	for _, scanner := range r.allScanners() {
 		if len(categories) > 0 && !mockCategoryOverlap(scanner.Categories(), categories) {
@@ -138,7 +138,7 @@ func (r *MockRegistry) List(categories ...api.ScanCategory) []scan.ScannerMeta {
 		}
 		out = append(out, scan.ScannerMeta{ID: scanner.ID(), Categories: scanner.Categories(), Contract: contract})
 	}
-	return out
+	return out, nil
 }
 
 func (r *MockRegistry) RunBest(ctx context.Context, categories []api.ScanCategory, req scan.ScanRequest) (*scanoutput.Result, error) {

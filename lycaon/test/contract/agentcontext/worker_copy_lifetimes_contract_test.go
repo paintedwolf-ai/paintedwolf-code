@@ -156,7 +156,9 @@ func TestWorkerCopyLifetimesAndSkillHistory(t *testing.T) {
 				t.Errorf("skill %s reads volatile fact %q", sk.Name, v)
 			}
 		}
-		for _, rel := range sk.MarkdownResources() {
+		refs, walkErr := sk.MarkdownResources()
+		contractcheck.FailErr(t, "list skill references", walkErr)
+		for _, rel := range refs {
 			body, err := sk.ReadResource(rel)
 			contractcheck.FailErr(t, "read skill resource", err)
 			for _, v := range extractTemplateRootVars(string(body)) {
