@@ -142,6 +142,11 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 	if listed, err := moving.Visible(t.Context()); err != nil || !slices.Equal(listed[1:], moving.Entries()) || len(listed) != 3 {
 		t.Fatalf("listed while a folder moves %+v: %v", listed, err)
 	}
+	r.Roots[1].Visible = false
+	if listed, err := moving.Visible(t.Context()); !errors.Is(err, workspace.ErrStale) {
+		t.Fatalf("listed a moving folder after it was taken away %+v: %v", listed, err)
+	}
+	r.Roots[1].Visible = true
 	r.Roots[1].Frozen = false
 	r.Roots[1].Authority = "other path"
 	if err := f.Guard(t.Context(), []string{first}, publish); !errors.Is(err, workspace.ErrStale) {
