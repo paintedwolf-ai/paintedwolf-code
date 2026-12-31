@@ -63,7 +63,21 @@ func (u *unit) declarationName(i int) int {
 			return u.field(u.first[i], "pattern")
 		}
 
-	case "commonlisp", "scheme":
+	case "cairo":
+		i = u.cairoSignature(i)
+	case "commonlisp":
+		if header := u.first[i]; header > 0 && u.nodes[header].Kind == "defun_header" {
+			return u.first[header]
+		}
+		return u.first[i]
+	case "scheme":
+		if head := u.first[i]; head > 0 && has("define define-syntax", u.raw(head)) {
+			name := u.next[head]
+			if name > 0 && u.nodes[name].Kind == "list" {
+				return u.first[name]
+			}
+			return name
+		}
 		return u.first[i]
 	case "clojure":
 		return u.word(u.next[u.first[i]])

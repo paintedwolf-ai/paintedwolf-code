@@ -6,39 +6,33 @@ import (
 	"unicode/utf8"
 )
 
-// staticExported reports whether a declaration is exported using only the
-// declaring file's syntax.
-func (u *unit) staticExported(i int, name string) bool {
+func (u *unit) reach(i int, name string) string {
 	switch u.file.Lang {
 	case "go":
 		r, _ := utf8.DecodeRuneInString(name)
-		return unicode.IsUpper(r) && u.nodes[i].Kind != "method_declaration"
-	case "cairo":
-		for c := u.first[i]; c > 0; c = u.next[c] {
-			if u.nodes[c].Kind == "visibility_modifier" {
-				return u.first[c] == 0 && strings.TrimSpace(u.raw(c)) == "pub"
-			}
+		if !unicode.IsUpper(r) || u.nodes[i].Kind == "method_declaration" {
+			return ""
 		}
-		return false
-	case "rust":
+	case "rust", "cairo":
 		if u.nodes[i].Kind == "macro_definition" {
-			return rustMacroExported(u, i, name)
+			return rustMacroReach(u, i, name)
 		}
-		text := strings.TrimSpace(u.raw(i))
-		return strings.HasPrefix(text, "pub ") || strings.HasPrefix(text, "pub(") && !strings.HasPrefix(text, "pub(self)")
+		return u.crateReach(i)
 	case "typescript", "tsx", "javascript":
-		return webExported(u, i)
+		if !webExported(u, i) {
+			return ""
+		}
 	}
-	return true
+	return publicReach
 }
 
 // finalizeExports settles what a module exports once all of its imports and
 // writes are known.
 func (d *document) finalizeExports() {
-	switch d.unit.file.Lang {
-	case "python":
+	switch {
+	case d.unit.file.Lang == "python":
 		d.finalizePythonExports()
-	case "javascript", "typescript":
+	case has(webLanguages, d.unit.file.Lang):
 		finalizeWebExports(d)
 	}
 }
@@ -51,7 +45,9 @@ func (d *document) finalizePythonExports() {
 		k := symbol{d.scope[i], dec.name}
 		_, competing := d.links.imports[k]
 		_, wildcard := d.links.imports[symbol{k.scope, "*"}]
-		dec.exported = !competing && !wildcard && !d.pyWrites[k] && len(d.links.masks[k]) == 0
+		if competing || wildcard || d.pyWrites[k] || len(d.links.masks[k]) > 0 {
+			dec.reach = ""
+		}
 		d.decls[i] = dec
 	}
 	// A name that a module imports can be imported from it in turn.

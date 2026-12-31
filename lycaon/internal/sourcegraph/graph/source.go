@@ -37,6 +37,7 @@ type Source struct {
 	inventoryReleases []func()
 	historyReleases   []func()
 	// listed is the whole listing, and inventory its files with a grammar.
+	markers           map[string]PackageMarker
 	listed, inventory []File
 	partial           bool
 	loaded            bool
@@ -199,6 +200,7 @@ func (s *Source) dropLive() {
 
 // dropInventory releases the listing.
 func (s *Source) dropInventory() {
+	s.markers = nil
 	s.listed, s.inventory, s.inventoryDigest, s.loaded, s.partial = nil, nil, "", false, false
 	rollbackSlice(&s.inventoryReleases, 0)
 }
@@ -335,8 +337,8 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 			return relation.Snapshot{}, ErrLimit
 		}
 	}
-	if !s.loaded {
-		return relation.Snapshot{}, ErrLimit
+	if err := s.list(ctx); err != nil {
+		return relation.Snapshot{}, err
 	}
 	want := closure(tables)
 	rows := make(rows)
@@ -378,7 +380,7 @@ func (s *Source) fileCap() int {
 // sources leaves out the manifests that are in no supported language. Only a
 // query that names one gets an answer about it.
 func sources(files []File) []File {
-	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && isManifest(f.Path) })
+	return slices.DeleteFunc(slices.Clone(files), func(f File) bool { return f.Lang == "" && IsManifest(f.Path) })
 }
 
 func (s *Source) list(ctx context.Context) error {
@@ -414,7 +416,7 @@ func (s *Source) list(ctx context.Context) error {
 	if s.named == nil {
 		s.inventory = sources(s.listed)
 	}
-	digest, err := digestOf(ctx, s.inventory, s.partial)
+	digest, err := digestOf(ctx, s.listed, s.partial)
 	if err != nil {
 		return err
 	}

@@ -54,7 +54,7 @@ type Reads func(path string) bool
 // ReadsPath accepts the source files that have a grammar, and the manifests
 // that decide how such files name each other.
 func ReadsPath(name string) bool {
-	return isManifest(name) || filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
+	return IsManifest(name) || filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
 }
 
 // View is pinned for the whole invocation. Reads of different files may run

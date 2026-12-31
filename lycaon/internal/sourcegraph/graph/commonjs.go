@@ -120,7 +120,7 @@ func commonExports(d *document, i int) {
 		return
 	}
 	if module, member := webRequire(u, value); module != "" && member == "" {
-		d.links.stars = append(d.links.stars, module)
+		d.links.star(module, publicReach)
 	}
 	if !commonObject(u, value) {
 		return
@@ -135,7 +135,7 @@ func commonExports(d *document, i int) {
 			}
 		case "spread_element":
 			if module, member := webRequire(u, u.first[c]); module != "" && member == "" {
-				d.links.stars = append(d.links.stars, module)
+				d.links.star(module, publicReach)
 			}
 		}
 	}

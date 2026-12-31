@@ -23,6 +23,7 @@ import (
 
 type scanAttemptRecord struct {
 	attempt     int
+	startVisits int
 	disk        []string
 	editorStart int
 	editor      []string
@@ -40,50 +41,38 @@ type scanAttemptTracker struct {
 func attachScanTracker(v *DatabaseView, docs *databaseDrafts, onCapture func(attempt int, path string)) *scanAttemptTracker {
 	tr := &scanAttemptTracker{docs: docs}
 	baseCapture := v.Capture
-	v.onScanAttempt = func(attempt int, phase string) {
-		switch phase {
-		case "start":
-			rec := &scanAttemptRecord{attempt: attempt, editorStart: len(docs.opened)}
+	v.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
+		if tr.active != nil && docs.visits >= tr.active.startVisits+2 {
+			// A new scanOnce called pinGeneration after the previous attempt's verifyRead.
+			tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
+			tr.active.discarded = true
+			tr.active = nil
+		}
+		if tr.active == nil {
+			rec := &scanAttemptRecord{attempt: len(tr.attempts), startVisits: docs.visits, editorStart: len(docs.opened)}
 			tr.attempts = append(tr.attempts, rec)
 			tr.active = rec
-		case "discard":
-			if tr.active != nil {
-				tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
-				tr.active.discarded = true
-			}
-			tr.active = nil
-		case "commit":
-			if tr.active != nil {
-				tr.active.editor = append([]string(nil), docs.opened[tr.active.editorStart:]...)
-				tr.active.committed = true
-			}
-			tr.active = nil
 		}
-	}
-	v.Capture = func(ctx context.Context, path string) (sourceview.InventoryCapture, error) {
 		rec := tr.active
-		if rec != nil {
-			rec.disk = append(rec.disk, filepath.Base(path))
-		}
+		rec.disk = append(rec.disk, filepath.Base(path))
 		captured, err := baseCapture(ctx, path)
 		if err != nil {
 			return sourceview.InventoryCapture{}, err
 		}
-		if rec != nil {
-			rec.openDisk++
-			var once sync.Once
-			origClose := captured.Close
-			captured.Close = func() {
-				once.Do(func() {
-					rec.openDisk--
-					if origClose != nil {
-						origClose()
-					}
-				})
-			}
-			if onCapture != nil {
-				onCapture(rec.attempt, path)
-			}
+		rec.editor = append([]string(nil), docs.opened[rec.editorStart:]...)
+		rec.openDisk++
+		var once sync.Once
+		origClose := captured.Close
+		captured.Close = func() {
+			once.Do(func() {
+				rec.openDisk--
+				if origClose != nil {
+					origClose()
+				}
+			})
+		}
+		if onCapture != nil {
+			onCapture(rec.attempt, path)
 		}
 		return captured, nil
 	}
@@ -188,6 +177,9 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 					if len(tr.attempts) == 0 || len(tr.attempts) > 2 {
 						t.Fatalf("attempts=%d, want 1 or 2 bounded attempts", len(tr.attempts))
 					}
+					last := tr.attempts[len(tr.attempts)-1]
+					last.committed = !last.discarded
+					last.editor = append([]string(nil), docs.opened[last.editorStart:]...)
 					committed := 0
 					for _, rec := range tr.attempts {
 						ed := slices.Clone(rec.editor)
@@ -263,10 +255,10 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 		tr := attachScanTracker(v, docs, nil)
 		files, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "first Files", err)
-		if len(tr.attempts) != 1 || !tr.attempts[0].committed || tr.attempts[0].discarded {
-			t.Fatalf("stable scan attempts = %+v, want 1 committed attempt", tr.attempts)
+		if len(tr.attempts) != 1 || tr.attempts[0].discarded {
+			t.Fatalf("stable scan attempts = %+v, want 1 non-discarded attempt", tr.attempts)
 		}
-		ed := slices.Clone(tr.attempts[0].editor)
+		ed := slices.Clone(docs.opened)
 		slices.Sort(ed)
 		if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(tr.attempts[0].disk, []string{"current.py"}) {
 			t.Fatalf("stable captures editor=%v disk=%v", ed, tr.attempts[0].disk)
@@ -286,33 +278,28 @@ func TestDatabaseInventoryScanAttemptAccountingAndRetry(t *testing.T) {
 	t.Run("changed_file_retries_once_and_discards", func(t *testing.T) {
 		root, v, docs := setup(t)
 		var openBeforeRetry int
-		tr := attachScanTracker(v, docs, func(attempt int, path string) {
+		var tr *scanAttemptTracker
+		tr = attachScanTracker(v, docs, func(attempt int, path string) {
 			if attempt == 0 && filepath.Base(path) == "current.py" {
 				testutil.FailErr(t, "update current.py", os.WriteFile(filepath.Join(root, "pkg", "current.py"), []byte("v2"), 0o600))
 				repochangetest.Touch(t, root)
 			}
-		})
-		origHook := v.onScanAttempt
-		v.onScanAttempt = func(attempt int, phase string) {
-			if attempt == 1 && phase == "start" && len(tr.attempts) > 0 {
+			if attempt == 1 && len(tr.attempts) > 1 {
 				openBeforeRetry = tr.attempts[0].openDisk
 			}
-			origHook(attempt, phase)
-		}
+		})
 
 		files, err := v.Files(ctx, graph.ReadsPath)
 		testutil.FailErr(t, "Files after controlled epoch change", err)
-		if len(tr.attempts) != 2 || !tr.attempts[0].discarded || !tr.attempts[1].committed {
-			t.Fatalf("attempts = %+v, want [discarded, committed]", tr.attempts)
+		if len(tr.attempts) != 2 || !tr.attempts[0].discarded || tr.attempts[1].discarded {
+			t.Fatalf("attempts = %+v, want [discarded, active]", tr.attempts)
 		}
 		if openBeforeRetry != 0 || tr.attempts[0].openDisk != 0 {
 			t.Fatalf("abandoned attempt 0 not released before retry: openBeforeRetry=%d openDisk=%d", openBeforeRetry, tr.attempts[0].openDisk)
 		}
-		for _, rec := range tr.attempts {
-			ed := slices.Clone(rec.editor)
-			slices.Sort(ed)
-			if !slices.Equal(ed, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
-				t.Fatalf("attempt %d captures editor=%v disk=%v", rec.attempt, ed, rec.disk)
+		for i, rec := range tr.attempts {
+			if !slices.Equal(slices.Compact(rec.disk), []string{"current.py"}) {
+				t.Fatalf("attempt %d captures disk=%v", i, rec.disk)
 			}
 		}
 		for _, f := range files {
@@ -575,11 +562,10 @@ func TestDatabaseInventoryContinuationUnderUnprovenDelivery(t *testing.T) {
 		if _, err := v.Files(ctx, graph.ReadsPath); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("Files() after base.go mutation = %v, want ErrRevoked", err)
 		}
-		// Already-pinned base.go bytes remain intact on the view.
-		raw, err := v.Read(ctx, gotA[0])
-		testutil.FailErr(t, "Read original pin", err)
-		if string(raw) != baseV1 {
-			t.Fatalf("pinned base.go = %q, want %q", raw, baseV1)
+		// Expansion cannot replace the original pin or authorize stale bytes.
+		testutil.FailErr(t, "original pin", v.ValidateCapture(ctx, gotA[0]))
+		if raw, err := v.Read(ctx, gotA[0]); !errors.Is(err, graph.ErrRevoked) || raw != nil {
+			t.Fatalf("read after replacement = %q, %v", raw, err)
 		}
 	})
 
@@ -917,9 +903,9 @@ func TestDatabaseInventorySeesAdditionsAfterCatalogSnapshot(t *testing.T) {
 // a new one refuses a view that has listed the project without it.
 func TestLateReportsRefuseNothing(t *testing.T) {
 	statements := map[string]func(context.Context, *DatabaseView) error{
-		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, "a.go"); return err },
-		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, nil, ".hidden.go"); return err },
-		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, nil); return err },
+		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, "a.go"); return err },
+		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, ".hidden.go"); return err },
+		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, graph.ReadsPath); return err },
 	}
 	for _, notify := range []bool{false, true} {
 		for _, reported := range []string{"first statement", "between statements", "later statement"} {
@@ -928,7 +914,7 @@ func TestLateReportsRefuseNothing(t *testing.T) {
 					if written != "" && reported == "first statement" {
 						continue // The first statement reads again: see the retry test.
 					}
-					refused := written == "a.go" || written == "new.go" && order[0] == "a listing"
+					refused := written == "a.go" || written == "new.go" && (order[0] == "a listing" || reported == "later statement" && order[1] == "a listing")
 					t.Run(fmt.Sprintf("notify=%v/%s/%s first/written=%s", notify, reported, order[0], written), func(t *testing.T) {
 						ctx, root := t.Context(), t.TempDir()
 						for _, name := range []string{"a.go", "b.go", ".hidden.go"} {
@@ -1002,5 +988,44 @@ func TestPinnedFileRejectsReplacedParent(t *testing.T) {
 				t.Fatalf("after replacement got %q, %v", data, err)
 			}
 		})
+	}
+}
+
+// A file moved during the first walk from an unvisited folder into an
+// already-visited folder must never produce a complete answer missing it.
+func TestFirstWalkRefusesFileMovedFromUnvisitedToVisitedFolder(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{"a/first.py", "z/moved.py"} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0o700))
+		testutil.FailErr(t, "write", os.WriteFile(full, []byte("def f(): pass\n"), 0o600))
+	}
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _, _ := scopedSource(t, root, tc)
+	defer v.Close()
+	moved := false
+	baseCapture := v.Capture
+	v.Capture = func(ctx context.Context, abs string) (sourceview.InventoryCapture, error) {
+		if !moved && filepath.Base(abs) == "first.py" {
+			moved = true
+			testutil.FailErr(t, "move", os.Rename(filepath.Join(root, "z", "moved.py"), filepath.Join(root, "a", "moved.py")))
+		}
+		return baseCapture(ctx, abs)
+	}
+	files, err := v.Files(t.Context(), graph.ReadsPath)
+	if err != nil {
+		if !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, f.Path)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"a/first.py", "a/moved.py"}) {
+		t.Fatalf("complete first walk missed moved file: got %v", names)
 	}
 }

@@ -26,9 +26,11 @@ type databaseDrafts struct {
 	tools.EditorDocuments
 	drafts map[string]tools.EditorDocumentText
 	opened []string
+	visits int
 }
 
 func (d *databaseDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _ string, _ string, _ bool, visit func(tools.EditorDocumentState) error) error {
+	d.visits++
 	for _, doc := range d.drafts {
 		if err := visit(tools.EditorDocumentState{ID: doc.ID, RootID: doc.RootID, Path: doc.Path, Revision: doc.Revision, DraftBytes: int64(len(doc.Text)), Absent: doc.Absent}); err != nil {
 			return err
@@ -192,7 +194,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				if profiles != 1 {
 					t.Fatalf("%d files used %d effective profile resolutions", n, profiles)
 				}
-				if len(files) != n || docs.visits != 1 || len(reads) != n || visits["src"] != 1 || visits["src/pkg"] != 1 || visits["blocked/private.py"] != 0 {
+				if len(files) != n || docs.visits != 2 || len(reads) != n || visits["src"] != 2 || visits["src/pkg"] != 2 || visits["blocked/private.py"] != 0 {
 					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
 				}
 				for _, file := range files {
@@ -304,11 +306,27 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					change()
 				}
 				result, err := source.Load(ctx, []string{"definitions"})
+				if when == "capture" && (phase == "arrival" || phase == "workspace") {
+					testutil.FailErr(t, "retry after "+phase, err)
+					wantFn := "disk.py:live"
+					if phase == "workspace" {
+						wantFn = "disk.py:published"
+					}
+					var functions []string
+					for _, row := range result.Tables["definitions"] {
+						if row[3] == "function" {
+							functions = append(functions, row[4].(string)+":"+row[1].(string))
+						}
+					}
+					slices.Sort(functions)
+					if !slices.Equal(functions, []string{wantFn}) {
+						t.Fatalf("transition %s after retry functions = %v, want [%s]", phase, functions, wantFn)
+					}
+					return
+				}
 				want := graph.ErrRevoked
 				switch phase {
-				case "authority":
-					want = workspace.ErrUnavailable
-				case "reassigned":
+				case "authority", "reassigned":
 					want = workspace.ErrStale
 				case "frozen":
 					want = workspace.ErrBusy

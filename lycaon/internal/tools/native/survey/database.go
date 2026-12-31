@@ -49,10 +49,10 @@ type DatabaseView struct {
 	loaded        bool
 	narrow        map[string]error
 	prefixes      map[string]prefixListing
+	markers       map[string]graph.PackageMarker
 	draftsAtPin   map[string]tools.EditorDocumentState
 	readingFacts  bool
 	pinned        pinnedRoot
-	onScanAttempt func(attempt int, phase string)
 	history       *historyView
 	index         []graph.File
 	indexErr      error
@@ -116,10 +116,18 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
 	}
-	if v.files == nil {
-		return ctx.Err()
+	if v.stored != nil {
+		return v.confirmFacts(ctx)
 	}
-	return v.confirmFacts(ctx)
+	// Revalidate at the graph's delivery barriers, never once per file.
+	// A new draft must invalidate a previously disk-only pin as well.
+	if v.draftsAtPin != nil {
+		current, err := v.drafts(ctx)
+		if err != nil || !maps.Equal(current, v.draftsAtPin) {
+			return graph.ErrRevoked
+		}
+	}
+	return ctx.Err()
 }
 
 func (v *DatabaseView) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
@@ -209,18 +217,9 @@ func (v *DatabaseView) FilesUnder(ctx context.Context, reads graph.Reads, prefix
 func (v *DatabaseView) scan(ctx context.Context, sel scanSelection) ([]graph.File, error) {
 	initialScan := v.files == nil
 	for attempt := range 2 {
-		if v.onScanAttempt != nil {
-			v.onScanAttempt(attempt, "start")
-		}
 		files, retry, err := v.scanOnce(ctx, sel, initialScan && attempt == 0)
 		if !retry {
-			if err == nil && v.onScanAttempt != nil {
-				v.onScanAttempt(attempt, "commit")
-			}
 			return files, err
-		}
-		if v.onScanAttempt != nil {
-			v.onScanAttempt(attempt, "discard")
 		}
 		v.resetScan()
 	}
@@ -236,6 +235,7 @@ func (v *DatabaseView) resetScan() {
 	v.pinned.forget()
 	v.narrow = nil
 	v.prefixes = nil
+	v.markers = nil
 	v.draftsAtPin = nil
 	v.index = nil
 	v.indexErr = nil
@@ -267,7 +267,11 @@ func (v *DatabaseView) scanOnce(ctx context.Context, sel scanSelection, again bo
 		res.closeAdded(v.heldText())
 		return nil, false, ctxErr
 	}
-	if err := v.verifyRead(ctx, res.added); err != nil {
+	var pending []scanSelection
+	if len(sel.exact) == 0 && !res.partial && res.walkErr == nil {
+		pending = append(pending, sel)
+	}
+	if err := v.verifyRead(ctx, res.added, pending...); err != nil {
 		res.closeAdded(v.heldText())
 		if again && errors.Is(err, graph.ErrRevoked) {
 			return nil, true, nil
@@ -298,6 +302,7 @@ func (v *DatabaseView) pinGeneration(ctx context.Context) error {
 	v.files = map[string]*databaseCapture{}
 	v.narrow = map[string]error{}
 	v.prefixes = map[string]prefixListing{}
+	v.markers = map[string]graph.PackageMarker{}
 	v.draftsAtPin = drafts
 	return nil
 }
@@ -325,6 +330,9 @@ func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (gra
 		}
 		return graph.PackageMarkerAbsent, nil
 	}
+	if state, ok := v.markers[dir]; ok {
+		return state, nil
+	}
 	if !v.admitsPath(scanSelection{}, marker) {
 		return graph.PackageMarkerAbsent, nil
 	}
@@ -336,17 +344,68 @@ func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (gra
 		return graph.PackageMarkerUnknown, nil
 	}
 	defer func() { _ = root.Close() }()
-	info, err := root.Lstat(marker)
+	state := v.probeMarker(root, dir)
+	if v.markers != nil {
+		v.markers[dir] = state
+	}
+	return state, nil
+}
+
+// probeMarker checks for an exact-case regular __init__.py entry inside dir so
+// case-insensitive filesystems do not treat __INIT__.py as a package marker.
+func (v *DatabaseView) probeMarker(root *os.Root, dir string) graph.PackageMarker {
+	f, err := root.Open(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return graph.PackageMarkerAbsent, nil
+			return graph.PackageMarkerAbsent
 		}
-		return graph.PackageMarkerUnknown, nil
+		return graph.PackageMarkerUnknown
 	}
-	if info.Mode().IsRegular() {
-		return graph.PackageMarkerPresent, nil
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return graph.PackageMarkerUnknown
 	}
-	return graph.PackageMarkerAbsent, nil
+	for _, entry := range entries {
+		if entry.Name() != "__init__.py" {
+			continue
+		}
+		if entry.Type().IsRegular() {
+			return graph.PackageMarkerPresent
+		}
+		return graph.PackageMarkerAbsent
+	}
+	return graph.PackageMarkerAbsent
+}
+
+func (v *DatabaseView) recordAncestorMarkers(root *os.Root, rel string) {
+	if v.markers == nil {
+		return
+	}
+	for dir := rel; ; {
+		slash := strings.LastIndexByte(dir, '/')
+		if slash <= 0 {
+			return
+		}
+		dir = dir[:slash]
+		if _, seen := v.markers[dir]; seen {
+			continue
+		}
+		marker := dir + "/__init__.py"
+		if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
+			v.markers[dir] = graph.PackageMarkerUnknown
+			continue
+		}
+		if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+			v.markers[dir] = graph.PackageMarkerPresent
+			continue
+		}
+		if !v.admitsPath(scanSelection{}, marker) {
+			v.markers[dir] = graph.PackageMarkerAbsent
+			continue
+		}
+		v.markers[dir] = v.probeMarker(root, dir)
+	}
 }
 
 func (v *DatabaseView) finishScan(ctx context.Context, sel scanSelection, files []graph.File, partial bool) ([]graph.File, error) {
@@ -418,6 +477,9 @@ func (v *DatabaseView) collectScan(ctx context.Context, sel scanSelection, draft
 		}
 		if isNew {
 			res.added[e.Path] = item
+		}
+		if len(sel.exact) != 0 && item.file.Lang == "python" {
+			v.recordAncestorMarkers(root, e.Path)
 		}
 		res.files = append(res.files, item.file)
 		return sourcecatalog.WalkContinue

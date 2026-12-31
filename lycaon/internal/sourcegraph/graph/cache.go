@@ -151,19 +151,18 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 	}
 	c.mu.Unlock()
 	var err error
-	resident := true
+	parsedBySelf := false
 	switch {
 	case hit != nil:
 	case w != nil:
 		hit, err = c.wait(ctx, k, w, true)
 	default:
-		resident = false
-		hit, err = c.read(ctx, k, p, v, transient)
+		hit, parsedBySelf, err = c.read(ctx, k, p, v, transient)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if resident {
+	if !parsedBySelf {
 		err = c.admitResident(ctx, v.Identity().RootID, hit.data, transient)
 	}
 	if err == nil {
@@ -201,34 +200,34 @@ func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transie
 
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
-func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
+func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, bool, error) {
 	var data []byte
 	a, done, err := c.reserveProjection(ctx, v.Identity().RootID, k.file.Size, transient, func() (err error) {
 		data, err = v.Read(ctx, k.file)
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != k.file.Size || hex.EncodeToString(sum[:]) != k.file.Digest {
 		done()
-		return nil, ErrSourceChanged
+		return nil, false, ErrSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
 		done()
-		return nil, err
+		return nil, false, err
 	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		done()
-		return nil, ErrRevoked
+		return nil, false, ErrRevoked
 	}
 	if item := c.pin(k); item != nil {
 		c.mu.Unlock()
 		done()
-		return item, nil
+		return item, false, nil
 	}
 	w := c.pending[k]
 	joined := w != nil
@@ -244,7 +243,8 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 	}
 	w.users++
 	c.mu.Unlock()
-	return c.wait(ctx, k, w, joined)
+	item, err := c.wait(ctx, k, w, joined)
+	return item, !joined, err
 }
 
 func (c *Cache) wait(ctx context.Context, k key, w *work, joined bool) (*entry, error) {

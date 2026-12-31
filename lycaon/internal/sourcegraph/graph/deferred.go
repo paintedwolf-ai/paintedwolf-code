@@ -173,6 +173,9 @@ type caller struct {
 // the same lookup, re-export, Python-child, and narrowing rules as documents.
 func bindDeferred(o origins, noteLeftOut func(lang, set string), from caller, ref deferredRef) ([]decl, relation.UnresolvedCallReason) {
 	if ref.kind == deferNamed {
+		if ref.relative {
+			ref.module = from.module
+		}
 		return bindByName(o, ref)
 	}
 	found, basis := bindOrigin(o, noteLeftOut, from, ref)
@@ -203,6 +206,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 		if cert != certain {
 			return nil, relation.ReasonIncompletePackage
 		}
+		fns = goVisible(fns, from.path, ref.dir, false)
 		if len(fns) == 0 {
 			return nil, relation.ReasonUnresolvedTarget
 		}
@@ -214,7 +218,20 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 	case deferPythonChild:
 		var leftOut bool
 		var leftOutSet string
+		target := o.locate("python", from.path, ref.module)
+		if target.place != placeHere {
+			return nil, relation.ReasonUnprovenSubmodule
+		}
+		logical := ref.module
+		var root string
+		if ref.relative {
+			logical = target.module
+			root = strings.TrimSuffix(target.name, strings.ReplaceAll(logical, ".", "/"))
+		}
 		find := func(mod string) pythonModule {
+			if ref.relative {
+				mod = root + strings.ReplaceAll(mod, ".", "/")
+			}
 			kind, cert, set := o.pythonModuleKind(mod)
 			if cert == uncertainLeftOut {
 				leftOut, leftOutSet = true, set
@@ -224,14 +241,14 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 		if ref.module == "" {
 			return nil, relation.ReasonDynamicReceiver
 		}
-		if !childEligible(from.module, ref.module, ref.relative, find) {
+		if !childEligible(from.module, logical, ref.relative, find) {
 			if leftOut {
 				noteLeftOut("python", leftOutSet)
 				return nil, relation.ReasonOriginLeftOut
 			}
 			return nil, relation.ReasonUnprovenSubmodule
 		}
-		mods, cert, set := o.moduleOrigins("python", ref.module, ref.name)
+		mods, cert, set := o.moduleOrigins("python", target.name, ref.name)
 		if cert == uncertainLeftOut {
 			noteLeftOut("python", set)
 			return nil, relation.ReasonOriginLeftOut
@@ -240,7 +257,7 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 			return nil, relation.ReasonUnprovenSubmodule
 		}
 		opts := o.originDecls(mods[0], ref.name)
-		if len(opts) != 1 || !opts[0].exported || !opts[0].direct {
+		if len(opts) != 1 || opts[0].reach != publicReach || !opts[0].direct {
 			return nil, relation.ReasonUnprovenSubmodule
 		}
 		return opts, relation.ReasonImportBinding
@@ -276,7 +293,7 @@ func importedMember(o origins, noteLeftOut func(lang, set string), lang, runs st
 	var found []decl
 	for _, origin := range matched {
 		for _, dec := range o.originDecls(origin, name) {
-			if !dec.exported || origin.index != 0 && !dec.static {
+			if dec.reach != publicReach || origin.index != 0 && !dec.static {
 				continue
 			}
 			found = append(found, dec)

@@ -64,16 +64,18 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	s.dropSubset()
 	s.dropLive()
 	view, narrow := s.view.(PathInventory)
-	if narrow {
-		s.dropInventory()
-	} else {
+	if !narrow {
 		if err := s.list(ctx); err != nil {
 			return relation.Snapshot{}, err
 		}
 	}
 	var files []File
-	var partial bool
-	if narrow && !s.loaded {
+	partial := s.partial
+	if i, ok := slices.BinarySearchFunc(s.inventory, path, func(f File, path string) int { return strings.Compare(f.Path, path) }); ok {
+		files = []File{s.inventory[i]}
+		partial = false
+	} else if narrow {
+		// A named file can be outside the ordinary listing or beyond its cap.
 		var err error
 		files, err = view.FilesAt(ctx, ReadsPath, path)
 		if err != nil && !errors.Is(err, ErrInventoryPartial) {
@@ -83,11 +85,6 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		if len(files) > 1 || len(files) == 1 && files[0].Path != path {
 			return relation.Snapshot{}, ErrRevoked
 		}
-	} else {
-		partial = s.partial
-		if i, ok := slices.BinarySearchFunc(s.inventory, path, func(f File, path string) int { return strings.Compare(f.Path, path) }); ok {
-			files = s.inventory[i : i+1]
-		}
 	}
 	naming, known, err := s.namingFiles(ctx, files, false)
 	if err != nil {
@@ -96,13 +93,14 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	if !known && slices.Contains(tables, "definitions") {
 		files = nil
 	}
-	return s.loadSubset(ctx, key, tables, files, partial || !known, naming, nil)
+	return s.loadSubset(ctx, key, "", tables, files, partial || !known, naming, nil)
 }
 
 // overlay pins a subset of files over an existing View.
 type overlay struct {
 	View
 	files   []File
+	prefix  string
 	partial bool
 }
 
@@ -115,8 +113,8 @@ func (o overlay) Files(_ context.Context, _ Reads) ([]File, error) {
 
 // loadSubset answers from a source over files alone and keeps it under key.
 // The naming files decide what its modules and imports are called.
-func (s *Source) loadSubset(ctx context.Context, key string, tables []string, files []File, partial bool, naming []File, bind *Stored) (relation.Snapshot, error) {
-	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
+func (s *Source) loadSubset(ctx context.Context, key, prefix string, tables []string, files []File, partial bool, naming []File, bind *Stored) (relation.Snapshot, error) {
+	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, prefix: prefix, partial: partial}, s.parser, s.transient)
 	defer func() {
 		if s.subset != subset {
 			_ = subset.Close()
@@ -133,6 +131,11 @@ func (s *Source) loadSubset(ctx context.Context, key string, tables []string, fi
 			return relation.Snapshot{}, err
 		}
 		subset.named = &layout
+	}
+	if _, narrow := s.view.(PathInventory); narrow && prefix == "" {
+		// The exact path has its own layout now, including cached package
+		// markers. Its parse budget must not depend on an earlier listing.
+		s.dropInventory()
 	}
 	result, err := subset.Load(ctx, tables)
 	if err != nil {
@@ -183,13 +186,13 @@ func (s *Source) loadUnder(ctx context.Context, view PrefixInventory, key string
 		return relation.Snapshot{}, err
 	}
 	if bind != nil {
-		return s.loadSubset(ctx, key, tables, sources(files), partial, nil, bind)
+		return s.loadSubset(ctx, key, prefix, tables, sources(files), partial, nil, bind)
 	}
 	naming, known, err := s.namingFiles(ctx, files, closure(tables).bindings())
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
-	return s.loadSubset(ctx, key, tables, sources(files), partial || !known, naming, nil)
+	return s.loadSubset(ctx, key, prefix, tables, sources(files), partial || !known, naming, nil)
 }
 
 func (s *Source) filesUnder(ctx context.Context, view PrefixInventory, prefix string) ([]File, bool, error) {
@@ -219,7 +222,7 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 			if err := s.chargeListing(ctx, &s.liveReleases, files); err != nil {
 				return err
 			}
-			stored, err := NewStored(ctx, reader, s.id, s.version, files, partial, s.visible())
+			stored, err := s.NewStored(ctx, reader, files, partial)
 			if err != nil {
 				return err
 			}
@@ -255,7 +258,16 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 	}
 	extra := slices.DeleteFunc(slices.Clone(files), func(f File) bool { return listed[f.Path] })
 	all := append(slices.Clone(s.listed), extra...)
-	return s.loadSubset(ctx, key, tables, sources(all), s.partial || partial, all, nil)
+	// With no stored bindings, parse the module namespaces these files can
+	// refer to. Other languages can still supply manifests in the layout.
+	languages := map[string]bool{}
+	for _, f := range files {
+		languages[moduleKey(f.Lang, "").lang] = true
+	}
+	needed := slices.DeleteFunc(sources(all), func(f File) bool {
+		return !languages[moduleKey(f.Lang, "").lang]
+	})
+	return s.loadSubset(ctx, key, prefix, tables, needed, s.partial || partial, all, nil)
 }
 
 // namingFiles lists files together with the markers and manifests outside them
@@ -264,7 +276,15 @@ func (s *Source) loadBound(ctx context.Context, view PrefixInventory, key string
 // when some of those could not be looked up.
 func (s *Source) namingFiles(ctx context.Context, files []File, bindings bool) ([]File, bool, error) {
 	if s.loaded && !s.partial {
-		return s.listed, true, nil
+		naming := slices.Clone(files)
+		for _, file := range files {
+			for _, marker := range markersAbove(file, bindings) {
+				if i, ok := slices.BinarySearchFunc(s.listed, marker, func(f File, name string) int { return strings.Compare(f.Path, name) }); ok {
+					naming = append(naming, s.listed[i])
+				}
+			}
+		}
+		return naming, true, nil
 	}
 	view, ok := s.view.(PathInventory)
 	if !ok {

@@ -128,7 +128,7 @@ func dartExport(d *document, i int) {
 	module := dartModule(u.file.Path, u.name(children[0]))
 	importRow(d, i, module, "", "")
 	if len(children) == 1 {
-		d.links.stars = append(d.links.stars, module)
+		d.links.star(module, publicReach)
 		return
 	}
 	for _, c := range children[1:] {

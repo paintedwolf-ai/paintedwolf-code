@@ -59,7 +59,6 @@ func webNames(d *document, i int, module string) {
 		}
 		named = true
 		if typeOnly || strings.HasPrefix(u.raw(j), "type ") {
-			importRow(d, j, module, symbol, alias)
 			d.links.mask(d.scope[j], j, alias)
 			continue
 		}
@@ -70,7 +69,7 @@ func webNames(d *document, i int, module string) {
 	}
 	importRow(d, i, module, "", "")
 	if u.nodes[i].Kind == "export_statement" {
-		d.links.stars = append(d.links.stars, module)
+		d.links.star(module, publicReach)
 	}
 }
 
@@ -87,7 +86,7 @@ func webExport(d *document, i int) {
 		}
 		return
 	}
-	if !exportsDefault(u, i) {
+	if !u.nodes[i].DefaultExport {
 		return
 	}
 	name := ""
@@ -99,10 +98,6 @@ func webExport(d *document, i int) {
 	if name != "" {
 		d.links.forward(d.owner[i], webDefault, imported{node: i, nameNode: -1, name: name})
 	}
-}
-
-func exportsDefault(u *unit, i int) bool {
-	return strings.HasPrefix(u.raw(i), "export default")
 }
 
 // finalizeWebExports follows exported names to the imports they were taken
@@ -124,8 +119,8 @@ func finalizeWebExports(d *document) {
 		}
 	}
 	for i, dec := range d.decls {
-		if i != 0 && dec.exported && dec.kind == "function" && replaced(symbol{d.owner[i], dec.name}) {
-			dec.exported = false
+		if i != 0 && dec.reach == publicReach && dec.kind == "function" && replaced(symbol{d.owner[i], dec.name}) {
+			dec.reach = ""
 			d.decls[i] = dec
 		}
 	}
@@ -214,7 +209,7 @@ func webExported(u *unit, i int) bool {
 	if u.nodes[i].Kind == "variable_declarator" && p >= 0 {
 		p = u.nodes[p].Parent
 	}
-	return p >= 0 && u.nodes[p].Kind == "export_statement" && !exportsDefault(u, p)
+	return p >= 0 && u.nodes[p].Kind == "export_statement" && !u.nodes[p].DefaultExport
 }
 
 // webShadowed reports a name that holds another value by the time of site.

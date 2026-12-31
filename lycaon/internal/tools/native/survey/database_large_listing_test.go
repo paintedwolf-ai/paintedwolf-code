@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -74,7 +75,7 @@ func newBoundedDatabaseView(t *testing.T, root string, stateLimit int64) (*Datab
 func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing.T) {
 	root := t.TempDir()
 	gittest.Init(t, root)
-	const fileCount = 40
+	const fileCount = 170
 	padding := strings.Repeat("// padding line for source size exceeding state memory budget\n", 384)
 	for i := range fileCount {
 		name := fmt.Sprintf("f%02d.go", i)
@@ -83,8 +84,10 @@ func TestDatabaseViewLargeListingAndDefinitionsExceedingProgramMemory(t *testing
 	}
 	gittest.CommitAll(t, root, "seed")
 
-	// 40 files * ~24 KiB = ~960 KiB of source text, >3.7x the 256 KiB state budget.
-	v, src, _, _ := newBoundedDatabaseView(t, root, 256<<10)
+	// 170 files * ~24 KiB = ~4.1 MiB of source text, >3x the 1.25 MiB state budget
+	// (git.LocalTreeCacheBytes + 256 KiB).
+	const stateLimit = git.LocalTreeCacheBytes + (256 << 10)
+	v, src, _, _ := newBoundedDatabaseView(t, root, stateLimit)
 	ctx := t.Context()
 
 	snap, err := src.Load(ctx, []string{"files", "definitions"})
@@ -147,8 +150,11 @@ func TestDatabaseViewVerifyPinnedMemoryLimitReportsLimitNotChange(t *testing.T) 
 			return captured, err
 		}
 		if n == 2 {
-			// Fill remaining state memory right before verifyPinned re-reads a.go.
-			free, err := mem.ReserveProgramState(ctx, stateLimit-2048)
+			// Fill remaining state memory right before verifyPinned re-reads a.go,
+			// and grow the file slightly so even dropping the earlier held text
+			// cannot make the second capture fit.
+			testutil.FailErr(t, "grow a.go", os.WriteFile(abs, []byte(body+strings.Repeat("// grow\n", 512)), 0600))
+			free, err := mem.ReserveProgramState(ctx, stateLimit-int64(len(body))-1024)
 			if err != nil {
 				return sourceview.InventoryCapture{}, err
 			}

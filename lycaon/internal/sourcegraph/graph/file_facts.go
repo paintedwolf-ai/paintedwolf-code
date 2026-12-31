@@ -11,7 +11,7 @@ import (
 )
 
 // FactsVersion changes when the facts of an unchanged file change.
-const FactsVersion = "4"
+const FactsVersion = "8"
 
 // FileFacts is what one file says by itself, in the form that is stored.
 func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.File, error) {
@@ -21,7 +21,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 	}
 	var open []filefacts.Site
 	m, d, err := summarizeWith(ctx, u, func(d *document, i int, ref callReference) {
-		site := d.siteFacts(i, ref.target)
+		site := siteFacts(d, i, ref)
 		site.Reason = string(ref.basis)
 		// One more than can be compared shows that there are too many.
 		for _, dec := range ref.options[:min(len(ref.options), MaxCandidates+1)] {
@@ -36,6 +36,10 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		Path: f.Path, Lang: f.Lang, Size: f.Size,
 		Nodes: m.sites.nodes, Python: uint8(m.exports.py), Broken: m.exports.recovered, HasText: m.exports.hasText, DirectProof: m.exports.directProof, DirectImports: d.directImports,
 	}
+	out.Stars = d.links.stars
+	if f.Lang == "go" {
+		out.Header = d.packageName
+	}
 	if m.exports.recovered && m.exports.loss != nil {
 		out.Lost, out.LostImports = m.exports.loss.record()
 		out.Header, _ = HeaderPackage(f.Lang, src, syn)
@@ -48,16 +52,16 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		slots[dec.index] = slot
 		out.Decls = append(out.Decls, filefacts.Decl{
 			Node: nodeFacts(dec.index, dec.node), Scope: dec.scope, Name: dec.name, Qualified: dec.qualified, Kind: dec.kind,
-			Exported: dec.exported, Static: dec.static, Direct: dec.direct,
+			Reach: dec.reach, Static: dec.static, Direct: dec.direct,
 			Shape: shapeFacts(dec.params),
 		})
 	}
 	references := map[string]int{}
 	for _, call := range m.sites.calls {
-		site := d.siteFacts(call.index, d.readReference(call.index).target)
+		site := siteFacts(d, call.index, d.callReference(call.index))
 		site.Target = call.target
 		if ref := call.deferred; ref.kind != deferNone {
-			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: filefacts.Module{Name: ref.module}, Relative: ref.relative}
+			stored := filefacts.Reference{Kind: uint8(ref.kind), Runs: ref.runs, Name: ref.name, Package: ref.pkg, Module: filefacts.Module{Name: ref.module}, Relative: ref.relative, Written: ref.written}
 			if has(narrowedByArguments, f.Lang) {
 				stored.Arguments = shapeFacts(paramShape{count: ref.args.count, labels: ref.args.labels, literal: ref.args.literal, exact: ref.args.exact})
 			}
@@ -93,7 +97,7 @@ func FileFacts(ctx context.Context, f File, src []byte, syn Syntax) (*filefacts.
 		out.Imports = append(out.Imports, filefacts.Import{Node: nodeFacts(imp.node, u.nodes[imp.node]), Module: filefacts.Module{Name: imp.module}, Name: imp.name, Alias: imp.alias, Invalid: imp.invalid, Local: imp.local, Problem: imp.problem})
 	}
 	for _, r := range m.exports.reexports {
-		out.Forwards = append(out.Forwards, filefacts.Forward{Scope: r.scope, Alias: r.alias, Module: r.module, Name: r.name, Invalid: r.invalid})
+		out.Forwards = append(out.Forwards, filefacts.Forward{Scope: r.scope, Alias: r.alias, Module: r.module, Name: r.name, Invalid: r.invalid, Reach: r.reach})
 	}
 	slices.SortFunc(out.Forwards, func(a, b filefacts.Forward) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.Alias, b.Alias))
@@ -123,7 +127,7 @@ func nodeFacts(i int, n Node) filefacts.Node {
 }
 
 func shapeFacts(p paramShape) filefacts.Shape {
-	out := filefacts.Shape{Count: p.count, Optional: int(p.optional), Exact: p.exact}
+	out := filefacts.Shape{Count: p.count, Special: p.special, Optional: int(p.optional), Exact: p.exact}
 	if len(p.labels) > 0 {
 		out.Labels = p.labels
 	}
@@ -138,9 +142,20 @@ func (m moduleRef) facts() filefacts.Module {
 }
 
 // siteFacts is what is known of a call before it is bound.
-func (d *document) siteFacts(i int, target string) filefacts.Site {
+func siteFacts(d *document, i int, ref callReference) filefacts.Site {
 	u := d.unit
-	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: target, Target: -1, Reference: -1}
+	site := filefacts.Site{Node: nodeFacts(i, u.nodes[i]), Spelling: ref.target, Target: -1, Reference: -1}
+	if i := ref.through; i > 0 {
+		site.Via = &filefacts.Via{Node: nodeFacts(i, u.nodes[i]), Member: ref.member}
+		if ref.deferred.kind == deferModulePath && ref.member != "" {
+			site.Via.Path = ref.deferred.module
+			if ref.deferred.relative {
+				site.Via.Path = joinDots(site.Via.Path, ref.deferred.name)
+			} else {
+				site.Via.Child = firstSegment(ref.deferred.name)
+			}
+		}
+	}
 	returned, use := d.result(i)
 	site.Use = use
 	if value, ok := returned.(int64); ok {

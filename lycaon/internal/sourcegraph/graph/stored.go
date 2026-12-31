@@ -32,6 +32,8 @@ type Stored struct {
 	forwards map[memberKey]*filefacts.Forward
 	packages map[string][]decl
 	goFuncs  map[string][]storedFunction
+	goFiles  map[string][]goFile
+	swift    map[string][]decl
 	// bound holds what references of the current question were found to mean.
 	bound map[boundKey]boundReference
 	// asks is set while files that are not read may be asked for.
@@ -72,11 +74,25 @@ var _ origins = (*Stored)(nil)
 
 // NewStored reads what is stored of the listed files. Partial says that the
 // listing can lack files.
-func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, version string, files []File, partial bool, visible func(File) bool) (*Stored, error) {
+func (src *Source) NewStored(ctx context.Context, facts *filefacts.Reader, files []File, partial bool) (*Stored, error) {
+	layout, err := src.layoutFrom(ctx, files, true, &src.liveReleases)
+	if err != nil {
+		return nil, err
+	}
+	// Layout reads manifests independently of syntax. An unread manifest
+	// cannot supply a stale digest to that read.
+	for _, f := range files {
+		if IsManifest(f.Path) && facts.Unread.Has(f.Path) {
+			facts.Unread.Read(f.Path)
+		}
+	}
+	files = sources(files)
+	id, version, visible := src.id, src.version, src.visible()
 	s := &Stored{
-		facts: facts, root: fingerprint(id.RootID, id.Visibility, id.SnapshotID, version), partial: partial, layout: layoutOf(files),
+		facts: facts, root: fingerprint(id.RootID, id.Visibility, id.SnapshotID, version), partial: partial, layout: layout,
 		byPath: make(map[string]*storedFile, len(files)), byID: make(map[int64]*storedFile, len(files)), modules: make(map[namespace][]*storedFile, len(files)),
 		members: map[memberKey][]decl{}, forwards: map[memberKey]*filefacts.Forward{}, packages: map[string][]decl{}, goFuncs: map[string][]storedFunction{},
+		goFiles: map[string][]goFile{}, swift: map[string][]decl{},
 	}
 	for _, f := range files {
 		file := &storedFile{File: f, problem: notRead}
@@ -100,6 +116,9 @@ func NewStored(ctx context.Context, facts *filefacts.Reader, id Identity, versio
 	}
 	unread := map[string][]string{}
 	for _, file := range s.files {
+		if layout.unknownPackage(file.File) {
+			file.problem, file.unread, file.loss = "inventory_partial", false, pythonPathLoss(file.Path)
+		}
 		s.place(file)
 		if file.unread {
 			unread[file.searchSet()] = append(unread[file.searchSet()], file.Path)
@@ -189,10 +208,23 @@ func (s *Stored) place(file *storedFile) {
 	if file.problem != "" && !file.unread {
 		return
 	}
+	if file.problem == "" {
+		switch file.Lang {
+		case "go":
+			if file.head.Header != "" {
+				dir := path.Dir(file.Path)
+				s.goFiles[dir] = append(s.goFiles[dir], goFile{path: file.Path, pkg: file.head.Header})
+			}
+		case "swift":
+			if pkg := s.layout.swiftTarget(file.Path); pkg != "" {
+				s.swift[pkg] = append(s.swift[pkg], decl{file: file.Path})
+			}
+		}
+	}
 	file.prefix = filePrefix(s.root, file.File)
 	names := s.layout.moduleNames(file.File)
 	file.module = names[0]
-	for _, name := range names {
+	for _, name := range s.layout.moduleKeys(file.File) {
 		key := moduleKey(file.Lang, name)
 		s.modules[key] = append(s.modules[key], file)
 	}
@@ -216,8 +248,8 @@ func (file *storedFile) decl(d filefacts.Decl) decl {
 	n := Node{Kind: d.Node.Kind, Parent: d.Parent, Start: d.Start, End: d.End, Line: d.Line, Column: d.Column}
 	out := decl{
 		id: nodeID(file.prefix, d.Index, n), file: file.Path, index: d.Index, node: n, kind: d.Kind, name: d.Name,
-		qualified: qualify(file.File, file.module, d.Index, d.Qualified), exported: d.Exported, static: d.Static, direct: d.Direct,
-		params: paramShape{count: d.Shape.Count, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)},
+		qualified: qualify(file.File, file.module, d.Index, d.Qualified), reach: d.Reach, static: d.Static, direct: d.Direct,
+		params: paramShape{count: d.Shape.Count, special: d.Shape.Special, labels: d.Shape.Labels, literal: d.Shape.Literal, exact: d.Shape.Exact, optional: uint8(d.Shape.Optional)},
 	}
 	if d.Index == 0 {
 		out.name = out.qualified
@@ -244,13 +276,16 @@ func (s *Stored) moduleOrigins(lang, module, name string) ([]decl, certainty, st
 	if module == "" {
 		return nil, certain, ""
 	}
-	if set, leftOut := s.leftOut.moduleLeftOut(lang, module, name); leftOut {
-		return nil, uncertainLeftOut, set
-	}
 	files := s.modules[moduleKey(lang, module)]
 	files = files[:min(len(files), MaxCandidates+1)]
 	if s.asked(files...) {
 		return nil, uncertainLeftOut, module
+	}
+	if len(files) > 1 {
+		return nil, uncertainAmbiguous, ""
+	}
+	if set, leftOut := s.leftOut.moduleLeftOut(lang, module, name); leftOut {
+		return nil, uncertainLeftOut, set
 	}
 	var matched []decl
 	for _, file := range files {
@@ -259,9 +294,6 @@ func (s *Stored) moduleOrigins(lang, module, name string) ([]decl, certainty, st
 		}
 		// The first declaration of a file is the module itself.
 		matched = append(matched, decl{file: file.Path})
-	}
-	if len(matched) > 1 {
-		return nil, uncertainAmbiguous, ""
 	}
 	return matched, certain, ""
 }
@@ -272,6 +304,9 @@ func (s *Stored) packageOrigins(lang, pkg, name string) ([]decl, certainty, stri
 	}
 	if set, leftOut := s.leftOut.packageLeftOut(lang, pkg, name); leftOut {
 		return nil, uncertainLeftOut, set
+	}
+	if lang == "swift" {
+		return s.swift[pkg], certain, ""
 	}
 	found, ok := s.packages[pkg]
 	if !ok {
@@ -300,20 +335,11 @@ func (s *Stored) goPackage(dir string) ([]goFile, certainty, string) {
 	if set, leftOut := s.leftOut.goDirLeftOut(dir, goClause); leftOut {
 		return nil, uncertainLeftOut, set
 	}
-	var out []goFile
-	for _, file := range s.files {
-		if file.Lang != "go" || path.Dir(file.Path) != dir || file.problem != "" {
-			continue
-		}
-		if file.head.Header != "" {
-			out = append(out, goFile{path: file.Path, pkg: file.head.Header})
-		}
-	}
-	return out, certain, ""
+	return s.goFiles[dir], certain, ""
 }
 
-func (s *Stored) originStars(origin decl) []string {
-	return nil
+func (s *Stored) originStars(origin decl) []filefacts.Star {
+	return s.byPath[origin.file].head.Stars
 }
 
 func (s *Stored) goPackageFunctions(dir, pkg, name string) ([]decl, certainty, string) {
@@ -374,7 +400,7 @@ func (s *Stored) originReexport(origin decl, name string) (reexport, bool) {
 	if found == nil {
 		return reexport{}, false
 	}
-	return reexport{invalid: found.Invalid, module: found.Module, name: found.Name}, true
+	return reexport{reach: found.Reach, invalid: found.Invalid, module: found.Module, name: found.Name}, true
 }
 
 func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, string) {
@@ -393,9 +419,13 @@ func (s *Stored) pythonModuleKind(module string) (pythonModule, certainty, strin
 
 func (file *storedFile) deferred(ref *filefacts.Reference) deferredRef {
 	kind := deferredKind(ref.Kind)
+	lang := file.Lang
+	if kind == deferImport {
+		lang = importLang(file.File)
+	}
 	return deferredRef{
-		kind: kind, runs: ref.Runs, lang: file.Lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
-		relative: ref.Relative, written: kind == deferModulePath,
+		kind: kind, runs: ref.Runs, lang: lang, module: ref.Module.Name, name: ref.Name, dir: path.Dir(file.Path), pkg: ref.Package,
+		relative: ref.Relative, written: ref.Written,
 		args: argShape{count: ref.Arguments.Count, labels: ref.Arguments.Labels, literal: ref.Arguments.Literal, exact: ref.Arguments.Exact},
 	}
 }
@@ -511,7 +541,14 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 		n := Node{Kind: site.Kind, Parent: site.Parent, Start: site.Start, End: site.End, Line: site.Line, Column: site.Column}
 		at := callPlace{file: file.File, id: nodeID(file.prefix, site.Index, n), node: n, owner: decls[site.Owner]}
 		if !found {
-			a.leaveOpen(at, site.Spelling, meant.options, meant.basis, &remaining)
+			if site.Via != nil {
+				meant.through = storedNodeID(file, site.Via.Node)
+				meant.member = site.Via.Member
+				if site.Via.Path != "" && namesModuleAt(s, file.File, site.Via.Path) {
+					meant.member = site.Via.Child
+				}
+			}
+			a.leaveOpen(at, site.Spelling, meant.options, meant.basis, &remaining, meant.through, meant.qualifier, meant.member)
 			continue
 		}
 		var returned any
@@ -525,13 +562,15 @@ func (s *Stored) calls(a *analysis, file *storedFile, q *storedQuestion) {
 // boundKey is everything that decides what a reference means.
 type boundKey struct {
 	kind                                             deferredKind
-	relative                                         bool
+	relative, test, written                          bool
 	runs, lang, module, name, dir, pkg, args, caller string
 }
 
 type boundReference struct {
-	options []decl
-	basis   relation.UnresolvedCallReason
+	options           []decl
+	basis             relation.UnresolvedCallReason
+	through           any
+	qualifier, member string
 }
 
 // maxBound limits the references that a question remembers.
@@ -539,13 +578,12 @@ const maxBound = 1 << 16
 
 func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference) boundReference {
 	ref := file.deferred(&stored)
-	key := boundKey{kind: ref.kind, relative: ref.relative, runs: ref.runs, lang: ref.lang, module: ref.module, name: ref.name, pkg: ref.pkg}
+	key := boundKey{kind: ref.kind, relative: ref.relative, written: ref.written, runs: ref.runs, lang: ref.lang, module: ref.module, name: ref.name, pkg: ref.pkg}
 	switch ref.kind {
 	case deferGoPackage:
 		key.dir = ref.dir
-	case deferPythonChild:
-		key.caller = file.module
-	case deferImport, deferModulePath, deferGoImport:
+		key.test = isGoTest(file.Path)
+	case deferPythonChild, deferImport, deferModulePath, deferGoImport, deferNamed:
 		key.caller = file.Path
 	}
 	if has(narrowedByArguments, ref.lang) {
@@ -553,13 +591,63 @@ func (s *Stored) bind(a *analysis, file *storedFile, stored filefacts.Reference)
 	}
 	found, ok := s.bound[key]
 	if !ok {
-		found.options, found.basis = bindDeferred(s, a.noteLeftOut, caller{path: file.Path, module: file.module}, ref)
+		from := caller{path: file.Path, module: file.module}
+		var imports []filefacts.Import
+		if ref.kind == deferGoImport && ref.module == "" {
+			var err error
+			imports, err = s.facts.Imports(file.id)
+			if err != nil {
+				s.fail(err)
+				return boundReference{}
+			}
+			for _, imp := range imports {
+				if imp.Problem == "" && imp.Alias == "" {
+					from.goImports = append(from.goImports, implicitGoImport{path: imp.Module.Name, node: imp.Index})
+				}
+			}
+		}
+		found.options, found.basis = bindDeferred(s, a.noteLeftOut, from, ref)
+		if ref.kind == deferGoImport && ref.module == "" && !proven(found.options, found.basis) {
+			index, qualifier, member := goRoute(s, from, ref, func(name string) bool {
+				return s.goDeclares(file, name)
+			})
+			found.qualifier, found.member = qualifier, member
+			for _, imp := range imports {
+				if imp.Index == index {
+					found.through = storedNodeID(file, imp.Node)
+					break
+				}
+			}
+		}
 		if len(s.bound) >= maxBound {
 			clear(s.bound)
 		}
 		s.bound[key] = found
 	}
 	return found
+}
+
+func storedNodeID(file *storedFile, n filefacts.Node) string {
+	return nodeID(file.prefix, n.Index, Node{Kind: n.Kind, Parent: n.Parent, Start: n.Start, End: n.End})
+}
+
+func (s *Stored) goDeclares(file *storedFile, name string) bool {
+	for _, f := range s.goFiles[path.Dir(file.Path)] {
+		if f.pkg != file.head.Header {
+			continue
+		}
+		decls, err := s.facts.Decls(s.byPath[f.path].id)
+		if err != nil {
+			s.fail(err)
+			return false
+		}
+		for _, d := range decls {
+			if d.Index != 0 && d.Scope == 0 && d.Name == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {
@@ -580,68 +668,34 @@ func (s *Stored) imports(a *analysis, file *storedFile, q *storedQuestion) {
 			gap(imp.Problem)
 			continue
 		}
-		s.asks = q.imports(imp)
-		module, target, reason := s.importTarget(file, imp)
-		if q.Module != "" && module != q.Module {
-			continue
+		s.asks = q.imports(imp) || has(webLanguages, file.Lang) && s.layout.web.locate(file.Path, imp.Module.Name).module == q.Module
+		row := s.importTarget(file, imp)
+		if q.Module == "" || row.module == q.Module {
+			row.emit(a, file.File, id, n, gap)
 		}
-		resolution := "resolved"
-		switch reason {
-		case "":
-		case "ambiguous_import":
-			resolution = "ambiguous"
-			gap(reason)
-		default:
-			resolution = "unresolved"
-			gap(reason)
-		}
-		a.emit("imports", id, file.Path, int64(n.Line), module, imp.Name, nullable(imp.Alias), nullable(target), nil, resolution)
 	}
 }
 
-// importTarget is the name of the imported module, and the file it is in or
-// the reason why none is known.
-func (s *Stored) importTarget(file *storedFile, imp filefacts.Import) (module, target, reason string) {
-	if file.Lang == "proto" {
-		if s.byPath[imp.Module.Name] == nil || s.byPath[imp.Module.Name].problem != "" {
-			return imp.Module.Name, "", "missing_import"
+func (s *Stored) importTarget(file *storedFile, imp filefacts.Import) importResult {
+	module := imp.Module.Name
+	switch file.Lang {
+	case "go":
+		return goImportRow(s, file.File, module, imp.Alias, nil)
+	case "proto":
+		if s.byPath[module] == nil || s.byPath[module].problem != "" {
+			return importResult{module: module, gap: "missing_import"}
 		}
-		return imp.Module.Name, imp.Module.Name, ""
+		return importResult{module: module, target: module}
 	}
-	lookup := s.moduleOrigins
-	if moduleIdentityOf(file.Lang).declared() {
-		lookup = s.packageOrigins
-	}
-	ref := moduleOf(imp.Module)
-	if has("rust cairo", file.Lang) && imp.Name != "" && !imp.Local {
-		// A path can name a module or a member of one.
-		whole := ref.member(imp.Name)
-		if name, _ := s.layout.place(file.File, whole); name != "" && namesModule(lookup(file.Lang, name, "")) {
-			ref, imp.Name = whole, ""
-		}
-	}
-	module, ok := s.layout.place(file.File, ref)
 	if imp.Local {
-		if module == "" {
-			module = imp.Name
+		return importResult{module: module, name: imp.Name, alias: imp.Alias, target: file.Path}
+	}
+	if has(crateLanguages, file.Lang) && imp.Name != "" {
+		full := joinDots(module, imp.Name)
+		if namesModuleAt(s, file.File, full) {
+			module, imp.Name = full, ""
 		}
-		if imp.Invalid {
-			return module, "", "unresolved_import"
-		}
-		return module, file.Path, ""
 	}
-	if module == "" {
-		return imp.Name, "", "unresolved_import"
-	}
-	matched, cert, _ := lookup(file.Lang, module, "")
-	if !ok || imp.Invalid {
-		matched = nil
-	}
-	switch {
-	case cert == certain && len(matched) == 1:
-		return module, matched[0].file, ""
-	case cert == uncertainAmbiguous || len(matched) > 1:
-		return module, "", "ambiguous_import"
-	}
-	return module, "", "unresolved_import"
+	matched, cert, to := locateImport(s, file.File, module)
+	return importedModule(module, imp.Name, imp.Alias, matched, cert, to)
 }

@@ -190,9 +190,9 @@ func (r *reach) indexFile(f File) error {
 			return err
 		}
 	}
-	pkg, pkgs, goFns := extractDocNamespaces(d)
+	pkg := d.packageName
+	pkgs, goFns := extractDocNamespaces(d)
 	if d.unit.file.Lang == "go" && pkg != "" {
-		d.packageName = pkg
 		dir := path.Dir(d.unit.file.Path)
 		r.goFiles[dir] = append(r.goFiles[dir], goFile{d.unit.file.Path, pkg, d.ids[0]})
 		for _, g := range goFns {

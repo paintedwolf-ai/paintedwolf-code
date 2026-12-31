@@ -220,15 +220,14 @@ func hasAttribute(u *unit, i int, name string) bool {
 	return false
 }
 
-// rustMacroExported reports a macro that a use declaration beside it gives a
-// path.
-func rustMacroExported(u *unit, i int, name string) bool {
+// A use beside a macro gives it a path with the reach of that use.
+func rustMacroReach(u *unit, i int, name string) string {
 	for j := u.next[i]; j != 0; j = u.next[j] {
-		if u.nodes[j].Kind == "use_declaration" && strings.HasPrefix(u.raw(j), "pub") && u.name(u.field(j, "argument")) == name {
-			return true
+		if u.nodes[j].Kind == "use_declaration" && u.name(u.field(j, "argument")) == name {
+			return u.crateReach(j)
 		}
 	}
-	return false
+	return ""
 }
 
 // macroCallee is the name of a Julia macro call, and the module written before

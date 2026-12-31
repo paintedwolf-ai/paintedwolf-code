@@ -197,9 +197,6 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 			return nil, relation.ReasonWildcardImport
 		}
 		web := has(webLanguages, d.unit.file.Lang)
-		if web && d.definitions[f.owner].kind == "class" {
-			continue
-		}
 		if f.unsettled(head) {
 			return nil, relation.ReasonAmbiguousTarget
 		}
@@ -264,10 +261,10 @@ func (d *document) lookup(i int, target string, c *callReference) ([]decl, relat
 		return lookupCratePath(d, i, target, c)
 	}
 	if runs != callform.Function {
-		c.deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, module: d.module, name: target}
+		c.deferred = deferredRef{kind: deferNamed, runs: runs, lang: d.unit.file.Lang, relative: !qualified, name: target}
 		if qualified {
 			// Textual scope holds only names written without a path.
-			c.deferred.module, c.deferred.name = "", target[strings.LastIndexByte(target, '.')+1:]
+			c.deferred.name = target[strings.LastIndexByte(target, '.')+1:]
 		}
 	}
 	return nil, undeclared(runs)
@@ -324,7 +321,7 @@ func (d *document) lookupImport(imp imported, i int, suffix string, qualified bo
 		}
 		return nil, relation.ReasonImportBinding
 	}
-	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: importLang(d), module: imp.module, name: name}
+	c.deferred = deferredRef{kind: deferImport, runs: d.runs(i), lang: importLang(d.unit.file), module: imp.module, name: name}
 	return nil, relation.ReasonImportBinding
 }
 
@@ -339,7 +336,7 @@ func (d *document) lookupPath(imp imported, runs, name string, qualified bool, c
 	if imp.name != "" {
 		full += "." + imp.name
 	}
-	ref := deferredRef{kind: deferModulePath, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
+	ref := deferredRef{kind: deferModulePath, relative: !qualified, runs: runs, lang: d.unit.file.Lang, module: full, name: name}
 	if !qualified {
 		cut := strings.LastIndexByte(full, '.')
 		if cut < 0 {
@@ -426,8 +423,9 @@ func (d *document) invoke(i int) {
 	r.emit("edges", owner.id(), dec.id, relation.EdgeInvokes, "proven", d.ids[i])
 	r.emit("edges", d.ids[i], dec.id, relation.EdgeResolves, "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
+		fixed, complete := d.mappedArgs(i, dec, site.args)
 		if b, ok := d.analysis.bindingOf(dec); ok {
-			d.connect(i, b, site.args)
+			d.connect(i, b, site.args, fixed, complete)
 		}
 	}
 }
@@ -470,36 +468,32 @@ func (a *analysis) bound(at callPlace, dec decl, returned any, use string) {
 	a.emit("calls", at.owner.qualified, dec.qualified, at.file.Path, int64(at.node.Line), returned, at.id, at.owner.id, dec.id, int64(at.node.Column), use, at.file.Lang)
 }
 
-// reached is the import that a call goes through, or -1, and the export of it
-// that the call asks for. When the import takes its name from a package that is
-// not here, the call's qualifier is all there is to tell which import it means.
-func (d *document) reached(site callReference) (through int, qualifier, member string) {
-	if site.deferred.kind != deferGoImport || site.deferred.module != "" {
-		return site.through, "", site.member
+// An unaliased Go import gets its name from the package it resolves to.
+// A package-level declaration can shadow the apparent qualifier.
+func goRoute(o origins, from caller, ref deferredRef, declares func(string) bool) (through int, qualifier, member string) {
+	if i := goImportNamed(o, from, ref.pkg); i >= 0 {
+		return i, "", firstSegment(ref.name)
 	}
-	member = firstSegment(site.deferred.name)
-	if i := goImportNamed(d, site.deferred.pkg); i >= 0 {
-		return i, "", member
-	}
-	if goPackageDeclares(d, site.deferred.pkg) {
+	if declares(ref.pkg) {
 		return -1, "", ""
 	}
-	return -1, site.deferred.pkg, member
+	return -1, ref.pkg, firstSegment(ref.name)
 }
 
 func (d *document) unresolved(i int, site callReference, options []decl, basis relation.UnresolvedCallReason) {
 	at := callPlace{file: d.unit.file, id: d.ids[i], node: d.unit.nodes[i], owner: d.decls[d.owner[i]]}
-	through, qualifier, member := d.reached(site)
-	d.analysis.leaveOpenThrough(at, site.target, options, basis, &d.candidateRemaining, d.id(through), qualifier, member)
+	through, qualifier, member := site.through, "", site.member
+	if ref := site.deferred; ref.kind == deferGoImport && ref.module == "" {
+		through, qualifier, member = goRoute(d.analysis.origins, d.caller(), ref, func(name string) bool {
+			return goPackageDeclares(d, name)
+		})
+	}
+	d.analysis.leaveOpen(at, site.target, options, basis, &d.candidateRemaining, d.id(through), qualifier, member)
 }
 
 // leaveOpen records a call that no declaration is proven for. remaining is how
 // many options the file's calls may still list.
-func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int) {
-	a.leaveOpenThrough(at, name, options, basis, remaining, nil, "", "")
-}
-
-func (a *analysis) leaveOpenThrough(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int, through any, qualifier, member string) {
+func (a *analysis) leaveOpen(at callPlace, name string, options []decl, basis relation.UnresolvedCallReason, remaining *int, through any, qualifier, member string) {
 	limit := min(len(options), MaxCandidates, *remaining)
 	*remaining -= limit
 	bounded := len(options) > 1 && limit == len(options) && basis == relation.ReasonLexicalBinding && at.file.Lang == "ql" && len(a.omissions) == 0

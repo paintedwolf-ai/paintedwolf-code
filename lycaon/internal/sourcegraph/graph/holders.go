@@ -72,6 +72,10 @@ func holds(lang, kind string) bool { return holdings[lang].has(kind) }
 // holder reports a node whose declarations have a scope of their own.
 func (u *unit) holder(i int) bool {
 	switch kind := u.nodes[i].Kind; {
+	case kind == "object" && has(webLanguages, u.file.Lang) && commonObject(u, i):
+		// Members of module.exports belong to the module. webVisible keeps
+		// them out of bare-name lookups.
+		return false
 	case !holds(u.file.Lang, kind):
 		return false
 	case kind == "namespace_definition" && u.file.Lang == "cpp":

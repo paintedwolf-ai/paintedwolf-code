@@ -92,7 +92,7 @@ func TestManifestIsPinnedWithItsSource(t *testing.T) {
 			}
 			for name, source := range map[string]*graph.Source{"read": src, "listed": pending} {
 				got, err := source.Load(t.Context(), []string{"calls"})
-				if test.draft != "" {
+				if test.draft != "" || name == "listed" {
 					if !errors.Is(err, graph.ErrRevoked) || got.Tables != nil {
 						t.Fatalf("%s: answered after its manifest was edited: %v %v", name, got.Tables, err)
 					}

@@ -16,8 +16,10 @@ type File struct {
 	DirectProof bool
 	// DirectImports is set when every import of the file is known.
 	DirectImports bool
-	// Header is the package that the start of a broken or unread file declares.
+	// Header is the package declared by the file.
 	Header string
+	// Stars names modules whose exports the file passes on.
+	Stars []Star
 	// Lost holds the words of the text that a broken file's parser could not
 	// read. LostImports is set when that text can bring in names it does not spell.
 	Lost        []string
@@ -49,12 +51,19 @@ type Node struct {
 	Kind                                    string
 }
 
+// Star passes on the reachable names of a module.
+type Star struct {
+	Module string
+	Reach  string
+}
+
 // Decl is a declaration. Qualified is its name within the file.
 type Decl struct {
 	Node
 	Scope                    int
 	Name, Qualified, Kind    string
-	Exported, Static, Direct bool
+	Reach string
+	Static, Direct bool
 	Shape                    Shape
 }
 
@@ -62,6 +71,7 @@ type Decl struct {
 // arguments of a call.
 type Shape struct {
 	Count    int      `json:"n,omitempty"`
+	Special  int      `json:"s,omitempty"`
 	Optional int      `json:"o,omitempty"`
 	Labels   []string `json:"l,omitempty"`
 	Literal  []string `json:"t,omitempty"`
@@ -69,7 +79,7 @@ type Shape struct {
 }
 
 func (s Shape) empty() bool {
-	return s.Count == 0 && s.Optional == 0 && len(s.Labels) == 0 && len(s.Literal) == 0 && !s.Exact
+	return s.Count == 0 && s.Special == 0 && s.Optional == 0 && len(s.Labels) == 0 && len(s.Literal) == 0 && !s.Exact
 }
 
 // Module is a module as a reference to it is written.
@@ -96,6 +106,16 @@ type Site struct {
 	Reason            string
 	// Options are the positions in Decls of the declarations it can mean.
 	Options []int
+	// Via records an explicit import. An implicit Go package name
+	// is resolved against the project when the reference is bound.
+	Via *Via
+}
+
+type Via struct {
+	Node
+	Member string
+	// A crate path may turn out to name a module instead of a member.
+	Path, Child string
 }
 
 // Reference is a callee that other files decide, and how many calls of the file
@@ -104,7 +124,7 @@ type Reference struct {
 	Kind                uint8
 	Runs, Name, Package string
 	Module              Module
-	Relative            bool
+	Relative, Written   bool
 	Arguments           Shape
 	Calls               int
 }
@@ -125,7 +145,7 @@ type Import struct {
 // Forward is a name that a module gives out under Alias without declaring it.
 type Forward struct {
 	Scope               int
-	Alias, Module, Name string
+	Alias, Module, Name, Reach string
 	Invalid             bool
 }
 

@@ -219,14 +219,17 @@ func (l sourceLayout) locateCrate(lang, from, written string) importTarget {
 	segs := strings.Split(written, ".")
 	root := l.crateRoot(f)
 	if segs[0] == "crate" {
-		return importTarget{place: placeHere, name: l.crateModule(f, root, segs[1:])}
+		name := l.crateModule(f, root, segs[1:])
+		return importTarget{place: placeHere, name: name, module: name}
 	}
 	at, ok := l.crates.nearest(lang, path.Dir(from))
 	if ok && l.crates.packages[at] == nil {
 		return importTarget{place: placeUnread, name: path.Join(at.dir, crateManifests[lang])}
 	}
 	if !ok {
-		return importTarget{place: placeHere, name: l.crateModule(f, root, segs)}
+		// Without a manifest, a bare crate name says nothing about a
+		// file of that name. Explicit module paths are handled above.
+		return importTarget{}
 	}
 	p := l.crates.packages[at]
 	if dep, ok := p.deps[segs[0]]; ok {
@@ -322,12 +325,15 @@ func useCrateTree(d *document, i, j int, prefix string) {
 	alias := ""
 	switch u.nodes[j].Kind {
 	case "use_wildcard":
-		if d.owner[i] != 0 || !crateReexports(u, i) {
+		if of := u.first[j]; of > 0 && join(u.raw(of)) == "super" && u.nodes[d.owner[i]].Kind == "mod_item" {
+			d.globs[d.owner[i]] = true
+		}
+		if d.owner[i] != 0 || u.useReach(i) == "" {
 			// The names that it brings into this file alone are not looked for.
 			return
 		}
 		if module := crateRelative(d, i, join(u.name(u.first[j]))); module != "" {
-			d.links.stars = append(d.links.stars, module)
+			d.links.star(module, u.useReach(i))
 		}
 		return
 	case "scoped_use_list":
@@ -373,7 +379,7 @@ func useCrateTree(d *document, i, j int, prefix string) {
 	if alias == "" {
 		alias = last
 	}
-	if matched, _, _ := importOrigins(d, full); len(matched) > 0 || cut < 0 {
+	if cut < 0 || localModule(d, full) != nil || !d.analysis.alone && namesModuleAt(d.analysis.origins, u.file, full) {
 		bindNamed(d, i, -1, full, "", alias)
 		return
 	}
@@ -384,26 +390,22 @@ func useCrateTree(d *document, i, j int, prefix string) {
 	bindNamed(d, i, nameNode, full[:cut], last, alias)
 }
 
-// reexports reports a use declaration whose names other modules can import.
-func crateReexports(u *unit, i int) bool {
-	use := i
-	if u.nodes[use].Kind != "use_declaration" {
-		use = u.ancestor(i, "use_declaration")
-	}
-	return use >= 0 && strings.HasPrefix(strings.TrimSpace(u.raw(use)), "pub")
-}
-
 // crateRelative writes a path from the crate, if it starts there or at the
 // module around i. It is empty for a path that leaves the crate.
 func crateRelative(d *document, i int, written string) string {
 	segs := strings.Split(strings.TrimPrefix(written, "::"), "::")
 	if !has("self super", segs[0]) {
+		if isCrateEntry(d.unit.file) && slices.ContainsFunc(d.symbols[symbol{0, segs[0]}], func(b binding) bool {
+			return declaresFile(d.unit, b.index)
+		}) {
+			return "crate." + strings.Join(segs, ".")
+		}
 		return strings.Join(segs, ".")
 	}
 	root := d.analysis.layout.crateRoot(d.unit.file)
 	var cur []string
-	if !d.analysis.layout.startsCrate(d.unit.file) && d.module != "" {
-		cur = strings.Split(d.module, ".")[len(root):]
+	if !d.analysis.layout.startsCrate(d.unit.file) {
+		cur = strings.Split(moduleName(d.unit.file), ".")[len(root):]
 	}
 	var mods []string
 	for owner := d.owner[i]; owner != 0; owner = d.owner[owner] {

@@ -79,6 +79,7 @@ func (v *DatabaseView) confirmFacts(ctx context.Context) error {
 }
 
 func (v *DatabaseView) readFacts(ctx context.Context, q graph.FactQuestion, read func([]graph.File, bool, *filefacts.Reader) error) error {
+	v.reads = graph.ReadsPath
 	v.ensureScope()
 	if err := v.ignored.Err(); err != nil {
 		return err
@@ -106,7 +107,7 @@ func (v *DatabaseView) readFacts(ctx context.Context, q graph.FactQuestion, read
 				return progress
 			}
 		}
-		files, partial, err := v.storedFiles(s)
+		files, partial, err := v.storedFiles(ctx, s)
 		if err != nil {
 			return err
 		}
@@ -167,7 +168,7 @@ func (v *DatabaseView) factQuery() (sourcecatalog.DeclarationQuery, declindex.Fa
 		ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
 		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
 		Extractor: projectsource.DefaultDeclarationExtractor(),
-		Admits:    func(name string) bool { return v.admits(scanSelection{}, name, false) && !filekind.NamesOther(name) },
+		Admits:    func(name string) bool { return v.admits(scanSelection{}, name, false) && (graph.IsManifest(name) || !filekind.NamesOther(name)) },
 	}, declindex.FactQuery{
 		AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
 		AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
@@ -184,7 +185,6 @@ func (v *DatabaseView) fillFacts(ctx context.Context) (*declindex.Fill, bool) {
 
 func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error) {
 	drafts := v.selectDrafts(scanSelection{})
-	delete(drafts, "go.mod")
 	texts := make(map[string][]byte, len(drafts))
 	if len(drafts) == 0 {
 		return texts, nil
@@ -215,7 +215,7 @@ func (v *DatabaseView) draftText(ctx context.Context) (map[string][]byte, error)
 }
 
 // storedFiles applies the rule of takes to what is stored.
-func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File, partial bool, err error) {
+func (v *DatabaseView) storedFiles(ctx context.Context, s declindex.FactSnapshot) (files []graph.File, partial bool, err error) {
 	heads, err := s.Reader.Heads()
 	if err != nil {
 		return nil, false, err
@@ -224,12 +224,34 @@ func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File
 	for i := range heads {
 		stored[heads[i].Path] = &heads[i]
 	}
+	root, err := v.pinned.open()
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
 	partial = s.Partial
 	for _, f := range s.Files {
+		taken, err := v.takes(ctx, scanSelection{}, f.Path)
+		if err != nil {
+			return nil, false, err
+		}
+		if !taken {
+			continue
+		}
 		file := graph.File{Path: f.Path, Digest: f.Digest}
 		switch head := stored[f.Path]; {
-		case f.Path == "go.mod":
-			continue
+		case graph.IsManifest(f.Path):
+			item, added, err := v.pin(ctx, root, f.Path)
+			if err != nil {
+				return nil, false, err
+			}
+			if added {
+				v.files[f.Path] = item
+			}
+			if item == nil || f.Digest != "" && f.Digest != item.file.Digest {
+				return nil, false, graph.ErrRevoked
+			}
+			file = item.file
 		case s.Reader.Unread.Has(f.Path):
 			// Only its text can tell the language of some files.
 			if file.Lang = filekind.LanguageForPath(f.Path); file.Lang == "" {
@@ -241,7 +263,7 @@ func (v *DatabaseView) storedFiles(s declindex.FactSnapshot) (files []graph.File
 			file.Lang = filekind.LanguageForPath(f.Path)
 			partial = partial || file.Lang == ""
 		}
-		if file.Lang == "" {
+		if file.Lang == "" && !graph.IsManifest(f.Path) {
 			continue
 		}
 		if len(files) >= v.fileCap() {

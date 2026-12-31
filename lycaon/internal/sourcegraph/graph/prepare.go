@@ -79,6 +79,9 @@ func (s *Source) analyze(ctx context.Context, want demand) error {
 			return err
 		}
 	}
+	if selected, ok := s.view.(overlay); ok {
+		a.prefix = selected.prefix
+	}
 	a.unreadManifests()
 	for rel := range request {
 		a.rows[rel] = nil
@@ -139,6 +142,10 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 	}
 	root := fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version)
 	for ord, f := range s.inventory {
+		if a.layout.unknownPackage(f) {
+			a.omitWithLoss(f, "inventory_partial", pythonPathLoss(f.Path))
+			continue
+		}
 		e := inputs[ord].entry
 		if e == nil {
 			a.omit(f, inputs[ord].reason)

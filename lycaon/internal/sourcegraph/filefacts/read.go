@@ -45,10 +45,10 @@ func (p packed) Scan(v any) error {
 }
 
 const (
-	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open"
-	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.flags, d.shape FROM fact_decls d
+	fileColumns = "id, path, lang, size, problem, nodes, sites, python, flags, header, lost, gaps, open, stars"
+	declSelect  = `SELECT d.file, d.slot, d.idx, d.parent, d.start, d.stop, d.line, d.col, t.name, d.scope, n.name, q.name, k.name, d.reach, d.flags, d.shape FROM fact_decls d
  JOIN fact_names t ON t.id=d.node JOIN fact_names n ON n.id=d.name JOIN fact_names q ON q.id=d.qualified JOIN fact_names k ON k.id=d.kind`
-	siteSelect = `SELECT s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, l.name, u.name, s.target, s.ref, s.flags, r.name, s.options FROM fact_sites s
+	siteSelect = `SELECT s.idx, s.parent, s.start, s.stop, s.line, s.col, t.name, s.owner, l.name, u.name, s.target, s.ref, s.flags, r.name, s.options, s.via FROM fact_sites s
  JOIN fact_names t ON t.id=s.node JOIN fact_names l ON l.id=s.spelling JOIN fact_names u ON u.id=s.use JOIN fact_names r ON r.id=s.reason WHERE s.file=?`
 	refSelect = `SELECT r.calls, r.flags, x.name, m.name, r.own, n.name, p.name, r.arguments FROM fact_refs r JOIN fact_names x ON x.id=r.runs
  JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name JOIN fact_names p ON p.id=r.package WHERE r.file=? ORDER BY r.ord`
@@ -59,7 +59,7 @@ const (
 func scanFile(row interface{ Scan(...any) error }) (Head, error) {
 	var f Head
 	var flags int
-	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}, packed{&f.Open}); err != nil {
+	if err := row.Scan(&f.ID, &f.Path, &f.Lang, &f.Size, &f.Problem, &f.Nodes, &f.Calls, &f.Python, &flags, &f.Header, packed{&f.Lost}, packed{&f.Gaps}, packed{&f.Open}, packed{&f.Stars}); err != nil {
 		return f, err
 	}
 	f.DirectImports = flags&fileDirectImports != 0
@@ -69,14 +69,14 @@ func scanFile(row interface{ Scan(...any) error }) (Head, error) {
 
 func scanDecl(rows *sql.Rows) (file int64, slot int, d Decl, err error) {
 	var flags int
-	err = rows.Scan(&file, &slot, &d.Index, &d.Parent, &d.Start, &d.End, &d.Line, &d.Column, &d.Node.Kind, &d.Scope, &d.Name, &d.Qualified, &d.Kind, &flags, packed{&d.Shape})
-	d.Exported, d.Static, d.Direct = flags&declExported != 0, flags&declStatic != 0, flags&declDirect != 0
+	err = rows.Scan(&file, &slot, &d.Index, &d.Parent, &d.Start, &d.End, &d.Line, &d.Column, &d.Node.Kind, &d.Scope, &d.Name, &d.Qualified, &d.Kind, &d.Reach, &flags, packed{&d.Shape})
+	d.Static, d.Direct = flags&declStatic != 0, flags&declDirect != 0
 	return file, slot, d, err
 }
 
 func scanSite(rows *sql.Rows) (s Site, err error) {
 	var flags int
-	err = rows.Scan(&s.Index, &s.Parent, &s.Start, &s.End, &s.Line, &s.Column, &s.Kind, &s.Owner, &s.Spelling, &s.Use, &s.Target, &s.Reference, &flags, &s.Reason, packed{&s.Options})
+	err = rows.Scan(&s.Index, &s.Parent, &s.Start, &s.End, &s.Line, &s.Column, &s.Kind, &s.Owner, &s.Spelling, &s.Use, &s.Target, &s.Reference, &flags, &s.Reason, packed{&s.Options}, packed{&s.Via})
 	if flags&siteUnknownUse == 0 {
 		returned := flags&siteReturned != 0
 		s.Returned = &returned
@@ -88,6 +88,7 @@ func scanReference(rows *sql.Rows) (r Reference, err error) {
 	var flags int
 	err = rows.Scan(&r.Calls, &flags, &r.Runs, &r.Module.Name, &r.Module.Own, &r.Name, &r.Package, packed{&r.Arguments})
 	r.Kind, r.Module.From, r.Relative = uint8(flags&(refAnchor-1)), uint8(flags>>refKindBits&7), flags&refRelative != 0
+	r.Written = flags&refWritten != 0
 	return r, err
 }
 
@@ -131,10 +132,10 @@ func Load(ctx context.Context, q Queryer, path string) (*File, error) {
 		}, importSelect+" WHERE i.file=? ORDER BY i.ord", id),
 		each(ctx, q, func(rows *sql.Rows) error {
 			var r Forward
-			err := rows.Scan(&r.Scope, &r.Alias, &r.Module, &r.Name, &r.Invalid)
+			err := rows.Scan(&r.Scope, &r.Alias, &r.Module, &r.Name, &r.Invalid, &r.Reach)
 			f.Forwards = append(f.Forwards, r)
 			return err
-		}, `SELECT r.scope, a.name, m.name, n.name, r.invalid FROM fact_forwards r
+		}, `SELECT r.scope, a.name, m.name, n.name, r.invalid, r.reach FROM fact_forwards r
  JOIN fact_names a ON a.id=r.alias JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name WHERE r.file=? ORDER BY r.ord`, id),
 		each(ctx, q, func(rows *sql.Rows) error {
 			var p Package
@@ -290,8 +291,8 @@ func (r *Reader) GoFunctions(name string) (out []Placed, err error) {
 func (r *Reader) Forward(file int64, scope int, alias string) (found *Forward, err error) {
 	err = r.each(func(rows *sql.Rows) error {
 		found = &Forward{Scope: scope, Alias: alias}
-		return rows.Scan(&found.Module, &found.Name, &found.Invalid)
-	}, `SELECT m.name, n.name, r.invalid FROM fact_forwards r JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name
+		return rows.Scan(&found.Module, &found.Name, &found.Invalid, &found.Reach)
+	}, `SELECT m.name, n.name, r.invalid, r.reach FROM fact_forwards r JOIN fact_names m ON m.id=r.module JOIN fact_names n ON n.id=r.name
  WHERE r.file=? AND r.scope=? AND r.alias=`+nameID, file, scope, alias)
 	return found, err
 }

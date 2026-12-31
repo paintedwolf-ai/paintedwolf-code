@@ -116,6 +116,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		unnamed: map[int]string{}, following: map[int]int{}, globs: map[int]bool{},
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, decls: map[int]decl{}, symbols: map[symbol][]binding{}, links: newModuleBindings(), parameters: map[int][]int{}, returns: map[int][]int{}}
 	d.circuit.doc = d
+	d.packageName = documentPackage(u)
 	a.docs = append(a.docs, d)
 	a.docByPath[u.file.Path] = d
 	if !a.alone {
@@ -146,7 +147,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		tags[[2]int{tag.Start, tag.End}] = tag
 	}
 	var pointers pointerBuilder
-	if u.file.Lang == "json" && a.request["nodes"] {
+	if a.request.jsonPointers(u) {
 		pointers = pointerBuilder{keys: map[symbol]bool{}, items: map[int]int{}, remaining: pointerQuota(u)}
 	}
 	var dartBodies map[int]int
@@ -175,7 +176,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.holdUnnamed(i)
 		}
 		d.follow(i)
-		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
+		if i != 0 && pointers.keys != nil {
 			d.names[i] = pointers.pointer(d, i)
 		}
 		if i != 0 && d.unit.file.Lang == "json" && a.request["edges"] && has("object array", d.unit.nodes[v.Parent].Kind) {
@@ -319,7 +320,7 @@ func (d *document) define(i int, kind, name, qualified string, at place) {
 		kind:      kind,
 		name:      name,
 		qualified: qualified,
-		exported:  d.unit.staticExported(i, name),
+		reach:     d.unit.reach(i, name),
 		static:    isStatic(d.unit, i),
 		direct:    childFunction(v, kind),
 		params:    d.unit.paramShape(i, kind),

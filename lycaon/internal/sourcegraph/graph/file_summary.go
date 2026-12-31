@@ -22,7 +22,7 @@ type summaryDecl struct {
 	name      string
 	qualified string
 	kind      string
-	exported  bool
+	reach     string
 	static    bool
 	direct    bool
 	params    paramShape
@@ -39,6 +39,7 @@ type goFuncExport struct {
 }
 
 type reexportEntry struct {
+	reach string
 	scope   int
 	alias   string
 	invalid bool
@@ -154,9 +155,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		ref.name = strings.Clone(ref.name)
 		m.exports.modified = append(m.exports.modified, ref)
 	}
-	if d.unit.file.Lang == "python" {
-		d.finalizePythonExports()
-	}
+	d.finalizeExports()
 	for i, n := range d.unit.nodes {
 		if dec, ok := d.decls[i]; ok {
 			slots[i] = len(m.exports.decls)
@@ -166,17 +165,15 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 				name:      strings.Clone(dec.name),
 				qualified: strings.Clone(dec.qualified),
 				kind:      strings.Clone(dec.kind),
-				exported:  dec.exported,
+				reach:     dec.reach,
 				static:    dec.static,
 				direct:    dec.direct,
 				params:    dec.params,
 			})
 		}
 	}
-	pkg, pkgs, goFns := extractDocNamespaces(d)
-	if d.unit.file.Lang == "go" && pkg != "" {
-		d.packageName = pkg
-	}
+	pkg := d.packageName
+	pkgs, goFns := extractDocNamespaces(d)
 	for _, p := range pkgs {
 		m.exports.packages = append(m.exports.packages, packageExport{name: strings.Clone(p.name), index: p.index})
 	}
@@ -194,7 +191,7 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 		m.exports.reexports = append(m.exports.reexports, reexportEntry{
 			scope:   k.scope,
 			alias:   strings.Clone(k.name),
-			invalid: imp.invalid,
+			invalid: imp.invalid, reach: imp.reach,
 			module:  strings.Clone(imp.module),
 			name:    strings.Clone(imp.name),
 		})

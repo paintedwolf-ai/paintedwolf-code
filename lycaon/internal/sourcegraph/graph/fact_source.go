@@ -74,7 +74,7 @@ func (s *Source) answerFrom(ctx context.Context, tables []string, files []File, 
 		return err
 	}
 	s.inventoryDigest = digest
-	stored, err := NewStored(ctx, facts, s.id, s.version, files, partial, s.visible())
+	stored, err := s.NewStored(ctx, facts, files, partial)
 	if err != nil {
 		return err
 	}
@@ -83,9 +83,9 @@ func (s *Source) answerFrom(ctx context.Context, tables []string, files []File, 
 		out[table] = nil
 	}
 	out["snapshot"] = nil
-	out.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
+	out.add("snapshot", s.snapshotRow(ctx)...)
 	if slices.Contains(tables, "capabilities") {
-		capabilities(out)
+		s.addCapabilities(ctx, out)
 	}
 	asked := slices.DeleteFunc(slices.Clone(tables), func(t string) bool { return t == "snapshot" || t == "capabilities" })
 	err = stored.Answer(s.answer.asked, asked, func(part map[string][][]any) error {

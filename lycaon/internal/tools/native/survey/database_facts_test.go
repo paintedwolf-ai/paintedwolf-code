@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -34,6 +36,8 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 		writeSurveyFixtureFile(t, root, f.path, []byte(f.text))
 	}
 	writeSurveyFixtureFile(t, root, "build/step.py", []byte("from lib import price\ndef step(): return price(1)\n"))
+	writeSurveyFixtureFile(t, root, "go.mod", []byte("module example.org/app\ngo 1.25.0\nrequire example.org/lib v1.2.3\n"))
+	writeSurveyFixtureFile(t, root, "app.go", []byte("package app\nimport \"example.org/lib\"\nfunc Price() int { return lib.Price() }\n"))
 	writeSurveyFixtureFile(t, root, "lib.py", []byte("def price(n): return n\n"))
 	writeSurveyFixtureFile(t, root, "src/broken.py", []byte("def whole(): return price(2)\ndef cut(:\n"))
 
@@ -48,15 +52,18 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 	lines := func(rows [][]any) []string {
 		out := make([]string, len(rows))
 		for i, row := range rows {
-			out[i] = fmt.Sprint(row...)
+			out[i] = fmt.Sprintf("%#v", row)
 		}
 		slices.Sort(out)
 		return out
 	}
 	compare := func(step string) {
 		t.Helper()
-		for _, table := range []string{"files", "definitions", "imports", "calls", "unresolved_calls"} {
+		for _, table := range []string{"files", "definitions", "imports", "calls", "unresolved_calls", "call_candidates"} {
 			for _, q := range []relation.Question{{}, {Prefix: "src/"}, {Prefix: "build/"}, {Path: "lib.py"}} {
+				if table == "call_candidates" && q != (relation.Question{}) {
+					continue // Candidates belong to sites and have no path column.
+				}
 				stored, source, _ := scopedSource(t, root, tc)
 				stored.Catalog = catalog
 				got, ok, err := source.LoadQuestion(t.Context(), []string{table}, q)
@@ -65,10 +72,16 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 					t.Fatalf("%s: stored facts do not answer %s for %+v", step, table, q)
 				}
 				_, reading, _ := scopedSource(t, root, tc)
-				want, err := reading.Load(t.Context(), []string{table})
+				want, err := reading.Load(t.Context(), []string{table, "packages"})
 				testutil.FailErr(t, "read "+table, err)
+				if table == "imports" && q == (relation.Question{}) {
+					checkImportPackages(t, got.Tables[table], want.Tables["packages"])
+				}
 				column := pathColumn[table]
 				rows := slices.DeleteFunc(slices.Clone(want.Tables[table]), func(row []any) bool {
+					if q == (relation.Question{}) {
+						return false
+					}
 					path := row[column].(string)
 					return q.Path != "" && path != q.Path || !relation.MatchesPrefix(path, q.Prefix)
 				})
@@ -83,7 +96,7 @@ func TestStoredFactsListWhatTheProjectLists(t *testing.T) {
 	docs.drafts["src/new.py"] = tools.EditorDocumentText{ID: "new", Path: "src/new.py", RootID: "r1", Revision: 1, Text: "from lib import cost\ncost(3)\n", Dirty: true, Absent: true}
 	compare("unsaved")
 	clear(docs.drafts)
-	writeSurveyFixtureFile(t, root, "build/step.py", []byte("def step(): return 1\n"))
+	writeSurveyFixtureFile(t, root, "build/step.py", []byte("import lib\ndef step(): return 1\n"))
 	compare("changed")
 }
 
@@ -96,7 +109,7 @@ func TestFirstReadingSaysHowFarItIs(t *testing.T) {
 	tc.Identity.ProjectID = "p"
 	total := maxUnreadFacts + 1
 	for i := range total {
-		writeSurveyFixtureFile(t, root, fmt.Sprintf("part%d.py", i), []byte("def step(): return 1\n"))
+		writeSurveyFixtureFile(t, root, fmt.Sprintf("part%d.py", i), []byte("import lib\ndef step(): return 1\n"))
 	}
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
@@ -185,6 +198,92 @@ func TestLateReportsKeepStoredFacts(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func checkImportPackages(t *testing.T, imports, packages [][]any) {
+	t.Helper()
+	var requirement any
+	for _, p := range packages {
+		if p[3] == "requires" && p[5] == "example.org/lib" {
+			requirement = p[0]
+		}
+	}
+	if requirement == nil {
+		t.Fatal("missing Go requirement")
+	}
+	var goImport, pythonImport bool
+	for _, row := range imports {
+		switch row[1] {
+		case "app.go":
+			goImport = row[7] == requirement
+		case "build/step.py":
+			pythonImport = row[7] == nil
+		}
+	}
+	if !goImport || !pythonImport {
+		t.Fatalf("imports %v disagree with packages %v", imports, packages)
+	}
+}
+
+// Reading stored declarations, a live path and a cached answer in one command
+// must keep the same file identities even without a watcher.
+func TestStoredAndLiveQuestionsKeepOneGeneration(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	for _, storedFirst := range []bool{true, false} {
+		for _, change := range []string{"none", "rewrite", "remove", "add"} {
+			t.Run(fmt.Sprintf("storedFirst=%t/%s", storedFirst, change), func(t *testing.T) {
+				root := t.TempDir()
+				tc := testfixture.Context(root)
+				tc.Identity.ProjectID = "p"
+				const name = "lib.py"
+				if change != "add" {
+					writeSurveyFixtureFile(t, root, name, []byte("def old(): return 1\n"))
+				}
+				writeSurveyFixtureFile(t, root, "keep.py", []byte("def keep(): return 2\n"))
+				view, source, _ := scopedSource(t, root, tc)
+				view.Catalog = sourcecatalog.New()
+				t.Cleanup(func() { testutil.FailErr(t, "drain catalog", view.Catalog.Drain(context.Background())) })
+				ask := func(stored bool) error {
+					tables := []string{"files"}
+					var snap relation.Snapshot
+					var err error
+					if stored {
+						var ok bool
+						snap, ok, err = source.LoadQuestion(t.Context(), tables, relation.Question{})
+						if err == nil && !ok {
+							t.Fatal("the stored listing was unavailable")
+						}
+					} else {
+						snap, err = source.LoadPath(t.Context(), tables, name)
+					}
+					if err != nil {
+						return err
+					}
+					found := slices.ContainsFunc(snap.Tables["files"], func(row []any) bool { return row[0] == name })
+					if found != (change != "add") {
+						t.Fatalf("inconsistent listing: %v", snap.Tables["files"])
+					}
+					return nil
+				}
+				testutil.FailErr(t, "first statement", ask(storedFirst))
+				switch change {
+				case "rewrite", "add":
+					writeSurveyFixtureFile(t, root, name, []byte("def new(): return 1\n"))
+				case "remove":
+					testutil.FailErr(t, "remove file", os.Remove(filepath.Join(root, name)))
+				}
+				err := ask(!storedFirst)
+				if change != "none" {
+					if !errors.Is(err, graph.ErrRevoked) {
+						t.Fatalf("mixed file generations accepted or misclassified: %v", err)
+					}
+					return
+				}
+				testutil.FailErr(t, "other reader", err)
+				testutil.FailErr(t, "repeat first reader", ask(storedFirst))
+			})
 		}
 	}
 }

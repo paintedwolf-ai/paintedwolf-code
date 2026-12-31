@@ -1,6 +1,8 @@
 package graph
 
 import (
+	"context"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -22,7 +24,8 @@ type layoutRoot struct{ lang, dir string }
 // other than the one being named, so every analysis of an inventory takes
 // them from the same layout.
 type sourceLayout struct {
-	marks  map[layoutRoot]bool
+	unknown map[string]bool
+	marks   map[layoutRoot]bool
 	golang goModules
 	web    webLayout
 	crates crateLayout
@@ -85,7 +88,7 @@ func markersAbove(f File, bindings bool) []string {
 		out = append(out, strings.TrimSuffix(f.Path, "i"))
 	}
 	for dir := path.Dir(f.Path); ; dir = path.Dir(dir) {
-		if dir == "." && f.Lang == "python" {
+		if f.Lang == "python" {
 			return out
 		}
 		for _, marker := range slices.Concat(layoutMarkers[f.Lang], manifestsOf(f.Lang, bindings)) {
@@ -157,7 +160,12 @@ func (l sourceLayout) moduleKeys(f File) []string {
 	if l.stubs[f.Path] {
 		return nil
 	}
-	return l.moduleNames(f)
+	keys := l.moduleNames(f)
+	if f.Lang == "python" {
+		base := strings.TrimSuffix(f.Path, path.Ext(f.Path))
+		keys = append(keys, "/"+strings.TrimSuffix(base, "/__init__"))
+	}
+	return keys
 }
 
 // crateRoot is the directory, as path segments, that crate:: names for a Rust
@@ -181,4 +189,47 @@ func (l sourceLayout) crateRoot(f File) []string {
 		}
 	}
 	return nil
+}
+
+// Directory membership may be unknown even when the source file itself is listed.
+func (s *Source) pythonLayout(ctx context.Context, l *sourceLayout, files []File) error {
+	dirs := map[string]bool{}
+	for _, f := range files {
+		if f.Lang == "python" {
+			for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+				dirs[dir] = true
+			}
+		}
+	}
+	l.unknown = map[string]bool{}
+	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
+		state := s.markers[dir]
+		if state == PackageMarkerUnknown {
+			var err error
+			state, err = s.view.PythonPackageMarker(ctx, dir)
+			if err != nil {
+				return err
+			}
+			if s.loaded {
+				if s.markers == nil {
+					s.markers = map[string]PackageMarker{}
+				}
+				s.markers[dir] = state
+			}
+		}
+		l.marks[layoutRoot{"python", dir}] = state == PackageMarkerPresent
+		l.unknown[dir] = state == PackageMarkerUnknown
+	}
+	return nil
+}
+
+func (l sourceLayout) unknownPackage(f File) bool {
+	if f.Lang == "python" {
+		for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if l.unknown[dir] {
+				return true
+			}
+		}
+	}
+	return false
 }

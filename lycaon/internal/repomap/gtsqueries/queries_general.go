@@ -115,6 +115,7 @@ var generalTagsQueries = map[string]string{
 (struct_item name: (type_identifier) @name) @definition.type
 (enum_item name: (type_identifier) @name) @definition.type
 (trait_item name: (type_identifier) @name) @definition.type
+(const_item name: (identifier) @name) @definition.constant
 (macro_definition name: (identifier) @name) @definition.macro
 `,
 	"scala": `

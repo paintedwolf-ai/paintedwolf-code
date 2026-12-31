@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -37,7 +36,7 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 
 // verifyRead compares every file, absent path and complete listing of this view
 // with the disk.
-func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture) error {
+func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databaseCapture, pending ...scanSelection) error {
 	currentDrafts, err := v.drafts(ctx)
 	if err != nil || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
@@ -60,7 +59,10 @@ func (v *DatabaseView) verifyRead(ctx context.Context, added map[string]*databas
 	if err := v.verifyAbsentPaths(root); err != nil {
 		return err
 	}
-	if err := v.verifyListings(ctx); err != nil {
+	if err := v.verifyMarkers(root); err != nil {
+		return err
+	}
+	if err := v.verifyListings(ctx, added, pending...); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -101,7 +103,7 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, root *os.Root, name str
 
 // verifyListings proves that no file has joined what was listed completely, the
 // whole project or a prefix. Files that left or changed are caught by their own pins.
-func (v *DatabaseView) verifyListings(ctx context.Context) error {
+func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]*databaseCapture, pending ...scanSelection) error {
 	var complete []scanSelection
 	if v.loaded && v.indexErr == nil {
 		complete = append(complete, scanSelection{})
@@ -111,20 +113,30 @@ func (v *DatabaseView) verifyListings(ctx context.Context) error {
 			complete = append(complete, listing.sel)
 		}
 	}
+	complete = append(complete, pending...)
 	if len(complete) == 0 {
 		return nil
 	}
 	joined := false
 	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		_, pinned := v.files[e.Path]
+		if !pinned {
+			_, pinned = added[e.Path]
+		}
+		if !e.IsDir && pinned {
+			return sourcecatalog.WalkContinue
+		}
 		step := sourcecatalog.WalkSkip
 		for _, sel := range complete {
 			if !sel.acceptsEntry(e) || v.admitEntry(sel, e) != sourcecatalog.WalkContinue {
 				continue
 			}
 			step = sourcecatalog.WalkContinue
-			if e.IsDir || pinned {
+			if e.IsDir {
 				break
+			}
+			if !v.admitsPath(sel, e.Path) {
+				continue
 			}
 			taken, err := v.takes(ctx, sel, e.Path)
 			if taken || err != nil {
@@ -153,6 +165,25 @@ func (v *DatabaseView) verifyAbsentPaths(root *os.Root) error {
 		}
 		if err := v.pinned.absent(root, name); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (v *DatabaseView) verifyMarkers(root *os.Root) error {
+	for dir, want := range v.markers {
+		if want == graph.PackageMarkerUnknown {
+			continue
+		}
+		marker := dir + "/__init__.py"
+		if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+			continue
+		}
+		if _, pinned := v.files[marker]; pinned {
+			continue
+		}
+		if v.probeMarker(root, dir) != want {
+			return graph.ErrRevoked
 		}
 	}
 	return nil

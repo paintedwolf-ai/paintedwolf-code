@@ -90,20 +90,20 @@ func bit(on bool, value int) int {
 // Put replaces everything stored for the file's path.
 func (w *Writer) Put(f *File) error {
 	flags := bit(f.Broken, fileBroken) | bit(f.HasText, fileText) | bit(f.DirectProof, fileDirect) | bit(f.LostImports, fileLostImports) | bit(f.DirectImports, fileDirectImports)
-	id := w.number("INSERT OR REPLACE INTO fact_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-		w.clear(f.Path), f.Path, f.Lang, f.Size, f.Problem, f.Nodes, len(f.Sites), f.Python, flags, f.Header, w.text(f.Lost, !f.Broken), w.text(f.Gaps, len(f.Gaps) == 0), w.text(f.Open, len(f.Open) == 0))
+	id := w.number("INSERT OR REPLACE INTO fact_files VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+		w.clear(f.Path), f.Path, f.Lang, f.Size, f.Problem, f.Nodes, len(f.Sites), f.Python, flags, f.Header, w.text(f.Lost, !f.Broken), w.text(f.Gaps, len(f.Gaps) == 0), w.text(f.Open, len(f.Open) == 0), w.text(f.Stars, len(f.Stars) == 0))
 	for slot, d := range f.Decls {
-		flags := bit(d.Exported, declExported) | bit(d.Static, declStatic) | bit(d.Direct, declDirect)
-		w.exec("INSERT INTO fact_decls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, slot, d.Index, d.Parent, d.Start, d.End, d.Line, d.Column, w.name(d.Node.Kind),
-			d.Scope, w.name(d.Name), w.name(d.Qualified), w.name(d.Kind), flags, w.text(d.Shape, d.Shape.empty()))
+		flags := bit(d.Static, declStatic) | bit(d.Direct, declDirect)
+		w.exec("INSERT INTO fact_decls VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, slot, d.Index, d.Parent, d.Start, d.End, d.Line, d.Column, w.name(d.Node.Kind),
+			d.Scope, w.name(d.Name), w.name(d.Qualified), w.name(d.Kind), d.Reach, flags, w.text(d.Shape, d.Shape.empty()))
 	}
 	for ord, s := range f.Sites {
-		w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
+		w.exec("INSERT INTO fact_sites VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, ord, s.Index, s.Parent, s.Start, s.End, s.Line, s.Column, w.name(s.Kind),
 			s.Owner, w.name(s.Spelling), w.name(s.Use), s.Target, s.Reference, bit(s.Returned == nil, siteUnknownUse)|bit(s.Returned != nil && *s.Returned, siteReturned),
-			w.name(s.Reason), w.text(s.Options, len(s.Options) == 0))
+			w.name(s.Reason), w.text(s.Options, len(s.Options) == 0), w.text(s.Via, s.Via == nil))
 	}
 	for ord, r := range f.References {
-		w.exec("INSERT INTO fact_refs VALUES(?,?,?,?,?,?,?,?,?,?)", id, ord, r.Calls, int(r.Kind)|int(r.Module.From)*refAnchor|bit(r.Relative, refRelative),
+		w.exec("INSERT INTO fact_refs VALUES(?,?,?,?,?,?,?,?,?,?)", id, ord, r.Calls, int(r.Kind)|int(r.Module.From)*refAnchor|bit(r.Relative, refRelative)|bit(r.Written, refWritten),
 			w.name(r.Runs), w.name(r.Module.Name), r.Module.Own, w.name(r.Name), w.name(r.Package), w.text(r.Arguments, r.Arguments.empty()))
 	}
 	for ord, m := range f.Imports {
@@ -111,7 +111,7 @@ func (w *Writer) Put(f *File) error {
 			w.name(m.Module.Name), m.Module.From, m.Module.Own, w.name(m.Name), w.name(m.Alias), bit(m.Invalid, importInvalid)|bit(m.Local, importLocal), w.name(m.Problem))
 	}
 	for ord, r := range f.Forwards {
-		w.exec("INSERT INTO fact_forwards VALUES(?,?,?,?,?,?,?)", id, ord, r.Scope, w.name(r.Alias), w.name(r.Module), w.name(r.Name), r.Invalid)
+		w.exec("INSERT INTO fact_forwards VALUES(?,?,?,?,?,?,?,?)", id, ord, r.Scope, w.name(r.Alias), w.name(r.Module), w.name(r.Name), r.Invalid, r.Reach)
 	}
 	for ord, p := range f.Packages {
 		w.exec("INSERT INTO fact_packages VALUES(?,?,?,?)", id, ord, w.name(p.Name), p.Decl)

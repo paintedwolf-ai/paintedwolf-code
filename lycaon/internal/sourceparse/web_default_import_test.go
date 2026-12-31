@@ -48,9 +48,19 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 				}
 			})
 
+			t.Run("default_arrow", func(t *testing.T) {
+				c := managed(t, workspace{
+					"mod" + g.ext:      "export default () => 1;\n",
+					"consumer" + g.ext: "import React from './mod';\nexport function run() { return React(); }\n",
+				})
+				if got := anyStatus(t, c, "SELECT callee FROM calls WHERE path='consumer"+g.ext+"'"); got != "mod.default\n" {
+					t.Errorf("default arrow target = %q", got)
+				}
+			})
+
 			t.Run("default_alone_unprovable_export", func(t *testing.T) {
 				w := workspace{
-					"mod" + g.ext:      "export default () => 1;\n",
+					"mod" + g.ext:      "export default choose ? one : two;\n",
 					"consumer" + g.ext: "import React from './mod';\nexport function run() { return React(); }\n",
 				}
 				c := managed(t, w)
