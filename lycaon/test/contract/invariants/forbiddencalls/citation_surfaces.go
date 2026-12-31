@@ -101,7 +101,6 @@ var citationSurfaces = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/coordinator/promptloop/citation_roots.go:(*promptContext).citationRoots", Reason: "a session without a project has its own folder only"},
 		{Call: "check", Finding: "violation", Key: "internal/guidance/ledgertest/fixture.go:BuildFromMessages", Reason: "the fixture has one folder"},
 		{Call: "check", Finding: "violation", Key: "internal/llm/curator_impl.go:resolveSelections", Reason: "chooses lines for a summary of one folder; a selection it cannot place is dropped, never accepted"},
-		{Call: "check", Finding: "violation", Key: "internal/session/promptsource/tools.go:(*Tools).shareCustodyWithChat", Reason: "records where a worker saved a download, not a citation; it covers the worker's folder only"},
 	},
 	Check: func(r *invariants.Run) {
 		literals := 0
