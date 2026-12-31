@@ -739,14 +739,14 @@ func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTar
 	if !ok || n.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
 	}
-	if oldKey == newKey {
+	oldRel := cleanRelPath(n.target.RelPath)
+	newRel := cleanRelPath(newTarget.RelPath)
+	if oldRel == newRel {
 		return pythonruntime.ErrnoSuccess
 	}
 	if n.kind == nodeDir && isDescendantKey(newKey, oldKey) {
 		return pythonruntime.ErrnoEINVAL
 	}
-	oldRel := cleanRelPath(n.target.RelPath)
-	newRel := cleanRelPath(newTarget.RelPath)
 	delete(a.scratch, oldKey)
 	n.mu.Lock()
 	n.target = newTarget
