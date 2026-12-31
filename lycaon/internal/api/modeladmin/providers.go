@@ -196,9 +196,7 @@ func (s *Handler) buildUpdatedProviderEntry(
 		entry = llm.ProviderEntry{ID: id, Kind: kind}
 	}
 
-	if f.reset("base_url") {
-		entry.BaseURL = ""
-	} else if f.sent("base_url") {
+	if f.reset("base_url") || f.sent("base_url") {
 		entry.BaseURL = baseURL
 	}
 
@@ -216,7 +214,7 @@ func (s *Handler) buildUpdatedProviderEntry(
 	}
 
 	if f.reset("api_key_env") {
-		entry.APIKeyEnv = ""
+		entry.APIKeyEnv = ship.APIKeyEnv
 	} else if f.sent("api_key_env") {
 		entry.APIKeyEnv = strings.TrimSpace(f.apiKeyEnv)
 	}
