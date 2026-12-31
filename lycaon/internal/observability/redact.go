@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/credentialname"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
@@ -36,12 +37,45 @@ func captureCredential(name string) bool {
 	return fieldFragmentRE.MatchString(name) || credentialname.Bundled().Matches(credentialname.Field, name)
 }
 
+const lineSpan = `[1-9][0-9]{0,6}(?:-[1-9][0-9]{0,6})?`
+
+var (
+	// citedLines is a host-written location: a path with its lines, in brackets, that
+	// names its record or holds a folder.
+	citedLines = regexp.MustCompile(`\[(?:` + hostmarker.EvidenceHandlePattern + ` [^\s\[\]:=]+|[^\s\[\]:=]+/[^\s\[\]:=]+):(` + lineSpan + `)\]`)
+	// linkedLines is the same location as a link. Its label and destination must agree.
+	linkedLines = regexp.MustCompile(`\[([^\s\[\]:=]+):(` + lineSpan + `)\]\(([^\s()#:=]+)#(L[0-9]+(?:-L[0-9]+)?)\)`)
+)
+
+// citedLineStarts finds where the line numbers of host-written locations begin, so a
+// file named after a credential does not lose its lines as if they were the value.
+func citedLineStarts(s string) map[int]bool {
+	starts := map[int]bool{}
+	for _, loc := range citedLines.FindAllStringSubmatchIndex(s, -1) {
+		starts[loc[2]] = true
+	}
+	for _, loc := range linkedLines.FindAllStringSubmatchIndex(s, -1) {
+		path, lines := strings.ReplaceAll(s[loc[2]:loc[3]], `\`, ""), s[loc[4]:loc[5]]
+		if s[loc[6]:loc[7]] == path && s[loc[8]:loc[9]] == "L"+strings.Replace(lines, "-", "-L", 1) {
+			starts[loc[4]] = true
+		}
+	}
+	return starts
+}
+
 // Scan names independently so a boolean switch cannot consume the next flag.
 func redactNamedValues(s string, pattern *regexp.Regexp) string {
 	var out strings.Builder
 	offset := 0
+	var locations map[int]bool
 	for _, loc := range pattern.FindAllStringSubmatchIndex(s, -1) {
 		if loc[0] < offset || !captureCredential(s[loc[2]:loc[3]]) {
+			continue
+		}
+		if locations == nil {
+			locations = citedLineStarts(s)
+		}
+		if locations[loc[1]] {
 			continue
 		}
 		value := namedValueRE.FindString(s[loc[1]:])

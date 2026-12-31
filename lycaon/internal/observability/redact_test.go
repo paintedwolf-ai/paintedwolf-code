@@ -138,3 +138,31 @@ func TestNativeTokenCountersPreserveCredentialScreening(t *testing.T) {
 		}
 	}
 }
+
+// A location the host wrote is not a credential, whatever its file is called, and a
+// credential beside it or in a similar shape is still removed.
+func TestRedactStringKeepsCitedLocations(t *testing.T) {
+	const secret = "hunter2-hunter2-hunter2"
+	for _, location := range []string{
+		"[read#3 conf/app_secrets.yml:3-14]",
+		"[leg-a:read#3 token.go:7]",
+		"[conf/app_secrets.yml:3-14]",
+		"[api_token.go:9](api_token.go#L9)",
+		"[app_secrets.yml:3-14](app_secrets.yml#L3-L14)",
+	} {
+		for _, text := range []string{location, "password=" + secret + " " + location, location + " client_secret: " + secret} {
+			got := RedactString(text)
+			if !strings.Contains(got, location) || strings.Contains(got, secret) {
+				t.Errorf("%q became %q", text, got)
+			}
+		}
+	}
+	for _, text := range []string{
+		"db_password:8841", "[db_password:8841]", "[conf/password:" + secret + "]",
+		"[password:8841](other.go#L8841)", "[password:8841](password#L9)",
+	} {
+		if got := RedactString(text); got == text {
+			t.Errorf("%q passed as a location", text)
+		}
+	}
+}
