@@ -35,7 +35,21 @@ func main() {
 	}
 }
 
-func run(args []string) error {
+var errNegativeIdleExit = errors.New("idle-exit must not be negative")
+
+type runConfig struct {
+	socket      string
+	state       string
+	generations string
+	policy      string
+	trustPolicy string
+	locks       string
+	procRoot    string
+	idle        time.Duration
+	dedicated   bool
+}
+
+func parseRunConfig(args []string) (runConfig, error) {
 	fs := flag.NewFlagSet("pw-vault-identity", flag.ContinueOnError)
 	socket := fs.String("socket", "", "listen on this socket path instead of the systemd-activated descriptor")
 	state := fs.String("state", os.Getenv("STATE_DIRECTORY"), "directory holding per-user identities")
@@ -47,15 +61,33 @@ func run(args []string) error {
 	idle := fs.Duration("idle-exit", idleExit, "idle shutdown duration; zero serves until stopped")
 	dedicated := fs.Bool("require-dedicated-protection", false, "require a dedicated non-root service uid and only CAP_SYS_PTRACE before listening")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return runConfig{}, err
 	}
 	if *state == "" {
-		return errors.New("a state directory is required (STATE_DIRECTORY or --state)")
+		return runConfig{}, errors.New("a state directory is required (STATE_DIRECTORY or --state)")
 	}
 	if *idle < 0 {
-		return errors.New("idle-exit must not be negative")
+		return runConfig{}, errNegativeIdleExit
 	}
-	if *dedicated {
+	return runConfig{
+		socket:      *socket,
+		state:       *state,
+		generations: *generations,
+		policy:      *policy,
+		trustPolicy: *trustPolicy,
+		locks:       *locks,
+		procRoot:    *procRoot,
+		idle:        *idle,
+		dedicated:   *dedicated,
+	}, nil
+}
+
+func run(args []string) error {
+	cfg, err := parseRunConfig(args)
+	if err != nil {
+		return err
+	}
+	if cfg.dedicated {
 		if err := requireDedicatedProtection(); err != nil {
 			return err
 		}
@@ -63,7 +95,7 @@ func run(args []string) error {
 	if err := osprocess.DisableDumps(); err != nil {
 		return fmt.Errorf("disable dumps: %w", err)
 	}
-	listener, err := listen(context.Background(), *socket)
+	listener, err := listen(context.Background(), cfg.socket)
 	if err != nil {
 		return err
 	}
@@ -71,16 +103,16 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	server := &Server{
-		Store: &Store{Root: *state},
+		Store: &Store{Root: cfg.state},
 		Verifier: launchverify.Verifier{
-			ProcRoot:       *procRoot,
-			GenerationsDir: *generations,
-			PolicyPath:     *policy,
-			LocksDir:       *locks,
+			ProcRoot:       cfg.procRoot,
+			GenerationsDir: cfg.generations,
+			PolicyPath:     cfg.policy,
+			LocksDir:       cfg.locks,
 		},
-		TrustPolicy: *trustPolicy,
+		TrustPolicy: cfg.trustPolicy,
 		PeerOf:      peerCredentials,
-		IdleExit:    *idle,
+		IdleExit:    cfg.idle,
 		Log:         slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	}
 	return server.Serve(ctx, listener)

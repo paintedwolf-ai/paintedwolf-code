@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -57,8 +60,29 @@ func TestDedicatedProtectionReadsActualKernelFacts(t *testing.T) {
 }
 
 func TestNegativeIdleExitIsRefusedBeforeListening(t *testing.T) {
-	if err := run([]string{"--state", t.TempDir(), "--idle-exit=-1s"}); err == nil {
-		t.Fatal("negative idle shutdown accepted")
+	stateDir := t.TempDir()
+	for _, tc := range []struct {
+		flag string
+		want time.Duration
+	}{
+		{flag: "--idle-exit=0", want: 0},
+		{flag: "--idle-exit=1s", want: time.Second},
+	} {
+		cfg, err := parseRunConfig([]string{"--state", stateDir, tc.flag})
+		testutil.FailErr(t, "accept "+tc.flag, err)
+		if cfg.idle != tc.want {
+			t.Fatalf("parseRunConfig(%q).idle = %v, want %v", tc.flag, cfg.idle, tc.want)
+		}
+	}
+	if _, err := parseRunConfig([]string{"--state", stateDir, "--idle-exit=-1s"}); !errors.Is(err, errNegativeIdleExit) {
+		t.Fatalf("parseRunConfig negative idle-exit = %v, want %v", err, errNegativeIdleExit)
+	}
+	sockPath := filepath.Join(t.TempDir(), "vault.sock")
+	if err := run([]string{"--state", stateDir, "--socket", sockPath, "--idle-exit=-1s"}); !errors.Is(err, errNegativeIdleExit) {
+		t.Fatalf("run negative idle-exit = %v, want %v", err, errNegativeIdleExit)
+	}
+	if _, err := os.Stat(sockPath); !os.IsNotExist(err) {
+		t.Fatalf("negative idle-exit created socket %q: %v", sockPath, err)
 	}
 }
 
