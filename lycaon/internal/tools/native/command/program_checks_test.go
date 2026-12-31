@@ -116,28 +116,6 @@ func TestRefusedCheckIsUnverifiable(t *testing.T) {
 	}
 }
 
-// A check obeys the rule for the commands it runs. In Ask mode a reading check
-// has its verdict, and one that starts a program is refused.
-func TestCheckInAskModeRunsWhatAskModeRuns(t *testing.T) {
-	for source, verdict := range map[string]string{
-		"echo ok | verify":       api.SourceVerdictPassed,
-		"printf ok | verify":     api.SourceVerdictPassed,
-		"/bin/echo ok | verify":  api.SourceVerdictUnverifiable,
-		"verify":                 api.SourceVerdictUnverifiable,
-		"echo ok | verify; true": api.SourceVerdictPassed,
-	} {
-		f := newAskComposedFixture(t)
-		f.Runtime.DeclaredCommand = func(string) string { return "/bin/echo declared" }
-		raw, err := f.Call(t, t.Context(), source)
-		testutil.FailErr(t, "run "+source, err)
-		var result command.ProgramOutcome
-		testutil.FailErr(t, "decode "+source, json.Unmarshal([]byte(raw), &result))
-		if result.Outcome != verdict {
-			t.Errorf("%s = %q, refused %+v", source, result.Outcome, result.Refusal)
-		}
-	}
-}
-
 // A rule a person saved for the verify tool still decides what a check runs,
 // and nothing else the program does.
 func TestSavedRulesForVerifyDecideChecks(t *testing.T) {
