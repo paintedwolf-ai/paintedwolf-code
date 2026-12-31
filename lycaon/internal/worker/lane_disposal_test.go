@@ -75,6 +75,7 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	}, nil))
 	laneRoot := filepath.Join(testbaseline.DataDir(t, f.db), "worker-branches", "lane.1")
 	testutil.FailErr(t, "save lane job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(laneRoot), workspace.JobMeta{
+		Roots:                     []workspace.JobMetaRoot{{ID: "root", Path: t.TempDir(), Label: "root", IsPrimary: true}},
 		CheckpointStoreDir:        storeDir,
 		LastPublishedCheckpointID: "checkpoint-2",
 	}))
