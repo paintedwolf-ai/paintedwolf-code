@@ -7382,7 +7382,7 @@ paths:
       operationId: getFileBriefing
       x-read-starts-work: file_briefing
       summary: Get the AI briefing for one exact source presentation
-      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy. worktree_id or checkout_target selects the project checkout it reads; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - name: root_id
@@ -7406,6 +7406,8 @@ paths:
               - document
               - version
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
         - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
         - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: document_id
@@ -7470,6 +7472,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceCheckoutTargetQuery'
       requestBody:
         required: true
         content:
@@ -16759,9 +16763,7 @@ components:
       in: query
       required: false
       schema:
-        type: string
-        enum:
-          - project
+        $ref: '#/components/schemas/SourceCheckoutTarget'
       description: Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding
     WorkerWorkspaceKeyQuery:
       name: workspace_key
@@ -38828,6 +38830,10 @@ components:
             $ref: '#/components/schemas/SourceOperationStatus'
         next_cursor:
           type: string
+    SourceCheckoutTarget:
+      type: string
+      enum:
+        - project
     SourceEncoding:
       type: string
       enum:

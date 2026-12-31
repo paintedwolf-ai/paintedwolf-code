@@ -2697,7 +2697,7 @@ export interface paths {
         };
         /**
          * Get the AI briefing for one exact source presentation
-         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy. worktree_id or checkout_target selects the project checkout it reads; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
          */
         get: operations["getFileBriefing"];
         put?: never;
@@ -15101,6 +15101,8 @@ export interface components {
             next_cursor?: string;
         };
         /** @enum {string} */
+        SourceCheckoutTarget: "project";
+        /** @enum {string} */
         SourceEncoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16le-bom" | "utf-16be" | "utf-16be-bom";
         /**
          * @description What a retained file state holds. A link state is a symbolic link; its content is the link target.
@@ -20669,7 +20671,7 @@ export interface components {
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
         /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
-        SourceCheckoutTargetQuery: "project";
+        SourceCheckoutTargetQuery: components["schemas"]["SourceCheckoutTarget"];
         /**
          * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
          *     the session family of session_id. Resolution is strict: the read never
@@ -27391,6 +27393,10 @@ export interface operations {
                 presentation: "current" | "document" | "version";
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /**
                  * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
                  *     the session family of session_id. Resolution is strict: the read never
@@ -27457,6 +27463,10 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -36076,6 +36086,7 @@ export type SourceHistoryMutationResponse = components["schemas"]["SourceHistory
 export type SourceOperationResult = components["schemas"]["SourceOperationResult"];
 export type SourceOperationStatus = components["schemas"]["SourceOperationStatus"];
 export type SourceOperationList = components["schemas"]["SourceOperationList"];
+export type SourceCheckoutTarget = components["schemas"]["SourceCheckoutTarget"];
 export type SourceEncoding = components["schemas"]["SourceEncoding"];
 export type SourceVersionState = components["schemas"]["SourceVersionState"];
 export type SourceContentAvailability = components["schemas"]["SourceContentAvailability"];

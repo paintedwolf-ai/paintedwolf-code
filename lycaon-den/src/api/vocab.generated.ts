@@ -235,6 +235,7 @@ import type {
   SourceCaptureState,
   SourceChangeOp,
   SourceChangeOrigin,
+  SourceCheckoutTarget,
   SourceCommandWindowState,
   SourceComparisonDisplayMode,
   SourceComparisonLineSide,
@@ -2574,6 +2575,10 @@ export const SOURCE_CHANGE_ORIGIN = {
   USER: "user",
   EXTERNAL: "external",
 } as const satisfies Record<string, SourceChangeOrigin>;
+
+export const SOURCE_CHECKOUT_TARGET = {
+  PROJECT: "project",
+} as const satisfies Record<string, SourceCheckoutTarget>;
 
 export const SOURCE_COMMAND_WINDOW_STATE = {
   RUNNING: "running",

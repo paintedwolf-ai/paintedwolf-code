@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   applyFileBriefingEvent,
+  beginFileBriefingRead,
   getLiveFileBriefing,
   markFileBriefingSourceChanged,
-  receiveFileBriefingSnapshot,
   resetFileBriefingLiveForTest,
   subscribeFileBriefings,
 } from "./file-briefing-live.ts";
+import type { FileBriefingTarget } from "./file-briefing-target.ts";
+import type { FileBriefingResponse, SourceChange } from "../../api/types.ts";
 
 const preview = {
   language: "go",
@@ -29,7 +31,18 @@ const eventFields = {
   fallback_text: "",
   truncated: false,
 };
-const currentRequest = '{"root_id":"r1","path":"main.go","presentation":"current"}';
+const currentRequest: FileBriefingTarget = { root_id: "r1", path: "main.go", presentation: "current" };
+
+const versionTarget = (id: string): FileBriefingTarget => ({ root_id: "r1", path: "main.go", presentation: "version", version_id: id });
+
+/** An answer whose read began before anything that follows it in the test. */
+function receiveFileBriefingSnapshot(
+  projectId: string,
+  response: FileBriefingResponse,
+  target: FileBriefingTarget = { root_id: response.root_id, path: response.path, presentation: response.presentation },
+) {
+  return beginFileBriefingRead(projectId, target)(response);
+}
 
 describe("file briefing live store", () => {
   beforeEach(resetFileBriefingLiveForTest);
@@ -127,6 +140,7 @@ describe("file briefing live store", () => {
       locations: [],
       updated_at: "2026-08-14T00:00:00Z",
     }, currentRequest);
+    const readBeforeChange = beginFileBriefingRead("p1", currentRequest);
     markFileBriefingSourceChanged("p1", {
       root_id: "r1",
       path: "main.go",
@@ -148,7 +162,7 @@ describe("file briefing live store", () => {
     });
     expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(true);
 
-    receiveFileBriefingSnapshot("p1", {
+    readBeforeChange({
       ...briefingFields,
       attempt_id: "22222222-2222-4222-8222-222222222222",
       root_id: "r1",
@@ -158,7 +172,7 @@ describe("file briefing live store", () => {
       preview,
       locations: [],
       updated_at: "2026-08-14T00:00:03Z",
-    }, currentRequest);
+    });
     expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(true);
 
     receiveFileBriefingSnapshot("p1", {
@@ -177,7 +191,10 @@ describe("file briefing live store", () => {
 
   it("does not stale immutable document or retained-version briefings", () => {
     for (const presentation of ["document", "version"] as const) {
-      const identity = `${presentation}-request`;
+      const identity: FileBriefingTarget = {
+        root_id: "r1", path: "main.go", presentation,
+        ...(presentation === "document" ? { document_id: "d1", document_revision: 1 } : { version_id: "v1" }),
+      };
       receiveFileBriefingSnapshot("p1", {
         ...briefingFields,
         target_key: `${presentation}-target`,
@@ -213,7 +230,7 @@ describe("file briefing live store", () => {
       locations: [],
       sections: [{ kind: "purpose", text: "First." }],
       updated_at: "2026-08-14T00:00:00Z",
-    }, "version-1");
+    }, versionTarget("version-1"));
     receiveFileBriefingSnapshot("p1", {
       ...briefingFields,
       target_key: "target-2",
@@ -225,10 +242,10 @@ describe("file briefing live store", () => {
       locations: [],
       sections: [{ kind: "purpose", text: "Second." }],
       updated_at: "2026-08-14T00:00:01Z",
-    }, "version-2");
+    }, versionTarget("version-2"));
 
-    expect(getLiveFileBriefing("p1", "version-1")?.sections[0]?.text).toBe("First.");
-    expect(getLiveFileBriefing("p1", "version-2")?.sections[0]?.text).toBe("Second.");
+    expect(getLiveFileBriefing("p1", versionTarget("version-1"))?.sections[0]?.text).toBe("First.");
+    expect(getLiveFileBriefing("p1", versionTarget("version-2"))?.sections[0]?.text).toBe("Second.");
   });
 
   it("bounds settled in-process cache entries", () => {
@@ -243,10 +260,10 @@ describe("file briefing live store", () => {
         preview,
         locations: [],
         updated_at: new Date(Date.UTC(2026, 7, 14, 0, 0, index)).toISOString(),
-      }, `request-${index}`);
+      }, versionTarget(`request-${index}`));
     }
-    expect(getLiveFileBriefing("p1", "request-0")).toBeNull();
-    expect(getLiveFileBriefing("p1", "request-128")?.target_key).toBe("target-128");
+    expect(getLiveFileBriefing("p1", versionTarget("request-0"))).toBeNull();
+    expect(getLiveFileBriefing("p1", versionTarget("request-128"))?.target_key).toBe("target-128");
   });
 
   it("bounds in-flight in-process cache entries", () => {
@@ -261,10 +278,10 @@ describe("file briefing live store", () => {
         preview,
         locations: [],
         updated_at: new Date(Date.UTC(2026, 7, 14, 0, 0, index)).toISOString(),
-      }, `pending-request-${index}`);
+      }, versionTarget(`pending-request-${index}`));
     }
-    expect(getLiveFileBriefing("p1", "pending-request-0")).toBeNull();
-    expect(getLiveFileBriefing("p1", "pending-request-128")?.target_key).toBe(
+    expect(getLiveFileBriefing("p1", versionTarget("pending-request-0"))).toBeNull();
+    expect(getLiveFileBriefing("p1", versionTarget("pending-request-128"))?.target_key).toBe(
       "pending-128",
     );
   });
@@ -280,31 +297,49 @@ describe("file briefing live store", () => {
         preview,
         locations: [],
         updated_at: "2026-08-14T00:00:00Z",
-      }, `request-${index}`);
+      }, versionTarget(`request-${index}`));
     }
-    expect(getLiveFileBriefing("p1", "request-0")).toBeNull();
-    expect(getLiveFileBriefing("p1", "request-256")?.target_key).toBe("target-1");
+    expect(getLiveFileBriefing("p1", versionTarget("request-0"))).toBeNull();
+    expect(getLiveFileBriefing("p1", versionTarget("request-256"))?.target_key).toBe("target-1");
   });
 
-  it("does not mark a worker briefing stale when a project source file changes", () => {
-    const workerRequest = '{"root_id":"r1","path":"main.go","presentation":"current","workspace_key":"ws-worker"}';
-    receiveFileBriefingSnapshot("p1", {
-      ...briefingFields,
-      target_key: "worker-target",
-      root_id: "r1",
-      path: "main.go",
-      source_sha256: "worker-sha",
-      status: "complete",
-      preview,
-      locations: [],
+  const current = (sha: string, target: FileBriefingTarget = currentRequest) => beginFileBriefingRead("p1", target)({
+    ...briefingFields, root_id: "r1", path: "main.go", source_sha256: sha, status: "complete", preview, locations: [],
+    updated_at: "2026-08-14T00:00:00Z",
+  });
+  const change = (after: string | undefined, workspaceId = "ws-main") => markFileBriefingSourceChanged("p1", {
+    root_id: "r1", path: "main.go", op: "write", origin: "user", after_sha256: after, changed_at: "2026-08-14T00:00:01Z",
+  } as SourceChange, workspaceId);
+
+  it("marks only the checkout whose file changed, even when checkouts share one briefing", () => {
+    const main: FileBriefingTarget = { ...currentRequest, checkout: { checkoutTarget: "project" }, workspace_id: "ws-main" };
+    const linked: FileBriefingTarget = { ...currentRequest, checkout: { worktreeId: "wt-b" }, workspace_id: "ws-linked" };
+    const worker: FileBriefingTarget = { ...currentRequest, workspace_key: "ws-worker" };
+    for (const target of [main, linked, worker]) current("sha-1", target);
+    const stale = () => [main, linked, worker].map((target) => getLiveFileBriefing("p1", target)?.stale);
+    change("sha-2");
+    expect(stale()).toEqual([true, false, false]);
+    change("sha-3", "ws-linked");
+    expect(stale()).toEqual([true, true, false]);
+  });
+
+  it("follows the file back to the summarized bytes", () => {
+    current("sha-1");
+    change("sha-2");
+    expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(true);
+    change("sha-1");
+    expect(getLiveFileBriefing("p1", currentRequest)?.stale).toBe(false);
+  });
+
+  it("clears the mark when a read that began after the change finds the same bytes", () => {
+    current("sha-1");
+    const early = beginFileBriefingRead("p1", currentRequest);
+    change(undefined);
+    const answer = {
+      ...briefingFields, root_id: "r1", path: "main.go", source_sha256: "sha-1", status: "complete" as const, preview, locations: [],
       updated_at: "2026-08-14T00:00:00Z",
-    }, workerRequest);
-    markFileBriefingSourceChanged("p1", {
-      root_id: "r1",
-      path: "main.go",
-      op: "write",
-      after_sha256: "project-sha",
-    } as never);
-    expect(getLiveFileBriefing("p1", workerRequest)?.stale).not.toBe(true);
+    };
+    expect(early(answer).stale).toBe(true);
+    expect(beginFileBriefingRead("p1", currentRequest)(answer).stale).toBe(false);
   });
 });
