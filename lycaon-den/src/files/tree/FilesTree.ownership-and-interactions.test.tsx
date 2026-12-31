@@ -549,6 +549,7 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
     fileBtn.dataset.workspaceKey = "ws-1";
     navEl.appendChild(fileBtn);
     document.body.appendChild(navEl);
+    fileBtn.focus();
 
     let resolveLocate!: (idx: number) => void;
     const locate = vi.fn(() => new Promise<number>((r) => { resolveLocate = r; }));
@@ -578,6 +579,7 @@ describe("FilesTree pointer, location, keyboard, and editing ownership", () => {
         clearViewport: vi.fn(),
         scrollToDisplayIndex: (index) => { scrolledIndices.push(index); return true; },
         reportTreeError: vi.fn(),
+        collapseFolder: vi.fn(),
         openRowMenuAt: vi.fn(),
       });
     });
