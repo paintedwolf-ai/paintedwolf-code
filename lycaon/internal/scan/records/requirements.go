@@ -54,19 +54,44 @@ func (v *artifactView) file(ctx context.Context, path string) artifact {
 	return load.(func() artifact)()
 }
 
-func (v *artifactView) current(ctx context.Context, f recordrelations.ScanFindingsRow) *int64 {
+// current says whether a finding's file still has the scanned bytes, or nil
+// when that is not known. read is false when the file is there but could not be
+// read now.
+func (v *artifactView) current(ctx context.Context, f recordrelations.ScanFindingsRow) (current *int64, read bool) {
 	if f.Path == nil || f.ArtifactDigest == nil || v.read == nil {
-		return nil
+		return nil, true
 	}
 	file := v.file(ctx, *f.Path)
 	switch {
 	case errors.Is(file.err, fs.ErrNotExist):
-		return new(int64)
-	case file.err != nil || file.digest == "":
-		return nil
+		return new(int64), true
+	case file.err != nil:
+		return nil, false
 	default:
-		return new(boolInt64(file.digest == *f.ArtifactDigest))
+		return new(boolInt64(file.digest == *f.ArtifactDigest)), true
 	}
+}
+
+// markCurrent fills in artifact_current. A statement that filters by it loses
+// the findings of a file that could not be read, so each such file is a gap.
+func (v *artifactView) markCurrent(ctx context.Context, findings []recordrelations.ScanFindingsRow) []recordrelations.Incomplete {
+	var gaps []recordrelations.Incomplete
+	unread := map[string]int{}
+	for i, f := range findings {
+		current, read := v.current(ctx, f)
+		findings[i].ArtifactCurrent = current
+		if read {
+			continue
+		}
+		at, known := unread[*f.Path]
+		if !known {
+			at = len(gaps)
+			unread[*f.Path] = at
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: *f.Path})
+		}
+		gaps[at].Count++
+	}
+	return gaps
 }
 
 func (v *artifactView) requirements(ctx context.Context, findings []recordrelations.ScanFindingsRow, gaps []recordrelations.Incomplete) ([]recordrelations.FindingRequirementsRow, []recordrelations.Incomplete) {
@@ -75,7 +100,7 @@ func (v *artifactView) requirements(ctx context.Context, findings []recordrelati
 		if f.PackageName == nil || f.Path == nil || !lockfile.Reads(*f.Path) {
 			continue
 		}
-		f.ArtifactCurrent = v.current(ctx, f)
+		f.ArtifactCurrent, _ = v.current(ctx, f)
 		if f.ArtifactCurrent != nil && *f.ArtifactCurrent == 0 {
 			continue
 		}

@@ -33,8 +33,8 @@ func (a editorDocumentsAdapter) OpenDocument(ctx context.Context, projectID stri
 	return text, true, nil
 }
 
-func (a editorDocumentsAdapter) ReadOpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
-	d, ok, err := a.service.ReadOpenText(ctx, projectID, branch, rootID, path)
+func (a editorDocumentsAdapter) UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error) {
+	d, ok, err := a.service.UnsavedText(ctx, projectID, branch, rootID, path)
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}

@@ -260,10 +260,7 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanFindings = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanFindingsRow, []recordrelations.Incomplete, error) {
 		rows, gaps, err := p.readScanFindings(ctx, scope, req)
 		if err == nil && req.Reads("artifact_current") {
-			files := artifacts.view(ctx)
-			for i := range rows {
-				rows[i].ArtifactCurrent = files.current(ctx, rows[i])
-			}
+			gaps = append(gaps, artifacts.view(ctx).markCurrent(ctx, rows)...)
 		}
 		return rows, gaps, err
 	}

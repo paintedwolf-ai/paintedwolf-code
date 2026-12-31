@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -326,34 +327,40 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 	return scope, nil
 }
 
-type openDocumentReader interface {
-	ReadOpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error)
+// unsavedDocumentReader reads one document's unsaved text without creating or
+// reconciling the document.
+type unsavedDocumentReader interface {
+	UnsavedDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (tools.EditorDocumentText, bool, error)
 }
 
-// readCurrentFile reads an open document's accepted text inside ctx's
-// statement snapshot without creating or syncing editor_documents, falling
-// back to disk when no document is open.
+var _ unsavedDocumentReader = editorDocumentsAdapter{}
+
+// readCurrentFile answers a question about a file, so unlike sourceview.LoadText
+// it writes nothing and stays in the snapshot of ctx's statement. Unsaved text
+// comes before the file.
 func readCurrentFile(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (string, string, error) {
 	if documents, address, ok := sourceview.DocumentsFor(tctx, resolved); ok {
-		if reader, ok := documents.(openDocumentReader); ok {
-			branch, err := tctx.SourceBranch(address.RootID)
-			if err != nil {
-				return "", "", err
+		reader, ok := documents.(unsavedDocumentReader)
+		if !ok {
+			return "", "", fmt.Errorf("%T cannot read unsaved text", documents)
+		}
+		branch, err := tctx.SourceBranch(address.RootID)
+		if err != nil {
+			return "", "", err
+		}
+		defer tools.ReadingDrafts(ctx)()
+		doc, unsaved, err := reader.UnsavedDocument(ctx, tctx.Identity.ProjectID, branch, address.RootID, address.Path)
+		if err != nil {
+			return "", "", err
+		}
+		if unsaved {
+			if size := int64(len(doc.Text)); size > sourceview.AccessCommand.MaxBytes() {
+				return "", "", sourceview.AccessCommand.SizeReject("command", resolved.DisplayPath, size, sourceview.AccessCommand.MaxBytes())
 			}
-			defer tools.ReadingDrafts(ctx)()
-			doc, open, err := reader.ReadOpenDocument(ctx, tctx.Identity.ProjectID, branch, address.RootID, address.Path)
-			if err != nil {
-				return "", "", err
-			}
-			if open {
-				if size := int64(len(doc.Text)); size > sourceview.AccessCommand.MaxBytes() {
-					return "", "", sourceview.AccessCommand.SizeReject("command", resolved.DisplayPath, size, sourceview.AccessCommand.MaxBytes())
-				}
-				return doc.Text, doc.SHA256, nil
-			}
+			return doc.Text, doc.SHA256, nil
 		}
 	}
-	disk, _, err := sourceview.ReadTextDocumentWithStat("command", sourceview.AccessCommand, resolved, tctx.Host.MaxToolSpillBytes)
+	disk, err := sourceview.ReadTextDocument("command", sourceview.AccessCommand, resolved, tctx.Host.MaxToolSpillBytes)
 	if err != nil {
 		return "", "", err
 	}

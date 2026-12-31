@@ -105,6 +105,15 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	ask("changed files", packages, "osv:go|go|example.org/lib|1.2.3|1|0\nosv:locked|npm|shared|1.0.0|1|0\nosv:unread|npm|shared|1.0.0|1|0")
 	ask("requirements of a changed file", requirements, "")
 
+	// A folder in the file's place cannot be read as the file.
+	testutil.FailErr(t, "folder at the file's path", os.Mkdir(filepath.Join(root, "old/package-lock.json"), 0o750))
+	asked := recordrelations.Request{Columns: map[string]bool{"fingerprint": true, "artifact_current": true}}
+	_, gaps, err = readers.ScanFindings(t.Context(), asked)
+	testutil.FailErr(t, "findings of an unreadable file", err)
+	if len(gaps) != 1 || gaps[0] != (recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: "old/package-lock.json", Count: 1}) {
+		t.Errorf("gaps of an unreadable file = %+v", gaps)
+	}
+
 	lookupErr := errors.New("lookup unavailable")
 	provider.ScannedDigest = func(_ context.Context, _, _, path string) (string, error) {
 		if path == "old/package-lock.json" {
