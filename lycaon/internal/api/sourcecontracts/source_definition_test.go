@@ -47,7 +47,7 @@ func TestGoToDefinitionReadsWhatThePersonTyped(t *testing.T) {
 	expect(ask("run", 2, 1), "first.py", 1)
 	expect(ask("close", 3, 9), "file.py", 2)
 
-	doc := contractfixture.DecodeSourceDocument(t, contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents", wire.OpenEditorDocumentRequest{
+	doc := contractfixture.DecodeSourceDocument(t, contractfixture.SourceJSONRequest(t, f.Server, http.MethodPost, f.Url+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "app.py", RootID: root.ID, ClientID: "window",
 	}))
 	_, err := f.Server.Sources.Editor.EditorDocuments.ReplaceSnapshot(t.Context(), doc.ID, f.Project.ID, editordoc.SnapshotReplacement{

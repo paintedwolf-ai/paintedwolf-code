@@ -150,7 +150,7 @@ func TestHeldCallReportIsSavedByALaterPass(t *testing.T) {
 	f := &completionFixture{}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	service := newCompletionFixtureService(t, f)
-	service.SetWatches(watch.NewStore(service.database, nil, nil))
+	service.SetWatches(watch.NewStore(service.database, testutil.NewFakeClock(time.Now()), watch.ProjectRootAuthority(service.database)))
 	service.Held = heldcall.New(nil, service.HandleHeldCallSettled)
 	t.Cleanup(func() { _ = service.Held.Close(context.Background()) })
 

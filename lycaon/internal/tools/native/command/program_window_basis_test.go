@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/outputwindow"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -272,7 +273,7 @@ func commitWindows(t *testing.T, ws []tools.ProgramWindow, openDocs map[string]t
 		parentReceipt: "resp-1",
 		windows:       windows,
 	}
-	commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []deliveredOutputPart{{data: []byte(delivered)}})
+	commitProgramWindows(ctx, rt.SourceObserver, run, "prog-1", "output:program:prog-1:stdout", []outputwindow.Part{{Data: []byte(delivered)}})
 	return docs, obs
 }
 
@@ -309,7 +310,7 @@ func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
 	spill, _, err := runtime.retainScreenedOutput(
 		t.Context(), run,
 		&failAfterReader{data: payload, err: readFault},
-		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"},
+		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
 	)
 	if spill != nil {
 		_ = spill.Close()
@@ -325,7 +326,7 @@ func TestRetainScreenedOutputFailureReleasesQuotaAndClaim(t *testing.T) {
 	cleanSpill, _, err := runtime.retainScreenedOutput(
 		t.Context(), run,
 		bytes.NewReader(payload),
-		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"},
+		"stdout", 1<<20, captureprojection.Scope{SessionID: "session"}, nil,
 	)
 	testutil.FailErr(t, "retain clean stream", err)
 	if cleanSpill == nil {

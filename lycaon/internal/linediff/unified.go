@@ -78,9 +78,6 @@ func UnifiedWithin(fromName, toName, oldText, newText string, context int, maxCe
 	if needed := tables + lines*lineScriptCells; needed > maxCells {
 		return "", &LimitError{maxCells, needed}
 	}
-	if strings.TrimSuffix(oldText, "\n") == strings.TrimSuffix(newText, "\n") {
-		return "", nil
-	}
 	oldLines, newLines := textfile.SplitLines(oldText), textfile.SplitLines(newText)
 	if len(oldLines) == 0 && len(newLines) == 0 {
 		return "", nil

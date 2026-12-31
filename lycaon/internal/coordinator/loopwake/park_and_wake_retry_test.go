@@ -542,6 +542,10 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 		if resumes.Load() != 0 {
 			t.Fatalf("resume turns started = %d, want 0", resumes.Load())
 		}
+		pass(t, f)
+		if resumes.Load() != 0 {
+			t.Fatalf("resume turns after the end was recorded = %d, want 0", resumes.Load())
+		}
 		status, winner := f.lease(t, leaseID)
 		if status != "interrupted" {
 			t.Fatalf("lease status = %q, want interrupted", status)

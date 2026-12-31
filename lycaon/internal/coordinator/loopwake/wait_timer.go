@@ -18,16 +18,14 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	}
 	defer finish()
 	leaseID := strings.TrimSpace(arm.leaseID)
-	if leaseID == "" {
-		// A parked command names its session's wait without the store.
-		leaseID = l.Subscriptions.parkedLeaseID(sessionID)
-	}
 	leaseUnread := false
 	if leaseID == "" {
 		if store := l.Subscriptions.durableWaitStore(); store != nil {
 			lease, active, err := store.ForSession(ctx, sessionID)
 			if err != nil {
-				leaseUnread = true
+				// A parked program knows its own wait.
+				leaseID = l.Subscriptions.parkedLeaseID(sessionID)
+				leaseUnread = leaseID == ""
 			} else if active {
 				leaseID = strings.TrimSpace(lease.ID)
 			}

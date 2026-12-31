@@ -13,10 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -764,11 +765,10 @@ func TestWorkerSummaryScopesUncreditedRecordReasonAndReach(t *testing.T) {
 	})
 	evidence.BindUncreditedCommandHandle(sessID, "prog-1", "command#1")
 
-	basePrograms := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
-	authReach := toolreach.Offered([]string{"command"}).WithProgramTable(basePrograms.WithRecordRelations(func(string, string) bool { return true }))
-	narrowedReach := toolreach.Offered([]string{"command"}).WithProgramTable(
-		basePrograms.WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }),
-	)
+	authReach := promptstest.RecordsReach(t, recordrelations.Reach{}, "command")
+	narrowedReach := authReach.WithProgramTable(promptstest.DatabasePrograms(recordrelations.Reach{},
+		map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}},
+	).WithRecordRelations(func(rel, _ string) bool { return rel != "messages" }))
 
 	// Bound command#1 with authorized reach populates reason + cited query.
 	authInput := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{

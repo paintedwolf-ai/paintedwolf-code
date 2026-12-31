@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -92,7 +93,8 @@ func (w *keptWorker) start() {
 	}
 }
 
-// useLanes gives the engine's queue the worker's lanes, as the product does.
+// useLanes gives the engine's queue the worker's lanes, and each result its round's checkpoint, as the
+// product does.
 func (w *keptWorker) useLanes() {
 	engine := w.engine
 	lanes := &worker.WorkerLanes{
@@ -100,6 +102,7 @@ func (w *keptWorker) useLanes() {
 		State: workerlane.NewM14State(engine.Tasks), Checkpoints: engine.Recovery,
 	}
 	engine.Queue.Branches.SetWorkerLanes(lanes)
+	w.t.Cleanup(session.SetRoundCheckpoints(engine.Records.RoundByJob))
 	w.merge = &worker.MergeService{
 		Queue: engine.Tasks, Branches: engine.Queue.Branches, Store: engine.Promotions,
 		Workspace: engine.Workspace, DataDir: w.dataRoot, Lanes: lanes,
@@ -277,7 +280,7 @@ func (w *keptWorker) step(op byte) {
 		}
 		testutil.FailErr(w.t, "stop "+task.ID, queue.Cancel(ctx, task.ID, nil))
 		w.assertEnded(task.ID)
-	case 'U': // A round fails and leaves a file nothing can read, so nothing can be published either.
+	case 'U': // A round fails and leaves a file that its owner may not read.
 		task := w.startRound()
 		testutil.FailErr(w.t, "close the file", os.Chmod(filepath.Join(task.WorkspaceRoot, task.ID+".txt"), 0))
 		_, err := queue.Fail(ctx, task, errors.New("provider failed"))
@@ -407,9 +410,6 @@ func TestNothingAWorkerWroteIsRemovedUnheld(t *testing.T) {
 					continue
 				}
 				for _, e := range c.ends {
-					if strings.Contains(r, "U") && strings.Contains(e, "W") {
-						continue // A later round cannot publish either.
-					}
 					history := r + s + e
 					t.Run(c.kind.name+"/"+history, func(t *testing.T) {
 						w := newKeptWorker(t, c.kind)
