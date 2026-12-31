@@ -98,20 +98,22 @@ func seedCompletedScan(t *testing.T, ctx context.Context, sqlStore *scanbase.SQL
 		Status:           api.CodeScanStatusPending,
 		Trigger:          api.ScanTriggerManual,
 		TargetKind:       api.ScanTargetFull,
-		ExecutionManifest: &api.ScanExecutionManifest{
-			SchemaVersion:         "v1",
-			ScannerID:             scannerID,
-			Engine:                "test",
-			Driver:                "test",
-			ScopeKind:             string(scancatalog.ScopeSourceDriver),
-			DefinitionFingerprint: strings.Repeat("a", 64),
-			FingerprintScheme:     api.ScanFingerprintScheme,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion:         "v1",
+				ScannerID:             scannerID,
+				Engine:                "test",
+				Driver:                "test",
+				ScopeKind:             string(scancatalog.ScopeSourceDriver),
+				DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme:     api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64),
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		},
-		ExecutionFingerprint: strings.Repeat("b", 64),
-		FingerprintScheme:    api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact",
-		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
-		CreatedAt:            time.Now().UTC(),
+		CreatedAt: time.Now().UTC(),
 	}
 	testutil.FailErr(t, "insert "+fp, sqlStore.Runs.Insert(ctx, rec, nil, ""))
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)
@@ -761,20 +763,22 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 		Status:           api.CodeScanStatusPending,
 		Trigger:          api.ScanTriggerManual,
 		TargetKind:       api.ScanTargetFull,
-		ExecutionManifest: &api.ScanExecutionManifest{
-			SchemaVersion:         "v1",
-			ScannerID:             "opengrep",
-			Engine:                "test",
-			Driver:                "test",
-			ScopeKind:             string(scancatalog.ScopeSourceDriver),
-			DefinitionFingerprint: strings.Repeat("a", 64),
-			FingerprintScheme:     api.ScanFingerprintScheme,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion:         "v1",
+				ScannerID:             "opengrep",
+				Engine:                "test",
+				Driver:                "test",
+				ScopeKind:             string(scancatalog.ScopeSourceDriver),
+				DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme:     api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("c", 64),
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		},
-		ExecutionFingerprint: strings.Repeat("c", 64),
-		FingerprintScheme:    api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact",
-		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
-		CreatedAt:            t0,
+		CreatedAt: t0,
 	}, nil, ""))
 
 	reqRoots := []scanbase.RequiredRoot{{
@@ -886,20 +890,22 @@ func TestScanGroupsMixedDismissedDispositionsReportsMixed(t *testing.T) {
 				Status:           api.CodeScanStatusPending,
 				Trigger:          api.ScanTriggerManual,
 				TargetKind:       api.ScanTargetFull,
-				ExecutionManifest: &api.ScanExecutionManifest{
-					SchemaVersion:         "v1",
-					ScannerID:             "opengrep",
-					Engine:                "test",
-					Driver:                "test",
-					ScopeKind:             string(scancatalog.ScopeSourceDriver),
-					DefinitionFingerprint: strings.Repeat("a", 64),
-					FingerprintScheme:     api.ScanFingerprintScheme,
+				ScanExecutionEvidence: api.ScanExecutionEvidence{
+					ExecutionManifest: &api.ScanExecutionManifest{
+						SchemaVersion:         "v1",
+						ScannerID:             "opengrep",
+						Engine:                "test",
+						Driver:                "test",
+						ScopeKind:             string(scancatalog.ScopeSourceDriver),
+						DefinitionFingerprint: strings.Repeat("a", 64),
+						FingerprintScheme:     api.ScanFingerprintScheme,
+					},
+					ExecutionFingerprint: strings.Repeat("d", 64),
+					FingerprintScheme:    api.ScanFingerprintScheme,
+					SourceCaptureQuality: "exact",
+					SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 				},
-				ExecutionFingerprint: strings.Repeat("d", 64),
-				FingerprintScheme:    api.ScanFingerprintScheme,
-				SourceCaptureQuality: "exact",
-				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
-				CreatedAt:            t0,
+				CreatedAt: t0,
 			}, nil, ""))
 			claimed, err := sqlStore.Runs.ClaimNext(ctx)
 			testutil.FailErr(t, "claim scan", err)

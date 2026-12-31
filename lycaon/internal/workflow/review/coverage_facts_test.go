@@ -11,7 +11,7 @@ import (
 func TestCoverageFactsDeduplicateMovedFilesAndFenceRescans(t *testing.T) {
 	var scans []api.CodeScan
 	for _, scanner := range []string{"sast", "sca", "secrets"} {
-		scans = append(scans, api.CodeScan{ID: scanner, ScannerID: scanner, Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, CreatedAt: time.Unix(1, 0), Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "a.go"}}})
+		scans = append(scans, api.CodeScan{ID: scanner, ScannerID: scanner, Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, CreatedAt: time.Unix(1, 0), ScanDetails: api.ScanDetails{Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "a.go"}}}})
 	}
 	facts := BuildCoverageFacts(workflowdef.Manifest{}, nil, nil, scans)
 	if len(facts.Gaps) != 1 || facts.Gaps[0].Count != 1 || len(facts.Gaps[0].Scans) != 3 {

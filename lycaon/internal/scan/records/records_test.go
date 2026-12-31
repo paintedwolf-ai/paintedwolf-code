@@ -313,22 +313,26 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		},
 	}
 	s1 := api.CodeScan{
-		ID:                "scan-1",
-		AssessmentID:      "pass-1",
-		CanonicalPath:     "/repo/a",
-		ScannerID:         "opengrep",
-		Status:            api.CodeScanStatusComplete,
-		CoverageStatus:    api.ScanCoverageComplete,
-		FingerprintScheme: "v1",
-		FindingSetID:      "set-1",
-		SourceSnapshotID:  "snap-1",
-		FindingsCount:     1,
-		FindingsByLevel:   map[string]int{"high": 1},
-		Findings:          []api.SecurityFinding{finding},
-		Warnings:          []api.ScanWarning{{Kind: api.ScanWarningRuleParseError, File: "pkg/db.go", StartLine: 10, StartColumn: 2, Construct: "sql", RuleID: "go.sec.sql", Message: "partial parse"}},
-		CreatedAt:         now,
-		StartedAt:         &now,
-		CompletedAt:       &completed,
+		ID:                    "scan-1",
+		AssessmentID:          "pass-1",
+		CanonicalPath:         "/repo/a",
+		ScannerID:             "opengrep",
+		Status:                api.CodeScanStatusComplete,
+		CoverageStatus:        api.ScanCoverageComplete,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{FingerprintScheme: "v1"},
+		FindingSetID:          "set-1",
+		SourceSnapshotID:      "snap-1",
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:   1,
+			FindingsByLevel: map[string]int{"high": 1},
+		},
+		ScanDetails: api.ScanDetails{
+			Findings: []api.SecurityFinding{finding},
+			Warnings: []api.ScanWarning{{Kind: api.ScanWarningRuleParseError, File: "pkg/db.go", StartLine: 10, StartColumn: 2, Construct: "sql", RuleID: "go.sec.sql", Message: "partial parse"}},
+		},
+		CreatedAt:    now,
+		ScanRunClock: api.ScanRunClock{StartedAt: &now},
+		CompletedAt:  &completed,
 	}
 	s2 := s1
 	s2.ID = "scan-2"
@@ -484,23 +488,23 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		CanonicalPath:  "/repo/a",
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
-		Findings: []api.SecurityFinding{
+		ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{
 			mkFinding("fp-crit", api.FindingLevelCritical, ""),
 			mkFinding("fp-med-open", api.FindingLevelMedium, ""),
 			mkFinding("fp-med-reopened", api.FindingLevelMedium, api.FindingDisposition("reopened")),
 			mkFinding("fp-high-fp", api.FindingLevelHigh, api.FindingDispositionFP),
-		},
+		}},
 		CreatedAt: now,
 	}
 	// pass-zero has a complete scan with genuinely zero findings.
 	sZero := api.CodeScan{
-		ID:             "s-zero",
-		AssessmentID:   "pass-zero",
-		CanonicalPath:  "/repo/a",
-		Status:         api.CodeScanStatusComplete,
-		CoverageStatus: api.ScanCoverageComplete,
-		FindingsStored: new(0),
-		CreatedAt:      now.Add(-time.Minute),
+		ID:                "s-zero",
+		AssessmentID:      "pass-zero",
+		CanonicalPath:     "/repo/a",
+		Status:            api.CodeScanStatusComplete,
+		CoverageStatus:    api.ScanCoverageComplete,
+		ScanFindingCounts: api.ScanFindingCounts{FindingsStored: new(0)},
+		CreatedAt:         now.Add(-time.Minute),
 	}
 	// pass-old is an older pass with a nonzero finding whose scan is pushed
 	// beyond a 500-row Coordinator.List page by 505 newer unrelated scans.
@@ -510,9 +514,9 @@ func TestScanStatusInRecordsDBWithoutMountedRoot(t *testing.T) {
 		CanonicalPath:  "/repo/a",
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
-		Findings: []api.SecurityFinding{
+		ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{
 			mkFinding("fp-old-high", api.FindingLevelHigh, ""),
-		},
+		}},
 		CreatedAt: now.Add(-24 * time.Hour),
 	}
 	allScans := map[string]api.CodeScan{
@@ -627,16 +631,18 @@ func TestRootScanReadersIsolateOverlappingProjectsAndIncarnation(t *testing.T) {
 			SourceSnapshotID: "snap-" + id,
 			SessionID:        sessID,
 			WorkflowRunID:    wfID,
-			FindingsCount:    1,
-			FindingsByLevel:  map[string]int{"high": 1},
-			Findings: []api.SecurityFinding{{
+			ScanFindingCounts: api.ScanFindingCounts{
+				FindingsCount:   1,
+				FindingsByLevel: map[string]int{"high": 1},
+			},
+			ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{{
 				RuleID:       "rule." + id,
 				Level:        api.FindingLevelHigh,
 				Message:      "finding " + fp,
 				Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
 				Tool:         api.ToolDescriptor{DriverID: "opengrep"},
 				Locations:    []api.SecurityFindingLocation{{URI: "shared.go", StartLine: 1}},
-			}},
+			}}},
 			CreatedAt: now,
 		}
 	}
@@ -766,16 +772,18 @@ func TestRootScanReadersParityAcrossForeignPageBoundary(t *testing.T) {
 		CoverageStatus:   api.ScanCoverageComplete,
 		SourceSnapshotID: "snap-auth-old",
 		SessionID:        "sess-auth",
-		FindingsCount:    1,
-		FindingsByLevel:  map[string]int{"high": 1},
-		Findings: []api.SecurityFinding{{
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:   1,
+			FindingsByLevel: map[string]int{"high": 1},
+		},
+		ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{{
 			RuleID:       "rule.auth.old",
 			Level:        api.FindingLevelHigh,
 			Message:      "authorized older finding",
 			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-auth-old"},
 			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
 			Locations:    []api.SecurityFindingLocation{{URI: "shared.go", StartLine: 10}},
-		}},
+		}}},
 		CreatedAt: now.Add(-48 * time.Hour),
 	}
 	allScans := map[string]api.CodeScan{authScan.ID: authScan}

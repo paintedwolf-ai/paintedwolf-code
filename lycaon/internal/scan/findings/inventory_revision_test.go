@@ -10,7 +10,7 @@ import (
 
 func TestInventoryRevisionIsOrderIndependentAndCountsEveryFinding(t *testing.T) {
 	f := BuildSecurityFinding(FindingBuildOpts{DriverID: "scanner", RuleID: "rule", Level: api.FindingLevelHigh})
-	first := api.CodeScan{ID: "first", Findings: []api.SecurityFinding{f}}
+	first := api.CodeScan{ID: "first", ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{f}}}
 	second := api.CodeScan{ID: "second"}
 	before, err := InventoryRevision([]api.CodeScan{first, second})
 	testutil.FailErr(t, "revision", err)
@@ -31,7 +31,7 @@ func TestInventoryRevisionRefusesAnUnencodableFinding(t *testing.T) {
 	score := math.NaN()
 	f := BuildSecurityFinding(FindingBuildOpts{DriverID: "scanner", RuleID: "rule", Level: api.FindingLevelHigh,
 		Advisory: &api.AdvisoryRef{OSVID: "GO-0000-0000", CVSS: []api.AdvisoryCVSS{{Type: "CVSS_V3", Score: &score}}}})
-	if revision, err := InventoryRevision([]api.CodeScan{{ID: "scan", Findings: []api.SecurityFinding{f}}}); err == nil {
+	if revision, err := InventoryRevision([]api.CodeScan{{ID: "scan", ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{f}}}}); err == nil {
 		t.Fatalf("unencodable finding produced revision %q", revision)
 	}
 }

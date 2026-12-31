@@ -42,13 +42,17 @@ func setupScopedHistoryFixture(t *testing.T, dbName string) (ResultViews, *scanb
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+					ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme: api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("b", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -259,20 +263,22 @@ func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 	seed := func(id, assessID, canon, scannerID, snap string, at time.Time, findings, fixed []api.SecurityFinding) {
 		t.Helper()
 		rec := api.CodeScan{
-			ID:                   id,
-			AssessmentID:         assessID,
-			CanonicalPath:        canon,
-			Categories:           []api.ScanCategory{api.ScanCategorySCA},
-			ScannerID:            scannerID,
-			TargetKind:           api.ScanTargetFull,
-			SourceSnapshotID:     snap,
-			SourceCaptureQuality: "exact",
-			SourceAdmissionMode:  "scope",
-			FingerprintScheme:    api.ScanFingerprintScheme,
-			ExecutionFingerprint: "exec-" + scannerID,
-			Status:               api.CodeScanStatusPending,
-			CreatedAt:            at,
-			Trigger:              api.ScanTriggerManual,
+			ID:               id,
+			AssessmentID:     assessID,
+			CanonicalPath:    canon,
+			Categories:       []api.ScanCategory{api.ScanCategorySCA},
+			ScannerID:        scannerID,
+			TargetKind:       api.ScanTargetFull,
+			SourceSnapshotID: snap,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  "scope",
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				ExecutionFingerprint: "exec-" + scannerID,
+			},
+			Status:    api.CodeScanStatusPending,
+			CreatedAt: at,
+			Trigger:   api.ScanTriggerManual,
 		}
 		testutil.FailErr(t, "insert "+id, store.Runs.Insert(t.Context(), rec, nil, ""))
 		claimed, err := store.Runs.ClaimNext(t.Context())

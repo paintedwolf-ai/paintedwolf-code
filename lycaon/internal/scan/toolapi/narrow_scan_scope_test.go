@@ -82,13 +82,17 @@ func seedNarrowScanFixture(t *testing.T, ctx context.Context, sqlStore *scanbase
 		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 		TargetKind:  api.ScanTargetPaths,
 		TargetPaths: []string{"visible/app.go", "secret/keys.go"},
-		ExecutionManifest: &api.ScanExecutionManifest{
-			SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
-			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-			FingerprintScheme: api.ScanFingerprintScheme,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
+				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme: api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64),
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		},
-		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: t0,
 	}
 	testutil.FailErr(t, "Insert", sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -237,10 +241,14 @@ func TestNarrowScanHidesWholeScanNumbersAndHiddenDeltaPaths(t *testing.T) {
 	// Limited reader with no hidden findings still drops whole-scan merged and delta counts.
 	visOnly := api.CodeScan{
 		ID: "scan-vis-only", CanonicalPath: canon, Status: api.CodeScanStatusComplete,
-		FindingsCount: 1, FindingsStored: new(1), FindingsMerged: 2,
-		Findings:       []api.SecurityFinding{visFinding},
-		FindingsByKind: map[string]int{"sast": 1},
-		UnmappedCount:  1,
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:  1,
+			FindingsStored: new(1),
+			FindingsMerged: 2,
+			FindingsByKind: map[string]int{"sast": 1},
+			UnmappedCount:  1,
+		},
+		ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{visFinding}},
 		Delta: &api.ScanDelta{
 			BaseSnapshotID: "snap-base", Status: "complete",
 			Counts: &api.ScanDeltaCounts{Introduced: 1, Fixed: 1, Persisted: 0},
@@ -325,10 +333,12 @@ func TestNarrowScanClassifiesEveryCodeScanField(t *testing.T) {
 		"Error":                 sameForAll,
 	}
 
-	rt := reflect.TypeOf(api.CodeScan{})
-	seen := make(map[string]bool, rt.NumField())
-	for i := range rt.NumField() {
-		name := rt.Field(i).Name
+	seen := map[string]bool{}
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[api.CodeScan]()) {
+		if field.Anonymous {
+			continue
+		}
+		name := field.Name
 		seen[name] = true
 		p, ok := policy[name]
 		if !ok {

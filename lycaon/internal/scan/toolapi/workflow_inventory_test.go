@@ -49,7 +49,7 @@ func TestWorkflowInventoryPaginationUsesTheSameGroupsAsScanQuery(t *testing.T) {
 		}))
 	}
 	ledger := &inventoryLedger{scans: []api.CodeScan{
-		{ID: "complete", Status: api.CodeScanStatusComplete, Findings: findings},
+		{ID: "complete", Status: api.CodeScanStatusComplete, ScanDetails: api.ScanDetails{Findings: findings}},
 		{ID: "empty", Status: api.CodeScanStatusComplete},
 		{ID: "failed", Status: api.CodeScanStatusFailed},
 	}}

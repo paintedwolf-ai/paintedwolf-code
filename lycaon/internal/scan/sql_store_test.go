@@ -146,7 +146,7 @@ func TestSQLStoreCodeScanCRUD(t *testing.T) {
 		ScannerID:     "eslint",
 		Status:        api.CodeScanStatusComplete,
 		Categories:    []api.ScanCategory{api.ScanCategoryLint},
-		Result:        json.RawMessage(`{"ok":true}`),
+		ScanDetails:   api.ScanDetails{Result: json.RawMessage(`{"ok":true}`)},
 	}
 	if err := store.Runs.Insert(context.Background(), rec, nil, ""); err != nil {
 		testutil.FailErr(t, "store.Insert failed", err)

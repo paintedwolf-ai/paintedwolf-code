@@ -1,6 +1,0 @@
-{
-  "category": "go_struct_fields",
-  "artifact": "lycaon/pkg/api/api.CodeScan",
-  "cap": 56,
-  "reason": "One persisted scan record holds its request, lineage, progress, counts and outcome for SQLite and the OpenAPI wire; nesting them would break the flat wire shape."
-}

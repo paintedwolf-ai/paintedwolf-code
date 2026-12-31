@@ -23,7 +23,7 @@ func TestScanAccountCountsTheRunsInventory(t *testing.T) {
 	fixture := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "one", RuleID: "fixture", Level: wire.FindingLevelHigh,
 		Locations: []wire.SecurityFindingLocation{{URI: "internal/x_test.go"}}})
 	scans := []wire.CodeScan{
-		{ID: "findings", ScannerID: "one", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoverageComplete, Findings: []wire.SecurityFinding{finding, fixture}},
+		{ID: "findings", ScannerID: "one", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoverageComplete, ScanDetails: wire.ScanDetails{Findings: []wire.SecurityFinding{finding, fixture}}},
 		{ID: "empty", ScannerID: "two", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoverageComplete},
 	}
 	claims := []workflowpresentation.RunClaim{{ID: "claim", ScanGroupIDs: []string{"group:invented"}}}
@@ -66,9 +66,9 @@ func TestScanAccountCountsTheRunsInventory(t *testing.T) {
 func TestScanAccountClassifiesCoverageGaps(t *testing.T) {
 	scans := []wire.CodeScan{
 		{ID: "secrets", ScannerID: "secrets", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial,
-			Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningSourceMoved, File: "a.go"}}},
+			ScanDetails: wire.ScanDetails{Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningSourceMoved, File: "a.go"}}}},
 		{ID: "sast", ScannerID: "sast", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial,
-			Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningFilePartialSemantics, File: "x.rs"}}},
+			ScanDetails: wire.ScanDetails{Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningFilePartialSemantics, File: "x.rs"}}}},
 		{ID: "sca", ScannerID: "sca", Status: wire.CodeScanStatusFailed},
 	}
 	var a runAccount
@@ -116,7 +116,7 @@ func TestReportBudgetsGroupsInsteadOfOccurrences(t *testing.T) {
 		findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "one", RuleID: "noisy", Level: wire.FindingLevelHigh, Locations: []wire.SecurityFindingLocation{{URI: "src/a"}}}))
 	}
 	findings = append(findings, scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "two", RuleID: "important", Level: wire.FindingLevelUnknown, Locations: []wire.SecurityFindingLocation{{URI: "deps.lock"}}}))
-	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", Findings: findings, FindingsCount: 1001}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}})
+	rows, rules, summary, _ := summarizeScans([]wire.CodeScan{{ID: "scan", ScanDetails: wire.ScanDetails{Findings: findings}, ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 1001}}, {ID: "failed", ScannerID: "other", Status: wire.CodeScanStatusFailed}})
 	if len(rules) != 2 || len(rows) != 2 || summary.Represented != 1001 || len(summary.Executions) != 2 {
 		t.Fatalf("rows %d; rules %#v; summary %#v", len(rows), rules, summary)
 	}
@@ -222,7 +222,7 @@ func TestScanAccountCountsDistinctPathsAndSetAsides(t *testing.T) {
 	finding := scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "sast", RuleID: "fixture", Level: wire.FindingLevelHigh, Locations: []wire.SecurityFindingLocation{{URI: "fixture.go"}}})
 	var scans []wire.CodeScan
 	for _, id := range []string{"sast", "sca", "secrets"} {
-		scans = append(scans, wire.CodeScan{ID: id, ScannerID: id, Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningSourceMoved, File: "fixture.go"}}})
+		scans = append(scans, wire.CodeScan{ID: id, ScannerID: id, Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, ScanDetails: wire.ScanDetails{Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningSourceMoved, File: "fixture.go"}}}})
 	}
 	scans[0].Findings = []wire.SecurityFinding{finding}
 	id := scanfindings.FindingGroupID("", finding)

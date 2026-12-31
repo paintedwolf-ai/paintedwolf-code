@@ -49,10 +49,10 @@ func TestStoredFindingTotalDistinguishesNilUnknownFromZero(t *testing.T) {
 
 	t.Run("complete_pruned_scan_with_nil_findings_stored_and_positive_raw_count_is_unknown", func(t *testing.T) {
 		scan := api.CodeScan{
-			ID:             "scan-raw-only",
-			Status:         api.CodeScanStatusComplete,
-			DetailPrunedAt: "2026-04-01T00:00:00Z",
-			FindingsCount:  5,
+			ID:                "scan-raw-only",
+			Status:            api.CodeScanStatusComplete,
+			DetailPrunedAt:    "2026-04-01T00:00:00Z",
+			ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 5},
 		}
 		if total, ok := storedFindingTotal(scan); ok || total != 0 {
 			t.Fatalf("storedFindingTotal(raw only) = (%d, %v), want (0, false)", total, ok)
@@ -65,10 +65,10 @@ func TestStoredFindingTotalDistinguishesNilUnknownFromZero(t *testing.T) {
 
 	t.Run("explicit_zero_findings_stored_is_known_zero", func(t *testing.T) {
 		scan := api.CodeScan{
-			ID:             "scan-zero",
-			Status:         api.CodeScanStatusComplete,
-			FindingSetID:   "fs-0",
-			FindingsStored: new(0),
+			ID:                "scan-zero",
+			Status:            api.CodeScanStatusComplete,
+			FindingSetID:      "fs-0",
+			ScanFindingCounts: api.ScanFindingCounts{FindingsStored: new(0)},
 		}
 		if total, ok := storedFindingTotal(scan); !ok || total != 0 {
 			t.Fatalf("storedFindingTotal(*0) = (%d, %v), want (0, true)", total, ok)
