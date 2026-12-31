@@ -93,7 +93,8 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		}
 		offeredMetas, plan := turn.Metas, turn.Plan
 		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, RecordsDatabase: recordsOperand,
-			RecordTopology: recordrelations.Topology{IsWorker: true}}
+			RecordTopology:  recordrelations.Topology{IsWorker: true},
+			RecordWriteMode: recordrelations.WriteModeFor(state.ParentSessionMode == api.SessionModeAsk)}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
 			return TurnAuthority{}, fmt.Errorf("worker Metadata.ProgramReach: %w", rErr)

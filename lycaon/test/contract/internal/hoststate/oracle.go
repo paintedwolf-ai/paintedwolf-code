@@ -73,6 +73,7 @@ type programTableKey struct {
 	profileID string
 	surfaceID string
 	rootCount int
+	writeMode recordrelations.WriteMode
 }
 
 type executorBundle struct {
@@ -309,6 +310,11 @@ func executorBundleForOverlayWithStore(
 	exec := toolexecution.NewExecutor(policy, reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(overlay.Schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
+	services, err := recordServices()
+	if err != nil {
+		return executorBundle{}, nil, err
+	}
+	exec.Metadata.SetRecordServices(func(service string) bool { return slices.Contains(services, service) })
 
 	bundle := executorBundle{
 		exec:     exec,
@@ -324,7 +330,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -342,7 +348,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, writeMode: filter.RecordWriteMode}
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -546,6 +552,7 @@ func FreezeTurnAuthorityWithResources(
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
 			RecordsDatabase:  recordsOperand,
+			RecordWriteMode:  recordrelations.WriteModeFor(state.SessionMode == api.SessionModeAsk),
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {

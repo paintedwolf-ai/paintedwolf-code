@@ -65,7 +65,9 @@ func DatabasePrograms(reach recordrelations.Reach, programs map[string]bool, mod
 	return toolreach.NewProgramTable(programs, modes).
 		WithRecordsDatabase(recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)).
 		WithRecordRelations(func(relation, _ string) bool { return reach.CanRead(recordrelations.Name(relation)) }).
-		WithDatabaseCommands(func(ctx context.Context, words []string) bool { return shell.CanRun(ctx, words, reach, shell.TurnWrites{}) })
+		WithDatabaseCommands(func(ctx context.Context, words []string) bool {
+			return shell.CanRun(ctx, words, reach, shell.TurnWrites{})
+		})
 }
 
 // RecordsReach is StockToolReach for a turn that can query the host records
