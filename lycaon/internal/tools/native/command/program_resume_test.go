@@ -61,7 +61,9 @@ type resumeFixture struct {
 
 func newResumeFixture(t *testing.T) *resumeFixture {
 	t.Helper()
-	f := &resumeFixture{parkFixture: &parkFixture{Fixture: programtest.New(t, programtest.Options{}), clock: programtest.NewManualClock(), parking: newRecordingParking()}}
+	f := &resumeFixture{parkFixture: &parkFixture{Fixture: programtest.New(t, programtest.Options{
+		Publication: func(string) commandprogram.OutputPublication { return nullPublication{} },
+	}), clock: programtest.NewManualClock(), parking: newRecordingParking()}}
 	f.Runtime.Clock, f.Runtime.Parking = f.clock, f.parking
 	f.Runtime.Evaluate = func(ctx context.Context, plan commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 		waits := &observedWaits{ProgramWaits: ports.Waits}
@@ -389,9 +391,10 @@ func (f *resumeFixture) lost(t *testing.T, parked *recordedPark, stored json.Raw
 // matching the undisturbed run or return no line; after a restart, no line is
 // ever returned that depends on a lost job.
 func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
-	// 1. Earlier-call job waited on by bare wait, named wait, or sleep-then-wait:
-	//    must resume without restart, and refuse with ResumeGapJobs after restart.
-	for _, waitCmd := range []string{"wait; echo done", "wait %1; echo done", "sleep 600; wait %1; echo done"} {
+	// 1. Earlier-call job waited on by name, at once or after a sleep: must resume
+	//    without restart, and refuse with ResumeGapJobs after restart. A bare wait
+	//    covers only the jobs of its own call.
+	for _, waitCmd := range []string{"wait %1; echo done", "sleep 600; wait %1; echo done"} {
 		t.Run("earlier_call/"+waitCmd, func(t *testing.T) {
 			f := newResumeFixture(t)
 			done := f.start(t, map[string]any{"command": "sleep 900 & true"})
