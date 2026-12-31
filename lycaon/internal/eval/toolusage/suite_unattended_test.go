@@ -140,7 +140,7 @@ func TestFixtureApprovalScopeMatchesSelectedOption(t *testing.T) {
 	}{
 		{
 			name: "once_read",
-			kind: "approve_read",
+			kind: sandboxApproveRead,
 			option: wire.ApprovalOption{
 				ID:             "opt-once",
 				Kind:           wire.ApprovalOptionKindCurrentAction,
@@ -152,7 +152,7 @@ func TestFixtureApprovalScopeMatchesSelectedOption(t *testing.T) {
 		},
 		{
 			name: "task_loopback",
-			kind: "approve_loopback",
+			kind: sandboxLoopback,
 			option: wire.ApprovalOption{
 				ID:             "opt-chat-lease",
 				Kind:           wire.ApprovalOptionKindLease,
@@ -165,7 +165,7 @@ func TestFixtureApprovalScopeMatchesSelectedOption(t *testing.T) {
 		},
 		{
 			name: "task_write_root",
-			kind: "approve_write_root",
+			kind: sandboxWriteRoot,
 			option: wire.ApprovalOption{
 				ID:             "opt-write-lease",
 				Kind:           wire.ApprovalOptionKindLease,
