@@ -413,6 +413,75 @@ func TestAnUnfinishedRecoveryLeavesNoViewBound(t *testing.T) {
 	}
 }
 
+// blocksGitLeasesOnRelease settles the view and then keeps its Git leases from being released.
+type blocksGitLeasesOnRelease struct {
+	adapter.Adapter
+	leases string
+}
+
+func (a *blocksGitLeasesOnRelease) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
+	receipt, err := a.Adapter.Release(ctx, viewID)
+	return receipt, errors.Join(err, os.Chmod(a.leases, 0o500))
+}
+
+// The private Git of a view recovery could neither fill nor release is still released by the next
+// settlement, although the view was never recorded before.
+func TestSettlementReleasesTheGitOfAnAbandonedView(t *testing.T) {
+	for _, kind := range []string{"mounted", "copied"} {
+		t.Run(kind, func(t *testing.T) {
+			fx := newRecoveryFixture(t)
+			var adp adapter.Adapter = fx.mountedAdp
+			if kind == "copied" {
+				adp = adapter.NewEagerCopyAdapter()
+			}
+			const workerID = "worker-abandoned"
+			testutil.FailErr(t, "journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+				FormatVersion: recovery.FormatVersion, WorkerID: workerID, ViewID: "view-a",
+				TaskID: "task-a", ProjectID: "proj-a", AdapterID: adp.ID(),
+			}))
+			view, err := adp.Prepare(t.Context(), fx.prepareRequest("view-a"))
+			testutil.FailErr(t, "prepare", err)
+			pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+				Core: view.Core, Store: fx.cpStore, WorkerID: workerID, TaskID: "task-a", ProjectID: "proj-a", SourceGeneration: "gen-a",
+				SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+			})
+			testutil.FailErr(t, "publisher", err)
+			// Git refuses this HEAD after the new view's repository exists, so filling the view fails.
+			_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{
+				CheckpointID: "cp-A", PrivateGit: checkpoint.PrivateGitSnapshot{HeadRef: "refs/heads/invalid..branch"},
+			})
+			testutil.FailErr(t, "publish", err)
+			testutil.FailErr(t, "record", fx.coord.RecordTransition(workerID, view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-A", "publish", nil, false))
+			_, err = adp.Release(t.Context(), view.ViewID)
+			testutil.FailErr(t, "release", err)
+			fx.coord = fx.coordinatorOnBoot("boot-2")
+
+			before := fx.gitMgr.Store().ActiveLeases()
+			leases := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+			t.Cleanup(func() { _ = os.Chmod(leases, 0o700) })
+			if _, err := fx.coord.RecoverWorkerView(t.Context(), recovery.RecoverRequest{
+				WorkerID: workerID, NewViewID: "view-b", Adapter: &blocksGitLeasesOnRelease{Adapter: adp, leases: leases}, PrepareReq: fx.prepareRequest("view-b"),
+			}); err == nil {
+				t.Fatal("a view whose Git could not be restored was recovered")
+			}
+			if fx.gitMgr.Store().ActiveLeases() == before {
+				t.Fatal("the failed release left no Git lease to settle")
+			}
+
+			testutil.FailErr(t, "restore leases", os.Chmod(leases, 0o700))
+			if report := fx.coord.RecoverWorkerRuntime(t.Context(), workerID); !report.Deletable() {
+				t.Fatalf("settlement: %+v", report)
+			}
+			if got := fx.gitMgr.Store().ActiveLeases(); got != before {
+				t.Fatalf("%d Git leases after settlement, want %d", got, before)
+			}
+			if _, kept, err := fx.coord.LoadMountIdentity(workerID, "view-b"); err != nil || kept {
+				t.Fatalf("a settled view kept its identity: kept=%t err=%v", kept, err)
+			}
+		})
+	}
+}
+
 // An engine that exits in the same boot leaves working storage its next start resumes: the
 // worker's unsealed renames, deletions and edits come back and nothing is quarantined.
 func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {

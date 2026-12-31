@@ -19,7 +19,8 @@ const (
 
 // settleRecordedIdentity stops a view's recorded writers, then settles its connection, and only
 // then forgets the identity. Any failure keeps the record, so a retry resumes from the same facts.
-// The view named resumable keeps its private Git, because recovery may reopen its working storage.
+// A mounted view named resumable keeps its private Git, because recovery may reopen its working
+// storage.
 func settleRecordedIdentity(ctx context.Context, c *Coordinator, ident MountIdentityRecord, resumable string) (ProcessSettlementReceipt, MountSettlementReceipt, error) {
 	procRec, err := settleRecordedProcesses(ctx, c, ident)
 	if err != nil {
@@ -29,7 +30,7 @@ func settleRecordedIdentity(ctx context.Context, c *Coordinator, ident MountIden
 	if err != nil {
 		return procRec, mountRec, err
 	}
-	if c.cfg.GitManager != nil && ident.ViewID != resumable {
+	if c.cfg.GitManager != nil && (!ident.Mounted || ident.ViewID != resumable) {
 		if err := c.cfg.GitManager.ReleaseView(ident.ViewID); err != nil {
 			return procRec, mountRec, err
 		}
