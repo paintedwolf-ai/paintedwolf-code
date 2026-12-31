@@ -45,7 +45,7 @@ func settleOwnedRuntimeForRecovery(
 	if backingDir == "" {
 		backingDir = ident.BackingDir
 	}
-	procRec, mountRec, err = settleRecordedIdentity(ctx, c, ident)
+	procRec, mountRec, err = settleRecordedIdentity(ctx, c, ident, prevViewID)
 	return procRec, mountRec, backingDir, err
 }
 
@@ -181,23 +181,22 @@ func prepareRecoveredView(
 		return nil, err
 	}
 	if err := finishRecoveredView(ctx, c, adp, prepReq, view, fill); err != nil {
-		return nil, errors.Join(err, releaseUnownedRecoveredView(ctx, c, adp, workerID, view.ViewID))
+		return nil, errors.Join(err, releaseUnownedRecoveredView(ctx, c, adp, workerID, view))
 	}
 	return view, nil
 }
 
 // releaseUnownedRecoveredView tears down a freshly prepared view that recovery could not finish
-// recording, releasing its adapter view, Git view, and any stored mount identity.
-func releaseUnownedRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, workerID, viewID string) error {
-	settleCtx := context.WithoutCancel(ctx)
-	var releaseErr error
-	if adp != nil {
-		_, releaseErr = adp.Release(settleCtx, viewID)
+// recording. A mounted view that cannot be released keeps its identity, or gets one now if it had
+// none, so startup or deletion settles it.
+func releaseUnownedRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, workerID string, view *adapter.PreparedView) error {
+	ident, recorded, loadErr := c.LoadMountIdentity(workerID, view.ViewID)
+	receipt, err := releaseAndForgetView(context.WithoutCancel(ctx), c, CancelReleaseRequest{WorkerID: workerID, Adapter: adp},
+		view.ViewID, view.BackingDir, recorded, ident)
+	if !receipt.Settled && !recorded && loadErr == nil && adp.Facts().PreparationKind != adapter.PreparationMaterialized {
+		err = errors.Join(err, recordPreparedViewIdentity(c, workerID, adp, view))
 	}
-	if c.cfg.GitManager != nil {
-		releaseErr = errors.Join(releaseErr, c.cfg.GitManager.ReleaseView(viewID))
-	}
-	return errors.Join(releaseErr, forgetSettledView(c, workerID, viewID))
+	return errors.Join(loadErr, err)
 }
 
 func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, req adapter.PrepareRequest, view *adapter.PreparedView, fill func(*adapter.PreparedView) error) error {

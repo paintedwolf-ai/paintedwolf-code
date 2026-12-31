@@ -478,11 +478,10 @@ type releaseTrackingAdapter struct {
 
 func (a *releaseTrackingAdapter) Release(ctx context.Context, viewID string) (adapter.ReleaseReceipt, error) {
 	a.released = append(a.released, viewID)
-	rec, err := a.Adapter.Release(ctx, viewID)
 	if a.releaseErr != nil {
-		return rec, a.releaseErr
+		return adapter.ReleaseReceipt{ViewID: viewID, AdapterID: a.ID(), ReasonCode: adapter.ReasonCleanupFailed}, a.releaseErr
 	}
-	return rec, err
+	return a.Adapter.Release(ctx, viewID)
 }
 
 func TestFinishRecoveryReleasesNewViewOnJournalFailureButPreservesResumedView(t *testing.T) {
@@ -531,6 +530,20 @@ func TestFinishRecoveryReleasesNewViewOnJournalFailureButPreservesResumedView(t 
 		}
 		if len(wrapped.released) != 1 || wrapped.released[0] != "view-rec-unowned" {
 			t.Fatalf("expected newly reconstructed view released, got %v", wrapped.released)
+		}
+
+		// The view is still live, so the next settlement must be able to find it.
+		if _, kept, err := coord2.LoadMountIdentity(workerID, "view-rec-unowned"); err != nil || !kept {
+			t.Fatalf("a view that was not released lost its identity: kept=%t err=%v", kept, err)
+		}
+		testutil.FailErr(t, "restore journals 0700", os.Chmod(journalsDir, 0o700))
+		_, err = fx.mountedAdp.Release(ctx, "view-rec-unowned")
+		testutil.FailErr(t, "disconnect the unreleased view", err)
+		if report := coord2.RecoverWorkerRuntime(ctx, workerID); !report.HadRuntime || !report.Deletable() {
+			t.Fatalf("a retry did not settle the view: %+v", report)
+		}
+		if _, kept, err := coord2.LoadMountIdentity(workerID, "view-rec-unowned"); err != nil || kept {
+			t.Fatalf("a settled view kept its identity: kept=%t err=%v", kept, err)
 		}
 	})
 
