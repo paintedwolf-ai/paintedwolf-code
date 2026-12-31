@@ -86,10 +86,10 @@ func TestWorkerCustodyWithoutAddressIsSharedAsExternal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "out", "anon.json"), []byte("{}"), 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	args := map[string]any{"response_path": "out/anon.json"}
-	result := `{"status":200,"response_path":"out/anon.json","written":true}`
+	args := map[string]any{"dest": "out/anon.json"}
+	result := `{"saved":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "http_request", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "fetch_url", args, result); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
