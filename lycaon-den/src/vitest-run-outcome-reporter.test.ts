@@ -39,4 +39,39 @@ describe("RunOutcomeReporter", () => {
       },
     ]);
   });
+
+  it("records unhandled errors with name, message, stack, and run reason", () => {
+    process.env.VITEST_OUTCOME_FILE = outcomePath;
+    const reporter = new RunOutcomeReporter();
+    const boom = new Error("unhandled rejection");
+    boom.name = "UnhandledError";
+    boom.stack = "UnhandledError: unhandled rejection\n  at worker.ts:12";
+
+    reporter.onTestRunEnd(
+      [],
+      [
+        boom as unknown as Parameters<NonNullable<RunOutcomeReporter["onTestRunEnd"]>>[1][number],
+        { message: "plain error" } as unknown as Parameters<NonNullable<RunOutcomeReporter["onTestRunEnd"]>>[1][number],
+      ],
+      "failed",
+    );
+
+    const outcome = JSON.parse(readFileSync(outcomePath, "utf8")) as {
+      reason: string;
+      failedTests: unknown[];
+      unhandledErrors: Array<{ name?: string; message: string; stack?: string }>;
+    };
+    expect(outcome.reason).toBe("failed");
+    expect(outcome.failedTests).toEqual([]);
+    expect(outcome.unhandledErrors).toEqual([
+      {
+        name: "UnhandledError",
+        message: "unhandled rejection",
+        stack: "UnhandledError: unhandled rejection\n  at worker.ts:12",
+      },
+      {
+        message: "plain error",
+      },
+    ]);
+  });
 });

@@ -46,6 +46,29 @@ describe("wheel glide diagnostics", () => {
       durationMs: 184,
       outcome: "landed",
     });
+
+    debug.log.mockClear();
+    channel.handlers.get(WHEEL_GLIDE_EVENT)?.({
+      payload: {
+        requestedX: 12.6,
+        requestedY: -40.4,
+        emittedX: 8,
+        emittedY: -31,
+        notches: 2,
+        durationMs: 184.6,
+        outcome: "interrupted",
+      } satisfies WheelGlideReport,
+    });
+
+    expect(debug.log).toHaveBeenCalledWith("scroll", "wheel-glide", {
+      requestedX: 13,
+      requestedY: -40,
+      emittedX: 8,
+      emittedY: -31,
+      notches: 2,
+      durationMs: 185,
+      outcome: "interrupted",
+    });
   });
 
   it("does not subscribe while scroll debugging is off", async () => {

@@ -111,6 +111,10 @@ describe("clipboard", () => {
     const image = await readClipboardImage();
     expect(invoke).toHaveBeenCalledWith("read_clipboard_image");
     expect([image?.name, image?.type, image?.size]).toEqual(["Pasted image.png", "image/png", 4]);
+    expect(Array.from(new Uint8Array(await image!.arrayBuffer()))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    invoke.mockResolvedValue(new Uint8Array([0x01, 0x02, 0x03]).buffer);
+    const replaced = await readClipboardImage();
+    expect(Array.from(new Uint8Array(await replaced!.arrayBuffer()))).toEqual([0x01, 0x02, 0x03]);
     invoke.mockResolvedValue(new ArrayBuffer(0));
     expect(await readClipboardImage()).toBeNull();
     tauriPlatform.mockReturnValue("macos");

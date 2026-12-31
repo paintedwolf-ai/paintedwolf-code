@@ -185,12 +185,13 @@ describe("watch retention submission and terminal revision authority", () => {
 
     const actionPromise = keepSessionWatchAction(client, "sess-rev-auth", "w-rev", { prompt: "Updated" });
 
-    // Authoritative SSE terminal event arrives before HTTP keep response resolves.
+    // Authoritative SSE terminal event arrives before HTTP keep response resolves
+    // with a revision beyond initial.revision + 1.
     upsertAgentWatchInStore({
       ...initial,
       state: "terminal",
       terminal_outcome: "kept",
-      revision: 2,
+      revision: 5,
     });
 
     const receipt: KeepWatchResponse["receipt"] = {
@@ -204,12 +205,12 @@ describe("watch retention submission and terminal revision authority", () => {
 
     const afterKeep = sessionWatchesFor("sess-rev-auth").byHandle.get("w-rev");
     expect(afterKeep?.state).toBe("terminal");
-    expect(afterKeep?.revision).toBe(2);
+    expect(afterKeep?.revision).toBe(5);
 
-    // A subsequent authoritative revision 2 update carrying enriched receipt metadata must not be dropped as stale.
+    // A subsequent authoritative revision 5 update carrying enriched receipt metadata must not be dropped as stale.
     upsertAgentWatchInStore({
       ...afterKeep!,
-      revision: 2,
+      revision: 5,
       terminal_outcome: "kept",
       final_receipt: { ...receipt, recorded_at: "2026-12-28T12:01:06Z" },
     });

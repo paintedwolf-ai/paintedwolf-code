@@ -60,9 +60,28 @@ describe("scoped settings projections", () => {
 
   it("settles unresolved project scope as a retryable panel error", async () => {
     const store = createSettingsStore();
-    const client = stubClient();
+    const policy: ModelPolicy = {
+      coordinator: { provider_id: "local", model: "resolved" },
+      lite: { provider_id: "local", model: "resolved" },
+      agent_pool: { selection: "round_robin", models: [] },
+    };
+    const client = stubClient({
+      listProviders: vi.fn(async () => ({ providers: [], model_rule_warnings: [] })),
+      listProviderKinds: vi.fn(async () => ({ kinds: [] })),
+      getModelPolicySettings: vi.fn(async () => policy),
+    });
     await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", { alwaysProjectScope: true });
     expect(store.panelReady(client, "providers")).toBe(true);
+    expect(store.panelError(client, "providers")).toBeTruthy();
+
+    // Retrying with a resolvable project scope clears the error and loads the panel.
+    await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", {
+      alwaysProjectScope: true,
+      projectId: "proj-1",
+      bypassSharedRead: true,
+    });
+    expect(store.panelError(client, "providers")).toBeUndefined();
+    expect(store.state.modelPolicy?.coordinator?.model).toBe("resolved");
   });
 
   it("keeps project policy separate while sharing device providers", async () => {

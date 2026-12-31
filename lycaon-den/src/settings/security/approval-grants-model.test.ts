@@ -55,6 +55,7 @@ describe("grant kind coverage of the wire enum", () => {
         `no product label for ${category}`,
       ).toBeGreaterThan(0);
     }
+    expect(GRANT_CATEGORY_ORDER.length).toBe(ordered.size);
     expect(ordered.size).toBe(allApprovalGrantCategories().length);
   });
 });
@@ -186,7 +187,7 @@ describe("filterApprovalGrants", () => {
       subject: {
         kind: "action_set",
         title: "2 approved commands",
-        targets: [{ kind: "action_set", label: "2 approved commands", details: { action_count: 2 } }],
+        targets: [{ kind: "action_set", label: "2 approved commands", details: { action_count: 2, digest: "sha256-detail-needle" } }],
       },
     }),
     grant({
@@ -216,6 +217,7 @@ describe("filterApprovalGrants", () => {
     expect(filterApprovalGrants(rows, "verification", "all").map((g) => g.id)).toEqual(["c"]);
     expect(filterApprovalGrants(rows, "audio.input", "all").map((g) => g.id)).toEqual(["d"]);
     expect(filterApprovalGrants(rows, "localstack", "all").map((g) => g.id)).toEqual(["e"]);
+    expect(filterApprovalGrants(rows, "sha256-detail-needle", "all").map((g) => g.id)).toEqual(["c"]);
   });
 
   it("filters by category", () => {
@@ -485,11 +487,15 @@ describe("savedApprovalRowView for path grants", () => {
   });
 
   it("states how much a grant covers from its stored facts, never from its summary", () => {
+    const expectedPhrases: Array<[boolean, string]> = [
+      [true, "everything in shared-cache/"],
+      [false, "shared-cache only"],
+    ];
     for (const tree of [true, false, undefined]) {
       const plain = row({ path: stored, tree });
       expect(row({ path: stored, tree }, "everything in shared-cache/").allows).toBe(plain.allows);
-      for (const covered of [true, false]) {
-        const words = pathScopeLabel(stored, covered);
+      for (const [covered, words] of expectedPhrases) {
+        expect(pathScopeLabel(stored, covered)).toBe(words);
         expect(plain.allows.includes(words), `tree=${tree} covered=${covered}`).toBe(tree === covered);
       }
     }
