@@ -6,6 +6,13 @@ FROM evidence_records
 WHERE session_id = ?
 ORDER BY ordinal ASC;
 
+-- MaxCustodySeq returns the highest custody_seq recorded in a session's
+-- evidence ledger via a single covering-index seek.
+-- name: MaxCustodySeq :one
+SELECT CAST(COALESCE(MAX(CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER)), 0) AS INTEGER) AS max_custody_seq
+FROM evidence_records
+WHERE session_id = ? AND json_extract(line_ranges, '$.custody_seq') IS NOT NULL;
+
 -- name: HasUntrustedEvidence :one
 SELECT EXISTS (
     SELECT 1 FROM evidence_records

@@ -906,6 +906,8 @@ type InvocationProgramOutputs struct {
 	InlineDigest      string         `json:"inline_digest"`
 	InlineBody        []byte         `json:"inline_body"`
 	BlobID            sql.NullString `json:"blob_id"`
+	State             string         `json:"state"`
+	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
 type InvocationProgramProgress struct {
@@ -925,6 +927,22 @@ type InvocationProgramProgress struct {
 	SettledAt               sql.NullString `json:"settled_at"`
 }
 
+type InvocationProgramPublicationFallbacks struct {
+	WriteID        string         `json:"write_id"`
+	ProgramID      sql.NullString `json:"program_id"`
+	PortionIndex   int64          `json:"portion_index"`
+	SessionID      string         `json:"session_id"`
+	ChatSessionID  string         `json:"chat_session_id"`
+	FallbackJson   string         `json:"fallback_json"`
+	FallbackDigest string         `json:"fallback_digest"`
+}
+
+type InvocationProgramPublicationPages struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
 type InvocationProgramPublications struct {
 	ProgramID           string `json:"program_id"`
 	SessionID           string `json:"session_id"`
@@ -935,6 +953,7 @@ type InvocationProgramPublications struct {
 	ChatSessionID       string `json:"chat_session_id"`
 	SharedCustodyStart  int64  `json:"shared_custody_start"`
 	Materialized        int64  `json:"materialized"`
+	DamagedError        string `json:"damaged_error"`
 }
 
 type InvocationProgramRevisionPinSegments struct {
