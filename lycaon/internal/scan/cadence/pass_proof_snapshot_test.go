@@ -281,6 +281,78 @@ func TestWorkflowObligationFrozenRootReplacementWithRetainedFindingsAndInvalidPr
 	}
 }
 
+func supersessionProofScan(rootPath, id, assessmentID string, created time.Time) api.CodeScan {
+	return api.CodeScan{
+		ID: id, AssessmentID: assessmentID, CanonicalPath: rootPath,
+		SourceSnapshotID: "snap-supersede", ScannerID: "lycaon-sast",
+		Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerPhaseEnter,
+		TargetKind: api.ScanTargetFull,
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion: "v1", ScannerID: "lycaon-sast", Engine: "test", Driver: "test",
+			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme: api.ScanFingerprintScheme,
+		},
+		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
+		CreatedAt: created,
+	}
+}
+
+func retainedProofFinding(fp string) api.SecurityFinding {
+	return api.SecurityFinding{
+		RuleID: "sast.sql-injection", Level: api.FindingLevelHigh, Message: "retained finding",
+		Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
+		Tool:         api.ToolDescriptor{DriverID: "lycaon-sast"},
+		Locations:    []api.SecurityFindingLocation{{URI: "app/query.go", StartLine: 42}},
+	}
+}
+
+func supersessionProofObligation(sqlStore *scanbase.SQLStore, runID, sessionID string, entryID int64) *scanbase.WorkflowObligation {
+	svc := &Service{
+		fullPasses: sqlStore.FullPasses,
+		RootVisible: func(context.Context, string, string) (bool, error) {
+			return true, nil
+		},
+	}
+	return &scanbase.WorkflowObligation{
+		Reads:           sqlStore.Reads,
+		Passes:          sqlStore.FullPasses,
+		ReconcileProofs: svc.ReconcilePassRootProofs,
+		Runs: func(context.Context, string) (*api.WorkflowRun, error) {
+			return &api.WorkflowRun{ID: runID, SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID}, nil
+		},
+		Params: func(context.Context, string, string, string) (map[string]any, error) {
+			return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
+		},
+		EntryID: func(_ context.Context, _, phase string) (int64, bool, error) {
+			if phase == "ingest" {
+				return entryID, false, nil
+			}
+			return 0, false, nil
+		},
+	}
+}
+
+func requireStoredWorkflowProofs(t *testing.T, storedProofs []scanbase.PassRootProof, revision, sessionID string) {
+	t.Helper()
+	if len(storedProofs) == 0 {
+		t.Fatalf("stored proofs empty, want proofs with inventory_revision=%s", revision)
+	}
+	sawWorkflowAudience := false
+	for _, p := range storedProofs {
+		if p.InventoryRevision != revision || p.ProofDigest == "" {
+			t.Fatalf("stored proof = %+v, want inventory_revision=%s and non-empty proof_digest", p, revision)
+		}
+		if p.Audience == sessionID+":workflow" {
+			sawWorkflowAudience = true
+		}
+	}
+	if !sawWorkflowAudience {
+		t.Fatalf("stored proofs %+v missing workflow audience %s:workflow", storedProofs, sessionID)
+	}
+}
+
 // TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation
 // exercises real pending supersession via MarkPendingSuperseded, independently
 // verifies binding transfer and retained finding fingerprint hydration, and
@@ -321,37 +393,10 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 		WorkflowRunID: runID, WorkflowEntryID: entryID, SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID,
 	}))
 
-	makeScan := func(id, assessmentID string, created time.Time) api.CodeScan {
-		return api.CodeScan{
-			ID: id, AssessmentID: assessmentID, CanonicalPath: rootPath,
-			SourceSnapshotID: "snap-supersede", ScannerID: "lycaon-sast",
-			Categories: []api.ScanCategory{api.ScanCategorySAST},
-			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerPhaseEnter,
-			TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: "lycaon-sast", Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
-			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
-			CreatedAt: created,
-		}
-	}
-
-	makeFinding := func(fp string) api.SecurityFinding {
-		return api.SecurityFinding{
-			RuleID: "sast.sql-injection", Level: api.FindingLevelHigh, Message: "retained finding",
-			Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
-			Tool:         api.ToolDescriptor{DriverID: "lycaon-sast"},
-			Locations:    []api.SecurityFindingLocation{{URI: "app/query.go", StartLine: 42}},
-		}
-	}
-
 	// 1. Insert and complete a compatible replacement scan (not yet bound to the pass)
 	// with an actual retained finding in scan_finding_sets.
-	findingV1 := makeFinding("fp-retained-v1")
-	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, makeScan(newScanID, "pass-prior-reusable", t0), nil, reuseKey))
+	findingV1 := retainedProofFinding("fp-retained-v1")
+	testutil.FailErr(t, "insert replacement scan", sqlStore.Runs.Insert(ctx, supersessionProofScan(rootPath, newScanID, "pass-prior-reusable", t0), nil, reuseKey))
 	claimed, err := sqlStore.Runs.ClaimNext(ctx)
 	testutil.FailErr(t, "claim replacement scan", err)
 	if claimed.ID != newScanID {
@@ -371,7 +416,7 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 	}))
 
 	// 2. Insert pending predecessor scan bound to the pass.
-	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, makeScan(oldScanID, passID, t0.Add(time.Second)), nil, reuseKey))
+	testutil.FailErr(t, "insert old scan", sqlStore.Runs.Insert(ctx, supersessionProofScan(rootPath, oldScanID, passID, t0.Add(time.Second)), nil, reuseKey))
 	testutil.FailErr(t, "bind old scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, oldScanID))
 	before, err := sqlStore.FullPasses.PassWithScans(ctx, passID)
 	testutil.FailErr(t, "pass before supersession", err)
@@ -412,30 +457,7 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 		t.Fatalf("inventory revision did not reflect hydrated retained finding: %s", revWithV1)
 	}
 
-	svc := &Service{
-		fullPasses: sqlStore.FullPasses,
-		RootVisible: func(context.Context, string, string) (bool, error) {
-			return true, nil
-		},
-	}
-	ob := &scanbase.WorkflowObligation{
-		Reads:           sqlStore.Reads,
-		Passes:          sqlStore.FullPasses,
-		ReconcileProofs: svc.ReconcilePassRootProofs,
-		Runs: func(context.Context, string) (*api.WorkflowRun, error) {
-			return &api.WorkflowRun{ID: runID, SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID}, nil
-		},
-		Params: func(context.Context, string, string, string) (map[string]any, error) {
-			return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}, nil
-		},
-		EntryID: func(_ context.Context, _, phase string) (int64, bool, error) {
-			if phase == "ingest" {
-				return entryID, false, nil
-			}
-			return 0, false, nil
-		},
-	}
-
+	ob := supersessionProofObligation(sqlStore, runID, sessionID, entryID)
 	got, err := ob.Status(ctx, runID, "ingest")
 	testutil.FailErr(t, "status with reconcile", err)
 	if got.Status != api.ObligationStatusComplete {
@@ -447,21 +469,7 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 
 	storedProofs, err := sqlStore.FullPasses.ListPassRootProofs(ctx, passID)
 	testutil.FailErr(t, "list stored proofs", err)
-	if len(storedProofs) == 0 {
-		t.Fatalf("stored proofs empty, want proofs with inventory_revision=%s", revWithV1)
-	}
-	sawWorkflowAudience := false
-	for _, p := range storedProofs {
-		if p.InventoryRevision != revWithV1 || p.ProofDigest == "" {
-			t.Fatalf("stored proof = %+v, want inventory_revision=%s and non-empty proof_digest", p, revWithV1)
-		}
-		if p.Audience == sessionID+":workflow" {
-			sawWorkflowAudience = true
-		}
-	}
-	if !sawWorkflowAudience {
-		t.Fatalf("stored proofs %+v missing workflow audience %s:workflow", storedProofs, sessionID)
-	}
+	requireStoredWorkflowProofs(t, storedProofs, revWithV1, sessionID)
 
 	// Verify directly from stored proofs without reconciliation.
 	ob.ReconcileProofs = nil
@@ -480,7 +488,7 @@ func TestWorkflowObligationPendingSupersessionHydrationAndEvidenceInvalidation(t
 	}
 	findingV1Raw, err := json.Marshal(findingV1)
 	testutil.FailErr(t, "marshal finding v1", err)
-	findingV2Raw, err := json.Marshal(makeFinding("fp-retained-v2"))
+	findingV2Raw, err := json.Marshal(retainedProofFinding("fp-retained-v2"))
 	testutil.FailErr(t, "marshal finding v2", err)
 	_, err = rawDB.ExecContext(ctx, `UPDATE scan_finding_entries SET finding_json = ? WHERE finding_set_id = ? AND ordinal = 0`, string(findingV2Raw), findingSetID)
 	testutil.FailErr(t, "update retained finding v2", err)

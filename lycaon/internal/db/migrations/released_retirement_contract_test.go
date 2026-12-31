@@ -332,23 +332,26 @@ func TestShippedProgressPreservesUnicodeLabelBoundaries(t *testing.T) {
 		if nextSeq != 3 {
 			t.Fatalf("%s: next_item_seq = %d, want 3", path, nextSeq)
 		}
-		//nolint:sqlclosecheck // Closed at the end of each path iteration.
-		itemRows, err := upgraded.QueryContext(t.Context(), `SELECT item_id, ord, state, label FROM session_progress_items WHERE session_id = ? ORDER BY ord`, sessionID)
-		testutil.FailErr(t, "read persisted checklist items", err)
 		type item struct {
 			id    string
 			ord   int
 			state string
 			label string
 		}
-		var persisted []item
-		for itemRows.Next() {
-			var it item
-			testutil.FailErr(t, "scan checklist item", itemRows.Scan(&it.id, &it.ord, &it.state, &it.label))
-			persisted = append(persisted, it)
+		readItems := func() []item {
+			rows, err := upgraded.QueryContext(t.Context(), `SELECT item_id, ord, state, label FROM session_progress_items WHERE session_id = ? ORDER BY ord`, sessionID)
+			testutil.FailErr(t, "read persisted checklist items", err)
+			defer func() { _ = rows.Close() }()
+			var items []item
+			for rows.Next() {
+				var it item
+				testutil.FailErr(t, "scan checklist item", rows.Scan(&it.id, &it.ord, &it.state, &it.label))
+				items = append(items, it)
+			}
+			testutil.FailErr(t, "finish checklist items", rows.Err())
+			return items
 		}
-		testutil.FailErr(t, "finish checklist items", itemRows.Err())
-		testutil.FailErr(t, "close checklist items", itemRows.Close())
+		persisted := readItems()
 		testutil.FailErr(t, "close upgraded inline checklist store", upgraded.Close())
 		wantPersisted := []item{
 			{id: "p1", ord: 0, state: "done", label: "One"},

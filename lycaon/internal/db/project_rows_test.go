@@ -23,18 +23,8 @@ func TestProjectRowTablesPlaceEveryReferencingTableFirst(t *testing.T) {
 	names, err := queryStrings(t.Context(), store, `SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	testutil.FailErr(t, "list tables", err)
 	for _, name := range names {
-		var parents []string
-		//nolint:sqlclosecheck // Closed at the end of each table iteration.
-		fkRows, err := store.QueryContext(t.Context(), "PRAGMA foreign_key_list("+quoteIdent(name)+")")
-		testutil.FailErr(t, "pragma foreign_key_list "+name, err)
-		for fkRows.Next() {
-			var id, seq int
-			var table, from, to, onUpdate, onDelete, match string
-			testutil.FailErr(t, "scan fk "+name, fkRows.Scan(&id, &seq, &table, &from, &to, &onUpdate, &onDelete, &match))
-			parents = append(parents, table)
-		}
-		testutil.FailErr(t, "close fk "+name, fkRows.Close())
-		testutil.FailErr(t, "iter fk "+name, fkRows.Err())
+		parents, err := queryStrings(t.Context(), store, `SELECT "table" FROM pragma_foreign_key_list(?)`, name)
+		testutil.FailErr(t, "read foreign keys of "+name, err)
 		_, planned := position[name]
 		ownsRows := slices.Contains(parents, "projects")
 		if ownsRows != planned {

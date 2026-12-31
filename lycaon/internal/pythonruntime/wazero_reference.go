@@ -277,7 +277,7 @@ func (r *WazeroRuntime) prepareModule(ctx context.Context, metered bool) (wazero
 		flight = &wasmCompileFlight{done: make(chan struct{})}
 		r.compileFlights[idx] = flight
 		r.drain.Add(1)
-		go r.runCompileFlight(flight, idx, metered) //nolint:gosec // The compile belongs to the runtime and serves later callers.
+		go r.runCompileFlight(flight, idx, metered) //nolint:gosec,contextcheck // The compile belongs to the runtime and serves later callers.
 	}
 	r.slotMu.Unlock()
 
