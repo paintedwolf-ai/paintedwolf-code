@@ -239,4 +239,36 @@ describe("reconcileWorkersFromBoard", () => {
       result_handle: "parser#2",
     });
   });
+
+  it("does not copy a previous round's result disposition onto a newer running round", () => {
+    const runningRound2 = row("job-r2", {
+      parent_session_id: "sess-1",
+      worker_record_id: "rec-1",
+      worker_name: "parser",
+      status: "running",
+      round: 2,
+    });
+    const boardWithRound1Result = {
+      ...baseBoard,
+      session_id: "sess-1",
+      workers: [
+        {
+          worker_id: "rec-1",
+          name: "parser",
+          agent_type: "implementer",
+          state: "working" as const,
+          child_session_id: "child-1",
+          round: 1,
+          result_handle: "parser#1",
+          result_disposition: "shelved" as const,
+          shelve_reason: "superseded",
+        },
+      ],
+    };
+
+    const next = reconcileWorkersFromBoard([runningRound2], boardWithRound1Result);
+    expect(next[0]?.result_handle).toBeUndefined();
+    expect(next[0]?.result_disposition).toBeUndefined();
+    expect(next[0]?.shelve_reason).toBeUndefined();
+  });
 });
