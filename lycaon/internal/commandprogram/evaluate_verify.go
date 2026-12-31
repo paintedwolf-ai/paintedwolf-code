@@ -144,6 +144,9 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 		}
 		return f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "verify written out in the submitted command", nil)
 	}
+	if check.Runs() && !check.Piped && f.functions > 0 && f.upstream != nil {
+		return f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "COMMAND | verify inside the function", nil)
+	}
 	run, err := f.beginRecorded(ctx, s.SyntaxLocation, CheckCommand)
 	if err != nil {
 		return err
@@ -156,7 +159,7 @@ func (f *frame) verify(ctx context.Context, s commandsurface.Statement, fields F
 	checks := f.e.ports.Checks
 	began := CheckRun{Check: check, ExecutionID: run.inv.Identity.ExecutionID, Directory: f.e.pristine.state.directory, Altered: len(f.prefix) > 0}
 	if up := f.upstream; check.Piped && up != nil {
-		began.Directory, began.Moved, began.Altered = up.directory, up.moved, up.altered
+		began.Directory, began.Moved, began.Altered = up.directory, up.moved, up.altered || check.quoted
 	}
 	judged := checks.begin(began)
 	var status int

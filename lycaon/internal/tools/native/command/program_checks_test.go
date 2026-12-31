@@ -92,10 +92,10 @@ func TestOnlyTheDeclaredCommandIsACheckWithoutVerify(t *testing.T) {
 
 func TestCheckWithoutASubjectStartsNothing(t *testing.T) {
 	for source, code := range map[string]policycode.Code{
-		"printf before; verify":        policycode.VerifyCommandUndeclared,
-		"printf before; verify p1":     policycode.ToolArgsInvalid,
-		"printf before; verify p1 p2":  policycode.CommandOperandInvalid,
-		"check() { a | verify; }; all": policycode.CommandSyntaxUnsupported,
+		"printf before; verify":       policycode.VerifyCommandUndeclared,
+		"printf before; verify p1":    policycode.ToolArgsInvalid,
+		"printf before; verify p1 p2": policycode.CommandOperandInvalid,
+		"verify; a | verify | verify": policycode.CommandSyntaxUnsupported,
 	} {
 		f := newCheckFixture(t, "")
 		f.Runtime.ProgressStore = f.ProgressStore()
@@ -326,8 +326,8 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 }
 
 // A record names one command, one folder and one verdict, so checks that ran in
-// different folders are recorded as the program that ran them all.
-func TestChecksInDifferentFoldersAreRecordedAsTheirWholeProgram(t *testing.T) {
+// different folders or loop rounds are recorded as the program that ran them all.
+func TestChecksThatDifferAreRecordedAsTheirWholeProgram(t *testing.T) {
 	const declared = "test -d sub"
 	for _, tc := range []struct{ source, command, cwd, verdict string }{
 		{declared + " | verify; verify", declared, ".", api.SourceVerdictPassed},
@@ -335,6 +335,7 @@ func TestChecksInDifferentFoldersAreRecordedAsTheirWholeProgram(t *testing.T) {
 		{"cd sub; " + declared + " | verify; cd ..; verify", "", ".", api.SourceVerdictFailed},
 		{"verify; cd sub; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
 		{"cd sub; printf ok | verify; cd ..; printf ok | verify", "", ".", api.SourceVerdictPassed},
+		{"for d in sub no sub; do test -d $d | verify; done", "", ".", api.SourceVerdictFailed},
 	} {
 		f := newCheckFixture(t, declared)
 		testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(f.Dir, "sub"), 0o755))
