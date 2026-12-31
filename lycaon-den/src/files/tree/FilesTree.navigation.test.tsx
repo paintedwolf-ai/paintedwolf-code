@@ -272,10 +272,8 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
   ];
   const fixture = treeViewFixture(collapsedRows);
   fixture.update((command) => {
-    if (
-      command.kind === "disclose" &&
-      command.disclosures.some((d) => d.address.path === "folder" && d.open)
-    ) {
+    // The host opens the folders above a revealed file.
+    if (command.kind === "reveal" && command.address.path === "folder/target.ts") {
       fixture.rows(expandedRows);
     }
   });
@@ -310,13 +308,9 @@ it("animates scroll to center a newly revealed file when disclosing a closed fol
     reveal("r1", "folder/target.ts", false);
     await waitFor(() => expect(scroll.querySelector('[data-path="folder/target.ts"]')).not.toBeNull());
     await waitFor(() => expect(scroll.scrollTop).toBeGreaterThan(0));
-    await elapse(150);
+    await elapse(400);
   } finally { cancelAnimationFrame(frame); }
-  expect(
-    fixture.commands.some(
-      (c) => c.kind === "disclose" && c.disclosures.some((d) => d.address.path === "folder" && d.open),
-    ),
-  ).toBe(true);
+  expect(fixture.commands).toContainEqual({ kind: "reveal", address: { root_id: "r1", path: "folder/target.ts" } });
   expect(samples.filter(s => s > 0).length).toBeGreaterThan(3);
   flushScrollportFrameForTests(scroll);
   const targetRow = scroll
