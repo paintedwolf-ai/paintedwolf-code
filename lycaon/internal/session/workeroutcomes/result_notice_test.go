@@ -8,8 +8,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type standaloneSessions struct{ workeroutcomes.Sessions }
+
+func (standaloneSessions) Get(ctx context.Context, id string) (*api.Session, error) {
+	return testutil.StandaloneChats{}.Get(ctx, id)
+}
 
 type stubClosure struct {
 	baselines map[string]guard.ProgressClosureBaseline
@@ -87,7 +94,7 @@ func TestObserveCompletionSingleCoherentSnapshot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			decisions := &stubDecisions{err: tc.decErr}
-			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Closure: closure, Decisions: decisions})
+			results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: standaloneSessions{}, Closure: closure, Decisions: decisions})
 			calls := 0
 			results.SetResultNotices(func(_ context.Context, _ string) (map[string]any, int, error) {
 				calls++

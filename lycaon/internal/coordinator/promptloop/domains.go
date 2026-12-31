@@ -48,12 +48,11 @@ type WorkerToolAffordances struct {
 }
 
 type ContextDeps struct {
-	Limits                func(context.Context, *api.Session) settings.SessionLimits
+	Limits                func(context.Context, *api.Session) (settings.SessionLimits, error)
 	Tools                 tools.ToolRegistry
-	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
-	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine
+	RefreshRoundMachine   func(context.Context, *api.Session, string) (inject.Machine, error)
 	Policy                toolpolicy.Engine
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
@@ -71,7 +70,7 @@ type ContextDeps struct {
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
@@ -97,7 +96,7 @@ type ContextSurfaceDeps struct {
 	WebSearchEnabled                func() bool
 	CoordinatorFrame                inject.CoordinatorTurnFrameSource
 	CoordinatorPostureRules         func(ctx context.Context, sess *api.Session) ([]string, error)
-	OverlayRootPaths                func(ctx context.Context, sess *api.Session) []string
+	OverlayRootPaths                func(ctx context.Context, sess *api.Session) ([]string, error)
 	MCPAlwaysLoad                   func(context.Context, *api.Session) map[string]bool
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
@@ -112,7 +111,7 @@ type ModelDeps struct {
 	LLM                              modelcall.LLMClient
 	LLMService                       *llm.Service
 	Cost                             cost.CostTracker
-	CompactionConfig                 func(ctx context.Context, sess *api.Session) compaction.CompactionConfig
+	CompactionConfig                 func(ctx context.Context, sess *api.Session) (compaction.CompactionConfig, error)
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
 	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
 	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas
@@ -173,7 +172,7 @@ type CloseoutTrackingDeps struct {
 	RenderRepairKick                    func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	RenderHostKick                      func(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error)
 	BeginCloseoutIntent                 func(ctx context.Context, sessionID string)
-	RecordGroundingFriction             func(ctx context.Context, sessionID string) guidance.GroundingFriction
+	RecordGroundingFriction             func(ctx context.Context, sessionID string) (guidance.GroundingFriction, error)
 	NoteCloseoutGroundingReject         func(ctx context.Context, sessionID, code, offenderKey string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (attempt int, prevKey string)
 	ResumeCloseoutWork                  func(ctx context.Context, sessionID string)
 	ClearCloseoutStall                  func(ctx context.Context, sessionID string)

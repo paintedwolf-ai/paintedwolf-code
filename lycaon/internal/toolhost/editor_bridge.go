@@ -5,20 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // editorDocumentsBridge adapts Painted Wolf's live tools.EditorDocuments
@@ -31,17 +26,37 @@ type editorDocumentsBridge struct {
 	sessionID string
 	turn      int
 	callID    string
+	dirs      map[editorRootKey]string
+	// started holds the revisions of the documents when the program started.
+	started map[string]int64
+	// startErr is why they could not be read.
+	startErr error
 }
+
+type editorRootKey struct{ id, branch string }
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
-// NewEditorDocumentsBridge adapts the invocation's live editor documents onto pythondocuments.EditorBridge.
-func NewEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
+// NewEditorDocumentsBridge adapts tc's live EditorDocuments service onto
+// pythondocuments.EditorBridge, returning nil when no editor service is attached.
+func NewEditorDocumentsBridge(ctx context.Context, tc tools.ToolContext, roots []pythondocuments.HostRootConfig) pythondocuments.EditorBridge {
+	return newEditorDocumentsBridge(ctx, tc, roots).bridge()
+}
+
+func newEditorDocumentsBridge(ctx context.Context, tc tools.ToolContext, roots []pythondocuments.HostRootConfig) *editorDocumentsBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
 		return nil
 	}
+	dirs := make(map[editorRootKey]string, len(roots))
+	for _, root := range roots {
+		dirs[editorRootKey{id: root.ID, branch: root.Branch}] = root.Dir
+	}
+	started, startErr := docs.DocumentRevisions(ctx, tc.Identity.ProjectID)
 	return &editorDocumentsBridge{
+		started:   started,
+		startErr:  startErr,
+		dirs:      dirs,
 		tc:        tc,
 		docs:      docs,
 		projectID: tc.Identity.ProjectID,
@@ -51,15 +66,30 @@ func NewEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge
 	}
 }
 
-func editorDraftFromDocument(doc tools.EditorDocumentText) pythondocuments.EditorDraft {
-	return pythondocuments.EditorDraft{
-		DocumentID: doc.ID,
-		Revision:   strconv.FormatInt(doc.Revision, 10),
-		Bytes:      []byte(doc.Text),
-		BaseSHA256: doc.BaseSHA256,
-		Dirty:      doc.Dirty,
-		Absent:     doc.Absent,
+func (b *editorDocumentsBridge) StatDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
+	if b == nil || b.docs == nil {
+		return pythondocuments.EditorDraft{}, false, nil
 	}
+	var (
+		draft pythondocuments.EditorDraft
+		found bool
+	)
+	err := b.docs.VisitUnsavedDocuments(ctx, b.projectID, sourcebranch.ID(branch), rootID, relPath, false, func(state tools.EditorDocumentState) error {
+		draft = pythondocuments.EditorDraft{
+			DocumentID: state.ID,
+			Revision:   state.Revision,
+			Size:       state.DraftBytes,
+			BaseSHA256: state.BaseSHA256,
+			Dirty:      true,
+			Absent:     state.Absent,
+		}
+		found = true
+		return nil
+	})
+	if err != nil {
+		return pythondocuments.EditorDraft{}, false, err
+	}
+	return draft, found, nil
 }
 
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
@@ -74,14 +104,82 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
-	return editorDraftFromDocument(doc), true, nil
+	return pythondocuments.EditorDraft{
+		DocumentID: doc.ID,
+		Revision:   doc.Revision,
+		Bytes:      []byte(doc.Text),
+		BaseSHA256: doc.BaseSHA256,
+		Dirty:      doc.Dirty,
+		Absent:     doc.Absent,
+	}, true, nil
+}
+
+// bridge keeps a missing editor a nil interface.
+func (b *editorDocumentsBridge) bridge() pythondocuments.EditorBridge {
+	if b == nil {
+		return nil
+	}
+	return b
+}
+
+// UnreadVersion implements pythondocuments.EditorBridge. A document that is new
+// since the start has no revision there, so all text typed in it counts.
+func (b *editorDocumentsBridge) UnreadVersion(ctx context.Context, documentID string, current int64) (int64, error) {
+	if b.startErr != nil {
+		return 0, b.startErr
+	}
+	first, written, err := b.docs.FirstTextSince(ctx, b.projectID, documentID, b.started[documentID], b.callID)
+	if err != nil || !written || first > current {
+		return current, err
+	}
+	return first - 1, nil
+}
+
+// edit changes the document only as the program saw it.
+func (b *editorDocumentsBridge) edit(base pythondocuments.DocumentVersion, data []byte) tools.EditorDocumentEdit {
+	return tools.EditorDocumentEdit{
+		DocumentID:       base.ID(),
+		ExpectedRevision: base.Revision(),
+		Content:          string(data),
+		OperationID:      uuid.NewString(),
+		SessionID:        b.sessionID,
+		Turn:             b.turn,
+		ToolCallID:       b.callID,
+		ToolName:         "python",
+		Pin: &tools.EditorDocumentPin{
+			Revision:   base.Revision(),
+			BaseSHA256: base.DiskSHA256(),
+			Absent:     base.Absent(),
+		},
+	}
+}
+
+func (b *editorDocumentsBridge) target(rootID, branch, relPath string) (native.DocumentEditTarget, error) {
+	dir, ok := b.dirs[editorRootKey{id: rootID, branch: branch}]
+	if !ok {
+		return native.DocumentEditTarget{}, pythonruntime.ErrnoENOENT
+	}
+	return native.DocumentEditTarget{RootID: rootID, Path: relPath, Abs: filepath.Join(dir, filepath.FromSlash(relPath))}, nil
+}
+
+// preview describes an edit for the review of the whole program.
+func (b *editorDocumentsBridge) preview(ctx context.Context, at pythonruntime.CanonicalTarget, base pythondocuments.DocumentVersion, data []byte) (tools.FileChange, error) {
+	if b == nil {
+		return tools.FileChange{}, pythondocuments.ErrMutationDoorUnavailable
+	}
+	target, err := b.target(at.RootID, at.Branch, at.RelPath)
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	return native.PreviewDocumentEdit(ctx, b.tc, b.docs, target, b.edit(base, data))
 }
 
 func (b *editorDocumentsBridge) PublishDraft(
 	ctx context.Context,
-	rootID, branch, relPath string,
-	baseRev pythondocuments.DocumentRevision,
+	opID, rootID, branch, relPath string,
+	base pythondocuments.DocumentVersion,
 	data []byte,
+	begin func(),
 ) (pythondocuments.DocumentRevision, bool, error) {
 	if b == nil || b.docs == nil {
 		return pythondocuments.DocumentRevision{}, false, nil
@@ -93,261 +191,75 @@ func (b *editorDocumentsBridge) PublishDraft(
 	if !ok {
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
-
-	if err := validateBaseRevision(rootID, branch, relPath, doc, baseRev); err != nil {
-		return pythondocuments.DocumentRevision{}, true, err
+	if doc.ID != base.ID() {
+		return pythondocuments.DocumentRevision{}, false, nil
 	}
-	edit, err := b.prepareByteEdit(doc, baseRev, data)
+
+	edit := b.edit(base, data)
+	if id := strings.TrimSpace(opID); id != "" {
+		edit.OperationID = id
+	}
+	target, err := b.target(rootID, branch, relPath)
 	if err != nil {
-		return pythondocuments.DocumentRevision{}, true, err
+		return pythondocuments.DocumentRevision{}, false, err
 	}
-	res, beforeDoc, err := b.applyReviewed(ctx, rootID, relPath, edit, pythondocuments.SHA256Hex(data))
-	if err != nil {
-		return pythondocuments.DocumentRevision{}, true, editorRefusalAsConflict(rootID, branch, relPath, doc.ID, baseRev, err)
-	}
-	if _, ok := native.DecodeEditableText(data); ok {
-		var before *string
-		if !beforeDoc.Absent || beforeDoc.Text != "" {
-			beforeText := beforeDoc.Text
-			before = &beforeText
-		}
-		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
-	}
-
-	rev := pythondocuments.RevisionFromEditorDraft(rootID, branch, editorDraftFromDocument(res.Document))
-	if res.PublicationError != nil {
-		return rev, true, res.PublicationError
-	}
-	return rev, true, nil
-}
-
-func validateBaseRevision(rootID, branch, relPath string, doc tools.EditorDocumentText, baseRev pythondocuments.DocumentRevision) error {
-	conflict := func() error {
-		return &pythondocuments.RevisionConflictError{
-			Conflict: pythonruntime.RevisionConflict{
-				Target: pythonruntime.CanonicalTarget{
-					Namespace:  pythonruntime.NamespaceWorkspace,
-					RootID:     rootID,
-					Branch:     branch,
-					DocumentID: doc.ID,
-					RelPath:    relPath,
-				},
-				ExpectedRevision: baseRev.Identity(),
-				ActualRevision:   strconv.FormatInt(doc.Revision, 10),
-			},
-		}
-	}
-	if baseRev.Absent != doc.Absent {
-		return conflict()
-	}
-	if baseRev.DocumentID != "" && doc.ID != "" && baseRev.DocumentID != doc.ID {
-		return conflict()
-	}
-	raw := strings.TrimSpace(baseRev.DocumentRevision)
-	expectedRev, parseErr := strconv.ParseInt(raw, 10, 64)
-	if raw == "" || parseErr != nil || expectedRev <= 0 {
-		return conflict()
-	}
-	return nil
-}
-
-// ReviewOpenMove asks once for both halves of a move onto an open editor
-// document (writing the destination and removing the source) before either
-// half commits.
-func (b *editorDocumentsBridge) ReviewOpenMove(
-	ctx context.Context,
-	srcRootID, srcRel string,
-	dstRootID, dstBranch, dstRel string,
-	dstBaseRev pythondocuments.DocumentRevision,
-	payload []byte,
-) (context.Context, error) {
-	if b == nil || b.docs == nil {
-		return ctx, nil
-	}
-	doc, ok, err := b.docs.OpenDocument(ctx, b.projectID, sourcebranch.ID(dstBranch), dstRootID, dstRel)
-	if err != nil || !ok {
-		return ctx, err
-	}
-	if err := validateBaseRevision(dstRootID, dstBranch, dstRel, doc, dstBaseRev); err != nil {
-		return ctx, err
-	}
-	edit, err := b.prepareByteEdit(doc, dstBaseRev, payload)
-	if err != nil {
-		return ctx, err
-	}
-	dstAt := slices.IndexFunc(b.tc.Source.Roots, func(r projectroot.RootRef) bool { return r.ID == dstRootID })
-	srcAt := slices.IndexFunc(b.tc.Source.Roots, func(r projectroot.RootRef) bool { return r.ID == srcRootID })
-	if dstAt < 0 || srcAt < 0 {
-		return ctx, fmt.Errorf("move root not attached")
-	}
-	dstRoot, srcRoot := b.tc.Source.Roots[dstAt], b.tc.Source.Roots[srcAt]
-	dstResolved := projectpaths.Resolved{Abs: filepath.Join(dstRoot.Path, filepath.FromSlash(dstRel)), DisplayPath: dstRel, ScopeRel: dstRel, Root: dstRoot}
-	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
-	if err != nil {
-		return ctx, editorRefusalAsConflict(dstRootID, dstBranch, dstRel, doc.ID, dstBaseRev, err)
-	}
-	if err := verifyPreviewMatchesBytes(previews[0], pythondocuments.SHA256Hex(payload)); err != nil {
-		return ctx, err
-	}
-	dstChange := native.EditorFileChange(b.tc, dstResolved, previews[0])
-	srcChange, err := native.PrepareRemovalFileChange(ctx, b.tc, srcRoot.Path, srcRel)
-	if err != nil {
-		return ctx, err
-	}
-	steps := []tools.FileChange{dstChange, srcChange}
-	if b.tc.Files.FileChangeAsks != nil {
-		return native.ReviewCoupledBatch(ctx, b.tc, steps, func(tc tools.ToolContext, ch tools.FileChange) error {
-			return tc.ReviewFileChanges(ctx, ch)
-		})
-	}
-	if err := b.tc.ReviewFileChanges(ctx, steps...); err != nil {
-		return ctx, err
-	}
-	return tools.WithApprovedFileChanges(ctx, steps...), nil
-}
-
-func (b *editorDocumentsBridge) prepareByteEdit(doc tools.EditorDocumentText, baseRev pythondocuments.DocumentRevision, data []byte) (tools.EditorDocumentEdit, error) {
-	limits := textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes)
-	decoded, det, err := textfile.Decode(data, limits)
-	if err != nil {
-		return tools.EditorDocumentEdit{}, fmt.Errorf("open document cannot represent exact bytes: %w", err)
-	}
-	if textfile.HasMixedEOL(decoded) {
-		return tools.EditorDocumentEdit{}, fmt.Errorf("open document cannot represent mixed line endings exactly")
-	}
-	eol := "lf"
-	if strings.Contains(decoded, "\r\n") {
-		eol = "crlf"
-	}
-	normalized := strings.ReplaceAll(decoded, "\r\n", "\n")
-	roundTrip, err := textfile.EncodeBounded(textfile.SerializeEOL(normalized, eol), det.Encoding, limits)
-	if err != nil || pythondocuments.SHA256Hex(roundTrip) != pythondocuments.SHA256Hex(data) {
-		return tools.EditorDocumentEdit{}, fmt.Errorf("open document cannot represent exact bytes without altering encoding or line endings")
-	}
-	expectedRev := doc.Revision
-	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
-		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
-			expectedRev = parsed
-		}
-	}
-	return tools.EditorDocumentEdit{
-		DocumentID:       doc.ID,
-		ExpectedRevision: expectedRev,
-		Content:          normalized,
-		Encoding:         det.Encoding,
-		EOL:              eol,
-		OperationID:      uuid.NewString(),
-		SessionID:        b.sessionID,
-		Turn:             b.turn,
-		ToolCallID:       b.callID,
-		ToolName:         "python",
-		Pin: &tools.EditorDocumentPin{
-			Revision:   expectedRev,
-			BaseSHA256: baseRev.DiskSHA256,
-			Absent:     baseRev.Absent,
-		},
-	}, nil
-}
-
-func verifyPreviewMatchesBytes(preview tools.EditorDocumentPreview, wantSHA string) error {
-	if wantSHA != "" && preview.AfterSHA256 != "" && preview.AfterSHA256 != wantSHA {
-		return fmt.Errorf("open document preview bytes (%s) differ from source bytes (%s)", preview.AfterSHA256, wantSHA)
-	}
-	return nil
-}
-
-// applyReviewed puts an edit through the review every other write to an open
-// document passes, then applies exactly the revision that was reviewed.
-func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPath string, edit tools.EditorDocumentEdit, wantSHA string) (tools.EditorDocumentApplied, tools.EditorDocumentText, error) {
-	at := slices.IndexFunc(b.tc.Source.Roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
-	if at < 0 {
-		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, fmt.Errorf("open document root %s is not attached", rootID)
-	}
-	root := b.tc.Source.Roots[at]
-	resolved := projectpaths.Resolved{Abs: filepath.Join(root.Path, filepath.FromSlash(relPath)), DisplayPath: relPath, ScopeRel: relPath, Root: root}
-	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
-	if err != nil {
-		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
-	}
-	if previews[0].Before.Revision == edit.ExpectedRevision {
-		if err := verifyPreviewMatchesBytes(previews[0], wantSHA); err != nil {
-			return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
-		}
-	}
-	if check := b.tc.Effects.CheckMutationProgress; check != nil {
-		if err := check(ctx, root.ID, resolved.Abs); err != nil {
-			return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
-		}
-	}
-	if err := b.tc.ReviewFileChanges(ctx, native.EditorFileChange(b.tc, resolved, previews[0])); err != nil {
-		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
-	}
-	edit.ReviewedRevision = previews[0].Before.Revision
-	applied, err := b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
-	return applied, previews[0].Before, err
-}
-
-func editorRefusalAsConflict(rootID, branch, relPath, docID string, baseRev pythondocuments.DocumentRevision, err error) error {
-	if err == nil {
+	res, err := native.PublishReviewedDocumentEdit(ctx, native.ReviewedPythonContext(b.tc, false), b.docs, target, edit, func() error {
+		begin()
 		return nil
-	}
-	var fileChanged *tools.EditorFileChanged
-	if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
-		return &pythondocuments.RevisionConflictError{
-			Conflict: pythonruntime.RevisionConflict{
-				Target: pythonruntime.CanonicalTarget{
-					Namespace:  pythonruntime.NamespaceWorkspace,
-					RootID:     rootID,
-					Branch:     branch,
-					DocumentID: docID,
-					RelPath:    relPath,
+	})
+	var unpublished *native.UnpublishedWrite
+	if err != nil && !errors.As(err, &unpublished) {
+		var fileChanged *tools.EditorFileChanged
+		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
+			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
+				Conflict: pythonruntime.RevisionConflict{
+					Target: pythonruntime.CanonicalTarget{
+						Namespace:  pythonruntime.NamespaceWorkspace,
+						RootID:     rootID,
+						Branch:     branch,
+						DocumentID: doc.ID,
+						RelPath:    relPath,
+					},
+					ExpectedRevision: fmt.Sprintf("doc=%s|rev=%d", base.ID(), base.Revision()),
+					ActualRevision:   strconv.FormatInt(doc.Revision, 10),
 				},
-				ExpectedRevision: baseRev.Identity(),
-				ActualRevision:   conflictActualRevision(docID, err),
-			},
+			}
+		}
+		return pythondocuments.DocumentRevision{}, true, err
+	}
+	committedRev := res.CommittedRevision
+	if res.Replayed {
+		if committedRev == 0 {
+			return pythondocuments.DocumentRevision{}, true, &pythondocuments.OperationOutcomeUnresolvedError{OperationID: edit.OperationID}
+		}
+	} else {
+		if committedRev == 0 {
+			committedRev = res.Document.Revision
+		}
+		if _, ok := native.DecodeEditableText(data); ok {
+			var before *string
+			if !doc.Absent || doc.Text != "" {
+				beforeText := doc.Text
+				before = &beforeText
+			}
+			native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
 		}
 	}
-	return err
-}
 
-func conflictActualRevision(fallbackDocID string, err error) string {
-	var fileChanged *tools.EditorFileChanged
-	if errors.As(err, &fileChanged) {
-		rev := pythondocuments.DocumentRevision{
-			RootID:     fileChanged.RootID,
-			DocumentID: fileChanged.DocumentID,
-			DiskSHA256: fileChanged.DiskSHA256,
-			Absent:     fileChanged.DiskAbsent,
-		}
-		if rev.DocumentID == "" {
-			rev.DocumentID = fallbackDocID
-		}
-		if fileChanged.CurrentRevision > 0 {
-			rev.DocumentRevision = strconv.FormatInt(fileChanged.CurrentRevision, 10)
-		}
-		if rev.Absent {
-			rev.DiskSHA256 = ""
-		}
-		if id := rev.Identity(); id != "" {
-			return id
-		}
-		return "unknown"
+	diskSHA := ""
+	if res.Saved {
+		diskSHA = res.CommittedSHA256
 	}
-	var moved *tools.EditorDocumentMoved
-	if errors.As(err, &moved) {
-		rev := pythondocuments.DocumentRevision{
-			DocumentID: moved.DocumentID,
-		}
-		if rev.DocumentID == "" {
-			rev.DocumentID = fallbackDocID
-		}
-		if moved.Current > 0 {
-			rev.DocumentRevision = strconv.FormatInt(moved.Current, 10)
-		}
-		if id := rev.Identity(); id != "" {
-			return id
-		}
-		return "unknown"
+	revision := pythondocuments.DocumentRevision{
+		RootID:       rootID,
+		Branch:       branch,
+		DocumentID:   res.Document.ID,
+		Version:      committedRev,
+		DiskSHA256:   diskSHA,
+		UnsavedDraft: !res.Saved,
 	}
-	return "unknown"
+	if unpublished != nil {
+		return revision, true, &pythondocuments.UnsavedEditError{ChangedOutside: unpublished.FileChangedOutside(), Err: unpublished}
+	}
+	return revision, true, nil
 }

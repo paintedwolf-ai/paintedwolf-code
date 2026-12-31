@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"syscall"
@@ -188,7 +189,7 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 
 // EvidenceVersion must see the journal, staged writes and committed sequence
 // together. A commit between reads could otherwise hide a pending write.
-func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
+func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID, excludeWrite string) (evidence.CustodyVersion, error) {
 	tx, err := ev.core.db.BeginReadTx(ctx)
 	if err != nil {
 		return evidence.CustodyVersion{}, err
@@ -199,7 +200,7 @@ func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (e
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
-	pending, err := q.HasPendingFileWrites(ctx, sessionID)
+	pending, err := q.HasPendingFileWrites(ctx, db.HasPendingFileWritesParams{SessionID: sessionID, ExcludeWrite: excludeWrite})
 	if err != nil {
 		return evidence.CustodyVersion{}, err
 	}
@@ -584,16 +585,18 @@ func (ev *sqlEvidence) RecoverDirectWrites(ctx context.Context) error {
 			return err
 		}
 		for _, key := range keys {
+			after = key.WriteID
 			rows, err := ev.core.queries.ListProgramPublicationFallbacks(ctx, db.ListProgramPublicationFallbacksParams{
 				SessionID: key.SessionID, WriteID: key.WriteID,
 			})
 			if err != nil {
-				return err
+				slog.WarnContext(ctx, "direct write origin recovery remains pending", "session_id", key.SessionID, "write_id", key.WriteID, "error", err)
+				continue
 			}
 			if err := ev.recoverFileWrites(ctx, key.SessionID, key.WriteID, rows); err != nil {
-				return err
+				slog.WarnContext(ctx, "direct write origin recovery remains pending", "session_id", key.SessionID, "write_id", key.WriteID, "error", err)
+				continue
 			}
-			after = key.WriteID
 		}
 	}
 }

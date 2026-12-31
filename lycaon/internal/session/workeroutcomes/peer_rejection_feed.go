@@ -151,7 +151,10 @@ func (m *PeerRejectionFeed) RecordForChild(ctx context.Context, childSessionID, 
 	if err != nil || sess == nil || !sess.IsWorkerChild() {
 		return
 	}
-	root := sessiontree.RootID(ctx, m.sessions, childSessionID)
+	root := sessiontree.Root(sess)
+	if root == "" {
+		return
+	}
 	agent := strings.TrimSpace(sess.AgentType)
 	if m.workers != nil {
 		if task, ok := m.workers.Get(workercontext.Job(ctx)); ok && task != nil {

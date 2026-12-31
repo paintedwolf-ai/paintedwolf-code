@@ -89,7 +89,7 @@ func TestSVGArtifactViewportRefusalKeepsStructuredBoundsAndNoVisual(t *testing.T
 	})
 	testutil.FailErr(t, "store unknown icon artifact", err)
 	effects := &tools.ToolInvocationOut{}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session"}, Effects: tools.InvocationEffects{Out: effects}}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "session", RootSessionID: "session"}, Effects: tools.InvocationEffects{Out: effects}}
 	for _, item := range []struct {
 		name   string
 		raster *browser.Rasterizer
@@ -156,7 +156,7 @@ func TestVideoArtifactCannotBeProjectedThroughImageTool(t *testing.T) {
 	testutil.FailErr(t, "store video artifact", err)
 	effects := &tools.ToolInvocationOut{}
 	out, err := ViewImageHandler(ViewImageDeps{VisualStore: store})(t.Context(), map[string]any{"handle": artifact.ID}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "session"}, Effects: tools.InvocationEffects{Out: effects},
+		Identity: tools.InvocationIdentity{SessionID: "session", RootSessionID: "session"}, Effects: tools.InvocationEffects{Out: effects},
 	})
 	var reject *toolrejection.ToolReject
 	if out != "" || !errors.As(err, &reject) || reject.Code != policycode.ImageFormatUnsupported || reject.Data["handle"] != artifact.ID || reject.Data["extension"] != "video/mp4" || effects.Visual != nil {

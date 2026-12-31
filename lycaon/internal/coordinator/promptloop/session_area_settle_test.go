@@ -199,7 +199,8 @@ func TestOverflowRecoveryPreservesSessionAndDeliveredWorkerAreas(t *testing.T) {
 		{ID: "latest", Ord: 5, Role: api.MessageRoleAssistant, Content: "Ready to summarize $scratch/parent.json and $scratch/worker.json"},
 	}
 
-	got := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "parent", ProjectID: "p1"}, "parent", rows, nil, "", "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+	got, err := model.recoverFromContextOverflow(t.Context(), &api.Session{ID: "parent", ProjectID: "p1"}, "parent", rows, nil, "", "provider", "model", 9000, &failure.ProviderContextTooSmallError{MaxContext: 2048})
+	testutil.FailErr(t, "recover from context overflow", err)
 	if len(got) == 0 {
 		t.Fatal("recoverFromContextOverflow returned empty history")
 	}

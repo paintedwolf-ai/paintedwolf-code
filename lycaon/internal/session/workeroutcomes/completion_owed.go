@@ -98,7 +98,10 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
-	closure := m.closureArmedForJob(ctx, sessionID, jobID)
+	closure, err := m.closureArmedForJob(ctx, sessionID, jobID)
+	if err != nil {
+		return true, ResultFacts{}, err
+	}
 	if closure {
 		facts.Acknowledged = false
 	}
@@ -188,7 +191,10 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 			facts.Disposition = dispositionFromTask(task)
 		}
 	}
-	closure := m.closureArmedForJob(ctx, sessionID, jobID)
+	closure, err := m.closureArmedForJob(ctx, sessionID, jobID)
+	if err != nil {
+		return CompletionObservation{}, err
+	}
 	if closure {
 		facts.Acknowledged = false
 		if notice != nil {
@@ -228,19 +234,16 @@ func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID st
 	}, nil
 }
 
-func (m *Results) closureArmedForJob(ctx context.Context, sessionID, jobID string) bool {
-	if m == nil || m.closure == nil || jobID == "" {
-		return false
+func (m *Results) closureArmedForJob(ctx context.Context, sessionID, jobID string) (bool, error) {
+	if m == nil || m.closure == nil || jobID == "" || strings.TrimSpace(sessionID) == "" {
+		return false, nil
 	}
-	rootID := strings.TrimSpace(sessionID)
-	if rootID == "" {
-		return false
-	}
-	if m.sessions != nil {
-		rootID = sessiontree.RootID(ctx, m.sessions, rootID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessions, sessionID)
+	if err != nil {
+		return false, err
 	}
 	baseline, armed := m.closure.Baseline(rootID)
-	return armed && slices.Contains(baseline.JobIDs, jobID)
+	return armed && slices.Contains(baseline.JobIDs, jobID), nil
 }
 
 func normalizeResultDisposition(disp string) string {

@@ -971,7 +971,6 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
 	f.Runtime.ProgressStore = f.ProgressStore()
-	f.Runtime.RootSession = func(context.Context, string) string { return f.Session }
 
 	// Seed a valid verification objective so BindAdmission produces a non-nil binding.
 	mutation, err := progress.PrepareMutation(map[string]any{

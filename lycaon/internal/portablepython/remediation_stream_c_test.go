@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -51,7 +53,66 @@ func (s *stubLiveEditorDocuments) OpenDocument(
 	return tools.EditorDocumentText{}, false, nil
 }
 
+func (s *stubLiveEditorDocuments) DocumentRevisions(context.Context, string) (map[string]int64, error) {
+	out := map[string]int64{}
+	for _, d := range s.docs {
+		out[d.ID] = d.Revision
+	}
+	return out, nil
+}
+
+func (*stubLiveEditorDocuments) FirstTextSince(context.Context, string, string, int64, string) (int64, bool, error) {
+	return 0, false, nil
+}
+
+func (*stubLiveEditorDocuments) RetainRevision(context.Context, string, string, int64) error {
+	return nil
+}
+
+func (*stubLiveEditorDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
+	return nil
+}
+
 func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+	return nil
+}
+
+func (s *stubLiveEditorDocuments) VisitUnsavedDocuments(
+	_ context.Context,
+	_ string,
+	_ sourcebranch.ID,
+	rootID, relPath string,
+	recursive bool,
+	visit func(tools.EditorDocumentState) error,
+) error {
+	for _, doc := range s.docs {
+		if !doc.Dirty {
+			continue
+		}
+		if rootID != "" && doc.RootID != rootID {
+			continue
+		}
+		if relPath != "" {
+			if recursive {
+				if doc.Path != relPath && !strings.HasPrefix(doc.Path, relPath+"/") {
+					continue
+				}
+			} else if doc.Path != relPath {
+				continue
+			}
+		}
+		if err := visit(tools.EditorDocumentState{
+			ID:         doc.ID,
+			RootID:     doc.RootID,
+			Path:       doc.Path,
+			Revision:   doc.Revision,
+			BaseSHA256: doc.BaseSHA256,
+			Absent:     doc.Absent,
+			DraftBytes: int64(len(doc.Text)),
+		}); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -83,7 +144,7 @@ func TestStreamCRemediationCommandEffectsFailClosedProtectedPathsEditorAndEviden
 	// Finding 6 & 8: Secret screening, bounded inline output + RetainedArtifactStore overflow,
 	// and non-nil EvidenceSummary on ToolResponse.
 	t.Run("secret screening bounded inline output retained overflow and evidence summary", func(t *testing.T) {
-		checkPythonScreenedOutputEvidence(t, svc)
+		checkPythonScreenedOutputEvidence(t)
 	})
 }
 
@@ -316,8 +377,18 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 	}
 }
 
-func checkPythonScreenedOutputEvidence(t *testing.T, svc *portablepython.Service) {
+func checkPythonScreenedOutputEvidence(t *testing.T) {
 	t.Helper()
+	port := portablepython.NewBlobRetainedStreamPort(blobstore.Store{Root: t.TempDir(), Dir: "streams"})
+	receipts, err := portablepython.NewFileReceiptStore(t.TempDir())
+	testutil.FailErr(t, "open receipts", err)
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{
+		ImageDir: bundledpython.ImageDir(t), ScratchRoot: t.TempDir(),
+		StreamPort: port, ReceiptSink: receipts,
+		RetainedStore: pythonevidence.NewTestRetainedArtifactStore(pythonevidence.RetainedArtifactConfig{StreamPort: port}),
+	})
+	testutil.FailErr(t, "open service with retained output", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	// (a) Secret screening redacts API keys & GitHub tokens before returning.
 	secretResp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 		ExecutionID: "exec-secret-screen",
@@ -367,14 +438,14 @@ func checkPythonScreenedOutputEvidence(t *testing.T, svc *portablepython.Service
 	if bigResp.RetainedStdoutArtifactID == "" {
 		t.Fatal("expected non-empty RetainedStdoutArtifactID for overflow stdout")
 	}
-	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
+	data, err := svc.ReadRetainedOutputForSession(t.Context(), pythonevidence.ViewerScope{
 		Role:      pythonevidence.RoleCoordinator,
 		SessionID: "sess-evidence",
 		Actor:     "agent:coder",
 		View:      "workspace",
 	}, bigResp.RetainedStdoutArtifactID)
-	testutil.FailErr(t, "fetch retained stdout artifact", err)
-	if len(art.Data) < 100000 {
-		t.Fatalf("retained stdout artifact length = %d, want >= 100000", len(art.Data))
+	testutil.FailErr(t, "read retained output through service", err)
+	if string(data) != strings.Repeat("A", 100000)+"\n" {
+		t.Fatalf("unexpected retained stdout, got %d bytes", len(data))
 	}
 }

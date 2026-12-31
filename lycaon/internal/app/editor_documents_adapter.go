@@ -55,6 +55,14 @@ func (a editorDocumentsAdapter) RetainRevision(ctx context.Context, projectID, d
 	return documentEditError(err)
 }
 
+func (a editorDocumentsAdapter) DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error) {
+	return a.service.DocumentRevisions(ctx, projectID)
+}
+
+func (a editorDocumentsAdapter) FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (int64, bool, error) {
+	return a.service.FirstTextSince(ctx, projectID, documentID, since, toolCallID)
+}
+
 func agentCall(call tools.EditorAgentCall) editordoc.AgentCall {
 	return editordoc.AgentCall{SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName}
 }
@@ -136,8 +144,15 @@ func appliedEdit(result *editordoc.AgentEditResult) (tools.EditorDocumentApplied
 	if err != nil {
 		return tools.EditorDocumentApplied{}, err
 	}
-	return tools.EditorDocumentApplied{Document: text, Saved: result.Saved,
-		HeldVersionID: result.HeldVersionID, PublicationError: result.PublicationError}, nil
+	return tools.EditorDocumentApplied{
+		Document:          text,
+		Saved:             result.Saved,
+		HeldVersionID:     result.HeldVersionID,
+		PublicationError:  result.PublicationError,
+		Replayed:          result.Replayed,
+		CommittedRevision: result.CommittedRevision,
+		CommittedSHA256:   result.CommittedSHA256,
+	}, nil
 }
 
 func (a editorDocumentsAdapter) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
@@ -178,7 +193,7 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 		if err != nil {
 			return nil, err
 		}
-		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes}
+		out[i] = tools.EditorDocumentPreview{Before: before, After: preview.After, AfterSHA256: preview.AfterSHA256, BeforeBytes: preview.BeforeBytes, AfterBytes: preview.AfterBytes, Accepted: preview.Accepted}
 	}
 	return out, nil
 }

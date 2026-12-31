@@ -83,7 +83,10 @@ func (b *LocalNetworkCheckpointBroker) SessionListenGrant(ctx context.Context, s
 	if b == nil || b.Listen == nil {
 		return false, nil
 	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	_, rootSessionID, err := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	if err != nil {
+		return false, nil
+	}
 	return b.Listen.SessionPortsForProject(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
@@ -92,7 +95,10 @@ func (b *LocalNetworkCheckpointBroker) SessionLoopbackGrant(ctx context.Context,
 	if b == nil || b.Loopback == nil {
 		return false, nil
 	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	_, rootSessionID, err := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	if err != nil {
+		return false, nil
+	}
 	return b.Loopback.SessionPortsForProject(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
@@ -113,7 +119,10 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 		return out, nil
 	}
 	ports := append([]uint16(nil), in.Ports...)
-	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return out, err
+	}
 	if ok, covered := b.listenAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
 	}
@@ -188,7 +197,10 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 		return out, nil
 	}
 	ports := append([]uint16(nil), in.Ports...)
-	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return out, err
+	}
 	if ok, covered := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
 	}
@@ -269,7 +281,10 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	if b == nil || b.Listen == nil || b.Loopback == nil {
 		return out, nil
 	}
-	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return out, err
+	}
 	listenPorts := append([]uint16(nil), in.ListenPorts...)
 	connectPorts := append([]uint16(nil), in.ConnectPorts...)
 	listenOK, _ := b.listenAuthorized(rootSessionID, in.ProjectID, listenPorts)

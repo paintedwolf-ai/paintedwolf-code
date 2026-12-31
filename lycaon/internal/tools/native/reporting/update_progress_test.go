@@ -57,15 +57,14 @@ func TestUpdateProgress_rejectsConflictingOperations(t *testing.T) {
 func TestUpdateProgress_acceptsAllTerminalWhenPrevHasRows(t *testing.T) {
 	store := progresstest.New(t, "sess-1")
 	reg := tools.NewDefaultRegistry()
-	scope := func(_ context.Context, id string) string { return id }
-	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, scope, nil))
+	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, nil))
 
 	progresstest.SeedRows(t, store, "sess-1", progress.RowSpec{Label: "open step"})
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	_, err := exec.Invoke(context.Background(), "update_progress", map[string]any{
 		"update": []any{map[string]any{"id": "p1", "state": "done"}},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	testutil.FailErr(t, "update_progress all terminal with prior rows", err)
 	snap, err := store.Snapshot(t.Context(), "sess-1")
@@ -78,15 +77,14 @@ func TestUpdateProgress_acceptsAllTerminalWhenPrevHasRows(t *testing.T) {
 func TestUpdateProgress_clampsOverlongLabel(t *testing.T) {
 	store := progresstest.New(t, "sess-1")
 	reg := tools.NewDefaultRegistry()
-	scope := func(_ context.Context, id string) string { return id }
-	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, scope, nil))
+	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, nil))
 
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	displayLong := strings.Repeat("x", progress.MaxLabelRunes+10)
 	_, err := exec.Invoke(context.Background(), "update_progress", map[string]any{
 		"replace": []any{map[string]any{"label": displayLong}},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	testutil.FailErr(t, "update_progress display-clamped label", err)
 	snap, err := store.Snapshot(t.Context(), "sess-1")
@@ -101,7 +99,7 @@ func TestUpdateProgress_clampsOverlongLabel(t *testing.T) {
 	overCap := strings.Repeat("x", progress.MaxAuthorLabelRunes+1)
 	if _, err := exec.Invoke(context.Background(), "update_progress", map[string]any{
 		"replace": []any{map[string]any{"label": overCap}},
-	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}}); err == nil || !strings.Contains(err.Error(), "TOOL_ARGS_INVALID") {
+	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"}}); err == nil || !strings.Contains(err.Error(), "TOOL_ARGS_INVALID") {
 		t.Fatalf("expected TOOL_ARGS_INVALID above %d runes, got %v", progress.MaxAuthorLabelRunes, err)
 	}
 }
@@ -109,8 +107,7 @@ func TestUpdateProgress_clampsOverlongLabel(t *testing.T) {
 func TestUpdateProgress_unchangedUpdateNoops(t *testing.T) {
 	store := progresstest.New(t, "sess-1")
 	reg := tools.NewDefaultRegistry()
-	scope := func(_ context.Context, id string) string { return id }
-	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, scope, nil))
+	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, nil))
 
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	writes := 0
@@ -124,7 +121,7 @@ func TestUpdateProgress_unchangedUpdateNoops(t *testing.T) {
 	first, err := exec.Invoke(context.Background(), "update_progress", map[string]any{
 		"replace": []any{map[string]any{"label": "Ship feature"}},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	testutil.FailErr(t, "update_progress first write", err)
 	if !strings.Contains(first, `"status":"updated"`) {
@@ -134,7 +131,7 @@ func TestUpdateProgress_unchangedUpdateNoops(t *testing.T) {
 	second, err := exec.Invoke(context.Background(), "update_progress", map[string]any{
 		"update": []any{map[string]any{"id": "p1", "state": "pending", "label": "Ship feature"}},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	testutil.FailErr(t, "update_progress noop replay", err)
 	var result struct {
@@ -154,8 +151,7 @@ func TestUpdateProgress_unchangedUpdateNoops(t *testing.T) {
 func TestUpdateProgress_acceptsValidPlan(t *testing.T) {
 	store := progresstest.New(t, "sess-1")
 	reg := tools.NewDefaultRegistry()
-	scope := func(_ context.Context, id string) string { return id }
-	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, scope, nil))
+	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, nil))
 
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	label := strings.Repeat("x", progress.MaxLabelRunes)
@@ -170,7 +166,7 @@ func TestUpdateProgress_acceptsValidPlan(t *testing.T) {
 	_, err := exec.Invoke(context.Background(), "update_progress", map[string]any{
 		"replace": rows,
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	testutil.FailErr(t, "update_progress valid plan", err)
 	snap, err := store.Snapshot(t.Context(), "sess-1")
@@ -184,12 +180,11 @@ func assertUpdateProgressReject(t *testing.T, code string, args map[string]any) 
 	t.Helper()
 	store := progresstest.New(t, "sess-1")
 	reg := tools.NewDefaultRegistry()
-	scope := func(_ context.Context, id string) string { return id }
-	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, scope, nil))
+	testutil.FailErr(t, "register update_progress", native.RegisterUpdateProgressTool(reg, store, nil))
 
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	_, err := exec.Invoke(context.Background(), "update_progress", args, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "sess-1"},
 	})
 	if err == nil {
 		t.Fatalf("expected reject code %s", code)
@@ -210,7 +205,7 @@ func assertUpdateProgressReject(t *testing.T, code string, args map[string]any) 
 
 func TestProgressHandlerPublishesAdvancementFromTheCommittedResult(t *testing.T) {
 	store := progresstest.New(t, "session")
-	handler := reporting.ProgressHandler(store, func(_ context.Context, id string) string { return id }, nil)
+	handler := reporting.ProgressHandler(store, nil)
 	for _, tc := range []struct {
 		args     map[string]any
 		advanced bool

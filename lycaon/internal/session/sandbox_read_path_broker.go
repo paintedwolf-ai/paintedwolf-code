@@ -50,7 +50,10 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: in.SessionScratchRoot, Access: pathgrant.AccessRead, Tree: true}, proposed, pathgrant.AccessRead) {
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	invokingSessionID, rootSessionID, err := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
+	if err != nil {
+		return command.SandboxReadPathResult{}, err
+	}
 	projectDir := strings.TrimSpace(in.ProjectDir)
 	// Deny rules apply before any shortcut; an unevaluated rule set grants nothing.
 	if b.Authority != nil {
@@ -182,7 +185,10 @@ func (b *WriteRootCheckpointBroker) SessionReadPaths(ctx context.Context, sessio
 	if b == nil || b.ReadRuntime == nil {
 		return nil
 	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	_, rootSessionID, err := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	if err != nil {
+		return nil
+	}
 	return b.ReadRuntime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 

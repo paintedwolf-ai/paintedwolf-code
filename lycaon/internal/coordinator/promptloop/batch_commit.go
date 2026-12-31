@@ -57,7 +57,7 @@ func (l *toolBatch) enrichToolRow(
 	view toolPresentation,
 	st *promptLoopTurnState,
 ) error {
-	limit := l.deliveryLimit(ctx, sess, toolName)
+	limit := deliveryLimit(turnResultLimits(st), toolName)
 	check := view.deliveryCheck(limit, stored, transient, st)
 	err := l.tagToolHandleOnCommit(ctx, sessionID, sess, toolName, toolArgsForEnrich(*stored, args), stored, handleEligible, view, check)
 	if errors.Is(err, errDeliveryOverflow) {

@@ -25,7 +25,7 @@ type Store interface {
 }
 
 type Roots interface {
-	Applies(context.Context, string, *api.Session) bool
+	Applies(context.Context, string, *api.Session) (bool, error)
 	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
@@ -224,7 +224,11 @@ func (m *Service) Index(ctx context.Context, sess *api.Session, warm bool) Index
 	if m == nil || sess == nil || m.roots == nil {
 		return IndexSnapshot{}
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
+	applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess)
+	if err != nil {
+		return IndexSnapshot{}
+	}
+	if !applies {
 		return IndexSnapshot{}
 	}
 	workspacePath, err := m.sessionPath(ctx, sess)
@@ -297,7 +301,11 @@ func (m *Service) ForPaths(ctx context.Context, sessionID, workspacePath string,
 			sess = loaded
 		}
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
+	applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess)
+	if err != nil {
+		return api.Message{}, err
+	}
+	if !applies {
 		return api.Message{}, nil
 	}
 	return m.forPaths(ctx, sess, paths)

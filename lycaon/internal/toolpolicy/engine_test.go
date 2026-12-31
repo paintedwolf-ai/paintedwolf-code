@@ -133,8 +133,8 @@ func TestListForPromptUsesBoundCoordinatorRootSnapshot(t *testing.T) {
 	invoker := &filterRecordingInvoker{}
 	eng := NewEngine(EngineDeps{
 		ToolLister: invoker,
-		ProjectRootCount: func(context.Context, *api.Session) int {
-			return 1
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+			return 1, nil
 		},
 	})
 	ctx := WithCoordinatorTurnFrame(context.Background(), &inject.CoordinatorTurnFrame{ProjectRootCount: 2})
@@ -335,8 +335,8 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		WorkspaceRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 			return []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, nil
 		},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{root, subRoot}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{root, subRoot}, nil
 		},
 	})
 	sess := &api.Session{ID: "s1", WorkspacePath: root, WorkspaceRootID: "r1"}
@@ -374,8 +374,8 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 	noRootsEng := NewEngine(EngineDeps{
 		ToolLister: overlayTestToolLister(),
 		Rules:      staticRuleEvaluator{err: settingsoverlay.ErrFormatInvalid},
-		OverlayRootPaths: func(context.Context, *api.Session) []string {
-			return []string{root}
+		OverlayRootPaths: func(context.Context, *api.Session) ([]string, error) {
+			return []string{root}, nil
 		},
 	})
 	if err := noRootsEng.EvaluateInvoke(context.Background(), sess, "write", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {

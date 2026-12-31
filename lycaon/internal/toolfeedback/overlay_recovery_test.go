@@ -1,6 +1,7 @@
 package toolfeedback
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -25,6 +26,9 @@ func TestBlockedLandingOffersRecoveryWithoutDiscard(t *testing.T) {
 				t.Fatalf("missing visible landing refusal: %v", err)
 			}
 			calls, _ := ref.Facts.FeedbackFor(code).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+			if strings.Contains(err.Error(), reason) {
+				t.Fatalf("refusal leaked raw reason token %q: %v", reason, err)
+			}
 			if len(calls) == 0 {
 				t.Fatal("no recovery offered")
 			}

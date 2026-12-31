@@ -18,6 +18,8 @@ class Index:
         self.root = module_root
         self.module = module_path
         self.packages = {}
+        self.importable = {}
+        self.named_memo = {}
         self.files = []
         self.clauses_memo = {}
         self.subtests_memo = {}
@@ -32,6 +34,8 @@ class Index:
                     parsed = parse_file(module_root / relative / name, "." if relative == "." else relative)
                     self.files.append(parsed)
                     self.packages.setdefault((parsed.directory, parsed.package), []).append(parsed)
+                    if not parsed.package.endswith("_test"):
+                        self.importable.setdefault(parsed.directory, []).append(parsed)
 
     def may_skip(self):
         """Names of functions that can reach a skip, by name alone; a superset that spares tokenizing the rest."""
@@ -80,22 +84,27 @@ class Index:
         return None
 
     def imported_files(self, file, alias):
-        directory = self.import_directory(file.imports.get(alias, ""))
-        if directory is None:
+        return self.importable.get(self.import_directory(file.imports.get(alias, "")), [])
+
+    def named(self, files, name):
+        """The functions and methods with one name in a package's files."""
+        if not files:
             return []
-        return [f for (d, p), files in self.packages.items() if d == directory and not p.endswith("_test")
-                for f in files]
+        key = id(files)
+        if key not in self.named_memo:
+            functions = self.named_memo[key] = {}
+            for file in files:
+                for function in file.functions:
+                    functions.setdefault(function.name, []).append(function)
+        return self.named_memo[key].get(name, [])
 
     def definitions(self, file, qualifier, name):
         """Functions a call can reach: same-package names, imported module functions, and
         methods named once in the package."""
-        if qualifier is None:
-            candidates = self.package_files(file)
-            return [f for c in candidates for f in c.functions if f.name == name and not f.receiver]
-        if qualifier in file.imports:
-            return [f for c in self.imported_files(file, qualifier) for f in c.functions
-                    if f.name == name and not f.receiver]
-        methods = [f for c in self.package_files(file) for f in c.functions if f.name == name and f.receiver]
+        if qualifier is None or qualifier in file.imports:
+            files = self.package_files(file) if qualifier is None else self.imported_files(file, qualifier)
+            return [f for f in self.named(files, name) if not f.receiver]
+        methods = [f for f in self.named(self.package_files(file), name) if f.receiver]
         return methods if len({id(m.file) for m in methods}) == len(methods) else []
 
     def subtests(self, function):

@@ -42,6 +42,9 @@ func (e Entry) RootID() string { return e.root.ID }
 // Unread reports that the entry's folder could not be checked at the capture.
 func (e Entry) Unread() bool { return e.root.Unread != "" }
 
+// ReadOnly reports whether this view may only read the root.
+func (e Entry) ReadOnly() bool { return e.root.ReadOnly }
+
 // Visible snapshots only current active identities and the records entry.
 // Listing never opens the storage broker. Direct stat requires the
 // additional dependency check. A database whose folder is being moved or
