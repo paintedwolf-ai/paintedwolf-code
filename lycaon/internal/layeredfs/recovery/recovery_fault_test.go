@@ -425,9 +425,9 @@ func (a *blocksGitLeasesOnRelease) Release(ctx context.Context, viewID string) (
 }
 
 // The private Git of a view recovery could neither fill nor release is still released by the next
-// settlement, although the view was never recorded before.
+// settlement, although the view was never recorded before. Either its Git or the view itself stays.
 func TestSettlementReleasesTheGitOfAnAbandonedView(t *testing.T) {
-	for _, kind := range []string{"mounted", "copied"} {
+	for _, kind := range []string{"mounted", "copied", "mounted view stays"} {
 		t.Run(kind, func(t *testing.T) {
 			fx := newRecoveryFixture(t)
 			var adp adapter.Adapter = fx.mountedAdp
@@ -459,8 +459,12 @@ func TestSettlementReleasesTheGitOfAnAbandonedView(t *testing.T) {
 			before := fx.gitMgr.Store().ActiveLeases()
 			leases := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
 			t.Cleanup(func() { _ = os.Chmod(leases, 0o700) })
+			var failing adapter.Adapter = &blocksGitLeasesOnRelease{Adapter: adp, leases: leases}
+			if kind == "mounted view stays" {
+				failing = &releaseTrackingAdapter{Adapter: adp, releaseErr: errors.New("mount in use")}
+			}
 			if _, err := fx.coord.RecoverWorkerView(t.Context(), recovery.RecoverRequest{
-				WorkerID: workerID, NewViewID: "view-b", Adapter: &blocksGitLeasesOnRelease{Adapter: adp, leases: leases}, PrepareReq: fx.prepareRequest("view-b"),
+				WorkerID: workerID, NewViewID: "view-b", Adapter: failing, PrepareReq: fx.prepareRequest("view-b"),
 			}); err == nil {
 				t.Fatal("a view whose Git could not be restored was recovered")
 			}
@@ -469,6 +473,10 @@ func TestSettlementReleasesTheGitOfAnAbandonedView(t *testing.T) {
 			}
 
 			testutil.FailErr(t, "restore leases", os.Chmod(leases, 0o700))
+			if kind == "mounted view stays" {
+				_, err := adp.Release(t.Context(), "view-b")
+				testutil.FailErr(t, "disconnect the view that stayed", err)
+			}
 			if report := fx.coord.RecoverWorkerRuntime(t.Context(), workerID); !report.Deletable() {
 				t.Fatalf("settlement: %+v", report)
 			}
