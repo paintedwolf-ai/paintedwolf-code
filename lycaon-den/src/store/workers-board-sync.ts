@@ -60,24 +60,20 @@ export function boardWorkerForTask(
 function reconcileWorkerRow(row: WorkerTask, bw: BoardWorker): WorkerTask {
   const isLatestRound =
     !bw.latest_job_id?.trim() || bw.latest_job_id.trim() === row.id;
-  const sameRound =
-    bw.round === undefined || row.round === undefined || bw.round === row.round;
-  const resultMatchesRound = isLatestRound && sameRound;
+  // A board read before the row's round began describes the round before it.
+  const boardIsBehind =
+    bw.round !== undefined && row.round !== undefined && bw.round < row.round;
   const next: WorkerTask = {
     ...row,
     worker_record_id: bw.worker_id?.trim() || row.worker_record_id,
     worker_name: bw.name?.trim() || row.worker_name,
     child_session_id: bw.child_session_id?.trim() || row.child_session_id,
-    ...(isLatestRound
+    ...(isLatestRound && !boardIsBehind
       ? {
           round: bw.round ?? row.round,
-          ...(resultMatchesRound
-            ? {
-                result_handle: bw.result_handle?.trim() || row.result_handle,
-                result_disposition: bw.result_disposition ?? row.result_disposition,
-                shelve_reason: bw.shelve_reason?.trim() || row.shelve_reason,
-              }
-            : {}),
+          result_handle: bw.result_handle?.trim() || row.result_handle,
+          result_disposition: bw.result_disposition ?? row.result_disposition,
+          shelve_reason: bw.shelve_reason?.trim() || row.shelve_reason,
           parked_reason:
             bw.parked_reason?.trim() ||
             (bw.reason === WORKER_STATE_REASON.PARKED ? row.parked_reason : undefined),
