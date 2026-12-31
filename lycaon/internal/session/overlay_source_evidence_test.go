@@ -965,7 +965,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		if dirty {
 			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
 		}
-		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: testbaseline.BranchWithBaseline(t, root, baseline),
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
 		t.Cleanup(workspaces.Close)
@@ -1014,11 +1014,10 @@ func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testi
 	corruptBaseline := filepath.Join(dir, "corrupt-baseline.db")
 	testutil.FailErr(t, "write corrupt baseline", os.WriteFile(corruptBaseline, []byte("not-a-baseline"), 0o600))
 	task := &api.WorkerTask{
-		ID:                    "job-corrupt",
-		ChildSessionID:        "child-corrupt",
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, dir),
-		WorkspaceBaselinePath: corruptBaseline,
+		ID:             "job-corrupt",
+		ChildSessionID: "child-corrupt",
+		WorkspacePath:  dir,
+		WorkerFolders:  testbaseline.BranchWithBaseline(t, dir, corruptBaseline),
 	}
 	runs := []workercompletion.WorkerInvocationReceipt{{
 		ID:               "receipt-1",

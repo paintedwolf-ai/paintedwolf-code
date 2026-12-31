@@ -169,7 +169,7 @@ func TestPromoteOverlayDoesNotInferSatisfiedEditsFromLinePresence(t *testing.T) 
 			testutil.FailErr(t, "change worker", os.WriteFile(filepath.Join(branch, path), []byte(tc.branch), 0o644))
 			task := &api.WorkerTask{
 				ID: "content-identity", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-				WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
+				WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline),
 				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{path}},
 			}
@@ -201,10 +201,9 @@ func TestAssessPromoteSafeWithPrimaryContentBaselineDespiteOverlayMtime(t *testi
 
 	raw := primaryBaseline
 	task := &api.WorkerTask{
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branchRoot),
-		WorkspaceBaselinePath: raw,
+		ProjectID:     testdbseed.DefaultProjectID,
+		WorkspacePath: dir,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, branchRoot, raw),
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	assessment, err := worker.AssessPromotePaths3Way(context.Background(), nil, worker.ChatResults{SessionID: "sess"}, task, []string{"f.go"})
@@ -230,15 +229,14 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 	}))
 
 	task := &api.WorkerTask{
-		ID:                    "job-delete",
-		ParentSessionID:       "sess-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkerFolders:         testbaseline.Folders(t, branchRoot),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
-		WorkspaceBaselinePath: raw,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-delete",
+		ParentSessionID: "sess-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branchRoot, raw),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 

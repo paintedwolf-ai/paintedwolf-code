@@ -262,7 +262,7 @@ func (b *BranchService) adoptExistingWorkerWorkspace(ctx context.Context, task *
 			workerWorkspaceLog.Warn("losing worker workspace left in custody", "job_id", task.ID, "error", err)
 		}
 	}
-	task.WorkerFolders, task.WorkspaceBaselinePath = stored.WorkerFolders, stored.WorkspaceBaselinePath
+	task.WorkerFolders = stored.WorkerFolders
 	return nil
 }
 

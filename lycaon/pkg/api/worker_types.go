@@ -325,15 +325,16 @@ type WorkerSourceCall struct {
 	ArgsDigest string `json:"-"`
 }
 
-// WorkerFolders pairs the physical branch with the installation that holds
-// its records and whether an isolated folder was requested at admission.
+// WorkerFolders is where the host keeps a worker's branch: its folder, the installation that
+// holds its records, and the records themselves. IsolatedWorkspace is the request at admission.
 type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
 	IsolatedWorkspace  bool   `json:"-"`
-	// WorkspaceOverlayPath is the sealed record of a completed write worker's
-	// changes; with the baseline it rebuilds the branch tree on demand.
-	WorkspaceOverlayPath string `json:"-"`
+	// WorkspaceBaselinePath is the project as the branch began. WorkspaceOverlayPath is the
+	// sealed record of a completed write worker's changes; together they rebuild the branch tree.
+	WorkspaceBaselinePath string `json:"-"`
+	WorkspaceOverlayPath  string `json:"-"`
 }
 
 type WorkerTask struct {
@@ -391,7 +392,6 @@ type WorkerTask struct {
 	Result                *WorkerResult  `json:"result,omitempty"`
 	Failure               *WorkerFailure `json:"failure,omitempty"`
 	Error                 string         `json:"error,omitempty"`
-	WorkspaceBaselinePath string         `json:"-"`
 	// OverlayID identifies a write overlay and its stacked children.
 	OverlayID     string `json:"overlay_id,omitempty"`
 	ToolLoopsUsed int    `json:"tool_loops_used,omitempty"`

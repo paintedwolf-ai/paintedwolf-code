@@ -21,14 +21,13 @@ func TestPackBoardEnvelopeOmitsHeavyWorkerFields(t *testing.T) {
 	snap := fixtureSnapshot()
 	snap.Workers = &api.BoardWorkersSlice{
 		"tasks": []api.WorkerTask{{
-			ID:                    "job-heavy",
-			AgentType:             "implementer",
-			Status:                api.WorkerStatusComplete,
-			MergeStatus:           api.WorkerMergeStatusMerged,
-			Prompt:                strings.Repeat("investigate ", 200),
-			Brief:                 "fixture",
-			WorkspaceBaselinePath: rawBaseline,
-			WorkerFolders:         api.WorkerFolders{WorkspaceRoot: "/tmp/ws"},
+			ID:            "job-heavy",
+			AgentType:     "implementer",
+			Status:        api.WorkerStatusComplete,
+			MergeStatus:   api.WorkerMergeStatusMerged,
+			Prompt:        strings.Repeat("investigate ", 200),
+			Brief:         "fixture",
+			WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/ws", WorkspaceBaselinePath: rawBaseline},
 			Result: &api.WorkerResult{
 				ChangeReport: &api.WorkerChangeReport{
 					ChangedPaths: []string{"src/main.go"},
@@ -91,11 +90,11 @@ func TestPackBoardEnvelopeFullOmitsPromptAndBaselines(t *testing.T) {
 	snap := fixtureSnapshot()
 	snap.Workers = &api.BoardWorkersSlice{
 		"tasks": []api.WorkerTask{{
-			ID:                    "job-1",
-			Status:                api.WorkerStatusComplete,
-			Prompt:                strings.Repeat("assignment ", 200),
-			Brief:                 "fix the bug",
-			WorkspaceBaselinePath: rawBaseline,
+			ID:            "job-1",
+			Status:        api.WorkerStatusComplete,
+			Prompt:        strings.Repeat("assignment ", 200),
+			Brief:         "fix the bug",
+			WorkerFolders: api.WorkerFolders{WorkspaceBaselinePath: rawBaseline},
 		}},
 	}
 	snap.PackContentHash = PackContentHash(snap, time.Now().UTC())
@@ -131,12 +130,11 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 			LatestJobID: "job-1",
 		}},
 		"tasks": []api.WorkerTask{{
-			ID:                    "job-1",
-			Status:                api.WorkerStatusComplete,
-			WorkspaceBaselinePath: rawBaseline,
-			WorkerFolders:         api.WorkerFolders{WorkspaceRoot: "/Users/me/.config/paintedwolf/worker-branches/ab12cd34/job-1"},
-			Prompt:                "fix it",
-			Brief:                 "fixture",
+			ID:            "job-1",
+			Status:        api.WorkerStatusComplete,
+			WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/Users/me/.config/paintedwolf/worker-branches/ab12cd34/job-1", WorkspaceBaselinePath: rawBaseline},
+			Prompt:        "fix it",
+			Brief:         "fixture",
 		}},
 	}
 	snap.PackContentHash = PackContentHash(snap, time.Now().UTC())

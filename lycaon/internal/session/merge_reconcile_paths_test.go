@@ -210,8 +210,8 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	testbaseline.RecordBranch(t, "root", root, root)
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "changed.go"), []byte("changed\n"), 0o600))
 	task := &api.WorkerTask{
-		WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
-		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		WorkerFolders: testbaseline.BranchWithBaseline(t, root, baseline),
+		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	}
 	if paths, err := session.InspectOverlayChanges(t.Context(), task, nil, ""); err != nil || len(paths) != 1 {
 		t.Fatalf("live inspection paths=%v err=%v", paths, err)
@@ -242,9 +242,8 @@ func TestOverlayChangedPathsIncludesChangesOutsideSuggestedScope(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, overlay, baseline),
+		Scope:         &scope,
 	}
 
 	paths, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
@@ -275,9 +274,8 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, overlay, baseline),
+		Scope:         &scope,
 	}
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("whole-repo absolute scope overlay must await promote, not abort")
@@ -301,9 +299,8 @@ func TestOverlayAwaitingPromoteFalseWithoutDiff(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, overlay, baseline),
+		Scope:         &scope,
 	}
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected no promote when overlay matches baseline")
@@ -331,9 +328,8 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, overlay, baseline),
+		Scope:         &scope,
 	}
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected no promote without changes")
@@ -352,9 +348,8 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone")),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone"), baseline),
+		Scope:         &scope,
 	}
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected false when branch directory is missing")
@@ -376,9 +371,8 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, overlay),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, overlay, baseline),
+		Scope:         &scope,
 	}
 	got := session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, task)
 	if got != api.WorkerSummaryStatusOpen {
@@ -394,9 +388,8 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 	testbaseline.RecordBranch(t, "root", primary, cleanOverlay)
 	cleanTask := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkerFolders:         testbaseline.Folders(t, cleanOverlay),
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.BranchWithBaseline(t, cleanOverlay, baseline),
+		Scope:         &scope,
 	}
 	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, cleanTask)
 	if got != api.WorkerSummaryStatusComplete {
