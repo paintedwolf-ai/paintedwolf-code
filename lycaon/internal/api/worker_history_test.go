@@ -867,9 +867,9 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 	testutil.FailErr(t, step+" round openings", err)
 	replyReqs, err := db.New(env.sqlDB).ListWorkerReplyRequestsRange(ctx, db.ListWorkerReplyRequestsRangeParams{WorkerID: workerID, MaxSeq: math.MaxInt64})
 	testutil.FailErr(t, step+" reply requests", err)
-	replyBySeq := make(map[int64]workerrecords.ReplyState, len(replyReqs))
+	replyBySeq := make(map[int64]wire.WorkerReplyState, len(replyReqs))
 	for _, r := range replyReqs {
-		replyBySeq[r.Seq] = workerrecords.ReplyState(r.State)
+		replyBySeq[r.Seq] = wire.WorkerReplyState(r.State)
 	}
 	for _, m := range hist.Messages {
 		seq := int64(m.Seq)
@@ -898,7 +898,7 @@ func assertWorkerHistoryWireMatchesStore(t *testing.T, env *workerHistoryTestEnv
 		if m.OpenedRound != wantOpened {
 			t.Fatalf("%s: seq %d opened_round=%d, want %d", step, m.Seq, m.OpenedRound, wantOpened)
 		}
-		wantReply := wire.WorkerReplyState(replyBySeq[seq])
+		wantReply := replyBySeq[seq]
 		if m.ReplyState != wantReply {
 			t.Fatalf("%s: seq %d reply_state=%q, want %q", step, m.Seq, m.ReplyState, wantReply)
 		}
