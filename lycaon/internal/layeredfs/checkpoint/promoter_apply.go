@@ -230,8 +230,11 @@ func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
 }
 
 func sameTargetObservation(a, b TargetObservation) bool {
-	if a.Kind != b.Kind || !sameAttributes(a.Xattrs, b.Xattrs) {
+	if a.Kind != b.Kind || a.Unreadable != b.Unreadable || !sameAttributes(a.Xattrs, b.Xattrs) {
 		return false
+	}
+	if a.Unreadable {
+		return a.Mode == b.Mode && a.Size == b.Size && a.ModTime.Equal(b.ModTime)
 	}
 	switch a.Kind {
 	case layeredfs.EntryAbsent:
