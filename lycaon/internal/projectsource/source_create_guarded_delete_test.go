@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
@@ -272,5 +274,111 @@ func TestGuardedDeleteReturnsFileSavedDuringTheMove(t *testing.T) {
 				t.Fatalf("returned file left trash=%v undo=%+v", err, history.Undo)
 			}
 		})
+	}
+}
+
+// A deletion whose file changed during the move gives it back. Stopping at any
+// step of that return must end with the file at its path or in Trash, and with
+// a history that says the same.
+func TestInterruptedReturnOfAChangedFileIsFinished(t *testing.T) {
+	const saved = "saved late"
+	stops := []struct {
+		name     string
+		atReturn func(finish func() error) // interrupts the move back
+		arrange  func(t *testing.T, row *sourceMutationRow, path string)
+		want     string
+		deleted  bool
+	}{
+		{name: "before the return is recorded", arrange: func(_ *testing.T, row *sourceMutationRow, _ string) {
+			row.Plan.NativeTrash.Returning = false
+		}, deleted: true},
+		{name: "before the file moves back", want: saved},
+		{name: "after the file moved back", atReturn: func(finish func() error) { _ = finish() }, want: saved},
+		{name: "after a later save replaced the returned file", atReturn: func(finish func() error) { _ = finish() },
+			arrange: func(t *testing.T, _ *sourceMutationRow, path string) {
+				testutil.FailErr(t, "write newer file", os.WriteFile(path+".new", []byte("newer"), 0o600))
+				testutil.FailErr(t, "save newer file", os.Rename(path+".new", path))
+			}, want: "newer"},
+		{name: "before the return, path taken again", arrange: func(t *testing.T, _ *sourceMutationRow, path string) {
+			testutil.FailErr(t, "take the path", os.WriteFile(path, []byte("new file"), 0o600))
+		}, want: "new file", deleted: true},
+	}
+	for _, area := range []string{"system Trash", "recovery area"} {
+		for _, stop := range stops {
+			t.Run(area+"/"+stop.name, func(t *testing.T) {
+				service, p, root, _ := sourceMutationFixture(t)
+				path := filepath.Join(root, "note.txt")
+				testutil.FailErr(t, "seed reviewed file", os.WriteFile(path, []byte("reviewed"), 0o600))
+				stopped := errors.New("fixture stop")
+				interrupt := func(finish func() error) error {
+					if stop.atReturn != nil {
+						stop.atReturn(finish)
+					}
+					panic(stopped)
+				}
+				func() {
+					defer func() {
+						if got := recover(); got != stopped { //nolint:errorlint // The panic value itself identifies the stop.
+							t.Fatalf("return was not interrupted: %v", got)
+						}
+					}()
+					if area == "system Trash" {
+						trash := filepath.Join(t.TempDir(), "note.txt")
+						service.Effects.SetTrashMover(func(context.Context, string) (desktoptrash.Receipt, error) {
+							testutil.FailErr(t, "write late save", os.WriteFile(path+".new", []byte(saved), 0o600))
+							testutil.FailErr(t, "save during the move", os.Rename(path+".new", path))
+							return testTrashRelocate(path, trash)
+						})
+						service.Effects.trashRestore = func(ctx context.Context, receipt desktoptrash.Receipt, to fseffect.Location, relocate func(fseffect.Location, fseffect.Location, string) error) error {
+							return interrupt(func() error { return desktoptrash.RestoreWith(ctx, receipt, to, relocate) })
+						}
+						_ = service.Delete(t.Context(), uuid.NewString(), p, SourceDeleteRequest{RootID: p.Roots[0].ID, Path: "note.txt", BaseSHA256: textfile.SHA256([]byte("reviewed"))})
+						return
+					}
+					service.Effects.relocate = func(from, to fseffect.Location, expected string) error {
+						if from.Root != root {
+							return interrupt(func() error { return fseffect.RelocateGuarded(from, to, expected) })
+						}
+						testutil.FailErr(t, "save during the move", os.WriteFile(path, []byte(saved), 0o600))
+						return fseffect.RelocateGuarded(from, to, expected)
+					}
+					_, _ = service.RemoveEntry(t.Context(), agentRemoval(t, p, "note.txt", ""))
+				}()
+				pending, err := service.Journal.pending(t.Context())
+				testutil.FailErr(t, "read interrupted deletion", err)
+				if len(pending) != 1 {
+					t.Fatalf("interrupted deletion left %d intents", len(pending))
+				}
+				row := pending[0]
+				if stop.arrange != nil {
+					stop.arrange(t, row, path)
+					testutil.FailErr(t, "persist the stop", service.Journal.update(t.Context(), row))
+				}
+				restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
+				installTestTrash(t, restarted)
+				testutil.FailErr(t, "recover", restarted.Recover(t.Context()))
+				settled, _, err := restarted.Journal.load(t.Context(), row.ID)
+				testutil.FailErr(t, "load settled deletion", err)
+				history, err := restarted.History.State(t.Context(), p.ID)
+				testutil.FailErr(t, "read history", err)
+				if stop.want != "" {
+					assertSourceHistoryFile(t, root, "note.txt", stop.want)
+				}
+				if !stop.deleted {
+					if settled.Status != SourceMutationFailed || history.Undo != nil {
+						t.Fatalf("returned file settled as %s (%s), undo=%+v", settled.Status, settled.Error, history.Undo)
+					}
+					return
+				}
+				if settled.Status != SourceMutationCommitted || history.Undo == nil {
+					t.Fatalf("file kept in Trash settled as %s (%s), undo=%+v", settled.Status, settled.Error, history.Undo)
+				}
+				if stop.want != "" {
+					testutil.FailErr(t, "free the path", os.Remove(path))
+				}
+				undoHistoryHead(t, restarted, p, row.ID)
+				assertSourceHistoryFile(t, root, "note.txt", saved)
+			})
+		}
 	}
 }

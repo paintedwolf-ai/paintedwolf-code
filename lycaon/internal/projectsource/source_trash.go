@@ -247,13 +247,19 @@ type sourceTrashRecovery struct {
 	Reclaimed      bool                 `json:"reclaimed,omitempty"`
 	PuttingBack    string               `json:"putting_back,omitempty"`
 	PutBack        bool                 `json:"put_back,omitempty"`
+	// Returning is set before a file that changed during its deletion moves
+	// back, so an interrupted return is finished and never taken for a deletion.
+	Returning bool `json:"returning,omitempty"`
 }
 
 func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutationRow) error {
+	plan := &row.Plan
+	if plan.NativeTrash.Returning {
+		return finishReturn(ctx, s, row)
+	}
 	if row.startedRecoveryMove() {
 		return row.verifyRecoveryMove()
 	}
-	plan := &row.Plan
 	recoveryDir := settingsoverlay.RecoveryDir(plan.RootPath)
 	recoverySlot := recoverySlotName(row.ID)
 	recoveryPath := filepath.Join(recoveryDir, recoverySlot)
@@ -395,24 +401,55 @@ func returnChangedEntry(ctx context.Context, effects *SourceEffects, row *source
 	if err := verifySourceFileSHA256(receipt.Path, plan.BaseSHA256); !errors.Is(err, ErrSourceWriteConflict) {
 		return nil
 	}
-	restore := effects.trashRestore
-	if restore == nil {
-		restore = desktoptrash.RestoreWith
+	plan.NativeTrash.Returning = true
+	if err := effects.Journal.update(context.WithoutCancel(ctx), row); err != nil {
+		return keepChangedEntry(row, err)
 	}
-	var relocate func(fseffect.Location, fseffect.Location, string) error
-	if plan.Disposal == sourceDisposalDiscard {
-		relocate = effects.relocate
+	return finishReturn(ctx, effects, row)
+}
+
+// finishReturn completes a recorded return, also after an interruption. An
+// entry that has left Trash was returned already: whatever its path holds now
+// is the work of a later writer.
+func finishReturn(ctx context.Context, effects *SourceEffects, row *sourceMutationRow) error {
+	plan := &row.Plan
+	receipt := plan.NativeTrash.Receipt
+	held, err := fspath.EntryIdentity(receipt.Path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	settled := context.WithoutCancel(ctx)
-	destination := fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}
-	if err := restore(settled, receipt, destination, relocate); err != nil {
-		return &sourceeffect.AppliedError{OperationID: row.ID,
-			Cause: fmt.Errorf("%w: the file changed while it was being deleted and is kept at %s: %w", ErrSourceWriteConflict, receipt.Path, err)}
+	var incomplete error
+	if err == nil && (receipt.Identity == "" || fspath.SameEntryAcrossRestart(receipt.Identity, held)) {
+		restore := effects.trashRestore
+		if restore == nil {
+			restore = desktoptrash.RestoreWith
+		}
+		var relocate func(fseffect.Location, fseffect.Location, string) error
+		if plan.Disposal == sourceDisposalDiscard {
+			relocate = effects.relocate
+		}
+		destination := fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}
+		incomplete = restore(context.WithoutCancel(ctx), receipt, destination, relocate)
+		if incomplete != nil && !publicationCommitted(incomplete) && !desktoptrash.HasSourceLeftover(incomplete) {
+			return keepChangedEntry(row, incomplete)
+		}
 	}
 	plan.NativeTrash, plan.EntryRecoveryKey, plan.RecoveryID = nil, "", ""
 	plan.DeleteStarted, plan.DeleteIdentity = false, ""
-	return errors.Join(ErrSourceWriteConflict, effects.Journal.update(settled, row))
+	return &deleteRefused{errors.Join(ErrSourceWriteConflict, incomplete)}
 }
+
+// keepChangedEntry settles the deletion with the changed file in Trash.
+func keepChangedEntry(row *sourceMutationRow, cause error) error {
+	row.Plan.NativeTrash.Returning = false
+	return &sourceeffect.AppliedError{OperationID: row.ID, Cause: fmt.Errorf(
+		"%w: the file changed while it was being deleted and is kept at %s: %w", ErrSourceWriteConflict, row.Plan.NativeTrash.Receipt.Path, cause)}
+}
+
+// deleteRefused ends a deletion whose changed file is back at its path.
+type deleteRefused struct{ error }
+
+func (e *deleteRefused) Unwrap() error { return e.error }
 
 func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutationRow) error {
 	plan := &row.Plan
