@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { ProjectFilesView } from "./ProjectFilesView.tsx";
 import { createAppStore } from "../../store/app-state.ts";
-import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
+import { closeFilesBuffer, resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
 import { filesBufferText, projectFilesState } from "../documents/files-buffer-state.ts";
 import { fileBufferKey } from "./project-files-model.ts";
 import { resetAppStateSnapshotForTests, setAppStateSnapshot } from "../../store/app-state-snapshot.ts";
@@ -422,6 +422,37 @@ describe("ProjectFilesView stage chrome", () => {
     await Promise.resolve();
     expect(fileTabTransfer.ready).not.toHaveBeenCalled();
     expect(projectFilesState(PROJECT).byKey[buffer.key]).toBeDefined();
+  });
+
+  it.each([
+    { name: "moves the tab it picked up", reopened: false },
+    { name: "leaves a tab reopened during the drag alone", reopened: true },
+  ])("$name when no native drag takes over", async ({ reopened }) => {
+    resetProjectFilesForTests();
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const buffer = loadedBuffer({ path: "src/held.ts" });
+    const onOpenInNewWindow = vi.fn();
+    render(() => <ProjectFilesView projectId={PROJECT} appStore={appStore} roots={ROOTS} onOpenInNewWindow={onOpenInNewWindow} />);
+    await waitForFilesStageReady();
+    const tab = screen.getByTestId("files-tab").closest(".den-files-tab")!;
+    tab.dispatchEvent(new MouseEvent("pointerdown", { button: 0, clientX: 40, clientY: 4, bubbles: true }));
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 45, clientY: 60 }));
+    if (reopened) {
+      await closeFilesBuffer(PROJECT, buffer.key);
+      expect(loadedBuffer({ path: "src/held.ts" }).key).toBe(buffer.key);
+      flush();
+    }
+    window.dispatchEvent(new MouseEvent("pointerup", { screenX: 700, screenY: 420 }));
+    // Moving a tab publishes its draft first, which settles within this turn of the event loop.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (reopened) {
+      expect(onOpenInNewWindow).not.toHaveBeenCalled();
+      expect(projectFilesState(PROJECT).byKey[buffer.key]).toBeDefined();
+    } else {
+      await waitFor(() => expect(projectFilesState(PROJECT).byKey[buffer.key]).toBeUndefined());
+      expect(onOpenInNewWindow).toHaveBeenCalledOnce();
+    }
   });
 
   it("selects a tab by click after another tab was dragged to a new place", async () => {
