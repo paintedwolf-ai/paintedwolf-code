@@ -129,32 +129,35 @@ describe("clipboard", () => {
   });
 
   it("binds createCopyFeedback to the newest press so a late success cannot light the tick after a newer failure", async () => {
-    let resolveFirst!: () => void;
-    let rejectSecond!: (err: Error) => void;
+    let resolveFirst: (() => void) | undefined;
+    let rejectSecond: ((err: Error) => void) | undefined;
     let calls = 0;
-    vi.stubGlobal("navigator", {
-      clipboard: {
-        writeText: vi.fn(() => {
-          calls += 1;
-          if (calls === 1) return new Promise<void>((r) => { resolveFirst = r; });
-          return new Promise<void>((_r, rej) => { rejectSecond = rej; });
-        }),
-      },
+    const writeText = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) return new Promise<void>((r) => { resolveFirst = r; });
+      return new Promise<void>((_r, rej) => { rejectSecond = rej; });
     });
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
 
-    await createRoot(async (dispose) => {
-      const feedback = createCopyFeedback(1000);
+    let dispose!: () => void;
+    const feedback = createRoot((d) => {
+      dispose = d;
+      return createCopyFeedback(1000);
+    });
+    try {
       const first = feedback.copy("first", { label: "path" });
       const second = feedback.copy("second", { label: "path" });
 
-      rejectSecond(new Error("denied"));
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+      rejectSecond!(new Error("denied"));
       await expect(second).resolves.toBe(false);
       expect(feedback.copied()).toBe(false);
 
-      resolveFirst();
+      resolveFirst!();
       await expect(first).resolves.toBe(true);
       expect(feedback.copied()).toBe(false);
+    } finally {
       dispose();
-    });
+    }
   });
 });
