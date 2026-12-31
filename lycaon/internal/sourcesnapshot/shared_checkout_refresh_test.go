@@ -315,7 +315,7 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 		defer wg.Done()
 		narrowSnap, narrowErr = store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Scope: narrowScope})
 	}()
-	// Deliver an edit while blocked so post-wait freshness recheck is exercised too.
+	// An edit during both captures reaches both snapshots.
 	writeSource(t, root, "public2.go", "package pub\n")
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: root,
@@ -335,8 +335,56 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 	}
 	for _, snap := range []Snapshot{fullSnap, narrowSnap} {
 		if _, ok := entryPaths(t, store, snap)["public2.go"]; !ok {
-			t.Fatal("post-wait freshness missed overlapping public2.go edit")
+			t.Fatal("a capture missed the overlapping public2.go edit")
 		}
+	}
+}
+
+// A caller that joined another capture reads again when the source changed after
+// that capture ended.
+func TestJoinedCaptureOlderThanTheLastChangeIsReadAgain(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	coverControlledRoots(t, root)
+	writeSource(t, root, "main.go", "package main // v1\n")
+	req := Request{Roots: normalizeRoots([]Root{{Path: root}})}
+	req.Verify = req.Verify.Normalized()
+	joined, coveredUpTo, exact, err := store.converge(t.Context(), req, nil)
+	testutil.FailErr(t, "capture for the first caller", err)
+	if !exact {
+		t.Fatal("the first capture is not exact")
+	}
+
+	writeSource(t, root, "main.go", "package main // v2, changed\n")
+	notifyChange(root, "main.go")
+
+	// The first caller's job has ended. It leaves the table while the second
+	// caller asks whether its result is still current.
+	key := rootsKey(req.Roots) + "\x00" + string(req.Verify) + "\x00" + requestScopeKey(t.Context(), store, req)
+	done := make(chan struct{})
+	close(done)
+	store.mu.Lock()
+	store.jobs[key] = &buildJob{done: done, snapshot: joined, coveredUpTo: coveredUpTo, exact: exact}
+	store.mu.Unlock()
+	watcher := *store.watcher
+	asked := false
+	store.watcher.complete = func(path string) bool {
+		asked = true
+		store.mu.Lock()
+		if job := store.jobs[key]; job != nil && job.done == done {
+			delete(store.jobs, key)
+		}
+		store.mu.Unlock()
+		return watcher.complete(path)
+	}
+
+	got, err := store.Ensure(t.Context(), req)
+	testutil.FailErr(t, "capture for the joined caller", err)
+	if !asked {
+		t.Fatal("the second caller did not join the first capture")
+	}
+	if got.ID == joined.ID {
+		t.Fatal("the joined caller received a capture older than the last change")
 	}
 }
 
