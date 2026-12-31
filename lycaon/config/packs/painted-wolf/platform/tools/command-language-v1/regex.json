@@ -64,12 +64,12 @@
     "resource_cases": [
       {
         "id": "regex-budget-at",
-        "inject_host_work_steps": 1000000,
+        "inject_host_work_steps": 268435456,
         "expected": "within ceiling; result depends only on exact matches"
       },
       {
         "id": "regex-budget-over",
-        "inject_host_work_steps": 1000001,
+        "inject_host_work_steps": 268435457,
         "expected_diagnostic": "GREP_MATCH_BUDGET",
         "expected_publication": "discard staging",
         "expected_status_kind": "host-terminal"
