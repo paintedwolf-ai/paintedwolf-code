@@ -151,6 +151,11 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
+	roots, rootsErr := DecodeWorkspaceRoots(r.WorkspaceRootsJson)
+	if rootsErr != nil && claiming {
+		return nil, fmt.Errorf("%w for job %s workspace roots: %w", ErrUnreadableAssignment, r.ID, rootsErr)
+	}
+	task.WorkspaceRoots = roots
 	assignmentErr := readOutput(&task, r.ScopeJson, r.MergeStatus, r.ResultJson)
 	// An unknown phase cannot cross the wire or be omitted as if no overlay existed.
 	if assignmentErr != nil && (claiming || errors.Is(assignmentErr, errInvalidMerge)) {
@@ -162,6 +167,9 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	}
 	if err := reader.resolveWorkerWorkspace(r, &task); err != nil {
 		return nil, err
+	}
+	if rootsErr != nil {
+		return nil, &DamagedError{Task: &task, Err: fmt.Errorf("workspace roots: %w", rootsErr)}
 	}
 	if ms := db.StringFromNull(r.MergeStatus); ms != "" {
 		status := api.WorkerMergeStatus(ms)

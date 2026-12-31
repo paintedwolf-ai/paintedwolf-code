@@ -89,8 +89,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
 			UnreadMessages: int64(bw.UnreadMessageCount),
 			AttentionRank:  attentionRank,
-			StartedAt:      rec.CreatedAt,
-			UpdatedAt:      bw.UpdatedAt,
+			StartedAt:      strPtr(rec.CreatedAt),
+			UpdatedAt:      strPtr(bw.UpdatedAt),
 			EndedAt:        endedAt,
 			RowUntrusted:   about != "" || bw.ParkedReason != "",
 		}

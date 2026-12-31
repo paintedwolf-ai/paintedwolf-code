@@ -486,7 +486,7 @@ func TestResetToOwnUnlandedRoundPreservesOpenBaseDependency(t *testing.T) {
 	cpCheck := fakeCheckpoints{"cp-a1": true, "cp-b1": true, "cp-b2": true}
 
 	insertJob("job-b1")
-	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b1"}, wB.WorkerID, workerrecords.RoundSpec{JobID: "job-b1", ExecutionTarget: "local", BaseResultID: "res-a1"})
+	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b1"}, wB.WorkerID, workerrecords.RoundSpec{JobID: "job-b1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit B1", err)
 	f1, err := svc.FactsFor(ctx, fakeState{}, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
 	testutil.FailErr(t, "facts B1", err)
@@ -576,7 +576,7 @@ func TestUpgradedV10StackedStoreOpenParentAndChild(t *testing.T) {
 
 				wC, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "wc"}, workerrecords.WorkerSpec{Name: "child", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: "res-p"})
 				testutil.FailErr(t, "create child", err)
-				_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "rc"}, wC.WorkerID, workerrecords.RoundSpec{JobID: "job-c", ExecutionTarget: "local", BaseResultID: "res-p"})
+				_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "rc"}, wC.WorkerID, workerrecords.RoundSpec{JobID: "job-c", ExecutionTarget: "local"})
 				testutil.FailErr(t, "admit child", err)
 
 				switch fate {

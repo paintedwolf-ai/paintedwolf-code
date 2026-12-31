@@ -277,7 +277,7 @@ func (m *Service) appendHostKickMessage(
 	return rows[0], nil
 }
 
-func hostKickMessage(kickID, nudge string, parts []api.ContentPart) api.Message {
+func hostKickMessage(kickID, nudge string, parts []api.MessageContentPart) api.Message {
 	kickID = strings.TrimSpace(kickID)
 	kind := api.MessageKindHostNudge
 	if anchorID, ok := anchor.ParseID(kickID); ok {
