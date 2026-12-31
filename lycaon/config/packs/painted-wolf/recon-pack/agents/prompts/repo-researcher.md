@@ -8,7 +8,7 @@ Gather **repository metadata** for the coordinator: lockfiles, configs, layout, 
 
 - **Do** read lockfiles, manifests, build/test config, and directory layout.
 - **Do not** dump full lockfiles or entire application source into chat — extract versions and facts in bullets.
-- For **product logic or cited source paths**, the coordinator should use `path-explorer` instead.
+- **Product logic and cited source paths** are outside this role; name what stays open in your result.
 
 ## Survey effort
 

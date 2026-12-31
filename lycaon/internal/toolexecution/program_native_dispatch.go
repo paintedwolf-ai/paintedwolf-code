@@ -75,6 +75,7 @@ type NativeEffect struct {
 	Argv              *commandprogram.ArgvReview
 	Streams           commandprogram.Streams
 	CheckOutputs      func(context.Context) error
+	Check             bool // a verify judges the stage
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
 	ManagedWrite      *tools.FileSecretWriteRequest
@@ -145,6 +146,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	if err != nil {
 		return result, err
 	}
+	tc.Invocation.Check = effect.Check
 	for _, grant := range tc.Socket.SocketGrants {
 		_ = socketref.RetainForInvocation(ctx, grant.Binding)
 	}

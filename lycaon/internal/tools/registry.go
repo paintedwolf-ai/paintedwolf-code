@@ -785,12 +785,12 @@ func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolRejec
 
 // Invocation is the immutable action envelope passed to a subsystem owner.
 type Invocation struct {
-	PathArguments        []string
-	NativeReview         *hitl.NativeActionReview
-	NativeInputs         *hitl.NativeActionInputs
-	NativeOperation      *toolcontract.BoundOperation
-	NativeStages         []toolcontract.ExecutionStage
-	EntryTool            string // the program entry, such as verify, that reached this child
+	PathArguments   []string
+	NativeReview    *hitl.NativeActionReview
+	NativeInputs    *hitl.NativeActionInputs
+	NativeOperation *toolcontract.BoundOperation
+	NativeStages    []toolcontract.ExecutionStage
+	hitl.ActionEntry
 	ID                   string
 	ProjectID            string
 	SessionID            string

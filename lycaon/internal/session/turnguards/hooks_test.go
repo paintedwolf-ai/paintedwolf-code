@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,13 +68,13 @@ func readingFromImplementState(state surface.ImplementSessionState) workeroutcom
 		id := fmt.Sprintf("worker-%d", i+1)
 		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
 			Key:   workeroutcomes.WorkerRoundKey{WorkerID: id, Ordinal: 1, JobID: "job-" + id},
-			State: workerstate.Working,
+			State: api.WorkerStateWorking,
 		})
 	}
 	for _, jobID := range state.DeliveredJobIDs {
 		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
 			Key:         workeroutcomes.WorkerRoundKey{WorkerID: "delivered-" + jobID, Ordinal: 1, JobID: jobID},
-			State:       workerstate.Delivered,
+			State:       api.WorkerStateDelivered,
 			Unaccounted: true,
 		})
 	}

@@ -1,7 +1,7 @@
 ---
 description: >-
-  Dispatching parallel workers: batch sizes, in-flight limits, and which work
-  stays inline.
+  Dispatching parallel workers: batch sizes, in-flight limits, and how rounds
+  run.
 slot: execution
 order: 20
 attaches: [task]
@@ -12,4 +12,4 @@ hosts: [coordinator]
 
 {% include "partials/coordinator-batch-dispatch.md" %}
 
-Use board paths and existing observations for orientation. `Repo: empty · no files yet · skip read scouts` means no project-tree scouts; external research remains available through the roster. Pick unspecified names and other routine defaults yourself. Keep a sequential host setup workflow inline; dispatch substantial research and product work using the rules above.
+Use board paths and existing observations for orientation. `Repo: empty · no files yet · skip read scouts` means there is nothing in the project tree to survey. Pick unspecified names and other routine defaults yourself.

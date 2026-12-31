@@ -153,6 +153,8 @@ func defaultScopes(roots []projectroot.RootRef, activeRootID string, scopes []ag
 func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef, scopes []agentpolicy.Scope) ([]governance.ScopedAgentsMD, error) {
 	var valid []agentpolicy.Scope
 	var failures []error
+	type binding struct{ bound, supplied string }
+	matched := map[binding]error{}
 	for _, scope := range scopes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -162,7 +164,13 @@ func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef,
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: fmt.Errorf("policy root %q is not attached", scope.RootID)})
 			continue
 		}
-		if err := sameWorkspace(root.Path, scope.RootPath); err != nil {
+		pair := binding{bound: root.Path, supplied: scope.RootPath}
+		err, checked := matched[pair]
+		if !checked {
+			err = sameWorkspace(root.Path, scope.RootPath)
+			matched[pair] = err
+		}
+		if err != nil {
 			failures = append(failures, &agentpolicy.ScopeError{Scope: scope, Cause: err})
 			continue
 		}

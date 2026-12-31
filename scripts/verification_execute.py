@@ -79,17 +79,17 @@ def parse(shard):
     return int(index), int(count)
 
 
-def shard_packages(packages, shard, durations=None):
-    """Shard k/N of the selection. Measured packages go longest first to the least loaded shard;
-    unmeasured packages then deal evenly in lexical order without imputing a runtime."""
-    if not shard:
-        return packages
-    index, count = parse(shard)
+def deal_packages(packages, count, durations=None, loads=None):
+    """The selection dealt into count shares, and each shard's load with its share added. Measured packages
+    go longest first to the least loaded shard, counting the loads the shards already carry; unmeasured
+    packages then deal evenly in lexical order without imputing a runtime."""
     packages = sorted(packages)
     known = measured_packages(packages, durations)
     measured = sorted((p for p in packages if p in known), key=lambda name: (-known[name], name))
     unmeasured = [p for p in packages if p not in known]
-    loads = [0.0] * count
+    loads = [0.0] * count if loads is None else list(loads)
+    if len(loads) != count:
+        raise ValueError(f"{len(loads)} shard loads cannot start a deal into {count} shards")
     unknowns = [0] * count
     shares = [[] for _ in range(count)]
     for package in measured:
@@ -100,7 +100,29 @@ def shard_packages(packages, shard, durations=None):
         target = min(range(count), key=lambda k: (unknowns[k], loads[k], len(shares[k]), k))
         shares[target].append(package)
         unknowns[target] += 1
-    return sorted(shares[index - 1])
+    return [sorted(share) for share in shares], loads
+
+
+def shard_packages(packages, shard, durations=None):
+    """Shard k/N of the selection, dealt by itself."""
+    if not shard:
+        return packages
+    index, count = parse(shard)
+    return deal_packages(packages, count, durations)[0][index - 1]
+
+
+def lane_share(packages, shard, durations, environment=os.environ):
+    """This shard's share of one phase, balanced over the lane's phases so far. The lane names a file that
+    holds the shards' loads before the phase; every shard deals from the same loads and adds the loads after
+    it. Dealing the phase again starts from the same loads, so it selects the same packages."""
+    path = environment.get("PW_GO_SHARD_LOADS")
+    if not path:
+        return shard_packages(packages, shard, durations)
+    index, count = parse(shard)
+    state = json.loads(Path(path).read_text())
+    shares, after = deal_packages(packages, count, durations, state["before"])
+    write_json(path, {**state, "after": after})
+    return shares[index - 1]
 
 
 def shared_peers(ready):
@@ -154,7 +176,7 @@ def resolve_go_packages(stage, records, *, shard="", measured=None, sharded_orde
                        if not exclude or not re.search(exclude, row["ImportPath"])})
     if not packages:
         raise ValueError("package selection matched no packages")
-    selected = shard_packages(packages, shard, measured) if shard else packages
+    selected = lane_share(packages, shard, measured) if shard else packages
     if sharded_order:
         return package_order(selected, measured, sharded=True)
     return selected

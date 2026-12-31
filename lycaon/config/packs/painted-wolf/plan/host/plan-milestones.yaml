@@ -13,7 +13,7 @@ workflows:
     - id: research
       label: Research tasks
       skipped_by: research
-      next: Task(repo-researcher) or path-explorer for research before expand
+      next: Gather the facts the plan needs before expand
     - id: critics
       label: Critics
       skipped_by: review

@@ -102,7 +102,7 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	f.scripts.Push("implementer", copySource, delivers("complete", "Copied source."))
 	f.run("task", args)
 	f.drain()
-	f.wantState("consumer", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	f.wantState("consumer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	second := f.result("consumer", 1)
 	f.wantPrimary("source.txt", "original\n")
 	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
