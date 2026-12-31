@@ -27,15 +27,17 @@ type Check struct {
 	Objective string
 	// Execution is an earlier execution to judge in place of a run.
 	Execution, InspectionNote string
-	// Piped checks judge the pipeline stages before them.
-	Piped bool
+	// Piped checks judge the pipeline stages before them, which upstream spans.
+	Piped    bool
+	upstream toolcontract.SourceSpan
 	// Text is the checked command text. The host sets it for a check that
 	// reads no pipe and runs a command of its own.
 	Text string
 	// Observe answers a check that runs no command.
 	Observe func(context.Context) (CheckObservation, error)
-	// Output also receives the checked output, unaffected by later stages.
-	Output io.Writer
+	// Output opens a second receiver of the checked output for each run,
+	// unaffected by later stages.
+	Output func() io.Writer
 }
 
 // Runs reports that the check judges commands of this program.
@@ -52,25 +54,54 @@ type CheckObservation struct {
 type CheckVerdict struct {
 	// Text is the checked command text, one line for each different check.
 	Text string
-	// Directory is where the last check ran.
+	// Directory is where the checks ran.
 	Directory string
 	Status    int
 	Verdict   string
+	// Whole reports that only the whole program says what ran: a check started
+	// in another state than the program, or the checks ran in different folders.
+	Whole bool
 }
 
 // Checks holds the verify commands of one submitted program and their results.
 type Checks struct {
+	// Reading opens the host's reading of the source for one check, before
+	// anything it judges starts. What it returns ends the reading.
+	Reading func(context.Context) (ended func(context.Context))
+
 	list []*Check
 	mu   sync.Mutex
-	runs []*checkRun
+	runs []*CheckRun
 }
 
-type checkRun struct {
-	check     *Check
-	directory string
-	status    int
-	settled   bool
-	stopped   bool
+// CheckRun is one run of a check. Its check's text says what ran only when it
+// is neither Moved nor Altered.
+type CheckRun struct {
+	Check *Check
+	// ExecutionID is the verify command's own recorded execution.
+	ExecutionID string
+	Directory   string
+	// Moved reports another folder than the program started in.
+	Moved bool
+	// Altered reports other variables, functions, limits or input than the
+	// program started with.
+	Altered bool
+	Status  int
+	// Output is what the check's Output opened for this run.
+	Output           io.Writer
+	settled, stopped bool
+}
+
+// Verdict is what this run alone found. One that was stopped or never ended
+// passes nothing.
+func (r CheckRun) Verdict() string {
+	switch {
+	case !r.settled || r.stopped:
+		return api.SourceVerdictUnverifiable
+	case r.Status != 0:
+		return api.SourceVerdictFailed
+	}
+	return api.SourceVerdictPassed
 }
 
 // All lists the program's checks in source order.
@@ -93,57 +124,95 @@ func (c *Checks) at(unit string, node commandsurface.NodeID) *Check {
 	return nil
 }
 
-func (c *Checks) begin(check *Check, directory string) *checkRun {
-	run := &checkRun{check: check, directory: directory}
-	c.mu.Lock()
-	c.runs = append(c.runs, run)
-	c.mu.Unlock()
-	return run
+// judging reports that a piped check judges leading stages of this pipeline.
+func (c *Checks) judging(unit string, stages []commandsurface.Statement) bool {
+	if c == nil || unit != submittedUnit {
+		return false
+	}
+	return slices.ContainsFunc(c.list, func(check *Check) bool {
+		return check.Piped && slices.ContainsFunc(stages[:len(stages)-1], func(last commandsurface.Statement) bool {
+			return check.upstream == joinSpans(stages[0].Span, last.Span)
+		})
+	})
 }
 
-func (c *Checks) settle(run *checkRun, status int, stopped bool) {
-	c.mu.Lock()
-	run.status, run.stopped, run.settled = status, stopped, true
-	c.mu.Unlock()
+func (c *Checks) read(ctx context.Context) func(context.Context) {
+	if c.Reading == nil {
+		return func(context.Context) {}
+	}
+	return c.Reading(ctx)
 }
 
-// Verdict folds the runs of the named checks, or of every check. One failed run
-// fails them all, and a check that was stopped, never ended or never began
-// passes nothing.
-func (c *Checks) Verdict(of ...*Check) CheckVerdict {
+func (c *Checks) begin(run CheckRun) *CheckRun {
+	if open := run.Check.Output; open != nil {
+		run.Output = open()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := CheckVerdict{Verdict: api.SourceVerdictPassed}
+	c.runs = append(c.runs, &run)
+	return &run
+}
+
+func (c *Checks) settle(run *CheckRun, status int, stopped bool) {
+	c.mu.Lock()
+	run.Status, run.stopped, run.settled = status, stopped, true
+	c.mu.Unlock()
+}
+
+// Ran lists the checks' runs in the order they began.
+func (c *Checks) Ran() []CheckRun {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]CheckRun, len(c.runs))
+	for i, run := range c.runs {
+		out[i] = *run
+	}
+	return out
+}
+
+// Verdict folds the runs of every check: one failed run fails them all, and a
+// program whose checks never began passes nothing.
+func (c *Checks) Verdict() CheckVerdict {
+	ran := c.Ran()
+	out := CheckVerdict{Verdict: FoldVerdicts(ran)}
 	var texts []string
-	came := false
-	for _, run := range c.runs {
-		if len(of) > 0 && !slices.Contains(of, run.check) {
-			continue
+	for i, run := range ran {
+		if !slices.Contains(texts, run.Check.Text) {
+			texts = append(texts, run.Check.Text)
 		}
-		came = true
-		if !slices.Contains(texts, run.check.Text) {
-			texts = append(texts, run.check.Text)
-		}
-		out.Directory = run.directory
-		switch {
-		case !run.settled || run.stopped:
-			if out.Verdict == api.SourceVerdictPassed {
-				out.Verdict, out.Status = api.SourceVerdictUnverifiable, run.status
-			}
-		case run.status != 0:
-			out.Verdict, out.Status = api.SourceVerdictFailed, run.status
+		out.Whole = out.Whole || run.Altered || i > 0 && run.Directory != out.Directory
+		out.Directory = run.Directory
+		if run.Verdict() == out.Verdict {
+			out.Status = run.Status
 		}
 	}
-	if !came {
-		out.Verdict = api.SourceVerdictUnverifiable
-		for _, check := range c.list {
-			if check.Runs() && (len(of) == 0 || slices.Contains(of, check)) && !slices.Contains(texts, check.Text) {
+	if len(ran) == 0 {
+		for _, check := range c.All() {
+			if check.Runs() && !slices.Contains(texts, check.Text) {
 				texts = append(texts, check.Text)
 			}
 		}
 	}
 	out.Text = strings.Join(texts, "\n")
 	return out
+}
+
+// FoldVerdicts is what runs found together: every one of them must have passed,
+// and there must be at least one.
+func FoldVerdicts(runs []CheckRun) string {
+	verdict := api.SourceVerdictPassed
+	if len(runs) == 0 {
+		verdict = api.SourceVerdictUnverifiable
+	}
+	for _, run := range runs {
+		if found := run.Verdict(); found == api.SourceVerdictFailed || verdict == api.SourceVerdictPassed {
+			verdict = found
+		}
+	}
+	return verdict
 }
 
 const submittedUnit = "submitted"
@@ -171,7 +240,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			refusal = &commandsurface.SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: span, Expected: expected}
 		}
 	}
-	const outside = "verify outside functions, traps and backquotes"
+	const outside = "verify outside functions, loops, traps and backquotes"
 	commandsurface.WalkPlan(statements, commandsurface.PlanVisitor{
 		Statement: func(s commandsurface.Statement) {
 			switch c := s.Command.(type) {
@@ -184,11 +253,12 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 					places = append(places, checkPlace{span: stage.Span, upstream: joinSpans(stages[0].Span, stages[i].Span)})
 				}
 			case commandsurface.FunctionDeclaration:
-				if c.Name == CheckCommand {
-					refuse(c.Span, "a function name other than verify")
-				}
 				places = append(places, checkPlace{span: c.Span, refusal: outside})
 			case commandsurface.TrapCommand:
+				places = append(places, checkPlace{span: c.Span, refusal: outside})
+			case commandsurface.ForLoop:
+				places = append(places, checkPlace{span: c.Span, refusal: outside})
+			case commandsurface.WhileLoop:
 				places = append(places, checkPlace{span: c.Span, refusal: outside})
 			case commandsurface.SimpleCommand:
 				if checkStatement(c) {
@@ -218,13 +288,13 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		if check == nil {
 			continue
 		}
-		place := innermost(places, s.Span)
-		switch {
-		case place == nil:
-		case place.refusal != "":
-			refuse(s.Span, place.refusal)
-		case place.upstream != (toolcontract.SourceSpan{}):
-			check.Piped = true
+		for _, place := range places {
+			if place.refusal != "" && spanHolds(place.span, s.Span) {
+				refuse(s.Span, place.refusal)
+			}
+		}
+		if place := innermost(places, s.Span); place != nil && place.upstream != (toolcontract.SourceSpan{}) {
+			check.Piped, check.upstream = true, place.upstream
 			if up := place.upstream; up.StartByte >= 0 && up.StartByte <= up.EndByte && up.EndByte <= len(source) {
 				check.Text = source[up.StartByte:up.EndByte]
 			}
@@ -280,7 +350,7 @@ func checkStatement(c commandsurface.SimpleCommand) bool {
 }
 
 func redirectsInput(r commandsurface.ProgramRedirect) bool {
-	return r.HereDocument != nil || strings.HasPrefix(r.Operator, "<") && r.Descriptor == 0
+	return r.HereDocument != nil || strings.HasPrefix(r.Operator, "<") && redirectDescriptor(r) == 0
 }
 
 // readCheck binds a verify command's own words. It returns nil for its help.

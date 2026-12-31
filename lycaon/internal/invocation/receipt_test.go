@@ -160,14 +160,14 @@ func TestSQLRecorderPersistsTypedFailure(t *testing.T) {
 func TestSQLRecorderPersistsStatedSourceVerdict(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
-	contract, ok := toolcontract.Lookup("verify")
+	contract, ok := toolcontract.Lookup("command")
 	if !ok {
-		t.Fatal("verify contract is not declared")
+		t.Fatal("command contract is not declared")
 	}
 	recorder := invocation.NewSQLRecorder(database)
 	receipt, err := recorder.Begin(t.Context(), invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1",
-		ToolCallID: "call-1", ToolName: "verify",
+		ToolCallID: "call-1", ToolName: "command",
 		Args: map[string]any{"command": "./task check"}, Contract: contract,
 	})
 	testutil.FailErr(t, "begin receipt", err)
@@ -191,14 +191,14 @@ func TestSQLRecorderPersistsStatedSourceVerdict(t *testing.T) {
 func TestSQLRecorderRefusesUnknownSourceVerdict(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "session-1", testdbseed.DefaultProjectID)
-	contract, ok := toolcontract.Lookup("verify")
+	contract, ok := toolcontract.Lookup("command")
 	if !ok {
-		t.Fatal("verify contract is not declared")
+		t.Fatal("command contract is not declared")
 	}
 	recorder := invocation.NewSQLRecorder(database)
 	receipt, err := recorder.Begin(t.Context(), invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1",
-		ToolCallID: "call-1", ToolName: "verify",
+		ToolCallID: "call-1", ToolName: "command",
 		Args: map[string]any{"command": "./task check"}, Contract: contract,
 	})
 	testutil.FailErr(t, "begin receipt", err)

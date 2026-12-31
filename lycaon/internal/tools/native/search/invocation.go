@@ -50,7 +50,7 @@ type invocation struct {
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
 	if _, ok := tools.ProgramDraftsFrom(ctx); !ok {
-		ctx = tools.WithProgramDrafts(ctx, tools.NewProgramDrafts(tc.Invocation.ToolName, nil))
+		ctx = tools.WithProgramDrafts(ctx, tools.NewProgramDrafts(tc.Invocation.ToolName))
 	}
 	owners := *p.owners
 	if owners.Catalog != nil {

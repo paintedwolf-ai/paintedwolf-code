@@ -1,22 +1,27 @@
 package command_test
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -136,6 +141,38 @@ func TestParkedCheckRecordsItsSettledVerdict(t *testing.T) {
 	}
 }
 
+// inputDraft is an open document of input.txt that holds texts one after the
+// other, each until a launch saves it.
+type inputDraft struct {
+	tools.EditorDocuments
+	dir   string
+	texts []string
+}
+
+func (d *inputDraft) SaveForAgentLaunch(ctx context.Context, _ string, _ sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	if len(d.texts) == 0 {
+		return tools.EditorLaunchSave{}, nil
+	}
+	err := os.WriteFile(filepath.Join(d.dir, "input.txt"), []byte(d.texts[0]), 0o644)
+	d.texts = d.texts[1:]
+	repochange.Notify(ctx, repochange.Event{
+		ProjectDir: d.dir, Kind: repochange.WorktreeChanged, Paths: []string{"input.txt"}, Source: repochange.SourceMutation,
+	})
+	return tools.EditorLaunchSave{}, err
+}
+
+func (d *inputDraft) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
+	return tools.EditorDocumentText{}, false, nil
+}
+
+func (d *inputDraft) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+	return nil
+}
+
+func (d *inputDraft) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+
 func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 	const source = "{ external -- /bin/cat input.txt; external -- /bin/cat input.txt; } | verify"
 	for _, tc := range []struct {
@@ -151,27 +188,15 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCheckFixture(t, tc.source)
 			ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
-			drafts := &testfixture.DiskDrafts{Publish: func(path, text string) error {
-				if err := os.WriteFile(filepath.Join(f.Dir, path), []byte(text), 0o644); err != nil {
-					return err
-				}
-				repochange.Notify(t.Context(), repochange.Event{
-					ProjectDir: f.Dir, Kind: repochange.WorktreeChanged, Paths: []string{path}, Source: repochange.SourceMutation,
-				})
-				return nil
-			}}
+			drafts := &inputDraft{dir: f.Dir, texts: []string{"first\n"}}
 			testutil.FailErr(t, "write initial input", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("saved\n"), 0o644))
 			if tc.exitCode != 0 {
 				script := "#!/bin/sh\nread -r line < input.txt\n[ \"$line\" = first ] && exit 42\nexit 43\n"
 				testutil.FailErr(t, "write source-check process", os.WriteFile(filepath.Join(f.Dir, "read-check.sh"), []byte(script), 0o755))
 			}
-			drafts.Type("input.txt", "first\n")
 			if tc.secondPublication {
-				drafts.OnSave = func() {
-					if len(drafts.Calls()) == 1 {
-						drafts.Type("input.txt", "second\n")
-					}
-				}
+				// The check saves once itself, and each launch once more.
+				drafts.texts = []string{"first\n", "first\n", "second\n"}
 			}
 			f.Configure = func(tc *tools.ToolContext) {
 				tc.Source.EditorDocuments = drafts
@@ -202,5 +227,138 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 				t.Fatalf("evidence=%+v, want %s for %q at %q", run, tc.verdict, after, root)
 			}
 		})
+	}
+}
+
+// declareObjective adds a progress row that declares checker against the
+// fixture's present files, and gives the call a turn that owns it.
+func (f *checkFixture) declareObjective(t *testing.T, ledger *sourceledger.Store, checker string) string {
+	t.Helper()
+	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database).Transcript.AppendMessages(t.Context(), f.Session,
+		api.Message{ID: "intent", Role: api.MessageRoleUser, Content: "Check it"},
+		api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Checking"}))
+	revision, root := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+	mutation, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Pass the check"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": root, "version": revision},
+			"predicate": map[string]any{"kind": "exit_status", "checker": checker, "selector": "all", "expected": "0"},
+		},
+	})
+	testutil.FailErr(t, "prepare objective", err)
+	added, err := f.ProgressStore().Apply(t.Context(), f.Session, mutation, progress.ApplyOptions{TurnID: "intent"})
+	testutil.FailErr(t, "declare objective", err)
+	f.Runtime.ProgressStore = f.ProgressStore()
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Identity.RootSessionID, tc.Turn.UserIntentID = f.Session, "intent"
+		_, err := f.Database.ExecContext(t.Context(), "UPDATE invocation_receipts SET assistant_message_id='assistant' WHERE id=?", tc.Invocation.ID)
+		testutil.FailErr(t, "attach the call to its message", err)
+	}
+	return added.AddedItemIDs[0]
+}
+
+// A progress row is decided by its declared check, run from the program's own
+// start on one version of the files, however often the program runs it.
+func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
+	const (
+		passed, failed, unverifiable = api.SourceVerdictPassed, api.SourceVerdictFailed, api.SourceVerdictUnverifiable
+		verified, failure            = string(api.VerificationDecisionVerified), string(api.VerificationDecisionFailed)
+		check                        = "external -- /bin/sh -c 'grep -q good input.txt'"
+		edit                         = "external -- /bin/sh -c 'echo more >> other.txt'"
+	)
+	// flips ends with first the first time it runs and with then after that.
+	flips := func(first, then string) string {
+		return "external -- /bin/sh -c 'if [ -e \"$TMPDIR/ran\" ]; then exit " + then + "; fi; : > \"$TMPDIR/ran\"; exit " + first + "'"
+	}
+	for _, c := range []struct {
+		name, checker, program, outcome, decision string
+		related, changed                          bool
+	}{
+		{name: "alone", program: "verify ROW", outcome: passed, decision: verified},
+		{name: "piped", program: "CHECK | verify ROW", outcome: passed, decision: verified},
+		{name: "after a listing", program: "ls; CHECK | verify ROW", outcome: passed, decision: verified},
+		{name: "another command", program: "printf ok | verify ROW", outcome: passed, related: true},
+		{name: "another folder", program: "cd sub && CHECK | verify ROW", outcome: passed, related: true},
+		{name: "another environment", program: "export GOFLAGS=-run=^$; CHECK | verify ROW", outcome: passed, related: true},
+		{name: "a function of its own", program: "added() { :; }; CHECK | verify ROW", outcome: passed, related: true},
+		{name: "prefix", program: "GOFLAGS=-run=^$ verify ROW", outcome: passed, related: true},
+		{name: "own state for the check alone", program: "cd sub; export GOFLAGS=x; verify ROW", outcome: passed, decision: verified},
+		{name: "several commands", checker: "cd sub && " + check, program: "verify ROW", outcome: passed, decision: verified},
+		{name: "twice", program: "verify ROW; verify ROW", outcome: passed, decision: verified},
+		{name: "passes, then fails", checker: flips("0", "4"), program: "verify ROW; verify ROW", outcome: failed, decision: failure},
+		{name: "fails, then passes", checker: flips("4", "0"), program: "verify ROW; verify ROW", outcome: failed, decision: failure},
+		{name: "piped, fails, then passes", checker: flips("4", "0"), program: "CHECK | verify ROW; CHECK | verify ROW", outcome: failed, decision: failure},
+		{name: "first never reached", program: "false && verify ROW; verify ROW", outcome: passed, decision: verified},
+		{name: "exact passes, related fails", program: "verify ROW; false | verify ROW", outcome: failed, related: true},
+		{name: "files changed after it", program: "verify ROW; EDIT", outcome: passed, decision: verified},
+		{name: "files changed before it", program: "EDIT; verify ROW", outcome: passed},
+		{name: "files changed by it", checker: edit, program: "verify ROW", outcome: unverifiable, changed: true},
+		{name: "files changed between two", program: "verify ROW; EDIT; verify ROW", outcome: unverifiable, changed: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newCheckFixture(t, "")
+			for _, path := range []string{"input.txt", "sub/input.txt"} {
+				testutil.FailErr(t, "make folder", os.MkdirAll(filepath.Dir(filepath.Join(f.Dir, path)), 0o755))
+				testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(f.Dir, path), []byte("good\n"), 0o644))
+			}
+			ledger := f.AttachLedger(t, sourceledger.Timing{})
+			checker := cmp.Or(c.checker, check)
+			row := f.declareObjective(t, ledger, checker)
+			result := f.check(t, strings.NewReplacer("ROW", row, "CHECK", checker, "EDIT", edit).Replace(c.program))
+			got := result.Verification
+			if got == nil || got.ObjectiveID != row || result.Outcome != c.outcome || got.Decision != c.decision {
+				t.Fatalf("outcome %q verification %+v", result.Outcome, got)
+			}
+			if (got.RunDisposition == string(api.VerificationRunDispositionRelated)) != c.related || got.SourceChanged != c.changed {
+				t.Errorf("verification %+v", got)
+			}
+			if f.out.Facts.HasCode(policycode.VerifyRunRelated) != c.related {
+				t.Errorf("facts %+v", f.out.Facts)
+			}
+			after, _ := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+			if run := f.out.SourceRun; run == nil || (run.SourceRevision == "") != c.changed || (run.SourceRevision != after) != (c.changed || c.name == "files changed after it") {
+				t.Errorf("run %+v, files now %q", run, after)
+			}
+		})
+	}
+}
+
+// A record names one command, one folder and one verdict, so checks that ran in
+// different folders are recorded as the program that ran them all.
+func TestChecksInDifferentFoldersAreRecordedAsTheirWholeProgram(t *testing.T) {
+	const declared = "test -d sub"
+	for _, tc := range []struct{ source, command, cwd, verdict string }{
+		{declared + " | verify; verify", declared, ".", api.SourceVerdictPassed},
+		{"cd sub; " + declared + " | verify", declared, "sub", api.SourceVerdictFailed},
+		{"cd sub; " + declared + " | verify; cd ..; verify", "", ".", api.SourceVerdictFailed},
+		{"verify; cd sub; " + declared + " | verify", "", ".", api.SourceVerdictFailed},
+		{"cd sub; printf ok | verify; cd ..; printf ok | verify", "", ".", api.SourceVerdictPassed},
+	} {
+		f := newCheckFixture(t, declared)
+		testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(f.Dir, "sub"), 0o755))
+		f.check(t, tc.source)
+		if run := f.out.SourceRun; run == nil || run.Command != cmp.Or(tc.command, tc.source) || run.Cwd != tc.cwd || run.Verdict != tc.verdict {
+			t.Errorf("%s recorded %+v", tc.source, run)
+		}
+	}
+}
+
+// The project gate matches a run by its command, so a check that started in
+// another state must not pass for the declared command.
+func TestACheckInAnotherStateIsRecordedAsItsWholeProgram(t *testing.T) {
+	const declared = "printf ok"
+	for source, command := range map[string]string{
+		"printf ok | verify":                 "printf ok",
+		"export FLAGS=x; printf ok | verify": "export FLAGS=x; printf ok | verify",
+		"FLAGS=x verify":                     "FLAGS=x verify",
+		"export FLAGS=x; verify":             declared,
+	} {
+		f := newCheckFixture(t, declared)
+		f.check(t, source)
+		if run := f.out.SourceRun; run == nil || !run.IsCheck || run.Command != command || run.Verdict != api.SourceVerdictPassed {
+			t.Errorf("%s recorded %+v", source, run)
+		}
 	}
 }

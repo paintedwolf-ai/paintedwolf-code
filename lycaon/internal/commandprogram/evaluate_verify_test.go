@@ -3,6 +3,7 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"testing"
 
@@ -107,6 +108,77 @@ func TestCheckTextStartsFromTheProgramsStart(t *testing.T) {
 	}
 }
 
+// A check's text says what ran only when it started as the program did.
+func TestCheckRunsStateHowTheyStarted(t *testing.T) {
+	cases := []struct {
+		program        string
+		moved, altered bool
+	}{
+		{"echo ok | verify", false, false},
+		{"X=1; unset X; echo ok | verify", false, false},
+		{"(cd elsewhere; X=1); set -e; echo ok | cat | verify", false, false},
+		{"verify", false, false},
+		{"cd elsewhere; X=1; verify", false, false},
+		{"cd elsewhere; echo ok | verify", true, false},
+		{"cd elsewhere && echo ok | verify", true, false},
+		{"(cd elsewhere; echo ok | verify)", true, false},
+		{"X=1; echo ok | verify", false, true},
+		{"export KEPT=other; echo ok | verify", false, true},
+		{"unset KEPT; echo ok | verify", false, true},
+		{"KEPT=other; KEPT=start; echo ok | verify", false, false},
+		{"IFS=:; echo ok | verify", false, true},
+		{"set -u; echo ok | verify", false, true},
+		{"added() { echo no; }; echo ok | verify", false, true},
+		{"echo in | { cat | verify; }", false, true},
+		{"{ cat | verify; } < input.txt", false, true},
+		{"{ echo ok | verify; } > out.txt", false, false},
+		{"ONLY=here verify", false, true},
+		{"echo ok | ONLY=here verify", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.program, func(t *testing.T) {
+			f := newDirectoryFixture(t)
+			f.ports.Environment = []string{"KEPT=start"}
+			_, checks, err := runChecked(t, f, c.program, testDeclaredCheck)
+			testutil.FailErr(t, "evaluate", err)
+			if ran := checks.Ran(); len(ran) != 1 || ran[0].Moved != c.moved || ran[0].Altered != c.altered || ran[0].ExecutionID == "" {
+				t.Fatalf("ran = %+v, want moved %v altered %v", ran, c.moved, c.altered)
+			}
+		})
+	}
+}
+
+// Each check has its own reading of the source, opened before what it judges
+// starts and ended when that has.
+func TestEachCheckReadsTheSourceAroundWhatItJudges(t *testing.T) {
+	for program, want := range map[string]string{
+		"echo before; echo ok | verify; echo after":            "before\n<ok\n>after\n",
+		"echo before; verify; echo after":                      "before\n<declared\n>after\n",
+		"echo a | verify; echo b | verify":                     "<a\n><b\n>",
+		"echo no | cat; echo a | { false && verify; } || true": "no\n<",
+	} {
+		t.Run(program, func(t *testing.T) {
+			f := newEvalFixture(t)
+			f.ports.Invocation.SourceUnitID = submittedUnit
+			f.ports.Checks = readTestChecks(t, f, program)
+			for _, check := range f.ports.Checks.All() {
+				if !check.Piped {
+					check.Text = testDeclaredCheck
+				}
+			}
+			f.ports.Checks.Reading = func(context.Context) func(context.Context) {
+				f.stdout.WriteString("<")
+				return func(context.Context) { f.stdout.WriteString(">") }
+			}
+			_, err := f.run(t, t.Context(), program)
+			testutil.FailErr(t, "evaluate", err)
+			if got := f.stdout.String(); got != want {
+				t.Fatalf("stdout = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestCheckStoppedWithItsProgramPassesNothing(t *testing.T) {
 	f := newEvalFixture(t)
 	f.log.started = make(chan string, 1)
@@ -153,8 +225,12 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 		code    policycode.Code
 	}{
 		{"check() { echo a | verify; }; check", policycode.CommandSyntaxUnsupported},
-		{"verify() { echo a; }", policycode.CommandSyntaxUnsupported},
+		{"check() { verify; }; check", policycode.CommandSyntaxUnsupported},
 		{"trap 'echo a | verify' EXIT", policycode.CommandSyntaxUnsupported},
+		{"trap verify EXIT", policycode.CommandSyntaxUnsupported},
+		{"for i in 1; do echo a | verify; done", policycode.CommandSyntaxUnsupported},
+		{"while verify; do echo a; done", policycode.CommandSyntaxUnsupported},
+		{"until echo a | verify; do echo b; done", policycode.CommandSyntaxUnsupported},
 		{"echo `echo a | verify`", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify | verify", policycode.CommandSyntaxUnsupported},
 		{"verify < input.txt", policycode.CommandSyntaxUnsupported},
@@ -173,7 +249,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 			}
 		})
 	}
-	for _, program := range []string{"eval 'echo a | verify'", "run=verify; echo a | $run"} {
+	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "bash -c 'echo a | verify'", "bash -c verify", "run=verify; echo a | $run"} {
 		f := newEvalFixture(t)
 		if _, _, err := runChecked(t, f, program, testDeclaredCheck); err == nil {
 			t.Fatalf("%s judged a check the host never read", program)
@@ -212,7 +288,7 @@ func TestCheckedOutputReachesTheHostWhole(t *testing.T) {
 	const program = "{ echo one; echo two; } | verify | head"
 	f.ports.Checks = readTestChecks(t, f, program)
 	var observed bytesLines
-	f.ports.Checks.All()[0].Output = &observed
+	f.ports.Checks.All()[0].Output = func() io.Writer { return &observed }
 	_, err := f.run(t, t.Context(), program)
 	testutil.FailErr(t, "evaluate", err)
 	if !slices.Equal(observed, []string{"one\n", "two\n"}) {

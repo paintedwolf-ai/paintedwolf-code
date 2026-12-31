@@ -20,9 +20,6 @@ func SaveLaunchDrafts(ctx context.Context, tc ToolContext) (toolcontract.LaunchD
 	if documents, ok := ProjectDocuments(tc); ok {
 		saved, err = documents.SaveForAgentLaunch(ctx, tc.Identity.ProjectID, tc.Source.ProjectSourceBranch, DraftSaveCall(ctx, tc), program.Pinned)
 	}
-	if inProgram && program.observeLaunch != nil && (err == nil || saved.Published) {
-		program.observeLaunch(ctx, saved.Published)
-	}
 	if err != nil {
 		return toolcontract.LaunchDrafts{}, err
 	}
