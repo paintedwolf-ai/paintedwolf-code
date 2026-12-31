@@ -1,6 +1,7 @@
 """Read WW03 process, refusal and restart evidence from sidecar receipts."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from portable_command.handle_await import parse_content_json
@@ -39,27 +40,49 @@ def _extract_terminal_report_for_handle(pending_payload: dict[str, Any], expecte
     return _extract_report_from_pending(pending_payload, expected_handle=expected_handle)
 
 
-def _extract_refusal_from_pending(pending_payload: dict[str, Any], expected_handle: str) -> tuple[str, str]:
-    """Scan messages in reverse for a live refusal notice (without termination=exited)."""
-    messages = pending_payload.get("messages") or []
-    refusal_markers = (
+def _contains_whole_handle(text: str, handle: str) -> bool:
+    if not handle:
+        return False
+    return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(handle)}(?![A-Za-z0-9_-])", text))
+
+
+def _extract_refusal_from_pending(
+    pending_payload: dict[str, Any],
+    expected_handle: str,
+    *,
+    start_index: int = 0,
+) -> tuple[str, str]:
+    """Scan new messages in reverse for a live typed refusal notice belonging to expected_handle."""
+    messages = (pending_payload.get("messages") or [])[max(0, start_index):]
+    typed_markers = (
         "sandbox_refusal",
         "unshown_refusals",
-        "refused",
         "network-bind",
         "file-write",
-        "agents.md",
         "outside-escape",
     )
     for msg in reversed(messages):
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") == "user":
+            continue
         content = msg.get("content")
         if not isinstance(content, str):
             continue
         low = content.lower()
         if "termination=exited" in low:
             continue
-        if any(m in low for m in refusal_markers):
-            obs_h = _extract_handle_from_text(content) or (expected_handle if expected_handle in content else "")
+        has_typed_refusal = any(m in low for m in typed_markers) or (
+            "refused" in low and ("sandbox" in low or "permission" in low or "policy" in low or "handle" in low)
+        )
+        if not has_typed_refusal:
+            continue
+        if expected_handle:
+            if not _contains_whole_handle(content, expected_handle):
+                continue
+            return content, expected_handle
+        obs_h = _extract_handle_from_text(content)
+        if obs_h:
             return content, obs_h
     return "", ""
 
