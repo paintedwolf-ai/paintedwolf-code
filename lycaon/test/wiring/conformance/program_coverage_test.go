@@ -1098,7 +1098,6 @@ var knownUncoveredForms = map[string]bool{
 	"sort:-o":                             true,
 	"sort:-s":                             true,
 	"stat:--file-system":                  true,
-	"summarize:--cursor":                  true,
 	"tac:-s":                              true,
 	"tar:-v":                              true,
 	"touch:-d":                            true,

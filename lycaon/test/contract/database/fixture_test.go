@@ -63,8 +63,6 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *databaseFi
 		"command":      true,
 		"python":       true,
 		"verify":       true,
-		"summarize":    true,
-		"survey_repo":  true,
 		"code_rewrite": true,
 		"wait":         true,
 	}
