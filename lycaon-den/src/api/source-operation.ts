@@ -42,6 +42,9 @@ export async function sourceOperationResult<T>(state: SourceOperationStatus): Pr
       },
     );
   }
+  if (state.state === "failed") {
+    throw new LycaonApiError("The file operation failed.", undefined, "internal_error");
+  }
   return state.result as T;
 }
 
