@@ -493,41 +493,82 @@ func TestListIncludesToolsRequiringApprovalAsk(t *testing.T) {
 	}
 }
 
+type approveOnceHITL struct {
+	rejectHITL
+}
+
+func (m *approveOnceHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{
+		CheckpointID: checkpointID,
+		Status:       api.CheckpointStatusApproved,
+		Result:       &hitl.DecisionResult{Approved: true},
+	}, nil
+}
+
 func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
-	tmp := t.TempDir()
-	stageApprovals(t, settings.ApprovalEffectAsk)
-	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
-	testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
-	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	for _, tc := range []struct {
+		name      string
+		withMgr   bool
+		withGate  bool
+		wantAllow bool
+	}{
+		{name: "missing_checkpoint_manager", withMgr: false, withGate: true, wantAllow: false},
+		{name: "missing_approval_gate", withMgr: true, withGate: false, wantAllow: false},
+		{name: "both_configured", withMgr: true, withGate: true, wantAllow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			stageApprovals(t, settings.ApprovalEffectAsk)
+			store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
+			testutil.FailErr(t, "settings.NewApprovalStoreAt failed", err)
+			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 
-	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+			boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 
-	reg := tools.NewDefaultRegistry()
-	var calls, effects atomic.Int32
-	if err := reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		calls.Add(1)
-		if err := reviewWriteFixture(ctx, args, tc); err != nil {
-			return "", err
-		}
-		effects.Add(1)
-		return "reviewed", nil
-	}); err != nil {
-		testutil.FailErr(t, "register write", err)
-	}
+			reg := tools.NewDefaultRegistry()
+			var calls, effects atomic.Int32
+			if err := reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				calls.Add(1)
+				if err := reviewWriteFixture(ctx, args, tc); err != nil {
+					return "", err
+				}
+				effects.Add(1)
+				return "reviewed", nil
+			}); err != nil {
+				testutil.FailErr(t, "register write", err)
+			}
 
-	policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
-	exec := toolexecution.NewExecutor(policy, reg, "implement")
-	bindApprovalSchemas(t, exec)
+			policy := toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
+			exec := toolexecution.NewExecutor(policy, reg, "implement")
+			bindApprovalSchemas(t, exec)
+			var mgr hitl.CheckpointManager
+			var wireGate hitl.ApprovalGate
+			if tc.withMgr {
+				mgr = &approveOnceHITL{}
+			}
+			if tc.withGate {
+				wireGate = gate
+			}
+			exec.Approvals.SetCheckpointManager(t.Context(), mgr, wireGate)
 
-	_, err = exec.Invoke(context.Background(), "write", map[string]any{"path": "a.txt", "content": "x"}, tools.ToolContext{
-		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: tmp, IsPrimary: true}},
-			ActiveRootID: "r1"},
-		Identity: tools.InvocationIdentity{SessionID: "sess-1",
-			Agent: "implement"},
-	})
-	rejected := toolrejection.AsToolReject(err)
-	if calls.Load() != 0 || effects.Load() != 0 || rejected == nil || rejected.Code != policycode.SandboxApprovalUnavailable || !rejected.BeforeEffect {
-		t.Fatalf("missing checkpoint manager must reject before invoking write: calls=%d effects=%d rejection=%+v err=%v", calls.Load(), effects.Load(), rejected, err)
+			out, err := exec.Invoke(t.Context(), "write", map[string]any{"path": "a.txt", "content": "x"}, tools.ToolContext{
+				Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: tmp, IsPrimary: true}},
+					ActiveRootID: "r1"},
+				Identity: tools.InvocationIdentity{SessionID: "sess-1",
+					Agent: "implement"},
+			})
+			if tc.wantAllow {
+				testutil.FailErr(t, "fully wired write", err)
+				if out != "reviewed" || calls.Load() != 1 || effects.Load() != 1 {
+					t.Fatalf("fully wired write = %q calls=%d effects=%d", out, calls.Load(), effects.Load())
+				}
+				return
+			}
+			rejected := toolrejection.AsToolReject(err)
+			if calls.Load() != 0 || effects.Load() != 0 || rejected == nil || rejected.Code != policycode.SandboxApprovalUnavailable || !rejected.BeforeEffect {
+				t.Fatalf("%s must reject before invoking write: calls=%d effects=%d rejection=%+v err=%v", tc.name, calls.Load(), effects.Load(), rejected, err)
+			}
+		})
 	}
 }
 
