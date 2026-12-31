@@ -423,6 +423,14 @@ func TestPublishLetsTheWorkerWriteWhileItFlushes(t *testing.T) {
 	testutil.FailErr(t, "NewStore", err)
 	pub, err := NewPublisher(PublisherConfig{
 		Core: core, Store: store, WorkerID: "w", TaskID: "t", ProjectID: "p", SourceGeneration: "gen-1",
+		Callbacks: BarrierCallbacks{AcquireAdapterBarrier: func(ctx context.Context) (layeredfs.BarrierToken, func() error, error) {
+			// An adapter stops the worker's writes here.
+			if core.Stats().Flushes == 0 {
+				t.Error("the worker's file was not flushed before its writes were stopped")
+			}
+			token, err := core.BeginCheckpointBarrier(ctx)
+			return token, func() error { return core.EndCheckpointBarrier(token) }, err
+		}},
 	})
 	testutil.FailErr(t, "NewPublisher", err)
 
