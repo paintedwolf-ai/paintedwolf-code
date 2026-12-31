@@ -114,7 +114,7 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 	}
 	msgs, err := store.Transcript.GetMessages(ctx, childID)
 	testutil.FailErr(t, "read retained child transcript", err)
-	if len(msgs) != 1 || msgs[0].Content != "worker transcript evidence" {
-		t.Fatalf("retained child transcript = %+v, want 1 preserved message", msgs)
+	if len(msgs) != 2 || msgs[0].Kind != api.MessageKindWorkerAssignment || msgs[1].Content != "worker transcript evidence" {
+		t.Fatalf("retained child transcript = %+v, want the assignment and the worker's message", msgs)
 	}
 }
