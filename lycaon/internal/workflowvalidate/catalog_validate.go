@@ -57,7 +57,13 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 		if len(opts.Paths) == 0 {
 			return nil, fmt.Errorf("ModePaths requires Paths")
 		}
-		rawCatalog, _, err := workflowdef.LoadRawCatalogWithSources(opts.ProjectDir)
+		// The project's own workflows only serve what the named files extend, so
+		// a broken one among them does not stop the check of the named files.
+		rawCatalog, _, projectErr := workflowdef.LoadRawCatalogWithSources(opts.ProjectDir)
+		var err error
+		if projectErr != nil {
+			rawCatalog, _, err = workflowdef.LoadRawCatalogWithSources("")
+		}
 		if err != nil {
 			return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "catalog", //nolint:nilerr // the load error is returned as a api.ComposeValidationError, which is this API's error channel
 				map[string]any{"detail": err.Error()})}, nil
@@ -89,6 +95,11 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 		for _, item := range loaded {
 			eff, err := workflowdef.ResolveManifestChainUnpruned(item.manifest, rawCatalog)
 			if err != nil {
+				if projectErr != nil {
+					out = append(out, workflowdiag.InFile(item.path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "extends",
+						map[string]any{"detail": projectErr.Error()})))
+					continue
+				}
 				out = append(out, extendsDiags(item.path, err)...)
 				continue
 			}
