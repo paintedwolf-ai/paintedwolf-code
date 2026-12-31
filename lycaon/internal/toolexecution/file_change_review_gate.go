@@ -247,7 +247,7 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		for _, path := range paths {
 			canonical := fspath.CanonicalPath(path)
 			if slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
-				return grant.Access == pathgrant.AccessRead && grant.Covers(canonical, false)
+				return grant.Access == pathgrant.AccessRead && (grant.Path == canonical || grant.Tree && confine.PathAtOrUnder(canonical, grant.Path))
 			}) {
 				continue
 			}
