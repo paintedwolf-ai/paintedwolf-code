@@ -24,7 +24,6 @@ type Service struct {
 	Admission       *turnadmission.Service
 	Runtime         *coordinator.Runtime
 	Workers         *Workers
-	Owed *Owed
 	Scans           *Scans
 	Context         *promptsource.Context
 	Model           *promptsource.Model
