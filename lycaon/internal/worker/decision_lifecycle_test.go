@@ -133,8 +133,8 @@ func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	testdbseed.InsertChildSession(t, database, "child", "parent")
-	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'complete', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
-	testutil.FailErr(t, "insert terminal job", err)
+	_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, child_session_id, agent_type, status, hold_reason, prompt, brief, created_at) VALUES ('job', ?, 'parent', 'child', 'implementer', 'held', 'decision', 'work', 'work', ?)`, testdbseed.DefaultProjectID, time.Now().UTC().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "insert held job", err)
 	testdbseed.InsertWorkerRound(t, database, "job")
 	decisions := sessiondecisions.NewSQL(database)
 	if _, putErr := decisions.Put(t.Context(), api.WorkerDecisionRequest{ChildSessionID: "child", WorkerID: "job", Question: "Choose", Options: []string{"A", "B"}}); putErr != nil {
@@ -142,6 +142,8 @@ func TestDecisionResolutionDistinguishesJobStateFromChangedQuestion(t *testing.T
 	}
 	decision, _, err := decisions.Get(t.Context(), "child")
 	testutil.FailErr(t, "read decision", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', hold_reason = '' WHERE id = 'job'`)
+	testutil.FailErr(t, "mark job terminal", err)
 	resolver := NewSQLDecisionResolver(sessionstore.NewSQL(database), NewSQLServices(database, 1).Queue)
 	err = resolver.Resolve(t.Context(), decision, api.Message{Role: api.MessageRoleUser, Content: "A"})
 	var stateErr *DecisionStateError

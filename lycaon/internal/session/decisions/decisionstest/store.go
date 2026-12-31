@@ -19,9 +19,12 @@ func New(t testing.TB, jobs ...Job) *decisions.SQL {
 	t.Helper()
 	database := testdbfixture.Open(t, "decisions.db")
 	for _, job := range jobs {
+		parent := "parent-" + job.ID
+		testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
+		testdbseed.InsertChildSession(t, database, job.Child, parent)
 		testdbseed.InsertWorkerJob(t, database, job.ID, job.Child)
 		_, err := database.ExecContext(t.Context(),
-			`UPDATE worker_jobs SET parent_session_id = child_session_id WHERE id = ?`, job.ID)
+			`UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, parent, job.ID)
 		testutil.FailErr(t, "bind worker job parent", err)
 		testdbseed.InsertWorkerRound(t, database, job.ID)
 	}

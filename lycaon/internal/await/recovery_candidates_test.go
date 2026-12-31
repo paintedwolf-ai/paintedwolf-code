@@ -50,15 +50,13 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 					"res-"+job, job, string(status), deliveredAt)
 				testutil.FailErr(t, "insert worker result", err)
 				if delivered {
-					_, err = database.ExecContext(t.Context(), `INSERT INTO workers
-						(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
-						VALUES (?, ?, ?, ?, 'implementer', 'read', ?, '2026-05-01T12:00:00Z', '2026-05-01T12:00:00Z')`,
-						"wkr-"+job, testdbseed.DefaultProjectID, parent, "worker-"+job, "op-wkr-"+job)
-					testutil.FailErr(t, "insert worker", err)
+					testdbseed.InsertWorkerRound(t, database, job)
+					var workerID string
+					testutil.FailErr(t, "read worker id", database.QueryRowContext(t.Context(), `SELECT worker_id FROM worker_rounds WHERE job_id = ?`, job).Scan(&workerID))
 					_, err = database.ExecContext(t.Context(), `INSERT INTO worker_result_dispositions
 						(result_id, worker_id, accounted_operation_id, accounted_at)
 						VALUES (?, ?, ?, '2026-05-01T12:01:00Z')`,
-						"res-"+job, "wkr-"+job, "op-acct-"+job)
+						"res-"+job, workerID, "op-acct-"+job)
 					testutil.FailErr(t, "insert worker result disposition", err)
 				}
 			}
