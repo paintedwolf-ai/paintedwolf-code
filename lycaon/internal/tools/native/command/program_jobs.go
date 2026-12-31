@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -376,26 +377,43 @@ func (j *SessionJobs) lookup(reference string) (string, int) {
 func (j *SessionJobs) resolveJobPID(pid int) (string, int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	var retained string
+	var ended *shellJob
 	count := 0
 	for _, job := range j.started {
 		if job.publicID != pid {
 			continue
 		}
-		if job.process.PID == 0 || hostprocess.IsCurrent(job.process.Identity) {
+		// Another process can have the number only after the job's end.
+		if job.outcome == nil {
 			return job.handle, 0
 		}
-		retained = job.handle
+		ended = job
 		count++
 	}
 	switch {
 	case count == 0:
 		return "", pid
-	case count == 1 && !hostprocess.ProcessExists(pid):
-		return retained, 0
+	case count == 1 && (ended.process.PID == 0 || !hostprocess.ProcessExists(pid)):
+		return ended.handle, 0
 	default:
 		return "", 0
 	}
+}
+
+// ResolveChild is Resolve for a program that waits: the number of a job the
+// program started names that job, whichever process has the number now.
+func (j *SessionJobs) ResolveChild(ctx context.Context, reference string) (string, error) {
+	if own, ok := ctx.Value(programJobsKey{}).(*programJobs); ok {
+		j.mu.Lock()
+		for _, job := range slices.Backward(own.launches) {
+			if job.publicID != 0 && strconv.Itoa(job.publicID) == reference {
+				j.mu.Unlock()
+				return job.handle, nil
+			}
+		}
+		j.mu.Unlock()
+	}
+	return j.Resolve(reference)
 }
 
 // unknownReference refuses a reference no job of this session answers to. A

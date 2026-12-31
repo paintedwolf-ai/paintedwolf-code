@@ -43,7 +43,7 @@ func TestNumericJobReferenceRefusesReusedKernelInstance(t *testing.T) {
 	current := process
 	process.Instance += "-stale"
 	jobs := &SessionJobs{started: map[string]*shellJob{
-		"owned": {handle: "owned", number: 1, publicID: process.PID, process: jobProcess{PID: process.PID, Identity: process}},
+		"owned": {handle: "owned", number: 1, publicID: process.PID, process: jobProcess{PID: process.PID, Identity: process}, outcome: &jobOutcome{}},
 	}}
 	ref := strconv.Itoa(jobs.started["owned"].publicID)
 	if handle, err := jobs.Resolve(ref); err == nil {
@@ -64,13 +64,13 @@ func TestNumericJobReferenceRefusesReusedKernelInstance(t *testing.T) {
 func TestWaitReferenceRequiresUniqueRetainedProcess(t *testing.T) {
 	const exited = 1<<31 - 1
 	jobs := &SessionJobs{started: map[string]*shellJob{
-		"first": {handle: "first", publicID: exited, process: jobProcess{PID: exited}},
+		"first": {handle: "first", publicID: exited, process: jobProcess{PID: exited}, outcome: &jobOutcome{}},
 	}}
 	ref := strconv.Itoa(jobs.started["first"].publicID)
 	if handle, err := jobs.Resolve(ref); err != nil || handle != "first" {
 		t.Fatalf("retained job = %q, %v", handle, err)
 	}
-	jobs.started["later"] = &shellJob{handle: "later", publicID: exited, process: jobProcess{PID: exited}}
+	jobs.started["later"] = &shellJob{handle: "later", publicID: exited, process: jobProcess{PID: exited}, outcome: &jobOutcome{}}
 	if handle, err := jobs.Resolve(ref); err == nil {
 		t.Fatalf("ambiguous PID resolved to %q", handle)
 	}
