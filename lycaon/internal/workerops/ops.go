@@ -505,12 +505,11 @@ type HistoryQuery struct {
 
 // HistoryPage is one page of a worker's story, newest first.
 type HistoryPage struct {
-	Worker        workerrecords.Worker
-	State         workerstate.View
-	Rounds        []workerrecords.Round
-	ResultOps     map[string][]workerstate.Operation
-	ResultChanges map[string]workerstate.ResultChange
-	Messages      []workerrecords.Message
+	Worker    workerrecords.Worker
+	State     workerstate.View
+	Rounds    []workerrecords.Round
+	ResultOps map[string][]workerstate.Operation
+	Messages  []workerrecords.Message
 	// Before continues to older messages; zero when none are left.
 	Before int64
 	// BeforeRound continues to older rounds; zero when none are left.
@@ -546,7 +545,7 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		beforeRound = rounds[len(rounds)-1].Ordinal
 	}
 	slices.Reverse(rounds)
-	resultOps, resultChanges, err := s.historyResultStates(ctx, actor, snap, rounds)
+	resultOps, err := s.historyResultOps(ctx, actor, snap, rounds)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -555,18 +554,17 @@ func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor
 		return HistoryPage{}, err
 	}
 	return HistoryPage{
-		Worker:        snap.Worker,
-		State:         snap.View,
-		Rounds:        rounds,
-		ResultOps:     resultOps,
-		ResultChanges: resultChanges,
-		Messages:      msgs,
-		Before:        nextBefore,
-		BeforeRound:   beforeRound,
+		Worker:      snap.Worker,
+		State:       snap.View,
+		Rounds:      rounds,
+		ResultOps:   resultOps,
+		Messages:    msgs,
+		Before:      nextBefore,
+		BeforeRound: beforeRound,
 	}, nil
 }
 
-func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, map[string]workerstate.ResultChange, error) {
+func (s *Service) historyResultOps(ctx context.Context, actor workerrecords.Actor, snap Snapshot, rounds []workerrecords.Round) (map[string][]workerstate.Operation, error) {
 	hasResult := false
 	for _, r := range rounds {
 		if r.ResultID != "" {
@@ -575,15 +573,15 @@ func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.A
 		}
 	}
 	if !hasResult {
-		return nil, nil, nil
+		return nil, nil
 	}
 	dispositions, err := s.Reader.Records.Dispositions(ctx, actor, snap.Worker.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	allRounds, err := s.Reader.Records.Rounds(ctx, actor, snap.Worker.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	evalSnap := snap
 	evalSnap.Rounds = allRounds
@@ -592,19 +590,17 @@ func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.A
 		evalSnap.Dispositions[d.ResultID] = d
 	}
 	opsOut := make(map[string][]workerstate.Operation, len(rounds))
-	changesOut := make(map[string]workerstate.ResultChange, len(rounds))
 	for _, r := range rounds {
 		if r.ResultID == "" {
 			continue
 		}
 		rf, err := s.Reader.ResultFacts(ctx, evalSnap, r.ResultID)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		opsOut[r.ResultID] = workerstate.DeriveResult(evalSnap.Facts, rf)
-		changesOut[r.ResultID] = rf.Change
 	}
-	return opsOut, changesOut, nil
+	return opsOut, nil
 }
 
 // Result resolves a result handle for an operation on its changes while
@@ -649,9 +645,9 @@ type Stop struct {
 }
 
 // Stop stops a worker for worker_cancel. A working or asking worker's round
-// is stopped through cancel and keeps its work. A waiting worker's round is
-// cancelled, which settles it, and the worker is closed; a planned worker is
-// closed.
+// is stopped through cancel and keeps its work. A waiting or planned worker is
+// withdrawn: it closes with the settlement of the round that cancel ends, or
+// at once without one. Repeating an operation finishes what it asked for.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
 	snap, err := s.resolve(ctx, actor, name)
 	if err != nil {
@@ -661,46 +657,44 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	if snap, err = s.resolve(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
+	records := s.Reader.Records
+	prior, repeated, err := records.RecordedStop(ctx, actor, op)
+	if err != nil {
+		return Stop{}, err
+	}
+	withdraw := snap.View.Admits(workerstate.OpWithdraw)
+	if repeated {
+		withdraw = prior.Withdraw
+	} else if !withdraw && !snap.View.Admits(workerstate.OpCancel) {
+		return Stop{}, refusal(snap, workerstate.OpCancel)
+	}
+	request := records.RequestStop
+	if withdraw {
+		request = records.RequestWithdrawStop
+	}
 	out := Stop{Worker: snap.Worker.Name}
-	latest, hasRound := snap.Latest()
-	switch {
-	case snap.View.Admits(workerstate.OpCancel):
-		jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+	if out.JobID, err = request(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+		return Stop{}, err
+	}
+	if out.JobID != "" {
+		round, found, err := records.RoundByJob(ctx, out.JobID)
 		if err != nil {
 			return Stop{}, err
 		}
-		if jobID == "" {
-			return out, nil
-		}
-		out.JobID = jobID
-		return out, cancel(ctx, jobID)
-	case snap.View.Admits(workerstate.OpWithdraw):
-		if hasRound && latest.SettledAt == "" {
-			stopOp := op
-			if stopOp.ID != "" {
-				stopOp = workerrecords.Op{ID: op.ID + ":stop"}
-			}
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, stopOp, snap.Worker.ID, reason)
-			if err != nil {
+		if found && round.SettledAt == "" {
+			if err := cancel(ctx, out.JobID); err != nil {
 				return Stop{}, err
 			}
-			if jobID != "" {
-				out.JobID = jobID
-				if err := cancel(ctx, jobID); err != nil {
-					return Stop{}, err
-				}
-			}
 		}
-		if strings.TrimSpace(reason) == "" {
-			reason = "withdrawn"
-		}
-		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+	}
+	if withdraw {
+		current, err := records.Worker(ctx, actor, snap.Worker.ID)
+		if err != nil {
 			return Stop{}, err
 		}
-		out.Withdrawn = true
-		return out, nil
+		out.Withdrawn = current.ClosedAt != ""
 	}
-	return Stop{}, refusal(snap, workerstate.OpCancel)
+	return out, nil
 }
 
 // AdjustReceipt confirms an updated results_ahead bound on a worker.

@@ -1187,6 +1187,42 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 	}
 }
 
+// A round whose starting state cannot be recorded gets no folder, and gets both
+// once the state can be read.
+func TestARoundIsNotBoundWithoutItsStart(t *testing.T) {
+	f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte("package main\n")})
+	r1 := f.startRound(t, "job-r1", true)
+	edited := filepath.Join(r1.WorkspaceRoot, "edit.txt")
+	testutil.FailErr(t, "make the first edit", os.WriteFile(edited, []byte("first\n"), 0o644))
+	f.completeRound(t, r1)
+
+	claimed := f.claimRound(t, "job-r2", false)
+	testutil.FailErr(t, "hide the edit", os.Chmod(edited, 0))
+	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), "job-r2")
+	testutil.FailErr(t, "show the edit", os.Chmod(edited, 0o644))
+	if err == nil || !executionErrorRetryable(err) {
+		t.Fatalf("branch = %+v, err = %v, want a failure another attempt can repair", branch, err)
+	}
+	job, found, err := f.queue.reads.ReadTask(t.Context(), "job-r2")
+	if err != nil || !found || job.WorkspaceRoot != "" {
+		t.Fatalf("a round without its start has folder %+v (found=%v err=%v)", job, found, err)
+	}
+
+	won, err := f.queue.Retry(t.Context(), claimed, errRoundStartUnread)
+	if err != nil || !won {
+		t.Fatalf("retry: won=%v err=%v", won, err)
+	}
+	branch, err = f.queue.Branches.ClaimWorkerBranch(t.Context(), "job-r2")
+	testutil.FailErr(t, "claim the branch again", err)
+	round, found, err := f.records.RoundByJob(t.Context(), "job-r2")
+	if err != nil || !found || branch.WorkspaceRoot != r1.WorkspaceRoot {
+		t.Fatalf("round = %+v (found=%v err=%v) in %s", round, found, err, branch.WorkspaceRoot)
+	}
+	if _, err := round.LiveStart(); err != nil {
+		t.Fatalf("the bound round has no start: %v", err)
+	}
+}
+
 type retainedLaneFixture struct {
 	source     string
 	roots      []projectroot.RootRef
@@ -1253,6 +1289,15 @@ func newRetainedLaneFixture(t *testing.T, initialFiles map[string][]byte) *retai
 
 func (f *retainedLaneFixture) startRound(t *testing.T, jobID string, first bool) *api.WorkerTask {
 	t.Helper()
+	claimed := f.claimRound(t, jobID, first)
+	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
+	testutil.FailErr(t, "claim branch "+jobID, err)
+	branch.ClaimToken = claimed.ClaimToken
+	return branch
+}
+
+func (f *retainedLaneFixture) claimRound(t *testing.T, jobID string, first bool) *api.WorkerTask {
+	t.Helper()
 	_, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 		WorkspacePath: f.source, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
@@ -1270,10 +1315,7 @@ func (f *retainedLaneFixture) startRound(t *testing.T, jobID string, first bool)
 	if claimed == nil || claimed.ID != jobID {
 		t.Fatalf("claimed %+v, want %s", claimed, jobID)
 	}
-	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
-	testutil.FailErr(t, "claim branch "+jobID, err)
-	branch.ClaimToken = claimed.ClaimToken
-	return branch
+	return claimed
 }
 
 func (f *retainedLaneFixture) completeRound(t *testing.T, task *api.WorkerTask) *api.WorkerTask {

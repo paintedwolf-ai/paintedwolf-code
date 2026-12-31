@@ -156,6 +156,8 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		Summary:        summary,
 		Body:           body,
 		HintCode:       in.Result.HintCode,
+		NextRound:      in.Result.NextRound,
+		NextRefused:    string(in.Result.NextRefused),
 		Proof:          proof,
 		Report:         report,
 	})
@@ -164,6 +166,8 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		ChildSessionID: in.ChildSessionID,
 		AgentType:      in.AgentType,
 		Status:         api.WorkerSummaryStatusCanceled,
+		NextRound:      in.Result.NextRound,
+		NextRefused:    in.Result.NextRefused,
 		Grounding:      in.Result.Grounding,
 		Envelope:       envelope,
 	}

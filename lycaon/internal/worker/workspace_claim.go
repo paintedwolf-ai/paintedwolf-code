@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -167,6 +168,9 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 	err = prep.Publish(ctx, ws, ws.DestroyWorkerWorkspace, func(binding *workspace.Binding, layout workspace.SandboxLayout, snap *workspacebaseline.SourceSnapshot) error {
 		return b.bindWorkerBranch(ctx, task, binding, layout, baselines, ws, true, snap)
 	})
+	if errors.Is(err, errRoundStartUnread) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 	}

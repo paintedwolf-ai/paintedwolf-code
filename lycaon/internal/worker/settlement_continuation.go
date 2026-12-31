@@ -141,6 +141,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 		return settlementOutcome{}, err
 	}
 
+	withdrawal, err := workerrecords.ReadWithdrawal(ctx, q, jobID)
+	if err != nil {
+		return settlementOutcome{}, err
+	}
+
 	var opening workerrecords.OutstandingPage
 	var postStopCount int
 	if s.records != nil {
@@ -164,7 +169,7 @@ func (s *SQLStore) settleWorkerRoundTx(
 		LegStatus:               legStatus,
 		OutstandingInstructions: len(opening.Messages),
 		PostStopInstructions:    postStopCount,
-		WorkerClosed:            w.ClosedAt.Valid,
+		WorkerClosed:            w.ClosedAt.Valid || withdrawal != nil,
 		StopRequested:           stop != nil,
 		ChangedFiles:            changedFiles,
 		ResultSealed:            resultSealed,
@@ -207,6 +212,11 @@ func (s *SQLStore) settleWorkerRoundTx(
 			if _, err := q.AccountWorkerResultsByJob(ctx, db.AccountWorkerResultsByJobParams{
 				OperationID: "settlement:" + jobID + ":stopped", AccountedAt: db.NullString(completedAt), JobID: jobID,
 			}); err != nil {
+				return settlementOutcome{}, err
+			}
+		}
+		if withdrawal != nil && !w.ClosedAt.Valid {
+			if err := workerrecords.FinishWithdrawal(ctx, q, withdrawal, w.SessionID, completedAt); err != nil {
 				return settlementOutcome{}, err
 			}
 		}

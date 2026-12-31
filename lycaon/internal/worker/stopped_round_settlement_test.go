@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -139,6 +141,47 @@ func (f *settlementFixture) assertNoNextRound(t *testing.T, wantRefused api.Work
 	testutil.FailErr(t, "rounds", err)
 	if len(rounds) != 1 || rounds[0].NextRound != 0 || rounds[0].NextRefused != wantRefused {
 		t.Fatalf("rounds = %+v, want one round with next_refused=%q", rounds, wantRefused)
+	}
+}
+
+// A stop alone wakes nobody. An instruction sent after it that no round can take
+// goes back to the coordinator, live and after a restart.
+func TestARefusedInstructionAfterAStopReachesTheCoordinator(t *testing.T) {
+	for name, instructed := range map[string]bool{"stop alone": false, "refused instruction": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+				return api.WorkerRoundNextRefusedWriteOverlap, nil
+			}
+			f.startReadRound(t)
+			f.requestStop(t)
+			f.fence(t)
+			var want api.WorkerRoundNextRefused
+			if instructed {
+				f.instruct(t, "after-stop", "do this instead")
+				want = api.WorkerRoundNextRefusedWriteOverlap
+			}
+			f.settleStopped(t)
+			f.assertNoNextRound(t, want)
+
+			poller, _ := tellingPoller(f.q)
+			woken := &invariantMockSessions{}
+			bridge := poller.Outcomes.recorder.(*SessionOutcomeBridge)
+			bridge.Workers, bridge.State, bridge.Closure = woken, woken, woken
+			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
+			if woken.nudgeCalled != instructed {
+				t.Fatalf("coordinator woken = %v, want %v", woken.nudgeCalled, instructed)
+			}
+
+			tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+			testutil.FailErr(t, "begin", err)
+			defer func() { _ = tx.Rollback() }()
+			standings, err := workeroutcomes.ResultStandings(t.Context(), tx, []string{"job-1"})
+			testutil.FailErr(t, "read the recorded standing", err)
+			if standing := standings["job-1"]; standing.StartsCoordinatorTurn() != instructed {
+				t.Fatalf("recorded standing = %q", standing)
+			}
+		})
 	}
 }
 
