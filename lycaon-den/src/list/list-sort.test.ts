@@ -125,9 +125,18 @@ describe("sortRows", () => {
   });
 
   it("is stable — equal rows keep their incoming order", () => {
+    const unsorted: Row[] = [
+      { name: "gamma", rank: 1 },
+      { name: "beta", rank: 2 },
+      { name: "delta", rank: 3 },
+      { name: "alpha", rank: 2 },
+    ];
     expect(
-      sortRows(rows, COLUMNS, { key: "rank", dir: "desc" }).map((r) => r.name),
-    ).toEqual(["beta", "alpha", "gamma"]);
+      sortRows(unsorted, COLUMNS, { key: "rank", dir: "desc" }).map((r) => r.name),
+    ).toEqual(["delta", "beta", "alpha", "gamma"]);
+    expect(
+      sortRows(unsorted, COLUMNS, { key: "rank", dir: "asc" }).map((r) => r.name),
+    ).toEqual(["gamma", "beta", "alpha", "delta"]);
   });
 
   it("leaves rows alone for an unsortable or unknown column", () => {
