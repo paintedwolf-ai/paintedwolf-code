@@ -85,8 +85,23 @@ func TestEngineEvaluateInvokeSpecDenyUsesToolRejectFormatter(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected deny")
 	}
-	if got := err.Error(); got == "" || got[:3] != ">>>" {
+	refusal, ok := guidance.RefusalFromError(err)
+	if !ok || refusal.Code() != policycode.SpecPostureDelegationForbidden {
+		t.Fatalf("refusal = %v, want %s", err, policycode.SpecPostureDelegationForbidden)
+	}
+	got := err.Error()
+	if !strings.HasPrefix(got, ">>>") {
 		t.Fatalf("expected compact block error, got %q", got)
+	}
+	for _, want := range []string{
+		"plan_from_blueprint",
+		"Phase 1 — Research depth (stub plan file)",
+		"complete the plan workflow before delegation tools",
+		policycode.SpecPostureDelegationForbidden.String(),
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("formatted refusal missing %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -258,20 +273,27 @@ func TestListInvokeParityEmptyArgs(t *testing.T) {
 	}
 }
 
+type denyToolRuleEvaluator struct {
+	denied string
+}
+
+func (d denyToolRuleEvaluator) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
+	if eval.ToolName == d.denied {
+		return &rules.RuleOutcome{Allowed: false, Code: policycode.SpecPostureDelegationForbidden}, nil
+	}
+	return &rules.RuleOutcome{Allowed: true}, nil
+}
+
 func TestListSpecHidesPlanFromBlueprint(t *testing.T) {
 	inv := listInvoker{metas: []tools.ToolMeta{{Name: "plan_from_blueprint"}, {Name: "read"}}}
 	eng := NewEngine(EngineDeps{
 		ToolLister: inv,
-		Rules: staticRuleEvaluator{outcome: &rules.RuleOutcome{
-			Allowed: false,
-			Code:    policycode.ApprovalRuleDenied,
-		}},
+		Rules:      denyToolRuleEvaluator{denied: "plan_from_blueprint"},
 	})
-	listed := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "coordinator")
-	for _, meta := range listed {
-		if meta.Name == "plan_from_blueprint" {
-			t.Fatal("plan_from_blueprint should be filtered")
-		}
+	listed := listedNames(eng.ListForPrompt(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "coordinator"))
+	want := []string{"read"}
+	if !reflect.DeepEqual(listed, want) {
+		t.Fatalf("listed = %v, want %v (plan_from_blueprint hidden, read retained)", listed, want)
 	}
 }
 
