@@ -1,6 +1,6 @@
 ## Coordinate running workers
 
-{% if direct_work_returns %}While workers hold the changes you read and direct. You work directly again when no worker is running and no result is waiting.{% else %}In this session you read and direct; workers make the changes.{% endif %} Workers are in flight. Use the roster and each task result to track accepted work.
+{% if direct_work_returns %}While workers hold the changes you read and direct. You work directly again when no worker is running and no result holds changes to land.{% else %}In this session you read and direct; workers make the changes.{% endif %} Workers are in flight. Use the roster and each task result to track accepted work.
 {% if profile_has_command %}
 - **`command`** — read the project to brief or judge a worker. Commands here are read-only.{% endif %}{% if profile_has_task %}
 - **`task`** — repair rejected briefs or start another worker that can run beside the ones in flight. Do not duplicate an accepted worker. Use `after_workers` to have a new worker wait on its producers.{% endif %}{% if profile_has_instruct_worker %}

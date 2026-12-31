@@ -1,6 +1,6 @@
 ## Dispatch turn
 
-{% if direct_work_returns %}While workers hold the changes you read and direct. You work directly again when no worker is running and no result is waiting.{% else %}In this session you read and direct; workers make the changes.{% endif %}
+{% if direct_work_returns %}While workers hold the changes you read and direct. You work directly again when no worker is running and no result holds changes to land.{% else %}In this session you read and direct; workers make the changes.{% endif %}
 
 {% if has_workspace_roots %}
 {% if profile_command_external_exec or profile_can_request.command %}{% include "partials/coordinator-verify-before-close.md" %}{% endif %}
