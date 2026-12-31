@@ -574,15 +574,24 @@ def probe_store_db(
 
     if trace_log_path is not None and pathlib.Path(trace_log_path).is_file():
         trace_text = pathlib.Path(trace_log_path).read_text(encoding="utf-8", errors="replace")
-        _, hits = parse_friction_trace_log(trace_text)
-        attributed_units = count_attributed_friction_hits(hits, session_id=session_id, root_id=root_id)
-        friction_obs = CounterObservation(
-            name="friction_units",
-            value=attributed_units,
-            status="observed",
-            source="debugger:recordFrictionLocked(sessionID,rootID)",
-            note=f"Exact-binary Decision 012 trace ({len(hits)} total process hits; {attributed_units} attributed).",
-        )
+        owned_pid, hits = parse_friction_trace_log(trace_text)
+        if trace_text.strip() and owned_pid is not None:
+            attributed_units = count_attributed_friction_hits(hits, session_id=session_id, root_id=root_id)
+            friction_obs = CounterObservation(
+                name="friction_units",
+                value=attributed_units,
+                status="observed",
+                source="debugger:recordFrictionLocked(sessionID,rootID)",
+                note=f"Exact-binary trace ({len(hits)} total process hits; {attributed_units} attributed).",
+            )
+        else:
+            friction_obs = CounterObservation(
+                name="friction_units",
+                value=None,
+                status="unknown",
+                source="debugger:recordFrictionLocked(sessionID,rootID)",
+                note="Trace log was empty or missing owned PID marker; friction_units is unknown.",
+            )
     else:
         friction_obs = CounterObservation(
             name="friction_units",

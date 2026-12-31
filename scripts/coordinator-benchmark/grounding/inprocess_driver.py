@@ -17,7 +17,7 @@ import pathlib
 import re
 import subprocess
 import sys
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 
 _SCRIPTS = str(pathlib.Path(__file__).resolve().parents[2])
@@ -255,22 +255,57 @@ def executed_test(event: Mapping[str, Any]) -> bool:
 
 
 def _retain_execution_count(
-    output: pathlib.Path, events: str, expected: int | None, results_path: pathlib.Path | None,
+    output: pathlib.Path,
+    events: str,
+    expected: int | None,
+    results_path: pathlib.Path | None,
+    *,
+    expected_tests: Sequence[str] | None = None,
+    partial: bool = False,
 ) -> bool:
     go_events = [json.loads(line) for line in events.splitlines() if line.startswith("{")]
     skipped = [event["Test"] for event in go_events if event.get("Test") and event["Action"] == "skip"]
-    if results_path is None:
-        count = sum(executed_test(event) and event["Test"].count("/") == 2
-                    for event in go_events)
-    elif results_path.is_file():
-        with results_path.open(encoding="utf-8") as stream:
-            count = sum(bool(line.strip()) and isinstance(json.loads(line), dict) for line in stream)
+    passed_tests = {
+        str(event["Test"])
+        for event in go_events
+        if event.get("Test") and event.get("Action") == "pass"
+    }
+    missing_tests: list[str] = []
+    if expected_tests is not None:
+        required = list(expected_tests)
+        missing_tests = sorted(set(required) - passed_tests)
+        count = len(set(required) & passed_tests)
+        valid = bool(required) and not skipped and not missing_tests
     else:
-        count = 0
-    valid = not skipped and (expected is None or (expected > 0 and count == expected))
+        if results_path is None:
+            count = sum(
+                executed_test(event) and event["Test"].count("/") == 2
+                for event in go_events
+            )
+            if count == 0 and expected is None:
+                count = sum(executed_test(event) for event in go_events)
+        elif results_path.is_file():
+            with results_path.open(encoding="utf-8") as stream:
+                count = sum(bool(line.strip()) and isinstance(json.loads(line), dict) for line in stream)
+        else:
+            count = 0
+        if expected is None:
+            valid = not skipped and count > 0
+        else:
+            valid = not skipped and expected > 0 and count == expected
+    record: dict[str, Any] = {
+        "expected": expected,
+        "executed": count,
+        "skipped_tests": skipped,
+        "valid": valid,
+    }
+    if expected_tests is not None:
+        record["expected_tests"] = list(expected_tests)
+        record["missing_tests"] = missing_tests
+    if partial:
+        record["partial"] = True
     (output / "instance-count.json").write_text(
-        json.dumps({"expected": expected, "executed": count, "skipped_tests": skipped, "valid": valid},
-                   indent=2) + "\n", encoding="utf-8"
+        json.dumps(record, indent=2) + "\n", encoding="utf-8"
     )
     return valid
 
@@ -282,6 +317,8 @@ def run_inprocess_plan(
     dry_run: bool = False,
     expected_count: int | None = None,
     results_path: pathlib.Path | None = None,
+    expected_tests: Sequence[str] | None = None,
+    partial: bool = False,
 ) -> dict[str, Any]:
     """Stage fixture source and inputs before invoking the owning package through task."""
     verified = plan.verify()
@@ -326,10 +363,17 @@ def run_inprocess_plan(
                     captured = subprocess.check_output(["git", "-C", str(root), "show", f"{source}:{path}"])
                     if hashlib.sha256(captured).hexdigest() != digest:
                         raise RuntimeError(f"Managed source captured different fixture bytes: {path}")
-            executed = _retain_execution_count(out_dir, events, expected_count, results_path)
+            executed = _retain_execution_count(
+                out_dir,
+                events,
+                expected_count,
+                results_path,
+                expected_tests=expected_tests,
+                partial=partial,
+            )
         finally:
             for path in staged_paths:
                 path.unlink(missing_ok=True)
     return {**result, "returncode": proc.returncode or int(not executed), "stdout": events,
             "stderr": proc.stderr + (proc.stdout if proc.returncode else ""),
-            "evidence_dir": str(out_dir)}
+            "evidence_dir": str(out_dir), "partial": bool(partial)}

@@ -84,10 +84,36 @@ def preflight_cost(run):
 
 
 def probe_buckets(receipt):
+    if not isinstance(receipt, dict):
+        raise ValueError('invalid captured preflight receipt')
+    stages = receipt['stages']
+    if not isinstance(stages, list):
+        raise ValueError('invalid captured preflight stages')
+    raw_costs = receipt.get('costs')
+    if raw_costs is None:
+        costs = {}
+    elif isinstance(raw_costs, dict):
+        costs = raw_costs
+    else:
+        raise ValueError('invalid captured preflight costs')
     buckets = []
-    for stage in receipt['stages']:
-        usage = stage.get('usage', {})
-        cost = receipt.get('costs', {}).get(stage['stage'], {})
+    for stage in stages:
+        if not isinstance(stage, dict):
+            raise ValueError('invalid captured preflight stage')
+        raw_usage = stage.get('usage')
+        if raw_usage is None:
+            usage = {}
+        elif isinstance(raw_usage, dict):
+            usage = raw_usage
+        else:
+            raise ValueError('invalid captured preflight usage')
+        raw_cost = costs.get(stage['stage'])
+        if raw_cost is None:
+            cost = {}
+        elif isinstance(raw_cost, dict):
+            cost = raw_cost
+        else:
+            raise ValueError('invalid captured preflight stage cost')
         amount = cost.get('estimated_usd')
         if amount is not None and (type(amount) not in (int, float) or not math.isfinite(amount) or amount < 0):
             raise ValueError('invalid captured preflight cost')
