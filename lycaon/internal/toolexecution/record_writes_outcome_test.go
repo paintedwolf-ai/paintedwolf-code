@@ -20,7 +20,7 @@ import (
 type stubReservationOutcomeService struct{}
 
 func (stubReservationOutcomeService) Act(recordrelations.WriteRequest) (recordcommits.Act, error) {
-	return recordcommits.Act{Unjudged: "the test judges no request"}, nil
+	return recordcommits.Act{Args: map[string]any{}}, nil
 }
 
 func (stubReservationOutcomeService) Validate(context.Context, *sql.Tx, recordcommits.Commit, recordcommits.Owed, []recordrelations.WriteRequest) error {
