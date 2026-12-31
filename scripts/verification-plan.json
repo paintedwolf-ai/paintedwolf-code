@@ -2874,6 +2874,7 @@
     "managed_browser": {
       "targets": {
         "coverage:changes": [],
+        "test:fuzz:smoke": [],
         "den:harness:canary": [],
         "den:harness:test": []
       }
@@ -2909,6 +2910,7 @@
           "launch-desktop"
         ],
         "coverage:changes": [],
+        "test:fuzz:smoke": [],
         "test:integration:changes": []
       },
       "packages": [
@@ -2918,6 +2920,7 @@
     "ocr_engine": {
       "targets": {
         "coverage:changes": [],
+        "test:fuzz:smoke": [],
         "test:integration:changes": []
       },
       "packages": [
@@ -2984,7 +2987,8 @@
     },
     "portable_python_coverage": {
       "targets": {
-        "coverage:changes": []
+        "coverage:changes": [],
+        "test:fuzz:smoke": []
       }
     },
     "prepared_bialy": {
@@ -2995,6 +2999,7 @@
     "wea_coverage": {
       "targets": {
         "coverage:changes": [],
+        "test:fuzz:smoke": [],
         "scripts:coverage:changes": []
       }
     },
