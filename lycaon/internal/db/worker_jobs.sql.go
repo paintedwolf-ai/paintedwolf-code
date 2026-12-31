@@ -587,6 +587,37 @@ func (q *Queries) GetWorkerAttemptResultID(ctx context.Context, arg GetWorkerAtt
 	return id, err
 }
 
+const getWorkerCompletionSubject = `-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?
+`
+
+type GetWorkerCompletionSubjectRow struct {
+	ParentSessionID string `json:"parent_session_id"`
+	ChildSessionID  string `json:"child_session_id"`
+	LegID           string `json:"leg_id"`
+	DelegationID    string `json:"delegation_id"`
+	Round           int64  `json:"round"`
+}
+
+func (q *Queries) GetWorkerCompletionSubject(ctx context.Context, id string) (GetWorkerCompletionSubjectRow, error) {
+	row := q.db.QueryRowContext(ctx, getWorkerCompletionSubject, id)
+	var i GetWorkerCompletionSubjectRow
+	err := row.Scan(
+		&i.ParentSessionID,
+		&i.ChildSessionID,
+		&i.LegID,
+		&i.DelegationID,
+		&i.Round,
+	)
+	return i, err
+}
+
 const getWorkerJob = `-- name: GetWorkerJob :one
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
        execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
@@ -1005,6 +1036,7 @@ func (q *Queries) LatestAcceptedWorkerReport(ctx context.Context, jobID string) 
 
 const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites :many
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
+    upstream.id AS blocking_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
         WHEN origin.job_id IS NULL AND (
@@ -1106,6 +1138,7 @@ ORDER BY consumer.id
 type ListBlockedWorkerPrerequisitesRow struct {
 	ConsumerID    string `json:"consumer_id"`
 	ProducerJobID string `json:"producer_job_id"`
+	BlockingJobID string `json:"blocking_job_id"`
 	Reason        string `json:"reason"`
 }
 
@@ -1123,7 +1156,12 @@ func (q *Queries) ListBlockedWorkerPrerequisites(ctx context.Context) ([]ListBlo
 	var items []ListBlockedWorkerPrerequisitesRow
 	for rows.Next() {
 		var i ListBlockedWorkerPrerequisitesRow
-		if err := rows.Scan(&i.ConsumerID, &i.ProducerJobID, &i.Reason); err != nil {
+		if err := rows.Scan(
+			&i.ConsumerID,
+			&i.ProducerJobID,
+			&i.BlockingJobID,
+			&i.Reason,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

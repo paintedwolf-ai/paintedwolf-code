@@ -13,6 +13,7 @@ import type {
   MessageKind,
   ApprovalGrantCategory,
   PackageIdentityStatus,
+  WorkerMessageBlockReason,
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerReplyState,
@@ -99,6 +100,11 @@ export function allWorkerMessageReadStates(): readonly WorkerMessageReadState[] 
   return wireEnumValues<WorkerMessageReadState>("WorkerMessageReadState");
 }
 
+/** Every WorkerMessageBlockReason on the wire. */
+export function allWorkerMessageBlockReasons(): readonly WorkerMessageBlockReason[] {
+  return wireEnumValues<WorkerMessageBlockReason>("WorkerMessageBlockReason");
+}
+
 /** Every WorkerReplyState on the wire. */
 export function allWorkerReplyStates(): readonly WorkerReplyState[] {
   return wireEnumValues<WorkerReplyState>("WorkerReplyState");
@@ -159,6 +165,7 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkerStateReason",
   "WorkerResultDisposition",
   "WorkerMessageReadState",
+  "WorkerMessageBlockReason",
   "WorkerReplyState",
   "WorkerMessageSenderRole",
   "WorkerSummaryStatus",

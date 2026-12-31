@@ -71,29 +71,16 @@ func TestSkillAdmissionFollowsHeldToolsAndProjectedSchemas(t *testing.T) {
 		t.Fatal("missing command schema")
 	}
 	roCmdSchema := toolschema.PruneCommandReadOnlySchema(cmdMeta.ArgsSchema)
-	for _, prunedField := range []string{"capability_request", "capability_request.host_resources", "secret_use", "socks_proxy", "snapshot_capture", "terminal_capture", "verification"} {
+	for _, prunedField := range []string{"capability_request", "capability_request.host_resources", "secret_use", "socks_proxy", "snapshot_capture", "terminal_capture"} {
 		if toolschema.SchemaAcceptsField(roCmdSchema, prunedField) {
 			t.Fatalf("read-only projected command schema accepted %q", prunedField)
 		}
 	}
 
-	verifySkill := skills.Parse("verify-skill", []byte(
-		"---\nname: verify-skill\ndescription: Names verify.\n---\nCall `verify`.\n",
-	)).Skill
-	if skillOffered(t, verifySkill, readOnlyCommandHeld) {
-		t.Fatal("skill naming `verify` admitted without `verify` held")
-	}
-	if !skillOffered(t, verifySkill, map[string]bool{"verify": true}) {
-		t.Fatal("skill naming `verify` rejected with `verify` held")
-	}
-	verifyMeta, ok := s.Schemas.ToolMeta("verify")
-	if !ok {
-		t.Fatal("missing verify schema")
-	}
-	projVerify := toolschema.ProjectToolArgsSchema("verify", verifyMeta.ArgsSchema, toolschema.ProjectOptions{})
+	projected := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{})
 	for _, keptField := range []string{"capability_request", "capability_request.host_resources", "secret_use", "socks_proxy"} {
-		if !toolschema.SchemaAcceptsField(projVerify, keptField) {
-			t.Fatalf("projected verify schema missing %q", keptField)
+		if !toolschema.SchemaAcceptsField(projected, keptField) {
+			t.Fatalf("projected command schema missing %q", keptField)
 		}
 	}
 }

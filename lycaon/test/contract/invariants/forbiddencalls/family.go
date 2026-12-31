@@ -109,5 +109,6 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	movedDocuments,
 	typedProofNotFSShape,
 	outputSpaceRoom,
+	recordWriteEffects,
 	closeoutObservations,
 )}

@@ -1,6 +1,6 @@
 manifest_version: 1
 id: fixture/explore-readonly-no-read-tools
-name: Explore readonly without command or inspect_source
+name: Explore readonly without command
 version: 1.0.0
 compatibility:
   extension_api: "^1.2.0"

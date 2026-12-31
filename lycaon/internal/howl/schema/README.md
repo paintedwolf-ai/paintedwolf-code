@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 2f7b175ccfbfa7ff85578e9cb6f13234c889db018837b547da76099afa1cab6a
+DDL SHA-256 f6c89b107ed1c9da529fcfdcf0f678275260ebf994fa4779bf1cb358b432347b
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -326,7 +326,13 @@ CREATE TABLE scan_runs(scan_id TEXT NOT NULL PRIMARY KEY, pass_id TEXT, scanner 
 ## scan_findings
 
 ```sql
-CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, scanner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('sast', 'secret', 'sca', 'container', 'iac', 'license', 'custom')), rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, level TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical', 'high', 'medium', 'low', 'info', 'unknown')), severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, scanner TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('sast', 'secret', 'sca', 'container', 'iac', 'license', 'custom')), rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, ecosystem TEXT, package_name TEXT, package_version TEXT, level TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN ('critical', 'high', 'medium', 'low', 'info', 'unknown')), severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, artifact_current INTEGER CHECK(artifact_current IN (0,1)), scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+```
+
+## finding_requirements
+
+```sql
+CREATE TABLE finding_requirements(scan_id TEXT NOT NULL, fingerprint TEXT NOT NULL, requirement TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(scan_id,fingerprint,requirement,version));
 ```
 
 ## scan_groups
@@ -470,13 +476,13 @@ CREATE TABLE sandbox_refusals(task_id TEXT NOT NULL, operation TEXT NOT NULL, ta
 ## records.workers
 
 ```sql
-CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('planned', 'waiting', 'working', 'asking', 'delivered', 'idle', 'failed', 'recovering', 'closed')), reason TEXT, workspace_state TEXT CHECK(workspace_state IN ('shared', 'retained', 'preparing', 'refreshed', 'reset', 'recovering', 'unreadable')), about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
+CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, agent_type TEXT, role TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('planned', 'waiting', 'working', 'asking', 'delivered', 'idle', 'failed', 'recovering', 'closed')), reason TEXT, workspace_state TEXT CHECK(workspace_state IN ('shared', 'retained', 'preparing', 'refreshed', 'reset', 'recovering', 'unreadable')), about TEXT, parked_reason TEXT, parked_until TEXT, latest_task_id TEXT, child_session_id TEXT, blueprint_path TEXT, unread_messages INTEGER NOT NULL, replies_waiting INTEGER NOT NULL, results_ahead INTEGER NOT NULL, brief TEXT, scope TEXT, files TEXT, after_workers TEXT, review_of TEXT, shared_context TEXT, workflow_work_id TEXT, stop TEXT, stop_reason TEXT, outcome TEXT, round INTEGER, attention_rank INTEGER, started_at TEXT, updated_at TEXT, ended_at TEXT);
 ```
 
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN ('waiting', 'answered', 'ended')), unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN ('spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap')), result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports
@@ -621,4 +627,52 @@ CREATE TABLE workflow_phases(run_id TEXT NOT NULL, phase_id TEXT NOT NULL, ordin
 
 ```sql
 CREATE TABLE secrets(reference TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, variable TEXT, purpose TEXT, scope TEXT NOT NULL CHECK(scope IN ('chat', 'project')), chat_title TEXT, chat_deleted INTEGER NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('generated', 'ask_user_response', 'detected', 'file_marked', 'composer_marked', 'settings_entered', 'cookie_jar', 'token_jar')), custody TEXT, format TEXT CHECK(format IN ('base64url', 'hex', 'alphanumeric')), entropy_bits INTEGER, state TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT NOT NULL, agent_use_ends_at TEXT, value_replaced_at TEXT, last_used_at TEXT, use_count INTEGER NOT NULL, last_revealed_at TEXT, reveal_count INTEGER NOT NULL);
+```
+
+## records.tasks
+
+```sql
+CREATE TABLE tasks(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, sub_state TEXT, outcome TEXT, result_ref TEXT, accounted INTEGER, carries_on INTEGER, started_seq INTEGER, settled_seq INTEGER, running_ms INTEGER);
+```
+
+## records.events
+
+```sql
+CREATE TABLE events(seq INTEGER NOT NULL, epoch TEXT NOT NULL, kind TEXT NOT NULL, task_id TEXT, requirement_id TEXT, task_outcome TEXT, requirement_state TEXT, PRIMARY KEY(epoch,seq));
+```
+
+## records.requirements
+
+```sql
+CREATE TABLE requirements(id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, subject TEXT, state TEXT NOT NULL, reason TEXT);
+```
+
+## records.worker_details
+
+```sql
+CREATE TABLE worker_details(id TEXT NOT NULL PRIMARY KEY, worker_id TEXT NOT NULL, worker TEXT NOT NULL, round INTEGER, brief TEXT, review_of TEXT, root_id TEXT, workflow_run_id TEXT, workflow_phase TEXT, workflow_work_id TEXT, spawn_reason TEXT, execution_target TEXT CHECK(execution_target IN ('local', 'runner')), disposition TEXT, shelve_reason TEXT, turns INTEGER, tool_calls INTEGER, started_at TEXT, completed_at TEXT);
+```
+
+## records.scan_details
+
+```sql
+CREATE TABLE scan_details(id TEXT NOT NULL PRIMARY KEY, categories TEXT, finding_count INTEGER);
+```
+
+## records.decision_details
+
+```sql
+CREATE TABLE decision_details(id TEXT NOT NULL PRIMARY KEY, question TEXT NOT NULL, options TEXT, blocker_class TEXT, artifact_ids TEXT, retry_of TEXT);
+```
+
+## records.elapsed
+
+```sql
+CREATE TABLE elapsed(ms INTEGER NOT NULL);
+```
+
+## records.calendar
+
+```sql
+CREATE TABLE calendar(seq INTEGER NOT NULL, epoch TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL, weekday TEXT NOT NULL, is_weekday INTEGER NOT NULL, at TEXT NOT NULL, zone TEXT NOT NULL);
 ```

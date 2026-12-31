@@ -589,7 +589,7 @@ def _apply_g01_mutation_after_verify(
         client,
         sid,
         "command",
-        {"command": "echo VERIFY_OK_REV2 gate.go", "verification": True},
+        {"command": "echo VERIFY_OK_REV2 gate.go | verify"},
         call_id=reverify_call_id,
     )
     req_after_reverify = client.wait_pending(sid, timeout=120.0)

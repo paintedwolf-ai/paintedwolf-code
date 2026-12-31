@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -105,7 +106,7 @@ func (f *movedDocuments) current(t *testing.T, id string) *editordoc.Document {
 
 func (f *movedDocuments) tryPersonRename(t *testing.T, from, to string) *httptest.ResponseRecorder {
 	t.Helper()
-	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/rename", wire.RenameProjectSourceRequest{
+	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/rename?checkout_target=project", wire.RenameProjectSourceRequest{
 		OperationID: uuid.NewString(), RootID: f.project.Roots[0].ID, From: from, To: to,
 	})
 }
@@ -137,7 +138,7 @@ func (f *movedDocuments) tryPersonTravel(t *testing.T, direction string) *httpte
 	if entry == nil {
 		t.Fatalf("nothing to %s: %s", direction, w.Body.String())
 	}
-	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/history/"+direction,
+	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/history/"+direction+"?checkout_target=project",
 		wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: entry.ID})
 }
 
@@ -500,5 +501,43 @@ func TestInterruptedMoveKeepsDocumentAndFileTogether(t *testing.T) {
 			_, err = f.editors.Save(t.Context(), f.project, got.ID, "window", uuid.NewString(), "", 0, got.Revision)
 			testutil.FailErr(t, "save after recovery", err)
 		})
+	}
+}
+
+// A file moves away while its document is being saved, and the move is seen
+// before the save writes. The save's answer and the files agree, and the
+// document stays at the file that holds its text.
+func TestSaveAndTheMoveOfItsFileAgree(t *testing.T) {
+	f := newMovedDocuments(t)
+	f.seed(t, 0, "a.txt", "saved\n")
+	document := f.typed(t, 0, "a.txt", "unsaved\n")
+	root := f.project.Roots[0]
+	testutil.FailErr(t, "move the file", os.Rename(f.abs(0, "a.txt"), f.abs(0, "b.txt")))
+	testutil.FailErr(t, "see that the file has gone", f.editors.ObserveExternal(t.Context(), f.project, []editordoc.PathRef{{RootID: root.ID, Path: "a.txt"}}))
+	observeMove := func() {
+		_, err := f.srv.Sources.Watch.SourceInventory.ObservePaths(t.Context(), f.project.ID,
+			[]sourceledger.RootSpec{{ID: root.ID, BranchID: sourcebranch.Trunk, Path: root.Path}},
+			[]sourceledger.PathRef{{RootID: root.ID, Path: "a.txt"}, {RootID: root.ID, Path: "b.txt"}})
+		testutil.FailErr(t, "see where the file went", err)
+	}
+	seen := false
+	f.editors.SetBeforePublish(func(context.Context, *editordoc.Document, *editordoc.Mutation) {
+		seen = true
+		observeMove()
+	})
+	document = f.current(t, document.ID)
+	_, err := f.editors.Save(t.Context(), f.project, document.ID, "window", uuid.NewString(), "", 0, document.Revision)
+	testutil.FailErr(t, "save", err)
+	if !seen {
+		t.Fatal("the save never reached its file")
+	}
+	observeMove()
+	for path, want := range map[string]string{"a.txt": "unsaved\n", "b.txt": "saved\n"} {
+		if got, err := os.ReadFile(f.abs(0, path)); err != nil || string(got) != want {
+			t.Errorf("%s holds %q (%v), want %q", path, got, err, want)
+		}
+	}
+	if got := f.current(t, document.ID); got.Path != "a.txt" || got.Draft != "unsaved\n" || got.Dirty || got.Absent {
+		t.Errorf("the document is at %s with %q, unsaved=%t, absent=%t", got.Path, got.Draft, got.Dirty, got.Absent)
 	}
 }

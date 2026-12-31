@@ -1,5 +1,5 @@
 id: explore_readonly
-description: Readonly reviewer without command or inspect_source
+description: Readonly reviewer without command
 command_effects: [read_only]
 tools:
   recall: sticky
@@ -16,5 +16,4 @@ tools:
   wait: sticky
 deny_tools:
   - command
-  - inspect_source
 wait_conditions: [http_ready, port_ready]

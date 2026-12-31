@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -39,13 +40,14 @@ func (b *Boundary) PinnedRecordsReach(
 	return ProfileReach(snap.profile, &snap.profile, topology), true
 }
 
-// ProfileReach narrows the live profile by the frozen one.
+// ProfileReach is what a profile may read and write of the host records. A frozen profile only narrows the live one.
 func ProfileReach(
 	live ToolProfile,
 	frozen *ToolProfile,
 	topology recordrelations.Topology,
 ) recordrelations.Reach {
 	kinds := ProfileRecordKinds(live)
+	writes := live.WriteOperations()
 	if frozen != nil {
 		frozenKinds := ProfileRecordKinds(*frozen)
 		for k := range kinds {
@@ -53,6 +55,8 @@ func ProfileReach(
 				delete(kinds, k)
 			}
 		}
+		frozenWrites := frozen.WriteOperations()
+		maps.DeleteFunc(writes, func(op string, _ bool) bool { return !frozenWrites[op] })
 	}
 	scope := live.CommandScope
 	rootRelations := slices.Clone(live.RootRelations)
@@ -83,6 +87,7 @@ func ProfileReach(
 	return recordrelations.Reach{
 		Kinds:            kinds,
 		Withheld:         relationsWithoutTool(live, frozen),
+		WriteOperations:  writes,
 		CommandScope:     scope,
 		RootRelations:    rootRelations,
 		CommandExecution: cmdExec,
@@ -114,6 +119,34 @@ func ProfileRecordKinds(p ToolProfile) map[recordrelations.Kind]bool {
 	out := make(map[recordrelations.Kind]bool, len(p.Records))
 	for _, k := range p.Records {
 		out[k] = true
+	}
+	return out
+}
+
+// WriteOperations is what the profile may write of the host records: the
+// operations that stand for a tool it grants, and those it names itself. A
+// denied operation is in neither.
+func (p ToolProfile) WriteOperations() map[string]bool {
+	return p.writeOperations(recordrelations.All())
+}
+
+func (p ToolProfile) writeOperations(relations []recordrelations.Relation) map[string]bool {
+	out := make(map[string]bool, len(p.RecordWriteOperations))
+	for _, op := range p.RecordWriteOperations {
+		out[op] = true
+	}
+	for _, rel := range relations {
+		if rel.Write == nil {
+			continue
+		}
+		for _, op := range rel.Write.Operations {
+			if slices.ContainsFunc(op.ReleasedTools, p.ToolAllowed) {
+				out[op.ID] = true
+			}
+		}
+	}
+	for _, op := range p.DenyRecordWriteOperations {
+		delete(out, op)
 	}
 	return out
 }

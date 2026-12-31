@@ -9,8 +9,8 @@ import (
 
 type reconcilePaths map[string]map[string]bool
 
-func (r reconcilePaths) Allowed(sessionID, relPath string) bool {
-	return r[sessionID][relPath]
+func (r reconcilePaths) Allowed(_ context.Context, sessionID, _, relPath string) (bool, error) {
+	return r[sessionID][relPath], nil
 }
 
 // A conflict path outside a profile's write scope is writable exactly when

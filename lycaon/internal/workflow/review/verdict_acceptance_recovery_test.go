@@ -18,9 +18,9 @@ import (
 )
 
 func TestAcceptedReviewReportRetainsItsSubject(t *testing.T) {
-	mgr, run, manifest := reviewAssignmentFixture(t)
+	mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 	task := api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-	testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
+	bindReview(t, mgr, database, run, &task)
 	binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
 	testutil.FailErr(t, "read assignment", err)
 	task.Status = api.WorkerStatusComplete
@@ -138,7 +138,7 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 		t.Run(map[bool]string{true: "concurrent input", false: "publication recovery"}[race], func(t *testing.T) {
 			mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 			task := api.WorkerTask{ID: "review", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-			testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
+			bindReview(t, mgr, database, run, &task)
 			binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
 			testutil.FailErr(t, "read binding", err)
 			task.Status = api.WorkerStatusComplete
@@ -212,9 +212,9 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 	}
 
 	t.Run("missing accounting hook fails closed and recovers when restored", func(t *testing.T) {
-		mgr, run, manifest, _ := reviewAssignmentDatabaseFixture(t)
+		mgr, run, manifest, database := reviewAssignmentDatabaseFixture(t)
 		task := api.WorkerTask{ID: "review-missing-hook", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
-		testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
+		bindReview(t, mgr, database, run, &task)
 		binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
 		testutil.FailErr(t, "read binding", err)
 		task.Status = api.WorkerStatusComplete

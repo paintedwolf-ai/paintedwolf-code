@@ -11,7 +11,6 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
-	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -64,7 +63,7 @@ func TestAWatchReportsOnlyTheDecisionItsWorkerWaitsOn(t *testing.T) {
 					child = storeDecision(t, plain, parent, "builder", job, req)
 					stored = askedOccurrence(t, plain, parent, job)
 				case answer:
-					testutil.FailErr(t, "answer", sessiondecisions.NewSQL(database).Clear(t.Context(), child))
+					testutil.FailErr(t, "answer", db.New(database).DeleteWorkerDecision(t.Context(), child))
 					stored = ""
 				}
 				if event == pass {
@@ -119,7 +118,7 @@ func TestAnAnswerDuringTheCheckOfAWatchLeavesNothingToTell(t *testing.T) {
 			child := storeDecision(t, store, "parent", "builder", "job", question)
 			want := map[string]int{}
 			meanwhile = func() {
-				testutil.FailErr(t, "answer", sessiondecisions.NewSQL(database).Clear(t.Context(), child))
+				testutil.FailErr(t, "answer", db.New(database).DeleteWorkerDecision(t.Context(), child))
 				if askedAgain {
 					storeDecision(t, store, "parent", "builder", "job", question)
 					want[askedOccurrence(t, store, "parent", "job")] = 1

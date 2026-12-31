@@ -340,7 +340,7 @@ func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1", api.ResultWorkerState{})
+			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, StartedWorker{Task: tc.task, Worker: "worker-1"})
 			testutil.FailErr(t, "taskEnqueueOutput", err)
 			var receipt map[string]any
 			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))
@@ -415,7 +415,7 @@ func testDamagedRound(t *testing.T, damage string) {
 						t.Errorf("receipt count: %d", report.ReceiptCount)
 					}
 				}
-				released, err := q.store.releaseBranch(t.Context(), task.ID, true, f.manager)
+				released, err := branchDisposal{store: q.store, workspaces: f.manager}.releaseBranch(t.Context(), task.ID, true)
 				if path != "cancel with edits" {
 					if err != nil || !released {
 						t.Fatalf("clean aborted job: %v %v", released, err)

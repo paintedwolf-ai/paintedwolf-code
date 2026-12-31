@@ -27,6 +27,11 @@ func (s *Repositories) ResolveEffectiveMode(ctx context.Context, id string) (Roo
 	return s.Sessions.ResolveEffectiveMode(ctx, id)
 }
 
+// EffectiveModeInTx reads a session's root authority as tx sees it.
+func EffectiveModeInTx(ctx context.Context, tx *sql.Tx, id string) (RootAuthority, error) {
+	return resolveEffectiveModeSQL(ctx, db.New(tx), id)
+}
+
 func resolveEffectiveModeSQL(ctx context.Context, q *db.Queries, id string) (RootAuthority, error) {
 	root, err := q.GetSessionModeAuthority(ctx, id)
 	if err != nil {

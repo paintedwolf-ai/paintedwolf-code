@@ -15,11 +15,16 @@ import (
 // ErrToolNotAllowedByProfile classifies a profile allow-list rejection.
 var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 
+// ReconcilePath is the recorded destination of one contested change.
+type ReconcilePath struct {
+	Root string
+	Rel  string
+}
+
 // MergeReconcileAllowlister permits writes on active overlay-promote conflict
 // paths by a profile that declares merge_reconcile_writes.
-// Implemented by session.Manager; wired from app (sandbox must not import session).
 type MergeReconcileAllowlister interface {
-	Allowed(sessionID, relPath string) bool
+	Allowed(ctx context.Context, sessionID, projectDir, relPath string) (bool, error)
 }
 
 // ProfileSource resolves tool profiles for one session evaluation.
@@ -101,6 +106,11 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
 		return ctx, fmt.Errorf("unknown tool profile %q", profileID)
+	}
+	// A nested capture must preserve the identity of the original lookup,
+	// even if the caller has since changed its context session.
+	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
+		return ctx, nil
 	}
 	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof.clone()}), nil
 }
@@ -256,7 +266,14 @@ func (b *Boundary) AssertWriteGlobs(ctx context.Context, projectDir, relPath, pr
 	if !scope.allows(relPath) {
 		sid := SessionIDFromContext(ctx)
 		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil ||
-			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
+			sid == "" {
+			return newOutsideWriteScope(relPath, profileID)
+		}
+		allowed, err := b.mergeReconcile.Allowed(ctx, sid, projectDir, relPath)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			return newOutsideWriteScope(relPath, profileID)
 		}
 	}

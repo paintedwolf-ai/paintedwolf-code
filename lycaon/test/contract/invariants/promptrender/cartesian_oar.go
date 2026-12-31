@@ -419,7 +419,7 @@ func buildOARBoundaryCells(s *Stock, existing []oarproducers.AuthCell) []oarprod
 	})
 
 	emptyObj := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{}}
-	narrowLoaderPlan := toolsurface.Compile([]string{"request_tools", "terminal_send"}, []string{"ask_user", "command", "verify"})
+	narrowLoaderPlan := toolsurface.Compile([]string{"request_tools", "terminal_send"}, []string{"ask_user", "command"})
 	narrowLoaderReach := toolreach.Freeze([]string{"request_tools", "terminal_send"}, narrowLoaderPlan).
 		WithProgramTable(base.ProgramTable).
 		WithSchemas(map[string]map[string]any{"request_tools": emptyObj, "terminal_send": emptyObj})
