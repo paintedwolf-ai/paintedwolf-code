@@ -1841,4 +1841,29 @@ describe("selection identity across async rows", () => {
       mode: "everything",
     });
   });
+
+  it("opens the active file with Enter when the content search failed", async () => {
+    const search = vi.fn().mockRejectedValue(new Error("search unavailable"));
+    vi.mocked(getLycaonClient).mockReturnValue(stubClient({
+      search,
+      searchProjectSource: vi.fn(async () => ({
+        state: "ready" as const, revision: 1, refreshing: false, coverage: [],
+        matches: [{ root_id: "r", path: "src/Model.ts", highlights: [] }],
+      })),
+    }));
+    vi.mocked(openSourceLocation).mockClear();
+    render(() => <Crossbar open originProjectId="p1" contributionActions={{ phase: "ready", commands: [] }}
+      onClose={vi.fn()} onEscalate={vi.fn()} onNavigateHit={vi.fn()} />);
+    const input = screen.getByTestId("crossbar-input");
+    fireEvent.input(input, { target: { value: "Model" } });
+    await screen.findByText("Search could not finish. Try again.");
+    const file = await screen.findByTestId("crossbar-inventory-file");
+    expect(file.classList.contains("den-crossbar__row--active")).toBe(true);
+
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+
+    await waitFor(() => expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "p1", rootId: "r", path: "src/Model.ts",
+    })));
+  });
 });
