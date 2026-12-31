@@ -613,11 +613,11 @@ func TestCF06_S07_PagesCancellationExport(t *testing.T) {
 					exportedCount = -1
 					break
 				}
-				if _, isMeta := row["truncated"]; isMeta && row["id"] == nil && row["path"] == nil {
+				if _, isMeta := row["_export_meta"]; isMeta {
 					continue
 				}
 				exportedCount++
-				idStr, _ := row["id"].(string)
+				idStr, _ := row["hit_id"].(string)
 				pathStr, _ := row["path"].(string)
 				lineNum := 0
 				if f, ok := row["line"].(float64); ok {
