@@ -28,8 +28,6 @@ type ToolDeps struct {
 	Builder            *SnapshotBuilder
 	PlanWorkers        PlanWorkersFunc
 	Findings           func() findings.Store
-	PromotePaths       func(sessionID string) []api.WorkerPromoteJobPathStatus
-	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	ActiveReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	ChangedSummary     ChangedSummaryLookup
 }
@@ -64,17 +62,11 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		if deps.PromotePaths != nil {
-			packboard.EnrichSnapshotPromotePaths(snap, deps.PromotePaths(sessionID))
-		}
 		if deps.ActiveReservations != nil {
 			packboard.EnrichSnapshotReservationsForSession(ctx, sessionID, snap, deps.ActiveReservations)
 		}
 		if deps.ChangedSummary != nil {
 			packboard.EnrichSnapshotChangedSummaries(snap, deps.ChangedSummary)
-		}
-		if deps.OverlayMergePlan != nil {
-			packboard.EnrichSnapshotOverlay(ctx, sessionID, snap, nil, deps.OverlayMergePlan)
 		}
 		view := BuildBoardView(snap, sessionID, level, time.Now().UTC())
 		if packboard.ReservationsUnread(*snap) {
@@ -85,9 +77,6 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			view.Board += "\n" + strings.TrimSpace(notice)
 			view.BoardChars = len(view.Board)
 		}
-		// Path rows stay on the board Den shows; reserved paths reach the
-		// coordinator in the board text.
-		view.PromotePaths = nil
 		for i := range view.Workers {
 			view.Workers[i].Reservations = nil
 		}
@@ -105,10 +94,7 @@ func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			view.Workers = filtered
 		}
 		pageBoardWorkers(&view, offset)
-		if plan := packboard.OverlayMergePlanFromSnapshot(*snap); plan != nil && plan.PendingCount > 0 {
-			view.OverlayMergePlan = plan
-		}
-		toolView := buildBoardToolView(view, deps.ChangedSummary)
+		toolView := buildBoardToolView(view, packboard.OverlayMergePlanFromSnapshot(*snap), deps.ChangedSummary)
 		raw, err := json.Marshal(toolView)
 		if err != nil {
 			return "", err

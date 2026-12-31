@@ -1,21 +1,23 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestExpandOverlayPromoteFilesMultiRootPopulatesAllowedSetFromBaselineSpellings(t *testing.T) {
+func TestSiblingInspectionAcrossQualifiedRoots(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "a")
 	secondary := filepath.Join(base, "b")
@@ -31,27 +33,57 @@ func TestExpandOverlayPromoteFilesMultiRootPopulatesAllowedSetFromBaselineSpelli
 	} {
 		testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o755))
 	}
-	testutil.FailErr(t, "write primary notes", os.WriteFile(filepath.Join(branchRoot, primaryDir, "notes.md"), []byte("x"), 0o644))
-	testutil.FailErr(t, "write docs readme", os.WriteFile(filepath.Join(branchRoot, secondaryDir, "readme.md"), []byte("x"), 0o644))
-	testutil.FailErr(t, "write docs plan", os.WriteFile(filepath.Join(branchRoot, secondaryDir, "guides", "plan.md"), []byte("x"), 0o644))
-
 	roots := []projectroot.RootRef{
 		{ID: "primary-id", Label: "app", Path: primary, IsPrimary: true},
 		{ID: "secondary-id", Label: "docs", Path: secondary},
 	}
-	// Active root differs from primary: the allowed set must still be spelled
-	// in baseline grammar (primary files bare, others "@label/rel").
-	promote := PromoteRoots{Roots: roots, BranchRoot: branchRoot, ActiveRootID: "secondary-id"}
-	got, err := expandOverlayPromoteFilesMultiRoot(promote, []string{
-		"notes.md",
-		"@docs/readme.md",
-		"@docs/guides",
-		primaryDir + "/notes.md",
-	})
-	testutil.FailErr(t, "expand", err)
-	want := []string{"@docs/guides/plan.md", "@docs/readme.md", "notes.md"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("allowed set = %q want %q", got, want)
+	write := func(file string) { testutil.FailErr(t, "write file", os.WriteFile(file, []byte("x"), 0o644)) }
+	deleted := filepath.Join(branchRoot, secondaryDir, "removed.md")
+	write(deleted)
+	inspect := pendingInspector(t, roots, branchRoot)
+	write(filepath.Join(branchRoot, primaryDir, "notes.md"))
+	write(filepath.Join(branchRoot, secondaryDir, "readme.md"))
+	write(filepath.Join(branchRoot, secondaryDir, "guides", "plan.md"))
+	testutil.FailErr(t, "remove sibling file", os.Remove(deleted))
+	got := inspect()
+	for _, tc := range []struct {
+		id, rel       string
+		exact, nested bool
+	}{
+		{"primary-id", "notes.md", true, false}, {"secondary-id", "notes.md", false, false},
+		{"secondary-id", "readme.md", true, false}, {"secondary-id", "removed.md", true, false},
+		{"secondary-id", "guides/plan.md", true, false}, {"secondary-id", "guides", false, true},
+		{"secondary-id", "readme.md/child", false, true}, {"primary-id", "guides", false, false},
+		{"secondary-id", "guides-two", false, false},
+	} {
+		ids := got.overlap(promoteIdentity{RootID: tc.id, ScopeRel: tc.rel})
+		if (tc.exact || tc.nested) != slices.Equal(ids, []string{"pending"}) || (!tc.exact && !tc.nested && len(ids) != 0) {
+			t.Fatalf("overlap %+v: ids %v", tc, ids)
+		}
+	}
+}
+
+type pendingInspection struct {
+	MergeSessionLister
+	sibling api.WorkerTask
+}
+
+func (p pendingInspection) OpenResults(_ context.Context, _, _, skip string) ([]overlayplan.LatestResult, error) {
+	return []overlayplan.LatestResult{{Handle: p.sibling.ID, Jobs: []api.WorkerTask{p.sibling}}}, nil
+}
+
+func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) func() promotionSiblings {
+	t.Helper()
+	data := t.TempDir()
+	testbaseline.RecordRoots(t, branch, roots)
+	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(data, "source-content")), filepath.Join(data, "manifests"))
+	manifest, err := store.Capture(t.Context(), "pending", workspacebaseline.Branch(roots, branch))
+	testutil.FailErr(t, "capture sibling", err)
+	svc := &MergeService{Sessions: pendingInspection{sibling: api.WorkerTask{ID: "pending", WorkerFolders: testbaseline.Folders(t, branch), WorkspaceRootID: roots[1].ID, WorkspaceBaselinePath: manifest}}}
+	return func() promotionSiblings {
+		got, err := loadPromotionSiblings(svc, t.Context(), "project", "parent", "selected", nil)
+		testutil.FailErr(t, "inspect pending sibling", err)
+		return got
 	}
 }
 
@@ -129,6 +161,36 @@ func TestLocateIdentityMapsBaselineSpellings(t *testing.T) {
 	}
 	if id.Primary != filepath.Join(secondary, "notes.md") {
 		t.Fatalf("labeled primary abs = %q", id.Primary)
+	}
+}
+
+func TestConflictWritesFollowTheirResultAndRecordedRoot(t *testing.T) {
+	main, library := t.TempDir(), t.TempDir()
+	roots := []projectroot.RootRef{
+		{ID: "main", Path: main, IsPrimary: true},
+		{ID: "lib", Label: "library", Path: library},
+	}
+	state := promotionstate.New()
+	registered := func(sid, dir, name string) bool { return len(state.Conflicts(sid, dir, name)) > 0 }
+	svc := MergeService{Reconcile: state}
+	preview := func(job string, files ...string) {
+		task := &api.WorkerTask{ID: job, WorkspacePath: main, WorkerFolders: testbaseline.Folders(t, t.TempDir())}
+		var assessment PromoteAssessment
+		for _, file := range files {
+			assessment.Conflicts = append(assessment.Conflicts, PromoteConflict{Path: file})
+		}
+		svc.registerReconcilePaths("session", task, roots, assessment)
+	}
+	preview("one", "@library/a.go", "./@library/name ")
+	preview("two", "b.go")
+	if !registered("session", library, "a.go") || registered("session", main, "a.go") ||
+		!registered("session", main, "@library/name ") || registered("session", library, "name ") ||
+		registered("session", main, "@library/name") || !registered("session", main, "b.go") {
+		t.Fatal("conflicting paths lost their recorded root, spelling or result")
+	}
+	preview("one")
+	if registered("session", library, "a.go") || !registered("session", main, "b.go") {
+		t.Fatal("settling one result changed another result's conflict permissions")
 	}
 }
 
@@ -238,23 +300,31 @@ func TestPromoteTargetsResolveBaselineSpellings(t *testing.T) {
 	}
 }
 
-func (p PromoteRoots) WritePrimaryBytes(task *api.WorkerTask, qualifiedPath string, content []byte) error {
-	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
-	if qualifiedPath == "" || qualifiedPath == "." || sandbox.HasParentTraversal(qualifiedPath) {
-		return nil
+func TestPromotePairsDoNotReadThroughLinks(t *testing.T) {
+	for _, side := range []string{"project", "worker"} {
+		for _, link := range []string{"file", "folder"} {
+			t.Run(side+"/"+link, func(t *testing.T) {
+				task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkerFolders: testbaseline.Folders(t, t.TempDir()), WorkspaceRootID: "primary"}
+				root := task.WorkspacePath
+				if side == "worker" {
+					root = task.WorkspaceRoot
+				}
+				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "private"), []byte("not selected"), 0600))
+				path := "visible"
+				dest := "private"
+				if link == "folder" {
+					path = "visible/private"
+					dest = "."
+				}
+				testutil.FailErr(t, "link", os.Symlink(dest, filepath.Join(root, "visible")))
+				testbaseline.RecordBranch(t, "primary", task.WorkspacePath, task.WorkspaceRoot)
+				result, err := OpenPromoteResult(t.Context(), task, []projectroot.RootRef{{ID: "primary", Path: task.WorkspacePath, IsPrimary: true}})
+				testutil.FailErr(t, "open worker result", err)
+				before, after, _, err := result.ReadPairBytesAt(t.Context(), "primary", path)
+				if err == nil || before != nil || after != nil {
+					t.Fatalf("read linked pair %q %q, error %v", before, after, err)
+				}
+			})
+		}
 	}
-	id, err := p.locateIdentity(task, qualifiedPath)
-	if err != nil {
-		return err
-	}
-	return p.writePrimaryBytesAt(task, id.RootID, id.ScopeRel, content, nil, nil)
-}
-
-func (p PromoteRoots) WritePrimaryText(task *api.WorkerTask, qualifiedPath, content, encoding string) error {
-	raw, err := textfile.EncodeBounded(content, encoding,
-		textfile.LimitsForRaw(promoteConflictMaxFileBytes))
-	if err != nil {
-		return err
-	}
-	return p.WritePrimaryBytes(task, qualifiedPath, raw)
 }
