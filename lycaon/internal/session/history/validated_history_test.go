@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
@@ -2093,7 +2093,7 @@ func TestOmissionsExcludeRewoundMessagesAcrossCuts(t *testing.T) {
 
 	// Rewound rows must not be returned by the messages record relation.
 	readers := &recordrelations.Readers{}
-	recall.NewService(st.DB(), t.TempDir()).BindRelations(readers, recall.RelationCaller{
+	recall.NewService(st.DB().(db.ReadHandle), t.TempDir()).BindRelations(readers, recall.RelationCaller{
 		ProjectID: sess.ProjectID,
 		Topology:  recordrelations.Topology{SessionID: sess.ID},
 	})
