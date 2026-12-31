@@ -107,8 +107,12 @@ func TestConditionalRemoveNeverDeletesConcurrentReplacement(t *testing.T) {
 			return sentinel
 		},
 	})
-	if !errors.Is(err, sentinel) || pub != fseffect.PublicationNotCommitted {
-		t.Fatalf("Remove = (%v, %v), want (not committed, changed)", pub, err)
+	wantPub := fseffect.PublicationUnknown
+	if runtime.GOOS == "windows" {
+		wantPub = fseffect.PublicationNotCommitted
+	}
+	if !errors.Is(err, sentinel) || pub != wantPub {
+		t.Fatalf("Remove = (%v, %v), want (%v, changed)", pub, err, wantPub)
 	}
 	got, readErr := os.ReadFile(target)
 	testutil.FailErr(t, "read replacement", readErr)

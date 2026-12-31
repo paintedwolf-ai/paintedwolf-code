@@ -220,7 +220,7 @@ func (r *TreeRemoval) removePlannedRegular(parent *openedParent, quarantine, rel
 	defer held.retire()
 
 	restore := func(cause error) error {
-		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
+		if restoreErr := restoreStagedEntry(parent, quarantine); restoreErr != nil {
 			return errors.Join(cause, restoreErr)
 		}
 		return cause

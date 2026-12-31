@@ -113,12 +113,27 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 				return err
 			}
 			o.Applied++
+		case sourceeffect.EffectReceiptFailed:
+			// Failed proves we did not publish. Never remove or adopt the
+			// destination because its content matches; only confirm our source
+			// is still intact before clearing Pending.
+			if err := matchState(f.RootPath, f.Expected); err != nil {
+				return err
+			}
 		case sourceeffect.EffectReceiptUnapplied:
 			// A stop between writing a rename target and removing its source
 			// leaves both endpoints with their exact expected content; remove
 			// the target after verifying both and continue rolling back.
 			if f.Expected.Path != f.Target.Path && matchState(f.RootPath, f.Expected) == nil && matchState(f.RootPath, f.Target) == nil {
 				if _, err := removeState(f.RootPath, f.Target); err != nil {
+					return err
+				}
+				break
+			}
+			// A stop between a case-only rename and writing new content leaves
+			// Target.Path holding Expected's content; take back the case rename.
+			if isInterruptedCaseOnlyContentRename(f.RootPath, f.Expected, f.Target) {
+				if _, err := renameCaseOnly(f.RootPath, f.Target.Path, f.Expected.Path); err != nil {
 					return err
 				}
 				break
@@ -209,16 +224,56 @@ func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (so
 	return effect, nil
 }
 
+func matchRenameAbsent(root, presentPath, absentPath string) error {
+	absent := sourceledger.RestorableVersion{
+		Path:  absentPath,
+		State: api.SourceVersionStateAbsent,
+	}
+	err := matchState(root, absent)
+	if err == nil {
+		return nil
+	}
+	same, sameErr := endpointsAreOneFile(root, presentPath, absentPath)
+	if sameErr != nil || !same {
+		return err
+	}
+	exists, exErr := exactEntryExists(root, absentPath)
+	if exErr != nil {
+		return exErr
+	}
+	if !exists {
+		return nil
+	}
+	return err
+}
+
+func isInterruptedCaseOnlyContentRename(root string, before, after sourceledger.RestorableVersion) bool {
+	if before.Path == after.Path || before.SHA256 == after.SHA256 {
+		return false
+	}
+	same, err := endpointsAreOneFile(root, before.Path, after.Path)
+	if err != nil || !same {
+		return false
+	}
+	beforeExists, err := exactEntryExists(root, before.Path)
+	if err != nil || beforeExists {
+		return false
+	}
+	afterExists, err := exactEntryExists(root, after.Path)
+	if err != nil || !afterExists {
+		return false
+	}
+	renamedBefore := before
+	renamedBefore.Path = after.Path
+	return matchState(root, renamedBefore) == nil
+}
+
 func matchEffectBefore(f File, before, after sourceledger.RestorableVersion) error {
 	if err := matchState(f.RootPath, before); err != nil {
 		return err
 	}
 	if before.Path != after.Path {
-		absent := after
-		absent.State = api.SourceVersionStateAbsent
-		absent.Content = nil
-		absent.SHA256 = ""
-		if err := matchState(f.RootPath, absent); err != nil {
+		if err := matchRenameAbsent(f.RootPath, before.Path, after.Path); err != nil {
 			return err
 		}
 	}
@@ -230,11 +285,7 @@ func matchEffectResult(f File, before, after sourceledger.RestorableVersion) err
 		return err
 	}
 	if before.Path != after.Path {
-		absent := before
-		absent.State = api.SourceVersionStateAbsent
-		absent.Content = nil
-		absent.SHA256 = ""
-		if err := matchState(f.RootPath, absent); err != nil {
+		if err := matchRenameAbsent(f.RootPath, after.Path, before.Path); err != nil {
 			return err
 		}
 	}
@@ -259,6 +310,21 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 		switch receipt {
 		case sourceeffect.EffectReceiptCommitted:
 			return matchEffectResult(f, before, after)
+		case sourceeffect.EffectReceiptFailed:
+			// Failed proves we did not publish. Never adopt or remove the
+			// destination because its content matches; verify the pre-step
+			// state and mint a fresh attempt ID.
+			if err := matchEffectBefore(f, before, after); err != nil {
+				return err
+			}
+			o.StepAttempt++
+			if err := save(); err != nil {
+				return err
+			}
+			effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
+			if err != nil {
+				return err
+			}
 		case sourceeffect.EffectReceiptUnapplied:
 			// A stop between publishing a rename target and removing its source
 			// leaves both endpoints with their exact expected content; finish
@@ -278,6 +344,26 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 				}
 				remPub, remErr := removeState(f.RootPath, before)
 				return errors.Join(remErr, pending.Finish(ctx, remPub, remErr))
+			}
+			// A stop between a case-only rename and writing new content leaves
+			// after.Path holding before's content; finish by writing after.
+			if isInterruptedCaseOnlyContentRename(f.RootPath, before, after) {
+				o.StepAttempt++
+				if err := save(); err != nil {
+					return err
+				}
+				effect, err = buildFileEffect(o, index, reverse, o.StepAttempt)
+				if err != nil {
+					return err
+				}
+				pending, err := s.Mutations.PrepareEffect(ctx, effect)
+				if err != nil {
+					return err
+				}
+				renamedBefore := before
+				renamedBefore.Path = after.Path
+				repPub, repErr := replaceState(f.RootPath, renamedBefore, after, f.Mode, f.AllowedRoots)
+				return errors.Join(repErr, pending.Finish(ctx, repPub, repErr))
 			}
 			// Only mint a new attempt ID when disk proves the earlier attempt
 			// left the pre-step state completely unchanged.
@@ -317,11 +403,7 @@ func (o *Operation) Verify() error {
 			return err
 		}
 		if f.Expected.Path != f.Target.Path {
-			absent := f.Expected
-			absent.State = api.SourceVersionStateAbsent
-			absent.Content = nil
-			absent.SHA256 = ""
-			if err := matchState(f.RootPath, absent); err != nil {
+			if err := matchRenameAbsent(f.RootPath, f.Target.Path, f.Expected.Path); err != nil {
 				return err
 			}
 		}

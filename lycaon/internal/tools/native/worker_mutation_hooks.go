@@ -43,6 +43,10 @@ const (
 // Some operations return only an error, even when synchronization failed
 // after the entry changed. Never infer a path or completeness from that error.
 func entryOutcome(err error) (writeOutcome, error) {
+	var pubErr *fseffect.PublicationError
+	if errors.As(err, &pubErr) {
+		return publicationOutcome(pubErr.Publication, err)
+	}
 	switch {
 	case err == nil:
 		return writeCommitted, nil
