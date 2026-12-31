@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -300,6 +301,7 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 	// returns false immediately without waiting for the refresh to finish.
 	release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
 	testutil.FailErr(t, "hold root access", err)
+	release = sync.OnceFunc(release)
 	defer release()
 	testutil.FailErr(t, "update credential", os.WriteFile(path, []byte("TOKEN=updated-value-5522"), 0600))
 
