@@ -38,6 +38,9 @@ func enumColumnsMatchGo(r *invariants.Run) {
 		// Strip SQL line comments while preserving offsets by blanking comment bytes.
 		clean := blankLineComments(body)
 		for _, q := range quotedValue.FindAllStringSubmatchIndex(clean, -1) {
+			if q[2] == q[3] {
+				continue // the unset field, which stringConstants leaves out too
+			}
 			at := m[2] + q[2]
 			listed.Items = append(listed.Items, snib.InputItem(invariants.TextSite(invariants.SchemaPath, text, at, text[at:m[2]+q[3]])))
 		}

@@ -39,7 +39,7 @@ CREATE TRIGGER record AFTER INSERT ON worker_jobs BEGIN $; END;
 		{"every-table-declares-its-lifetime", "unregistered",
 			"$\n" + complete, "CREATE TABLE unregistered(id INTEGER);", "", 1},
 		{"enum-columns-match-go", "visitor",
-			"CREATE TABLE people(role TEXT CHECK(role IN (\n-- values:internal/people.Role\n'host'$)));", ",'visitor'", "", 3},
+			"CREATE TABLE people(role TEXT CHECK(role IN ('',\n-- values:internal/people.Role\n'host'$)));", ",'visitor'", "", 3},
 		{"record-stamps-are-never-domain-time", "internal/db/queries/list.sql",
 			"CREATE TABLE items(updated_at INTEGER, created_at INTEGER);", "updated_at", "created_at", 2},
 	} {
