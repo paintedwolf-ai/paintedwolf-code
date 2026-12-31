@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -55,9 +56,16 @@ func prepareAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation 
 	return journal, err
 }
 
+func (m agentMutation) begin() {
+	if m.Begin != nil {
+		m.Begin()
+	}
+}
+
 func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, journal sourceeffect.Pending, apply func() (writeOutcome, error)) error {
 	err := checkAgentMutationPolicies(ctx, tc, mutation)
 	if err == nil {
+		mutation.begin()
 		err = applyWorkerEffect(ctx, tc, mutation, apply)
 	}
 	return fseffect.WithOutcome(fseffect.OutcomeOf(err), finishAgentMutation(ctx, tc, mutation, journal, nil, err))
@@ -101,6 +109,8 @@ func finishAgentMutation(ctx context.Context, tctx tools.ToolContext, mutation a
 }
 
 type agentMutation struct {
+	// Begin, when set, is called immediately before the first change on disk.
+	Begin           func()
 	Memory          *toolcontract.ProgramMemory
 	MetadataChange  string
 	ChangeClass     string
@@ -161,6 +171,7 @@ func captureAgentFile(ctx context.Context, f *os.File, memory *toolcontract.Prog
 	defer release()
 	h := sha256.New()
 	captured := revisionCapture{ctx: ctx, memory: memory}
+	retainBody = retainBody && info.Size() <= sourceblob.MaxRevisionContentBytes
 	var output io.Writer = h
 	if retainBody {
 		output = io.MultiWriter(h, &captured)

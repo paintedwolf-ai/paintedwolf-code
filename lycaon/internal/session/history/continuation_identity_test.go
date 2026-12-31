@@ -340,7 +340,7 @@ func TestBackgroundSynthesisBudgetSpansBaselinePages(t *testing.T) {
 	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
 	model := &countingSynthesisModel{}
 	svc.SetCompactor(compaction.NewSimpleCompactor(cfg, model))
-	cfg = svc.compactionConfig(t.Context(), sess)
+	cfg = requireHistoryBudget(t, svc, sess)
 	rows := seedTurn(t, st, sess.ID, UncompactedLimit, boundaryBody)
 	svc.Schedule(t.Context(), sess)
 	testutil.FailErr(t, "drain background pass", svc.Runner.WaitContext(t.Context()))

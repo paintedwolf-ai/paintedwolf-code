@@ -79,3 +79,19 @@ func TestAWorkerIsBoundToItsChatsWorktreeWithoutReadingTheTree(t *testing.T) {
 		t.Error("a worker that names no chat counts as unbound")
 	}
 }
+
+type failingProjects struct{ err error }
+
+func (f failingProjects) Get(context.Context, string) (*project.Project, error) {
+	return nil, f.err
+}
+
+func TestPromptRootRowsReturnsErrorWhenProjectCannotBeRead(t *testing.T) {
+	boom := errors.New("project store offline")
+	svc := New(fakeScopeStore{})
+	svc.SetProjects(failingProjects{err: boom})
+	_, _, _, _, err := svc.PromptRootRows(t.Context(), &api.Session{ID: "s1", ProjectID: "p1"})
+	if !errors.Is(err, boom) {
+		t.Fatalf("PromptRootRows err = %v, want %v", err, boom)
+	}
+}

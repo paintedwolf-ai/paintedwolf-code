@@ -389,7 +389,9 @@ func TestContextOverflow400TriggersCompactionAndOneRetry(t *testing.T) {
 	if observedWindow != 32768 {
 		t.Fatalf("observedWindow=%d; want 32768", observedWindow)
 	}
-	if cfg, ok := loop.Model.effectiveCompactionConfig(t.Context(), sess); !ok || cfg.ModelContextWindow != staticCompactionConfig(t.Context(), sess).ModelContextWindow {
+	want, err := staticCompactionConfig(t.Context(), sess)
+	testutil.FailErr(t, "read initial context window", err)
+	if cfg, ok := loop.Model.effectiveCompactionConfig(t.Context(), sess); !ok || cfg.ModelContextWindow != want.ModelContextWindow {
 		t.Fatal("one response changed the session's configured compaction window")
 	}
 	if len(observedPrompts) != 2 || observedPrompts[0] != 33442 || observedPrompts[1] != 4096 {

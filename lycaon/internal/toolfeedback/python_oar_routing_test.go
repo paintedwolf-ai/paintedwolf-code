@@ -65,9 +65,8 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 	err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "python3 gen.py && rm out.txt"}, &toolrejection.ToolReject{
 		Code: policycode.CommandEffectNotAllowed,
 		Data: map[string]any{
-			"source_line":             2,
-			"source_column":           1,
-			"prior_completed_effects": 1,
+			"source_line":   2,
+			"source_column": 1,
 		},
 	})
 	refusal, calls := requireRefusal(t, err, policycode.CommandEffectNotAllowed)

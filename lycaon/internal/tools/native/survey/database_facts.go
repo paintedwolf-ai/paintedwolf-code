@@ -18,8 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
-// maxUnreadFacts is how many changed files are read before any question. With
-// more of them a question reads those it needs, and the rest is read in the
+// maxUnreadFacts is how many changed files are read ahead for a narrow question.
+// With more it reads those it needs, and the rest is read in the
 // background. A busy machine reads some 50 files a second of VS Code, so this
 // many take under three seconds of the fifteen that a statement has.
 const maxUnreadFacts = 128
@@ -51,7 +51,7 @@ func (s *storedFacts) matches(name, digest string) bool {
 // ReadFacts gives read the listed files and one state of their stored facts. It
 // can call read twice, and only the last call counts. It reports false when
 // the stored facts cannot answer the question.
-func (v *DatabaseView) ReadFacts(ctx context.Context, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
+func (v *DatabaseView) ReadFacts(ctx context.Context, q graph.FactQuestion, read func([]graph.File, bool, *filefacts.Reader) error) (bool, error) {
 	if v.Catalog == nil || v.Catalog.Trees == nil {
 		return false, nil
 	}
@@ -90,14 +90,14 @@ func (s *storedFacts) confirm(ctx context.Context, v *DatabaseView) error {
 	if s.digests == nil || s.reading {
 		return v.verifyRead(ctx, nil)
 	}
-	err := s.read(ctx, v, relation.Question{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
+	err := s.read(ctx, v, graph.FactQuestion{}, func([]graph.File, bool, *filefacts.Reader) error { return nil })
 	if errors.Is(err, declindex.ErrUnfilled) || errors.Is(err, errNotListed) || errors.Is(err, pagedview.ErrExpired) {
 		return graph.ErrRevoked
 	}
 	return err
 }
 
-func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q relation.Question, read func([]graph.File, bool, *filefacts.Reader) error) error {
+func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q graph.FactQuestion, read func([]graph.File, bool, *filefacts.Reader) error) error {
 	v.reads = graph.ReadsPath
 	v.ensureScope()
 	if err := v.ignored.Err(); err != nil {
@@ -113,17 +113,24 @@ func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q relation.Ques
 	sel := v.resolve(scanSelection{prefix: q.Prefix})
 	query, facts := s.query(v)
 	facts.Drafts, facts.Unwatched, facts.MaxUnread = drafts, true, maxUnreadFacts
-	var filling *relation.Filling
-	res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, func(snap declindex.FactSnapshot) error {
-		filling = nil
-		if unread := snap.Reader.Unread; unread.Left() > 0 {
-			filling = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+	facts.WaitForFill = q.All
+	var unread *filefacts.Unread
+	var progress *relation.Filling
+	answer := func(snap declindex.FactSnapshot) error {
+		unread, progress = snap.Reader.Unread, nil
+		if unread.Left() > 0 {
+			// A narrow read takes the paths it asks for out of Unread
+			// before scanning them. Count only what was already read.
+			progress = &relation.Filling{Read: unread.Total - unread.Left(), Total: unread.Total}
+			if q.All {
+				return progress
+			}
 		}
 		files, partial, err := s.files(ctx, v, snap)
 		if err != nil {
 			return err
 		}
-		if !s.lists(v, q, sel, files) {
+		if !s.lists(v, q.Question, sel, files) {
 			return errNotListed
 		}
 		if err := s.pin(v, files); err != nil {
@@ -132,38 +139,69 @@ func (s *storedFacts) read(ctx context.Context, v *DatabaseView, q relation.Ques
 		s.reading = true
 		defer func() { s.reading = false }()
 		return read(files, partial, snap.Reader)
-	})
-	if filling != nil || res.Retry {
-		s.fill(ctx, v)
 	}
-	if filling != nil && ctx.Err() != nil {
-		return errors.Join(filling, ctx.Err())
+
+	// Leave the transaction and the pinned catalog before waiting. A warm
+	// read already in progress may cover a different set of files.
+	started := false
+	for {
+		res, err := v.Catalog.Trees.ReadFacts(ctx, query, facts, answer)
+		if progress == nil {
+			if res.Retry {
+				s.fill(ctx, v)
+			}
+			return err
+		}
+		if ctx.Err() != nil {
+			return errors.Join(progress, ctx.Err())
+		}
+		var waiting *relation.Filling
+		if !errors.As(err, &waiting) {
+			s.fill(ctx, v)
+			return err
+		}
+		if started {
+			return graph.ErrRevoked
+		}
+		var fill *declindex.Fill
+		fill, started = s.fill(ctx, v)
+		if fill == nil {
+			if ctx.Err() != nil {
+				return errors.Join(progress, ctx.Err())
+			}
+			return graph.ErrRevoked
+		}
+		read, stopped := fill.Wait(ctx, unread)
+		if stopped != nil {
+			progress.Read += read
+			return errors.Join(progress, stopped)
+		}
+		unread, progress = nil, nil
 	}
-	return err
 }
 
 // query selects the files that a question over everything can list. Only
 // their text tells the rest from those that state no language.
 func (*storedFacts) query(v *DatabaseView) (sourcecatalog.DeclarationQuery, declindex.FactQuery) {
 	return sourcecatalog.DeclarationQuery{
-			ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
-			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
-			Extractor: projectsource.DefaultDeclarationExtractor(),
-			Admits: func(name string) bool {
-				return v.admits(scanSelection{}, name, false) && (graph.IsManifest(name) || !filekind.NamesOther(name))
-			},
-		}, declindex.FactQuery{
-			AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
-			AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
-		}
+		ProjectID: v.Tools.Identity.ProjectID, Root: sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path},
+		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+		Extractor: projectsource.DefaultDeclarationExtractor(),
+		Admits: func(name string) bool {
+			return v.admits(scanSelection{}, name, false) && (graph.IsManifest(name) || !filekind.NamesOther(name))
+		},
+	}, declindex.FactQuery{
+		AdmitsDir: func(name string) bool { return v.admits(scanSelection{}, name, true) },
+		AdmitsKey: v.Scope.Key + "\x00" + v.ignored.Identity(),
+	}
 }
 
 // fill outlives the question, so it has a view of its own.
-func (s *storedFacts) fill(ctx context.Context, v *DatabaseView) {
+func (s *storedFacts) fill(ctx context.Context, v *DatabaseView) (*declindex.Fill, bool) {
 	background := &DatabaseView{Root: v.Root, Tools: v.Tools, Scope: v.Scope}
 	background.ensureScope()
 	query, facts := s.query(background)
-	v.Catalog.Trees.FillFacts(ctx, query, facts)
+	return v.Catalog.Trees.FillFacts(ctx, query, facts)
 }
 
 func (*storedFacts) draftText(ctx context.Context, v *DatabaseView) (map[string][]byte, error) {

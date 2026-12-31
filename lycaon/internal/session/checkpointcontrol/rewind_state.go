@@ -14,7 +14,7 @@ func (m *Rewinds) rollbackEphemeralState(ctx context.Context, sess *api.Session)
 		return
 	}
 	sessionID := strings.TrimSpace(sess.ID)
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID := sessiontree.Root(sess)
 	m.captures.Capture.Reset(rootID)
 	m.runtime.ResetWorkers(ctx, sess, rootID)
 	m.runtime.ResetCoordinator(ctx, sessionID)

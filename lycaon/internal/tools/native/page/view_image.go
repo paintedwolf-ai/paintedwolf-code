@@ -36,8 +36,6 @@ type ViewImageDeps struct {
 	HandleStore renderhandle.Store
 	VisualStore visual.Store
 	Screen      *visualscreen.Gate
-	// RootSessionID maps a session to the tree root that owns its artifacts.
-	RootSessionID func(ctx context.Context, sessionID string) string
 }
 
 type viewImageArgs struct {
@@ -95,13 +93,7 @@ func handleViewImageByHandle(ctx context.Context, deps ViewImageDeps, tctx tools
 	if deps.VisualStore == nil {
 		return "", renderHandleNotFound(in.Handle)
 	}
-	root := tctx.Identity.SessionID
-	if deps.RootSessionID != nil {
-		if r := strings.TrimSpace(deps.RootSessionID(ctx, tctx.Identity.SessionID)); r != "" {
-			root = r
-		}
-	}
-	_, res := visual.ResolveRef(ctx, deps.VisualStore, root, in.Handle)
+	_, res := visual.ResolveRef(ctx, deps.VisualStore, tctx.Identity.RootSessionID, in.Handle)
 	if !res.IsPresent() {
 		return "", renderHandleNotFound(in.Handle)
 	}

@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visualscreen"
@@ -121,7 +120,6 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		Builder:            r.Snapshot,
 		PlanWorkers:        r.deps.Workers.Plan.PlanWorkers,
 		Findings:           func() findings.Store { return r.Findings },
-		RootSession:        r.rootSessionKey,
 		PromotePaths:       r.deps.Sessions.Manager.Promotion.PromotePathBoardLines,
 		OverlayMergePlan:   r.deps.Sessions.Manager.Promotion.MergePlan(),
 		ActiveReservations: r.deps.Sessions.Manager.Workers.Workspaces.Reservations,
@@ -274,10 +272,6 @@ func (r *Runtime) ProjectRootPaths(ctx context.Context) ([]string, error) {
 		out = append(out, project.RootPaths(&projects[i])...)
 	}
 	return out, nil
-}
-
-func (r *Runtime) rootSessionKey(ctx context.Context, sessionID string) string {
-	return sessiontree.RootID(ctx, r.deps.Storage.Sessions.Sessions, sessionID)
 }
 
 // addressOrigin maps how evidence knows an address onto what a retrieval

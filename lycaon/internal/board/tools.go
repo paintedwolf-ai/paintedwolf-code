@@ -28,7 +28,6 @@ type ToolDeps struct {
 	Builder            *SnapshotBuilder
 	PlanWorkers        PlanWorkersFunc
 	Findings           func() findings.Store
-	RootSession        func(context.Context, string) string
 	PromotePaths       func(sessionID string) []api.WorkerPromoteJobPathStatus
 	OverlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	ActiveReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)

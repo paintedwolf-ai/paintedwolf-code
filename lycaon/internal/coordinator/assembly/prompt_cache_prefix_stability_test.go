@@ -29,7 +29,9 @@ func prefixStabilityEngine(t *testing.T) *AssemblyEngine {
 	deps := AssemblyDeps{
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
-		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		CoordinatorFrame: prefixStabilityCoordCtx{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",
@@ -155,8 +157,8 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		Fingerprint: "ask-surface",
 	}
 	deps := eng.deps()
-	deps.EffectivePromptSurface = func(context.Context, *api.Session) prompts.AgentPromptSurface {
-		return surface
+	deps.EffectivePromptSurface = func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+		return surface, nil
 	}
 	eng.SetDeps(withTestTurnReader(deps))
 	sess := &api.Session{

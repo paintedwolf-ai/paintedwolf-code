@@ -409,7 +409,10 @@ func TestWindowDerivationAutoAndExplicit(t *testing.T) {
 			svc := limits.New(settings.DefaultSessionLimits(), nil)
 			svc.SetProvider(stubSettingsProvider{lim: stored})
 			svc.SetModelSources(nil, lookup)
-			eff := svc.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			eff, lookupErr := svc.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if eff.MaxToolResultBytes != tc.wantToolResultCap {
 				t.Fatalf("effective MaxToolResultBytes = %d want %d", eff.MaxToolResultBytes, tc.wantToolResultCap)
 			}
@@ -422,7 +425,10 @@ func TestWindowDerivationAutoAndExplicit(t *testing.T) {
 			svcSmall := limits.New(settings.DefaultSessionLimits(), nil)
 			svcSmall.SetProvider(stubSettingsProvider{lim: settings.SessionLimits{MaxToolResultBytes: smallerTool}})
 			svcSmall.SetModelSources(nil, lookup)
-			effSmall := svcSmall.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			effSmall, lookupErr := svcSmall.Effective(context.Background(), &api.Session{ID: "s1", ProviderID: "p", Model: "m"})
+			if lookupErr != nil {
+				t.Fatal(lookupErr)
+			}
 			if effSmall.MaxToolResultBytes != smallerTool {
 				t.Fatalf("smaller explicit MaxToolResultBytes = %d want %d", effSmall.MaxToolResultBytes, smallerTool)
 			}
@@ -1111,7 +1117,10 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 	testutil.FailErr(t, "seed prior >196608 history", h.Store.Transcript.AppendMessages(ctx, sess.ID, priorMsgs...))
 
 	// Verify effective session limits on the real host derive 524,288 bytes under 1M explicit.
-	effLim := h.Sessions.Manager.Limits.Effective(ctx, sess)
+	effLim, lookupErr := h.Sessions.Manager.Limits.Effective(ctx, sess)
+	if lookupErr != nil {
+		t.Fatal(lookupErr)
+	}
 	if effLim.MaxToolResultBytes != derivedToolCapBytes {
 		t.Fatalf("real host effective MaxToolResultBytes = %d want %d", effLim.MaxToolResultBytes, derivedToolCapBytes)
 	}
@@ -1224,7 +1233,10 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 
 	// (a) Legitimate explicit serialized input strictly over 196,608 tokens.
 	if send2.SimResult.Bins.TotalInput <= 196608 {
-		compCfg := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+		compCfg, lookupErr := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
 		t.Fatalf("captured send 2 TotalInput = %d tokens (send1=%d raw1=%d raw2=%d compCfg=%+v), must strictly exceed maxLive 196608",
 			send2.SimResult.Bins.TotalInput, send1.SimResult.Bins.TotalInput, len(send1.RawBody), len(send2.RawBody), compCfg)
 	}

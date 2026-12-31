@@ -96,11 +96,8 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	// Ordinary read rounds use the project. A reviewer reads the sealed subject.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tctx.Identity.ParentSessionID = parentID
-	if tctx.Identity.RootSessionID == "" && m.store != nil {
-		tctx.Identity.RootSessionID = sessiontree.Root(sess)
-	}
 	if tctx.Identity.RootSessionID == "" {
-		tctx.Identity.RootSessionID = parentID
+		tctx.Identity.RootSessionID = sessiontree.Root(sess)
 	}
 	tctx.Identity.HandoffSessionID = parentID
 	tctx.Identity.HandoffAgentID = task.ID

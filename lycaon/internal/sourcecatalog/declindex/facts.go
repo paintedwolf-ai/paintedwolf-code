@@ -47,9 +47,11 @@ type FactQuery struct {
 	// read is told which facts are missing, and is called again with those that
 	// it asks for with filefacts.ErrUnread. Zero reads all.
 	MaxUnread int
-	read      func(FactSnapshot) error
-	unread    *filefacts.Unread
-	screen    func(string) string
+	// WaitForFill leaves every missing file to the shared background read.
+	WaitForFill bool
+	read        func(FactSnapshot) error
+	unread      *filefacts.Unread
+	screen      func(string) string
 }
 
 // keepsFailures reports whether files that failed and have not changed stay
@@ -64,8 +66,12 @@ func (q Query) keepsFailures() bool {
 // admission alone decides which files those are, so directories that wait to be
 // asked for are read as well.
 func (m *Manager) ReadFacts(ctx context.Context, key string, req Query, facts FactQuery, read func(FactSnapshot) error) (DeclarationResult, error) {
+	screen, err := m.screenFunc(ctx)
+	if err != nil {
+		return DeclarationResult{}, err
+	}
 	facts.read = read
-	facts.screen = m.screenFunc(ctx)
+	facts.screen = screen
 	req.facts, req.Boundary = facts, Boundary{}
 	if facts.Unwatched {
 		req.OpenCleanIndex, req.WatchState = nil, nil
@@ -98,11 +104,10 @@ func readFacts(ctx context.Context, db *sql.DB, q FactQuery, extractor Declarati
 		}
 	}
 	if len(drafts) > 0 {
-		screen := q.screen
-		if screen == nil {
-			screen = defaultScreenFunc(ctx)
+		if q.screen == nil {
+			return ErrSecretMatcherUnavailable
 		}
-		added, err := putDrafts(ctx, tx, extractor, drafts, screen)
+		added, err := putDrafts(ctx, tx, extractor, drafts, q.screen)
 		if err != nil {
 			return err
 		}

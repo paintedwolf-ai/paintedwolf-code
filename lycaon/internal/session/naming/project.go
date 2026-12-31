@@ -26,7 +26,10 @@ func (m *Service) ProjectFromPrompt(ctx context.Context, sess *wire.Session, pro
 	if err != nil || p == nil || !p.IsDraft || strings.TrimSpace(p.Name) != "" {
 		return
 	}
-	projectDir := m.roots.SettingsPath(ctx, sess)
+	projectDir, err := m.roots.SettingsPath(ctx, sess)
+	if err != nil {
+		return
+	}
 	name := project.NameProject(ctx, m.namer(sess, "project_name", projectDir), text)
 	if name == "" {
 		return

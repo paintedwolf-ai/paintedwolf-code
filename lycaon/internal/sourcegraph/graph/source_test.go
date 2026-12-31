@@ -272,6 +272,46 @@ func TestPrefixDemandAnalyzesOnlyMatchingFiles(t *testing.T) {
 	}
 }
 
+type comparedLease struct {
+	*lease
+	base *lease
+}
+
+func (l comparedLease) Base(context.Context, Reads) (View, error) { return l.base, nil }
+
+// A comparison knows how much it left out exactly when it left out nothing.
+func TestComparisonStatesWhatItOmits(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		live, base := fixture(map[string]string{"a.py": "after"}), fixture(map[string]string{"a.py": "before"})
+		base.id.SnapshotID, base.incomplete = "zero", partial
+		c := NewCacheWithBudget(nil)
+		s := NewSourceWithBudget(c, comparedLease{live, base}, &countedParser{}, c.memory.external)
+		r, err := s.Load(t.Context(), historical)
+		if err != nil {
+			t.Fatalf("compare: %v", err)
+		}
+		seen, known := 0, false
+		for _, row := range r.Tables["coverage"] {
+			if !slices.Contains(historical, row[1].(string)) {
+				continue
+			}
+			seen++
+			complete := row[2] == int64(1)
+			known = known || complete
+			if (row[4] == int64(0)) != complete || (row[4] == nil) == complete {
+				t.Errorf("partial base %t: %v", partial, row)
+			}
+		}
+		if seen != len(historical) || known == partial {
+			t.Errorf("partial base %t: %d of %d relations covered, any complete %t", partial, seen, len(historical), known)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		c.Close()
+	}
+}
+
 type unreadablePath struct{ *lease }
 
 func (unreadablePath) FilesAt(context.Context, Reads, ...string) ([]File, error) {
@@ -307,5 +347,27 @@ func TestPathDemandAfterAFullerInventory(t *testing.T) {
 				t.Fatalf("path after expansion = %v, %v", again.Tables, err)
 			}
 		})
+	}
+}
+
+func TestNodeIdentityAcrossReadings(t *testing.T) {
+	cache := NewCacheWithBudget(nil)
+	defer cache.Close()
+	load := func(snapshot, content, visibility string) string {
+		t.Helper()
+		v := fixture(map[string]string{"a.py": content})
+		v.id.SnapshotID, v.id.Visibility = snapshot, visibility
+		src := NewSourceWithBudget(cache, v, &countedParser{}, cache.memory.external)
+		defer src.Close()
+		result, err := src.Load(t.Context(), []string{"nodes"})
+		rows := result.Tables["nodes"]
+		if err != nil || len(rows) != 1 || result.ID != snapshot {
+			t.Fatalf("snapshot %s: %v, %v", snapshot, rows, err)
+		}
+		return rows[0][0].(string)
+	}
+	first := load("one", "abc", "owner")
+	if load("two", "abc", "owner") != first || load("three", "def", "owner") == first || load("four", "abc", "worker") == first {
+		t.Fatal("node identity must follow file contents and visibility across snapshots")
 	}
 }

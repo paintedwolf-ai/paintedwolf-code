@@ -204,7 +204,7 @@ func TestProgressCanonicalTrajectoryTokenReduction(t *testing.T) {
 
 	store := progresstest.New(t, "root-1")
 	reconciler := &stubAckReconciler{unaccounted: map[string]progress.UnaccountedResult{}}
-	runDML := reporting.ProgressHandler(store, func(_ context.Context, id string) string { return id }, reconciler)
+	runDML := reporting.ProgressHandler(store, reconciler)
 
 	dmlTurns := []struct {
 		before func()
