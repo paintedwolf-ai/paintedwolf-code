@@ -11,6 +11,7 @@ import type { NoticeScope } from "../../notices/notice-scope.ts";
 import { APP_SCOPE, sessionScope } from "../../notices/notice-scope.ts";
 import { fileSummariesSettingKnown, refreshFileSummariesSetting, resetFileSummariesSetting } from "../../settings/editor/file-summary-settings.ts";
 import type { CostStore } from "../../store/cost-store.ts";
+import { registerBackgroundProcessClient } from "../../chat/tool/background-process-store.ts";
 import { cancelWorkerTranscriptCoalesce } from "../../chat/worker/worker-transcript-coalesce.ts";
 import { clearChildMessageBuffer } from "../../chat/transcript/projection/worker-child-message-buffer.ts";
 import { reconcileActiveScope } from "../../chat/session/session-reconcile.ts";
@@ -61,6 +62,7 @@ const events = createConnectionEvents({
 export const projectsRegistry = reconcile.projectsRegistry;
 export const handleSessionGone = reconcile.handleSessionGone;
 export const getLycaonClient = host.getClient;
+registerBackgroundProcessClient(host.getClient);
 export function captureConnectionGuard(client: LycaonClient): () => boolean {
   const generation = host.generation;
   return () => host.generation === generation && host.client === client;
