@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../../api/client.ts";
+import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import type {
   BackgroundProcessActivity,
   BackgroundProcessEvent,
@@ -28,6 +29,7 @@ const hydratedSessions = new Set<string>();
 let observationSeq = 0;
 const sessionHydratedReadSeq = new Map<string, number>();
 const firstObservedMissingSeq = new Map<string, number>();
+const reconcileScheduledSessions = new Set<string>();
 const sessionRecency = new Map<string, true>();
 const refreshTokens = new Map<string, { changed: boolean }>();
 const listeners = new Map<() => void, (() => Interest) | undefined>();
@@ -59,7 +61,7 @@ function evictSession(sessionId: string): void {
   for (const id of recordedAppQuitReasons.keys()) if (id.startsWith(`${sessionId}:`)) recordedAppQuitReasons.delete(id);
   for (const id of firstObservedMissingSeq.keys()) if (id.startsWith(`${sessionId}:`)) firstObservedMissingSeq.delete(id);
   for (const [id, snap] of snapshots) if (snap.sessionId === sessionId) { snapshots.delete(id); textCache.delete(id); }
-  hydratedSessions.delete(sessionId); sessionHydratedReadSeq.delete(sessionId); sessionRecency.delete(sessionId); refreshTokens.delete(sessionId);
+  hydratedSessions.delete(sessionId); sessionHydratedReadSeq.delete(sessionId); reconcileScheduledSessions.delete(sessionId); sessionRecency.delete(sessionId); refreshTokens.delete(sessionId);
 }
 function key(sessionId: string, processId: string): string { return `${sessionId}:${processId}`; }
 function notify(sessionId: string, processId?: string, statusChanged = true): void {
@@ -225,6 +227,9 @@ export function hasHydratedBackgroundProcesses(sessionId: string): boolean { ret
  * Returns true only when a hydration read that began AFTER this missing handle
  * was first observed omitted it. A brand-new command whose chat entry arrives
  * before its start event stays running until a later read or event settles it.
+ * When an entry without a snapshot is first seen after an earlier hydration
+ * read, schedules one coalesced session read for all entries seen together so
+ * old evicted entries settle as completed without waiting for a reconnect.
  */
 export function isBackgroundProcessAbsentAfterRead(sessionId: string, processId: string): boolean {
   const sid = sessionId.trim();
@@ -233,12 +238,23 @@ export function isBackgroundProcessAbsentAfterRead(sessionId: string, processId:
   const id = key(sid, pid);
   if (snapshots.has(id)) return false;
   let observed = firstObservedMissingSeq.get(id);
+  const firstSeen = observed === undefined;
   if (observed === undefined) {
     observed = ++observationSeq;
     firstObservedMissingSeq.set(id, observed);
   }
   const hydratedAt = sessionHydratedReadSeq.get(sid);
-  return hydratedAt !== undefined && hydratedAt > observed;
+  if (hydratedAt !== undefined && hydratedAt > observed) return true;
+  if (firstSeen && hydratedAt !== undefined && hydratedAt < observed && !reconcileScheduledSessions.has(sid)) {
+    reconcileScheduledSessions.add(sid);
+    queueMicrotask(() => {
+      reconcileScheduledSessions.delete(sid);
+      const client = getLycaonClient();
+      if (!client || !hydratedSessions.has(sid)) return;
+      void refreshBackgroundProcessSnapshots(client, sid).catch(() => undefined);
+    });
+  }
+  return false;
 }
 export function subscribeBackgroundProcessStore(listener: () => void, interest?: () => Interest): () => void {
   listeners.set(listener, interest); return () => { listeners.delete(listener); };
@@ -248,5 +264,5 @@ export function forgetBackgroundProcessSession(sessionId: string): void {
   evictSession(sid); notify(sid);
 }
 export function resetBackgroundProcessStoreForTests(): void {
-  snapshots.clear(); recordedAppQuitReasons.clear(); textCache.clear(); hydratedSessions.clear(); sessionHydratedReadSeq.clear(); firstObservedMissingSeq.clear(); observationSeq = 0; sessionRecency.clear(); refreshTokens.clear(); preparing.clear(); listeners.clear();
+  snapshots.clear(); recordedAppQuitReasons.clear(); textCache.clear(); hydratedSessions.clear(); sessionHydratedReadSeq.clear(); firstObservedMissingSeq.clear(); reconcileScheduledSessions.clear(); observationSeq = 0; sessionRecency.clear(); refreshTokens.clear(); preparing.clear(); listeners.clear();
 }
