@@ -12,13 +12,13 @@ import (
 )
 
 type transcriptRow struct {
-	id, workerID, createdAt, body string
-	role                          api.MessageRole
-	kind                          api.MessageKind
-	ord, seq                            int64
-	trust                               api.ContentTrustTier
-	shortened                           bool
-	handles, own, parts, calls, result       string
+	id, workerID, createdAt, body      string
+	role                               api.MessageRole
+	kind                               api.MessageKind
+	ord, seq                           int64
+	trust                              api.ContentTrustTier
+	shortened                          bool
+	handles, own, parts, calls, result string
 }
 
 func (r transcriptRow) untrusted() bool { return r.trust.Effective() != api.ContentTrustTierTrusted }

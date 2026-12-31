@@ -133,14 +133,14 @@ func everyonesRows() *recordrelations.Readers {
 		},
 		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.SourceChangesRow{
-				{Seq: 1, Epoch: "e", RootId: strPtr("app"), Path: "app", Actor: "you"},
-				{Seq: 2, Epoch: "e", RootId: strPtr("lib"), Path: "lib", Actor: "you"},
+				{Seq: 1, Epoch: "e", RootId: strPtr("app"), Path: "app", Actor: "you", EffectKind: api.SourceChangeOpWrite},
+				{Seq: 2, Epoch: "e", RootId: strPtr("lib"), Path: "lib", Actor: "you", EffectKind: api.SourceChangeOpWrite},
 			}, nil, nil
 		},
 		ScanRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanRunsRow{
-				{ScanId: "app", Scanner: "opengrep", RootId: strPtr("app"), State: "completed"},
-				{ScanId: "lib", Scanner: "opengrep", RootId: strPtr("lib"), State: "completed"},
+				{ScanId: "app", Scanner: "opengrep", RootId: strPtr("app"), State: api.CodeScanStatusComplete},
+				{ScanId: "lib", Scanner: "opengrep", RootId: strPtr("lib"), State: api.CodeScanStatusComplete},
 			}, nil, nil
 		},
 	}
