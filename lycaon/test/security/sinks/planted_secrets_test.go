@@ -149,9 +149,16 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	project := t.TempDir()
 	calls := plantFiles(t, project, plants)
 	calls = append(calls, llm.MockToolCall{ID: "child-env", Name: "command", Args: map[string]any{"command": "sh -c 'env > child-env.txt'"}})
-	script := &llm.MockConfig{Responses: []llm.MockResponseEntry{{
-		Pattern: "read the planted files", ToolCalls: calls, FollowUpText: "Read them.",
-	}}}
+	// One turn per command: a turn's output that does not fit the request
+	// reaches the model as a reference, and its secrets would not be tested.
+	script := &llm.MockConfig{}
+	prompts := make([]string, len(calls))
+	for i, call := range calls {
+		prompts[i] = "run planted command " + call.ID
+		script.Responses = append(script.Responses, llm.MockResponseEntry{
+			Pattern: prompts[i], ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Read it.",
+		})
+	}
 	hostDir := t.TempDir()
 	h := wiring.BuildForTestAt(t, hostDir, wiring.WithRecordedScript(script))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
@@ -161,7 +168,10 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	h.SeedProgress(t, t.Context(), sess.ID)
 	storeManagedSecret(t, h, sess.ProjectID, managed)
 
-	envelopes := promptAnsweringCards(t, h, sess, "read the planted files")
+	var envelopes []envelope
+	for _, prompt := range prompts {
+		envelopes = append(envelopes, promptAnsweringCards(t, h, sess, prompt)...)
+	}
 
 	var values []string
 	owner := map[string]string{}
