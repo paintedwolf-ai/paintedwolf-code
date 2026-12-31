@@ -367,7 +367,8 @@ func grantedPathCoversTarget(
 	if target.Mode == gate.ModeWrite {
 		reqAccess = pathgrant.AccessWrite
 	}
-	for _, grant := range g.pathGrants(durable, action) {
+	for _, saved := range g.pathGrants(durable, action) {
+		grant := *saved.Predicate.Path
 		// Changing a sensitive target requires an exact path grant.
 		if (target.Sensitive || target.ProtectedSubject) && grant.Tree {
 			if reqAccess == pathgrant.AccessWrite || !g.folderOpens(pathgrant.Canonical(grant.Path), targetPath) {
@@ -382,15 +383,15 @@ func grantedPathCoversTarget(
 }
 
 // pathGrants lists the live and the lasting path grants that apply to action.
-func (g *RuleApprovalGate) pathGrants(durable []ApprovalGrant, action hitl.ProposedAction) []pathgrant.Path {
+func (g *RuleApprovalGate) pathGrants(durable []ApprovalGrant, action hitl.ProposedAction) []hitl.ApprovalGrant {
 	now := time.Now()
-	var paths []pathgrant.Path
+	var paths []hitl.ApprovalGrant
 	add := func(grant hitl.ApprovalGrant) {
 		p := grant.Predicate.Path
 		if p == nil || strings.TrimSpace(p.Path) == "" || grant.ExpiresAt != nil && !grant.ExpiresAt.After(now) || !GrantScopeApplies(grant, action) {
 			return
 		}
-		paths = append(paths, *p)
+		paths = append(paths, grant)
 	}
 	if g.grants != nil {
 		for _, grant := range g.grants.live(action.Scope.ChatSession()) {

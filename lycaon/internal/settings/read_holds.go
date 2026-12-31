@@ -139,8 +139,9 @@ func shownReads(action hitl.ProposedAction) []pathgrant.Path {
 func (g *RuleApprovalGate) openedReads(policy actionPolicy, action hitl.ProposedAction) []pathgrant.Path {
 	opened := append([]pathgrant.Path(nil), action.Invocation.ApprovedFileAccess...)
 	for _, grant := range g.pathGrants(policy.config.Grants, action) {
-		grant.Path = pathgrant.Canonical(grant.Path)
-		opened = append(opened, grant)
+		place := *grant.Predicate.Path
+		place.Path = pathgrant.Canonical(place.Path)
+		opened = append(opened, place)
 	}
 	return opened
 }

@@ -104,6 +104,8 @@ type Match struct {
 type RuleFile struct {
 	Path string
 	Mode FileMode
+	// Link is the link to the file whose own name the rule matched.
+	Link string
 }
 
 // SecretSource records the observed provenance of matched bytes.

@@ -3,14 +3,17 @@ package settings
 import (
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
 
 // A saved approval answers a path rule for the files it was given for: a path
 // approval for its path or folder, and an exact approval for the files that its
 // own card named because of a rule. An approval of a tool or a command does not.
+// An approval of a file says nothing about the own name of a link to it.
 
 // withRuledFiles names the files of the action that a path rule asks about. A
 // file that a call found keeps the list of its call.
@@ -33,7 +36,13 @@ func withRuledFiles(layers ApprovalRuleLayers, action hitl.ProposedAction) hitl.
 	return action
 }
 
-func ruledFile(file gate.RuleFile) string { return string(file.Mode) + ":" + file.Path }
+func ruledFile(file gate.RuleFile) string {
+	name := string(file.Mode) + ":" + file.Path
+	if file.Link != "" {
+		name += "\x00" + file.Link
+	}
+	return name
+}
 
 // savedAnswers are the saved approvals that can answer the path rules of one
 // action.
@@ -68,7 +77,23 @@ func (a savedAnswers) pathApproval(file gate.RuleFile) bool {
 		mode = sensitivepath.ModeWrite
 	}
 	_, target.Sensitive = a.gate.sources.Locations.ClassifyResolved(file.Path, mode)
-	return grantedPathCoversTarget(a.gate, a.cfg.Grants, a.action, target)
+	return grantedPathCoversTarget(a.gate, a.cfg.Grants, a.action, target) && (file.Link == "" || a.linkApproval(file))
+}
+
+// linkApproval reports a path approval that was given for the link itself, or
+// for a folder it lies in.
+func (a savedAnswers) linkApproval(file gate.RuleFile) bool {
+	access := pathgrant.AccessRead
+	if file.Mode == gate.ModeWrite {
+		access = pathgrant.AccessWrite
+	}
+	return slices.ContainsFunc(a.gate.pathGrants(a.cfg.Grants, a.action), func(grant hitl.ApprovalGrant) bool {
+		place := *grant.Predicate.Path
+		if place.Tree {
+			return pathgrant.CoversCanonicalTarget(place, file.Link, access)
+		}
+		return place.Access.Permits(access) && confine.PathEqual(pathgrant.NamedLink(grant.ApprovedPath, pathgrant.Canonical(place.Path)), file.Link)
+	})
 }
 
 // exactApproval reports an exact approval whose card named the same files

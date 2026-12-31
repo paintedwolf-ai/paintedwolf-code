@@ -481,9 +481,12 @@ func (p FilePlacer) Folders() []projectroot.RootRef {
 // Of returns the places of the file at path: of the entry itself and, for a
 // link, of the file it leads to. Nested folders each give a place.
 func (p FilePlacer) Of(path string) []projectroot.Place {
-	entry := filepath.Join(fspath.CanonicalPath(filepath.Dir(path)), filepath.Base(path))
+	entry := fspath.EntryPath(path)
 	places := p.at(entry)
 	if target := fspath.CanonicalPath(path); target != "" && target != entry {
+		for i := range places {
+			places[i].Link = pathgrant.NamedLink(path, target)
+		}
 		places = append(places, p.at(target)...)
 	}
 	if info, err := os.Stat(path); err == nil && info.IsDir() {

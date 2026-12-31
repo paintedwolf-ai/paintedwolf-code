@@ -391,11 +391,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 		}
 		return false
 	case ApprovalCategoryPath:
-		folders := action.Scope.Folders
-		if len(folders) == 0 && strings.TrimSpace(action.Scope.ProjectDir) != "" {
-			folders = []projectroot.RootRef{{Path: action.Scope.ProjectDir}}
-		}
-		rule := r.pathRule(folders)
+		rule := r.pathRule(ruleFolders(action))
 		return slices.ContainsFunc(action.FilePlaces(), func(file projectroot.FilePlaces) bool {
 			_, covered := file.Find(rule.Covers)
 			return covered
@@ -410,6 +406,14 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	default:
 		return false
 	}
+}
+
+// ruleFolders are the folders the path rules of the action hold in.
+func ruleFolders(action hitl.ProposedAction) []projectroot.RootRef {
+	if len(action.Scope.Folders) == 0 && strings.TrimSpace(action.Scope.ProjectDir) != "" {
+		return []projectroot.RootRef{{Path: action.Scope.ProjectDir}}
+	}
+	return action.Scope.Folders
 }
 
 // pathRule binds a path pattern to the folders it holds in. The rule of a folder

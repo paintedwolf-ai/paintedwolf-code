@@ -160,6 +160,7 @@ func (a ProposedAction) FilePlaces() []projectroot.FilePlaces {
 	for i, file := range a.Invocation.Files {
 		own := []projectroot.Place{UnplacedFile(file)}
 		if i < len(a.Invocation.ResolvedFiles) && strings.TrimSpace(a.Invocation.ResolvedFiles[i]) != "" {
+			own[0].Link = pathgrant.NamedLink(file, a.Invocation.ResolvedFiles[i])
 			own = append(own, UnplacedFile(a.Invocation.ResolvedFiles[i]))
 		}
 		places = append(places, projectroot.FilePlaces{Own: own})

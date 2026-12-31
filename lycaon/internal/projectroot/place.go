@@ -16,6 +16,9 @@ type Place struct {
 	Folder bool
 	// FoldsCase says that names differing only in case are one file there.
 	FoldsCase bool
+	// Link is the physical path of a link whose own name this place is. It is
+	// empty for the file itself.
+	Link string
 }
 
 // FilePlaces are the places of one file an action names.

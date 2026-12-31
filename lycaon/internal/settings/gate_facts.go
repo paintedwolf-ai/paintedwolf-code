@@ -196,7 +196,16 @@ func pathRuleFiles(rule ApprovalRule, action hitl.ProposedAction) []gate.RuleFil
 			matched = append(matched, i)
 		}
 	}
-	return ruleFiles(action, matched)
+	files := ruleFiles(action, matched)
+	bound, places := rule.pathRule(ruleFolders(action)), action.FilePlaces()
+	for at := range files {
+		for _, place := range places[matched[at]].Own {
+			if place.Link != "" && bound.Covers(place) {
+				files[at].Link = place.Link
+			}
+		}
+	}
+	return files
 }
 
 func changedFiles(action hitl.ProposedAction) []gate.RuleFile {

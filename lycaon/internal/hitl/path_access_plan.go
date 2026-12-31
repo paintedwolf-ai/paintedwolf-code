@@ -395,7 +395,7 @@ func pathAccessDurationOptions(
 				Tree:   subj.Folder,
 			}
 			grant := ApprovalGrant{
-				ID:            pathGrantID(action, predicatePath, spec.scope, spec.rung),
+				ID:            pathGrantID(action, predicatePath, subj.Requested, spec.scope, spec.rung),
 				Scope:         spec.scope,
 				Predicate:     ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath, Pattern: subj.Path, Path: &predicatePath},
 				ChatSessionID: action.Scope.ChatSession(),
@@ -495,15 +495,20 @@ func pathCoverageFor(p pathgrant.Path) string {
 	return CoverageReadsOf(p.Path)
 }
 
-func pathGrantID(action ProposedAction, p pathgrant.Path, scope ApprovalGrantScope, rung ApprovalOptionRung) string {
+func pathGrantID(action ProposedAction, p pathgrant.Path, named string, scope ApprovalGrantScope, rung ApprovalOptionRung) string {
 	shape := "exact"
 	if p.Tree {
 		shape = "tree"
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{
+	parts := []string{
 		string(scope), string(rung), string(ApprovalGrantCategoryPath), p.Path, string(p.Access), shape,
 		action.Scope.ChatSession(), action.Scope.ProjectID,
-	}, "\x00")))
+	}
+	// Two links to one file are approved each by its own name.
+	if link := pathgrant.NamedLink(named, p.Path); link != "" {
+		parts = append(parts, link)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return "grant_" + hex.EncodeToString(sum[:8])
 }
 
@@ -622,7 +627,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 			ProjectID:     grantCopy.ProjectID,
 			ProjectDir:    grantCopy.ProjectDir,
 		}}
-		grantCopy.ID = pathGrantID(actionScope, p, grantCopy.Scope, option.Rung)
+		grantCopy.ID = pathGrantID(actionScope, p, grantCopy.ApprovedPath, grantCopy.Scope, option.Rung)
 		delta.Grant = &grantCopy
 		out.Authority[i] = delta
 	}

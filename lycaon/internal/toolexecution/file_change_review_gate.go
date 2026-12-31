@@ -257,8 +257,7 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 			if !storedObject(path) && slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
 				return grant.Access == pathgrant.AccessRead && grant.Path == canonical
 			}) {
-				target := placer().Of(canonical)
-				own.Own = slices.DeleteFunc(own.Own, func(place projectroot.Place) bool { return slices.Contains(target, place) })
+				own.Own = slices.DeleteFunc(own.Own, func(place projectroot.Place) bool { return place.Link == "" })
 				if len(own.Own) == 0 {
 					continue
 				}

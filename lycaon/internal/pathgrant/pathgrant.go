@@ -58,6 +58,23 @@ func Canonical(path string) string {
 	return resolved
 }
 
+// NamedLink returns the physical path of the link that spelled names when it
+// leads to the canonical path target. It is empty when spelled names the file
+// itself, in whatever spelling.
+func NamedLink(spelled, target string) string {
+	spelled = absoluteSpelling(spelled)
+	if spelled == "" || target == "" {
+		return ""
+	}
+	if named := strings.TrimRight(spelled, string(filepath.Separator)); named != "" {
+		spelled = named
+	}
+	if entry := fspath.EntryPath(spelled); !confine.PathEqual(entry, target) {
+		return entry
+	}
+	return ""
+}
+
 // absoluteSpelling expands a home-relative path. It returns "" for a path that
 // is not absolute.
 func absoluteSpelling(path string) string {
