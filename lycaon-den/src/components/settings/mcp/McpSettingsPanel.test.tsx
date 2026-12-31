@@ -481,6 +481,36 @@ describe("McpSettingsPanel", () => {
     });
   });
 
+  it("resync shows the provider's new state and tools, and says when it failed", async () => {
+    const client = mockClient({
+      refreshMcpProvider: vi.fn()
+        .mockResolvedValueOnce({ ...servers[1]!, last_error: undefined, status: "ready" })
+        .mockRejectedValueOnce(new Error("provider offline")),
+      listMcpProviderTools: vi.fn()
+        .mockResolvedValueOnce([{ name: "old_tool" }])
+        .mockResolvedValueOnce([{ name: "new_tool" }]),
+    });
+    render(() => <McpSettingsPanel client={client as never} />);
+    fireEvent.click(await screen.findByTestId("mcp-provider-fetch"));
+    flush();
+    fireEvent.click(screen.getByTestId("mcp-tools-fetch"));
+    flush();
+    await screen.findByTestId("mcp-tool-fetch-old_tool");
+
+    fireEvent.click(screen.getByTestId("mcp-resync-fetch"));
+    flush();
+    expect(screen.getByTestId("mcp-resync-fetch")).toHaveProperty("disabled", true);
+    await screen.findByTestId("mcp-tool-fetch-new_tool");
+    expect(client.refreshMcpProvider).toHaveBeenCalledExactlyOnceWith("fetch", undefined);
+    expect(screen.queryByTestId("mcp-tool-fetch-old_tool")).toBeNull();
+    expect(screen.getByTestId("mcp-provider-detail-fetch").querySelector("[data-status]")?.getAttribute("data-status")).toBe("ready");
+
+    fireEvent.click(screen.getByTestId("mcp-resync-fetch"));
+    flush();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Could not complete request"));
+    expect(screen.getByTestId("mcp-resync-fetch")).toHaveProperty("disabled", false);
+  });
+
   it("a failed tool listing never renders the no-tools-discovered answer", async () => {
     // "No tools discovered" is a listing result; a failed listing is not one.
     const client = mockClient({

@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+import type { LycaonClient } from "./client.ts";
+import type { SourceComparisonView } from "./types.ts";
 import { currentComparisonAccess, loadComparisonSnapshot, sourceReaderAccess } from "./source-reader.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { sourceReaderFixture } from "../test/source-reader-fixture.ts";
@@ -168,3 +170,25 @@ it("disposes idle readers with transparent recovery and evicts oldest beyond cac
   }
 });
 
+it("opens the comparison with the current file again after its preparation failed", async () => {
+  const host = sourceReaderFixture();
+  const reader = host.prepare("old\n", "retained\n", "file.ts");
+  const failed: SourceComparisonView = {
+    ...reader.view, id: "failed-current", state: "failed", comparison: undefined,
+    failure: { code: "preparation_failed", message: "temporary backend error" },
+  };
+  let failures = 1;
+  const createSourceView: LycaonClient["createSourceView"] = async (project, request) =>
+    request.kind === "comparison" && request.source.kind === "retained" && failures-- > 0
+      ? failed : host.createSourceView(project, request);
+  const getSourceView: LycaonClient["getSourceView"] = async (project, viewId) =>
+    viewId === failed.id ? failed : host.methods.getSourceView(project, viewId);
+  const client = stubClient({ ...host.methods, createSourceView, getSourceView });
+  const original = sourceReaderAccess(client, "project", reader);
+  const current = currentComparisonAccess(original, client, "project", { root_id: "root-1", path: "file.ts" });
+  await expect(current.summary()).rejects.toThrow(/temporary backend error/u);
+
+  current.retry?.();
+  await expect(current.summary()).resolves.toEqual(reader.view.comparison?.summary);
+  await expect(original.summary()).resolves.toEqual(reader.view.comparison?.summary);
+});
