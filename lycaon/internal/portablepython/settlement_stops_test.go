@@ -900,7 +900,7 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	first := chat.start(t, &interruption{at: 4, stopped: true})
 	_, _ = first.runChange(t)
 	first.stop(t)
-	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE session_id = ? AND outcome = 'decided'", stopsSession); n != 1 {
+	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE session_id = '"+stopsSession+"' AND outcome = 'decided'"); n != 1 {
 		t.Fatalf("expected 1 healthy decided settlement before restart, got %d", n)
 	}
 
@@ -916,7 +916,7 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	if got := chat.contents(t); !maps.Equal(got, shape.after) {
 		t.Fatalf("healthy chat files = %v, want %v", got, shape.after)
 	}
-	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE session_id = ? AND outcome = 'decided'", stopsSession); n != 0 {
+	if n := chat.count(t, "SELECT count(*) FROM python_settlements WHERE session_id = '"+stopsSession+"' AND outcome = 'decided'"); n != 0 {
 		t.Fatalf("expected healthy chat settlement to finish, got %d open", n)
 	}
 	testutil.FailErr(t, "healthy chat database finish", again.store.Finish(t.Context(), stopsSession, "root-0", again.directory))
