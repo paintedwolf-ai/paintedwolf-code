@@ -349,14 +349,14 @@ func (r *Readers) Serves(name Name) bool { return r != nil && r.reader(name) != 
 // with per-row untrusted flags in visible column order alongside any typed
 // coverage gaps.
 func (r *Readers) ReadRows(ctx context.Context, name Name, req Request) ([]ReadRow, []CoverageEntry, error) {
-	if r == nil {
-		return nil, nil, ErrNoReader
+	if !r.Serves(name) {
+		denied := &NotAvailableError{Relation: name, Reason: WithoutReader}
+		if rel, ok := Lookup(string(name)); ok {
+			denied.Kind = rel.Kind
+		}
+		return nil, nil, denied
 	}
-	read := r.reader(name)
-	if read == nil {
-		return nil, nil, ErrNoReader
-	}
-	return read(ctx, req)
+	return r.reader(name)(ctx, req)
 }
 
 // Read calls the reader bound for a relation once and returns its rows as

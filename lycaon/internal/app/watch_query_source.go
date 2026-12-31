@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -218,6 +219,9 @@ func watchAuthorityError(owner string, err error) error {
 func watchReadError(ctx context.Context, err error) error {
 	if evalErr := (*queryengine.EvalError)(nil); errors.As(err, &evalErr) || errors.Is(err, queryengine.ErrAuthorityOutage) || errors.Is(err, queryengine.ErrAuthorityRevoked) {
 		return err
+	}
+	if errors.Is(err, recordrelations.ErrNoReader) {
+		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityOutage, err)
 	}
 	if denied, ok := shell.RecordsDenied(err); ok {
 		return fmt.Errorf("%w: %w", queryengine.ErrAuthorityRevoked, denied)
