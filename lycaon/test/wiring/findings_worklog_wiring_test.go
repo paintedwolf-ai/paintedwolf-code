@@ -71,10 +71,13 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 			if env.Topic != wire.EventTopicFindings {
 				continue
 			}
+			if env.Scope.Kind != wire.EventScopeSession || env.Scope.ProjectID != sess1.ProjectID || env.Scope.SessionID != sess1.ID {
+				t.Fatalf("findings envelope scope = %+v, want session scope project=%q session=%q", env.Scope, sess1.ProjectID, sess1.ID)
+			}
 			var ev wire.FindingsEvent
 			testutil.FailErr(t, "decode findings event", json.Unmarshal(env.Data, &ev))
-			if ev.Revision == 0 {
-				t.Fatalf("revision = 0")
+			if ev.Revision == 0 || env.EntityRevision == 0 || env.EntityRevision != ev.Revision {
+				t.Fatalf("envelope entity_revision = %d event revision = %d, want positive and equal", env.EntityRevision, ev.Revision)
 			}
 			req := httptest.NewRequest(http.MethodGet, "/v1/sessions/"+sess1.ID+"/findings", nil)
 			req.Header.Set("Authorization", "Bearer "+h.APIToken)
@@ -82,8 +85,8 @@ func TestRecordFindingPublishesFindingsSSE(t *testing.T) {
 			h.Server.ServeHTTP(w, req)
 			var digest wire.FindingsDigest
 			testutil.FailErr(t, "decode digest", json.Unmarshal(w.Body.Bytes(), &digest))
-			if digest.Revision != ev.Revision {
-				t.Fatalf("digest revision = %d event revision = %d", digest.Revision, ev.Revision)
+			if digest.Revision != ev.Revision || digest.Revision != env.EntityRevision {
+				t.Fatalf("digest revision = %d event revision = %d envelope revision = %d", digest.Revision, ev.Revision, env.EntityRevision)
 			}
 			if len(digest.Findings) != 1 || digest.Findings[0].Summary != "peer-visible finding" {
 				t.Fatalf("findings = %+v", digest.Findings)
