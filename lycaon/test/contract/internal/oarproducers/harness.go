@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/chats"
+	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
@@ -203,6 +204,7 @@ type Harness struct {
 	Renderer          *oar.Renderer
 	BlockPlane        *toolfeedback.BlockPlane
 	Policy            *policyfacts.Service
+	DoomLoop          loopguard.DoomLoopGuard
 	Feedback          *policyfeedback.Service
 	TurnGuards        *turnguards.Service
 	Harvest           *secretharvest.Runtime
@@ -315,6 +317,8 @@ func NewHarness(eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, engi
 	policy.SetPipeline(pipeline)
 	policy.SetCredentialSlotProvider(func(context.Context, *api.Session) *secretmint.Inspector { return inspector })
 	policy.SetSecretFingerprinter(fp)
+	doomLoop := loopguard.NewMemoryDoomLoopGuard()
+	policy.SetDoomLoopGuard(doomLoop)
 
 	rulePtrs := make(map[*oar.Rule]bool, len(rs.All()))
 	for _, r := range rs.All() {
@@ -330,6 +334,7 @@ func NewHarness(eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, engi
 		Renderer:          renderer,
 		BlockPlane:        bp,
 		Policy:            policy,
+		DoomLoop:          doomLoop,
 		Feedback:          fb,
 		TurnGuards:        &turnguards.Service{ToolPolicy: policy, Feedback: fb},
 		Harvest:           harvest,
