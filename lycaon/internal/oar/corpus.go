@@ -247,9 +247,15 @@ func fixtureNumbers(v any) (any, error) {
 	case json.Number:
 		s := t.String()
 		if !strings.ContainsAny(s, ".eE") {
+			// An integer outside 64 bits keeps its exact text. The fact then has
+			// no int value, which the rule answers through on_error; a float would
+			// round the lowest such value into range.
 			n, err := strconv.ParseInt(s, 10, 64)
+			if errors.Is(err, strconv.ErrRange) {
+				return t, nil
+			}
 			if err != nil {
-				return nil, fmt.Errorf("integer %q out of int64 range: %w", s, err)
+				return nil, fmt.Errorf("integer %q: %w", s, err)
 			}
 			return n, nil
 		}

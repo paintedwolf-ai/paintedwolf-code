@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -400,6 +401,10 @@ func asFixtureFloat64(raw any) (float64, bool) {
 		return float64(n), true
 	case int:
 		return float64(n), true
+	case json.Number:
+		if f, err := n.Float64(); err == nil {
+			return f, true
+		}
 	}
 	return 0, false
 }
