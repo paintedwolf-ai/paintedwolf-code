@@ -229,9 +229,13 @@ func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string
 			agent_type, status, prompt, brief, files_json, scope_json, created_at,
 			attempt, claimed_by, claim_token, lease_expires_at
 		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z',
-			1, 'fixture', 'fixture-claim', ?)`,
-		jobID, parent.project, parent.dir, legID, parent.session, child.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
+			1, 'fixture', ?, ?)`,
+		jobID, parent.project, parent.dir, legID, parent.session, child.ID, "claim-"+child.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker_jobs row", err)
+	_, err = parent.h.DB.ExecContext(t.Context(), `
+		INSERT INTO worker_attempts (id, worker_job_id, attempt, claim_token, status, started_at)
+		VALUES (?, ?, 1, ?, 'running', '2026-01-01T00:00:00Z')`, "attempt-"+child.ID, jobID, "claim-"+child.ID)
+	testutil.FailErr(t, "insert worker_attempts row", err)
 	_, err = parent.h.DB.ExecContext(t.Context(), `
 		INSERT INTO workers (id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
 		VALUES (?1, ?2, ?3, ?4, 'reserver', 'implementer', 'write', ?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
@@ -301,6 +305,8 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 				make    func(*testing.T, *commandProgramSession)
 				refused bool
 				code    string
+				// A worker keeps the folders of its own workspace and has no worktree of the chat.
+				chatOnly bool
 			}{
 				"nothing": {make: func(*testing.T, *commandProgramSession) {}},
 				"a rule denies it": {
@@ -319,9 +325,12 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 						}
 						testutil.FailErr(t, "remove the worktree", os.RemoveAll(binding.WorktreePath))
 					},
-					refused: true,
+					refused: true, chatOnly: true,
 				},
 			} {
+				if change.chatOnly && c.workerLeg {
+					continue
+				}
 				t.Run(op.ID+"/"+name, func(t *testing.T) {
 					rules, first, call := rule("ask"), c.program, "program-1"
 					if c.before != "" {
