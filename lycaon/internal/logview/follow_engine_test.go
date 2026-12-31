@@ -26,26 +26,22 @@ func TestFollowEngineSkipsBacklogThenStreams(t *testing.T) {
 		LLMMessage{ID: "t2", Role: "tool", Content: rawStr(t, `[read#1] {"content":"1\tx\n2\ty\n3\tz"}`)},
 	)
 	evs := eng.LLMEvents([]LLMRecord{rec2})
-	// The assistant prose ("r2") becomes a say event and the call+result pair into
-	// one tool event carrying the outcome.
-	var say, tool *Event
-	for i := range evs {
-		switch evs[i].Kind {
-		case EventSay:
-			say = &evs[i]
-		case EventTool:
-			tool = &evs[i]
-		case EventSession, EventSpawn, EventUser, EventDone, EventReject, EventStall:
-		}
+	// Only the two new events (a2 prose and t2 paired read) must be emitted;
+	// none of the baselined u1/a1/t1 messages may re-emit.
+	if len(evs) != 2 {
+		t.Fatalf("expected exactly 2 new events (say + tool), got %d: %+v", len(evs), evs)
 	}
-	if say == nil || say.Summary != "r2" {
-		t.Errorf("expected a say event with the prose, got %+v", say)
+	if evs[0].Kind != EventSay || evs[0].MsgID != "a2" || evs[0].Summary != "r2" {
+		t.Errorf("evs[0] = %+v, want EventSay a2 r2", evs[0])
 	}
-	if tool == nil || tool.Tool != "read" {
-		t.Fatalf("expected a paired read tool event, got %+v", tool)
+	if evs[1].Kind != EventTool || evs[1].MsgID != "t2" || evs[1].Tool != "read" {
+		t.Fatalf("evs[1] = %+v, want EventTool t2 read", evs[1])
 	}
-	if !strings.Contains(tool.Summary, "a.py") || !strings.Contains(tool.Summary, "3 lines") {
-		t.Errorf("paired summary should describe the read: %q", tool.Summary)
+	if !strings.Contains(evs[1].Summary, "a.py") || !strings.Contains(evs[1].Summary, "3 lines") {
+		t.Errorf("paired summary should describe the read: %q", evs[1].Summary)
+	}
+	if again := eng.LLMEvents([]LLMRecord{rec2}); len(again) != 0 {
+		t.Fatalf("re-seeing rec2 should emit 0 events, got %d: %+v", len(again), again)
 	}
 }
 
@@ -214,5 +210,57 @@ func TestEventLineParsableColumns(t *testing.T) {
 	// time, kind, agent, then summary
 	if len(fields) < 4 || fields[1] != "tool" {
 		t.Errorf("event line not column-parsable: %q", line)
+	}
+}
+
+func TestCaptureBodyRefValidationAndPrimeResolution(t *testing.T) {
+	// Shared-space degenerate marker must not panic and must not parse as a digest ref.
+	if _, ok := parseCaptureBodyRef("[capture-body — identical to its first appearance in this file]"); ok {
+		t.Fatal("shared-space degenerate capture-body marker parsed as valid ref")
+	}
+	// Invalid digest forms must be rejected.
+	for _, bad := range []string{
+		"[capture-body short — identical to its first appearance in this file]",
+		"[capture-body not*valid*digest! — identical to its first appearance in this file]",
+	} {
+		if _, ok := parseCaptureBodyRef(bad); ok {
+			t.Errorf("invalid digest %q parsed as valid ref", bad)
+		}
+	}
+
+	const digest = "ABCDEFGHIJKLMNOP"
+	firstBody := `[command#1] {"ExitCode":7,"stdout":"boom"}`
+	firstStored := firstBody + "\n[capture-body " + digest + "]"
+	refStored := "[capture-body " + digest + " — identical to its first appearance in this file]"
+
+	// Resolver enforces the 4096-entry bound (tested with small limit here).
+	res := captureBodyResolver{limit: 2}
+	res.resolve("body1\n[capture-body AAAAAAAAAAAAAAAA]")
+	res.resolve("body2\n[capture-body BBBBBBBBBBBBBBBB]")
+	res.resolve("body3\n[capture-body CCCCCCCCCCCCCCCC]")
+	if got := res.resolve("[capture-body AAAAAAAAAAAAAAAA — identical to its first appearance in this file]"); got == "body1" {
+		t.Fatal("evicted digest still resolved")
+	}
+	if got := res.resolve("[capture-body CCCCCCCCCCCCCCCC — identical to its first appearance in this file]"); got != "body3" {
+		t.Fatalf("retained digest resolved to %q, want body3", got)
+	}
+
+	// PrimeLLM populates capture body references so a post-attach reference
+	// pointing at a pre-attach command result preserves its exit code.
+	eng := NewFollowEngine()
+	pre := LLMRecord{SessionID: "s1", AgentType: "coordinator", Messages: []LLMMessage{
+		{ID: "a1", Role: "assistant", ToolCalls: []LLMToolCall{{Name: "command", Args: json.RawMessage(`{"command":"make test"}`)}}},
+		{ID: "t1", Role: "tool", Content: rawStr(t, firstStored)},
+	}}
+	eng.PrimeLLM([]LLMRecord{pre}, true, time.Now())
+
+	post := LLMRecord{SessionID: "s1", AgentType: "coordinator", Messages: append(
+		append([]LLMMessage{}, pre.Messages...),
+		LLMMessage{ID: "a2", Role: "assistant", ToolCalls: []LLMToolCall{{Name: "command", Args: json.RawMessage(`{"command":"make test"}`)}}},
+		LLMMessage{ID: "t2", Role: "tool", Content: rawStr(t, refStored)},
+	)}
+	evs := eng.LLMEvents([]LLMRecord{post})
+	if len(evs) != 1 || evs[0].Kind != EventTool || !evs[0].Err || !strings.Contains(evs[0].Summary, "exit 7") {
+		t.Fatalf("post-attach capture-body ref events = %+v, want 1 failed tool event with exit 7", evs)
 	}
 }

@@ -165,6 +165,7 @@ func (e *FollowEngine) PrimeLLM(recs []LLMRecord, completeScan bool, attachTime 
 	for _, rec := range recs {
 		e.primed[rec.SessionID] = true
 		for _, m := range rec.Messages {
+			e.bodies.resolve(messageText(m.Content))
 			if m.ID != "" {
 				e.seenMsg[m.ID] = true
 			}
