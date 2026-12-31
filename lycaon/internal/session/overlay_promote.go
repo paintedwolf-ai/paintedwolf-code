@@ -57,7 +57,7 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 		}
 		if found && round.SettledAt == "" {
 			if task.WorkspaceBaselinePath != "" {
-				if uses, useErr := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); useErr == nil && !uses {
+				if uses, useErr := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); (useErr == nil && !uses) || errors.Is(useErr, os.ErrNotExist) {
 					return taskPublication{}, nil
 				}
 			}
