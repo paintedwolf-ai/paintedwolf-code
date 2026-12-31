@@ -280,12 +280,18 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 const declarationStoreDirName = "declarations-v2"
 
 // SetSecretMatcher installs the host's secret matcher for declaration-store writes.
-func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) {
+// The returned function clears it if no newer matcher has replaced it.
+func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) func() {
 	if c == nil || c.Trees == nil {
-		return
+		return func() {}
 	}
 	c.Trees.secretMatcher.Store(matcher)
-	c.Trees.declManager().SetSecretMatcher(matcher)
+	decl := c.Trees.declManager()
+	decl.SetSecretMatcher(matcher)
+	return func() {
+		c.Trees.secretMatcher.CompareAndSwap(matcher, nil)
+		decl.ReleaseSecretMatcher(matcher)
+	}
 }
 
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode:dev:ino)

@@ -79,15 +79,17 @@ func (c AuthCell) Context(base context.Context, sessionID string) context.Contex
 // Session builds an *api.Session matching c's role, posture, and mode.
 func (c AuthCell) Session(sessionID string) *api.Session {
 	sess := &api.Session{
-		ID:        sessionID,
-		ProjectID: "proj-oar-prod",
-		Posture:   c.Posture,
-		Mode:      c.Mode,
-		AgentType: c.AgentType,
+		ID:            sessionID,
+		RootSessionID: sessionID,
+		ProjectID:     "proj-oar-prod",
+		Posture:       c.Posture,
+		Mode:          c.Mode,
+		AgentType:     c.AgentType,
 	}
 	if c.Role == oar.SessionRoleWorker {
-		sess.ParentSessionID = "coord-parent-" + sessionID
-		sess.RootSessionID = "coord-parent-" + sessionID
+		rootID := "coord-parent-" + sessionID
+		sess.ParentSessionID = rootID
+		sess.RootSessionID = rootID
 		if sess.AgentType == "" {
 			sess.AgentType = "implementer"
 		}
