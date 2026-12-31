@@ -487,43 +487,10 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			return nil, false
 		},
 		WatchState: func(watchCtx context.Context) declindex.WatchProof {
-			if watchCtx.Err() != nil || root.OnDemand || capturedOnDemand || capturedScopeErr || c.isRootFenced(req.ProjectID, root.Path) {
+			if capturedOnDemand || capturedScopeErr {
 				return declindex.WatchProof{}
 			}
-			curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)
-			if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
-				return declindex.WatchProof{}
-			}
-			if curPolicy.identity(root) != capturedIdentity {
-				return declindex.WatchProof{}
-			}
-			watchRoot := root.watchRoot()
-			cov := repochange.Coverage(watchRoot)
-			if !cov.Watching || !cov.Complete || cov.Faulted {
-				return declindex.WatchProof{}
-			}
-			epoch := repochange.CurrentEpoch(root.Path)
-			if epoch.BootID == "" || epoch.Value == 0 || cov.Opened.BootID != epoch.BootID || cov.Opened.Value == 0 {
-				return declindex.WatchProof{}
-			}
-			watchEpoch := epoch
-			if watchRoot != root.Path {
-				if c.isRootFenced(req.ProjectID, watchRoot) || !nestedDeclarationWatched(root) {
-					return declindex.WatchProof{}
-				}
-				watchEpoch = repochange.CurrentEpoch(watchRoot)
-				if watchEpoch.BootID != epoch.BootID || watchEpoch.Value == 0 {
-					return declindex.WatchProof{}
-				}
-			}
-			return declindex.WatchProof{
-				WatchRoot:  watchRoot,
-				WatchEpoch: watchEpoch.Value,
-				BootID:     epoch.BootID,
-				Epoch:      epoch.Value,
-				Opened:     cov.Opened.Value,
-				Valid:      true,
-			}
+			return c.declarationWatchProof(watchCtx, req.ProjectID, root, capturedIdentity)
 		},
 		MaxFilesPerBatch: req.MaxFilesPerBatch,
 		MaxFileBytes:     req.MaxFileBytes,
@@ -531,6 +498,48 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		Limit:            req.Limit,
 		RowBudget:        req.RowBudget,
 		BackgroundWarm:   req.backgroundWarm,
+	}
+}
+
+// declarationWatchProof proves that a complete watch covers root under the
+// policy identity the query captured, or returns no proof.
+func (c *TreeStores) declarationWatchProof(watchCtx context.Context, projectID string, root Root, identity string) declindex.WatchProof {
+	if watchCtx.Err() != nil || root.OnDemand || c.isRootFenced(projectID, root.Path) {
+		return declindex.WatchProof{}
+	}
+	curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)
+	if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
+		return declindex.WatchProof{}
+	}
+	if curPolicy.identity(root) != identity {
+		return declindex.WatchProof{}
+	}
+	watchRoot := root.watchRoot()
+	cov := repochange.Coverage(watchRoot)
+	if !cov.Watching || !cov.Complete || cov.Faulted {
+		return declindex.WatchProof{}
+	}
+	epoch := repochange.CurrentEpoch(root.Path)
+	if epoch.BootID == "" || epoch.Value == 0 || cov.Opened.BootID != epoch.BootID || cov.Opened.Value == 0 {
+		return declindex.WatchProof{}
+	}
+	watchEpoch := epoch
+	if watchRoot != root.Path {
+		if c.isRootFenced(projectID, watchRoot) || !nestedDeclarationWatched(root) {
+			return declindex.WatchProof{}
+		}
+		watchEpoch = repochange.CurrentEpoch(watchRoot)
+		if watchEpoch.BootID != epoch.BootID || watchEpoch.Value == 0 {
+			return declindex.WatchProof{}
+		}
+	}
+	return declindex.WatchProof{
+		WatchRoot:  watchRoot,
+		WatchEpoch: watchEpoch.Value,
+		BootID:     epoch.BootID,
+		Epoch:      epoch.Value,
+		Opened:     cov.Opened.Value,
+		Valid:      true,
 	}
 }
 

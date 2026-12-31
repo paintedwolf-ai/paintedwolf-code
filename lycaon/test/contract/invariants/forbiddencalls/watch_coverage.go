@@ -262,6 +262,10 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 		id      invariants.Identity
 		unbuilt bool
 	}
+	declared := map[variantKey]bool{}
+	for _, fn := range funcs {
+		declared[variantKey{id: fn.id, unbuilt: fn.unbuilt}] = true
+	}
 	callers := map[variantKey][]*epochFunc{}
 	var queue []*epochFunc
 	for _, fn := range funcs {
@@ -269,7 +273,12 @@ func propagateWatchCoverage(funcs []*epochFunc) {
 			queue = append(queue, fn)
 		}
 		for _, target := range fn.calls {
-			callers[variantKey{id: target, unbuilt: fn.unbuilt}] = append(callers[variantKey{id: target, unbuilt: fn.unbuilt}], fn)
+			// A file of another platform also calls what every platform builds.
+			key := variantKey{id: target, unbuilt: fn.unbuilt}
+			if !declared[key] {
+				key.unbuilt = false
+			}
+			callers[key] = append(callers[key], fn)
 		}
 	}
 	for len(queue) > 0 {
