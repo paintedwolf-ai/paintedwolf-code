@@ -36,8 +36,9 @@ type FileChangeReviewer func(context.Context, []FileChange) error
 
 // ReviewFileChanges authorizes prepared changes before they reach their
 // destinations. It is the only place that decides review and progress and that
-// reserves a worker's files, so every write calls it, whoever owns the file. A review can wait for a person, so
-// progress is checked again after it. A refusal is a *toolrejection.ChangeRefused.
+// reserves a worker's files, so every write calls it, whoever owns the file. A
+// review can wait for a person, so progress is checked again after it. A
+// refusal is a *toolrejection.ChangeRefused.
 func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChange) error {
 	if err := ctx.Err(); err != nil {
 		return err
