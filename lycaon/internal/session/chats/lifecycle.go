@@ -235,7 +235,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 		return fmt.Errorf("dispose session runtime: %w", err)
 	}
 	if m.settlements != nil {
-		if err := m.settlements.StopSettlements(ctx, tree); err != nil {
+		if err := m.settlements.StopSettlements(ctx, deleteSet); err != nil {
 			return fmt.Errorf("stop unfinished file changes: %w", err)
 		}
 	}
