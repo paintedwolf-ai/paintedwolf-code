@@ -1673,6 +1673,12 @@ def run_tb07_sidecar_batch(
     families: set[str] | None = None,
 ) -> dict[str, Any]:
     """Run all scheduled TB07 sidecar slots (default: all 39) and emit per-slot receipts + summary."""
+    if families is not None:
+        if not families:
+            raise ValueError("select at least one TB07 family")
+        unknown_families = sorted(families - {s["family"] for s in TB07_SIDECAR_SLOT_SPECS})
+        if unknown_families:
+            raise ValueError(f"unknown TB07 families: {unknown_families}")
     t0 = time.monotonic()
     out = pathlib.Path(out_dir).resolve()
     receipts_dir = out / "receipts"
@@ -1681,7 +1687,7 @@ def run_tb07_sidecar_batch(
     work_dir.mkdir(parents=True, exist_ok=True)
 
     prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
-    selected = [s for s in TB07_SIDECAR_SLOT_SPECS if (not families or s["family"] in families)]
+    selected = [s for s in TB07_SIDECAR_SLOT_SPECS if families is None or s["family"] in families]
 
     warmed_specs = [s for s in selected if s["family"] != "A12"]
     restart_specs = [s for s in selected if s["family"] == "A12"]

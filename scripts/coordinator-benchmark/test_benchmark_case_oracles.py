@@ -886,34 +886,24 @@ class BenchmarkCaseOracleControls(unittest.TestCase):
                 ])
             self.assertEqual(rc, 1, "GB05 full_runner.main must return non-zero when divergence_count > 0")
 
-        with self.subTest("gb03_exit_code_and_unavailable_excluded"):
-            fake_gb03_div = {
-                "card": "GB03", "divergence_count": 1, "unavailable_count": 0, "unavailable_slots": [], "slots": [],
-            }
-            with patch.object(gb03_full_runner, "run_gb03_full_sidecar", return_value=fake_gb03_div):
-                rc = gb03_full_runner.main([
-                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb03"),
-                ])
-            self.assertEqual(rc, 1, "GB03 full_runner.main must return non-zero when divergence_count > 0")
-
-            fake_gb03_unavail = {
-                "card": "GB03", "divergence_count": 0, "unavailable_count": 2, "unavailable_slots": ["V06-02", "V06-03"], "slots": [],
-            }
-            with patch.object(gb03_full_runner, "run_gb03_full_sidecar", return_value=fake_gb03_unavail):
-                rc = gb03_full_runner.main([
-                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb03-u"),
-                ])
-            self.assertEqual(rc, 0, "GB03 full_runner.main must exit 0 when only unavailable slots exist and divergence_count == 0")
-
-        with self.subTest("gb06_exit_code_unavailable_only"):
-            fake_gb06_unavail = {
-                "card": "GB06", "divergence_count": 0, "unavailable_count": 1, "unavailable_slots": [{"selector": "W04-03"}],
-            }
-            with patch.object(gb06_full_runner, "run_gb06_full_sidecar", return_value=fake_gb06_unavail):
-                rc = gb06_full_runner.main([
-                    "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / "gb06-u"),
-                ])
-            self.assertEqual(rc, 0, "GB06 full_runner.main must exit 0 when divergence_count == 0 even with unavailable slots")
+        for runner, run_name, slots, passed in (
+            (gb03_full_runner, "run_gb03_full_sidecar", "executed_slots", "passed_slots"),
+            (gb06_full_runner, "run_gb06_full_sidecar", "run_count", "passed_count"),
+        ):
+            healthy = {slots: 2, passed: 2, "unavailable_count": 0, "divergence_count": 0, "wording_invariance_failures": 0}
+            for outcome, observed, expected in (
+                ("every slot passed", {}, 0),
+                ("nothing selected", {slots: 0, passed: 0}, 1),
+                ("one slot not observable", {passed: 1, "unavailable_count": 1}, 1),
+                ("one slot diverged", {passed: 1, "divergence_count": 1}, 1),
+            ):
+                with (
+                    self.subTest(runner=run_name, outcome=outcome),
+                    patch.object(runner, run_name, return_value={**healthy, **observed}),
+                ):
+                    self.assertEqual(runner.main([
+                        "--engine-bin", "/bin/true", "--product-root", str(self.root), "--out-dir", str(self.root / run_name),
+                    ]), expected)
 
         with self.subTest("gb05_repeated_wordings"):
             with self.assertRaises(ValueError):
