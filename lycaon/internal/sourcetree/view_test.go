@@ -98,11 +98,11 @@ func TestFindVisibleLabelsDoesNotExpandFolders(t *testing.T) {
 		if m.Address.Path != wantPath {
 			t.Fatalf("match[%d].Address.Path = %q, want %q", i, m.Address.Path, wantPath)
 		}
-		if m.Rank != int64(i) {
-			t.Fatalf("match[%d].Rank = %d, want %d", i, m.Rank, i)
+		if m.Index != int64(i+1) {
+			t.Fatalf("match[%d].Index = %d, want %d", i, m.Index, i+1)
 		}
-		if len(m.Spans) != 1 || m.Spans[0].Start != 0 || m.Spans[0].End != 5 {
-			t.Fatalf("match[%d].Spans = %+v, want [0,5]", i, m.Spans)
+		if m.From != 0 || m.To != 5 {
+			t.Fatalf("match[%d] span = [%d,%d], want [0,5]", i, m.From, m.To)
 		}
 	}
 	// Verify UTF-16 code unit spans for astral Unicode prefix (😀 is 2 UTF-16 units, 4 UTF-8 bytes).
@@ -115,8 +115,7 @@ func TestFindVisibleLabelsDoesNotExpandFolders(t *testing.T) {
 	testutil.FailErr(t, "read astral revision", err)
 	astralPage, err := findForTest(t, view, t.Context(), rev2.Projection, "\U0001F600-match", 0, 5, false)
 	testutil.FailErr(t, "find astral label", err)
-	if len(astralPage.Matches) != 1 || len(astralPage.Matches[0].Spans) != 1 ||
-		astralPage.Matches[0].Spans[0].Start != 0 || astralPage.Matches[0].Spans[0].End != 8 {
+	if len(astralPage.Matches) != 1 || astralPage.Matches[0].From != 0 || astralPage.Matches[0].To != 8 {
 		t.Fatalf("astral UTF-16 spans = %+v, want 1 match with [0,8]", astralPage.Matches)
 	}
 	subPage, err := findForTest(t, view, t.Context(), rev2.Projection, "match", 0, 20, false)
@@ -125,8 +124,8 @@ func TestFindVisibleLabelsDoesNotExpandFolders(t *testing.T) {
 	for _, m := range subPage.Matches {
 		if m.Address.Path == "\U0001F600-match" {
 			sawAstralSub = true
-			if len(m.Spans) != 1 || m.Spans[0].Start != 3 || m.Spans[0].End != 8 {
-				t.Fatalf("astral prefix UTF-16 span = %+v, want [3,8] (not byte offset 5)", m.Spans)
+			if m.From != 3 || m.To != 8 {
+				t.Fatalf("astral prefix UTF-16 span = [%d,%d], want [3,8] (not byte offset 5)", m.From, m.To)
 			}
 		}
 	}
