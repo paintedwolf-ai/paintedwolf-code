@@ -218,10 +218,6 @@ func New(t testing.TB, options Options) *Fixture {
 	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
 		t.Fatalf("prepare program temp: %v", err)
 	}
-	ports, err := hostprocess.New()
-	if err != nil {
-		t.Fatalf("prepare hostprocess: %v", err)
-	}
 	f = &Fixture{Recorder: recorder, Database: database, Session: session, Dir: dir, ScratchDir: scratchDir, OutputDir: t.TempDir(), Background: background, Boundary: boundary, progress: owner}
 	runtime := &command.ProgramRuntime{
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
