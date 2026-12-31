@@ -67,8 +67,7 @@ LEFT JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = 
 LEFT JOIN worker_result_presentations p ON p.result_id = r.id
 WHERE r.worker_job_id = sqlc.arg(job_id) AND j.parent_session_id = sqlc.arg(parent_session_id);
 
--- A rewound message showed nothing: its result is owed again. A result whose
--- worker was dispatched in the removed range stays settled with that work.
+-- A rewound message showed nothing: its result counts as not presented.
 -- name: DeleteWorkerPresentationsFromSessionOrd :exec
 DELETE FROM worker_result_presentations
 WHERE result_id IN (
@@ -78,8 +77,23 @@ WHERE result_id IN (
     JOIN worker_result_presentations p ON p.result_id = r.id
     JOIN messages m ON m.session_id = j.parent_session_id
     WHERE j.parent_session_id = sqlc.arg(parent_session_id) AND m.ord >= sqlc.arg(ord)
-    GROUP BY p.result_id
-    HAVING MAX(m.id = p.notice_id
-            OR (p.lease_id != '' AND m.worker_job_id = j.id AND m.worker_summary_json != '')) = 1
-       AND COALESCE(MAX(json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id') = j.id), 0) = 0
+      AND (m.id = p.notice_id
+          OR (p.lease_id != '' AND m.worker_job_id = j.id AND m.worker_summary_json != ''))
 );
+
+-- A rewind that removes a round's dispatch also accounts for its result, so
+-- nothing raises it again. An open decision or change still asks for an answer.
+-- name: AccountWorkerResultsFromSessionOrd :exec
+INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at)
+SELECT r.result_id, r.worker_id, sqlc.arg(operation_id), sqlc.arg(accounted_at)
+FROM messages m
+JOIN worker_round_changes r ON r.job_id = json_extract(NULLIF(m.tool_result_json, ''), '$.dispatch.worker_id')
+JOIN worker_jobs j ON j.id = r.job_id AND j.parent_session_id = m.session_id
+LEFT JOIN worker_decisions d ON d.job_id = j.id
+WHERE m.session_id = sqlc.arg(session_id) AND m.ord >= sqlc.arg(ord)
+  AND r.settled_at IS NOT NULL AND r.result_id IS NOT NULL AND d.job_id IS NULL
+  AND NOT (r.file_result AND COALESCE(r.change_state, '') = '')
+ON CONFLICT (result_id) DO UPDATE SET
+    accounted_operation_id = excluded.accounted_operation_id,
+    accounted_at = excluded.accounted_at
+WHERE worker_result_dispositions.accounted_at IS NULL;

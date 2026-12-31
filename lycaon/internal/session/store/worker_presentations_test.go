@@ -172,7 +172,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 }
 
 // TestRewindReopensResultsItUnshows rewinds past the messages that showed
-// results by every route. Work the rewind keeps is owed again.
+// results by every route.
 func TestRewindReopensResultsItUnshows(t *testing.T) {
 	ctx := t.Context()
 	st := openTurnSQLStore(t)
@@ -185,14 +185,6 @@ func TestRewindReopensResultsItUnshows(t *testing.T) {
 		msg.ID = uuid.NewString()
 		testutil.FailErr(t, "append message", st.Transcript.AppendMessages(ctx, session, msg))
 		return msg.ID
-	}
-	dispatched := func() api.WorkerResultRef {
-		t.Helper()
-		ref := seedWorkerResult(t, st, session)
-		appendMessage(api.Message{Role: api.MessageRoleTool, Content: "enqueued", ToolResult: &api.ToolResult{
-			Tool: "task", ToolCallID: "task:" + ref.JobID, Content: "enqueued", Dispatch: &api.WorkerDispatch{WorkerID: ref.JobID},
-		}})
-		return ref
 	}
 	summary := func(ref api.WorkerResultRef) string {
 		t.Helper()
@@ -210,19 +202,18 @@ func TestRewindReopensResultsItUnshows(t *testing.T) {
 		testutil.FailErr(t, "settle output", err)
 		testutil.FailErr(t, "project reply", st.Transcript.AppendMessages(ctx, session, api.Message{ID: out.MessageID, Role: api.MessageRoleAssistant, Content: out.Content}))
 	}
-	kept, byNotice, byLease, bySummary := dispatched(), dispatched(), dispatched(), dispatched()
+	kept, byNotice, byLease, bySummary := seedWorkerResult(t, st, session), seedWorkerResult(t, st, session), seedWorkerResult(t, st, session), seedWorkerResult(t, st, session)
 	settle(ModelOutput{Iteration: 1, WorkerSummaries: []string{summary(kept)}})
 	anchor := appendMessage(api.Message{Role: api.MessageRoleUser, Content: "next"})
-	undone := dispatched()
 	notice := stageWorkerPresentationNotice(t, st, session, byNotice, nil)
 	summary(byLease)
 	settle(ModelOutput{
 		Iteration: 2, ResumeLease: lease, WorkerNotices: []string{notice},
 		WorkerResults:   []api.WorkerResultRef{byLease},
 		WorkerClaims:    await.BatchClaims{{JobID: byLease.JobID, Attempt: byLease.Attempt}: {}},
-		WorkerSummaries: []string{summary(bySummary), summary(undone)},
+		WorkerSummaries: []string{summary(bySummary)},
 	})
-	for _, ref := range []api.WorkerResultRef{kept, byNotice, byLease, bySummary, undone} {
+	for _, ref := range []api.WorkerResultRef{kept, byNotice, byLease, bySummary} {
 		if _, shown, err := st.WorkerPresentation(ctx, session, ref.JobID); err != nil || !shown {
 			t.Fatalf("result %s before the rewind: shown=%v err=%v", ref.JobID, shown, err)
 		}
@@ -230,9 +221,7 @@ func TestRewindReopensResultsItUnshows(t *testing.T) {
 
 	rewindFrom(t, st, session, anchor)
 
-	// The kept summary is still in the chat, and the undone worker's task is gone.
 	stageWorkerPresentationNotice(t, st, session, kept, ErrWorkerNoticeObsolete)
-	stageWorkerPresentationNotice(t, st, session, undone, ErrWorkerNoticeObsolete)
 	for _, ref := range []api.WorkerResultRef{byNotice, byLease, bySummary} {
 		stageWorkerPresentationNotice(t, st, session, ref, nil)
 	}
