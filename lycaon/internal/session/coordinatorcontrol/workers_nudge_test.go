@@ -14,7 +14,6 @@ import (
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watchkind"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,10 +39,10 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 					}
 					w := workeroutcomes.WorkerReading{
 						Key:   workeroutcomes.WorkerRoundKey{WorkerName: "fixer", Ordinal: 1, JobID: job},
-						State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+						State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning,
 					}
 					if job == "job-c" {
-						w.State, w.JobStatus = workerstate.Waiting, api.WorkerStatusPending
+						w.State, w.JobStatus = api.WorkerStateWaiting, api.WorkerStatusPending
 						w.Prerequisite.ActionableFailure = true
 					}
 					return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{w}}, nil

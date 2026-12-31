@@ -905,19 +905,19 @@ func TestDamagedRoundRosterAndWait(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		status      api.WorkerStatus
-		state       workerstate.State
+		state       api.WorkerState
 		op          workerstate.Operation
 		interrupt   workeroutcomes.WaitInterruptReason
 		open, slots int
 	}{
-		{"running", api.WorkerStatusRunning, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
-		{"approval", api.WorkerStatusRunning, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
-		{"parked", api.WorkerStatusWaiting, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 0},
-		{"asking", api.WorkerStatusHeld, workerstate.Asking, workerstate.OpAnswer, workeroutcomes.WaitInterruptDecision, 1, 0},
-		{"held", api.WorkerStatusHeld, workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptInstructions, 1, 0},
-		{"queued", api.WorkerStatusPending, workerstate.Recovering, workerstate.OpCancel, workeroutcomes.WaitInterruptInstructions, 1, 0},
-		{"settled", api.WorkerStatusRunning, workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
-		{"absent", "", workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+		{"running", api.WorkerStatusRunning, api.WorkerStateWorking, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"approval", api.WorkerStatusRunning, api.WorkerStateWorking, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"parked", api.WorkerStatusWaiting, api.WorkerStateWorking, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 0},
+		{"asking", api.WorkerStatusHeld, api.WorkerStateAsking, workerstate.OpAnswer, workeroutcomes.WaitInterruptDecision, 1, 0},
+		{"held", api.WorkerStatusHeld, api.WorkerStateRecovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"queued", api.WorkerStatusPending, api.WorkerStateRecovering, workerstate.OpCancel, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"settled", api.WorkerStatusRunning, api.WorkerStateRecovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+		{"absent", "", api.WorkerStateRecovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLifecycleFixture(t)
@@ -1003,7 +1003,7 @@ func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
 					t.Fatalf("rows=%+v omitted=%d", rows, omitted)
 				}
 				row := rows[0]
-				if row["name"] != blocked.Name || row["state"] != string(workerstate.Recovering) || row["reason"] != strings.ReplaceAll(string(workerstate.ReasonUnreadable), "_", " ") {
+				if row["name"] != blocked.Name || row["state"] != string(api.WorkerStateRecovering) || row["reason"] != strings.ReplaceAll(string(workerstate.ReasonUnreadable), "_", " ") {
 					t.Fatalf("blocked worker not reported: %+v", rows)
 				}
 				if beforeStop && row["result_handle"] != prior {

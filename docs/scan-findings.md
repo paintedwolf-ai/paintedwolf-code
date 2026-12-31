@@ -56,7 +56,7 @@ A full pass can cover several folders. Each scan and its links to the requesting
 
 Deltas never block anyone: no tool waits on one, no edit is held, and no turn is gated. A delta compares each changed file as the base held it and as it is now, and records what the change introduced or fixed as history. History needs a base: without one, or under incomplete coverage, comparison is unavailable rather than inventing fixes. When the execution identity moves (rules, engine bytes), deltas keep running but report that the full pass behind them is stale until the next one completes.
 
-The board and workflow show scan summaries and freshness. Workers see only the folders, paths and counts their scan tools can read. Workflow evidence separates visible bound scan IDs from completed scans a worker can query. The scan list reports when more results are visible.
+The board and workflow show scan summaries and freshness. Scan records follow files: a session or worker sees the scans of exactly the folders and paths whose files it may read, whichever folder it works in. Workflow evidence separates visible bound scan IDs from completed scans a worker can query. The scan list reports when more results are visible.
 
 An isolated worker scans its active branch folder, including when it omits paths. The record keeps the worker, round and original folder identity. The worker and its coordinator can read it by ID under that folder’s current rules after landing. It contributes no project findings, freshness or comparison baseline.
 

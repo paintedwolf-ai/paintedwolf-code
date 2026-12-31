@@ -167,7 +167,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 	testutil.FailErr(t, "build roster", err)
 
 	b := rowByName(t, roster, "builder")
-	if b.State != workerstate.Delivered || b.Result == nil || b.Result.Handle != "result-job-b1" || b.Result.Disposition != "open" {
+	if b.State != api.WorkerStateDelivered || b.Result == nil || b.Result.Handle != "result-job-b1" || b.Result.Disposition != "open" {
 		t.Fatalf("builder row = %+v", b)
 	}
 	if !slices.Equal(b.Changed.Shown, []string{"src/a.go"}) || !slices.Equal(b.Read.Shown, []string{"src/a.go", "src/b.go"}) {
@@ -177,7 +177,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 		t.Fatalf("builder about = %q", b.About)
 	}
 	a := rowByName(t, roster, "asker")
-	if a.State != workerstate.Asking || a.Question != "Which parser?" {
+	if a.State != api.WorkerStateAsking || a.Question != "Which parser?" {
 		t.Fatalf("asker row = %+v", a)
 	}
 	if roster.Rows[0].Name != "asker" {
@@ -682,9 +682,9 @@ func TestADamagedJobLeavesOtherWorkersListed(t *testing.T) {
 		earlier bool
 		want    workerstate.View
 	}{
-		{name: "running", want: workerstate.View{State: workerstate.Working, Reason: workerstate.ReasonUnreadable}},
-		{name: "settled", settled: true, want: workerstate.View{State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable}},
-		{name: "earlier round", settled: true, earlier: true, want: workerstate.View{State: workerstate.Working}},
+		{name: "running", want: workerstate.View{State: api.WorkerStateWorking, Reason: workerstate.ReasonUnreadable}},
+		{name: "settled", settled: true, want: workerstate.View{State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable}},
+		{name: "earlier round", settled: true, earlier: true, want: workerstate.View{State: api.WorkerStateWorking}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -706,7 +706,7 @@ func TestADamagedJobLeavesOtherWorkersListed(t *testing.T) {
 				t.Errorf("damaged worker = %s (%s), want %s (%s)", got.State, got.Reason, tc.want.State, tc.want.Reason)
 			}
 			for _, name := range []string{"first", "third"} {
-				if got := rowByName(t, roster, name); got.State != workerstate.Delivered || !slices.Equal(got.Changed.Shown, []string{name + ".go"}) || len(got.ResultOps) == 0 {
+				if got := rowByName(t, roster, name); got.State != api.WorkerStateDelivered || !slices.Equal(got.Changed.Shown, []string{name + ".go"}) || len(got.ResultOps) == 0 {
 					t.Errorf("worker beside a damaged one = %+v", got)
 				}
 			}

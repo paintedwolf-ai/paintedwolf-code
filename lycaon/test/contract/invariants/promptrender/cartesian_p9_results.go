@@ -14,11 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
 type p9OpCase struct {
-	state workerstate.State
+	state api.WorkerState
 	ops   []workerstate.Operation
 }
 
@@ -30,11 +31,11 @@ func p9TurnStateMatrixInputs(reader prompts.Reader) []inject.TurnStateInjectInpu
 	var opCases []p9OpCase
 	workerVariants := []struct {
 		facts workerstate.Facts
-		state workerstate.State
+		state api.WorkerState
 	}{
-		{workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: true}}, workerstate.Delivered},
-		{workerstate.Facts{Latest: &workerstate.Round{}}, workerstate.Working},
-		{workerstate.Facts{Latest: &workerstate.Round{DecisionPending: true}}, workerstate.Asking},
+		{workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: true}}, api.WorkerStateDelivered},
+		{workerstate.Facts{Latest: &workerstate.Round{}}, api.WorkerStateWorking},
+		{workerstate.Facts{Latest: &workerstate.Round{DecisionPending: true}}, api.WorkerStateAsking},
 	}
 	for _, wv := range workerVariants {
 		for _, change := range workerstate.AllResultChangeValues() {

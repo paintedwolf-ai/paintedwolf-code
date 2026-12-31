@@ -36,7 +36,7 @@ type Row struct {
 	Agent                  string
 	ScopeMode              string
 	WorkspaceState         api.WorkerRosterWorkspaceState
-	State                  workerstate.State
+	State                  api.WorkerState
 	Reason                 workerstate.Reason
 	StateLabel             string
 	DispositionLabel       string
@@ -156,7 +156,7 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 // every open worker, plus any closed worker whose derived view still admits a
 // change decision (open or shelved changes).
 func listedOnRoster(view workerstate.View) bool {
-	if view.State != workerstate.Closed {
+	if view.State != api.WorkerStateClosed {
 		return true
 	}
 	return view.Admits(workerstate.OpPromote) || view.Admits(workerstate.OpReject) || view.Admits(workerstate.OpShelve)
@@ -260,20 +260,20 @@ func unreadableRow(w workerrecords.Worker) Row {
 
 // attentionRanks orders the states by how much they need the coordinator, the
 // most urgent first.
-var attentionRanks = map[workerstate.State]int{
-	workerstate.Asking: 0, workerstate.Recovering: 1, workerstate.Failed: 2, workerstate.Delivered: 3, workerstate.Closed: 4,
-	workerstate.Working: 5, workerstate.Waiting: 6, workerstate.Planned: 7, workerstate.Idle: 8,
+var attentionRanks = map[api.WorkerState]int{
+	api.WorkerStateAsking: 0, api.WorkerStateRecovering: 1, api.WorkerStateFailed: 2, api.WorkerStateDelivered: 3, api.WorkerStateClosed: 4,
+	api.WorkerStateWorking: 5, api.WorkerStateWaiting: 6, api.WorkerStatePlanned: 7, api.WorkerStateIdle: 8,
 }
 
 // AttentionRank returns the roster's attention rank for a listed worker state,
 // or (0, false) when state is not in the roster order.
-func AttentionRank(s workerstate.State) (int, bool) {
+func AttentionRank(s api.WorkerState) (int, bool) {
 	rank, ok := attentionRanks[s]
 	return rank, ok
 }
 
 // priority orders states by how much they need the coordinator.
-func priority(s workerstate.State) int {
+func priority(s api.WorkerState) int {
 	if rank, ok := AttentionRank(s); ok {
 		return rank
 	}
@@ -325,7 +325,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		return Row{}, err
 	}
 	row.About = about
-	if row.State == workerstate.Asking && s.Reader.Decisions != nil && w.ChildSessionID != "" {
+	if row.State == api.WorkerStateAsking && s.Reader.Decisions != nil && w.ChildSessionID != "" {
 		req, ok, err := s.Reader.Decisions.Get(ctx, w.ChildSessionID)
 		if err != nil {
 			return Row{}, err
@@ -452,7 +452,7 @@ func latestActivityAt(snap workerops.Snapshot) string {
 	return best
 }
 
-func stateLabel(state workerstate.State, reason workerstate.Reason) string {
+func stateLabel(state api.WorkerState, reason workerstate.Reason) string {
 	base := strings.ReplaceAll(string(state), "_", " ")
 	if reason == "" {
 		return base

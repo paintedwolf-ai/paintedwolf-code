@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,14 +55,14 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 		return func(t *testing.T, f *endingFixture) string {
 			f.workers.Workers = []workeroutcomes.WorkerReading{{
 				Key:   workeroutcomes.WorkerRoundKey{WorkerID: "worker-1", WorkerName: "builder", Ordinal: 1, JobID: "job-1"},
-				State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+				State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning,
 			}}
 			return arm(t, f)
 		}
 	}
 	aWorkerFinishes := func(t *testing.T, f *endingFixture) {
 		round := &f.workers.Workers[0]
-		round.State, round.JobStatus = workerstate.Delivered, api.WorkerStatusComplete
+		round.State, round.JobStatus = api.WorkerStateDelivered, api.WorkerStatusComplete
 		round.DeliveryOutstanding, f.finished = true, true
 		f.workers.PendingDeliveryJobs = []string{round.Key.JobID}
 		f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), endingSession, "job-1", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})

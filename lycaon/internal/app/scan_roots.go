@@ -130,7 +130,7 @@ func (r scanRoots) scope(ctx context.Context, tctx tools.ToolContext, rootID, ep
 		return scanrecords.RootScope{}, false
 	}
 	attached := slices.IndexFunc(p.Roots, func(root project.Root) bool { return root.ID == rootID && root.Kind != project.RootKindOutside })
-	bound := slices.IndexFunc(tctx.Source.Roots, func(ref projectroot.RootRef) bool { return ref.ID == rootID && !ref.Outside })
+	bound := slices.IndexFunc(tctx.Source.Roots, func(ref projectroot.RootRef) bool { return ref.ID == rootID && folderVisible(ref) })
 	if attached < 0 || bound < 0 {
 		return scanrecords.RootScope{}, false
 	}
@@ -178,6 +178,13 @@ func scanRootReadable(host *toolhost.Runtime, tctx tools.ToolContext, root proje
 	}
 }
 
+// folderVisible reports whether a session may read the scan records of one of
+// its folders, which is whether its file tools may read there. A worker's own
+// folder is where its bare paths start and limits neither.
+func folderVisible(folder projectroot.RootRef) bool {
+	return !folder.Outside && strings.TrimSpace(folder.ID) != "" && strings.TrimSpace(folder.Path) != "" && !confine.PathObservationRestricted(folder.Path)
+}
+
 // visible reports whether a session may read the folder rootID at all.
 func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -192,19 +199,12 @@ func (r scanRoots) visible(ctx context.Context, sessionID, rootID string) (bool,
 	if err != nil {
 		return false, err
 	}
-	// Worker/child sessions pinned to a specific workspace root cannot
-	// claim visibility of sibling roots outside their assignment.
-	if sess.ParentSessionID != "" && strings.TrimSpace(sess.WorkspaceRootID) != "" && strings.TrimSpace(sess.WorkspaceRootID) != rootID {
-		return false, nil
-	}
 	refs, err := r.manager.Workspace.Roots(ctx, sess)
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool {
-		return ref.ID == rootID && !ref.Outside && strings.TrimSpace(ref.Path) != ""
-	})
-	if i < 0 || confine.PathObservationRestricted(refs[i].Path) {
+	i := slices.IndexFunc(refs, func(ref projectroot.RootRef) bool { return ref.ID == rootID && folderVisible(ref) })
+	if i < 0 {
 		return false, nil
 	}
 	if r.host == nil || r.host.Boundary == nil {
@@ -264,27 +264,18 @@ func (r scanRoots) sessionScope(ctx context.Context, tctx tools.ToolContext) (sc
 		}
 	}
 	if r.projects != nil {
-		p, err := r.projects.Get(ctx, scope.ProjectID)
-		if errors.Is(err, project.ErrNotFound) {
+		if _, err := r.projects.Get(ctx, scope.ProjectID); errors.Is(err, project.ErrNotFound) {
 			return scope, nil
-		}
-		if err != nil {
+		} else if err != nil {
 			return scope, err
 		}
-		for _, root := range p.Roots {
-			if root.Kind == project.RootKindOutside || strings.TrimSpace(root.Path) == "" {
-				continue
-			}
-			pathScope, err := scanRootReadable(r.host, tctx, projectroot.RootRef{ID: root.ID, Path: root.Path})(ctx)
-			if err != nil {
-				return scope, err
-			}
-			scope.Folders = append(scope.Folders, scanfindings.InventoryScope{
-				RootPath:   scanRootPath(root.Path),
-				Readable:   pathScope.Readable,
-				Restricted: pathScope.Restricted,
-			})
-		}
+	}
+	caller, err := r.toolScope(ctx, tctx)
+	if err != nil {
+		return scope, err
+	}
+	for _, folder := range caller.Folders {
+		scope.Folders = append(scope.Folders, folder.Inventory)
 	}
 	scope.Authorized = true
 	return scope, nil
@@ -299,12 +290,6 @@ func (r scanRoots) toolScope(ctx context.Context, tctx tools.ToolContext) (scant
 		ProjectID: strings.TrimSpace(tctx.Identity.ProjectID),
 	}
 	for _, ref := range tctx.Source.Roots {
-		if tctx.Identity.ParentSessionID != "" && tctx.Source.ActiveRootID != "" && ref.ID != tctx.Source.ActiveRootID {
-			continue
-		}
-		if ref.Outside || strings.TrimSpace(ref.ID) == "" {
-			continue
-		}
 		rootScope, ok := r.scope(ctx, tctx, ref.ID, "")
 		if !ok {
 			continue

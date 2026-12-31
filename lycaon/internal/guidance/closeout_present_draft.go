@@ -33,7 +33,7 @@ func PresentCloseoutMarkdown(draft CloseoutDraft, resolved DraftCitationResoluti
 			if accepted {
 				return citationmd.Rendition{Keep: true}
 			}
-			return citationmd.Rendition{Text: citationmd.RejectedLabel(*o.Link)}
+			return citationmd.Rendition{Text: citationmd.RejectedLabel(o)}
 		case citationmd.KindArtifact, citationmd.KindRepair:
 		}
 		return citationmd.Rendition{}

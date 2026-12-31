@@ -48,7 +48,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -357,7 +356,7 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 		Workers: []workeroutcomes.WorkerReading{
 			{
 				Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w-1", WorkerName: "rev-ask", JobID: "job-ask"},
-				State:           workerstate.Asking,
+				State:           api.WorkerStateAsking,
 				DecisionPending: true,
 			},
 		},
@@ -374,8 +373,8 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
 	}
 	reading.Workers = []workeroutcomes.WorkerReading{
-		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "q"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
-		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "r"}, State: workerstate.Working},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "q"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "r"}, State: api.WorkerStateWorking},
 	}
 	snap, err = lookupCoordinatorWatchState(b, t.Context(), parent.ID)
 	testutil.FailErr(t, "blocked snapshot", err)

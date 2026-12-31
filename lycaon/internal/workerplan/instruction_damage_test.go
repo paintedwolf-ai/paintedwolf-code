@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestDamagedPlanDoesNotLoseCriteriaOrAdmitItsWorker(t *testing.T) {
@@ -58,7 +59,7 @@ func TestDamagedPlanDoesNotLoseCriteriaOrAdmitItsWorker(t *testing.T) {
 	visible := false
 	for i, row := range roster.Rows {
 		if row.WorkerID == w.ID {
-			visible = row.State == workerstate.Recovering && row.Reason == workerstate.ReasonUnreadable && row.LatestJobID == "" && roster.Vars()[i]["reason"] == "instructions unreadable"
+			visible = row.State == api.WorkerStateRecovering && row.Reason == workerstate.ReasonUnreadable && row.LatestJobID == "" && roster.Vars()[i]["reason"] == "instructions unreadable"
 		}
 	}
 	if !visible {

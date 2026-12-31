@@ -36,7 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WireGroundingAndFindings wires grounding coordinators, progress, visual, and decision tools.
@@ -301,10 +301,10 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ApprovalWait: reader.ApprovalWait,
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
-		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
+		return roster.Reader.CountState(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
-		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
+		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), api.WorkerStateDelivered)
 	})
 	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
 		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), workerops.AffordanceScope{

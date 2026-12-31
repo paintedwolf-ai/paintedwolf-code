@@ -45,7 +45,6 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"view_image", policycode.ImageCorrupted},
 		{"view_image", policycode.ImageDimensionsExceeded},
 		{"command", policycode.HostApprovalPlanInvalid},
-		{"verify", policycode.HostApprovalPlanInvalid},
 		{"page_open", policycode.HostApprovalPlanInvalid},
 		{"http_request", policycode.HostApprovalPlanInvalid},
 		{"read", policycode.HostApprovalPlanInvalid},

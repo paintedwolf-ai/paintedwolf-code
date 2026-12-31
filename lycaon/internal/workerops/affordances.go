@@ -158,7 +158,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		if err != nil {
 			return SessionAffordances{}, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if snap.View.State == api.WorkerStateClosed {
 			if snap.Facts.OpenChanges && snap.View.Admits(workerstate.OpHistory) {
 				aff.WorkerHistory = true
 			}
@@ -181,7 +181,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 				aff.WorkerHistory = true
 			}
 		}
-		if snap.View.State == workerstate.Working || snap.View.State == workerstate.Asking {
+		if snap.View.State == api.WorkerStateWorking || snap.View.State == api.WorkerStateAsking {
 			aff.Wait = true
 		}
 		open, err := r.workerHasOpenWork(ctx, snap, scope)
@@ -202,11 +202,11 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 
 func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope AffordanceScope) (bool, error) {
 	switch snap.View.State {
-	case workerstate.Working, workerstate.Delivered:
+	case api.WorkerStateWorking, api.WorkerStateDelivered:
 		return true, nil
-	case workerstate.Planned, workerstate.Waiting, workerstate.Asking, workerstate.Recovering, workerstate.Closed:
+	case api.WorkerStatePlanned, api.WorkerStateWaiting, api.WorkerStateAsking, api.WorkerStateRecovering, api.WorkerStateClosed:
 		return false, nil
-	case workerstate.Failed, workerstate.Idle:
+	case api.WorkerStateFailed, api.WorkerStateIdle:
 		// The host asks the coordinator to act on this worker, whatever the
 		// current request is about.
 		if latest, ok := snap.Latest(); ok {
@@ -231,7 +231,7 @@ func (r Reader) workerHasOpenWork(ctx context.Context, snap Snapshot, scope Affo
 		}
 		// Plan-free continuation: preserve acknowledged partial/blocked, failed
 		// round without report, or an explicitly resumed assignment.
-		if snap.View.State == workerstate.Failed || scope.ResumedAssignment {
+		if snap.View.State == api.WorkerStateFailed || scope.ResumedAssignment {
 			return true, nil
 		}
 		if snap.Facts.OpenChanges {

@@ -193,6 +193,7 @@ func TestOnlyApprovedModulesAreReadable(t *testing.T) {
 		for _, query := range []string{
 			"SELECT * FROM " + name, "SELECT count(*) FROM " + name, "SELECT other.* FROM main." + strings.ToUpper(name) + " AS other",
 			"SELECT * FROM through", "SELECT EXISTS(SELECT 1 FROM " + name + ")",
+			"WITH " + name + " AS (SELECT 1 AS n) SELECT count(*) FROM through",
 		} {
 			if compile(query) == nil {
 				t.Errorf("admitted %q", query)
@@ -206,6 +207,13 @@ func TestOnlyApprovedModulesAreReadable(t *testing.T) {
 				t.Errorf("refused the agent's own table %q: %v", query, err)
 			}
 		}
+		_, err = c.ExecContext(ctx, "DROP TABLE main."+name+"; CREATE TEMP TABLE "+name+"(own)")
+		testutil.FailErr(t, "create own TEMP "+name, err)
+		if query := "SELECT count(*) FROM temp." + name + ", main." + name; compile(query) == nil {
+			t.Errorf("admitted %q", query)
+		}
+		_, err = c.ExecContext(ctx, "DROP TABLE temp."+name)
+		testutil.FailErr(t, "drop own TEMP "+name, err)
 	}
 	if refused == 0 {
 		t.Fatal("this SQLite build reports no unapproved module")

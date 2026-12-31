@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WaitReports holds the whole-set wait messages loaded with the worker configuration.
@@ -76,14 +77,14 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 	p.workers = r.Workers
 	for _, w := range r.Workers {
 		switch w.State {
-		case workerstate.Working:
+		case api.WorkerStateWorking:
 			// Active work (running, queued, approval wait, parked) is always
 			// outstanding; a publishing exclusion cannot erase an active round.
 			p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
-		case workerstate.Asking:
+		case api.WorkerStateAsking:
 			p.AskingWorkers = append(p.AskingWorkers, w.Key)
 			p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
-		case workerstate.Waiting:
+		case api.WorkerStateWaiting:
 			if w.Reason == workerstate.ReasonRunPaused {
 				p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
 				break
@@ -93,12 +94,12 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
 				p.ActionableDependents = append(p.ActionableDependents, w.Key)
 			}
-		case workerstate.Recovering:
+		case api.WorkerStateRecovering:
 			if w.blockedByInstructions() {
 				p.BlockedByInstructions = append(p.BlockedByInstructions, w.Key)
 				p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
 			}
-		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Closed:
+		case api.WorkerStatePlanned, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed, api.WorkerStateClosed:
 		}
 	}
 
@@ -178,7 +179,7 @@ func (p WholeSetProjection) NamedCompletion(names []string, eventName, eventJob 
 		return ""
 	}
 	for _, w := range p.workers {
-		if w.Key.JobID == "" || !w.JobStatus.IsTerminal() || w.State == workerstate.Working || w.DeliveryOutstanding {
+		if w.Key.JobID == "" || !w.JobStatus.IsTerminal() || w.State == api.WorkerStateWorking || w.DeliveryOutstanding {
 			continue
 		}
 		if h := w.Key.waitHandle(); slices.Contains(names, h) && !slices.Contains(p.OutstandingDeliveryJobs, w.Key.JobID) {

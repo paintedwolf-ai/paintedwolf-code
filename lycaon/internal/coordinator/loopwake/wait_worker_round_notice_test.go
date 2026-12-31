@@ -7,14 +7,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runningStandalone(job string) workeroutcomes.ParentReading {
 	return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{{
 		Key:   workeroutcomes.WorkerRoundKey{WorkerID: job, JobID: job},
-		State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+		State: api.WorkerStateWorking, JobStatus: api.WorkerStatusRunning,
 	}}}
 }
 

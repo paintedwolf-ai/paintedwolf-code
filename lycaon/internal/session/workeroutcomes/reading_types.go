@@ -103,7 +103,7 @@ type WorkerReading struct {
 	ScopeMode           api.TaskScopeMode
 	Isolated            bool
 	Role                workerstate.Role
-	State               workerstate.State
+	State               api.WorkerState
 	Reason              workerstate.Reason
 	Ops                 []workerstate.Operation
 	JobStatus           api.WorkerStatus

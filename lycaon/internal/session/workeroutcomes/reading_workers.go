@@ -199,7 +199,7 @@ func buildJobWorkerReading(
 func (wr *WorkerReading) applyState(s Observation) {
 	wr.Role = s.Facts.Role
 	wr.State, wr.Reason, wr.Ops = s.View.State, s.View.Reason, s.View.Ops
-	wr.Closed = wr.State == workerstate.Closed
+	wr.Closed = wr.State == api.WorkerStateClosed
 	wr.RecoveryRequired = s.Facts.Recovery != workerstate.NoRecovery
 	wr.OpenDecision = s.OpenDecision
 	wr.Planned = s.Facts.Planned

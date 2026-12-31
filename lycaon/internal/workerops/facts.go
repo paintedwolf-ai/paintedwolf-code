@@ -261,7 +261,7 @@ func (r Reader) LatestResultJob(ctx context.Context, actor workerrecords.Actor, 
 }
 
 // CountState counts the actor's session's workers in state.
-func (r Reader) CountState(ctx context.Context, actor workerrecords.Actor, state workerstate.State) (int, error) {
+func (r Reader) CountState(ctx context.Context, actor workerrecords.Actor, state api.WorkerState) (int, error) {
 	ids, err := r.StateResultJobIDs(ctx, actor, state)
 	if err != nil {
 		return 0, err
@@ -271,7 +271,7 @@ func (r Reader) CountState(ctx context.Context, actor workerrecords.Actor, state
 
 // StateResultJobIDs returns the latest result job ID (or worker ID when no round
 // job ID exists) for each worker of actor's session currently in state.
-func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor, state workerstate.State) ([]string, error) {
+func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor, state api.WorkerState) ([]string, error) {
 	workers, err := r.Records.Workers(ctx, actor)
 	if err != nil {
 		return nil, err

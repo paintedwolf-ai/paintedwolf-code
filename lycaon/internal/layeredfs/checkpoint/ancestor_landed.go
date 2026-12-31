@@ -25,7 +25,8 @@ type UndonePathSuffix struct {
 // contributions (oldest to newest) against the live target. If the newest result still stands
 // (including when the chain cancels out), or the target cannot be read to tell, nothing is
 // returned for that path. Otherwise it finds the latest matching earlier base using the changed
-// fields and returns the composed suffix taken back after that state, plus exact target observations for preview revalidation.
+// fields and returns the composed suffix taken back after that state, plus exact target
+// observations for preview revalidation.
 func (pr *Promoter) ObserveUndonePathHistory(histories [][]ManifestEntry) (map[layeredfs.QualifiedPath]UndonePathSuffix, map[string]TargetObservation, error) {
 	pr.targets.holdRoots()
 	defer pr.targets.releaseRoots()

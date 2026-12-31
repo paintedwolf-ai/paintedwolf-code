@@ -186,7 +186,7 @@ func (h *wholeSetHarness) callWait(args map[string]any) (WaitToolResult, error) 
 func parkedWorkerReading(parentID, name, jobID string) workeroutcomes.WorkerReading {
 	return workeroutcomes.WorkerReading{
 		Key:       workeroutcomes.WorkerRoundKey{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parentID, WorkerID: "w-" + name, WorkerName: name, Ordinal: 1, JobID: jobID},
-		State:     workerstate.Working,
+		State:     api.WorkerStateWorking,
 		Reason:    workerstate.ReasonParked,
 		JobStatus: api.WorkerStatusWaiting,
 		Parked:    true,
@@ -196,7 +196,7 @@ func parkedWorkerReading(parentID, name, jobID string) workeroutcomes.WorkerRead
 func idleWorkerReading(parentID, name, jobID, outcome string) workeroutcomes.WorkerReading {
 	return workeroutcomes.WorkerReading{
 		Key:           workeroutcomes.WorkerRoundKey{ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parentID, WorkerID: "w-" + name, WorkerName: name, Ordinal: 1, JobID: jobID},
-		State:         workerstate.Idle,
+		State:         api.WorkerStateIdle,
 		JobStatus:     api.WorkerStatusComplete,
 		OutcomeStatus: outcome,
 		Accounted:     true,
@@ -234,7 +234,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 				parkedWorkerReading(h.sessionID, "rev-parked", "job-parked"),
 				{
 					Key:             workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-ask", WorkerName: "rev-ask", Ordinal: 1, JobID: "job-ask"},
-					State:           workerstate.Asking,
+					State:           api.WorkerStateAsking,
 					DecisionPending: true,
 				},
 			},
@@ -264,7 +264,7 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 			Workers: []workeroutcomes.WorkerReading{
 				{
 					Key:   workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-dep", WorkerName: "consumer-1", Ordinal: 1, JobID: "job-dep"},
-					State: workerstate.Waiting,
+					State: api.WorkerStateWaiting,
 					Prerequisite: workeroutcomes.PrerequisiteState{
 						Held:              true,
 						HasActiveProducer: false,
@@ -757,7 +757,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 		Workers: []workeroutcomes.WorkerReading{
 			{
 				Key:             workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-ask", WorkerName: "rev-ask", Ordinal: 1, JobID: "job-ask"},
-				State:           workerstate.Asking,
+				State:           api.WorkerStateAsking,
 				DecisionPending: true,
 			},
 		},
@@ -833,8 +833,8 @@ func TestUnreadableInstructionsInterruptWholeSetWait(t *testing.T) {
 			ctx := t.Context()
 			args := map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}, "timeout_ms": 60000}
 			read := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "queued"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
-				{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "running"}, State: workerstate.Working},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "queued"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "running"}, State: api.WorkerStateWorking},
 			}}
 			h.setReading(read, nil)
 			var winner awaitstore.Condition
@@ -904,13 +904,13 @@ func TestWaitSelectionAcrossWorkerTransitions(t *testing.T) {
 					want := string(workeroutcomes.WaitInterruptInstructions)
 					switch disposition {
 					case "damaged":
-						reader.State, reader.Reason, reader.Queued, reader.JobStatus = workerstate.Recovering, workerstate.ReasonUnreadable, true, api.WorkerStatusPending
+						reader.State, reader.Reason, reader.Queued, reader.JobStatus = api.WorkerStateRecovering, workerstate.ReasonUnreadable, true, api.WorkerStatusPending
 					case "prerequisite":
-						reader.State, reader.JobStatus = workerstate.Waiting, api.WorkerStatusHeld
+						reader.State, reader.JobStatus = api.WorkerStateWaiting, api.WorkerStatusHeld
 						reader.Prerequisite = workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}
 						want = string(workeroutcomes.WaitInterruptPrerequisiteAction)
 					case "decision":
-						reader.State, reader.JobStatus = workerstate.Asking, api.WorkerStatusHeld
+						reader.State, reader.JobStatus = api.WorkerStateAsking, api.WorkerStatusHeld
 						want = workerDecisionNeededKind
 					case "finished":
 						want = string(WaitTriggerNextWorkerDone)
@@ -1001,8 +1001,8 @@ func TestNamedWaitUsesOnlyItsCurrentRound(t *testing.T) {
 	judge(nil, string(WaitTriggerNextWorkerDone))
 	judge(&waitMatchInput{hasGeneration: true, Worker: "reader", CompletingJobID: "old"}, "")
 	read.Workers = []workeroutcomes.WorkerReading{
-		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "other"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
-		{Key: reader.Key, State: workerstate.Waiting, Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "other"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+		{Key: reader.Key, State: api.WorkerStateWaiting, Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}},
 	}
 	judge(nil, string(workeroutcomes.WaitInterruptPrerequisiteAction))
 }
@@ -1028,7 +1028,7 @@ func TestWorkerWaitBeforeWriterDispatch(t *testing.T) {
 				}
 				r := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), CoordinatorSessionID: h.sessionID, ProjectID: h.projectID}
 				if tc.worker {
-					r.Workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "blocked"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true}}
+					r.Workers = []workeroutcomes.WorkerReading{{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "blocked"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true}}
 				}
 				h.setReading(r, nil)
 				got := "parked"

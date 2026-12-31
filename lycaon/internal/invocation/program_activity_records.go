@@ -119,6 +119,8 @@ func recordsFound(statements []api.CommandDatabaseStatement) *api.ActionFact {
 			fact.Medium += int(n)
 		case api.FindingLevelLow:
 			fact.Low += int(n)
+		case api.FindingLevelInfo, api.FindingLevelUnknown:
+			// Counted only in the total.
 		}
 	}
 	return fact

@@ -51,7 +51,7 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID, Recovery: snap.Facts.Recovery}
 	// Work on a closed worker goes on in a new one, which can build only on open changes.
-	closed := snap.View.State == workerstate.Closed
+	closed := snap.View.State == api.WorkerStateClosed
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
 		change := snap.RoundChange(round)
@@ -131,7 +131,7 @@ type Receipt struct {
 	ChildSessionID string                    `json:"-"`
 	Worker         string                    `json:"worker"`
 	Outcome        api.WorkerInstructOutcome `json:"outcome"`
-	State          workerstate.State         `json:"state"`
+	State          api.WorkerState           `json:"state"`
 	Round          int64                     `json:"round,omitempty"`
 	JobID          string                    `json:"-"`
 	AgentType      string                    `json:"-"`
@@ -223,7 +223,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	w, view := snap.Worker, snap.View
 	// Known rosters omit closed workers, so check closure before round membership.
-	if view.State == workerstate.Closed && (in.RoundCheck == RoundCheckExact || in.RoundCheck == RoundCheckAbsent) {
+	if view.State == api.WorkerStateClosed && (in.RoundCheck == RoundCheckExact || in.RoundCheck == RoundCheckAbsent) {
 		return Receipt{}, refusal(snap, workerstate.OpInstruct)
 	}
 	if err := s.validateObservedRound(ctx, snap, in); err != nil {
@@ -255,7 +255,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	} else {
 		in.AgentType = ""
 	}
-	if view.State == workerstate.Working {
+	if view.State == api.WorkerStateWorking {
 		m, err := s.Reader.Records.AppendMessage(ctx, actor, op, w.ID, workerrecords.MessageSpec{
 			Body:     in.Instructions,
 			Goal:     in.Goal,
@@ -330,7 +330,7 @@ func answeredResult(snap Snapshot) string {
 func (s *Service) started(actor workerrecords.Actor, w workerrecords.Worker, start workerrecords.RoundReceipt) Receipt {
 	s.accounted(actor.SessionID, start.AccountedJob)
 	return Receipt{
-		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal,
+		Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: api.WorkerStateWorking, Round: start.Ordinal,
 		WorkerID: start.WorkerID, JobID: start.JobID, ChildSessionID: start.ChildSessionID, AgentType: start.AgentType, InstructionSeq: start.InstructionSeq, Accounted: start.Accounted,
 	}
 }
@@ -340,7 +340,7 @@ func (s *Service) started(actor workerrecords.Actor, w workerrecords.Worker, sta
 func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerrecords.MessageReceipt) Receipt {
 	s.askForReadyWaits(ctx)
 	return Receipt{
-		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal,
+		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: api.WorkerStateWorking, Round: m.RoundOrdinal,
 		WorkerID: m.WorkerID, JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
 	}
 }

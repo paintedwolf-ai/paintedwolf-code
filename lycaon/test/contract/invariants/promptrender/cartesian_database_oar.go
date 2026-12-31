@@ -75,7 +75,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 				if variant.required != "" {
 					cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 				}
-				if variant.kind == shell.RecordsNotAvailable {
+				if variant.kind == shell.RecordsNotAvailable && variant.refusal == nil {
 					_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
 					if unavailable == nil {
 						return fmt.Errorf("%s: the worker may read this relation", variant.relation)
@@ -140,7 +140,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					calls, _ := cell.Reach.Sequence(ctx, toolreach.Call{Tool: tool})
 					for _, call := range calls {
 						if !slices.ContainsFunc(obs.NextCalls, func(next toolreach.Call) bool { return next.Tool == call.Tool }) {
-							return fmt.Errorf("%s: the refusal does not lead to %s", label, call.Tool)
+							return fmt.Errorf("%s: the refusal does not lead to %s: %+v", label, call.Tool, obs)
 						}
 					}
 					want += len(calls)
