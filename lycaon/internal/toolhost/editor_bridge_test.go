@@ -322,7 +322,8 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 						t.Fatalf("expected typed RevisionConflictError, got %T: %v", err, err)
 					}
 					if conflictErr.Conflict.Target.RootID != "r1" || conflictErr.Conflict.Target.RelPath != "draft.txt" ||
-						!strings.Contains(conflictErr.Conflict.ExpectedRevision, "|rev=3|") || conflictErr.Conflict.ActualRevision != "4" {
+						!strings.HasPrefix(conflictErr.Conflict.ExpectedRevision, "doc=doc-draft|rev=3|sha256=") ||
+						!strings.HasPrefix(conflictErr.Conflict.ActualRevision, "doc=doc-draft|rev=4|sha256=") {
 						t.Fatalf("conflict identity/revisions mismatch: %+v", conflictErr.Conflict)
 					}
 					if report == nil || len(report.Conflicts) != 1 || report.Conflicts[0] != conflictErr.Conflict {

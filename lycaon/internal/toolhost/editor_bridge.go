@@ -55,6 +55,10 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 	if !ok {
 		return pythondocuments.EditorDraft{}, false, nil
 	}
+	return editorDraft(doc), true, nil
+}
+
+func editorDraft(doc tools.EditorDocumentText) pythondocuments.EditorDraft {
 	return pythondocuments.EditorDraft{
 		DocumentID: doc.ID,
 		Revision:   strconv.FormatInt(doc.Revision, 10),
@@ -62,7 +66,7 @@ func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch
 		BaseSHA256: doc.BaseSHA256,
 		Dirty:      doc.Dirty,
 		Absent:     doc.Absent,
-	}, true, nil
+	}
 }
 
 func (b *editorDocumentsBridge) PublishDraft(
@@ -93,7 +97,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 					RelPath:    relPath,
 				},
 				ExpectedRevision: baseRev.Identity(),
-				ActualRevision:   strconv.FormatInt(doc.Revision, 10),
+				ActualRevision:   editorDraft(doc).PinnedRevision(rootID, branch).Identity(),
 			},
 		}
 	}
