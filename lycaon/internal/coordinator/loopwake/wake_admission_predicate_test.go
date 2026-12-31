@@ -166,9 +166,10 @@ func TestAWakeKeepsItsTurnUntilTheWorkflowIsRead(t *testing.T) {
 	_ = h.loop.Nudges.Nudge(t.Context(), h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
 	for want := int32(1); want <= 2; want++ {
 		testutil.WaitFor(t, "unread wake held for next pass", func() bool {
-			return asked.Load() == want && !h.loop.Turns.promptActive.Has(h.sessionID)
+			_, active := h.loop.Turns.promptActive.Load(h.sessionID)
+			return asked.Load() == want && !active
 		})
-		h.loop.AskAgain(t.Context())
+		h.loop.Nudges.askAgain(t.Context())
 	}
 	select {
 	case <-opened:
