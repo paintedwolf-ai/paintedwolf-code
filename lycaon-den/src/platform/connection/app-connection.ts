@@ -196,7 +196,6 @@ export function attachKnownBackend(
   resetBackendEventStream(appStore);
   setBackendConnection(connection);
   const client = host.bind(connection);
-  void invalidateContributionFrame();
   appStore.actions.setSidecarStatus("connecting");
   const generation = host.generation;
   const verified = host.handshake(client, generation).then((hostInfo) => {
@@ -205,6 +204,7 @@ export function attachKnownBackend(
       appStore.actions.setSidecarStatus("connected");
       return false;
     }
+    void invalidateContributionFrame();
     markSidecarConnected(appStore);
     resubscribeForegroundProjectEvents(appStore);
     const current = appStore.state.currentSession;

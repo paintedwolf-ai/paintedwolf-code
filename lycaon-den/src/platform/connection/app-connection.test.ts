@@ -237,6 +237,8 @@ describe("app connection cache", () => {
     const mod = await loadModule();
     await mod.connectAppBackend(appStore);
     mod.subscribeProjectEvents(appStore, "proj-1");
+    reconcileActiveScope.mockClear();
+    reconcileRecentsWithStores.mockClear();
 
     lastSubscribeOptions?.onOpen?.("reconnect");
 
