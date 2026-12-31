@@ -9,11 +9,7 @@ func SplitLines(s string) []string {
 	if s == "" {
 		return nil
 	}
-	s = strings.TrimSuffix(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
+	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
 // Hunk spans ops[StartOp:EndOp]; starts are one-based line numbers.
@@ -86,6 +82,9 @@ func UnifiedWithin(fromName, toName, oldText, newText string, context int, maxCe
 	tables := lines * lineTableCells
 	if needed := tables + lines*lineScriptCells; needed > maxCells {
 		return "", &LimitError{maxCells, needed}
+	}
+	if strings.TrimSuffix(oldText, "\n") == strings.TrimSuffix(newText, "\n") {
+		return "", nil
 	}
 	oldLines, newLines := SplitLines(oldText), SplitLines(newText)
 	if len(oldLines) == 0 && len(newLines) == 0 {
