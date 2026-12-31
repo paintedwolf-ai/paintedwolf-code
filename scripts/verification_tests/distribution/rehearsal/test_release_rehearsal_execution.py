@@ -271,19 +271,25 @@ class MacosTests(unittest.TestCase):
         cask = (self.taps / "Casks/painted-wolf-code@preview.rb").read_text()
         self.assertIn(hashlib.sha256(self.dmg.read_bytes()).hexdigest(), cask)
 
-    def test_install_cask_verifies_full_and_short_versions_including_prereleases(self):
+    def test_install_cask_accepts_matching_prerelease_and_short_version(self):
         release = "1.2.3-rc.2"
         commands, run = self.brew(release=release, installed_version="1.2.3-rc.2", installed_short="1.2.3")
         with patch.object(rehearsal, "run", side_effect=run):
             result = rehearsal.install_cask(self.dmg, release, self.root / "work-match")
         self.assertEqual(result["installed_version"], release)
+        verbs = [command[1] for command in commands if command[0] == "brew"]
+        self.assertEqual(verbs, ["tap-new", "--repository", "install", "uninstall", "untap"])
 
+    def test_install_cask_rejects_mismatched_prerelease_version_and_cleans_up(self):
+        release = "1.2.3-rc.2"
         commands, run = self.brew(release=release, installed_version="1.2.3-rc.1", installed_short="1.2.3")
         with patch.object(rehearsal, "run", side_effect=run), self.assertRaisesRegex(ValueError, "release-version"):
             rehearsal.install_cask(self.dmg, release, self.root / "work-bad-prerelease")
         verbs = [command[1] for command in commands if command[0] == "brew"]
         self.assertEqual(verbs[-2:], ["uninstall", "untap"])
 
+    def test_install_cask_rejects_mismatched_short_version_and_cleans_up(self):
+        release = "1.2.3-rc.2"
         commands, run = self.brew(release=release, installed_version="1.2.3-rc.2", installed_short="1.2.2")
         with patch.object(rehearsal, "run", side_effect=run), self.assertRaisesRegex(ValueError, "CFBundleShortVersionString"):
             rehearsal.install_cask(self.dmg, release, self.root / "work-bad-short")
