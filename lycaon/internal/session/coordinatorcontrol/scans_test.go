@@ -107,6 +107,7 @@ func TestScanDeltaNoticeSeparatesAttributedAndLedgerOnlyGroups(t *testing.T) {
 	renderNotice := func(t *testing.T, groups ScanDeltaGroups) string {
 		t.Helper()
 		rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+		rt.Anchors().SetSessions(testutil.ChatSession)
 		rt.Anchors().Kicks().SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles: []sandbox.ToolProfile{{
@@ -194,6 +195,9 @@ func TestScanFinishedNotifiesUnwokenWatchSessions(t *testing.T) {
 }
 
 func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
+	owed := map[string][]loopwake.OwedResult{
+		"sleeping-sess": {{Wake: anchor.ScanFinished, Subject: "scan-1", EndsWait: true, StartsTurn: true}},
+	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -208,6 +212,7 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 					return workeroutcomes.ParentReading{Known: true}, nil
 				},
 				QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
+				OwedResults: func(_ context.Context, id string) ([]loopwake.OwedResult, error) { return owed[id], nil },
 			}
 		},
 	})
@@ -234,6 +239,8 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 		WatchSessions: func(context.Context) ([]string, error) {
 			return []string{"sleeping-sess", "unrequested-sess", "watch-sess"}, nil
 		},
+		OwedSessions: func(context.Context, string) ([]string, error) { return []string{"sleeping-sess"}, nil },
+		Owed:         &Owed{Runtime: rt},
 		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) error {
 			watched = append(watched, sessionID)
 			return nil
@@ -254,7 +261,8 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 	if loop.Waits.IsSleeping("sleeping-sess") {
 		t.Fatal("terminal delivery left the subscribed session asleep")
 	}
-	if !reflect.DeepEqual(watched, []string{"watch-sess"}) {
-		t.Fatalf("watched scan sessions = %v, want [watch-sess]", watched)
+	// The watch store settles a match whose finish its session was already shown.
+	if want := []string{"sleeping-sess", "watch-sess"}; !reflect.DeepEqual(watched, want) {
+		t.Fatalf("watched scan sessions = %v, want %v", watched, want)
 	}
 }
