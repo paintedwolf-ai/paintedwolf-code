@@ -206,7 +206,7 @@ export const MODELS_SETTINGS_COPY = {
   /** Provider is configured, but every one of its models is filtered out for this role. */
   allModelsFilteredForRole: "No models fit this role",
   allModelsFilteredForRoleHint:
-    "Your providers offer models, but none of them qualify for this role. Turn on Show all models in Settings → Advanced to see why each one is unavailable.",
+    "Your providers offer models, but none of them qualify for this role. Turn on Show all models in Settings → General → Display to see why each one is unavailable.",
   providerGroupLocal: "Run locally",
   providerGroupCloud: "Cloud / hosted",
   providerGroupCustom: "Custom",
