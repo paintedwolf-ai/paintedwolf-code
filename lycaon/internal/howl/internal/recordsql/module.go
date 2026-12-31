@@ -502,7 +502,7 @@ func (t *table) BestIndex(info *vtab.IndexInfo) error {
 			pinned[c.Column] = true
 			info.Constraints[i].ArgIndex = arg
 			arg++
-			used = append(used, strconv.Itoa(c.Column))
+			plan.Equal = append(plan.Equal, c.Column)
 			continue
 		}
 		if c.Column < 0 {

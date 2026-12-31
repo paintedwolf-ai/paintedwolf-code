@@ -600,6 +600,8 @@ type EditorSavePins struct {
 type EventLog struct {
 	GlobalSeq        int64          `json:"global_seq"`
 	Epoch            string         `json:"epoch"`
+	SessionID        sql.NullString `json:"session_id"`
+	PayloadJson      sql.NullString `json:"payload_json"`
 	Kind             string         `json:"kind"`
 	TaskID           sql.NullString `json:"task_id"`
 	RequirementID    sql.NullString `json:"requirement_id"`
@@ -1831,15 +1833,15 @@ type SessionProgress struct {
 	UpdatedAt       string `json:"updated_at"`
 	DocumentVersion int64  `json:"document_version"`
 	NextItemSeq     int64  `json:"next_item_seq"`
+	NextCheckSeq    int64  `json:"next_check_seq"`
 }
 
 type SessionProgressItems struct {
-	SessionID        string `json:"session_id"`
-	ItemID           string `json:"item_id"`
-	Ord              int64  `json:"ord"`
-	State            string `json:"state"`
-	Label            string `json:"label"`
-	VerificationJson string `json:"verification_json"`
+	SessionID string `json:"session_id"`
+	ItemID    string `json:"item_id"`
+	Ord       int64  `json:"ord"`
+	State     string `json:"state"`
+	Label     string `json:"label"`
 }
 
 type SessionScanBindings struct {

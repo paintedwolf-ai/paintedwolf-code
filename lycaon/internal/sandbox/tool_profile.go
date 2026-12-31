@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -334,19 +333,3 @@ func scopeIDList(primary string, extra []string) []string {
 	return ids
 }
 
-func (p ToolProfile) clone() ToolProfile {
-	p.Tools = maps.Clone(p.Tools)
-	p.StickyTools = maps.Clone(p.StickyTools)
-	p.DeferredTools = maps.Clone(p.DeferredTools)
-	p.DenyTools = slices.Clone(p.DenyTools)
-	p.MCPDeny = slices.Clone(p.MCPDeny)
-	p.ReadGlobs = slices.Clone(p.ReadGlobs)
-	p.WriteGlobs = slices.Clone(p.WriteGlobs)
-	p.WaitConditions = slices.Clone(p.WaitConditions)
-	p.WatchConditions = slices.Clone(p.WatchConditions)
-	p.Records = slices.Clone(p.Records)
-	p.RecordWriteOperations = slices.Clone(p.RecordWriteOperations)
-	p.DenyRecordWriteOperations = slices.Clone(p.DenyRecordWriteOperations)
-	p.RootRelations = slices.Clone(p.RootRelations)
-	return p
-}

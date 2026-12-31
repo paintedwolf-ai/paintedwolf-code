@@ -89,6 +89,7 @@
     "ApiErrorCode": {
       "values": [
         "approval_capacity_exceeded",
+        "approval_setup_failed",
         "source_view_not_found",
         "source_view_revision_changed",
         "source_view_capacity",
@@ -392,6 +393,7 @@
         "workflow_not_found",
         "workflow_not_runnable",
         "workflow_version_unavailable",
+        "workflow_phase_missing",
         "workflow_run_not_found",
         "report_not_found",
         "managed_secret_revoked",
@@ -1357,6 +1359,7 @@
         "source_changed",
         "interrupted",
         "budget_exceeded",
+        "filling",
         "already_published",
         "records_read_only",
         "records_filter_required",
@@ -1409,6 +1412,7 @@
           "source_changed",
           "interrupted",
           "budget_exceeded",
+          "filling",
           "records_held"
         ],
         "undecided": [
@@ -1417,7 +1421,8 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling"
         ]
       }
     },
@@ -2389,6 +2394,7 @@
         "worker_assignment",
         "worker_continuation",
         "worker_decision_answer",
+        "person_decision",
         "closeout_blocked",
         "prompt_not_restored"
       ],
@@ -2561,9 +2567,19 @@
       "values": [
         "preparing",
         "staged",
-        "committed"
+        "committed",
+        "abandoned"
       ],
       "groups": {
+        "unfinished": [
+          "preparing",
+          "staged",
+          "committed"
+        ],
+        "unwritten": [
+          "preparing",
+          "abandoned"
+        ],
         "written": [
           "staged",
           "committed"
@@ -3497,6 +3513,42 @@
         ]
       }
     },
+    "UnresolvedCallReason": {
+      "values": [
+        "dynamic_receiver",
+        "dynamic_dispatch",
+        "shadowed_binding",
+        "unresolved_target",
+        "lexical_binding",
+        "conflicting_binding",
+        "wildcard_import",
+        "import_binding",
+        "ambiguous_import",
+        "ambiguous_module",
+        "origin_left_out",
+        "parse_recovery",
+        "conflicting_export",
+        "reexport_limit",
+        "unproven_submodule",
+        "incomplete_package",
+        "static_member",
+        "template_scope",
+        "constructor_call",
+        "undeclared_macro",
+        "undeclared_event",
+        "unknown_callable",
+        "ambiguous_target",
+        "candidate_overflow",
+        "candidate_budget"
+      ]
+    },
+    "VerificationArtifactKind": {
+      "values": [
+        "file",
+        "source_tree",
+        "deployment"
+      ]
+    },
     "VerificationCoverage": {
       "values": [
         "declared_objective",
@@ -3527,6 +3579,14 @@
         "failed",
         "unverifiable",
         "skipped"
+      ]
+    },
+    "VerificationPredicateKind": {
+      "values": [
+        "page_count",
+        "transition",
+        "suite",
+        "exit_status"
       ]
     },
     "VerificationRunDisposition": {
