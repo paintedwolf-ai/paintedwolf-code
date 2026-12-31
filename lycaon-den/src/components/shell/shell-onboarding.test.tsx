@@ -3,6 +3,8 @@ import { createEffect, flush } from "solid-js";
 import type { ComponentProps } from "@solidjs/web";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createShellOnboarding, ShellOnboardingGate } from "./shell-onboarding.tsx";
+import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { loadSettingsPanel } from "../../settings/settings-actions.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createSettingsStore } from "../../store/settings-store.ts";
 import type { OnboardingGate } from "../onboarding/OnboardingGate.tsx";
@@ -89,6 +91,29 @@ describe("shell onboarding authority", () => {
     flush(() => appStore.actions.setSidecarStatus("connected"));
     await waitFor(() => expect(controller.modelsChecked()).toBe(true));
     expect(seams.providers).toHaveBeenCalledTimes(2);
+    expect(controller.providerGap()).toBe("no_provider");
+    expect(controller.showNoProviderBanner()).toBe(true);
+  });
+
+  it("enables the provider gap after a same-client reload succeeds following an initial failure", async () => {
+    seams.providers.mockRejectedValueOnce(new Error("host read failed"));
+    const { controller, appStore, settingsStore } = mountGate();
+    appStore.actions.setSidecarStatus("connected");
+    await waitFor(() => expect(seams.providers).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 0));
+    flush();
+
+    expect(controller.modelsChecked()).toBe(false);
+    expect(controller.providerGap()).toBeUndefined();
+    expect(controller.showNoProviderBanner()).toBe(false);
+
+    // A later reload on the same connection (for example from Settings) settles empty providers.
+    seams.providers.mockResolvedValueOnce({ providers: [] });
+    await loadSettingsPanel(settingsStore, getLycaonClient()!, [], "providers");
+    flush();
+
+    expect(seams.providers).toHaveBeenCalledTimes(2);
+    expect(controller.modelsChecked()).toBe(true);
     expect(controller.providerGap()).toBe("no_provider");
     expect(controller.showNoProviderBanner()).toBe(true);
   });
