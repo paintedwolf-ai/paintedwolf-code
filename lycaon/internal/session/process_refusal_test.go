@@ -1176,7 +1176,7 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 			testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(reg, loop.Subscriptions, loopwake.WaitToolDeps{
 				Store:          waitStore,
 				RuntimeContext: ctx,
-				WorkerKnown:    func(context.Context, string, string) bool { return true },
+				WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 			}))
 
 			handle, lease, _ := startRefusalProgram(t, bg, sess.ID)

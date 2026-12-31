@@ -243,11 +243,11 @@ func TestAnUnreadableStoppedJobStartsNoRound(t *testing.T) {
 			tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 			testutil.FailErr(t, "begin", err)
 			defer func() { _ = tx.Rollback() }()
-			standings, err := workeroutcomes.ResultStandings(t.Context(), tx, []string{"job-1", "job-2", "job-3"})
+			standings, err := workeroutcomes.ReadResultStandings(t.Context(), tx, []string{"job-1", "job-2", "job-3"})
 			testutil.FailErr(t, "read the recorded standings", err)
 			for job, told := range map[string]bool{"job-1": false, "job-2": true, "job-3": false} {
-				if standings[job].StartsCoordinatorTurn() != told {
-					t.Errorf("standing of %s = %q", job, standings[job])
+				if standing := standings[job]; standing.Kind != workeroutcomes.StandingKnown || standing.Standing.StartsCoordinatorTurn() != told {
+					t.Errorf("standing of %s = %+v", job, standing)
 				}
 			}
 		})
