@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -747,7 +748,9 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	for i, completion := range completions {
 		if completion.Result.Publication.Committed() {
-			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, streams[i].mutation)
+			bgCtx := context.WithoutCancel(ctx)
+			tc.RecordCheckoutUsed(bgCtx, streams[i].mutation.AbsPath, cmp.Or(ids[i], tc.Identity.ToolCallID))
+			recordAgentMutationPaths(bgCtx, tc, streams[i].mutation)
 			tc.RecordModelAuthoredCredentials(ctx, streams[i].mutation.AbsPath, streams[i].mutation.After)
 		}
 	}

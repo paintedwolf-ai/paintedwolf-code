@@ -357,3 +357,45 @@ func TestApplyPreparedMutationUnchangedDoesNotCommitOrRecordCheckout(t *testing.
 		t.Fatalf("committed side effects: changed=%v spy.after=%d", out.ChangedFiles.Paths, spy.after)
 	}
 }
+
+func TestPublishAgentStreamsRecordsCheckoutUsed(t *testing.T) {
+	root := t.TempDir()
+	checkouts := &checkoutUsageSpy{}
+	journal := &policyFenceJournal{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", ToolCallID: "call-batch"},
+		Source: tools.InvocationSource{
+			SourceMutations: journal,
+			CheckoutUsage:   checkouts,
+			Roots:           []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}},
+			ActiveRootID:    "root",
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+	var stages []*agentStreamStage
+	var wantPaths []string
+	for _, name := range []string{"a.txt", "b.txt"} {
+		abs := filepath.Join(root, name)
+		wantPaths = append(wantPaths, abs)
+		stage, _, err := stageAgentStream(t.Context(), tc, agentStreamRequest{
+			Target: testMutationTarget(abs), Source: strings.NewReader("batch " + name), KnownAbsent: true,
+		})
+		testutil.FailErr(t, "stage "+name, err)
+		t.Cleanup(stage.Close)
+		stages = append(stages, stage)
+	}
+	_, pending, err := publishAgentStreams(t.Context(), tc, nil, stages)
+	testutil.FailErr(t, "publishAgentStreams", err)
+	if pending != nil {
+		pending.Close()
+	}
+	if len(checkouts.recorded) != len(wantPaths) {
+		t.Fatalf("batch checkout records = %v, want %d entries for %v", checkouts.recorded, len(wantPaths), wantPaths)
+	}
+	for i, abs := range wantPaths {
+		// The journal's own operation is the activity, as for a single file.
+		if want := string(tools.CheckoutUsageUsed) + ":" + abs + ":intent"; checkouts.recorded[i] != want {
+			t.Fatalf("checkout[%d] = %q, want %q", i, checkouts.recorded[i], want)
+		}
+	}
+}
