@@ -94,7 +94,7 @@ describe("resolveCheckpointWithPresence", () => {
 
   it("forwards ordered nonempty path rungs including zero and omits empty or absent selections", async () => {
     invoke.mockResolvedValue({ id: "checkpoint-1", status: "approved" });
-    const chosen = [0, 2];
+    const chosen = [2, 0, 1];
     await expect(
       resolveCheckpointWithPresence("session-1", "checkpoint-1", "lease-chat", chosen),
     ).resolves.toMatchObject({
@@ -105,7 +105,7 @@ describe("resolveCheckpointWithPresence", () => {
       sessionId: "session-1",
       checkpointId: "checkpoint-1",
       optionId: "lease-chat",
-      pathRungs: [0, 2],
+      pathRungs: [2, 0, 1],
     });
 
     await resolveCheckpointWithPresence("session-1", "checkpoint-1", "lease-chat", []);
