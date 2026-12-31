@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -39,8 +40,14 @@ func TestApprovalFollowsThePlanAsItIsNow(t *testing.T) {
 
 	requireRefused := func(why string) {
 		t.Helper()
-		if code, body := approvePlanHTTP(t, h, run.ID); code == http.StatusOK {
-			t.Fatalf("approved a plan that %s: %s", why, body)
+		code, body := approvePlanHTTP(t, h, run.ID)
+		if code != http.StatusConflict {
+			t.Fatalf("approve plan that %s: status = %d, want %d; body = %s", why, code, http.StatusConflict, body)
+		}
+		var errResp wire.ErrorResponse
+		testutil.FailErr(t, "decode refused approval response", json.Unmarshal([]byte(body), &errResp))
+		if errResp.Code != wire.ApiErrorCodeHumanApprovalNotReady {
+			t.Fatalf("approve plan that %s: code = %q, want %q; body = %s", why, errResp.Code, wire.ApiErrorCodeHumanApprovalNotReady, body)
 		}
 		current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
 		testutil.FailErr(t, "read run", err)
@@ -52,12 +59,19 @@ func TestApprovalFollowsThePlanAsItIsNow(t *testing.T) {
 	}
 	requireRefused("was never written")
 
-	lacking := strings.Replace(conditionstest.PlanWithTasks, "## Goal", "## Notes", 1)
-	view := writePlanHTTP(t, h, run.ID, lacking)
-	if view.HumanApprovalAwaiting || len(view.BlueprintMissing) == 0 {
-		t.Fatalf("run view of a plan that lacks a section = %+v", view)
+	lackingGoal := strings.Replace(conditionstest.PlanWithTasks, "## Goal", "## Notes", 1)
+	view := writePlanHTTP(t, h, run.ID, lackingGoal)
+	if view.HumanApprovalAwaiting || !slices.Equal(view.BlueprintMissing, []string{"Goal"}) {
+		t.Fatalf("run view of a plan lacking Goal = %+v, want missing [Goal]", view)
 	}
-	requireRefused("lacks a section")
+	requireRefused("lacks Goal")
+
+	lackingAssumptions := strings.Replace(conditionstest.PlanWithTasks, "## Assumptions", "## Context", 1)
+	view = writePlanHTTP(t, h, run.ID, lackingAssumptions)
+	if view.HumanApprovalAwaiting || !slices.Equal(view.BlueprintMissing, []string{"Assumptions"}) {
+		t.Fatalf("run view of a plan lacking Assumptions = %+v, want missing [Assumptions]", view)
+	}
+	requireRefused("lacks Assumptions")
 
 	view = writePlanHTTP(t, h, run.ID, conditionstest.PlanWithTasks)
 	if !view.HumanApprovalAwaiting || len(view.BlueprintMissing) != 0 {
