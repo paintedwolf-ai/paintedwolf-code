@@ -266,9 +266,20 @@ describe("reconcileWorkersFromBoard", () => {
       ],
     };
 
-    const next = reconcileWorkersFromBoard([runningRound2], boardWithRound1Result);
-    expect(next[0]?.result_handle).toBeUndefined();
-    expect(next[0]?.result_disposition).toBeUndefined();
-    expect(next[0]?.shelve_reason).toBeUndefined();
+    // The same old board arrives more than once while round 2 runs.
+    let rows = [runningRound2];
+    for (let read = 0; read < 2; read++) {
+      rows = reconcileWorkersFromBoard(rows, boardWithRound1Result);
+      expect(rows[0]?.round).toBe(2);
+      expect(rows[0]?.result_handle).toBeUndefined();
+      expect(rows[0]?.result_disposition).toBeUndefined();
+      expect(rows[0]?.shelve_reason).toBeUndefined();
+    }
+
+    const [finished] = reconcileWorkersFromBoard(rows, {
+      ...boardWithRound1Result,
+      workers: [{ ...boardWithRound1Result.workers[0]!, round: 2, result_handle: "parser#2", shelve_reason: "" }],
+    });
+    expect(finished).toMatchObject({ round: 2, result_handle: "parser#2", result_disposition: "shelved" });
   });
 });
