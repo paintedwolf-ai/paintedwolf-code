@@ -517,11 +517,12 @@ export class ReaderEditor {
   }
 
   private copy(event: ClipboardEvent): boolean {
+    const sections = this.document.sections;
+    if (sections.length === 0) return false;
     const selection = this.view.state.selection;
     const selectedSource = this.sourceSelection.some(range => this.compareBoundaries(this.document, range.anchor, range.head) !== 0);
     if (selection.main.empty && !selectedSource && !this.selectAll) return false;
     event.preventDefault();
-    const sections = this.document.sections;
     if (this.selectAll) {
       // Selecting one comparison copies its source; selecting a page of them
       // copies the page, because no single comparison holds all of it.

@@ -185,7 +185,9 @@ it("drops the held comparison when its replacement has nothing to show or fails"
   // Positive control: establish a real selection and confirm copy works on the painted comparison.
   const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
   expect(view).toBeTruthy();
-  view.dispatch({ selection: { anchor: 0, head: 5 } });
+  const thirdStart = view.state.doc.toString().indexOf("third");
+  expect(thirdStart).toBeGreaterThanOrEqual(0);
+  view.dispatch({ selection: { anchor: thirdStart, head: thirdStart + "third".length } });
   expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("third");
   const writeText = vi.fn(async (_text: string) => undefined);
   const originalClipboard = navigator.clipboard;
@@ -204,14 +206,11 @@ it("drops the held comparison when its replacement has nothing to show or fails"
     select(failing.access);
     await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
 
-    const afterView = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
-    if (afterView) {
-      expect(afterView.state.doc.toString()).toBe("");
-      afterView.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
-      afterView.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
-    } else {
-      view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
-    }
+    const afterView = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+    expect(afterView).toBeTruthy();
+    expect(afterView.state.doc.toString()).toBe("");
+    afterView.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+    afterView.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
     await Promise.resolve();
     expect(thirdSelection).not.toHaveBeenCalled();
     expect(failingSelection).not.toHaveBeenCalled();
