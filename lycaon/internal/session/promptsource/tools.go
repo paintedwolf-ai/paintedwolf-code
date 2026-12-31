@@ -136,9 +136,12 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 		return nil
 	}
 	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: projectDir}, toolName, args, output)
-	urls := evidence.ObservedURLsForRecord(rec)
-	if !rec.Custody.External || len(urls) == 0 {
+	if !rec.Custody.External {
 		return nil
+	}
+	urls := evidence.ObservedURLsForRecord(rec)
+	if urls == nil {
+		urls = []string{}
 	}
 	var origins []evidence.FileOrigin
 	for _, path := range evidence.IndexedPathsForRecord(rec) {

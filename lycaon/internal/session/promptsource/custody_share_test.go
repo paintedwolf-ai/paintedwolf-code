@@ -89,7 +89,7 @@ func TestWorkerCustodyWithoutAddressIsSharedAsExternal(t *testing.T) {
 	args := map[string]any{"dest": "out/anon.json"}
 	result := `{"saved":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "fetch_url", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "fetch_url", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
