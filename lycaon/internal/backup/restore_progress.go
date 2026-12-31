@@ -144,19 +144,20 @@ func (r *pendingRestore) verifyInstalledEntry(entry PendingFile) (bool, error) {
 	rel := filepath.FromSlash(r.marker.liveRelPath(entry.RelPath))
 	// A file seen through a linked folder is not installed: applying replaces
 	// that link with an empty folder.
-	for parent := filepath.Dir(rel); parent != "."; parent = filepath.Dir(parent) {
-		info, err := os.Lstat(filepath.Join(root, parent))
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, fmt.Errorf("inspect folder of checkpointed file: %w", err)
-		}
-		if !info.IsDir() {
-			return false, nil
-		}
-	}
 	destination := filepath.Join(root, rel)
+	replaced := errors.New("no folder at this name")
+	err := walkFolders(root, filepath.Dir(destination), func(_ string, info os.FileInfo) error {
+		if info == nil || !info.IsDir() {
+			return replaced
+		}
+		return nil
+	})
+	if errors.Is(err, replaced) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect folder of checkpointed file: %w", err)
+	}
 	info, err := os.Lstat(destination)
 	if os.IsNotExist(err) {
 		return false, nil
