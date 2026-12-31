@@ -41,10 +41,17 @@ func TestEffectivePolicyResolvesInheritedLiteWithoutChangingOverlay(t *testing.T
 	if handler.Registry() == nil {
 		t.Fatal("expected non-nil registry")
 	}
+	withProvider := func(req *http.Request, id string) *http.Request {
+		req.Header.Set("Content-Type", "application/json")
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("provider_id", id)
+		return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	}
+
 	rec := httptest.NewRecorder()
-	handler.DeleteLocalModel(rec, httptest.NewRequest(http.MethodDelete, "/v1/providers/other/local-model", nil))
-	if rec.Code == http.StatusNoContent {
-		t.Fatalf("unexpected 204 for unknown provider")
+	handler.DeleteLocalModel(rec, withProvider(httptest.NewRequest(http.MethodDelete, "/v1/providers/other/local-model", nil), "other"))
+	if rec.Code != http.StatusNotFound && rec.Code != http.StatusBadRequest {
+		t.Fatalf("DeleteLocalModel(other) status = %d, want 400 or 404: %s", rec.Code, rec.Body.String())
 	}
 	errRec := httptest.NewRecorder()
 	handler.modelOperationResponse(errRec, errors.New("invalid local model"))
@@ -57,13 +64,17 @@ func TestEffectivePolicyResolvesInheritedLiteWithoutChangingOverlay(t *testing.T
 		t.Fatalf("expected 200 from modelOperationResponse, got %d", okRec.Code)
 	}
 
-	withProvider := func(req *http.Request, id string) *http.Request {
-		req.Header.Set("Content-Type", "application/json")
-		rctx := chi.NewRouteContext()
-		rctx.URLParams.Add("provider_id", id)
-		return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	otherSelRec := httptest.NewRecorder()
+	handler.SelectLocalModel(otherSelRec, withProvider(httptest.NewRequest(http.MethodPut, "/v1/providers/other/local-model", strings.NewReader(`{"model":"m1"}`)), "other"))
+	if otherSelRec.Code != http.StatusNotFound && otherSelRec.Code != http.StatusBadRequest {
+		t.Fatalf("SelectLocalModel(other) status = %d, want 400 or 404: %s", otherSelRec.Code, otherSelRec.Body.String())
 	}
-	handler.SelectLocalModel(httptest.NewRecorder(), withProvider(httptest.NewRequest(http.MethodPut, "/v1/providers/other/local-model", strings.NewReader(`{"model":"m1"}`)), "other"))
-	handler.SelectLocalModel(httptest.NewRecorder(), withProvider(httptest.NewRequest(http.MethodPut, "/v1/providers/local/local-model", strings.NewReader(`{"model":"m1"}`)), llm.IncludedProviderID))
-	_ = handler.ImportLocalModel(t.Context(), "m1", "/tmp/bundle")
+	localSelRec := httptest.NewRecorder()
+	handler.SelectLocalModel(localSelRec, withProvider(httptest.NewRequest(http.MethodPut, "/v1/providers/local/local-model", strings.NewReader(`{"model":"m1"}`)), llm.IncludedProviderID))
+	if localSelRec.Code == http.StatusOK {
+		t.Fatalf("SelectLocalModel(local without catalog) unexpectedly returned 200: %s", localSelRec.Body.String())
+	}
+	if err := handler.ImportLocalModel(t.Context(), "m1", "/tmp/bundle"); err == nil {
+		t.Fatal("ImportLocalModel without configured local runtime succeeded")
+	}
 }
