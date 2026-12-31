@@ -494,3 +494,58 @@ func TestCancellationStopsACopyInsideAFile(t *testing.T) {
 		t.Fatalf("canceled tree remains: %v", statErr)
 	}
 }
+
+func TestNextCaptureGivesBackModesADeadEngineLent(t *testing.T) {
+	base := t.TempDir()
+	request := PrepareRequest{
+		ViewID: "lent", RuntimeDir: filepath.Join(base, "rt"), BackingDir: filepath.Join(base, "backing"),
+		StatManifestPath: filepath.Join(base, "stat-manifest"), PristineDir: filepath.Join(base, "pristine"), CloneFile: copyingClone,
+		TargetRootDirs: map[string]string{"repo": filepath.Join(base, "tree")},
+		Grants:         []RootGrant{{RootID: "repo", Label: "repo", SourcePath: agedTree(t, 2), IsPrimary: true}},
+	}
+	view, err := NewEagerCopyAdapter().Prepare(t.Context(), request)
+	testutil.FailErr(t, "Prepare", err)
+	dir := filepath.Join(view.PrimaryWorkPath, "dir")
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	testutil.FailErr(t, "close file", os.Chmod(filepath.Join(dir, "f00.txt"), 0))
+	testutil.FailErr(t, "close folder", os.Chmod(dir, 0))
+
+	// The engine dies between lending the modes and giving them back.
+	state, _ := lookupEagerViewState("lent")
+	_, err = state.capture.lendReads(view.Roots)
+	testutil.FailErr(t, "lend reads", err)
+	for _, rel := range []string{"dir", "dir/f00.txt"} {
+		info, err := os.Lstat(filepath.Join(view.PrimaryWorkPath, rel))
+		testutil.FailErr(t, "stat "+rel, err)
+		testutil.FailErr(t, "open "+rel, state.capture.reading.open(layeredfs.QualifiedPath{RootID: "repo", Rel: rel}, info))
+	}
+	copyReads.Delete(state.capture.lentModes)
+	sharedEagerViews.Delete("lent")
+	testutil.FailErr(t, "release core", view.Core.ReleaseView())
+	testutil.FailErr(t, "clear backing", os.RemoveAll(request.BackingDir))
+
+	reopen := ReopenRequest{ViewID: "lent", RuntimeDir: request.RuntimeDir, BackingDir: request.BackingDir, StatManifestPath: request.StatManifestPath}
+	if _, err := ReadCopyChanges(t.Context(), reopen, view.Roots); err == nil {
+		t.Error("an inspection took the lent modes for the worker's")
+	}
+	next := NewEagerCopyAdapter()
+	reopened, err := next.Reopen(t.Context(), reopen)
+	testutil.FailErr(t, "Reopen", err)
+	t.Cleanup(func() { _, _ = next.Release(context.Background(), "lent") })
+	captureView(t, next, "lent")
+	for _, rel := range []string{"dir", "dir/f00.txt"} {
+		attr, err := reopened.Core.Lstat(layeredfs.QualifiedPath{RootID: "repo", Rel: rel})
+		testutil.FailErr(t, "captured "+rel, err)
+		if attr.Mode.Perm() != 0 {
+			t.Errorf("captured %s with mode %o", rel, attr.Mode.Perm())
+		}
+	}
+	info, err := os.Lstat(dir)
+	testutil.FailErr(t, "stat folder", err)
+	if info.Mode().Perm() != 0 {
+		t.Errorf("folder kept mode %o", info.Mode().Perm())
+	}
+	if _, err := os.Lstat(state.capture.lentModes); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("record of lent modes stayed: %v", err)
+	}
+}

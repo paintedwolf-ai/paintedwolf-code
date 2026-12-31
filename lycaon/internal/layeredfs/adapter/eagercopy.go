@@ -188,7 +188,7 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		return nil, err
 	}
 
-	capture.opensUnreadable = true
+	capture.lentModes = lentModesPath(manifestPath)
 
 	view := &PreparedView{
 		ViewID:          req.ViewID,
@@ -257,7 +257,6 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 	if err != nil {
 		return nil, err
 	}
-	state.capture.opensUnreadable = true
 	sharedEagerViews.Store(state.view.ViewID, state)
 	return state.view, nil
 }
@@ -303,6 +302,7 @@ func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHead
 		_ = core.ReleaseView()
 		return nil, err
 	}
+	capture.lentModes = lentModesPath(req.StatManifestPath)
 	view := &PreparedView{
 		ViewID: req.ViewID, AdapterID: AdapterEagerCopy, Facts: a.facts, Roots: roots, PrimaryRootID: primaryID,
 		PrimaryWorkPath: primaryPath, BackingDir: backingDir, RuntimeViewDir: runtimeViewDir, Core: core,
