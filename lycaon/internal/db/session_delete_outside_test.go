@@ -18,6 +18,9 @@ func seedOutsideSessionFiles(t *testing.T, store *Store, projectID, outsideRootI
 		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
 		VALUES (?, ?, ?, NULL, '', 1, 0, ?)`, dirID, projectID, outsideRootID, now)
 	testutil.FailErr(t, "insert outside root directory", err)
+	testutil.FailErr(t, "read outside root directory", store.QueryRowContext(t.Context(), `
+		SELECT id FROM source_directories WHERE project_id = ? AND branch_id = '' AND root_id = ? AND parent_id IS NULL`,
+		projectID, outsideRootID).Scan(&dirID))
 
 	tx, err := store.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin outside seed tx", err)
@@ -51,7 +54,7 @@ func seedOutsideSessionFiles(t *testing.T, store *Store, projectID, outsideRootI
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_effects (id, project_id, operation_id, file_id, after_version_id, root_id, path, op, entry_kind, ordinal, created_ts)
 			VALUES (?, ?, ?, ?, ?, ?, ?, 'create', 'file', ?, ?)`,
-			effID, projectID, opID, fileID, verID, outsideRootID, name, i+1, now)
+			effID, projectID, opID, fileID, verID, outsideRootID, name, lastSeq+i+1, now)
 		testutil.FailErr(t, "insert source effect", err)
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO source_head_entries (project_id, branch_id, file_id, version_id, root_id, directory_id, name, state, content_sha256, ordinal, observed_ts)

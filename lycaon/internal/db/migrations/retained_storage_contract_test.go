@@ -203,11 +203,11 @@ func TestRetainedStorageCoversNoteCarrierRoute(t *testing.T) {
 	testutil.FailErr(t, "create messages", err)
 	before, err := NoteCarrier().Writes(t.Context(), store, 0)
 	testutil.FailErr(t, "measure empty messages", err)
-	_, err = store.ExecContext(t.Context(), `INSERT INTO messages (id, role, kind, content, tool_calls_json) VALUES ('m1', 'assistant', '', printf('%.*c', 65536, 'x'), '[{"id":"c1"}]')`)
-	testutil.FailErr(t, "grow messages", err)
+	_, err = store.ExecContext(t.Context(), `INSERT INTO messages (id, role, kind, content, tool_calls_json) VALUES ('m1', 'assistant', 'agent_note', printf('%.*c', 65536, 'x'), NULL)`)
+	testutil.FailErr(t, "store a note", err)
 	after, err := NoteCarrier().Writes(t.Context(), store, 0)
 	testutil.FailErr(t, "measure populated messages", err)
 	if after <= before {
-		t.Fatalf("NoteCarrier write estimate did not grow with messages table: %d <= %d", after, before)
+		t.Fatalf("NoteCarrier write estimate did not grow with the stored notes: %d <= %d", after, before)
 	}
 }
