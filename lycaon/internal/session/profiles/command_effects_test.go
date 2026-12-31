@@ -287,7 +287,7 @@ func TestUncreatedWorkerProfilesMatchTheCreatedWorker(t *testing.T) {
 	}
 	var allowed, readOnly, closed []toolcontract.CommandEffects
 	for _, p := range shipped {
-		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects&read), append(closed, 0)
+		allowed, readOnly, closed = append(allowed, p.CommandEffects), append(readOnly, p.CommandEffects.RestrictClasses(read)), append(closed, 0)
 	}
 	for _, tc := range []struct {
 		mode    api.SessionMode

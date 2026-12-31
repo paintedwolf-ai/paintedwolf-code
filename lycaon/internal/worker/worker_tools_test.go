@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -80,7 +81,7 @@ func newWorkerToolsFixture(t *testing.T) *workerToolsFixture {
 
 // deliver runs one round on jobID to a complete report.
 
-func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+func testComposePrompt(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 	if task != nil && task.Prompt != "" {
 		return task.Prompt, nil
 	}
@@ -197,7 +198,7 @@ func TestInstructWorkerWithNewBriefPassesUpdatedCharter(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", RegisterWorkerTools(reg, WorkerToolDeps{
 		Ops: f.ops, Queue: f.queue, Tasks: f.queue.reads, Plan: plantest.New(t, plantest.Deps(f.records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			gotCharter = brief
 			gotInstructions = task.Prompt
 			return brief.Goal + "\n\n" + task.Prompt, nil
@@ -871,7 +872,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 		Queue: f.queue,
 		Tasks: f.queue.reads,
 		Plan:  plantest.New(t, plantest.Deps(f.records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, agent string, charter api.WorkerTaskCharter, task *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, agent string, charter api.WorkerTaskCharter, task *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			if failNext {
 				return "", errors.New("prompt renderer unavailable")
 			}
@@ -1285,5 +1286,34 @@ func TestInstructReplayRequiresTheOriginalInstruction(t *testing.T) {
 				t.Fatalf("replay=%s first=%s worker before=%+v after=%+v", replay, first, before, after)
 			}
 		})
+	}
+}
+
+func TestLatestRoundJobRequiresTheRecordedJob(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	ctx := t.Context()
+	readErr := errors.New("unreadable job")
+	var fail error
+	var called string
+	read := func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+		called = id
+		return nil, false, fail
+	}
+	latest := func() (*api.WorkerTask, error) {
+		t.Helper()
+		w, err := f.records.Worker(ctx, f.coord, f.workerID)
+		testutil.FailErr(t, "read worker", err)
+		return latestRoundJob(ctx, f.records, f.coord, w, read)
+	}
+	if job, err := latest(); job != nil || err != nil || called != "" {
+		t.Fatalf("before the first round: job %+v, error %v, read %q", job, err, called)
+	}
+	f.deliver(t, "job-1")
+	if job, err := latest(); job != nil || err == nil || called != "job-1" {
+		t.Fatalf("missing job: job %+v, error %v, read %q", job, err, called)
+	}
+	fail = readErr
+	if job, err := latest(); job != nil || !errors.Is(err, readErr) {
+		t.Fatalf("failed read: job %+v, error %v", job, err)
 	}
 }

@@ -1,0 +1,142 @@
+package sandbox
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// OverlayTranslationReason classifies why a released selector could not be
+// translated into typed record-write permission successor operations at load.
+type OverlayTranslationReason string
+
+const (
+	OverlayErrMissingSuccessor   OverlayTranslationReason = "missing_permission_successor"
+	OverlayErrAmbiguousSuccessor OverlayTranslationReason = "ambiguous_permission_successor"
+)
+
+// OverlayTranslationError is a typed diagnostic returned at load when a
+// released selector matches a tool with a missing or ambiguous permission
+// successor mapping, or names an unknown tool selector.
+type OverlayTranslationError struct {
+	Selector    string
+	MatchedTool string
+	Reason      OverlayTranslationReason
+	Detail      string
+}
+
+func (e *OverlayTranslationError) Error() string {
+	if e.MatchedTool != "" && e.Detail != "" {
+		return fmt.Sprintf("deny_tools selector %q (matched %q): %s: %s", e.Selector, e.MatchedTool, e.Reason, e.Detail)
+	}
+	if e.Detail != "" {
+		return fmt.Sprintf("deny_tools selector %q: %s: %s", e.Selector, e.Reason, e.Detail)
+	}
+	return fmt.Sprintf("deny_tools selector %q: %s", e.Selector, e.Reason)
+}
+
+// TranslateReleasedSelectors expands each released selector (including globs
+// such as handoff_* and state_*) strictly against the frozen v1.0.2 tool
+// inventory using matchToolPattern, then maps each match through the single
+// authoritative catalog-closed mapping from ResolveReleasedToolOperations.
+// Neither newly added live contracts nor future retirements expand the frozen
+// wildcard set. A selector that matches no released tool denies a live tool, an
+// MCP tool or a program, and translates to nothing; toolvocab.ValidateProfiles
+// refuses one that names nothing at all.
+func TranslateReleasedSelectors(
+	selectors []string,
+	inventory []string,
+	relations []recordrelations.Relation,
+	retiredLookup func(string) (toolcontract.Retirement, bool),
+) ([]string, error) {
+	if len(selectors) == 0 {
+		return nil, nil
+	}
+	if len(inventory) == 0 {
+		inventory = toolcontract.ReleasedV102ToolInventory()
+	}
+	if relations == nil {
+		relations = recordrelations.All()
+	}
+	if retiredLookup == nil {
+		retiredLookup = toolcontract.Retired
+	}
+	toolToOps, err := recordrelations.ResolveReleasedToolOperations(relations, inventory, retiredLookup)
+	if err != nil {
+		return nil, &OverlayTranslationError{
+			Reason: OverlayErrAmbiguousSuccessor,
+			Detail: err.Error(),
+		}
+	}
+
+	seen := map[string]bool{}
+	var out []string
+	addOp := func(op string) {
+		op = strings.TrimSpace(op)
+		if op != "" && !seen[op] {
+			seen[op] = true
+			out = append(out, op)
+		}
+	}
+
+	for _, rawSel := range selectors {
+		sel := strings.TrimSpace(rawSel)
+		if sel == "" {
+			continue
+		}
+		// Expand selector strictly against the frozen released inventory.
+		var matches []string
+		for _, toolName := range inventory {
+			if matchToolPattern(sel, toolName) {
+				matches = append(matches, toolName)
+			}
+		}
+		for _, matched := range matches {
+			if ops := toolToOps[matched]; len(ops) > 0 {
+				for _, op := range ops {
+					addOp(op)
+				}
+				continue
+			}
+			ret, retired := retiredLookup(matched)
+			if !retired || ret.ContentContract != "" {
+				continue
+			}
+			if len(ret.Successors) == 0 {
+				return nil, &OverlayTranslationError{
+					Selector:    sel,
+					MatchedTool: matched,
+					Reason:      OverlayErrMissingSuccessor,
+					Detail:      "retired tool declares neither successors nor typed permission_operations",
+				}
+			}
+			for _, succ := range ret.Successors {
+				if succ == "command" {
+					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm {
+						continue
+					}
+					return nil, &OverlayTranslationError{
+						Selector:    sel,
+						MatchedTool: matched,
+						Reason:      OverlayErrMissingSuccessor,
+						Detail:      "public successor \"command\" alone conveys no record-write permission mapping; declare typed permission_operations",
+					}
+				}
+				if _, isLive := toolcontract.Lookup(succ); isLive {
+					continue
+				}
+				return nil, &OverlayTranslationError{
+					Selector:    sel,
+					MatchedTool: matched,
+					Reason:      OverlayErrMissingSuccessor,
+					Detail:      fmt.Sprintf("successor %q has no validated catalog operation or live tool contract", succ),
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}

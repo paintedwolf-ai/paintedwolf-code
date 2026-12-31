@@ -13,6 +13,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// A stopped job cannot read instructions intended for its successor.
+func (d Deps) roundHistory(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
+	rounds, messages, err := d.Workers.WorkerRounds(ctx, workerID)
+	if err != nil || !d.IsWorker || d.WorkerJobID == "" || workerID != strings.TrimSpace(d.WorkerID) {
+		return rounds, messages, err
+	}
+	stop, err := d.Workers.JobStop(ctx, d.WorkerJobID)
+	if err != nil || stop == nil {
+		return rounds, messages, err
+	}
+	messages = slices.DeleteFunc(slices.Clone(messages), func(m workerrecords.Message) bool {
+		return m.RecipientRole == workerrecords.RoleWorker && m.Seq > stop.MessageSeq
+	})
+	return rounds, messages, nil
+}
+
 // A round without messages and a message between rounds each have their own row.
 func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
@@ -51,11 +67,15 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 			}
 			continue
 		}
-		rounds, messages, err := d.Workers.WorkerRounds(ctx, w.ID)
+		rounds, messages, err := d.roundHistory(ctx, w.ID)
 		if err != nil {
 			return nil, nil, err
 		}
-		out, err = appendRoundHistory(out, w, rounds, messages)
+		states, err := d.Workers.MessageStates(ctx, w.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		out, err = d.appendRoundHistory(out, w, rounds, messages, states)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -79,12 +99,12 @@ func compareOrdinal(a, b *int64) int {
 	}
 }
 
-func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message) ([]recordrelations.WorkerRoundsRow, error) {
+func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message, states map[int64]workerrecords.MessageState) ([]recordrelations.WorkerRoundsRow, error) {
 	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(api.TaskScopeMode(w.ScopeMode))}
 	byRound := make(map[int64][]workerrecords.Message)
 	for _, m := range messages {
 		if m.RoundOrdinal == 0 {
-			out = append(out, messageRow(base, m))
+			out = append(out, d.messageRow(base, m, states[m.Seq]))
 		} else {
 			byRound[m.RoundOrdinal] = append(byRound[m.RoundOrdinal], m)
 		}
@@ -93,6 +113,11 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 		row := base
 		row.Round = int64Ptr(r.Ordinal)
 		row.Settled = int64Ptr(boolInt64(r.SettledAt != ""))
+		row.StartedBy = strPtr(string(r.StartedBy))
+		row.NextRefused = strPtr(r.NextRefused)
+		if r.NextRound != 0 {
+			row.NextRound = int64Ptr(r.NextRound)
+		}
 		if changed := r.Changed(); changed != nil {
 			row.Changed = int64Ptr(boolInt64(*changed))
 		}
@@ -103,7 +128,7 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 			out = append(out, row)
 		}
 		for _, m := range byRound[r.Ordinal] {
-			out = append(out, messageRow(row, m))
+			out = append(out, d.messageRow(row, m, states[m.Seq]))
 		}
 		delete(byRound, r.Ordinal)
 	}
@@ -113,7 +138,13 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 	return out, nil
 }
 
-func messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message) recordrelations.WorkerRoundsRow {
+func (d Deps) messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Message, state workerrecords.MessageState) recordrelations.WorkerRoundsRow {
+	row.Unread = int64Ptr(boolInt64(d.unreadBy(m, state)))
+	row.ReadState = strPtr(string(state.Read))
+	row.ReadAt = strPtr(state.ReadAt)
+	if state.OpenedRound != 0 && state.OpenedRound != m.RoundOrdinal {
+		row.OpenedRound = int64Ptr(state.OpenedRound)
+	}
 	row.Seq = int64Ptr(m.Seq)
 	row.FromActor = strPtr(string(m.SenderRole))
 	row.Text = strPtr(m.Body)

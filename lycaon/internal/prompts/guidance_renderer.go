@@ -18,6 +18,7 @@ import (
 var declaredReachGuidanceFacts = func() map[string]bool {
 	facts := map[string]bool{
 		"can_sed_read":              true,
+		"can_read_records":          true,
 		"can_recall_history":        true,
 		"can_recall_history_record": true,
 		"can_recall_query":          true,
@@ -231,6 +232,7 @@ func (r *GuidanceRenderer) RenderWithReach(ctx context.Context, req toolreach.Re
 	merged := make(map[string]any, len(occurrence)+len(declaredReachGuidanceFacts))
 	maps.Copy(merged, occurrence)
 	merged["can_sed_read"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "sed", "-n", "1,1p", "FILE")
+	merged["can_read_records"] = callableField(toolreach.ProgramTool, "command") && req.ProgramInvocation(ctx, "sqlite3", "-readonly", "FILE", "SELECT 1")
 	merged["can_recall_history"] = canRecallHistory
 	merged["can_recall_history_record"] = canRecallHistory &&
 		callableField("recall", "history.search") &&
