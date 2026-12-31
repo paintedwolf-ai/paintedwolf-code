@@ -2,6 +2,7 @@ package contract
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
@@ -247,11 +248,132 @@ func assertCommandMetaMatchesReader(t *testing.T, exec *toolexecution.Executor, 
 	if !slices.Equal(cmd.DescriptionParts, wantParts) {
 		t.Errorf("command DescriptionParts = %v, want %v", cmd.DescriptionParts, wantParts)
 	}
+	for _, key := range wantParts {
+		if key == "base" {
+			continue
+		}
+		frag := strings.TrimSpace(cmd.DescriptionEffects[key])
+		if frag == "" {
+			t.Errorf("bundled command schema missing description_effects[%q]", key)
+			continue
+		}
+		if !strings.Contains(cmd.Description, frag) {
+			t.Errorf("projected command Description missing selected fragment %q (%q): %q", key, frag, cmd.Description)
+		}
+	}
+	for key, raw := range cmd.DescriptionEffects {
+		if slices.Contains(wantParts, key) {
+			continue
+		}
+		if frag := strings.TrimSpace(raw); frag != "" && strings.Contains(cmd.Description, frag) {
+			t.Errorf("projected command Description leaked unselected fragment %q (%q): %q", key, frag, cmd.Description)
+		}
+	}
 	props, _ := cmd.ArgsSchema["properties"].(map[string]any)
 	for _, arg := range []string{"capability_request", "secret_use", "snapshot_capture", "socks_proxy", "terminal_capture", "verification"} {
 		_, present := props[arg]
 		if present != wantArgs {
 			t.Errorf("command arg %q present = %v, want %v", arg, present, wantArgs)
 		}
+	}
+}
+
+func TestCommandDescriptionProjectionEmitsSelectedFragments(t *testing.T) {
+	synthetic := tools.ToolMeta{
+		Name:        "command",
+		Description: "BASE_SENTINEL",
+		DescriptionEffects: map[string]string{
+			"mutation":               "MUTATION_SENTINEL",
+			"external_exec":          "EXT_EXEC_SENTINEL",
+			"external_exec_read":     "EXT_READ_SENTINEL",
+			"external_exec_selector": "EXT_SELECTOR_SENTINEL",
+			"network_egress":         "NET_EGRESS_SENTINEL",
+		},
+	}
+	mustEffects := func(classes ...toolcontract.CommandEffectClass) toolcontract.CommandEffects {
+		if len(classes) == 0 {
+			return 0
+		}
+		eff, err := toolcontract.NewCommandEffects(classes...)
+		contractcheck.FailErr(t, "compile effects", err)
+		return eff
+	}
+
+	cases := []struct {
+		name           string
+		effects        toolcontract.CommandEffects
+		externalHidden bool
+		canPipeRead    bool
+		wantIncluded   []string
+		wantExcluded   []string
+	}{
+		{
+			name:         "read_only",
+			effects:      mustEffects(),
+			canPipeRead:  true,
+			wantIncluded: []string{"BASE_SENTINEL"},
+			wantExcluded: []string{"MUTATION_SENTINEL", "EXT_EXEC_SENTINEL", "EXT_READ_SENTINEL", "EXT_SELECTOR_SENTINEL", "NET_EGRESS_SENTINEL"},
+		},
+		{
+			name:         "mutation_only",
+			effects:      mustEffects(toolcontract.CommandMutation),
+			canPipeRead:  true,
+			wantIncluded: []string{"BASE_SENTINEL", "MUTATION_SENTINEL"},
+			wantExcluded: []string{"EXT_EXEC_SENTINEL", "EXT_READ_SENTINEL", "EXT_SELECTOR_SENTINEL", "NET_EGRESS_SENTINEL"},
+		},
+		{
+			name:           "external_exec_with_cat_and_selector",
+			effects:        mustEffects(toolcontract.CommandExternalExec),
+			externalHidden: false,
+			canPipeRead:    true,
+			wantIncluded:   []string{"BASE_SENTINEL", "EXT_EXEC_SENTINEL", "EXT_READ_SENTINEL", "EXT_SELECTOR_SENTINEL"},
+			wantExcluded:   []string{"MUTATION_SENTINEL", "NET_EGRESS_SENTINEL"},
+		},
+		{
+			name:           "external_exec_denied_cat",
+			effects:        mustEffects(toolcontract.CommandExternalExec),
+			externalHidden: false,
+			canPipeRead:    false,
+			wantIncluded:   []string{"BASE_SENTINEL", "EXT_EXEC_SENTINEL", "EXT_SELECTOR_SENTINEL"},
+			wantExcluded:   []string{"EXT_READ_SENTINEL", "MUTATION_SENTINEL", "NET_EGRESS_SENTINEL"},
+		},
+		{
+			name:           "external_exec_hidden_selector",
+			effects:        mustEffects(toolcontract.CommandExternalExec),
+			externalHidden: true,
+			canPipeRead:    true,
+			wantIncluded:   []string{"BASE_SENTINEL", "EXT_EXEC_SENTINEL", "EXT_READ_SENTINEL"},
+			wantExcluded:   []string{"EXT_SELECTOR_SENTINEL", "MUTATION_SENTINEL", "NET_EGRESS_SENTINEL"},
+		},
+		{
+			name:         "network_egress_only",
+			effects:      mustEffects(toolcontract.CommandNetworkEgress),
+			canPipeRead:  true,
+			wantIncluded: []string{"BASE_SENTINEL", "NET_EGRESS_SENTINEL"},
+			wantExcluded: []string{"MUTATION_SENTINEL", "EXT_EXEC_SENTINEL", "EXT_READ_SENTINEL", "EXT_SELECTOR_SENTINEL"},
+		},
+		{
+			name:           "all_effects",
+			effects:        mustEffects(toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress),
+			externalHidden: false,
+			canPipeRead:    true,
+			wantIncluded:   []string{"BASE_SENTINEL", "MUTATION_SENTINEL", "EXT_EXEC_SENTINEL", "EXT_READ_SENTINEL", "EXT_SELECTOR_SENTINEL", "NET_EGRESS_SENTINEL"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			projected := toolexecution.ProjectCommandMeta(synthetic, tc.effects, tc.externalHidden, tc.canPipeRead)
+			for _, want := range tc.wantIncluded {
+				if !strings.Contains(projected.Description, want) {
+					t.Errorf("projected.Description = %q, missing %q", projected.Description, want)
+				}
+			}
+			for _, forbid := range tc.wantExcluded {
+				if strings.Contains(projected.Description, forbid) {
+					t.Errorf("projected.Description = %q, unexpectedly contains %q", projected.Description, forbid)
+				}
+			}
+		})
 	}
 }
