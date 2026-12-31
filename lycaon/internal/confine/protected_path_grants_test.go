@@ -174,6 +174,8 @@ func TestProtectedGrantAppliesToApprovedKeyMaterial(t *testing.T) {
 // denies: literal for files, subpath for approved directories.
 func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
 	dir, target := credentialStoreFixture(t)
+	home := filepath.Dir(dir)
+	t.Setenv("HOME", home)
 	fileGrant := NewProtectedPathGrant(target)
 	dirGrant := NewProtectedPathGrant(dir + string(filepath.Separator))
 
@@ -198,12 +200,12 @@ func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildSeatbeltProfile: %v", err)
 	}
-	denyIdx := strings.Index(full, "(deny file-write*")
-	// A write grant also opens reading, which the profile states earlier.
-	fileIdx := strings.LastIndex(full, "(literal \""+fileGrant.ResolvedPath+"\")")
-	dirIdx := strings.LastIndex(full, "(subpath \""+dirGrant.ResolvedPath+"\")")
-	if denyIdx < 0 || fileIdx <= denyIdx || dirIdx <= denyIdx {
-		t.Fatalf("full profile must emit protected write grants after denies (deny=%d file=%d dir=%d):\n%s", denyIdx, fileIdx, dirIdx, full)
+	// The read rules name the same paths, so compare write rules only.
+	writes := full[max(strings.Index(full, "(deny file-write*"), 0):]
+	denyIdx := strings.LastIndex(writes, "(subpath \""+fspath.CanonicalPath(filepath.Join(home, ".ssh"))+"\")")
+	grantIdx := strings.Index(writes, profile)
+	if denyIdx < 0 || grantIdx <= denyIdx {
+		t.Fatalf("full profile must emit protected write grants after the protected denies (deny=%d grant=%d):\n%s", denyIdx, grantIdx, full)
 	}
 }
 
