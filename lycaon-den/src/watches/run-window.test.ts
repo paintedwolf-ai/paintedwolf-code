@@ -108,6 +108,45 @@ it("repairs a missing event from the current project client without waiting for 
   expect(fetchWindow).toHaveBeenCalledTimes(2);
 });
 
+it("selects the newest outstanding run as active_run and expires ended runs independently", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+  const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "test" });
+  const olderWaiting = row(1, "waiting_for_owner", {
+    run_id: "00000000-0000-4000-8000-000000000201",
+    scheduled_at: "2026-12-01T10:00:00Z",
+  });
+  const newerPending = row(2, "pending", {
+    run_id: "00000000-0000-4000-8000-000000000202",
+    scheduled_at: "2026-12-01T11:00:00Z",
+  });
+  const endedEarly = row(3, "completed", {
+    run_id: "00000000-0000-4000-8000-000000000203",
+    scheduled_at: "2026-12-01T08:00:00Z",
+    ended_at: "2026-12-01T09:00:00Z",
+  });
+  const endedLate = row(4, "completed", {
+    run_id: "00000000-0000-4000-8000-000000000204",
+    scheduled_at: "2026-12-01T10:30:00Z",
+    ended_at: "2026-12-01T11:30:00Z",
+  });
+  vi.stubGlobal("fetch", vi.fn(async () => response(4, [endedLate, olderWaiting, endedEarly, newerPending], watch)));
+  await refreshProjectWatches(client, pid);
+
+  const view = () => projectWatchesFor(pid);
+  // Host selects the newest outstanding run by scheduled_at, not status rank.
+  expect(view().standingById.get(wid)?.active_run?.run_id).toBe(newerPending.run_id);
+  expect(view().recentlyEndedRuns.map((r) => r.run_id)).toEqual([endedLate.run_id, endedEarly.run_id]);
+
+  // First ended run expires at 2026-12-02T09:00:00Z while the second stays visible.
+  vi.advanceTimersByTime(21 * 3_600_000);
+  expect(view().recentlyEndedRuns.map((r) => r.run_id)).toEqual([endedLate.run_id]);
+
+  // Second ended run expires at 2026-12-02T11:30:00Z.
+  vi.advanceTimersByTime(2.5 * 3_600_000);
+  expect(view().recentlyEndedRuns).toEqual([]);
+});
+
 it("refreshes after a shared pre-reconnect request settles without further events", async () => {
   const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "test" });
   const running = row(2, "running", { session_id: sid, started_at: start });
