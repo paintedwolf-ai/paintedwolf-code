@@ -23648,39 +23648,6 @@ components:
         - inspect
         - execute
         - mutate
-    CommandCreditedRange:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: One source or record that a delivered stream range was credited to.
-      required:
-        - id
-        - output_ref
-        - start_byte
-        - end_byte
-        - source_id
-        - evidence_ref
-      properties:
-        id:
-          type: string
-          format: uuid
-        output_ref:
-          type: string
-        start_byte:
-          type: integer
-          format: int64
-          minimum: 0
-          description: First byte of the range in the retained stream.
-        end_byte:
-          type: integer
-          format: int64
-          minimum: 0
-        source_id:
-          type: string
-          description: Identity of the source, or record:RELATION/IDENTITY for a record.
-        evidence_ref:
-          type: string
-          description: Acknowledgement by the source's owner.
     DraftVersion:
       x-go-generate: true
       type: object

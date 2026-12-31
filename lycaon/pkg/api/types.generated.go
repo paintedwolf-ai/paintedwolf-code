@@ -2224,19 +2224,6 @@ type CommandActivityStep struct {
 	Outcome     string               `json:"outcome"`
 }
 
-// CommandCreditedRange One source or record that a delivered stream range was credited to.
-type CommandCreditedRange struct {
-	ID        string `json:"id"`
-	OutputRef string `json:"output_ref"`
-	// First byte of the range in the retained stream.
-	StartByte int64 `json:"start_byte"`
-	EndByte   int64 `json:"end_byte"`
-	// Identity of the source, or record:RELATION/IDENTITY for a record.
-	SourceID string `json:"source_id"`
-	// Acknowledgement by the source's owner.
-	EvidenceRef string `json:"evidence_ref"`
-}
-
 // CommandDatabaseReads What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
 type CommandDatabaseReads struct {
 	Statements []CommandDatabaseStatement `json:"statements"`
