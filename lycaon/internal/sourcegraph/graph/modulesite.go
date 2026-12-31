@@ -3,8 +3,8 @@ package graph
 import (
 	"cmp"
 	"slices"
-	"strings"
 	"strconv"
+	"strings"
 )
 
 // importTarget is where an import, as its file writes it, leads.

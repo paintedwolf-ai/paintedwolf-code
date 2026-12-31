@@ -60,11 +60,11 @@ type Star struct {
 // Decl is a declaration. Qualified is its name within the file.
 type Decl struct {
 	Node
-	Scope                    int
-	Name, Qualified, Kind    string
-	Reach string
-	Static, Direct bool
-	Shape                    Shape
+	Scope                 int
+	Name, Qualified, Kind string
+	Reach                 string
+	Static, Direct        bool
+	Shape                 Shape
 }
 
 // Shape is what is known of the parameters of a declaration, or of the
@@ -144,9 +144,9 @@ type Import struct {
 
 // Forward is a name that a module gives out under Alias without declaring it.
 type Forward struct {
-	Scope               int
+	Scope                      int
 	Alias, Module, Name, Reach string
-	Invalid             bool
+	Invalid                    bool
 }
 
 // Package is a name under which others find the declaration at position Decl.

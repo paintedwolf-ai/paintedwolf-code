@@ -26,10 +26,10 @@ type layoutRoot struct{ lang, dir string }
 type sourceLayout struct {
 	unknown map[string]bool
 	marks   map[layoutRoot]bool
-	golang goModules
-	web    webLayout
-	crates crateLayout
-	dart   dartLayout
+	golang  goModules
+	web     webLayout
+	crates  crateLayout
+	dart    dartLayout
 	// entries holds the file a crate starts from, for the marked directories.
 	entries map[layoutRoot]string
 	rows    *packageRows

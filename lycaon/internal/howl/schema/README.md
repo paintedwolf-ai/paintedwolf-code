@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 9bd9e81e77975356d0f1baf36f1a7673caedcaca0ca099b22aa0cb12120de018
+DDL SHA-256 2a12cab3fd1bb12f214b660aba15fb52003f79890a9231864e8a39e32b90c81d
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -59,7 +59,7 @@ module is the imported module and name the imported member, empty when the modul
 ## packages
 
 ```sql
-CREATE TABLE packages(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('declares', 'requires')), ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, local_path TEXT);
+CREATE TABLE packages(id TEXT NOT NULL PRIMARY KEY, path TEXT NOT NULL, line INTEGER NOT NULL, role TEXT NOT NULL, ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, local_path TEXT);
 ```
 
 One row for each package that a manifest declares or requires, with the version as the manifest writes it. local_path is set when the package is taken from a directory. capabilities says for which languages manifests are read.

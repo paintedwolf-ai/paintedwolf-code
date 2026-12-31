@@ -26,7 +26,7 @@ type document struct {
 	analysis      *analysis
 	provider      descriptor
 	module        string
-	ids   []string
+	ids           []string
 	// owner is the declaration that a node belongs to, scope the innermost scope
 	// that it stands in, and part the part of that scope in front of its body.
 	owner, scope, part []int

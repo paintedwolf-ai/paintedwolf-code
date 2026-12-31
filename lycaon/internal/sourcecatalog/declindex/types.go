@@ -334,7 +334,7 @@ type fileUpdate struct {
 	errorMsg      string
 	writeGen      uint64
 	rows          []DeclarationRow
-	facts          *filefacts.File
+	facts         *filefacts.File
 	// openedInfo, readBytes, and contentHash are held for pre-publish
 	// identity, revision, and bounded content validation.
 	openedInfo     os.FileInfo

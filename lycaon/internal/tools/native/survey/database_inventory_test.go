@@ -903,8 +903,14 @@ func TestDatabaseInventorySeesAdditionsAfterCatalogSnapshot(t *testing.T) {
 // a new one refuses a view that has listed the project without it.
 func TestLateReportsRefuseNothing(t *testing.T) {
 	statements := map[string]func(context.Context, *DatabaseView) error{
-		"a path":    func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, "a.go"); return err },
-		"a hidden":  func(ctx context.Context, v *DatabaseView) error { _, err := v.FilesAt(ctx, graph.ReadsPath, ".hidden.go"); return err },
+		"a path": func(ctx context.Context, v *DatabaseView) error {
+			_, err := v.FilesAt(ctx, graph.ReadsPath, "a.go")
+			return err
+		},
+		"a hidden": func(ctx context.Context, v *DatabaseView) error {
+			_, err := v.FilesAt(ctx, graph.ReadsPath, ".hidden.go")
+			return err
+		},
 		"a listing": func(ctx context.Context, v *DatabaseView) error { _, err := v.Files(ctx, graph.ReadsPath); return err },
 	}
 	for _, notify := range []bool{false, true} {

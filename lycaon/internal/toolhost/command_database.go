@@ -400,6 +400,7 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 		return repomap.AttachAnalysisScope(child, current.scope, version)
 	}
 }
+
 // noteLimitedFiles records the files a completed invocation left out at the
 // resource limit and whether any omission came from an unscoped read.
 func noteLimitedFiles(limited *workspace.StatementLimits, result shell.Result) {

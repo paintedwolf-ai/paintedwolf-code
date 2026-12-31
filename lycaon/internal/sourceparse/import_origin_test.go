@@ -275,7 +275,7 @@ func packageImportOriginCases() []importOriginLayoutCase {
 		{
 			name: "go_qualified_call_complete",
 			files: workspace{
-				"go.mod": "module local.test/app\n",
+				"go.mod":         "module local.test/app\n",
 				"example/b/a.go": "package b\nfunc F() int { return 1 }\n",
 				"m.go":           "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
 			},
@@ -288,7 +288,7 @@ func packageImportOriginCases() []importOriginLayoutCase {
 		{
 			name: "go_qualified_call_one_file_malformed",
 			files: workspace{
-				"go.mod": "module local.test/app\n",
+				"go.mod":           "module local.test/app\n",
 				"example/b/a.go":   "package b\nfunc F() int { return 1 }\n",
 				"example/b/bad.go": "package b\nfunc Broken(\n",
 				"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
@@ -302,7 +302,7 @@ func packageImportOriginCases() []importOriginLayoutCase {
 		{
 			name: "go_qualified_call_one_file_malformed_competing_name",
 			files: workspace{
-				"go.mod": "module local.test/app\n",
+				"go.mod":           "module local.test/app\n",
 				"example/b/a.go":   "package b\nfunc F() int { return 1 }\n",
 				"example/b/bad.go": "package b\nfunc F(\n",
 				"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
@@ -529,7 +529,7 @@ func TestQueryOrderPreservesExcludedFilesInExtend(t *testing.T) {
 func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 	t.Run("dot_dir_alone", func(t *testing.T) {
 		w := workspace{
-			"go.mod": "module local.test/app\n",
+			"go.mod":           "module local.test/app\n",
 			"example.b/lib.go": "package b\nfunc F() int { return 1 }\n",
 			"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
 		}
@@ -544,7 +544,7 @@ func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 
 	t.Run("dot_dir_beside_slash_dir", func(t *testing.T) {
 		w := workspace{
-			"go.mod": "module local.test/app\n",
+			"go.mod":           "module local.test/app\n",
 			"example.b/lib.go": "package b\nfunc F() int { return 1 }\n",
 			"example/b/lib.go": "package b\nfunc F() int { return 2 }\n",
 			"m.go":             "package m\nimport b \"local.test/app/example/b\"\nfunc g() int { return b.F() }\n",
@@ -649,7 +649,7 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				w := workspace{
-					"go.mod": "module local.test/app\n",
+					"go.mod":          "module local.test/app\n",
 					"pkg/prod.go":     "package pkg\nfunc Real() int { return 1 }\n",
 					"pkg/foo_test.go": "package " + tc.testPkg + "\nfunc TestOnlyExport() int { return 2 }\n",
 					"use/main.go":     "package use\nimport \"local.test/app/pkg\"\nfunc g() int { return pkg.TestOnlyExport() }\n",
@@ -690,7 +690,7 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 
 	t.Run("external_test_imports_its_test_build", func(t *testing.T) {
 		w := workspace{
-			"go.mod": "module local.test/app\n",
+			"go.mod":            "module local.test/app\n",
 			"pkg/prod.go":       "package pkg\nfunc Exported() int { return 1 }\n",
 			"pkg/other_test.go": "package pkg\nfunc TestOnlyExport() int { return 2 }\n",
 			"pkg/ext_test.go":   "package pkg_test\nimport \"local.test/app/pkg\"\nfunc a() int { return pkg.Exported() }\nfunc b() int { return pkg.TestOnlyExport() }\n",
@@ -703,7 +703,7 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 
 	t.Run("production_file_with_test_suffix_package_name_is_importable", func(t *testing.T) {
 		w := workspace{
-			"go.mod": "module local.test/app\n",
+			"go.mod":          "module local.test/app\n",
 			"helpers/prod.go": "package helpers_test\nfunc Exported() int { return 1 }\n",
 			"caller/main.go":  "package caller\nimport ht \"local.test/app/helpers\"\nfunc g() int { return ht.Exported() }\n",
 		}
@@ -727,7 +727,7 @@ func TestGoPackageMembershipExcludesTestFilesFromProductionAndImports(t *testing
 		}
 
 		wBroken := workspace{
-			"go.mod": "module local.test/app\n",
+			"go.mod":        "module local.test/app\n",
 			"pkg/prod.go":   "package pkg\nfunc F() int { return 1 }\nfunc g() int { return F() }\n",
 			"pkg/broken.go": "package pkg\nfunc F( {\n",
 			"use/main.go":   "package use\nimport \"local.test/app/pkg\"\nfunc run() int { return pkg.F() }\n",

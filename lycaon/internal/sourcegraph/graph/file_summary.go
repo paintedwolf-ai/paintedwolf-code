@@ -39,7 +39,7 @@ type goFuncExport struct {
 }
 
 type reexportEntry struct {
-	reach string
+	reach   string
 	scope   int
 	alias   string
 	invalid bool
@@ -192,8 +192,8 @@ func summarizeWith(ctx context.Context, u *unit, open openCall) (*fileSummary, *
 			scope:   k.scope,
 			alias:   strings.Clone(k.name),
 			invalid: imp.invalid, reach: imp.reach,
-			module:  strings.Clone(imp.module),
-			name:    strings.Clone(imp.name),
+			module: strings.Clone(imp.module),
+			name:   strings.Clone(imp.name),
 		})
 	}
 	for i, n := range d.unit.nodes {

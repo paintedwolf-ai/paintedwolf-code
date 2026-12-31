@@ -23,7 +23,7 @@ type countingDeclExtractor struct {
 	counts map[string]int
 }
 
-func (e *countingDeclExtractor) ParserVersion() string { return "live-edit-v1" }
+func (e *countingDeclExtractor) ParserVersion() string                         { return "live-edit-v1" }
 func (e *countingDeclExtractor) Provides(context.Context, string, []byte) bool { return true }
 
 func (e *countingDeclExtractor) ExtractDeclarations(_ context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
