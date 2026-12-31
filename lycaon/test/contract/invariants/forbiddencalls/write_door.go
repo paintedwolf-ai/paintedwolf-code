@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -256,6 +257,10 @@ const runVarsHome = "internal/workflow/runstate/variables.go"
 // runVarsCallerHoldsLock participates in a wider caller-managed critical section.
 const runVarsCallerHoldsLock = "stampLocked"
 
+// runVarsLockedStamps are the primitive's stamps whose caller holds the lock.
+// The exported one only forwards, so its own callers answer for the lock.
+var runVarsLockedStamps = []string{runVarsCallerHoldsLock, "StampLocked"}
+
 var runVars = []invariants.Invariant{{
 	Name:    "run-vars-written-by-the-primitive",
 	Claim:   "Scaffold vars are written only by the primitive, which loads the run under its lock immediately before the compare-and-set.",
@@ -274,7 +279,7 @@ var runVars = []invariants.Invariant{{
 			}
 			for _, decl := range f.Syntax().Decls {
 				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
+				if !ok || fn.Body == nil || f.Rel == runVarsHome && invariants.FuncName(fn) == "Variables.StampLocked" {
 					continue
 				}
 				var lockPos, stampPos token.Pos
@@ -287,13 +292,14 @@ var runVars = []invariants.Invariant{{
 					if !ok {
 						return true
 					}
-					switch sel.Sel.Name {
-					case "Lock":
+					switch {
+					case sel.Sel.Name == "Lock":
 						if !lockPos.IsValid() {
 							lockPos = call.Pos()
 						}
-					case runVarsCallerHoldsLock:
-						if !stampPos.IsValid() {
+					case !stampPos.IsValid() && slices.Contains(runVarsLockedStamps, sel.Sel.Name):
+						callee := r.ResolveCall(f, call)
+						if callee.IsResolved() && callee.Object.Pkg == internalPath+"workflow/runstate" && callee.Object.Recv == "Variables" {
 							stampPos = call.Pos()
 						}
 					}
