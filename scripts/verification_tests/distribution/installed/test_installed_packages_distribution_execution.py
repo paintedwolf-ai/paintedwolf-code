@@ -162,7 +162,8 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
 
             def fake_install(family, install_root, uri, cert, catalog, version, package_path=None):
                 if "wrong-key" in str(catalog):
-                    raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"NO_PUBKEY: GPG signature error")
+                    raise package_distribution.PackageManagerRefusal(
+                        100, ["apt-get"], detail="NO_PUBKEY: GPG signature error")
                 if package_path is not None and package_path.read_bytes() != f"deb-{version}".encode():
                     raise subprocess.CalledProcessError(100, ["apt-get"], stderr=b"Hash Sum mismatch")
                 val = install_root / "usr/share" / package_distribution.PACKAGE / "value"
