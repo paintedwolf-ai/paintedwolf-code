@@ -210,7 +210,11 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 	}
 	// An external process cannot report a host check of its socket binding.
 	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
-		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
+		command := bound.Command()
+		if written, _ := reject.Data["command"].(string); written != "" && toolcontract.IsExternalLaunchForm(command) {
+			command = written
+		}
+		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, command, stop)
 	}
 	return d.shared.note(bound, stop, record)
 }

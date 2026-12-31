@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -403,9 +404,62 @@ func assertAskAlternativeRequiresReachableReadForm(t *testing.T, f *askComposedF
 	}
 }
 
-func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture) {
+// A Git form the host does not run itself is refused where nothing may be
+// launched. The refusal offers forms that run there, and only those.
+func TestRefusedGitFormsNameTheFormsThatRun(t *testing.T) {
+	f := newAskComposedFixture(t)
+	bin, err := gitengine.BinaryPath()
+	testutil.FailErr(t, "bundled git", err)
+	runGitCLI(t, bin, f.Dir, "init", "-q", "-b", "main")
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "read-only effects", err)
+	check := func(t *testing.T, code string) {
+		t.Helper()
+		offered := func(program string) string {
+			raw, err := f.Call(t, t.Context(), program)
+			testutil.FailErr(t, program, err)
+			out := decodeOutcome(t, raw)
+			if out.Refusal == nil || out.Refusal.Code != code || out.Refusal.Details["command"] != "git" {
+				t.Fatalf("%s: refusal %+v, want %s for git", program, out.Refusal, code)
+			}
+			form, _ := out.Refusal.Details["expected_form"].(string)
+			return form
+		}
+		listing, err := toolcontract.CatalogCommand("git ls-files")
+		testutil.FailErr(t, "git ls-files declaration", err)
+		if got := offered("git ls-files --eol"); got != listing.Argv {
+			t.Errorf("an unknown option offers %q, want %q", got, listing.Argv)
+		}
+		names := strings.Split(offered("git whatchanged"), ", ")
+		if !slices.Contains(names, "git check-ignore") || !slices.Contains(names, "git ls-files") {
+			t.Errorf("an unknown subcommand offers %v", names)
+		}
+		for _, name := range names {
+			name, _, _ = strings.Cut(name, " [")
+			spec, err := toolcontract.CatalogCommand(name)
+			testutil.FailErr(t, "offered command "+name, err)
+			if !slices.ContainsFunc(spec.Effects, func(effect toolcontract.EffectRequirement) bool {
+				effects, err := effect.CommandEffects(nil)
+				return err == nil && readOnly.Allows(effects)
+			}) {
+				t.Errorf("%s is offered but never only reads", name)
+			}
+		}
+		if got := offered("git gc --auto"); strings.Contains(got, "git commit,") {
+			t.Errorf("a writing command is offered: %q", got)
+		}
+	}
+	t.Run("ask mode", func(t *testing.T) { check(t, policycode.SessionAskModeActive.String()) })
+	t.Run("read-only worker", func(t *testing.T) {
+		useReadOnlyWorkerProfile(t, f)
+		check(t, policycode.CommandEffectNotAllowed.String())
+	})
+}
+
+// useReadOnlyWorkerProfile runs the fixture's later calls as a read-only worker
+// in Agent mode.
+func useReadOnlyWorkerProfile(t *testing.T, f *askComposedFixture) {
 	t.Helper()
-	// 6. Independent restriction in Agent mode (worker_readonly profile) attributes denial to the profile, never Ask mode.
 	f.askMode = false
 	f.sessionMode = api.SessionModeAgent
 	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -423,6 +477,14 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 		tc.Identity.Agent = "worker_readonly"
 		tc.Identity.ParentSessionID = "root-session"
 	}
+}
+
+func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture) {
+	t.Helper()
+	// 6. Independent restriction in Agent mode (worker_readonly profile) attributes denial to the profile, never Ask mode.
+	useReadOnlyWorkerProfile(t, f)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hint catalog", err)
 	rawWorkerRO, err := f.Call(t, t.Context(), "find src -name '*.tmp' -delete")
 	testutil.FailErr(t, "worker_readonly refusal in Agent mode", err)
 	outWorkerRO := decodeOutcome(t, rawWorkerRO)

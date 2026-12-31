@@ -1,11 +1,14 @@
 package command
 
 import (
+	"context"
 	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -46,4 +49,46 @@ func unsupportedForm(spec toolcontract.CommandSpecification, cause error) *toolc
 		return nil
 	}
 	return &toolcontract.NativeGap{Command: spec.Name, Code: code, Form: form}
+}
+
+// nameLaunchRefusal states what a refused launch was: the command as written
+// and, for a form the host does not run itself, the forms it does.
+func (d *ProgramDispatcher) nameLaunchRefusal(ctx context.Context, request commandprogram.OperationRequest, cause error) error {
+	reject, amended := toolrejection.Amend(cause)
+	if reject == nil || reject.Code != policycode.CommandEffectNotAllowed && reject.Code != policycode.CommandOperationNotAllowed {
+		return cause
+	}
+	reject.Data["command"] = request.Argv[0].Value
+	if request.Gap != nil {
+		reject.Data["mode"] = request.Gap.Form
+		d.offerNativeForms(ctx, request.Gap, reject)
+	}
+	return amended
+}
+
+// offerNativeForms adds the forms of the gap's command that this program may
+// use: the command's own, or its subcommands when the subcommand is the gap.
+func (d *ProgramDispatcher) offerNativeForms(ctx context.Context, gap *toolcontract.NativeGap, reject *toolrejection.ToolReject) {
+	spec, ok := d.run.catalogCommand(gap.Command)
+	table, err := d.run.surface.ProgramTable(ctx)
+	if !ok || err != nil {
+		return
+	}
+	commands := []toolcontract.CommandSpecification{spec}
+	if spec.Child != nil && spec.Child.Source == toolcontract.ChildFromSubcommand {
+		commands = nil
+		for _, command := range d.run.catalog.Commands {
+			if strings.HasPrefix(command.Name, spec.Name+" ") {
+				command.Argv = command.Name
+				commands = append(commands, command)
+			}
+		}
+	}
+	forms := toolexecution.AdmittedForms(commands, func(command toolcontract.CommandSpecification, effect toolcontract.EffectRequirement) bool {
+		effects, err := effect.CommandEffects(nil)
+		return err == nil && d.run.surface.AllowsEffects(effects) && table.Mode(command.Name, effect.Mode)
+	})
+	if len(forms) > 0 {
+		reject.Data["expected_form"] = strings.Join(forms, ", ")
+	}
 }
