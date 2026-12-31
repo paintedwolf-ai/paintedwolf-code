@@ -135,7 +135,8 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 				t.Logf("--- visual-show-the-design.md ---\n%s", strings.TrimSpace(visualUnit))
 			}
 
-			facts := prompts.ExtractCommandGuidanceFacts(vars)
+			facts, err := prompts.ExtractCommandGuidanceFacts(vars)
+			contractcheck.FailErr(t, "extract facts", err)
 			for key, want := range map[string]bool{
 				"profile_command_mutation": !tc.readOnly,
 				"command_external_hidden":  tc.externalHidden,

@@ -30,56 +30,72 @@ var commandRoutes = map[string]bool{
 	"command": true, "command_mutation": true, "verify": true, "terminal_open": true,
 }
 
-// CommandGuidanceFactKeys lists every structured fact branched on by the
-// command schema and prompt guidance templates.
-func CommandGuidanceFactKeys() []string {
-	return []string{
-		"command_external_hidden",
-		"command_external_shown",
-		"command_on_floor",
-		"is_coordinator",
-		"platform_os",
-		"private_tmp_programs",
-		"profile_command_external_exec",
-		"profile_command_mutation",
-		"profile_command_network_egress",
-		"profile_has_capture_page",
-		"profile_has_command",
-		"profile_has_command_output",
-		"profile_has_command_stop",
-		"profile_has_python",
-		"profile_has_terminal_open",
-		"profile_has_terminal_send",
-		"profile_has_verify",
-		"profile_has_wait",
-		"profile_can_park_command",
-		"profile_mutation_capable",
-		"project_dir",
-		"reviews_confined_writes",
-		"root_count",
-		"runner_direct_ip_tools",
-		"runner_inline_wait_seconds",
-		"runner_local_listen_tools",
-		"runner_loopback_connect_tools",
-		"runner_park_seconds",
-		"runner_socket_tools",
-		"runner_write_root_tools",
-		"session_scratch_dir",
-		"tool_profile",
-		"workspace_roots",
-	}
+// commandGuidanceContextFacts are recorded for the reader of a snapshot, whether
+// or not a template refers to them.
+var commandGuidanceContextFacts = []string{
+	"command_external_shown",
+	"command_on_floor",
+	"is_coordinator",
+	"platform_os",
+	"profile_has_python",
+	"profile_mutation_capable",
+	"project_dir",
+	"tool_profile",
+	"workspace_roots",
 }
 
-// ExtractCommandGuidanceFacts returns a map containing the structured facts
-// from vars that command guidance templates branch on.
-func ExtractCommandGuidanceFacts(vars map[string]any) map[string]any {
-	out := make(map[string]any, len(CommandGuidanceFactKeys()))
-	for _, k := range CommandGuidanceFactKeys() {
-		if v, ok := vars[k]; ok {
-			out[k] = v
+// CommandGuidanceFactKeys lists the facts a snapshot records: the context
+// facts, and every fact that the command guidance partials and the units
+// attached to a command route refer to, in any branch and through any include.
+// A member of a nested family is named by its selector, such as can_run.git.
+// The command schema is not a template and refers to none. An error names a
+// template that could not be read; the list then holds the facts of the rest.
+func CommandGuidanceFactKeys() ([]string, error) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		return commandGuidanceContextFacts, err
+	}
+	catalog, err := UnitCatalogFor(eff)
+	errs := []error{err}
+	// A partial that the catalog does not hold is an error only for a template
+	// that includes it.
+	refs := slices.DeleteFunc(slices.Clone(commandGuidancePartials), func(ref string) bool {
+		_, held := TemplateUnitID(eff, ref)
+		return !held
+	})
+	for _, unit := range catalog.Units() {
+		if unit.AttachedTo(commandRoutes) {
+			refs = append(refs, unit.Ref+".md")
 		}
 	}
-	return out
+	keys := map[string]bool{}
+	for _, key := range commandGuidanceContextFacts {
+		keys[key] = true
+	}
+	for _, ref := range refs {
+		read, err := readGuidanceTemplate(eff, ref)
+		maps.Copy(keys, read.facts)
+		errs = append(errs, err)
+	}
+	return slices.Sorted(maps.Keys(keys)), errors.Join(errs...)
+}
+
+// ExtractCommandGuidanceFacts returns the facts of CommandGuidanceFactKeys that
+// vars holds, with the error of that list.
+func ExtractCommandGuidanceFacts(vars map[string]any) (map[string]any, error) {
+	keys, err := CommandGuidanceFactKeys()
+	out := make(map[string]any, len(keys))
+	for _, key := range keys {
+		if v, ok := vars[key]; ok {
+			out[key] = v
+			continue
+		}
+		family, member, nested := strings.Cut(key, ".")
+		if members, ok := vars[family].(map[string]bool); nested && ok {
+			out[key] = members[member]
+		}
+	}
+	return out, err
 }
 
 // CommandGuidanceSnapshotInput carries the request facts command-guidance
@@ -112,7 +128,7 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	if merged, mergeErr := Vars(reader, vars); mergeErr == nil {
 		vars = merged
 	}
-	facts := ExtractCommandGuidanceFacts(vars)
+	facts, factsErr := ExtractCommandGuidanceFacts(vars)
 
 	var templates []string
 	hasCommand := slices.Contains(offered, "command")
@@ -123,11 +139,11 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		return templates, facts, err
+		return templates, facts, errors.Join(factsErr, err)
 	}
 	catalog, err := UnitCatalogFor(eff)
 	if err != nil {
-		return templates, facts, err
+		return templates, facts, errors.Join(factsErr, err)
 	}
 	var roots []string
 	agent := strings.TrimSpace(in.AgentType)
@@ -149,13 +165,10 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 		}
 	}
 	included := map[string]bool{}
-	var errs []error
+	errs := []error{factsErr}
 	for _, ref := range append(roots, units...) {
-		seen, err := includesCache.get(eff.Revision+"\x00"+ref, func(string) (map[string]bool, error) {
-			seen := map[string]bool{}
-			return seen, collectIncludes(eff, ref, seen)
-		})
-		maps.Copy(included, seen)
+		read, err := readGuidanceTemplate(eff, ref)
+		maps.Copy(included, read.includes)
 		errs = append(errs, err)
 	}
 	for _, partial := range commandGuidancePartials {
@@ -167,13 +180,25 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	return append(templates, units...), facts, errors.Join(errs...)
 }
 
-// includesCache keeps what a template includes per catalog revision, since a
-// snapshot is taken for every request.
-var includesCache pathCache[map[string]bool]
+// guidanceTemplate is what a template reads, in any branch and at any depth of
+// include.
+type guidanceTemplate struct {
+	includes map[string]bool
+	facts    map[string]bool
+}
 
-// collectIncludes adds to seen each template that ref includes in any branch,
-// at any depth.
-func collectIncludes(eff *extpacks.EffectiveCatalog, ref string, seen map[string]bool) error {
+// guidanceTemplates keeps the reads of a template per catalog revision, since a
+// snapshot is taken for every request.
+var guidanceTemplates pathCache[guidanceTemplate]
+
+func readGuidanceTemplate(eff *extpacks.EffectiveCatalog, ref string) (guidanceTemplate, error) {
+	return guidanceTemplates.get(eff.Revision+"\x00"+ref, func(string) (guidanceTemplate, error) {
+		read := guidanceTemplate{includes: map[string]bool{}, facts: map[string]bool{}}
+		return read, read.collect(eff, ref)
+	})
+}
+
+func (g guidanceTemplate) collect(eff *extpacks.EffectiveCatalog, ref string) error {
 	source, err := PromptLayers{Catalog: eff}.readBundled(ref)
 	if err != nil {
 		return fmt.Errorf("command guidance template %q: %w", ref, err)
@@ -182,13 +207,16 @@ func collectIncludes(eff *extpacks.EffectiveCatalog, ref string, seen map[string
 	if err != nil {
 		return fmt.Errorf("command guidance template %q: %w", ref, err)
 	}
+	for _, fact := range pongoplain.VariableReferences(string(source)) {
+		g.facts[fact] = true
+	}
 	var errs []error
 	var walk func([]*pongoplain.TemplateNode)
 	walk = func(nodes []*pongoplain.TemplateNode) {
 		for _, n := range nodes {
-			if n.Kind == pongoplain.NodeInclude && !seen[n.IncludeRef] {
-				seen[n.IncludeRef] = true
-				errs = append(errs, collectIncludes(eff, n.IncludeRef, seen))
+			if n.Kind == pongoplain.NodeInclude && !g.includes[n.IncludeRef] {
+				g.includes[n.IncludeRef] = true
+				errs = append(errs, g.collect(eff, n.IncludeRef))
 			}
 			for _, br := range n.Branches {
 				walk(br.Body)
