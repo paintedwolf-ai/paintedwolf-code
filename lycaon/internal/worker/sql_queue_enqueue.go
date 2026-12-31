@@ -482,7 +482,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return err
 	}
 	if !won {
-		current, found, err := q.store.readTask(ctx, jobID)
+		current, found, err := readTaskForCancel(ctx, q.reads, jobID)
 		if err == nil && found {
 			copyCanceledResult(current, result)
 		}

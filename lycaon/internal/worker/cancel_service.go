@@ -199,7 +199,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		if isWorkerReleaseTimeout(ctx, err) {
 			slog.WarnContext(ctx, "fenced worker did not exit within release timeout; poller will settle cancellation",
 				"component", "worker", "job_id", jobID, "session_id", sessionID)
-			current, ok, err := s.Tasks.ReadTask(context.WithoutCancel(ctx), jobID)
+			current, ok, err := readTaskForCancel(context.WithoutCancel(ctx), s.Tasks, jobID)
 			if err != nil {
 				return api.WorkerCancelResult{}, err
 			}
@@ -215,7 +215,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 		return api.WorkerCancelResult{}, err
 	}
 	settleCtx := context.WithoutCancel(ctx)
-	current, ok, err := s.Tasks.ReadTask(settleCtx, jobID)
+	current, ok, err := readTaskForCancel(settleCtx, s.Tasks, jobID)
 	if err != nil {
 		return api.WorkerCancelResult{}, err
 	}
@@ -230,7 +230,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 				return api.WorkerCancelResult{}, err
 			}
 			if nextJobID != "" {
-				nextTask, found, err := s.Tasks.ReadTask(settleCtx, nextJobID)
+				nextTask, found, err := readTaskForCancel(settleCtx, s.Tasks, nextJobID)
 				if err != nil {
 					return api.WorkerCancelResult{}, err
 				}
