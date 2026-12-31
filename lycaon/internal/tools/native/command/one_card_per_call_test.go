@@ -3,11 +3,13 @@ package command_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,6 +162,20 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		return af.Runtime.Run(ctx, "command", args, tc)
 	}))
+	// A rule names the tool a program runs as, which it does only while the
+	// registry offers that tool.
+	for _, tool := range extraTools {
+		if _, exists := af.Runtime.Registry.Operation(tool); exists || tool == "command" {
+			continue
+		}
+		if toolcontract.IsCommandOperation(tool) {
+			testutil.FailErr(t, "register "+tool+" operation", af.Runtime.Registry.RegisterOperation(tool))
+			continue
+		}
+		testutil.FailErr(t, "register "+tool+" owner", af.Runtime.Registry.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return "", errors.New("structured tool is not exercised")
+		}))
+	}
 	exec := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate),
 		af.Runtime.Registry,
@@ -477,7 +493,7 @@ func TestLoweredToolPolicyRaisesOneCardPerCall(t *testing.T) {
 	}
 
 	for i, prog := range programs {
-		if prog.Tool == "command" {
+		if prog.Tool == "command" || sessionPrograms[prog.Command] {
 			continue
 		}
 		form := loweredPolicyForms[rng.Intn(len(loweredPolicyForms))]
@@ -504,6 +520,11 @@ func TestLoweredToolPolicyRaisesOneCardPerCall(t *testing.T) {
 		t.Run(fmt.Sprintf("%d-%s", i, prog.Command), d.run)
 	}
 }
+
+// sessionPrograms act on the session's processes. The program entry binds them
+// to its live jobs, so no stub can stand in for their owner, and each reviews
+// the processes it resolved.
+var sessionPrograms = map[string]bool{"ps": true, "pgrep": true, "lsof": true, "kill": true, "pkill": true}
 
 type loweredPolicyDraw struct {
 	index      int
@@ -560,9 +581,16 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 		t.Errorf("one-card violation %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
 	}
 	if d.effect == settings.ApprovalEffectAsk {
-		if invokeErr != nil || cards != 1 || reached.count(d.prog.Tool) == 0 || reached.commandCount(d.prog.Command) == 0 {
-			t.Fatalf("%s: ask policy: err=%v cards=%d toolCount=%d cmdCount=%d, want nil err, 1 card, and executed native op",
-				draw, invokeErr, cards, reached.count(d.prog.Tool), reached.commandCount(d.prog.Command))
+		// A program that changes files is asked about by its owner, on the
+		// changes it prepared. The stub has no owner behind it, so a rule on the
+		// tool alone shows no card here; the entry and a declared capability do.
+		wantCards := 1
+		if contract, ok := toolcontract.Lookup(d.prog.Tool); ok && contract.Supports(toolcontract.CapabilityFileChange) && !d.directIP && !slices.Contains(d.patterns, "command") {
+			wantCards = 0
+		}
+		if invokeErr != nil || cards != wantCards || reached.count(d.prog.Tool) == 0 || reached.commandCount(d.prog.Command) == 0 {
+			t.Fatalf("%s: ask policy: err=%v cards=%d toolCount=%d cmdCount=%d, want nil err, %d card, and executed native op",
+				draw, invokeErr, cards, reached.count(d.prog.Tool), reached.commandCount(d.prog.Command), wantCards)
 		}
 	}
 	if d.effect == settings.ApprovalEffectDeny {
@@ -630,15 +658,22 @@ func stubNativeOwners(af *askComposedFixture, prog commandprogramtest.NativeProg
 		if err != nil {
 			return owners, err
 		}
+		// A subcommand is dispatched through its umbrella command's owner.
 		if _, exists := owners.Natives[prog.Command]; !exists {
 			cmdName := prog.Command
 			toolName := prog.Tool
-			owners.Natives[cmdName] = command.NativeOperation{
+			ownerName, _, _ := strings.Cut(cmdName, " ")
+			mode := ""
+			if spec := catalogSpec(cmdName); len(spec.Effects) > 0 {
+				mode = spec.Effects[0].Mode
+			}
+			owners.Natives[ownerName] = command.NativeOperation{
 				Tool: toolName,
 				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
 					return command.NativePrepared{
 						Tool:    toolName,
 						Command: cmdName,
+						Mode:    mode,
 						Review:  commandprogram.ArgvReview{Command: cmdName},
 						Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
@@ -662,10 +697,14 @@ func stubNativeOwners(af *askComposedFixture, prog commandprogramtest.NativeProg
 				if tool == "" {
 					tool = op.Tool
 				}
+				ran := cmdName
+				if prepared.Command != "" {
+					ran = prepared.Command
+				}
 				prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					reached.mu.Lock()
 					reached.tools[tool]++
-					reached.commands[cmdName]++
+					reached.commands[ran]++
 					reached.mu.Unlock()
 					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
