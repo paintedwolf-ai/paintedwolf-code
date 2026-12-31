@@ -115,7 +115,7 @@ func TranslateReleasedSelectors(
 			}
 			for _, succ := range ret.Successors {
 				if succ == "command" {
-					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm {
+					if _, isCmdForm := toolcontract.RetiredCommandForms(matched); isCmdForm || toolcontract.RetiredOperation(matched) {
 						continue
 					}
 					return nil, &OverlayTranslationError{

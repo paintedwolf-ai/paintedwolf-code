@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -424,6 +426,12 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 	}
 	b.WriteString("}\n\n")
 	renderRetirements(&b, retirements)
+	b.WriteString("\n// Command operations nothing can run any more.\n")
+	b.WriteString("var compiledRetiredOperations = map[string]bool{\n")
+	for _, operation := range slices.Sorted(maps.Keys(cfg.CommandActivity.Retired.Operations)) {
+		b.WriteString("\t" + strconv.Quote(operation) + ": true,\n")
+	}
+	b.WriteString("}\n")
 	return b.Bytes(), nil
 }
 

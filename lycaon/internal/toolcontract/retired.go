@@ -63,3 +63,9 @@ func RetiredToCommand(name string) bool {
 	retirement, ok := Retired(name)
 	return ok && slices.Contains(retirement.Successors, "command")
 }
+
+// RetiredOperation reports an operation no command form runs any more. A saved
+// denial of one holds: nothing can perform it.
+func RetiredOperation(name string) bool {
+	return compiledRetiredOperations[strings.TrimSpace(name)]
+}

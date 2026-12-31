@@ -170,7 +170,7 @@ func TestMintedKindsCountOperationsOnlyThroughCommand(t *testing.T) {
 func TestRemovedToolsKeepTheirRecordedKinds(t *testing.T) {
 	b, err := evidence.LoadBinding()
 	testutil.FailErr(t, "load binding", err)
-	for tool, want := range map[string]evidence.Kind{"summarize": "summarize", "survey_repo": "survey", "code_rewrite": "rewrite"} {
+	for tool, want := range map[string]string{"summarize": "summarize", "survey_repo": "survey", "code_rewrite": "rewrite"} {
 		if got := b.ToolKind(tool); got != want {
 			t.Errorf("ToolKind(%s) = %q, want %q", tool, got, want)
 		}

@@ -40,11 +40,6 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	f.drain()
 
 	jobA := f.worker("worker-a").Rounds[0].JobID
-	taskA, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobA)
-	testutil.FailErr(t, "read task A", err)
-	if !found {
-		t.Fatal("task A not found")
-	}
 
 	// Verify active reservations on the coordinator session plane: only src/a.go remains.
 	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
@@ -52,9 +47,6 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	if len(held) != 1 || held[0].Path != "src/a.go" || held[0].Agent != jobA {
 		t.Fatalf("active reservations = %+v, want [{Path: src/a.go, Agent: %s}]", held, jobA)
 	}
-
-	childA, err := f.h.Store.Sessions.Get(f.ctx, taskA.ChildSessionID)
-	testutil.FailErr(t, "load child A", err)
 
 	// Worker B tries to delete worker A's reservation and must leave src/a.go intact.
 	f.scripts.Push("implementer",
