@@ -58,7 +58,10 @@ func (t *Tracker) WorkerReleased(ctx context.Context, sessionID string, targets 
 				if d.WorkerID != ref.JobID || d.State != api.AgentWorkerDraftStateReserved {
 					return false
 				}
-				return len(targets) == 0 || slices.Contains(targets, Target{RootID: d.RootID, Path: d.Path})
+				// A reservation names no checkout: the draft's was filled in when it was recorded.
+				return len(targets) == 0 || slices.ContainsFunc(targets, func(target Target) bool {
+					return target.RootID == d.RootID && target.Path == d.Path
+				})
 			})
 			return len(c.drafts) != before
 		})
