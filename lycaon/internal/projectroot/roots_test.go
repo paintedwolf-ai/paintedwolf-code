@@ -184,12 +184,76 @@ func TestResolveAbsDoesNotRepairQualifiedLabels(t *testing.T) {
 }
 
 func TestBranchDirIsStableAcrossLabelRename(t *testing.T) {
-	dir, err := BranchDirForID(RootRef{ID: "root-id", Label: "before"}.ID)
-	testutil.FailErr(t, "derive branch directory", err)
-	renamed, err := BranchDirForID(RootRef{ID: "root-id", Label: "after"}.ID)
-	testutil.FailErr(t, "derive renamed branch directory", err)
-	if renamed != dir {
-		t.Fatalf("branch directory changed after label rename: %q != %q", renamed, dir)
+	primary := t.TempDir()
+	secondary := t.TempDir()
+	before := []RootRef{
+		{ID: "root-primary", Label: "before-primary", Path: primary, IsPrimary: true},
+		{ID: "root-secondary", Label: "before-secondary", Path: secondary},
+	}
+	after := []RootRef{
+		{ID: "root-primary", Label: "after-primary", Path: primary, IsPrimary: true},
+		{ID: "root-secondary", Label: "after-secondary", Path: secondary},
+	}
+
+	// Active root preserves its physical branch path across label rename.
+	activeRelBefore, activeDispBefore, err := WorkerBranchRelative(before, "root-primary", "src/main.go")
+	testutil.FailErr(t, "active WorkerBranchRelative before rename", err)
+	activeRelAfter, activeDispAfter, err := WorkerBranchRelative(after, "root-primary", "src/main.go")
+	testutil.FailErr(t, "active WorkerBranchRelative after rename", err)
+	if activeRelAfter != activeRelBefore {
+		t.Fatalf("active branch path changed after label rename: %q != %q", activeRelAfter, activeRelBefore)
+	}
+	if activeDispBefore != "src/main.go" || activeDispAfter != "src/main.go" {
+		t.Fatalf("active display paths = (%q, %q), want src/main.go", activeDispBefore, activeDispAfter)
+	}
+	if gotRoot, ok := RootForBranchRel(after, activeRelBefore); !ok || gotRoot.ID != "root-primary" || gotRoot.Label != "after-primary" {
+		t.Fatalf("RootForBranchRel(active) = (%+v, %v), want root-primary/after-primary", gotRoot, ok)
+	}
+
+	// Non-active secondary root preserves its physical branch path while display updates to the new label.
+	secRelBefore, secDispBefore, err := WorkerBranchRelative(before, "root-primary", "@before-secondary/src/app.go")
+	testutil.FailErr(t, "secondary WorkerBranchRelative before rename", err)
+	secRelAfter, secDispAfter, err := WorkerBranchRelative(after, "root-primary", "@after-secondary/src/app.go")
+	testutil.FailErr(t, "secondary WorkerBranchRelative after rename", err)
+	if secRelAfter != secRelBefore {
+		t.Fatalf("secondary branch path changed after label rename: %q != %q", secRelAfter, secRelBefore)
+	}
+	if secDispBefore != "@before-secondary/src/app.go" || secDispAfter != "@after-secondary/src/app.go" {
+		t.Fatalf("secondary display paths = (%q, %q)", secDispBefore, secDispAfter)
+	}
+	if gotRoot, ok := RootForBranchRel(after, secRelBefore); !ok || gotRoot.ID != "root-secondary" || gotRoot.Label != "after-secondary" {
+		t.Fatalf("RootForBranchRel(secondary) = (%+v, %v), want root-secondary/after-secondary", gotRoot, ok)
+	}
+
+	// When secondary is active, primary's display updates while both physical branch paths stay identical.
+	primRelAsInactive, primDispAsInactive, err := WorkerBranchRelative(after, "root-secondary", "@after-primary/src/main.go")
+	testutil.FailErr(t, "primary WorkerBranchRelative while secondary active", err)
+	if primRelAsInactive != activeRelBefore || primDispAsInactive != "@after-primary/src/main.go" {
+		t.Fatalf("primary while secondary active = (%q, %q), want (%q, @after-primary/src/main.go)", primRelAsInactive, primDispAsInactive, activeRelBefore)
+	}
+
+	// Distinct root IDs with identical labels must map to distinct physical branch paths.
+	distinctSecondary := []RootRef{
+		{ID: "root-primary", Label: "after-primary", Path: primary, IsPrimary: true},
+		{ID: "root-other", Label: "after-secondary", Path: secondary},
+	}
+	otherSecRel, otherSecDisp, err := WorkerBranchRelative(distinctSecondary, "root-primary", "@after-secondary/src/app.go")
+	testutil.FailErr(t, "distinct secondary WorkerBranchRelative", err)
+	if otherSecDisp != secDispAfter {
+		t.Fatalf("distinct secondary display = %q, want %q", otherSecDisp, secDispAfter)
+	}
+	if otherSecRel == secRelAfter {
+		t.Fatalf("distinct secondary root IDs collided on branch path %q", otherSecRel)
+	}
+
+	distinctActive := []RootRef{
+		{ID: "root-primary-other", Label: "after-primary", Path: primary, IsPrimary: true},
+		{ID: "root-secondary", Label: "after-secondary", Path: secondary},
+	}
+	otherActiveRel, _, err := WorkerBranchRelative(distinctActive, "root-primary-other", "src/main.go")
+	testutil.FailErr(t, "distinct active WorkerBranchRelative", err)
+	if otherActiveRel == activeRelAfter {
+		t.Fatalf("distinct active root IDs collided on branch path %q", otherActiveRel)
 	}
 }
 
