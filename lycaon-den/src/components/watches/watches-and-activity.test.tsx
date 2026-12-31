@@ -165,15 +165,23 @@ describe("standing watch run history", () => {
     expect(listWatchRuns).toHaveBeenCalledTimes(5);
     expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
     const older = run(second, "older", "2026-11-07T13:00:00Z");
+    const middle = run(second, "middle", "2026-11-08T13:00:00Z");
     resolveFinalPage({ runs: [
-      { ...older, missed_count: 3, sequence: 4 }, older,
+      older,
+      { ...older, missed_count: 3, sequence: 4 },
+      middle,
       run(first, "foreign", "2026-11-06T13:00:00Z"),
+      { ...run(second, "wrong-project", "2026-11-10T13:00:00Z"), project_id: "other-project" },
     ] });
     await screen.findByTestId("standing-watch-history-row-older");
     expect(screen.getByTestId("standing-watch-history-missed-older").textContent).toContain("3");
+    expect(screen.queryByTestId("standing-watch-history-row-foreign")).toBeNull();
+    expect(screen.queryByTestId("standing-watch-history-row-wrong-project")).toBeNull();
     const rows = screen.getByTestId("standing-watch-history-list").querySelectorAll("li");
     expect([...rows].map(row => row.dataset.testid)).toEqual([
-      "standing-watch-history-row-latest", "standing-watch-history-row-older",
+      "standing-watch-history-row-latest",
+      "standing-watch-history-row-middle",
+      "standing-watch-history-row-older",
     ]);
     expect(screen.queryByRole("button", { name: "Load older runs" })).toBeNull();
   });
