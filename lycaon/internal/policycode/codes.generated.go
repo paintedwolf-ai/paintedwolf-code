@@ -20,6 +20,7 @@ var (
 	AskUserArtifactUnsupported                  = Code{"ASK_USER_ARTIFACT_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	AskUserCompareArity                         = Code{"ASK_USER_COMPARE_ARITY", api.ToolResultUiVisibilityBenign}
 	AskUserCompareOptions                       = Code{"ASK_USER_COMPARE_OPTIONS", api.ToolResultUiVisibilityBenign}
+	AskUserDuringCitationRepair                 = Code{"ASK_USER_DURING_CITATION_REPAIR", api.ToolResultUiVisibilityBenign}
 	AskUserInheritedBlueprintForbidden          = Code{"ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", api.ToolResultUiVisibilityBenign}
 	AskUserMidBatch                             = Code{"ASK_USER_MID_BATCH", api.ToolResultUiVisibilityBenign}
 	AskUserNoActiveRun                          = Code{"ASK_USER_NO_ACTIVE_RUN", api.ToolResultUiVisibilityBenign}

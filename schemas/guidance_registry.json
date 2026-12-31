@@ -54,6 +54,12 @@
       "emit": "guard:ask_user",
       "summary": "ask_user with 2–4 artifacts synthesizes A… options; caller must not pass options or multi_choice."
     },
+    "ASK_USER_DURING_CITATION_REPAIR": {
+      "branch_instruction": "Do not repeat the question during this repair",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The question was not shown to the user"
+    },
     "ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN": {
       "branch_instruction": "Branch on Code ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN; never replace the parent Blueprint card with a chat approval",
       "category": "recoverable",
