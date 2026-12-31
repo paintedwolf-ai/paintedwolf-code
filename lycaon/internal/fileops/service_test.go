@@ -89,10 +89,17 @@ func TestListOrdersSameSecondCompletionsBySubsecondTimestamp(t *testing.T) {
 	testutil.FailErr(t, "insert whole-second request", store.Insert(t.Context(), first))
 	testutil.FailErr(t, "insert half-second request", store.Insert(t.Context(), second))
 	testutil.FailErr(t, "insert legacy-offset request", store.Insert(t.Context(), legacy))
+	t1a := t1.Add(100 * time.Microsecond)
+	sameMillisecond := requestFixture()
+	sameMillisecond.ID, sameMillisecond.PersonID, sameMillisecond.State = "op-same-millisecond", personID, "completed"
+	sameMillisecond.CreatedAt, sameMillisecond.UpdatedAt, sameMillisecond.CompletedAt = t1a, t1a, &t1a
+	testutil.FailErr(t, "insert same-millisecond request", store.Insert(t.Context(), sameMillisecond))
 	// Rewrite whole-second and legacy-offset rows to legacy RFC3339 formats
 	// (no fractional seconds, and +02:00 offset for 00:00:02Z) to prove instant ordering.
 	_, err := database.ExecContext(t.Context(), `UPDATE source_file_requests SET completed_at = '2026-12-29T00:00:01Z' WHERE id = 'op-whole-second'`)
 	testutil.FailErr(t, "rewrite legacy whole-second timestamp", err)
+	_, err = database.ExecContext(t.Context(), `UPDATE source_file_requests SET completed_at = '2026-12-29T00:00:01.5Z' WHERE id = 'op-half-second'`)
+	testutil.FailErr(t, "rewrite legacy half-second timestamp", err)
 	_, err = database.ExecContext(t.Context(), `UPDATE source_file_requests SET completed_at = '2026-12-29T02:00:02+02:00' WHERE id = 'op-legacy-offset'`)
 	testutil.FailErr(t, "rewrite legacy offset timestamp", err)
 
@@ -101,8 +108,8 @@ func TestListOrdersSameSecondCompletionsBySubsecondTimestamp(t *testing.T) {
 	if len(listed) != 100 {
 		t.Fatalf("listed count = %d, want 100", len(listed))
 	}
-	wantTop := []string{"op-legacy-offset", "op-half-second", "op-whole-second"}
-	gotTop := []string{listed[0].ID, listed[1].ID, listed[2].ID}
+	wantTop := []string{"op-legacy-offset", "op-same-millisecond", "op-half-second", "op-whole-second"}
+	gotTop := []string{listed[0].ID, listed[1].ID, listed[2].ID, listed[3].ID}
 	if !slices.Equal(gotTop, wantTop) {
 		t.Fatalf("top order = %v, want %v", gotTop, wantTop)
 	}
