@@ -424,6 +424,32 @@ describe("ProjectFilesView stage chrome", () => {
     expect(projectFilesState(PROJECT).byKey[buffer.key]).toBeDefined();
   });
 
+  it("selects a tab by click after another tab was dragged to a new place", async () => {
+    resetProjectFilesForTests();
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const first = loadedBuffer({ path: "src/first.ts" });
+    const second = loadedBuffer({ path: "src/second.ts" });
+    render(() => <ProjectFilesView projectId={PROJECT} appStore={appStore} roots={ROOTS} />);
+    await waitForFilesStageReady();
+    const tabFor = (key: string) => [...document.querySelectorAll<HTMLElement>(".den-files-tab")].find((tab) => tab.dataset.key === key)!;
+    const press = (key: string) =>
+      tabFor(key).dispatchEvent(new MouseEvent("pointerdown", { button: 0, clientX: 0, clientY: 0, bubbles: true }));
+
+    press(second.key);
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: -10, clientY: 0 }));
+    window.dispatchEvent(new MouseEvent("pointerup", { clientX: -10, clientY: 0 }));
+    flush();
+    expect(projectFilesState(PROJECT).order).toEqual([second.key, first.key]);
+    window.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    press(first.key);
+    window.dispatchEvent(new MouseEvent("pointerup", { clientX: 0, clientY: 0 }));
+    tabFor(first.key).querySelector<HTMLElement>("[data-testid=files-tab]")!.click();
+    flush();
+    expect(projectFilesState(PROJECT).activeKey).toBe(first.key);
+  });
+
   it("commits a delivered tab it opens and returns one it cannot open", async () => {
     resetProjectFilesForTests();
     const appStore = createAppStore();
