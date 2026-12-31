@@ -56,7 +56,7 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, man
 	if !api.WorkerStatus(row.Status).IsTerminal() || !(disposedResult(status) || empty && (status == api.WorkerMergeStatusAborted || status == "")) {
 		return false, fmt.Errorf("worker %s has no bound final result", id)
 	}
-	return s.releaseFolder(ctx, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
+	return releaseFolder(ctx, s, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
 }
 
 // A successful read-only review has no write survey. For a writer,
@@ -88,7 +88,7 @@ func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 
 // closedWorkerOwner identifies a closed worker's unpublished workspace that must
 // be moved into the recovery folder under the exclusive removal lock.
-func (s *SQLStore) closedWorkerOwner(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, task *api.WorkerTask, round workerrecords.Round, roundFound bool) (*api.WorkerTask, bool, error) {
+func closedWorkerOwner(ctx context.Context, s *SQLStore, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, task *api.WorkerTask, round workerrecords.Round, roundFound bool) (*api.WorkerTask, bool, error) {
 	if row.ID != "" {
 		if !row.ResultJson.Valid || row.ResultJson.String == "" {
 			return nil, false, nil
@@ -144,7 +144,7 @@ func (s *SQLStore) closedWorkerOwner(ctx context.Context, row db.WorkerJobs, ref
 
 // Only the final holder needs the disk. The transaction rechecks whether
 // another reference remains before committing either kind of release.
-func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
+func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
 	refs, err := workerrecords.BranchReferences(ctx, s.queries)
 	if err != nil {
 		return false, err
@@ -174,7 +174,7 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 			return false, err
 		}
 	}
-	closedOwner, closedWorkspace, err := s.closedWorkerOwner(ctx, row, ref, task, round, roundFound)
+	closedOwner, closedWorkspace, err := closedWorkerOwner(ctx, s, row, ref, task, round, roundFound)
 	if err != nil {
 		return false, err
 	}
@@ -357,7 +357,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			return removed, errors.Join(append(blocked, err)...)
 		}
 		if ref.Retired != 0 {
-			gone, err := b.store.releaseFolder(ctx, manager, db.WorkerJobs{}, ref)
+			gone, err := releaseFolder(ctx, b.store, manager, db.WorkerJobs{}, ref)
 			record(gone, err, ref.LaneWorker)
 		}
 	}

@@ -31,6 +31,20 @@ func (extensionRuleSource) RuleLayers(context.Context, string) settings.Approval
 	}}}
 }
 
+func TestRuntimeKeepsChmodCallableAndDeleteAsCommandOperation(t *testing.T) {
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configlayout.FindModuleRoot(), Catalog: extpackstest.StockCatalog(t)})
+	testutil.FailErr(t, "build native runtime", err)
+	if definition, found := rt.Registry.Definition("restore_version"); !found || definition.Handler == nil {
+		t.Fatal("restore_version domain tool is unavailable")
+	}
+	if _, found := rt.Registry.Definition("delete"); found {
+		t.Fatal("command-only delete operation is callable")
+	}
+	if definition, found := rt.Registry.Operation("delete"); !found || definition.Handler != nil || definition.Contract.Owner != "filesystem" {
+		t.Fatalf("delete operation=%+v found=%v", definition, found)
+	}
+}
+
 func TestEgressUsesEffectiveProjectApprovalConfig(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))

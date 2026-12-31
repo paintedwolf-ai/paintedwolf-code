@@ -9,11 +9,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SetChildSessionID records the child session for transcript drill-down and
@@ -158,4 +161,37 @@ func (s *SQLStore) workspaceIdentity(root, baseline string) (string, string, err
 		return "", "", fmt.Errorf("worker branch is outside the active installation")
 	}
 	return id, rel, nil
+}
+
+// TaskRootRefs returns a worker's captured or attached roots.
+func TaskRootRefs(ctx context.Context, task *api.WorkerTask, projects ProjectStore) []projectroot.RootRef {
+	if task == nil {
+		return nil
+	}
+	if branchRoot := strings.TrimSpace(task.WorkspaceRoot); branchRoot != "" {
+		// The recorded topology outlives the tree, which retention may reclaim.
+		roots, err := workspace.LoadBranchRoots(branchRoot)
+		if err != nil {
+			return nil
+		}
+		return roots
+	}
+	if projects != nil && strings.TrimSpace(task.ProjectID) != "" {
+		p, err := projects.Get(ctx, task.ProjectID)
+		if err != nil || p == nil {
+			return nil
+		}
+		return project.RootRefsFrom(p)
+	}
+	path := strings.TrimSpace(task.WorkspacePath)
+	rootID := strings.TrimSpace(task.WorkspaceRootID)
+	if path == "" || rootID == "" {
+		return nil
+	}
+	return []projectroot.RootRef{{
+		ID:        rootID,
+		Label:     filepath.Base(filepath.Clean(path)),
+		Path:      path,
+		IsPrimary: true,
+	}}
 }
