@@ -492,11 +492,19 @@ what: "hint only, produces no rule"
 	}
 
 	// Relative and absolute paths to the same file must normalize identically.
+	opts := authorCheckOpts(t)
+	for _, path := range []*string{&opts.SchemaDir, &opts.AnchorCatalogPath} {
+		abs, err := filepath.Abs(*path)
+		if err != nil {
+			t.Fatalf("absolute %s: %v", *path, err)
+		}
+		*path = abs
+	}
 	t.Chdir(dir)
 	if gotRel, gotAbs := normalizeCheckPath("HINT_ONLY.yaml"), normalizeCheckPath(hintOnly); gotRel != gotAbs {
 		t.Fatalf("normalizeCheckPath relative %q != absolute %q", gotRel, gotAbs)
 	}
-	relResults, err := CheckRuleFiles(context.Background(), []string{"HINT_ONLY.yaml"}, authorCheckOpts(t))
+	relResults, err := CheckRuleFiles(context.Background(), []string{"HINT_ONLY.yaml"}, opts)
 	if err != nil {
 		t.Fatalf("CheckRuleFiles(relative): %v", err)
 	}
