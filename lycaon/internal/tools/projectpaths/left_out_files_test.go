@@ -1,6 +1,7 @@
 package projectpaths
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,38 @@ func TestNewLeftOutFilesTracksHeldReadsAndWorkerBranchNames(t *testing.T) {
 	empty := NewLeftOutFiles(tc, nil, places, func() *hitl.ReadHolds { return nil })
 	if empty.Key() != "" || empty.Holds(secretPath) || empty.Leave(secretPath) || empty.CopyLacks() {
 		t.Fatal("nil ReadHolds should leave nothing out")
+	}
+
+	// A file the call was approved to change stays, however its folder is spelled.
+	linked := filepath.Join(t.TempDir(), "linked")
+	testutil.FailErr(t, "link the folder", os.Symlink(filepath.Dir(secretPath), linked))
+	always := func() *hitl.ReadHolds {
+		return &hitl.ReadHolds{Key: "all", Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) { return hitl.HeldRead{Rule: filepath.Base(file.Path)}, true }}
+	}
+	changing := NewLeftOutFiles(tc, []string{filepath.Join(linked, ".env")}, places, always)
+	if changing.Holds(secretPath) || changing.Holds(filepath.Join(linked, ".env")) || !changing.Holds(plainPath) {
+		t.Fatal("the approved change does not stand for its file alone")
+	}
+
+	// A listing reports only the names that its own options would show.
+	listed := &tools.LeftOutRecord{}
+	tc.Effects.LeftOut = listed
+	folder := filepath.Dir(secretPath)
+	bound := BoundPath{Resolved: Resolved{Abs: folder, ScopeRel: "sub", DisplayPath: "sub"}, leftOut: NewLeftOutFiles(tc, nil, places, always)}
+	for _, options := range []DirectoryNames{{}, {IncludeHidden: true, Excluded: func(name string) bool { return name == ".env" }}} {
+		file, err := os.Open(folder)
+		testutil.FailErr(t, "open the folder", err)
+		names, err := (&BoundDir{dir: bound, file: file}).Names(options)
+		testutil.FailErr(t, "list the folder", err)
+		testutil.FailErr(t, "close the folder", file.Close())
+		if len(names) != 0 {
+			t.Fatalf("listed %v", names)
+		}
+	}
+	var out tools.ToolInvocationOut
+	listed.State(&out)
+	if said := fmt.Sprintf("%+v", out); !strings.Contains(said, "plain.txt") || strings.Contains(said, ".env") {
+		t.Fatalf("reported as left out: %s", said)
 	}
 
 	// Canonical directory lookup works for canonicalized paths too.
