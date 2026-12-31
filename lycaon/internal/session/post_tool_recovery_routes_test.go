@@ -192,9 +192,11 @@ type sessionSysVPrivateResult struct {
 	SemAfter     int    `json:"sem_after"`
 }
 
-func TestSessionSysVPrivateProbeHelper(t *testing.T) {
+// The probe runs before TestMain, whose own fixtures write outside the sandbox
+// and would add refusals that the probe did not cause.
+func init() {
 	if os.Getenv(sessionSysVProbeEnv) != "private" {
-		t.Skip("helper subprocess only")
+		return
 	}
 	res, err := runSessionSysVPrivateProbe()
 	if err != nil {
@@ -305,7 +307,7 @@ func TestLiveSysVIPCPrivateObjectsEmitNoRefusalsOrCardPlans(t *testing.T) {
 	})
 	testutil.FailErr(t, "bind action", err)
 
-	cmd, cleanup, err := confinetest.Command(t.Context(), testBin, testBin, []string{"-test.run=^TestSessionSysVPrivateProbeHelper$"}, *c)
+	cmd, cleanup, err := confinetest.Command(t.Context(), testBin, testBin, []string{"-test.run=^$"}, *c)
 	testutil.FailErr(t, "build confined command", err)
 	cmd.Env = append(os.Environ(), sessionSysVProbeEnv+"=private")
 	var stderr bytes.Buffer
