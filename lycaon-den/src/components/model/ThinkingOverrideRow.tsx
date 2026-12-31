@@ -45,7 +45,8 @@ export function ThinkingOverrideRow(props: Props) {
     if (choice) setEditing(false);
   });
   const choose = (value: string) => {
-    setBudgetMode(value === "budget");
+    // A refused save changes nothing in the saved override, so the row follows that until it changes.
+    setBudgetMode(value === "budget" || savedChoice() === "budget");
     if (value === "budget") return;
     const override: ThinkingOverride = { ...props.model, mode: value === "application" ? "application" : "fixed" };
     if (value.startsWith("effort:")) override.effort = value.slice(7);
@@ -55,7 +56,7 @@ export function ThinkingOverrideRow(props: Props) {
   const toggle = (checked: boolean) => {
     setEditing(checked);
     if (!checked) {
-      setBudgetMode(false);
+      setBudgetMode(savedChoice() === "budget");
       if (props.override) props.onChange(undefined);
     }
   };
@@ -79,7 +80,11 @@ export function ThinkingOverrideRow(props: Props) {
             checked={enabled()}
             disabled={props.saving || (!enabled() && options().length === 0)}
             aria-label={`Override thinking for ${props.model.model} on ${props.providerLabel}`}
-            onChange={(event) => toggle(event.currentTarget.checked)}
+            onChange={(event) => {
+              const checked = event.currentTarget.checked;
+              if (!checked && props.override) event.currentTarget.checked = true;
+              toggle(checked);
+            }}
           >Override this model</DenCheckbox>
         }
       />
