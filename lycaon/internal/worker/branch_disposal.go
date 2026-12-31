@@ -90,7 +90,7 @@ func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 // be moved into the recovery folder under the exclusive removal lock.
 func (s *SQLStore) closedWorkerOwner(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, task *api.WorkerTask, round workerrecords.Round, roundFound bool) (*api.WorkerTask, bool, error) {
 	if row.ID != "" {
-		if row.ResultJson == "" {
+		if !row.ResultJson.Valid || row.ResultJson.String == "" {
 			return nil, false, nil
 		}
 		var result api.WorkerResult
