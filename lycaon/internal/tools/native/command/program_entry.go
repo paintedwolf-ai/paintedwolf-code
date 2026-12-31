@@ -80,7 +80,7 @@ type ProgramRuntime struct {
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
 	Effects        tools.ProgramEffectSink
-	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
+	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) string
 	PathRefusals   PathRefusalReviewer
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker

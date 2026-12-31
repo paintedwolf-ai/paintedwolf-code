@@ -321,7 +321,7 @@ func (r *CommandServices) SetDerivedWatches(registrar command.DerivedWatchRegist
 }
 
 // SetProgramPostTool enriches settled parked programs with post-tool policy guidance.
-func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) (string, guidance.ToolResultFacts)) {
+func (r *CommandServices) SetProgramPostTool(fn func(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) string) {
 	if programs := r.programs(); programs != nil {
 		programs.PostTool = fn
 	}

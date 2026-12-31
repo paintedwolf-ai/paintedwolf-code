@@ -36,8 +36,7 @@ func (r *ProgramRuntime) renderParkedResult(ctx context.Context, run *programRun
 		}
 		facts = facts.Merge(extra)
 	})
-	content, _ = r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
-	return content
+	return r.PostTool(ctx, sess, run.tool, run.envelope, content, 0, facts)
 }
 
 // promoteParked continues a refused stage as a job and resumes the current wait.
