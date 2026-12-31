@@ -488,7 +488,7 @@ func TestEvaluateVerdictGroundingHostAssemblesMissingCitations(t *testing.T) {
 		api.Message{Role: api.MessageRoleTool, WorkerSummary: &api.WorkerSummaryMeta{
 			WorkerID: "job-1", LegID: "leg-skeptic", ChildSessionID: child.ID,
 			AgentType: "skeptic", Status: api.WorkerSummaryStatusComplete, Envelope: envelope,
-			Grounding: &api.CitationGrounding{Traced: true, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1"}}},
+			Grounding: &api.CitationGrounding{Traced: true, Findings: []api.CitationGroundingFinding{{Handle: "read#1"}}},
 		}},
 	))
 
