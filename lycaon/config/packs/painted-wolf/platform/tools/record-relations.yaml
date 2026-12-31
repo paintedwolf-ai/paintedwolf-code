@@ -6,6 +6,7 @@
 #
 # database      root (each root database) or records (the reserved records database)
 # kind          record kind, the permission axis: session | sandbox | root | coordination | review
+# further_kinds record kinds of the rows that do not have the relation's own; a row has one kind
 # owner         subsystem owner, from the native-tools.yaml owner vocabulary
 # execution_capability
 #               optional producer-starting capability: command_execution | loopback_probe
@@ -929,6 +930,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: tasks
     reader: none
   events:
     database: records
@@ -939,6 +941,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: ledger_window
+    subject: events
     reader: none
   requirements:
     database: records
@@ -949,6 +952,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: tasks
     reader: none
   worker_details:
     database: records
@@ -958,6 +962,7 @@ relations:
     untrusted: [worker, brief, shelve_reason]
     persistable: false
     completeness: delivery_only
+    subject: workers
     reader: none
   scan_details:
     database: records
@@ -967,6 +972,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: scans
     reader: none
   decision_details:
     database: records
@@ -976,6 +982,7 @@ relations:
     untrusted: [question, options]
     persistable: false
     completeness: delivery_only
+    subject: workers
     reader: none
   elapsed:
     database: records
@@ -985,6 +992,7 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: time
     reader: none
   calendar:
     database: records
@@ -994,4 +1002,5 @@ relations:
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: time
     reader: none
