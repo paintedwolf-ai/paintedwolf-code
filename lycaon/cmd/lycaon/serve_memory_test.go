@@ -37,9 +37,9 @@ func TestServeCollectionRoomFollowsTheLiveHeap(t *testing.T) {
 			t.Fatalf("live heap = %d, want at least the %d bytes in use", live, inUse)
 		}
 		// Stacks and globals add a little to the share of the live heap.
-		share := float64(goal-live) / float64(live)
-		if share < 0.49 || share > 0.6 {
-			t.Errorf("with %d bytes live the next collection starts after %.2f of them, want about half", live, share)
+		share, want := float64(goal-live)/float64(live), float64(serveGCPercent)/100
+		if share < want-0.01 || share > want+0.1 {
+			t.Errorf("with %d bytes live the next collection starts after %.2f of them, want about %.2f", live, share, want)
 		}
 	}
 }
