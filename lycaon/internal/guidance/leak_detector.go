@@ -223,10 +223,10 @@ func BuildWorkerTypedChannel(
 				continue
 			}
 			rec, ok := evidence.ResolveHandle(ev, handle)
-			if !ok || strings.TrimSpace(rec.Path) == "" {
+			if !ok || rec.PrimaryLedgerPath() == "" {
 				continue
 			}
-			path = filepath.ToSlash(strings.TrimSpace(rec.Path))
+			path = rec.PrimaryLedgerPath()
 		} else if rel := evidence.NormalizeResolvePath(roots, path); rel != "" {
 			path = rel
 		} else {

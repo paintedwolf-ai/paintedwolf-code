@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -460,5 +461,31 @@ func TestGroundingHintData_prefersRecentHandlesAndOffenderTool(t *testing.T) {
 	targetedSample, _ := targeted["observed_handles_sample"].(string)
 	if !strings.HasPrefix(targetedSample, "page#8") {
 		t.Fatalf("targeted observed_handles_sample = %q, want page#8 first for capture_page#8 offender", targetedSample)
+	}
+}
+
+// A bare handle with a path names the file in its own project folder.
+func TestEvaluateWorkerCitations_handleKeepsTheProjectFolder(t *testing.T) {
+	roots := evidence.CitationRoots{ActiveRootID: "p", Roots: []projectroot.RootRef{
+		{ID: "p", Label: "app", Path: t.TempDir(), IsPrimary: true},
+		{ID: "s", Label: "shared", Path: t.TempDir()},
+	}}
+	var records []evidence.Record
+	for i, path := range []string{"@shared/main.go", "main.go"} {
+		rec := evidence.BuildEvidenceRecordRooted(roots, "read", map[string]any{"path": path},
+			fmt.Sprintf(`{"path":%q,"content":%q,"offset":1,"end_line":1}`, path, hostmarker.FormatNumberedLines([]string{"package main"}, 1)))
+		rec.Handle = evidence.FormatHandle("read", i+1)
+		records = append(records, rec)
+	}
+	ev := evidence.AssembleLedger(records)
+	for _, tc := range []struct {
+		path     string
+		grounded bool
+	}{{"@shared/main.go", true}, {"main.go", false}} {
+		eval := guidance.EvaluateWorkerCitations(roots, []guidance.WorkerFindingInput{{Path: tc.path, Evidence: "read#1"}},
+			nil, guidance.WorkerNarrativeInput{}, ev)
+		if (eval.Code == "") != tc.grounded {
+			t.Fatalf("read#1 cited for %s = %+v, want grounded %v", tc.path, eval, tc.grounded)
+		}
 	}
 }

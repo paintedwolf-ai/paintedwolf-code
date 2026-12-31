@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -128,6 +129,62 @@ func DisplayPathsForRecord(rec Record) []string {
 		add(p)
 	}
 	return out
+}
+
+// PrimaryLedgerPath returns the ledger key of the record's primary path: Path as
+// the session folder spells it, so it names the right file in another folder.
+func (rec Record) PrimaryLedgerPath() string {
+	stored := NormalizeLedgerPath(rec.Path)
+	if display := rec.rooted.display[PathIdentity{RootID: rec.RootID, ScopeRel: stored}]; display != "" {
+		return NormalizeLedgerPath(display)
+	}
+	return stored
+}
+
+// storedPath translates a ledger key into the key rec stores the path under. It
+// reports false when rec did not observe that file, also when rec holds the same
+// relative path of another folder.
+func (rec Record) storedPath(ledgerKey string) (string, bool) {
+	key := NormalizeLedgerPath(ledgerKey)
+	if key == "" {
+		return "", false
+	}
+	if rec.storesPath(key) && slices.Contains(recordDisplayKeys(rec, key), key) {
+		return key, true
+	}
+	for id := range rec.rooted.display {
+		if rec.storesPath(id.ScopeRel) && slices.Contains(recordDisplayKeys(rec, id.ScopeRel), key) {
+			return id.ScopeRel, true
+		}
+	}
+	return "", false
+}
+
+func (rec Record) storesPath(stored string) bool {
+	if NormalizeLedgerPath(rec.Path) == stored || slices.Contains(rec.pathsTouched, stored) {
+		return true
+	}
+	_, ok := rec.grepLines[stored]
+	return ok
+}
+
+// ObservationPathKey returns the ledger key under which rec holds the cited path,
+// or "" when it holds none. It follows LedgerPathKey, so a citation with a handle
+// names the same file as one without: a bare path another record observed in the
+// session folder never names rec's file in another folder.
+func ObservationPathKey(roots CitationRoots, ev Ledger, rec Record, token string) string {
+	held := make(map[string][]string)
+	for _, key := range DisplayPathsForRecord(rec) {
+		held[key] = []string{rec.Handle}
+	}
+	key := LedgerPathKey(roots, token, held)
+	if key == "" || key == NormalizeLedgerPath(token) {
+		return key
+	}
+	if cited := NormalizeResolvePath(roots, token); cited != key && len(ev.ByPath[cited]) > 0 {
+		return ""
+	}
+	return key
 }
 
 // PathIdentitiesForRecord returns the (root, scope-relative) pairs opened or
