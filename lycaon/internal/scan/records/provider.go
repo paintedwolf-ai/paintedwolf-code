@@ -64,10 +64,6 @@ type SessionSummaryScope struct {
 	Folders []scanfindings.InventoryScope
 }
 
-// admits reports whether the reader may read the session's summary at all. An
-// answer to anyone else is withheld, because no rows would mean no scans.
-func (s SessionSummaryScope) admits() bool { return s.Authorized && s.ProjectID != "" }
-
 type scopedScan struct {
 	scan   api.CodeScan
 	counts scanfindings.ScanCounts
@@ -318,19 +314,26 @@ func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(
 	if readers == nil || p == nil || readScope == nil {
 		return
 	}
-	readers.ScanStatus = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanStatusRow, []recordrelations.Incomplete, error) {
+	readers.ScanStatus = admitted(readScope, recordrelations.ScanStatus, p.readScanStatus)
+	readers.ScanDetails = admitted(readScope, recordrelations.ScanDetails, p.readScanDetails)
+}
+
+// admitted runs a session-level reader only for a session that may read the
+// summary. Any other answer is withheld, because no rows would mean no scans.
+func admitted[R any](
+	readScope func(context.Context) (SessionSummaryScope, error),
+	rel recordrelations.Name,
+	read func(context.Context, SessionSummaryScope, recordrelations.Request) ([]R, []recordrelations.Incomplete, error),
+) func(context.Context, recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
+	return func(ctx context.Context, req recordrelations.Request) ([]R, []recordrelations.Incomplete, error) {
 		scope, err := readScope(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		return p.readScanStatus(ctx, scope, req)
-	}
-	readers.ScanDetails = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanDetailsRow, []recordrelations.Incomplete, error) {
-		scope, err := readScope(ctx)
-		if err != nil {
-			return nil, nil, err
+		if !scope.Authorized || scope.ProjectID == "" {
+			return nil, withheldGap(string(rel), true), nil
 		}
-		return p.readScanDetails(ctx, scope, req)
+		return read(ctx, scope, req)
 	}
 }
 
