@@ -291,6 +291,7 @@ describe("app-state-sync", () => {
     runtime.tauri = true;
     resetAppStateSnapshotForTests({
       version: 1,
+      recents: [],
       display: { diffWordWrap: true, diffCollapsed: true },
     });
     void persistAppState({ display: { diffWordWrap: false } });
@@ -338,6 +339,7 @@ describe("app-state-sync", () => {
     runtime.tauri = true;
     resetAppStateSnapshotForTests({
       version: 1,
+      recents: [],
       hiddenProposalOverflows: { "sess-local": "watch-3:watch-5" },
     });
     const stop = subscribeAppStateBroadcast();
@@ -441,6 +443,7 @@ describe("app-state-sync", () => {
     // Clear the pending local patch before verifying a peer null clears unfinishedRewinds.
     resetAppStateSnapshotForTests({
       version: 1,
+      recents: [],
       unfinishedRewinds: { "sess-peer": peerEntry },
     });
     listenHandler!({
