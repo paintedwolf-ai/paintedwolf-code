@@ -128,7 +128,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 		idleWait := store.dbIdle != nil
 		store.dbMu.Unlock()
 		store.mu.Lock()
-		waiting := store.retired && store.retiring && idleWait
+		waiting := store.retire.retired && store.retire.inProgress && idleWait
 		store.mu.Unlock()
 		return waiting
 	})
@@ -195,7 +195,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 		idleWait := store2.dbIdle != nil
 		store2.dbMu.Unlock()
 		store2.mu.Lock()
-		waiting := store2.retiring && idleWait
+		waiting := store2.retire.inProgress && idleWait
 		store2.mu.Unlock()
 		return waiting
 	})
@@ -207,7 +207,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
 		store2.mu.Lock()
-		escalated := store2.retireUnlink
+		escalated := store2.retire.unlink
 		store2.mu.Unlock()
 		return escalated
 	})

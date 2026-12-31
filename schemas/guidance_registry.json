@@ -513,6 +513,12 @@
       "emit": "guard:command_operation_admission",
       "summary": "This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}."
     },
+    "COMMAND_OPTION_FILE_CHANGED": {
+      "branch_instruction": "Review the changed option file and retry the command",
+      "category": "recoverable",
+      "emit": "guard:command_option_file_changed",
+      "summary": "`{{ tool }}()` refused to run because its bound option file changed after approval."
+    },
     "COMMAND_OPTION_UNSUPPORTED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
@@ -1085,6 +1091,18 @@
       "category": "recoverable",
       "emit": "guard:find",
       "summary": "find walk root {{ paintedwolf.path }} does not exist."
+    },
+    "FZF_HISTORY_REFUSED": {
+      "branch_instruction": "Run fzf without history persistence or request history approval",
+      "category": "recoverable",
+      "emit": "guard:fzf_history_refused",
+      "summary": "`{{ tool }}()` refused fzf history file access because history persistence was not granted."
+    },
+    "FZF_TERMINAL_REQUIRED": {
+      "branch_instruction": "Use `fzf -f QUERY` for non-interactive command execution",
+      "category": "recoverable",
+      "emit": "guard:fzf_terminal_required",
+      "summary": "`{{ tool }}()` refused interactive fzf because no terminal session is attached."
     },
     "GIT_BISECT_DIRTY_TREE": {
       "branch_instruction": "Leave the current changes in place; commit or stash them only if that is part of the task.",

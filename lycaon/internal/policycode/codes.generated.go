@@ -99,6 +99,7 @@ var (
 	CommandNotFound                             = Code{"COMMAND_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	CommandOperandInvalid                       = Code{"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign}
 	CommandOperationNotAllowed                  = Code{"COMMAND_OPERATION_NOT_ALLOWED", api.ToolResultUiVisibilityBenign}
+	CommandOptionFileChanged                    = Code{"COMMAND_OPTION_FILE_CHANGED", api.ToolResultUiVisibilityBenign}
 	CommandOptionUnsupported                    = Code{"COMMAND_OPTION_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	CommandOutputNoLiveJob                      = Code{"COMMAND_OUTPUT_NO_LIVE_JOB", api.ToolResultUiVisibilityBenign}
 	CommandOutputScreenLimit                    = Code{"COMMAND_OUTPUT_SCREEN_LIMIT", api.ToolResultUiVisibilityBenign}
@@ -198,6 +199,8 @@ var (
 	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
+	FzfHistoryRefused                           = Code{"FZF_HISTORY_REFUSED", api.ToolResultUiVisibilityBenign}
+	FzfTerminalRequired                         = Code{"FZF_TERMINAL_REQUIRED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}
 	GitChangeNotInHistory                       = Code{"GIT_CHANGE_NOT_IN_HISTORY", api.ToolResultUiVisibilityBenign}
 	GitCommitBulkDenied                         = Code{"GIT_COMMIT_BULK_DENIED", api.ToolResultUiVisibilityBenign}

@@ -53,6 +53,7 @@ type BytePipe struct {
 	mapping         pipeMappings
 	originsExternal bool
 	origins         []string
+	negotiation     *stageNegotiation
 }
 
 // pipeMappings holds the producer's source mappings in stream coordinates.
@@ -90,6 +91,9 @@ func (p *BytePipe) Read(b []byte) (int, error) {
 }
 
 func (p *BytePipe) read(ctx context.Context, b []byte, activity *ExecutionWait) (int, error) {
+	if p.negotiation != nil {
+		p.negotiation.decline("consumer_read_raw_bytes")
+	}
 	n, err := p.stream.read(ctx, b, activity)
 	return n, p.pipeError(err)
 }
@@ -118,6 +122,9 @@ func (p *BytePipe) Write(b []byte) (int, error) {
 func (p *BytePipe) WriteLocated(b []byte) (int, int64, error) { return p.write(b, nil) }
 
 func (p *BytePipe) write(b []byte, activity *ExecutionWait) (int, int64, error) {
+	if p.negotiation != nil {
+		p.negotiation.decline("producer_wrote_raw_bytes")
+	}
 	if err := p.stream.acquireWriter(activity); err != nil {
 		return 0, 0, err
 	}
@@ -212,6 +219,9 @@ func (p *BytePipe) settledMappings(ctx context.Context) ([]toolcontract.StreamSo
 // complete stream. Utility exit status and publication eligibility remain in
 // ProducerResult; neither is inferred from this close.
 func (p *BytePipe) CloseProducer(err error) error {
+	if p.negotiation != nil {
+		p.negotiation.decline("producer_closed")
+	}
 	defer p.mapping.once.Do(func() { close(p.mapping.settled) })
 	if waitErr := p.stream.acquireWriter(nil); waitErr != nil {
 		return waitErr
@@ -226,6 +236,9 @@ func (p *BytePipe) CloseProducer(err error) error {
 }
 
 func (p *BytePipe) CloseConsumer() error {
+	if p.negotiation != nil {
+		p.negotiation.decline("consumer_closed")
+	}
 	p.finish(StreamConsumerClosed, consumerClosedError{endpoint: p.identity})
 	return nil
 }
