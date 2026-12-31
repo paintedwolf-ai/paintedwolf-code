@@ -7,6 +7,7 @@ import type { SettingsStore } from "../../store/settings-store.ts";
 import {
   assignmentPatch,
   hasAssignmentChanges,
+  rebaseAssignments,
   policyHasModelAssignments,
 } from "../../settings/providers/models-editor-model.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
@@ -131,6 +132,7 @@ export function ModelsEditor(props: Props) {
       return scope && policy ? { scope, value: policy } : undefined;
     },
     changed: hasAssignmentChanges,
+    rebase: rebaseAssignments,
     save: async ({ scope, value, baseline }) => ({
       status: "saved",
       value: await writePolicy(scope, assignmentPatch(value, baseline)),

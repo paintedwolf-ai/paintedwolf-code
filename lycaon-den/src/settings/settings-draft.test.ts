@@ -1,5 +1,7 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ModelPolicy, ModelPolicyPatch } from "../api/types.ts";
+import { assignmentPatch, hasAssignmentChanges, rebaseAssignments } from "./providers/models-editor-model.ts";
 import {
   createSettingsDraft,
   type SettingsSaveOutcome,
@@ -196,5 +198,73 @@ describe("settings drafts", () => {
     expect(f.saves).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(400);
     expect(f.sent()).toEqual([["a", "typed", "A-rev"]]);
+  });
+
+  it("takes a value stored during a save over the save's answer, and asks when the text moved on", async () => {
+    const f = draftFixture(stored("a", "A"));
+    f.type("B");
+    await vi.advanceTimersByTimeAsync(400);
+    f.host(stored("a", "C"));
+    // The answer of a replaced connection never reaches the store.
+    await f.saves[0]!.reply({ status: "saved", value: { command: "B" }, revision: "B-rev" });
+    expect(f.text()).toBe("C");
+
+    f.type("D");
+    await vi.advanceTimersByTimeAsync(400);
+    f.type("D2");
+    f.host(stored("a", "E"));
+    await f.saves[1]!.reply({ status: "saved", value: { command: "D" }, revision: "D-rev" });
+    expect(f.text()).toBe("D2");
+    expect(f.draft.changedElsewhere()).toBe(true);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(f.saves).toHaveLength(2);
+  });
+
+  it("withdraws the choice when the host returns to the value the text was made on", async () => {
+    const f = draftFixture(stored("a", "A"));
+    f.type("mine");
+    f.host(stored("a", "C"));
+    expect(f.draft.changedElsewhere()).toBe(true);
+    f.host(stored("a", "A", "third-rev"));
+    expect(f.draft.changedElsewhere()).toBe(false);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(f.sent()).toEqual([["a", "mine", "third-rev"]]);
+  });
+
+  it("carries only the edited fields onto the host's answer to a save", async () => {
+    const ref = (model: string) => ({ provider_id: "openai", model });
+    const policy = (coordinator: string, lite: string): ModelPolicy => ({
+      coordinator: ref(coordinator),
+      lite: ref(lite),
+      agent_pool: { selection: "first", models: [] },
+    });
+    const patches: ModelPolicyPatch[] = [];
+    const replies: ((policy: ModelPolicy) => void)[] = [];
+    const scope = storedSettingsScope("a");
+    const draft = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createSettingsDraft<ModelPolicy>({
+        scope: () => scope,
+        stored: () => ({ scope, value: policy("c1", "l1") }),
+        changed: hasAssignmentChanges,
+        rebase: rebaseAssignments,
+        save: ({ value, baseline }) => new Promise((resolve) => {
+          patches.push(assignmentPatch(value, baseline));
+          replies.push((answer) => { resolve({ status: "saved", value: answer }); });
+        }),
+      });
+    });
+    flush();
+    const chooseLite = (model: string) => { draft.set((previous) => ({ ...previous, lite: ref(model) })); flush(); };
+
+    chooseLite("l2");
+    await vi.advanceTimersByTimeAsync(400);
+    chooseLite("l3");
+    // Another window changed the coordinator before the host stored l2.
+    replies[0]!(policy("c2", "l2"));
+    await vi.advanceTimersByTimeAsync(400);
+    flush();
+    expect(draft.value()).toEqual(policy("c2", "l3"));
+    expect(patches).toEqual([{ lite: ref("l2") }, { lite: ref("l3") }]);
   });
 });
