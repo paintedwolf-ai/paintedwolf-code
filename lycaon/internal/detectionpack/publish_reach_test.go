@@ -132,6 +132,9 @@ func TestNpmPublishReadsThePackageItRunsOn(t *testing.T) {
 	}{
 		{command: "npm publish", local: true},
 		{command: "npm publish --tag next --access=public", local: true},
+		{command: "npm publish --dry-run --no-git-checks ./private", local: true},
+		{command: "npm publish --unlisted private"},
+		{command: "npm publish --unlisted=private", local: true},
 		{command: "npm unpublish root@1.0.0", local: true},
 		{command: "npm publish", cwd: "public"},
 		{command: "npm publish", cwd: "private", local: true},
