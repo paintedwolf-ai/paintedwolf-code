@@ -2,6 +2,7 @@ package usernotice
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,16 +95,33 @@ func (f hostFaultFixture) NoticeHostFault() (string, bool) { return f.tool, f.ca
 // when the call ran; it never offers the failure detail or a plain resend.
 func TestHostFaultNoticeStatesWhetherTheCallRan(t *testing.T) {
 	catalog := loadTestCatalog(t)
-	for _, callRan := range []bool{false, true} {
+	render := func(callRan bool) NoticeCopy {
+		t.Helper()
 		ctx := ContextFromPromptError(hostFaultFixture{tool: "write", callRan: callRan})
 		ctx[ContextTurnProgress] = TurnProgressMade
 		copy, ok := catalog.Render(string(wire.NoticeCodeHostFault), ctx)
 		if !ok {
-			t.Fatal("host-fault notice did not render")
+			t.Fatalf("host-fault notice did not render (call ran=%v)", callRan)
 		}
 		if !strings.Contains(copy.Message, "a write call") || strings.Contains(copy.Message, "fixture host fault") {
 			t.Fatalf("host-fault message (call ran=%v): %s", callRan, copy.Message)
 		}
+		if slices.Contains(copy.Actions, "prompt_retry") {
+			t.Fatalf("host-fault offered plain resend after progress (call ran=%v): %v", callRan, copy.Actions)
+		}
+		return copy
+	}
+
+	notRan := render(false)
+	ran := render(true)
+	if ran.Message == notRan.Message {
+		t.Fatalf("host-fault message did not distinguish whether the call ran: %s", ran.Message)
+	}
+	if !strings.Contains(ran.Message, "changes may be in place") {
+		t.Fatalf("call-ran message missing changes-in-place warning: %s", ran.Message)
+	}
+	if strings.Contains(notRan.Message, "changes may be in place") || strings.Contains(notRan.Message, "already run") {
+		t.Fatalf("call-not-run message falsely warned that changes may stand: %s", notRan.Message)
 	}
 }
 
