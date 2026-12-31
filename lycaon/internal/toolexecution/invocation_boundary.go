@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // applyPreInvokeBoundary prepares and reviews confinement.
@@ -345,6 +346,9 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	if decision.RequiresApproval {
+		if refusal := unanswerableWrite(tool, args, *tc); refusal != nil {
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolrejection.AsToolReject(refusal))
+		}
 		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
 		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
 			*slot = decision.Approval
@@ -388,6 +392,25 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	return args, nil
+}
+
+// unanswerableWrite is the refusal that waits for one of the call's writes
+// whatever a person answers, so no card offers that write. Git's own operations
+// may change repository metadata.
+func unanswerableWrite(tool string, args map[string]any, tc tools.ToolContext) error {
+	native := tc.Invocation.NativeOperation
+	if native == nil || native.Definition().ReadOnlyFacts().Contract.Owner == toolcontract.OwnerGit {
+		return nil
+	}
+	for _, target := range nativePathTargetsFromArgs(tool, args, native) {
+		if !target.Write {
+			continue
+		}
+		if refusal := projectpaths.WriteRefusal(tc, target.Path); refusal != nil {
+			return refusal
+		}
+	}
+	return nil
 }
 
 // decideInvocation puts the invocation, as it stands, before the policy. An

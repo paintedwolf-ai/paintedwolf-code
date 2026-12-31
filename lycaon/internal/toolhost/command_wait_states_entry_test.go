@@ -583,12 +583,10 @@ func TestALongCommandSaysWhatItsSearchesLeftOut(t *testing.T) {
 			return content
 		}
 		done := f.start(t, "{ sleep 20; grep -r canary .; } & wait $!")
-		f.awaitTimers(t, toolcontract.ProgramParkThreshold, 20*time.Second)
-		f.clock.Advance(toolcontract.ProgramParkThreshold)
 		pending := receive(t, f, f.parked, "the program to park")
 		receive(t, f, done, "the call's result")
-		f.awaitTimers(t, 10*time.Second)
-		f.clock.Advance(10 * time.Second)
+		f.awaitTimers(t, 20*time.Second)
+		f.clock.Advance(20 * time.Second)
 		result := receive(t, f, pending.settled, "the parked program's result")
 		if facts := receive(t, f, delivered, "the result's facts"); !facts.HasCode(policycode.FilesLeftOut) {
 			t.Fatalf("does not say that something was left out: %s", result)
