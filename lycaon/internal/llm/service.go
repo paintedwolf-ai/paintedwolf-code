@@ -221,13 +221,13 @@ func (s *Service) providerForTrust(providerID, destination string) (*CatalogEntr
 // instance shape PutProvider stores.
 func ProviderEntryOf(e CatalogEntry) ProviderEntry {
 	entry := ProviderEntry{
-		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.EndpointStyle,
-		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.AmbientAuth,
-		Models: modelinfo.CloneEntries(e.Models), LocalFree: e.LocalFree,
+		ID: e.ID, Kind: e.Kind, Label: e.Label, BaseURL: e.BaseURL, EndpointStyle: e.LocalEndpointStyle,
+		APIKeyEnv: e.APIKeyEnv, RequiresAPIKey: e.LocalRequiresAPIKey(), AmbientAuth: e.LocalAmbientAuth,
+		Models: modelinfo.CloneEntries(e.Models), LocalFree: e.LocalFreeSet,
 		MaxConcurrentRequests:       cloneIntPtr(e.MaxConcurrentRequests),
 		SecretScreenTrust:           e.SecretScreenTrust,
 		SecretScreenTrustOperation:  e.SecretScreenTrustOperation,
-		Platforms:                   append([]string(nil), e.Platforms...),
+		Platforms:                   append([]string(nil), e.LocalPlatforms...),
 		HTTPRetryProfile:            e.HTTPRetryProfile,
 		RejectionReasons:            e.LocalRejectionReasons(),
 		AdaptiveOrchestrationEffort: e.LocalAdaptiveOrchestrationEffort,

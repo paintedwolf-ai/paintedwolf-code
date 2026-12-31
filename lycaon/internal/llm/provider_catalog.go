@@ -31,6 +31,7 @@ type CatalogEntry struct {
 	Label                  string
 	BaseURL                string
 	EndpointStyle          EndpointStyle
+	LocalEndpointStyle     EndpointStyle
 	APIKeyEnv              string
 	RequiresAPIKey         bool
 	RequiresAPIKeyOverride bool
@@ -40,10 +41,12 @@ type CatalogEntry struct {
 	AdaptiveOrchestrationEffort      string
 	LocalAdaptiveOrchestrationEffort string
 	// AmbientAuth names the inherited credential chain.
-	AmbientAuth string
-	Models      []modelinfo.Entry
+	AmbientAuth      string
+	LocalAmbientAuth string
+	Models           []modelinfo.Entry
 	// LocalFree marks zero-cost local inference.
-	LocalFree bool
+	LocalFree    bool
+	LocalFreeSet bool
 	// SecretScreenTrust is the destination identity this instance was trusted
 	// with credentials under; see SecretScreenTrusted.
 	SecretScreenTrust string
@@ -51,7 +54,8 @@ type CatalogEntry struct {
 	// trust; empty for a person's Settings choice.
 	SecretScreenTrustOperation string
 	// Empty Platforms supports every host.
-	Platforms []string
+	Platforms      []string
+	LocalPlatforms []string
 	// HTTPRetryProfile names a ship-catalog retry policy when configured locally.
 	HTTPRetryProfile string
 	// HTTPRetry controls chat request retries.
@@ -514,16 +518,20 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 		Label:                            label,
 		BaseURL:                          p.BaseURL,
 		EndpointStyle:                    p.EndpointStyle.Normalize(),
+		LocalEndpointStyle:               p.EndpointStyle,
 		APIKeyEnv:                        p.APIKeyEnv,
 		RequiresAPIKey:                   requires,
 		RequiresAPIKeyOverride:           p.RequiresAPIKey != nil,
 		AmbientAuth:                      p.AmbientAuth,
+		LocalAmbientAuth:                 p.AmbientAuth,
 		Models:                           modelinfo.CloneEntries(p.Models),
 		MaxConcurrentRequests:            cloneIntPtr(p.MaxConcurrentRequests),
 		LocalFree:                        p.LocalFree,
+		LocalFreeSet:                     p.LocalFree,
 		SecretScreenTrust:                strings.TrimSpace(p.SecretScreenTrust),
 		SecretScreenTrustOperation:       strings.TrimSpace(p.SecretScreenTrustOperation),
 		Platforms:                        append([]string(nil), p.Platforms...),
+		LocalPlatforms:                   append([]string(nil), p.Platforms...),
 		HTTPRetryProfile:                 p.HTTPRetryProfile,
 		HTTPRetry:                        p.HTTPRetry.Clone(),
 		HTTPRetryOverride:                p.HTTPRetryOverride != nil,
