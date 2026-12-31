@@ -873,7 +873,7 @@ def main() -> None:
         metered_wasm_sha256 = PINNED_METERED_WASM_SHA256
 
     # 4. Compute deterministic image_id & write image-manifest.json
-    notices_sha256 = sha256_file(notices_path)
+    notices_sha256 = sha256_file(image_dir / notices_path)
     id_hash = hashlib.sha256(
         f"{wasm_sha256}\n{stdlib_sha256}\n{packages_tree_sha256}\n{notices_sha256}\n{metered_wasm_sha256}\n".encode("ascii")
     ).hexdigest()[:16]
