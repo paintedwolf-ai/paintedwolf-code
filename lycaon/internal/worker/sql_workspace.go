@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -43,6 +44,10 @@ func (s *SQLStore) SetChildSessionID(ctx context.Context, jobID, childSessionID 
 	})
 }
 
+// errRoundStartUnread leaves a round without its folder, so another attempt can
+// bind both.
+var errRoundStartUnread = errors.New("the state a worker round starts from could not be recorded")
+
 // SetWorkerWorkspace binds one branch snapshot and its exact baseline.
 func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baselinePath string) (bool, error) {
 	jobID = strings.TrimSpace(jobID)
@@ -68,9 +73,11 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			if err != nil {
 				return false, err
 			}
-			if id, err := workspace.RoundStart(ctx, stateRoot, root); err == nil {
-				start = sql.NullString{String: id, Valid: true}
+			id, err := workspace.RoundStart(ctx, stateRoot, root)
+			if err != nil {
+				return false, fmt.Errorf("%w: %w", errRoundStartUnread, err)
 			}
+			start = sql.NullString{String: id, Valid: true}
 		} else if !db.IsNoRows(err) {
 			return false, err
 		}

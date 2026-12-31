@@ -9,6 +9,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,29 +94,14 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// ListPendingOverlayPromote returns write workers with undecided changes on
-// record, however their round ended. Backed directly by undecided_worker_overlays,
-// so shelved and otherwise decided changes are not listed.
-func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return nil, nil
-	}
-	ids, err := r.store.queries.ListUndecidedWorkerOverlayIDsBySession(ctx, db.NullString(sessionID))
+// OpenResults reads the pending peers of the worker being previewed.
+func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error) {
+	tasks, err := r.ListBySession(ctx, projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]api.WorkerTask, 0, len(ids))
-	for _, id := range ids {
-		task, found, err := r.store.readTask(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if found && task != nil {
-			out = append(out, *task)
-		}
-	}
-	return out, nil
+	source := workerroster.Source{Reader: workerops.Reader{Records: workerrecords.New(r.store.db)}}
+	return source.LatestResults(ctx, sessionID, tasks, previewJob)
 }
 
 // Get returns a task within a bounded lookup for callers without a context.

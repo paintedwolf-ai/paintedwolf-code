@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestReplyRequestLifecycle covers waiting -> answered / ended, one answer
@@ -105,13 +106,13 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	}
 	wantStates := []struct {
 		seq       int64
-		state     workerrecords.ReplyState
+		state     api.WorkerReplyState
 		answerSeq int64
 	}{
-		{q1.Seq, workerrecords.ReplyStateAnswered, ans1.Seq},
-		{q2.Seq, workerrecords.ReplyStateAnswered, ans1.Seq},
-		{q3.Seq, workerrecords.ReplyStateAnswered, ans2.Seq},
-		{q4.Seq, workerrecords.ReplyStateEnded, 0},
+		{q1.Seq, api.WorkerReplyStateAnswered, ans1.Seq},
+		{q2.Seq, api.WorkerReplyStateAnswered, ans1.Seq},
+		{q3.Seq, api.WorkerReplyStateAnswered, ans2.Seq},
+		{q4.Seq, api.WorkerReplyStateEnded, 0},
 	}
 	for i, want := range wantStates {
 		got := reqs[i]
@@ -127,8 +128,8 @@ func TestReplyRequestLifecycle(t *testing.T) {
 	for _, m := range hist {
 		bySeq[m.Seq] = m
 	}
-	if bySeq[q1.Seq].ReplyState != workerrecords.ReplyStateAnswered ||
-		bySeq[q4.Seq].ReplyState != workerrecords.ReplyStateEnded ||
+	if bySeq[q1.Seq].ReplyState != api.WorkerReplyStateAnswered ||
+		bySeq[q4.Seq].ReplyState != api.WorkerReplyStateEnded ||
 		bySeq[plain.Seq].ReplyState != "" {
 		t.Fatalf("history reply states: q1=%q q4=%q plain=%q", bySeq[q1.Seq].ReplyState, bySeq[q4.Seq].ReplyState, bySeq[plain.Seq].ReplyState)
 	}
@@ -172,7 +173,7 @@ func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 			t.Fatalf("%s advanced NextMessageSeq: %d want %d", label, gotW.NextMessageSeq, beforeNextSeq)
 		}
 		reqs := f.replyRequests(t, w1.WorkerID)
-		if len(reqs) != 1 || reqs[0].State != string(workerrecords.ReplyStateWaiting) {
+		if len(reqs) != 1 || reqs[0].State != string(api.WorkerReplyStateWaiting) {
 			t.Fatalf("%s altered reply requests: %+v", label, reqs)
 		}
 	}
@@ -227,7 +228,7 @@ func TestReplyReferenceValidationRefusesWithoutStoring(t *testing.T) {
 }
 
 type replyRequestModel struct {
-	state     workerrecords.ReplyState
+	state     api.WorkerReplyState
 	answerSeq int64
 	forCoord  bool
 }
@@ -251,11 +252,11 @@ func (m *replyHistoryModel) recordMessage(seq int64, needsReply, forCoord bool, 
 		m.replyTargets[seq] = slices.Compact(cp)
 	}
 	if needsReply {
-		m.requests[seq] = &replyRequestModel{state: workerrecords.ReplyStateWaiting, forCoord: forCoord}
+		m.requests[seq] = &replyRequestModel{state: api.WorkerReplyStateWaiting, forCoord: forCoord}
 	}
 	for _, tSeq := range targets {
-		if req := m.requests[tSeq]; req != nil && req.state == workerrecords.ReplyStateWaiting {
-			req.state = workerrecords.ReplyStateAnswered
+		if req := m.requests[tSeq]; req != nil && req.state == api.WorkerReplyStateWaiting {
+			req.state = api.WorkerReplyStateAnswered
 			req.answerSeq = seq
 		}
 	}
@@ -263,8 +264,8 @@ func (m *replyHistoryModel) recordMessage(seq int64, needsReply, forCoord bool, 
 
 func (m *replyHistoryModel) endWaiting() {
 	for _, req := range m.requests {
-		if req.state == workerrecords.ReplyStateWaiting {
-			req.state = workerrecords.ReplyStateEnded
+		if req.state == api.WorkerReplyStateWaiting {
+			req.state = api.WorkerReplyStateEnded
 		}
 	}
 }
@@ -275,7 +276,7 @@ func (m *replyHistoryModel) assertMessage(t *testing.T, step, surface string, ms
 	if !slices.Equal(msg.ReplyTo, wantTargets) {
 		t.Fatalf("%s (%s): seq %d ReplyTo = %v, want %v", step, surface, msg.Seq, msg.ReplyTo, wantTargets)
 	}
-	var wantState workerrecords.ReplyState
+	var wantState api.WorkerReplyState
 	if req := m.requests[msg.Seq]; req != nil {
 		wantState = req.state
 	}
@@ -306,7 +307,7 @@ func (m *replyHistoryModel) assertAllReadSurfaces(
 		if r.State != string(req.state) || r.AnswerSeq.Int64 != req.answerSeq {
 			t.Fatalf("%s: seq %d got (%s, %d), want (%s, %d)", step, r.Seq, r.State, r.AnswerSeq.Int64, req.state, req.answerSeq)
 		}
-		if req.forCoord && req.state == workerrecords.ReplyStateWaiting {
+		if req.forCoord && req.state == api.WorkerReplyStateWaiting {
 			wantWaiting++
 		}
 	}

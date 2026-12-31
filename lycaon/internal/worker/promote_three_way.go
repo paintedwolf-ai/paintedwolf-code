@@ -33,6 +33,20 @@ func unreadableMerge(rel string) promotePathVerdict {
 	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 }
 
+// A live folder can arrive at an empty place or share an identical
+// folder. Replacing a file or changing existing permissions needs review.
+func assessLiveFolder(promote *PromoteResult, identity promoteIdentity, path string) promotePathVerdict {
+	live, err := observeLiveEntry(promote.PromoteRoots, promote.task, identity)
+	if err != nil {
+		return promoteReadConflict(path, err)
+	}
+	project, worker := live.projectEntry, live.workerEntry
+	if !worker.kind.IsDir() || project.exists && (!project.kind.IsDir() || project.perm != worker.perm) {
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(path)}
+	}
+	return promotePathVerdict{live: live, noop: project.exists}
+}
+
 func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
@@ -45,6 +59,9 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
 	project, err := promote.observeProject(promote.task, identity)
 	if err != nil {
+		if promote.Live() && errors.Is(err, errNotRegular) {
+			return assessLiveFolder(promote, identity, rel)
+		}
 		return promoteReadConflict(rel, err)
 	}
 	var live *liveLanding
@@ -54,6 +71,11 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	if promote.Live() {
 		live, err = observeLiveLanding(ctx, promote.PromoteRoots, identity, project, baseline, rel, checkpoint.ResolutionApplyWorker)
 		if err != nil {
+			if errors.Is(err, errNotRegular) {
+				out = assessLiveFolder(promote, identity, rel)
+				live = out.live
+				return out
+			}
 			return promoteReadConflict(rel, err)
 		}
 		if live.overlap {
@@ -246,8 +268,8 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			}
 			continue
 		}
-		if verdict.noop {
-			// Clean no-ops remain visible without a write.
+		if verdict.noop || verdict.live.createsDirectory() {
+			// Neither an unchanged path nor a directory has merged bytes.
 			if _, ok := seenClean[rel]; !ok {
 				seenClean[rel] = struct{}{}
 				out.CleanPaths = append(out.CleanPaths, rel)
@@ -269,7 +291,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 	if err := out.refuseSharedTargets(promote.PromoteRoots, task); err != nil {
 		return PromoteAssessment{}, err
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, chat.SessionID, promote, &out, nil); err != nil {
+	if err := assessOverlaps(svc, ctx, chat.SessionID, task, promote.PromoteRoots, &out, nil); err != nil {
 		return PromoteAssessment{}, err
 	}
 	return out, nil
