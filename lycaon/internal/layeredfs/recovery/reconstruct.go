@@ -241,13 +241,16 @@ func applySingleEntryToView(
 	groupPrimary map[string]layeredfs.QualifiedPath,
 ) error {
 	core := view.Core
-	matPath := materializedPathForRoot(view, e.Path)
+	matRoot, matPath := materializedRootForEntry(view, e.Path)
 
 	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
 		if err := clearEntryInCore(core, e.Path); err != nil {
 			return err
 		}
 		if matPath != "" {
+			if err := checkMaterializedParentsNoSymlink(matRoot, e.Path.Rel); err != nil {
+				return err
+			}
 			if err := removeMaterializedPath(matPath); err != nil {
 				return fmt.Errorf("recovery: remove materialized %s: %w", e.Path.Rel, err)
 			}
@@ -259,12 +262,15 @@ func applySingleEntryToView(
 			return err
 		}
 		if matPath != "" {
+			if err := checkMaterializedParentsNoSymlink(matRoot, e.Path.Rel); err != nil {
+				return err
+			}
 			if err := removeMaterializedPath(matPath); err != nil {
 				return fmt.Errorf("recovery: remove replaced materialized %s: %w", e.Path.Rel, err)
 			}
 		}
 	}
-	if err := ensureParentDirsInCore(core, e.Path, matPath); err != nil {
+	if err := ensureParentDirsInCore(core, e.Path, matRoot, matPath); err != nil {
 		return err
 	}
 
@@ -365,6 +371,13 @@ func applyRegularEntryToView(
 	mode := e.Final.Mode.Perm()
 	if mode == 0 {
 		mode = 0o644
+	}
+	if attr, statErr := core.Lstat(e.Path); statErr == nil && attr.Kind == layeredfs.EntrySymlink {
+		if err := clearEntryInCore(core, e.Path); err != nil {
+			return err
+		}
+	} else if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) && !errors.Is(statErr, syscall.ENOTDIR) {
+		return fmt.Errorf("recovery: stat %s before write: %w", e.Path.Rel, statErr)
 	}
 	if _, err := core.WriteFile(e.Path, raw, mode); err != nil {
 		return fmt.Errorf("recovery: write %s: %w", e.Path.Rel, err)
