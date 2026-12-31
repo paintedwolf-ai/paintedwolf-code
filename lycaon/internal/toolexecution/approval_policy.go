@@ -237,19 +237,28 @@ func onlyReads(native *toolcontract.BoundOperation) bool {
 // commandStreamFiles reads redirection and stream-field paths from the plan.
 // A plan that does not parse cannot run; its explicit fields still name files.
 func commandStreamFiles(args map[string]any) []string {
-	plan, err := commandsurface.ParsePlan(args)
-	if err == nil {
-		return append(plan.WritePaths(), plan.ReadPaths()...)
-	}
 	var files []string
+	add := func(path string) {
+		if path != "" && !slices.Contains(files, path) {
+			files = append(files, path)
+		}
+	}
+	if plan, err := commandsurface.ParsePlan(args); err == nil {
+		for _, path := range plan.WritePaths() {
+			add(path)
+		}
+		for _, path := range plan.ReadPaths() {
+			add(path)
+		}
+	}
 	if raw, ok := args["command"].(string); ok && strings.TrimSpace(raw) != "" {
-		files = append(files, commandsurface.StaticInputFiles(context.Background(), raw)...)
+		for _, path := range commandsurface.StaticInputFiles(context.Background(), raw) {
+			add(path)
+		}
 	}
 	for _, key := range []string{"stdout_to", "stderr_to", "stdin_from"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
-			if trimmed := strings.TrimSpace(s); !slices.Contains(files, trimmed) {
-				files = append(files, trimmed)
-			}
+			add(strings.TrimSpace(s))
 		}
 	}
 	return files
