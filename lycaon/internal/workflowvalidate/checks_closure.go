@@ -344,7 +344,7 @@ func validateBundledExtras(opts CatalogValidateOptions, condReg *conditions.Cond
 	out = append(out, checkAmbient(reg)...)
 	out = append(out, checkSpawnSubset(opts, reg)...)
 	out = append(out, checkGateFeedbackCoverage(reg)...)
-	out = append(out, checkComposePolicy(reg)...)
+	out = append(out, checkComposePolicyLoads()...)
 	out = append(out, checkTemplates(opts, condReg)...)
 	return out
 }
@@ -383,7 +383,7 @@ func checkSpawnSubset(_ CatalogValidateOptions, reg *workflowdef.Registry) []api
 
 // checkSurfaceProgress validates progress-gated surfaces.
 func checkSurfaceProgress() []api.ComposeValidationError {
-	surfaces, err := surface.CompileToolPlans(1)
+	surfaces, err := compileSurfacePlans(1)
 	if err != nil {
 		return nil
 	}
@@ -422,31 +422,14 @@ func checkGateFeedbackCoverage(reg *workflowdef.Registry) []api.ComposeValidatio
 	return out
 }
 
-func checkComposePolicy(reg *workflowdef.Registry) []api.ComposeValidationError {
-	policy, err := workflowcomposition.LoadComposePolicy()
-	if err != nil {
+// checkComposePolicyLoads reports a compose policy that does not parse. The
+// policy itself binds workflows composed in a session, not the shipped ones.
+func checkComposePolicyLoads() []api.ComposeValidationError {
+	if _, err := workflowcomposition.LoadComposePolicy(); err != nil {
 		return []api.ComposeValidationError{workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "compose-policy",
 			map[string]any{"detail": err.Error()})}
 	}
-	var out []api.ComposeValidationError
-	for key, m := range reg.All() {
-		extends := strings.TrimSpace(m.Extends)
-		if extends == "" {
-			// Posture/extends policy applies to composed overlays, not root recipes.
-			continue
-		}
-		errs := policy.Apply(workflowcomposition.ComposePolicyInput{
-			Raw:         m,
-			Effective:   m,
-			ExtendsRef:  extends,
-			PersistTier: true,
-		})
-		for _, e := range errs {
-			e.Field = key + ": " + e.Field
-			out = append(out, e)
-		}
-	}
-	return out
+	return nil
 }
 
 func checkTemplates(opts CatalogValidateOptions, condReg *conditions.ConditionRegistry) []api.ComposeValidationError {

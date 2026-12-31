@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/rules"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -175,14 +176,14 @@ func ValidateCatalog(ctx context.Context, opts CatalogValidateOptions) ([]api.Co
 
 	if opts.Mode == ModeBundled {
 		// Surface progress checks the bundled surface catalog, so report it only when validating the bundled catalog.
-		out = append(out, surfaceProgressCheck()...)
+		out = append(out, checkSurfaceProgress()...)
 		out = append(out, validateBundledExtras(opts, condReg, reg)...)
 	}
 	return out, nil
 }
 
-// surfaceProgressCheck allows internal tests to simulate a bundled surface catalog fault.
-var surfaceProgressCheck = checkSurfaceProgress
+// compileSurfacePlans allows internal tests to give the bundled surface catalog a fault.
+var compileSurfacePlans = surface.CompileToolPlans
 
 func validateOne(
 	opts CatalogValidateOptions,
