@@ -284,7 +284,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		out.ResultHandle = r.ResultID
 		d := dispMap[r.ResultID]
 		out.ShelveReason = d.ShelveReason
-		out.ResultDisposition = wire.WorkerResultDisposition(workerrecords.ResultDisposition(d.ChangeState, r.FileResult, d.AccountedAt))
+		out.ResultDisposition = wire.WorkerResultDisposition(workerrecords.ResultDisposition(d.Current(), r.FileResult, d.AccountedAt))
 	}
 	parentSessionID := actor.SessionID
 	sourceCallID := ""

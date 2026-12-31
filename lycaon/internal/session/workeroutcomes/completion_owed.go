@@ -249,6 +249,8 @@ func normalizeResultDisposition(disp string) string {
 		return "pending"
 	case "landed", "merged":
 		return "landed"
+	case "undone":
+		return "undone"
 	case "rejected":
 		return "rejected"
 	case "shelved":

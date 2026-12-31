@@ -1082,6 +1082,7 @@ const listLandedPathDeltas = `-- name: ListLandedPathDeltas :many
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
 WHERE delegation_id = ?1 AND canonical_path = ?2
+  AND undone_at IS NULL
 ORDER BY rowid
 `
 
@@ -1123,6 +1124,7 @@ SELECT lc.changed_paths_json, lc.deleted_paths_json
 FROM landed_changes AS lc
 JOIN worker_jobs AS wj ON wj.id = lc.worker_job_id
 WHERE wj.parent_session_id = ?1 AND lc.canonical_path = ?2
+  AND lc.undone_at IS NULL
 ORDER BY lc.rowid
 `
 
@@ -2630,6 +2632,31 @@ func (q *Queries) SuspendWorkerJobForDecision(ctx context.Context, arg SuspendWo
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const undoLandedChangesFromSessionOrd = `-- name: UndoLandedChangesFromSessionOrd :exec
+UPDATE landed_changes SET undone_at = ?1
+WHERE undone_at IS NULL AND worker_job_id IN (
+    SELECT o.job_id
+    FROM messages m
+    JOIN session_source_turns t ON t.opening_message_id = m.id
+    JOIN sessions s ON s.id = t.session_id
+    JOIN source_operations o ON o.project_id = s.project_id AND o.session_id = t.session_id AND o.turn = t.turn
+    WHERE m.session_id = ?2 AND m.ord >= ?3
+      AND o.cause = 'overlay_promote'
+)
+`
+
+type UndoLandedChangesFromSessionOrdParams struct {
+	UndoneAt  sql.NullString `json:"undone_at"`
+	SessionID string         `json:"session_id"`
+	Ord       int64          `json:"ord"`
+}
+
+// A rewind takes back the files of every landing its removed turns promoted.
+func (q *Queries) UndoLandedChangesFromSessionOrd(ctx context.Context, arg UndoLandedChangesFromSessionOrdParams) error {
+	_, err := q.db.ExecContext(ctx, undoLandedChangesFromSessionOrd, arg.UndoneAt, arg.SessionID, arg.Ord)
+	return err
 }
 
 const workerJobHasParentSession = `-- name: WorkerJobHasParentSession :one

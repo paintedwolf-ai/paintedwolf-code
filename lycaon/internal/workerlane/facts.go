@@ -60,7 +60,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if err != nil {
 		return Facts{}, err
 	}
-	changes, err := s.changeStates(ctx, actor, workerID)
+	changes, undoneAt, err := s.changeStates(ctx, actor, workerID)
 	if err != nil {
 		return Facts{}, err
 	}
@@ -76,7 +76,9 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		return f, nil
 	}
 	lastRound := rounds[last]
-	f.LastResultID = lastRound.ResultID
+	// A lane prepared before a rewind undid a landing still holds those files.
+	stale := !hasLane || prep.CreatedAt < undoneAt
+	f.LastResultID, f.UndoneAt = lastRound.ResultID, undoneAt
 	f.LastChange = ChangeState(changes[lastRound.ResultID])
 	if f.PromotionUnsettled, err = state.PromotionUnsettled(ctx, lastRound.JobID); err != nil {
 		return Facts{}, err
@@ -84,9 +86,9 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	switch f.LastChange {
 	case ChangeNone, ChangeShelved:
 	case ChangeLanded:
-		f.RefreshDone = hasLane && prep.SourceResultID == lastRound.ResultID
+		f.RefreshDone = !stale && prep.SourceResultID == lastRound.ResultID
 	case ChangeRejected:
-		if hasLane && prep.SourceResultID == lastRound.ResultID {
+		if !stale && prep.SourceResultID == lastRound.ResultID {
 			// The reset already happened; the lane is ready as it is.
 			f.LastChange = ChangeNone
 			break
@@ -129,14 +131,18 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 	return base, nil
 }
 
-func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, error) {
+// changeStates lists each result's recorded change and when a rewind last
+// undid one of the worker's landings.
+func (s *Service) changeStates(ctx context.Context, actor workerrecords.Actor, workerID string) (map[string]string, string, error) {
 	dispositions, err := s.records.Dispositions(ctx, actor, workerID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	undoneAt := ""
 	out := make(map[string]string, len(dispositions))
 	for _, d := range dispositions {
 		out[d.ResultID] = d.ChangeState
+		undoneAt = max(undoneAt, d.UndoneAt)
 	}
-	return out, nil
+	return out, undoneAt, nil
 }

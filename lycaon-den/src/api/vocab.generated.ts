@@ -3186,6 +3186,7 @@ export const WORKER_RESULT_DISPOSITION = {
   ACCOUNTED: "accounted",
   OPEN: "open",
   LANDED: "landed",
+  UNDONE: "undone",
   REJECTED: "rejected",
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;

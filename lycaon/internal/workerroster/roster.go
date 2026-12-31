@@ -62,7 +62,7 @@ type Result struct {
 	Handle string
 	// Status is the round's actual terminal status (complete, partial, blocked, failed).
 	Status string
-	// Disposition is unaccounted, accounted, landed, rejected, shelved, or
+	// Disposition is unaccounted, accounted, landed, undone, rejected, shelved, or
 	// open for changes neither landed, rejected nor shelved.
 	Disposition string
 }
@@ -291,7 +291,7 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	}
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
-		disp := workerrecords.ResultDisposition(d.ChangeState, round.FileResult, d.AccountedAt)
+		disp := workerrecords.ResultDisposition(d.Current(), round.FileResult, d.AccountedAt)
 		status := ""
 		if s.Reader.Jobs != nil {
 			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {
@@ -347,11 +347,16 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 		return api.WorkerRosterWorkspaceStatePreparing, nil
 	}
 	if prior, ok := snap.LatestChanged(); ok && prior.ResultID != "" {
-		change := snap.Dispositions[prior.ResultID].ChangeState
+		disposition := snap.Dispositions[prior.ResultID]
+		change := disposition.Current()
 		if hadPrep && (prep.SourceResultID == prior.ResultID || (prior.SettledAt != "" && prep.CreatedAt >= prior.SettledAt)) {
 			switch change {
 			case workerrecords.ChangeLanded:
 				return api.WorkerRosterWorkspaceStateRefreshed, nil
+			case workerrecords.ChangeUndone:
+				if prep.CreatedAt >= disposition.UndoneAt {
+					return api.WorkerRosterWorkspaceStateRefreshed, nil
+				}
 			case workerrecords.ChangeRejected:
 				return api.WorkerRosterWorkspaceStateReset, nil
 			}
@@ -397,6 +402,8 @@ func dispositionLabel(disp string) string {
 		return "changes open"
 	case "landed":
 		return "changes landed"
+	case "undone":
+		return "changes undone by a rewind"
 	case "rejected":
 		return "changes rejected"
 	case "shelved":

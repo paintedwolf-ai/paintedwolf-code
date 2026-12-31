@@ -88,10 +88,7 @@ func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 		t.Fatalf("resumed status = %q, want running", resumed.Status)
 	}
 
-	testutil.WaitFor(t, "triage completes after resume and advances to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage completes after resume and advances to expand", run.ID)
 
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after resume = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
@@ -192,10 +189,7 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 		t.Fatalf("resumed status = %q, want running", resumed.Status)
 	}
 
-	testutil.WaitFor(t, "triage completes after resume from phase wait", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage completes after resume from phase wait", run.ID)
 
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after resume = %d (%v), want 4", len(got), got)
@@ -272,10 +266,7 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 		t.Fatal("timed out waiting for resume between pause error and mark release")
 	}
 
-	testutil.WaitFor(t, "pipeline restarts after mark release and advances to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "pipeline restarts after mark release and advances to expand", run.ID)
 
 	mu.Lock()
 	rounds := callNum
@@ -388,7 +379,7 @@ func TestPauseWhileFirstWorkerIsRunningThenResumeStartsEachWorkerOnce(t *testing
 		t.Fatalf("resumed status = %q, want running", resumed.Status)
 	}
 
-	waitPastTriage(t, wfMgr.Store.Runs, "workflow completes after resume from in-flight worker pause", run.ID)
+	f.waitPastTriage(t, "workflow completes after resume from in-flight worker pause", run.ID)
 
 	assertEachStageDispatchedOnce(t, rec.dispatched(), []string{"hunt_correctness", "hunt_edges", "hunt_races", "triage"})
 }
@@ -476,7 +467,7 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 		t.Fatalf("status after resume = %q, want running", resumed.Status)
 	}
 
-	waitPastTriage(t, restartedMgr.Store.Runs, "triage completes after restart and resume", run.ID)
+	f.waitPastTriage(t, "triage completes after restart and resume", run.ID)
 
 	if got := rec.dispatched(); len(got) != 4 {
 		t.Fatalf("dispatched stages after restart and resume = %d (%v), want 4", len(got), got)

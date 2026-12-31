@@ -1063,6 +1063,7 @@ type LandedChanges struct {
 	ScanRequired     int64          `json:"scan_required"`
 	ScanID           sql.NullString `json:"scan_id"`
 	CreatedAt        string         `json:"created_at"`
+	UndoneAt         sql.NullString `json:"undone_at"`
 }
 
 type LlmCallRollups struct {
@@ -2909,6 +2910,7 @@ type WorkerRoundChanges struct {
 	Brief               string         `json:"brief"`
 	ResultID            sql.NullString `json:"result_id"`
 	ChangeState         sql.NullString `json:"change_state"`
+	UndoneAt            sql.NullString `json:"undone_at"`
 	AccountedAt         sql.NullString `json:"accounted_at"`
 	ShelveReason        sql.NullString `json:"shelve_reason"`
 	Changed             sql.NullBool   `json:"changed"`

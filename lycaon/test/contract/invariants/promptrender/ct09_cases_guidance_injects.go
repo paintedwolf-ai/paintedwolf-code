@@ -85,6 +85,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 		{"retained-shelved", "retained", "shelved"},
 		{"retained-landed", "retained", "landed"},
 		{"refreshed", "refreshed", "landed"},
+		{"refreshed-undone", "refreshed", "undone"},
 		{"reset", "reset", "rejected"},
 	}
 	labels := make([]string, len(rounds))
