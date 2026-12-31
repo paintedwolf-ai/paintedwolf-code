@@ -203,36 +203,7 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 		return nil, fmt.Errorf("prepare approval authority: %w", err)
 	}
 
-	result := &DecisionResult{Approved: plan.OptionContinues(option), OptionID: option.ID}
-	if len(plan.PathSubjects) > 0 {
-		result.PathRungs = append([]int(nil), resolver.pathRungs...)
-	}
-	if option.DecisionAction == ApprovalOptionRedact {
-		result.RedactSecrets = true
-	}
-	if option.DecisionAction == ApprovalOptionTrack {
-		result.TrackSecrets = true
-	}
-	seenGrantIDs := map[string]struct{}{}
-	for _, delta := range option.Authority {
-		id := ""
-		if delta.Grant != nil {
-			id = delta.Grant.ID
-		} else if delta.AskQuiet != nil {
-			id = delta.AskQuiet.ID
-		}
-		if id == "" {
-			continue
-		}
-		if _, seen := seenGrantIDs[id]; !seen {
-			result.GrantIDs = append(result.GrantIDs, id)
-			seenGrantIDs[id] = struct{}{}
-		}
-		if result.GrantScope == "" {
-			result.GrantScope = option.Scope
-			result.GrantTitle = option.Title
-		}
-	}
+	result := approvedDecision(plan, option, resolver.pathRungs)
 	sealed := *row
 	sealed.Status = api.CheckpointStatusApproved
 	sealed.Result = result
@@ -277,6 +248,41 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	m.notifyToolApprovalTerminal(*row, api.CheckpointStatusApproved)
 	observeApprovalResolutionWEA(sessionID, checkpointID, plan, option, result)
 	return storedToCheckpointResponse(row), nil
+}
+
+// approvedDecision records what approving the option decided and granted.
+func approvedDecision(plan *ApprovalPlan, option ApprovalOption, pathRungs []int) *DecisionResult {
+	result := &DecisionResult{Approved: plan.OptionContinues(option), OptionID: option.ID}
+	if len(plan.PathSubjects) > 0 {
+		result.PathRungs = append([]int(nil), pathRungs...)
+	}
+	if option.DecisionAction == ApprovalOptionRedact {
+		result.RedactSecrets = true
+	}
+	if option.DecisionAction == ApprovalOptionTrack {
+		result.TrackSecrets = true
+	}
+	seenGrantIDs := map[string]struct{}{}
+	for _, delta := range option.Authority {
+		id := ""
+		if delta.Grant != nil {
+			id = delta.Grant.ID
+		} else if delta.AskQuiet != nil {
+			id = delta.AskQuiet.ID
+		}
+		if id == "" {
+			continue
+		}
+		if _, seen := seenGrantIDs[id]; !seen {
+			result.GrantIDs = append(result.GrantIDs, id)
+			seenGrantIDs[id] = struct{}{}
+		}
+		if result.GrantScope == "" {
+			result.GrantScope = option.Scope
+			result.GrantTitle = option.Title
+		}
+	}
+	return result
 }
 
 // RecoverApprovalOperations rolls back authority installed without a committed checkpoint.

@@ -61,21 +61,7 @@ func factsToContext(facts map[string]any) (*GuardContext, error) {
 	if v, ok := facts["principal"].(string); ok {
 		gc.Session.Principal = v
 	}
-	if v, ok := facts["mcp_server_id"].(string); ok {
-		gc.MCP.MCPServerID = v
-	}
-	if v, ok := facts["mcp_tool_name"].(string); ok {
-		gc.MCP.MCPToolName = v
-	}
-	if v, ok := facts["mcp_qualified_tool"].(string); ok {
-		gc.MCP.MCPQualifiedTool = v
-	}
-	if v, ok := facts["mcp_error_code"].(string); ok {
-		gc.MCP.MCPErrorCode = v
-	}
-	if m, ok := facts["mcp_result"].(map[string]any); ok {
-		gc.MCP.MCPFields = m
-	}
+	setFixtureMCPFields(gc, facts)
 	setStringList := func(key string, dst *[]string) {
 		list, ok := facts[key].([]any)
 		if !ok {
@@ -183,6 +169,25 @@ func factsToContext(facts map[string]any) (*GuardContext, error) {
 	attachFixtureMCPCatalog(gc, facts)
 	populateFixtureInputs(gc, facts)
 	return gc, nil
+}
+
+// setFixtureMCPFields places the server, tool and answer of an MCP call.
+func setFixtureMCPFields(gc *GuardContext, facts map[string]any) {
+	if v, ok := facts["mcp_server_id"].(string); ok {
+		gc.MCP.MCPServerID = v
+	}
+	if v, ok := facts["mcp_tool_name"].(string); ok {
+		gc.MCP.MCPToolName = v
+	}
+	if v, ok := facts["mcp_qualified_tool"].(string); ok {
+		gc.MCP.MCPQualifiedTool = v
+	}
+	if v, ok := facts["mcp_error_code"].(string); ok {
+		gc.MCP.MCPErrorCode = v
+	}
+	if m, ok := facts["mcp_result"].(map[string]any); ok {
+		gc.MCP.MCPFields = m
+	}
 }
 
 type fixtureMCPCatalog struct {

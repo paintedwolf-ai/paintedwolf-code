@@ -111,24 +111,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	if receipt, found, err := s.Runtime.Receipts.Load(r.Context(), req.OperationID); err != nil {
-		s.responses.InternalError(w, r, err)
-		return
-	} else if found {
-		if receipt.InputDigest != digest {
-			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different invocation")
-			return
-		}
-		if strings.TrimSpace(receipt.ResponseJSON) == "" {
-			s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id already started; its outcome is unknown")
-			return
-		}
-		status, body, err := commandinvoke.DecodeResponse(receipt.ResponseJSON)
-		if err != nil {
-			s.responses.InternalError(w, r, err)
-			return
-		}
-		s.WriteCommandResponse(w, status, body)
+	if s.answerFromReceipt(w, r, req.OperationID, digest) {
 		return
 	}
 
@@ -241,6 +224,35 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		return
 	}
 	s.WriteCommandResponse(w, status, body)
+}
+
+// answerFromReceipt answers an invocation whose operation already started: with
+// its recorded outcome, or with the reason it cannot run again. It reports false
+// when the operation is new.
+func (s *Execution) answerFromReceipt(w http.ResponseWriter, r *http.Request, operationID, digest string) bool {
+	receipt, found, err := s.Runtime.Receipts.Load(r.Context(), operationID)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return true
+	}
+	if !found {
+		return false
+	}
+	if receipt.InputDigest != digest {
+		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id was already used for a different invocation")
+		return true
+	}
+	if strings.TrimSpace(receipt.ResponseJSON) == "" {
+		s.responses.Fail(w, wire.ApiErrorCodeIdempotencyConflict, "operation_id already started; its outcome is unknown")
+		return true
+	}
+	status, body, err := commandinvoke.DecodeResponse(receipt.ResponseJSON)
+	if err != nil {
+		s.responses.InternalError(w, r, err)
+		return true
+	}
+	s.WriteCommandResponse(w, status, body)
+	return true
 }
 
 // Failed receipts retain command state internally, while HTTP failures use the
