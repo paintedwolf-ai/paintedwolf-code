@@ -133,6 +133,12 @@ async function revealValue() {
   await screen.findByText(REVEALED);
 }
 
+/** Lets the panel handle every settled copy and render the outcome. Needs the elapsable clock. */
+async function settleCopies() {
+  await vi.advanceTimersByTimeAsync(0);
+  flush();
+}
+
 describe("ManagedSecretsPanel", () => {
   it.each(["blur", "hidden"])("discards a reveal completed after %s", async (event) => {
     let complete!: (value: unknown) => void;
@@ -370,6 +376,7 @@ describe("ManagedSecretsPanel", () => {
   });
 
   it("does not attribute an old clipboard completion to a newer reveal", async () => {
+    startElapsableClock();
     revealResolves();
     let finishCopy: () => void = () => { throw new Error("copy promise is not initialized"); };
     clipboard.write.mockReturnValueOnce(new Promise<number>((resolve) => { finishCopy = () => resolve(1); }));
@@ -382,7 +389,7 @@ describe("ManagedSecretsPanel", () => {
     flush();
     await screen.findByText(REVEALED);
     finishCopy();
-    await Promise.resolve();
+    await settleCopies();
     expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe("Copy value");
   });
 
@@ -438,9 +445,8 @@ describe("ManagedSecretsPanel", () => {
     await waitFor(() => expect(copyBtn.textContent).toBe("Value copied"));
 
     rejectFirst(new Error("stale refusal"));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(copyBtn.textContent).toBe("Value copied");
+    await settleCopies();
+    expect(screen.getByTestId("managed-secret-copy-value").textContent).toBe("Value copied");
 
     // Teardown/remask still expires receipt 2 without reading clipboard contents.
     fireEvent.click(screen.getByTestId("managed-secret-hide-value"));
