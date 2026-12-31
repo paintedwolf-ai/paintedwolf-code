@@ -315,11 +315,7 @@ func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	digest := commandRefusalDigest(notice, obs, unshown, status, known)
 	if m.store != nil && m.ToolPolicy != nil {
 		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
-			facts := guidance.ToolResultFacts{Confine: obs}
-			if status.Running {
-				facts.RunningCommand = notice.Handle
-			}
-			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest, facts)
+			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest, guidance.ToolResultFacts{Confine: obs})
 		}
 	}
 	return digest

@@ -199,7 +199,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Click edit (fires hold: true with rev 1, held open).
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
-    expect(fixture.pending).toHaveLength(1);
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 1));
 
     // Type and press Enter BEFORE initial hold: true settles!
@@ -459,7 +459,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // 1. Start arrange on sess-1 (hold: true queued at rev 10, still in flight).
     flush(() => controller.beginArrange());
-    expect(fixture.pending).toHaveLength(1);
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.sessionId).toBe("sess-1");
     expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 10));
 
@@ -470,7 +470,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // 3. sess-2 mutation progresses independently without waiting for sess-1!
     void flush(() => controller.update("item-2", "s2 updated"));
-    expect(fixture.pending).toHaveLength(2);
+    await waitFor(() => expect(fixture.pending).toHaveLength(2));
     expect(fixture.pending[1]!.sessionId).toBe("sess-2");
     expect(fixture.pending[1]!.body).toEqual({
       op: "update", item_ids: ["item-2"], text: "s2 updated", expected_revision: 50,
@@ -552,7 +552,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Click edit with stale local rev 1 -> queues hold: true (expected_revision: 1).
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
-    expect(fixture.pending).toHaveLength(1);
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
     expect(fixture.pending[0]!.body).toEqual(arrangeHold(true, 1));
 
     // Fast Enter before initial hold settles -> queues update + release behind initial hold.
@@ -643,6 +643,7 @@ describe("QueuePopover arrangement mutation serialization", () => {
 
     // Cycle 1: acquire hold (1 -> 2), save "first" (2 -> 3), leave release hold: false (3 -> 4) in flight.
     flush(() => fireEvent.click(screen.getByTestId("queue-edit")));
+    await waitFor(() => expect(fixture.pending).toHaveLength(1));
     fixture.pending.shift()!.resolve();
     await waitFor(() => expect(isArranging(appStore.state.queueDraft)).toBe(true));
 

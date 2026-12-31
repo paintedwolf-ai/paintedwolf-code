@@ -328,9 +328,7 @@ func TestReleasedWaitTwoScansOneFinishes(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
-	scan := finishedScan("scan-1")
-	scan.Env = anchor.Envelope{ScanID: "scan-1", ScanStatus: "complete"}
-	owed.finish(t, loop, "s10", scan)
+	owed.finish(t, loop, "s10", finishedScan("scan-1"))
 	if loop.Waits.IsSleeping("s10") {
 		t.Fatal("expected s10 to wake on first finishing scan")
 	}

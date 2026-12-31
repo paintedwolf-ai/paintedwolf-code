@@ -73,6 +73,9 @@ type Row struct {
 	Handle string
 	// OutcomeHandled reports that the host finished its own steps for the job.
 	OutcomeHandled bool
+	// Showable is false for a question while the turn that asked it still runs:
+	// nobody can answer it yet.
+	Showable bool
 }
 
 // Open lists what the session is owed, oldest first.
@@ -92,7 +95,7 @@ func Open(ctx context.Context, conn db.DBTX, sessionID string) ([]Row, error) {
 			OpenedAt:   openedAt, StartsTurn: row.StartsTurn != 0,
 			WorkerID: row.WorkerID, Round: row.RoundOrdinal,
 			Handle:         row.WatchHandle,
-			OutcomeHandled: row.OutcomeHandled != 0,
+			OutcomeHandled: row.OutcomeHandled != 0, Showable: row.Showable != 0,
 		})
 	}
 	return rows, nil
@@ -115,11 +118,11 @@ func JobRecorded(ctx context.Context, conn db.DBTX, sessionID, workerJobID strin
 	return recorded != 0, err
 }
 
-// ShownTx reports whether the source's latest finish was shown to the session,
-// and names the message that showed it.
-func ShownTx(ctx context.Context, tx *sql.Tx, sessionID string, kind Kind, sourceID string) (string, bool, error) {
-	ref, err := db.New(tx).LatestOwedResultRef(ctx, db.LatestOwedResultRefParams{
-		SessionID: sessionID, Kind: string(kind), SourceID: sourceID,
+// ShownTx reports whether the finish the source had reached at the time was
+// shown to the session, and names the message that showed it.
+func ShownTx(ctx context.Context, tx *sql.Tx, sessionID string, kind Kind, sourceID string, at time.Time) (string, bool, error) {
+	ref, err := db.New(tx).OwedResultRefAt(ctx, db.OwedResultRefAtParams{
+		SessionID: sessionID, Kind: string(kind), SourceID: sourceID, At: timelayout.Format(at),
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -247,18 +250,34 @@ func closeTx(ctx context.Context, tx *sql.Tx, sessionID string, by ClosedBy, ref
 	return closed, nil
 }
 
-// OpenWorkerTx owes the coordinator that started the job its result or its
-// question, in the transaction that records either.
-func OpenWorkerTx(ctx context.Context, tx *sql.Tx, kind Kind, workerJobID string) error {
-	subject, err := db.New(tx).GetWorkerCompletionSubject(ctx, workerJobID)
-	if err != nil {
+// OpenResultTx owes the coordinator that started the job its result, in the
+// transaction that records it.
+func OpenResultTx(ctx context.Context, tx *sql.Tx, workerJobID string) error {
+	parent, attempt, err := coordinatorOf(ctx, tx, workerJobID)
+	if err != nil || parent == "" {
 		return err
 	}
-	parent := strings.TrimSpace(subject.ParentSessionID)
-	if parent == "" {
-		return nil
+	return OpenTx(ctx, tx, parent, Occurrence{Kind: KindWorkerResult, SourceID: workerJobID, Attempt: attempt}, time.Now().UTC())
+}
+
+// OpenQuestionTx owes the coordinator that started the job its question, in the
+// transaction that stores the question.
+func OpenQuestionTx(ctx context.Context, tx *sql.Tx, workerJobID string, at time.Time) error {
+	parent, attempt, err := coordinatorOf(ctx, tx, workerJobID)
+	if err != nil || parent == "" {
+		return err
 	}
-	return OpenTx(ctx, tx, parent, Occurrence{Kind: kind, SourceID: workerJobID, Attempt: subject.Attempt}, time.Now().UTC())
+	return db.New(tx).OpenOwedQuestion(ctx, db.OpenOwedQuestionParams{
+		SessionID: parent, SourceID: workerJobID, Attempt: attempt, OpenedAt: timelayout.Format(at),
+	})
+}
+
+func coordinatorOf(ctx context.Context, tx *sql.Tx, workerJobID string) (string, int64, error) {
+	subject, err := db.New(tx).GetWorkerCompletionSubject(ctx, workerJobID)
+	if err != nil {
+		return "", 0, err
+	}
+	return strings.TrimSpace(subject.ParentSessionID), subject.Attempt, nil
 }
 
 // WithdrawQuestionTx drops the job's unshown question in the transaction that

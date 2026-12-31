@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -358,15 +360,7 @@ func (r *ProcessLifecycle) StopUnderRoot(
 		}
 	}
 	r.jobs.mu.Unlock()
-	for _, proc := range seen {
-		r.killProcess(proc, reason)
-	}
-	for _, proc := range seen {
-		if err := r.awaitSettled(ctx, proc); err != nil {
-			return err
-		}
-	}
-	return nil
+	return r.stopAll(ctx, slices.Collect(maps.Values(seen)), reason)
 }
 
 // stopAll stops every listed process and returns whatever any stop left running.

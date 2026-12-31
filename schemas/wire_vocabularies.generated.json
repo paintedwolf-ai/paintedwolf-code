@@ -3912,6 +3912,13 @@
         "reported"
       ]
     },
+    "WorkerReplyState": {
+      "values": [
+        "waiting",
+        "answered",
+        "ended"
+      ]
+    },
     "WorkerRosterWorkspaceState": {
       "values": [
         "shared",

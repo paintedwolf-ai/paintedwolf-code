@@ -304,7 +304,7 @@ func (e *evaluation) resumeLoop(loop commandsurface.WhileLoop, tail *programTail
 	}
 	last := loop.Body[len(loop.Body)-1]
 	command, simple := last.Command.(commandsurface.SimpleCommand)
-	if !simple || last.Negated || last.Background || len(command.Words) == 0 || len(command.Assignments) > 0 {
+	if !simple || last.Negated || last.Background || len(last.Redirects) > 0 || len(command.Words) == 0 || len(command.Assignments) > 0 {
 		return nil, false
 	}
 	if name, literal := commandsurface.StaticWordText(command.Words[0]); !literal || name != "sleep" {
@@ -446,11 +446,15 @@ func onceRunWords(s commandsurface.Statement) []commandsurface.DeferredWord {
 // resumeJobs checks the remainder and any restored functions for job
 // dependencies. Only the interrupted live wait (covered by held/restated) is
 // rewritten; everything after it is left untouched. Any un-restated $!, bare
-// wait, jobs, eval, or source produces no resume command; any explicit job
-// reference (named wait/kill/fg/bg/disown) marks the plan as job-dependent
-// even when this program started no jobs itself.
+// wait, jobs, eval, or source produces no resume command. A job this program
+// started, which the remainder may need without naming it, or any explicit job
+// reference (named wait/kill/pkill/fg/bg/disown) marks the plan as
+// job-dependent.
 func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourceEdit, held []*heldWords) (bool, ResumeGap) {
-	heldJobs := slices.ContainsFunc(held, func(entry *heldWords) bool { return entry.jobs })
+	e.mu.Lock()
+	hasJobs := len(e.jobs) > 0
+	e.mu.Unlock()
+	hasJobs = hasJobs || slices.ContainsFunc(held, func(entry *heldWords) bool { return entry.jobs })
 	tailStmts := make([]commandsurface.Statement, len(tail.commands))
 	for i, cmd := range tail.commands {
 		tailStmts[i] = cmd.statement
@@ -468,9 +472,9 @@ func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourc
 		if fnGap != "" {
 			return false, fnGap
 		}
-		return heldJobs || tailUsesJobs || fnUsesJobs, ""
+		return hasJobs || tailUsesJobs || fnUsesJobs, ""
 	}
-	return heldJobs || tailUsesJobs, ""
+	return hasJobs || tailUsesJobs, ""
 }
 
 func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourceEdit) (bool, ResumeGap) {
@@ -518,7 +522,7 @@ func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourc
 				return
 			}
 			usesJobs = true
-		case "kill", "fg", "bg", "disown":
+		case "kill", "pkill", "fg", "bg", "disown":
 			usesJobs = true
 		}
 	})

@@ -24,6 +24,7 @@ import (
 	projectmodel "github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -111,7 +112,8 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 	project := mustCreateProjectHTTP(t, ts.URL, dir)
 	session := mustCreateBuildSessionHTTP(t, ts.URL, project.ID)
 	rootID := project.Roots[0].ID
-	service := appInst.Server.Sources.Workspace.Watch.EditorDocuments
+	workspace := appInst.Server.Sources.Workspace
+	service := workspace.Watch.EditorDocuments
 
 	programs := map[string]struct {
 		code   string
@@ -175,6 +177,17 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 				testutil.FailErr(t, "move the file", err)
 			}
 		}, true},
+		// The document goes along with its file, and the program finds none.
+		"typed, moved and followed": {func(t *testing.T, p personWindow) {
+			p.write(t, add)
+			if err := os.Rename(p.path(), p.path()+".moved"); err != nil && !os.IsNotExist(err) {
+				testutil.FailErr(t, "move the file", err)
+			}
+			_, err := workspace.Watch.SourceInventory.ObservePaths(t.Context(), project.ID,
+				[]sourceledger.RootSpec{{ID: rootID, BranchID: sourcebranch.Trunk, Path: dir}},
+				[]sourceledger.PathRef{{RootID: rootID, Path: p.rel}, {RootID: rootID, Path: p.rel + ".moved"}})
+			testutil.FailErr(t, "see where the file went", err)
+		}, true},
 		"written by another program": {func(t *testing.T, p personWindow) {
 			testutil.FailErr(t, "write the file", os.WriteFile(p.path(), []byte(personText+"\n"), 0o600))
 		}, true},
@@ -213,7 +226,7 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 						},
 						Source: tools.InvocationSource{
 							SourceWorkspaceKind: wire.SourceWorkspaceKindProject, ProjectSourceBranch: sourcebranch.Trunk, ActiveRootID: rootID,
-							SourceLedger: appInst.Server.Sources.Workspace.SourceLedger, EditorDocuments: documents,
+							SourceLedger: workspace.SourceLedger, EditorDocuments: documents,
 							Roots: []projectroot.RootRef{{ID: rootID, Label: "main", Path: dir}},
 						},
 						Effects: tools.InvocationEffects{
@@ -250,13 +263,15 @@ func TestTextWrittenWhilePythonRunsStays(t *testing.T) {
 					if ok {
 						text = document.Text
 					}
+					followed, _, err := documents.OpenDocument(t.Context(), project.ID, sourcebranch.Trunk, rootID, person.rel+".moved")
+					testutil.FailErr(t, "read the moved document", err)
 					if pinnedAbsent && eventName == "opened" && (saved || len(onDisk) != 0 || !ok || text != "" || len(out.FileEdits) != 0) {
 						t.Errorf("empty file replaced after absent pin: saved=%t disk=%q document=%t draft=%q edits=%v", saved, onDisk, ok, text, out.FileEdits)
 					}
 					if pinnedAbsent && eventName == "nothing" && (len(out.FileEdits) != 1 || out.FileEdits[0].Before != nil) {
 						t.Errorf("uncontested creation reported edits=%v", out.FileEdits)
 					}
-					if held := string(onDisk) + string(moved) + text; stays && !strings.Contains(held, personText) {
+					if held := string(onDisk) + string(moved) + text + followed.Text; stays && !strings.Contains(held, personText) {
 						t.Errorf("the person's text is lost; saved=%t, left %q", saved, held)
 					}
 					if strings.Contains(string(onDisk), programText) != saved {

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 	"modernc.org/sqlite"
 )
 
@@ -183,17 +184,18 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 		clear(s.store.evaluated)
 		return s.control(ctx, p)
 	}
-	deps, left, err := s.executeBound(ctx, p)
+	read := api.CommandDatabaseStatement{Index: s.statements}
+	deps, left, err := s.executeBound(ctx, p, &read)
 	if err != nil {
 		return err
 	}
-	s.report(deps, left)
+	s.report(deps, left, read)
 	return nil
 }
 
 // executeBound runs one statement whose parameters are bound, also each time a
 // program repeats it with others.
-func (s *session) executeBound(ctx context.Context, p *admit.Plan) (deps proof, left omissions, err error) {
+func (s *session) executeBound(ctx context.Context, p *admit.Plan, read *api.CommandDatabaseStatement) (deps proof, left omissions, err error) {
 	s.module.Begin(ctx)
 	defer s.module.End()
 	s.records.BeginStatement(ctx, s.statements)
@@ -202,20 +204,20 @@ func (s *session) executeBound(ctx context.Context, p *admit.Plan) (deps proof, 
 	s.records.SetStated(s.statedText(p))
 	defer func() { s.store.tracing = nil }()
 	if len(p.Writes) == 0 {
-		return s.evaluate(ctx, p)
+		return s.evaluate(ctx, p, read)
 	}
 	// Any write may add temp pages: its own, or the evidence the
 	// host records for it.
 	clear(s.store.evaluated)
 	err = s.withTemp(ctx, func() error {
-		deps, left, err = s.evaluate(ctx, p)
+		deps, left, err = s.evaluate(ctx, p, read)
 		return err
 	})
 	return deps, left, err
 }
 
 // evaluate runs one admitted statement and records what it wrote.
-func (s *session) evaluate(ctx context.Context, p *admit.Plan) (proof, omissions, error) {
+func (s *session) evaluate(ctx context.Context, p *admit.Plan, read *api.CommandDatabaseStatement) (proof, omissions, error) {
 	var none omissions
 	deps, left, err := sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 	if err != nil {
@@ -244,19 +246,22 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) (proof, omissions
 		return nil, none, err
 	}
 	s.empty = false
-	if err := s.perform(ctx, p, deps, nonPersistable, deferredRecordReads); err != nil {
+	if err := s.perform(ctx, p, deps, nonPersistable, deferredRecordReads, read); err != nil {
 		return nil, none, err
 	}
 	if s.empty {
 		s.noteUnlistedValues(p)
 	}
 	s.store.retainViews()
+	if read != nil {
+		read.Missing = missingEvidence(s.records.StatementCoverage(), deps)
+	}
 	return deps, left, nil
 }
 
 // report adds what one statement read and left out to the result.
-func (s *session) report(deps proof, left omissions) {
-	stmt := StatementResult{Index: s.statements}
+func (s *session) report(deps proof, left omissions, read api.CommandDatabaseStatement) {
+	stmt := StatementResult{Index: s.statements, Read: read}
 	if reason := s.result.recordSources(deps); reason != "" {
 		stmt.Status = 3
 		stmt.IncompleteEvidence = true
@@ -273,7 +278,7 @@ func (s *session) report(deps proof, left omissions) {
 
 // perform runs one admitted statement in the open transaction, or in one of its
 // own.
-func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof, nonPersistable, deferredRecordReads []string) error {
+func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof, nonPersistable, deferredRecordReads []string, read *api.CommandDatabaseStatement) error {
 	return s.transact(ctx, func(own bool) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
@@ -281,20 +286,20 @@ func (s *session) perform(ctx context.Context, p *admit.Plan, deps proof, nonPer
 		if err := s.beginRequests(p, nonPersistable); err != nil {
 			return err
 		}
-		return s.endRequests(ctx, p, own, s.write(ctx, p, deps, deferredRecordReads))
+		return s.endRequests(ctx, p, own, s.write(ctx, p, deps, deferredRecordReads, read))
 	})
 }
 
 // write runs one statement and its bookkeeping. A staged write also runs
 // inside its own savepoint, so a statement over quota leaves no effect.
-func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferredRecordReads []string) (err error) {
+func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferredRecordReads []string, read *api.CommandDatabaseStatement) (err error) {
 	if s.store.isStaged() && p.Persistent() {
 		if err := s.store.openStatement(ctx); err != nil {
 			return err
 		}
 		defer func() { err = errors.Join(err, s.store.closeStatement(ctx, err == nil)) }()
 	}
-	if err := s.executeReporting(ctx, p, deps, deferredRecordReads); err != nil {
+	if err := s.executeReporting(ctx, p, deps, deferredRecordReads, read); err != nil {
 		return err
 	}
 	if p.Persistent() {
@@ -321,8 +326,8 @@ func (s *session) write(ctx context.Context, p *admit.Plan, deps proof, deferred
 
 // executeReporting runs p and adds what its record reads reported to deps and
 // to the result.
-func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof, deferredRecordReads []string) error {
-	returnsRows, err := s.execute(ctx, p, deps)
+func (s *session) executeReporting(ctx context.Context, p *admit.Plan, deps proof, deferredRecordReads []string, read *api.CommandDatabaseStatement) error {
+	returnsRows, err := s.execute(ctx, p, deps, read)
 	if !returnsRows {
 		deferredRecordReads = nonPersistableExcludingTargets(deferredRecordReads, p.RequestWrites)
 	}
@@ -436,7 +441,7 @@ func persistentTarget(p *admit.Plan) string {
 
 // execute runs one statement and reports whether it hands rows to the program,
 // as a SELECT and a RETURNING list do.
-func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (returnsRows bool, err error) {
+func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *api.CommandDatabaseStatement) (returnsRows bool, err error) {
 	if err := sqlconn.Authorize(s.store.c, s.store.check(p)); err != nil {
 		return false, err
 	}
@@ -469,7 +474,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 	if s.reader != nil {
 		return returnsRows, s.reader.consume(ctx, rows, deps)
 	}
-	plans := planRows(p, colInfo, s.records.BoundTableAliases)
+	plans := planRows(p, colInfo, s.records.BoundTableAliases, read)
 	credit := &plans.credit
 	root := s.leaseRoot(credit.servedBy)
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
@@ -487,6 +492,10 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 	}
 	s.countRows(out.rows)
 	s.empty = out.rows == 0 && !out.truncated
+	if read != nil {
+		read.Rows = out.rows
+		read.Totals = credit.tally.totals()
+	}
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
@@ -494,10 +503,21 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (retur
 		}
 		credit.noteCut()
 		s.result.OutputTruncated = true
+		if read != nil {
+			read.OutputCut = true
+		}
 		s.records.RecordDeliveryTruncation("output_truncated")
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement=%d truncated_output=true\n", s.statements)
 	}
 	s.noteUncredited(credit.uncredited)
+	if read != nil {
+		for _, u := range credit.uncredited {
+			// OutputCut states a cut; the rows before it kept their credit.
+			if u.Reason != UncreditedCut {
+				read.Uncredited = append(read.Uncredited, api.CommandRelationGap{Relation: u.Relation, Reason: u.Reason})
+			}
+		}
+	}
 	return returnsRows, nil
 }
 

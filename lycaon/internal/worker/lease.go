@@ -36,6 +36,11 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 	var recovered []api.WorkerTask
 	var errs []error
 	for _, id := range ids {
+		// A lease expires when renewals fail or the machine sleeps. The execution
+		// keeps its claim, and gives it up itself when it exits.
+		if queueHasActiveExecution(queue, id) {
+			continue
+		}
 		task, ok, err := tasks.ReadTask(ctx, id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("read worker %s to recover its claim: %w", id, err))
@@ -60,7 +65,7 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 		if lostAgain {
 			expired = &PermanentExecutionError{Err: expired}
 		}
-		// Whoever held the claim no longer renews it, so nobody here has programs to end.
+		// No execution here holds the claim, so nobody here has programs to end.
 		won, _, err := settleFailedClaim(ctx, queue, tasks, task, expired, func() error { return nil })
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)

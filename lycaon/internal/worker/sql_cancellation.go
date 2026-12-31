@@ -106,7 +106,7 @@ func (s *SQLStore) cancelJob(ctx context.Context, id string, result *api.WorkerR
 		}
 	}
 	if !withheld && !next.coordinatorKnows {
-		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
+		if err := owedresults.OpenResultTx(ctx, tx, id); err != nil {
 			return false, settlementOutcome{}, err
 		}
 	}

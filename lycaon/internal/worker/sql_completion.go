@@ -5,13 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -120,11 +118,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 	if alreadyOrphaned {
 		mergeStatus = api.WorkerMergeStatusOrphaned
 	}
-	if suspended {
-		if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerQuestion, id); err != nil {
-			return JobCompletion{}, err
-		}
-	} else {
+	if !suspended {
 		resultID := uuid.NewString()
 		if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 			ID: resultID, WorkerJobID: id, Status: "complete", ResultJson: resultJSON,
@@ -168,8 +162,8 @@ func (s *SQLStore) CompleteJob(ctx context.Context, delivery resultDelivery, id 
 				return JobCompletion{}, err
 			}
 		}
-		if !next.coordinatorKnows {
-			if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, id); err != nil {
+		if delivery != deliveryIncluded && !next.coordinatorKnows {
+			if err := owedresults.OpenResultTx(ctx, tx, id); err != nil {
 				return JobCompletion{}, err
 			}
 		}
@@ -306,7 +300,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, settlementOutcome{}, err
 		}
 	}
-	if err := owedresults.OpenWorkerTx(ctx, tx, owedresults.KindWorkerResult, claimed.ID); err != nil {
+	if err := owedresults.OpenResultTx(ctx, tx, claimed.ID); err != nil {
 		return false, settlementOutcome{}, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {
@@ -466,38 +460,6 @@ func (s *SQLStore) saveWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, works
 	for _, id := range jobs {
 		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
 			result.ChangeReport.ChangesInWorkspace = ""
-			return true
-		}); err != nil {
-			return err
-		}
-		if err := s.emitJobTx(ctx, tx, id); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// amendRemovedWorkspaceChangesTx updates results that named workspaceRoot when
-// that folder is removed, recording the recovery folder only when rec holds
-// preserved bytes.
-func (s *SQLStore) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string, rec *recovery.InterruptedWorkingRecord) error {
-	name := filepath.Base(filepath.Clean(workspaceRoot))
-	q := s.queries.WithTx(tx)
-	jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
-	if err != nil {
-		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
-	}
-	for _, id := range jobs {
-		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
-			result.ChangeReport.ChangesInWorkspace = ""
-			if rec != nil {
-				result.ChangeReport.ChangesInRecoveryFolder = true
-				for _, p := range rec.AffectedPaths {
-					if p.Rel != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p.Rel) {
-						result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p.Rel)
-					}
-				}
-			}
 			return true
 		}); err != nil {
 			return err

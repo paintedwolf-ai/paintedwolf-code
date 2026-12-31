@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -404,9 +405,31 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 	return out
 }
 
+// prerequisiteEnvelopes is the data coordinatorcontrol.PrerequisiteBlocked
+// builds for each reason a prerequisite is blocked, with and without names.
+func prerequisiteEnvelopes(kick string) []map[string]any {
+	if kick != "coordinator-worker-prerequisite-blocked" {
+		return nil
+	}
+	reasons := []worker.BlockedPrerequisiteReason{
+		worker.BlockedPrerequisiteFailed, worker.BlockedPrerequisiteClosed,
+		worker.BlockedPrerequisiteRejected, worker.BlockedPrerequisiteShelved,
+	}
+	var out []map[string]any
+	for _, reason := range reasons {
+		for _, waiting := range []string{"", "impl-1"} {
+			for _, producer := range []string{"", "scout-1"} {
+				out = append(out, map[string]any{"worker": waiting, "producer": producer, "producer_state": string(reason)})
+			}
+		}
+	}
+	return out
+}
+
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	out = append(out, prerequisiteEnvelopes(kick)...)
 	if kick == "coordinator-leg-finished" {
 		// The producer names the leg on every surface, the host-advanced ones too.
 		out = append(out, map[string]any{"leg_id": "leg-alpha"})
@@ -483,7 +506,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"watch_unread":                      1,
 		"worker":                            "impl-1",
 		"producer":                          "scout-1",
-		"producer_state":                    "closed",
 		"notice_kind":                       "quiet",
 		"round_ordinal":                     2,
 		"workflow_work_id":                  "work-1",
@@ -524,7 +546,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"new_primary":              map[string]any{"label": "b", "variable": "b"},
 		"pending_overlays":         2,
 		"batch_phase":              "closed",
-		"producer_state":           "rejected",
 		"notice_kind":              "progress",
 		"in_flight":                "queued",
 		"spend_under_cent":         false,
@@ -543,7 +564,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"pending_overlays":       0,
 		"partial_workers":        2,
 		"in_flight":              "model_call",
-		"producer_state":         "pending",
 	}
 	extraD := map[string]any{
 		"pending_overlays": 0,

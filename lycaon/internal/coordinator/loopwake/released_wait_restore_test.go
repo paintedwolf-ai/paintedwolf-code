@@ -44,7 +44,8 @@ type restoredHost struct {
 	idle      map[string]bool
 	overlay   map[string]bool
 	delivered map[string][]string
-	owed      *owedLedger
+	// owed holds the results of the latest host.
+	owed *owedLedger
 }
 
 func (h *restoredHost) set(facts map[string]bool, sessionID string) {

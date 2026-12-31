@@ -603,12 +603,14 @@ export function createAppStore(
     },
     setQueueDraft(sessionId, epoch, queueDraft) {
       const sid = sessionId.trim();
-      if (state.currentSession?.id.trim() !== sid || state.sessionViewEpoch !== epoch) return false;
+      const visible = state.currentSession?.id.trim() === sid;
+      if (visible && state.sessionViewEpoch !== epoch) return false;
       const queue = rememberQueueDraft(sid, queueDraft);
       setState((draft) => {
-        draft.queueDraft = queue;
+        if (visible) draft.queueDraft = queue;
         draft.queueDrafts[sid] = queue;
       });
+      if (!visible) return false;
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);
       return queue === queueDraft;
     },

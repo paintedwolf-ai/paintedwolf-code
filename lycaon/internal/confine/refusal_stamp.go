@@ -28,6 +28,9 @@ type RefusalContext struct {
 	SucceededStages []string
 	// Running reports an invocation observed before it ended.
 	Running bool
+	// RunningHandle names the session job of a running command; a terminal or parked
+	// program has none.
+	RunningHandle string
 	// TerminationReason is the executor-observed terminal state, if known.
 	TerminationReason string
 	// SettledProcesses counts live processes the host ended when the launch
@@ -74,6 +77,7 @@ func AttributeRefusal(b Boundary, context RefusalContext) StampedRefusal {
 	out.Observation.FailedStages = append([]string(nil), context.FailedStages...)
 	out.Observation.SucceededStages = append([]string(nil), context.SucceededStages...)
 	out.Observation.Running = context.Running
+	out.Observation.RunningHandle = context.RunningHandle
 	out.Observation.TerminationReason = context.TerminationReason
 	out.Observation.SettledProcesses = context.SettledProcesses
 	out.Observation.Refusals = context.Refusals
