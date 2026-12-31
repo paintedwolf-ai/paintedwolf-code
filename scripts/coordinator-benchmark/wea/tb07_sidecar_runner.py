@@ -855,7 +855,7 @@ def _run_warmed_slots(
 
             # A02-06: chat grant survives Stop (abort) and reuses on next prompt in same chat
             if "A02-06-scope-chat-survives-stop" in spec_map:
-                # Stop starts a prompt that still waits, so stop only a turn at work.
+                # A prompt not yet at work would start after the stop, or be held, so wait for its model request.
                 _wait_pending_bounded(app, a02_sid)
                 app.request(f"/v1/sessions/{a02_sid}/abort", {})
                 # Wait briefly for session to return to idle after abort
@@ -871,7 +871,7 @@ def _run_warmed_slots(
                 ok = (not c_after["checkpoint"]["asked"]) and (a0 - b0) == 1
                 receipts.append(_build_receipt(
                     spec=spec_map["A02-06-scope-chat-survives-stop"], prov=prov,
-                    typed_result={"post_stop_asked": c_after["checkpoint"]["asked"]},
+                    typed_result={"post_stop_asked": c_after["checkpoint"]["asked"], "call": c_after["checkpoint"]},
                     independent_observation={"fixture_arrivals_delta": a0 - b0},
                     passed=ok,
                 ))
@@ -890,7 +890,11 @@ def _run_warmed_slots(
                 ok = len(grants_before) >= 1 and c_rev["checkpoint"]["asked"] and (a0 - b0) == 0
                 receipts.append(_build_receipt(
                     spec=spec_map["A02-07-scope-chat-revoked-reasks"], prov=prov,
-                    typed_result={"grants_before_revoke": len(grants_before), "asked_after_revoke": c_rev["checkpoint"]["asked"]},
+                    typed_result={
+                        "grants_before_revoke": len(grants_before),
+                        "asked_after_revoke": c_rev["checkpoint"]["asked"],
+                        "call": c_rev["checkpoint"],
+                    },
                     independent_observation={"fixture_arrivals_delta": a0 - b0},
                     passed=ok,
                 ))
@@ -926,6 +930,8 @@ def _run_warmed_slots(
                         "has_wire_expiry": has_wire_expiry,
                         "has_db_expiry": has_db_expiry,
                         "reused_without_ask": not c2["checkpoint"]["asked"],
+                        "first_call": c1["checkpoint"],
+                        "second_call": c2["checkpoint"],
                     },
                     independent_observation={"grant_count": len(grants_now), "db_expiring_chat_grants": len(db_exp_rows)},
                     passed=ok,
