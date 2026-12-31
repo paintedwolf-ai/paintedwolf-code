@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -13,7 +14,7 @@ import (
 )
 
 // List returns jobs for a project with optional status filter. A damaged job
-// still has to be seen and stopped, so its readable part is listed, marked as unreadable.
+// still has to be seen, so its readable part is listed, marked as unreadable.
 func (s *SQLStore) List(ctx context.Context, projectID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return s.list(ctx, workerListScope{projectID: projectID, damagedToo: true}, statuses...)
 }
@@ -28,9 +29,28 @@ func (s *SQLStore) ListByWorkflowRunID(ctx context.Context, runID string, status
 	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID)}, statuses...)
 }
 
-func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID), cancellationRequestedOnly: true},
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld, api.WorkerStatusCanceled)
+// StopScope selects the jobs of one project, chat or workflow run that a stop or pause covers.
+type StopScope struct {
+	ProjectID, SessionID, WorkflowRunID string
+	// Requested narrows the list to jobs whose cancellation is requested, and
+	// adds those already canceled.
+	Requested bool
+}
+
+// ListToStop returns the unsettled jobs of a scope. One damaged job must not
+// keep the others running, so its readable part is listed too.
+func (s *SQLStore) ListToStop(ctx context.Context, scope StopScope) ([]api.WorkerTask, error) {
+	if scope.ProjectID == "" && scope.SessionID == "" && scope.WorkflowRunID == "" {
+		return nil, errors.New("a stop needs a project, chat or workflow run")
+	}
+	statuses := api.WorkerStatusUnsettledValues()
+	if scope.Requested {
+		statuses = append(statuses, api.WorkerStatusCanceled)
+	}
+	return s.list(ctx, workerListScope{
+		projectID: scope.ProjectID, sessionID: scope.SessionID, workflowRunID: scope.WorkflowRunID,
+		cancellationRequestedOnly: scope.Requested, damagedToo: true,
+	}, statuses...)
 }
 
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are unacknowledged.
