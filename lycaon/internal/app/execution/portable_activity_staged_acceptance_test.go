@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -433,15 +434,16 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	if out.PythonReceiptID == "" || len(desc.Links) == 0 {
 		t.Fatalf("A18 expected receipt link: receiptID=%q links=%+v", out.PythonReceiptID, desc.Links)
 	}
-	foundLink := false
+	// A receipt link names its stored receipt by program ID; only input and
+	// output links carry a content reference.
+	var receipts []api.ActionReceiptScope
 	for _, link := range desc.Links {
-		if link.Kind == "receipt" && link.ContentRef != nil && link.ContentRef.SHA256 != "" && len(link.Receipts) > 0 {
-			foundLink = true
-			break
+		if link.Kind == "receipt" {
+			receipts = append(receipts, link.Receipts...)
 		}
 	}
-	if !foundLink {
-		t.Fatalf("A18 receipt links %+v missing receipt content reference for %q", desc.Links, out.PythonReceiptID)
+	if want := []api.ActionReceiptScope{{ProgramID: out.PythonReceiptID}}; !slices.Equal(receipts, want) {
+		t.Fatalf("A18 receipt links %+v name %+v, want %+v", desc.Links, receipts, want)
 	}
 	verifyReceipt := func(label string, rec pythonevidence.PythonReceipt) {
 		t.Helper()
@@ -461,7 +463,7 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 			if !ok {
 				t.Fatalf("%s: missing expected read target %q (got %d reads)", label, name, len(readByPath))
 			}
-			if i == 0 && r.BytesDelivered <= int64(len("content-00\n")) {
+			if i == 0 && r.BytesDelivered <= int64(len(strings.Repeat("line\n", 10))) {
 				t.Fatalf("%s: repeated f00.txt bytes_delivered = %d, want > single read", label, r.BytesDelivered)
 			}
 		}
