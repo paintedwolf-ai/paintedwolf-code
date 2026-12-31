@@ -15,26 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// limitFacts gives each bound of the host the fact its policy text states, in
-// the unit that text uses.
-var limitFacts = map[hardening.Bound]struct {
-	fact string
-	unit int64
-}{
-	hardening.BoundStatement:  {"database_limit_statement_kib", 1 << 10},
-	hardening.BoundScript:     {"database_limit_script_kib", 1 << 10},
-	hardening.BoundStatements: {"database_limit_statements", 1},
-	hardening.BoundRows:       {"database_limit_rows", 1},
-	hardening.BoundOutput:     {"database_limit_output_kib", 1 << 10},
-	hardening.BoundValue:      {"database_limit_value_kib", 1 << 10},
-	hardening.BoundObjects:    {"database_limit_objects", 1},
-	hardening.BoundName:       {"database_limit_name_bytes", 1},
-	hardening.BoundDatabase:   {"database_limit_database_mib", 1 << 20},
-	hardening.BoundSession:    {"database_limit_session_mib", 1 << 20},
-	hardening.BoundDatabases:  {"database_limit_databases", 1},
-	hardening.BoundLinks:      {"database_limit_links", 1},
-}
-
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
 // A stop that leaves the saved state unverified raises its own code, so it
@@ -63,12 +43,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason == shell.BudgetExceeded {
 		var limit *hardening.Limit
 		if errors.As(err, &limit) {
-			if named, ok := limitFacts[limit.Bound]; ok {
-				data[named.fact] = limit.Max / named.unit
-			} else {
-				data["database_limit_seconds"] = int64(limit.Time / time.Second)
-				data["database_limit_instructions"] = limit.Instructions
-			}
+			limitFacts(data, limit)
 		}
 		var memory *toolcontract.ProgramMemoryLimitError
 		if errors.As(err, &memory) {
@@ -146,6 +121,39 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// limitFacts states a bound of the host in the unit its policy text uses.
+func limitFacts(data map[string]any, limit *hardening.Limit) {
+	switch limit.Bound {
+	case hardening.BoundStatement:
+		data["database_limit_statement_kib"] = limit.Max >> 10
+	case hardening.BoundScript:
+		data["database_limit_script_kib"] = limit.Max >> 10
+	case hardening.BoundStatements:
+		data["database_limit_statements"] = limit.Max
+	case hardening.BoundRows:
+		data["database_limit_rows"] = limit.Max
+	case hardening.BoundOutput:
+		data["database_limit_output_kib"] = limit.Max >> 10
+	case hardening.BoundValue:
+		data["database_limit_value_kib"] = limit.Max >> 10
+	case hardening.BoundObjects:
+		data["database_limit_objects"] = limit.Max
+	case hardening.BoundName:
+		data["database_limit_name_bytes"] = limit.Max
+	case hardening.BoundDatabase:
+		data["database_limit_database_mib"] = limit.Max >> 20
+	case hardening.BoundSession:
+		data["database_limit_session_mib"] = limit.Max >> 20
+	case hardening.BoundDatabases:
+		data["database_limit_databases"] = limit.Max
+	case hardening.BoundLinks:
+		data["database_limit_links"] = limit.Max
+	default:
+		data["database_limit_seconds"] = int64(limit.Time / time.Second)
+		data["database_limit_instructions"] = limit.Instructions
+	}
 }
 
 // stoppedAt quotes the script back to its author. A place to continue from is
