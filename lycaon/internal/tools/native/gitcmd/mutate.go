@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -123,45 +124,44 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
 	if err == nil && result.Status.Succeeded() {
-		staged := append(append([]string{}, result.Paths...), paths...)
-		if result.Status == git.OperationNoOp {
-			staged = currentlyStagedPaths(ctx, repo.Root, staged)
-		}
-		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, staged)
+		// Git may rewrite its index without staging anything, so the status
+		// does not say whether a named path holds a change.
+		added := append(append([]string{}, result.Paths...), paths...)
+		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, currentlyStagedPaths(ctx, repo.Root, added))
 	}
 	return settleOperate(ctx, p, result, out, stderr, has(p.Argv, "-q"), err)
 }
 
+// currentlyStagedPaths returns the files under the candidate paths that the
+// index holds changed against HEAD. A candidate may name a directory.
 func currentlyStagedPaths(ctx context.Context, repoRoot string, candidates []string) []string {
-	var clean []string
-	all := false
+	within := make(map[string]bool, len(candidates))
 	for _, p := range candidates {
-		p = filepath.ToSlash(strings.TrimSpace(p))
-		if p == "" {
-			continue
+		if p = strings.TrimSpace(p); p != "" {
+			within[path.Clean(filepath.ToSlash(p))] = true
 		}
-		if p == "." {
-			all = true
-			break
-		}
-		clean = append(clean, p)
 	}
-	if !all && len(clean) == 0 {
+	if len(within) == 0 {
 		return nil
 	}
-	args := []string{"--literal-pathspecs", "diff", "--cached", "--name-only", "-z"}
-	if !all {
-		args = append(args, "--")
-		args = append(args, clean...)
-	}
 	var buf bytes.Buffer
+	args := []string{"diff", "--cached", "--name-only", "--no-renames", "-z"}
 	if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err != nil || code != 0 {
 		return nil
 	}
 	var staged []string
-	for _, entry := range bytes.Split(buf.Bytes(), []byte{0}) {
-		if len(entry) > 0 {
-			staged = append(staged, string(entry))
+	for _, entry := range strings.Split(buf.String(), "\x00") {
+		if entry == "" {
+			continue
+		}
+		for at := entry; ; at = path.Dir(at) {
+			if within[at] {
+				staged = append(staged, entry)
+				break
+			}
+			if at == "." || at == "/" {
+				break
+			}
 		}
 	}
 	return staged
