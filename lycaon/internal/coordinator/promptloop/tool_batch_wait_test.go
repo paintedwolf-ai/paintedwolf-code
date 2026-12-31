@@ -487,7 +487,7 @@ func TestNoteIsStoredBeforeItsCarrierShows(t *testing.T) {
 		want []string
 	}{
 		{name: "published text", text: "Found it in [read#3:42].", want: []string{"note", "carrier", "recall"}},
-		{name: "withheld text", text: "Still looking.", want: []string{"carrier", "recall"}},
+		{name: "withheld text", text: "See [read#9:1].", want: []string{"carrier", "recall"}},
 		{name: "no text", text: "", want: []string{"carrier", "recall"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -708,11 +708,11 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 	}
 	cases := []struct {
 		name, secret, text, want string
-		published                bool
+		traced                   bool
 	}{
-		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", published: true},
-		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by.", published: true},
-		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2]."},
+		{name: "redaction shifts the citation's span", secret: "s3cret", text: "The key s3cret lives at [read#1:2].", want: "The key [redacted] lives at [a.go:2](a.go#L2).", traced: true},
+		{name: "screened command citation in running prose", secret: "s3cret", text: "The key s3cret was reported by [command#23].", want: "The key [redacted] was reported by.", traced: true},
+		{name: "redaction removes the citation", secret: "read#1:2", text: "The key lives at [read#1:2].", want: "The key lives at [[redacted]]."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -730,11 +730,12 @@ func TestMidTurnAuditParsesTheScreenedRevision(t *testing.T) {
 			}
 			history, _ := h.respond(t, observed, publishingSurface, "c1", tc.text, "recall")
 			note, ok := noteFor(history, "c1")
-			if ok != tc.published {
-				t.Fatalf("published = %v, want %v: %+v", ok, tc.published, note)
+			if !ok || note.Content != tc.want || note.Grounding == nil {
+				t.Fatalf("note = %q grounding %+v, want %q", note.Content, note.Grounding, tc.want)
 			}
-			if tc.published && (note.Content != tc.want || note.Grounding == nil || !note.Grounding.Traced) {
-				t.Fatalf("note = %q grounding %+v, want %q traced", note.Content, note.Grounding, tc.want)
+			// Without its citation the text stands on the host's references.
+			if note.Grounding.Traced != tc.traced || note.Grounding.HostAssembled == tc.traced {
+				t.Fatalf("grounding = %+v, want traced %v", note.Grounding, tc.traced)
 			}
 		})
 	}
