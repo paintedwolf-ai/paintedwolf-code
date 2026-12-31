@@ -361,14 +361,16 @@ func TestRootDetachAdmissionBoundaryBlocksConcurrentLaunchAndPromotion(t *testin
 	ready(awaitedHandle)
 
 	// Start StopUnderRoot and wait until it has marked rootA as detaching and
-	// requested stop on bgHandle.
+	// requested the first stop. It stops the jobs one after the other in any order.
 	stopErrCh := make(chan error, 1)
 	go func() {
 		stopErrCh <- reg.Lifecycle.StopUnderRoot(t.Context(), "proj-1", nil, rootA, nil, bgprocess.TerminationRootDetached)
 	}()
-	testutil.WaitFor(t, "StopUnderRoot marks bgHandle stop requested", func() bool {
-		snap, snapErr := reg.Output.ReadRawOutput("sess-1", bgHandle, 0)
-		return snapErr == nil && snap.TerminationReason == bgprocess.TerminationRootDetached
+	testutil.WaitFor(t, "StopUnderRoot requests the first stop", func() bool {
+		return slices.ContainsFunc([]string{bgHandle, awaitedHandle}, func(handle string) bool {
+			snap, snapErr := reg.Output.ReadRawOutput("sess-1", handle, 0)
+			return snapErr == nil && snap.TerminationReason == bgprocess.TerminationRootDetached
+		})
 	})
 
 	// While StopUnderRoot is actively detaching rootA, both promoting awaitedHandle
