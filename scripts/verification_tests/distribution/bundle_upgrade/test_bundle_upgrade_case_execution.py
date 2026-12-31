@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import release_upgrade.case as driver
 from release_upgrade import semantics
-from verification_tests.distribution.test_bundle_upgrade_prepare_execution import manifest
+from verification_tests.distribution.bundle_upgrade.test_bundle_upgrade_prepare_execution import manifest
 
 
 class CaseTests(unittest.TestCase):

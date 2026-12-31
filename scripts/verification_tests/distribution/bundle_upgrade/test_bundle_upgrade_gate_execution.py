@@ -119,7 +119,7 @@ class GateTests(unittest.TestCase):
 
     def test_staged_identity_must_match_the_signed_offer(self):
         from release_upgrade.case import candidate_matches
-        from verification_tests.distribution.test_bundle_upgrade_prepare_execution import manifest
+        from verification_tests.distribution.bundle_upgrade.test_bundle_upgrade_prepare_execution import manifest
         step = manifest("1.1.0")
         candidate = {"version": "1.1.0", "channel": "preview", "platform": "darwin-aarch64", "signing_generation": 1,
                      "artifact_url": step["platforms"]["darwin-aarch64"]["url"],
@@ -130,7 +130,7 @@ class GateTests(unittest.TestCase):
                 self.assertFalse(candidate_matches({**candidate, key: "different"}, step, "preview"))
 
     def test_each_case_must_observe_its_own_feed_signature_and_archive_requests(self):
-        from verification_tests.distribution.test_bundle_upgrade_prepare_execution import manifest
+        from verification_tests.distribution.bundle_upgrade.test_bundle_upgrade_prepare_execution import manifest
         from release_upgrade.prepare import archive_path
         step = manifest("1.1.0")
         case = {"channel": "preview", "steps": [step]}
