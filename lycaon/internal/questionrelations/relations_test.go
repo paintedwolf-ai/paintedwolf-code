@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -481,7 +482,7 @@ func TestCalendarMinutesAreDueOnce(t *testing.T) {
 		"Pacific/Apia":        time.Date(2011, 12, 30, 10, 0, 0, 0, time.UTC),
 		"UTC":                 time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC),
 	} {
-		_, loc, err := questionrelations.Zone(zone)
+		loc, err := time.LoadLocation(zone)
 		testutil.FailErr(t, zone, err)
 		from, until := around.Add(-30*time.Hour), around.Add(30*time.Hour)
 		read := func(after, until time.Time) []recordrelations.CalendarRow {
