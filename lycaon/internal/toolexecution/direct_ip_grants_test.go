@@ -1,13 +1,14 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-	"github.com/lycaon/lycaon/pkg/api"
-
+	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func directIPLadderAction() hitl.ProposedAction {
@@ -119,20 +120,79 @@ func TestDirectIPIncompleteLeaseMintsNoOffers(t *testing.T) {
 	}
 }
 
+type captureDirectIPCheckpointStub struct {
+	hitl.CheckpointManager
+	lastReq hitl.CheckpointRequest
+}
+
+func (s *captureDirectIPCheckpointStub) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	s.lastReq = req
+	return &hitl.CheckpointResponse{
+		CheckpointID: "chk-direct-ip-ladder",
+		Status:       api.CheckpointStatusPending,
+	}, nil
+}
+
+func (s *captureDirectIPCheckpointStub) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{
+		CheckpointID: checkpointID,
+		Status:       api.CheckpointStatusRejected,
+		Result:       &hitl.DecisionResult{Approved: false},
+	}, nil
+}
+
 // Ladder and lease stand-down follow Decision.Reuse — not a parallel withhold list.
 func TestDirectIPLadderFollowsDecisionReuse(t *testing.T) {
+	action := directIPLadderAction()
+	lease := directIPTestLease()
+	wantLadder := capabilitygrants.DirectIPExecutionGrantOffers(action, lease)
+	if len(wantLadder) == 0 {
+		t.Fatal("expected non-empty direct-IP grant ladder for fixture action")
+	}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID:  action.Scope.SessionID,
+			ToolCallID: "tc-ladder",
+		},
+	}
+
+	run := func(approval *hitl.ApprovalResult) hitl.CheckpointRequest {
+		mgr := &captureDirectIPCheckpointStub{}
+		executor := NewExecutor(nil, nil, "implement")
+		executor.Approvals.checkpointMgr = mgr
+		_ = executor.Capabilities.awaitDirectIPCapability(t.Context(), action, lease, tctx, approval)
+		return mgr.lastReq
+	}
+
 	for _, g := range api.AllApprovalGateValues() {
 		result := &hitl.ApprovalResult{Decision: &gate.Decision{
 			Primary: g, Cited: []gate.Fact{{Key: "test", Value: "fixture", Source: "test"}},
 		}}
-		mayOffer := result.Decision == nil || result.Decision.Reuse().Offered()
-		if mayOffer != gate.ReuseFor(g).Offered() {
-			t.Fatalf("%s: mayOffer=%v but Gate.Reuse.Offered=%v", g, mayOffer, gate.ReuseFor(g).Offered())
+		req := run(result)
+		wantOffered := gate.ReuseFor(g).Offered()
+		if req.ApprovalPlan == nil {
+			t.Fatalf("%s: expected non-nil ApprovalPlan", g)
+		}
+		if wantOffered {
+			if len(req.GrantOffers) != len(wantLadder) {
+				t.Fatalf("%s: GrantOffers len = %d, want %d", g, len(req.GrantOffers), len(wantLadder))
+			}
+			if len(req.ApprovalPlan.Options) != 1+len(wantLadder) {
+				t.Fatalf("%s: ApprovalPlan.Options len = %d, want %d", g, len(req.ApprovalPlan.Options), 1+len(wantLadder))
+			}
+		} else {
+			if len(req.GrantOffers) != 0 {
+				t.Fatalf("%s: withheld reuse still minted %d grant offers", g, len(req.GrantOffers))
+			}
+			if len(req.ApprovalPlan.Options) != 1 {
+				t.Fatalf("%s: withheld reuse options len = %d, want 1 (once only)", g, len(req.ApprovalPlan.Options))
+			}
 		}
 	}
-	silent := &hitl.ApprovalResult{}
-	if !(silent.Decision == nil || silent.Decision.Reuse().Offered()) {
-		t.Fatal("a silent result must not withhold reuse")
+
+	silentReq := run(&hitl.ApprovalResult{})
+	if len(silentReq.GrantOffers) != len(wantLadder) {
+		t.Fatalf("silent result GrantOffers len = %d, want %d", len(silentReq.GrantOffers), len(wantLadder))
 	}
 }
 
