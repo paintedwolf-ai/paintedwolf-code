@@ -50,20 +50,14 @@ func TestRecoveryCandidatesCoverEveryWorkerStatus(t *testing.T) {
 					"res-"+job, job, string(status), deliveredAt)
 				testutil.FailErr(t, "insert worker result", err)
 				if delivered {
-					_, err = database.ExecContext(t.Context(), `INSERT INTO workers
-						(id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
-						VALUES (?, ?, ?, 'worker', 'implementer', 'write', ?, ?, ?)`,
-						"worker-"+job, testdbseed.DefaultProjectID, parent, "create-"+job, deliveredAt, deliveredAt)
-					testutil.FailErr(t, "insert worker", err)
-					_, err = database.ExecContext(t.Context(), `INSERT INTO worker_rounds
-						(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id)
-						VALUES (?, 1, ?, 'local', ?, ?, ?, '')`,
-						"worker-"+job, job, "admit-"+job, deliveredAt, deliveredAt)
-					testutil.FailErr(t, "insert worker round", err)
-					_, err = database.ExecContext(t.Context(),
-						`INSERT INTO worker_result_dispositions (result_id, worker_id, accounted_operation_id, accounted_at) VALUES (?, ?, ?, ?)`,
-						"res-"+job, "worker-"+job, "account-"+job, deliveredAt)
-					testutil.FailErr(t, "account for the worker result", err)
+					testdbseed.InsertWorkerRound(t, database, job)
+					var workerID string
+					testutil.FailErr(t, "read worker id", database.QueryRowContext(t.Context(), `SELECT worker_id FROM worker_rounds WHERE job_id = ?`, job).Scan(&workerID))
+					_, err = database.ExecContext(t.Context(), `INSERT INTO worker_result_dispositions
+						(result_id, worker_id, accounted_operation_id, accounted_at)
+						VALUES (?, ?, ?, '2026-05-01T12:01:00Z')`,
+						"res-"+job, workerID, "op-acct-"+job)
+					testutil.FailErr(t, "insert worker result disposition", err)
 				}
 			}
 			cases = append(cases, candidate{parent: parent, want: !status.IsTerminal() || !delivered})

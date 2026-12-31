@@ -13,7 +13,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -24,27 +23,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
-
-// ResultFiles returns the normalized workspace paths that landing task would
-// change, folding any unlanded parent checkpoints through the landing plan.
-func (s *MergeService) ResultFiles(ctx context.Context, task *api.WorkerTask) (overlayplan.ResultFiles, error) {
-	if s == nil || task == nil {
-		return overlayplan.ResultFiles{}, nil
-	}
-	chat, err := s.landableResults(ctx, task)
-	if err != nil {
-		return overlayplan.ResultFiles{}, err
-	}
-	checkpointID, err := promotionCheckpointID(ctx, task, nil)
-	if err != nil {
-		return overlayplan.ResultFiles{}, err
-	}
-	paths, err := s.jobPromotePaths(ctx, chat, task, checkpointID)
-	if err != nil {
-		return overlayplan.ResultFiles{}, err
-	}
-	return overlayplan.ResultFiles{Paths: overlayplan.NormalizePaths(paths)}, nil
-}
 
 func (s *MergeService) jobPromotePaths(ctx context.Context, chat ChatResults, task *api.WorkerTask, checkpointID string) ([]string, error) {
 	if s == nil || task == nil {
@@ -311,11 +289,15 @@ func (issue *promoteSyntaxIssue) rejectData(jobID string) map[string]any {
 }
 
 type promoteFileLock struct {
+	dir  string
 	file *os.File
 }
 
 func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLock, error) {
 	path := filepath.Join(dataDir, "promote.lock")
+	if _, err := promotionEntry(path, 0); err != nil {
+		return nil, err
+	}
 	file, err := filelock.Open(path)
 	if err != nil {
 		return nil, err
@@ -331,7 +313,7 @@ func acquirePromoteFileLock(ctx context.Context, dataDir string) (*promoteFileLo
 			return nil, lockErr
 		}
 		if held {
-			return &promoteFileLock{file: file}, nil
+			return &promoteFileLock{dir: dataDir, file: file}, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -353,16 +335,17 @@ func (l *promoteFileLock) release() {
 
 func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 	return api.WorkerMergeConflict{
-		Path:         c.Path,
-		Reason:       c.Reason,
-		Base:         c.Base,
-		Primary:      c.Primary,
-		Branch:       c.Branch,
-		Summary:      append([]string(nil), c.Summary...),
-		Hunks:        append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		BranchDelta:  BranchDelta(c.Primary, c.Branch),
-		BaseDelta:    c.baseDelta(),
-		ConflictTier: ClassifyConflictTier(c),
+		Path:              c.Path,
+		Reason:            c.Reason,
+		Base:              c.Base,
+		Primary:           c.Primary,
+		Branch:            c.Branch,
+		Summary:           append([]string(nil), c.Summary...),
+		Hunks:             append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		BranchDelta:       BranchDelta(c.Primary, c.Branch),
+		BaseDelta:         c.baseDelta(),
+		ConflictTier:      ClassifyConflictTier(c),
+		OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
 	}
 }
 
@@ -372,7 +355,7 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 	for i, c := range assessment.Conflicts {
 		conflict := projectConflictForSpill(c)
 		if i < len(out.Conflicts) {
-			conflict.OverlapWorkerIDs = out.Conflicts[i].OverlapWorkerIDs
+			conflict.OverlapOverlayIDs = out.Conflicts[i].OverlapOverlayIDs
 		}
 		spill.Conflicts = append(spill.Conflicts, conflict)
 	}
