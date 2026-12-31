@@ -21,12 +21,12 @@
   "input": {
     "anchor": "tool.pre_invoke",
     "facts": {
-      "tool": "grep"
+      "tool": "write"
     },
     "recent_tools": [
       "read",
-      "write",
-      "grep"
+      "grep",
+      "write"
     ]
   },
   "expected": {

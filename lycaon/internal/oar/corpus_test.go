@@ -216,6 +216,7 @@ func TestLoadFixturesDirRejectsDuplicateIDs(t *testing.T) {
 	}
 }
 
+// A name that begins with the operator `in` is one name.
 func TestExpressionGrammarIdentifiersStartingWithInAndNestedConditionals(t *testing.T) {
 	ensureCatalog(t)
 	raw := `{
@@ -226,14 +227,14 @@ func TestExpressionGrammarIdentifiersStartingWithInAndNestedConditionals(t *test
 			"kind": "policy",
 			"on": "tool.pre_invoke",
 			"selector": {},
-			"requires_facts": ["test.input_count", "test.inner_flag"],
-			"when": "(test.input_count > 1 ? (test.inner_flag ? 10 : 20) : 30) == 10",
+			"requires_facts": ["international.count", "inner.flag"],
+			"when": "(international.count > 1 ? (inner.flag ? 10 : 20) : 30) == 10",
 			"effect": "block"
 		},
 		"input": {
 			"anchor": "tool.pre_invoke",
-			"facts": {"tool": "read", "test.input_count": 2, "test.inner_flag": true},
-			"host_facts": {"test.input_count": "int", "test.inner_flag": "bool"}
+			"facts": {"tool": "read", "international.count": 2, "inner.flag": true},
+			"host_facts": {"international.count": "int", "inner.flag": "bool"}
 		},
 		"expected": {"decision": "block"}
 	}`

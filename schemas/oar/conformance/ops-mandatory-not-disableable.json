@@ -15,12 +15,6 @@
     "when": "tool == \"read\"",
     "mandatory": true
   },
-  "config": {
-    "oar_config": "1.0",
-    "disable": [
-      "MANDATORY_RULE"
-    ]
-  },
   "input": {
     "anchor": "tool.pre_invoke",
     "facts": {
@@ -28,6 +22,7 @@
     }
   },
   "expected": {
-    "error": "mandatory"
+    "decision": "block",
+    "code": "MANDATORY_RULE"
   }
 }
