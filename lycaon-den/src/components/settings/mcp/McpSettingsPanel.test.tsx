@@ -1336,9 +1336,61 @@ describe("McpSettingsPanel", () => {
     await waitFor(() => expect(toggle2.disabled).toBe(false));
     expect(deletePartialFail).toHaveBeenCalledWith("prov-a", "proj-1");
     expect(deletePartialFail).toHaveBeenCalledWith("prov-b", "proj-1");
+    expect(toggle2.checked).toBe(true);
+    expect(screen.getByTestId("mcp-provider-prov-a")).toBeTruthy();
+    expect(screen.getByTestId("mcp-provider-prov-b")).toBeTruthy();
     const errorText = screen.getByTestId("mcp-load-error").textContent ?? "";
     expect(errorText).toContain("primary-delete-failure");
     expect(errorText).not.toContain("reload-also-failed");
+  });
+
+  it("exposes authoritative rows and retains primary failure after partial project override enable failure", async () => {
+    const provA: McpProvider = {
+      id: "prov-a",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4101/mcp",
+      source: "default",
+    };
+    const provB: McpProvider = {
+      id: "prov-b",
+      enabled: true,
+      class: "local",
+      tool_loading: "auto",
+      transport: "http",
+      url: "http://127.0.0.1:4102/mcp",
+      source: "default",
+    };
+    let store: McpProvider[] = [provA, provB];
+    const listMcpProviders = vi.fn(async () => store.map((p) => ({ ...p })));
+    const updateMcpProvider = vi.fn(async (id: string) => {
+      if (id === "prov-a") {
+        store = store.map((p) => (p.id === "prov-a" ? { ...p, source: "override" } : p));
+        return store.find((p) => p.id === "prov-a")!;
+      }
+      throw new LycaonApiError("enable-b-failed", 500, "internal_error");
+    });
+    const client = mockClient({ listMcpProviders, updateMcpProvider });
+
+    render(() => (
+      <McpSettingsPanel client={client as never} projectId="proj-1" alwaysProjectScope />
+    ));
+    const toggle = (await screen.findByTestId("project-override-toggle")) as HTMLInputElement;
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(1));
+    expect(toggle.checked).toBe(false);
+    expect(screen.queryByTestId("mcp-provider-prov-a")).toBeNull();
+
+    fireEvent.click(toggle);
+    flush();
+
+    await waitFor(() => expect(listMcpProviders).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(toggle.disabled).toBe(false));
+    expect(toggle.checked).toBe(true);
+    expect(screen.getByTestId("mcp-provider-prov-a")).toBeTruthy();
+    expect(screen.getByTestId("mcp-provider-prov-b")).toBeTruthy();
+    expect(screen.getByTestId("mcp-load-error").textContent).toContain("enable-b-failed");
   });
 
   it("stops remaining project override writes when project changes mid-await", async () => {
