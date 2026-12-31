@@ -40,7 +40,7 @@ func TestRequestDecisionRejectsAddressedSession(t *testing.T) {
 
 func TestRequestDecisionRecords(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &workertools.StubDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{DecisionID: "decision-1"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	out, err := reg.Run(context.Background(), "request_decision", map[string]any{
 		"question":      "Refactor the shared type or work around it?",
@@ -52,11 +52,15 @@ func TestRequestDecisionRecords(t *testing.T) {
 			WorkerJobID:     "job-1"},
 	})
 	testutil.FailErr(t, "run", err)
-	if !strings.Contains(out, "decision_requested") || !strings.Contains(out, `"blocker_class":"sandbox"`) {
-		t.Fatalf("out = %q", out)
+	var reply struct {
+		Status       string                 `json:"status"`
+		BlockerClass api.WorkerBlockerClass `json:"blocker_class"`
+		Question     string                 `json:"question"`
+		DecisionID   string                 `json:"decision_id"`
 	}
-	if !strings.Contains(out, `"question":"Refactor the shared type or work around it?"`) {
-		t.Fatalf("structured result missing question: %q", out)
+	testutil.FailErr(t, "decode decision", json.Unmarshal([]byte(out), &reply))
+	if reply.Status != "decision_requested" || reply.DecisionID != rec.DecisionID || reply.BlockerClass != rec.Request.BlockerClass || reply.Question != rec.Request.Question {
+		t.Fatalf("reply %+v does not describe the recorded decision %+v", reply, rec.Request)
 	}
 	if rec.Calls != 1 || rec.Request.ChildSessionID != "child-1" || len(rec.Request.Options) != 2 || rec.Request.BlockerClass != api.WorkerBlockerSandbox {
 		t.Fatalf("recorder = %+v", rec)
@@ -240,12 +244,17 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 // No options asks an open question; the request records with none.
 func TestRequestDecisionRecordsOpenQuestion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &workertools.StubDecisionRecorder{}
+	rec := &workertools.StubDecisionRecorder{DecisionID: "decision-2"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
-	_, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
+	out, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"}})
 	testutil.FailErr(t, "open question", err)
 	if rec.Calls != 1 || len(rec.Request.Options) != 0 || rec.Request.Question != "Which encoding does the caller expect?" {
 		t.Fatalf("recorded %+v (%d calls)", rec.Request, rec.Calls)
+	}
+	var reply api.WorkerDecisionRequest
+	testutil.FailErr(t, "decode open question", json.Unmarshal([]byte(out), &reply))
+	if reply.DecisionID != rec.DecisionID || reply.Question != rec.Request.Question || len(reply.Options) != 0 {
+		t.Fatalf("open question reply = %+v, want recorded question %s without options", reply, rec.DecisionID)
 	}
 }

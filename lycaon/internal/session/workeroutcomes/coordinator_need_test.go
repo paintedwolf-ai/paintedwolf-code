@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,8 +57,8 @@ func TestNeedFollowsStandingClosingAndDisposition(t *testing.T) {
 			for i, disp := range dispositions {
 				want := workeroutcomes.CoordinatorNeed{
 					Standing:            standing,
-					NeedsCoordinator:    standing == workeroutcomes.StandingNeedsCoordinator && !closed && i == 0,
-					StoppedWithWorkLeft: !closed && (standing == workeroutcomes.StandingNeedsCoordinator || standing == workeroutcomes.StandingStopped),
+					NeedsCoordinator:    standing == workerstate.StandingNeedsCoordinator && !closed && i == 0,
+					StoppedWithWorkLeft: !closed && (standing == workerstate.StandingNeedsCoordinator || standing == workerstate.StandingStopped),
 				}
 				need := workeroutcomes.NeedOf(closed, settledRound, task, disp)
 				if need != want {
@@ -106,8 +107,8 @@ func TestSettledRoundWithoutItsJobNeedsTheCoordinator(t *testing.T) {
 // Every worker is judged by its own round: one that needs the coordinator is
 // named whatever its siblings are doing.
 func TestReadingNamesEachWorkerThatNeedsTheCoordinator(t *testing.T) {
-	needs := workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingNeedsCoordinator, NeedsCoordinator: true, StoppedWithWorkLeft: true}
-	complete := workeroutcomes.CoordinatorNeed{Standing: workeroutcomes.StandingComplete}
+	needs := workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingNeedsCoordinator, NeedsCoordinator: true, StoppedWithWorkLeft: true}
+	complete := workeroutcomes.CoordinatorNeed{Standing: workerstate.StandingComplete}
 	got := readingOf(complete, needs, workeroutcomes.CoordinatorNeed{}, needs).WorkersNeedingCoordinator()
 	if want := []string{"worker-1", "worker-3"}; !slices.Equal(got, want) {
 		t.Fatalf("workers needing the coordinator = %v, want %v", got, want)

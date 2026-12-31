@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -11,7 +12,7 @@ import (
 // is zero while that round is open.
 type CoordinatorNeed struct {
 	// Standing is the latest result's standing.
-	Standing ResultStanding
+	Standing workerstate.ResultStanding
 	// NeedsCoordinator is a needs_coordinator standing on an open worker whose
 	// result the coordinator has not dealt with.
 	NeedsCoordinator bool
@@ -36,8 +37,8 @@ func NeedOf(closed bool, round workerrecords.Round, job *api.WorkerTask, disp wo
 		return need
 	}
 	dealtWith := disp.AccountedAt != "" || disp.ChangeState != ""
-	need.NeedsCoordinator = need.Standing == StandingNeedsCoordinator && !dealtWith
-	need.StoppedWithWorkLeft = need.Standing != StandingComplete && !need.Standing.CarriesOn()
+	need.NeedsCoordinator = need.Standing == workerstate.StandingNeedsCoordinator && !dealtWith
+	need.StoppedWithWorkLeft = need.Standing != workerstate.StandingComplete && !need.Standing.CarriesOn()
 	return need
 }
 

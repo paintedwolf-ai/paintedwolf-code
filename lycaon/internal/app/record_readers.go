@@ -76,6 +76,9 @@ func (b *serveBuilder) wireRecordReaders() {
 	b.sessions.Manager.ToolContext.AddRecordReaderBinder(readers.bindProcesses)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindSource)
 	b.sessions.Manager.ToolContext.AddRootRecordReaderBinder(readers.bindGit)
+	if b.storage.Database != nil {
+		b.sessions.Manager.ToolContext.SetRecordReadersForReach(newQuestionReadersBinder(b.storage.Database))
+	}
 }
 
 // bindTranscript attaches the session's messages and recorded results.

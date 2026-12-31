@@ -312,7 +312,7 @@ func (st *Stage) Lease(ctx context.Context) (*shell.Lease, error) {
 		lease = &shell.Lease{
 			RootID: key, Path: st.path, Source: source, New: fresh,
 			Reach:         reach,
-			RecordReaders: b.recordReaders(st.entry),
+			RecordReaders: b.recordReaders(st.entry, reach),
 			Initialized: func(context.Context) error {
 				st.mu.Lock()
 				st.fresh = false
