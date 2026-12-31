@@ -388,7 +388,23 @@ describe("persisted snapshot size", () => {
           tail: [{ ...row("bad-kind", 1), kind: 123 }],
         },
       },
+      ...[
+        { content: "body", origin: "attachment", authority: "user", source: 5 },
+        { content: "body", origin: "attachment", authority: "user", path: { rel: "a.ts" } },
+        { origin: "attachment", authority: "user" },
+      ].map((part) => ({
+        ...valid,
+        transcript: { ...valid.transcript, tail: [{ ...row("bad-part", 1), content_parts: [part] }] },
+      })),
     ];
+    const withPart = {
+      ...valid,
+      transcript: {
+        ...valid.transcript,
+        tail: [{ ...row("part", 1), content_parts: [{ content: "body", origin: "attachment", authority: "user", source: "notes.txt" }] }],
+      },
+    };
+    expect(parsePersistedSessionSnapshot(withPart)).not.toBeNull();
 
     for (const raw of malformedCases) {
       expect(parsePersistedSessionSnapshot(raw)).toBeNull();
