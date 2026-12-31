@@ -321,8 +321,8 @@ func TestDatabaseRedirectCallsExecute(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 
 	if sum.DatabaseRedirectCells == 0 || sum.DatabaseRedirectNoCalls == 0 || len(sum.DatabaseRedirectCalls) == 0 {
 		t.Fatalf("incomplete redirect matrix: cells=%d noCalls=%d distinctCalls=%d", sum.DatabaseRedirectCells, sum.DatabaseRedirectNoCalls, len(sum.DatabaseRedirectCalls))
@@ -435,8 +435,8 @@ func TestDatabaseRedirectUnavailableTargetFailsExecution(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 
 	var base DatabaseRedirectExecution
 	var spec DatabaseRedirectSpec
@@ -474,8 +474,8 @@ func TestDatabaseRedirectAuthorityEscalationFailsExecution(t *testing.T) {
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
-	sum, err := RunCartesianMatrix(ctx, stock)
-	contractcheck.FailErr(t, "RunCartesianMatrix failed", err)
+	sum, err := cachedTaughtCalls()
+	contractcheck.FailErr(t, "collect taught calls", err)
 	h := newRedirectExecHarness(t, stock.Catalog)
 
 	var loaderCell DatabaseRedirectExecution

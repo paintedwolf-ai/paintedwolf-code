@@ -5,6 +5,7 @@ package promptrender
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -76,6 +77,7 @@ func TestStockPromptRenders(t *testing.T) {
 		{"host-state-matrix-names-only-offered", suite.checkHostStateMatrix},
 		{"python-routing-follows-projected-authority", suite.checkPythonRouting},
 		{"stock-templates-and-oar-have-no-dead-or-vacuous-branches", suite.checkNoDeadOrVacuousBranches},
+		{"taught-calls-are-those-of-the-matrix", suite.checkTaughtCalls},
 		{"stock-skills-delivered-under-stock-profiles", suite.checkStockSkillsDelivered},
 		{"coordinating-read-only-never-names-mutations-or-false-return", suite.checkCoordinatingReadOnlyInvariant},
 		{"citation-refusals-deliver-named-blocks-and-recovery", suite.checkCitationRefusalRecovery},
@@ -106,6 +108,27 @@ func (r *renderSuite) skillTexts() []SkillText {
 		return skillTexts(r.overlay)
 	}
 	return r.summary.SkillTexts
+}
+
+// checkTaughtCalls compares the sweep the execution tests use with the stock
+// matrix, so a program, call or claim taught in any cell is executed.
+func (r *renderSuite) checkTaughtCalls(t *testing.T) {
+	matrix, err := cachedStockCartesianMatrix()
+	requireRender(t, err)
+	taught, err := cachedTaughtCalls()
+	requireRender(t, err)
+	if taught.PythonCells != matrix.PythonCells || !maps.Equal(taught.PythonPrograms, matrix.PythonPrograms) {
+		t.Errorf("Python programs: %d cells %v, matrix %d cells %v", taught.PythonCells, taught.PythonPrograms, matrix.PythonCells, matrix.PythonPrograms)
+	}
+	if !maps.Equal(taught.TemporaryStorageClaims, matrix.TemporaryStorageClaims) {
+		t.Errorf("temporary-folder claims: %v, matrix %v", taught.TemporaryStorageClaims, matrix.TemporaryStorageClaims)
+	}
+	if taught.DatabaseRedirectCells != matrix.DatabaseRedirectCells || taught.DatabaseRedirectNoCalls != matrix.DatabaseRedirectNoCalls ||
+		!maps.Equal(taught.DatabaseRedirectCalls, matrix.DatabaseRedirectCalls) {
+		t.Errorf("database redirects: %d cells, %d without a call, %d calls; matrix %d, %d, %d",
+			taught.DatabaseRedirectCells, taught.DatabaseRedirectNoCalls, len(taught.DatabaseRedirectCalls),
+			matrix.DatabaseRedirectCells, matrix.DatabaseRedirectNoCalls, len(matrix.DatabaseRedirectCalls))
+	}
 }
 
 func (r *renderSuite) checkPythonRouting(t *testing.T) {
