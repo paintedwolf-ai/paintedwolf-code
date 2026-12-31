@@ -24,18 +24,22 @@ func TestWriteRootRefusalHoldsForEverySpelling(t *testing.T) {
 	confine.SetCredentialStorePathsSource(func() []string { return cs })
 	t.Cleanup(func() { confine.SetCredentialStorePathsSource(nil) })
 
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "home dir", err)
-	configDir, err := configdir.UserConfigDir()
-	if err != nil {
-		t.Skipf("no user config dir: %v", err)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	configDir := filepath.Join(home, ".config", "paintedwolf")
+	t.Setenv("LYCAON_CONFIG_DIR", configDir)
+	for _, dir := range []string{configDir, filepath.Join(home, ".ssh"), filepath.Join(home, ".gnupg")} {
+		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o700))
 	}
+	resolvedConfigDir, err := configdir.UserConfigDir()
+	testutil.FailErr(t, "user config dir", err)
 
-	targets := []string{configDir, filepath.Join(home, ".ssh"), filepath.Join(home, ".gnupg")}
+	targets := []string{resolvedConfigDir, filepath.Join(home, ".ssh"), filepath.Join(home, ".gnupg")}
 	checked := 0
 	for _, target := range targets {
 		if confine.ValidateGrantedWriteRoots([]string{target}) == nil {
-			continue // not refused directly; nothing to keep consistent
+			t.Errorf("protected target %q was not refused directly", target)
+			continue
 		}
 		for name, alias := range testutil.AliasSpellings(t, target) {
 			checked++
@@ -45,5 +49,7 @@ func TestWriteRootRefusalHoldsForEverySpelling(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("checked %d alias spellings of refused write roots", checked)
+	if checked == 0 {
+		t.Fatal("checked 0 alias spellings of refused write roots")
+	}
 }

@@ -51,7 +51,19 @@ func runMetadata(t *testing.T, c confine.Confinement, script []string, input *os
 	results := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if i := strings.LastIndex(line, ": "); i > 0 {
-			results[line[:i]] = line[i+2:]
+			key := line[:i]
+			if _, dup := results[key]; dup {
+				t.Fatalf("metadata probe emitted duplicate result for %q:\n%s", key, out)
+			}
+			results[key] = line[i+2:]
+		}
+	}
+	if len(results) != len(script) {
+		t.Fatalf("metadata probe returned %d results for %d requested operations:\n%s", len(results), len(script), out)
+	}
+	for _, req := range script {
+		if _, ok := results[req]; !ok {
+			t.Fatalf("metadata probe missing result for %q:\n%s", req, out)
 		}
 	}
 	return results
@@ -144,14 +156,15 @@ func TestLinuxMetadataFollowsTargetsAndExactWriteGrants(t *testing.T) {
 			t.Errorf("%s = %q, want %s", line, got[line], want)
 		}
 	}
-	got = runMetadata(t, c, []string{"lchown " + outward, "lutimensat " + outward, "lchown " + inward, "lutimensat " + inward}, nil)
-	for line, value := range got {
+	linkScript := []string{"lchown " + outward, "lutimensat " + outward, "lchown " + inward, "lutimensat " + inward}
+	got = runMetadata(t, c, linkScript, nil)
+	for _, line := range linkScript {
 		want := "EROFS"
 		if strings.HasSuffix(line, " "+outward) {
 			want = "ok"
 		}
-		if value != want {
-			t.Errorf("symlink inode %s = %q, want %s", line, value, want)
+		if got[line] != want {
+			t.Errorf("symlink inode %s = %q, want %s", line, got[line], want)
 		}
 	}
 }

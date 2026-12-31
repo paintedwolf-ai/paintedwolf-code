@@ -190,6 +190,20 @@ func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
 	if !strings.Contains(profile, "(subpath \""+dirGrant.ResolvedPath+"\")") {
 		t.Fatalf("profile fragment = %q, want a subpath for the directory grant", profile)
 	}
+
+	full, err := BuildSeatbeltProfile(Confinement{
+		Roots:                []string{t.TempDir()},
+		ProtectedWriteGrants: []ProtectedPathGrant{fileGrant, dirGrant},
+	})
+	if err != nil {
+		t.Fatalf("BuildSeatbeltProfile: %v", err)
+	}
+	denyIdx := strings.Index(full, "(deny file-write*")
+	fileIdx := strings.Index(full, "(literal \""+fileGrant.ResolvedPath+"\")")
+	dirIdx := strings.Index(full, "(subpath \""+dirGrant.ResolvedPath+"\")")
+	if denyIdx < 0 || fileIdx <= denyIdx || dirIdx <= denyIdx {
+		t.Fatalf("full profile must emit protected write grants after denies (deny=%d file=%d dir=%d):\n%s", denyIdx, fileIdx, dirIdx, full)
+	}
 }
 
 // The read floor denies key material at the kernel; an approved read grant
