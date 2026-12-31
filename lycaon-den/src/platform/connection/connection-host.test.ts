@@ -36,10 +36,21 @@ it("binds and retires the current client before reactive observers settle", () =
   expect(host.getClient()).toBe(client);
   expect(host.connection).toEqual(connection);
   expect(() => host.assertCurrent(host.generation, client)).not.toThrow();
+
+  // Rebinding the same connection object yields a distinct client and retires the prior lifetime.
+  const priorGeneration = host.generation;
+  const rebound = host.bind(connection);
+  expect(rebound).not.toBe(client);
+  expect(host.getClient()).toBe(rebound);
+  expect(host.connection).toEqual(connection);
+  expect(host.connection).not.toBe(connection);
+  expect(() => host.assertCurrent(priorGeneration, client)).toThrow("Backend connection changed.");
+  expect(() => host.assertCurrent(host.generation, rebound)).not.toThrow();
+
   host.clear();
   expect(host.getClient()).toBeNull();
   expect(host.connection).toBeNull();
-  expect(() => host.assertCurrent(host.generation, client)).toThrow("Backend connection changed.");
+  expect(() => host.assertCurrent(host.generation, rebound)).toThrow("Backend connection changed.");
 });
 
 it("keeps a late handshake after clear from clearing a newer connection's handshake state", async () => {
