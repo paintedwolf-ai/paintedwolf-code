@@ -157,7 +157,7 @@ func newMessageReadWorld(t *testing.T, seed uint64) *messageReadWorld {
 		WorkerRounds: func(context.Context, recordrelations.Request) ([]recordrelations.WorkerRoundsRow, []recordrelations.Incomplete, error) {
 			var rows []recordrelations.WorkerRoundsRow
 			for _, m := range w.sent {
-				rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: m.ref.WorkerID, Round: 1, Seq: m.ref.Seq, FromActor: "worker", Text: &m.body, ReadState: new("unread"), CreatedAt: "2026-12-20T00:00:00Z"})
+				rows = append(rows, recordrelations.WorkerRoundsRow{WorkerId: m.ref.WorkerID, Round: new(int64(1)), Seq: new(m.ref.Seq), FromActor: new("worker"), Text: &m.body, ReadState: new("unread"), CreatedAt: "2026-12-20T00:00:00Z"})
 			}
 			return rows, nil, nil
 		},

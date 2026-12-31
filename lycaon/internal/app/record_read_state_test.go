@@ -308,13 +308,13 @@ func (w *readStateWorld) checkReader(reader string, deps coordinationrecords.Dep
 	testutil.FailErr(w.t, "read worker_rounds", err)
 	rows := map[string]recordrelations.WorkerRoundsRow{}
 	for _, row := range got {
-		if row.Seq == 0 {
+		if row.Seq == nil {
 			if row.Text != nil || row.ReadState != nil || row.ReadAt != nil || row.Unread != 0 || row.OpenedRound != nil {
 				w.t.Fatalf("round without a message carries delivery state %+v", row)
 			}
 			continue
 		}
-		rows[fmt.Sprintf("%s/%d", row.WorkerId, row.Seq)] = row
+		rows[fmt.Sprintf("%s/%d", row.WorkerId, *row.Seq)] = row
 	}
 	total := 0
 	unread, waiting := map[string]int64{}, map[string]int64{}

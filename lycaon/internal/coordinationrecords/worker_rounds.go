@@ -58,9 +58,22 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		}
 	}
 	slices.SortFunc(out, func(a, b recordrelations.WorkerRoundsRow) int {
-		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), cmp.Compare(a.Round, b.Round), cmp.Compare(a.Seq, b.Seq))
+		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), compareOrdinal(a.Round, b.Round), compareOrdinal(a.Seq, b.Seq))
 	})
 	return out, nil, nil
+}
+
+func compareOrdinal(a, b *int64) int {
+	switch {
+	case a == b:
+		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
+	default:
+		return cmp.Compare(*a, *b)
+	}
 }
 
 func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message, states map[int64]workerrecords.MessageState) ([]recordrelations.WorkerRoundsRow, error) {
@@ -75,15 +88,15 @@ func (d Deps) appendRoundHistory(out []recordrelations.WorkerRoundsRow, w worker
 	}
 	for _, r := range rounds {
 		row := base
-		row.Round = r.Ordinal
+		row.Round = int64Ptr(r.Ordinal)
 		row.StartedBy = strPtr(string(r.StartedBy))
 		row.NextRefused = strPtr(string(r.NextRefused))
 		if r.NextRound != 0 {
 			row.NextRound = int64Ptr(r.NextRound)
 		}
-		row.Settled = boolInt64(r.SettledAt != "")
+		row.Settled = int64Ptr(boolInt64(r.SettledAt != ""))
 		if changed := r.Changed(); changed != nil {
-			row.Changed = boolInt64(*changed)
+			row.Changed = int64Ptr(boolInt64(*changed))
 		}
 		row.ResultHandle = strPtr(r.ResultID)
 		row.OverlayId = row.ResultHandle
@@ -109,8 +122,8 @@ func (d Deps) messageRow(row recordrelations.WorkerRoundsRow, m workerrecords.Me
 	if state.OpenedRound != 0 && state.OpenedRound != m.RoundOrdinal {
 		row.OpenedRound = int64Ptr(state.OpenedRound)
 	}
-	row.Seq = m.Seq
-	row.FromActor = string(m.SenderRole)
+	row.Seq = int64Ptr(m.Seq)
+	row.FromActor = strPtr(string(m.SenderRole))
 	row.Text = strPtr(m.Body)
 	row.NeedsReply = boolInt64(m.NeedsReply)
 	if len(m.ReplyTo) > 0 {

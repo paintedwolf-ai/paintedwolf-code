@@ -73,11 +73,7 @@ func newFailingWatchHost(t *testing.T, wrap func(*db.Store) db.Handle) (*serveBu
 	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create the coordinator", err)
 	testdbseed.InsertChildSession(t, database, failingChild, parent.ID)
-	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-		(id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-		VALUES (?, ?, ?, ?, 'implementer', 'running', 'work', 'work', '2026-05-01T10:00:00Z')`,
-		failingJob, testdbseed.DefaultProjectID, parent.ID, failingChild)
-	testutil.FailErr(t, "insert the job", err)
+	startWatchWorker(t, database, parent.ID, failingChild, failingJob)
 	handle := wrap(database)
 	ws := watch.NewStore(handle, nil, watch.ProjectRootAuthority(handle))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{LoopWakeDeps: func() loopwake.LoopDeps {
