@@ -341,7 +341,7 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 		recovered bool
 	}{
 		"nothing happens": {end: func(*testing.T, *laneWorker, string, func()) {}, stays: true},
-		"next round stopped before its changes can be saved": {stays: true, end: func(t *testing.T, w *laneWorker, _ string, reopen func()) {
+		"next round stopped before its own changes can be saved": {end: func(t *testing.T, w *laneWorker, _ string, reopen func()) {
 			reopen()
 			second := w.startRound("job-2", "go on")
 			writeTreeFile(t, second.WorkspaceRoot, "app.txt", "second round\n")

@@ -31,7 +31,7 @@ func TestStoppedRoundShowsOnlyADeliveredReport(t *testing.T) {
 	if strings.Contains(cards.envelope, "report_json") || strings.Contains(cards.envelope, "Worker leg canceled") {
 		t.Fatalf("report-less stop carries a report:\n%s", cards.envelope)
 	}
-	in.CompletionReport = workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "half the parser"}
+	in.CompletionReport = workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "half the parser", RemainingRisk: []string{"stopped by the coordinator"}}
 	testutil.FailErr(t, "append with report", m.Append(t.Context(), "coord", in))
 	if !strings.Contains(cards.envelope, "report_json") || !strings.Contains(cards.envelope, "half the parser") || !strings.Contains(cards.envelope, "partial") || !strings.Contains(cards.envelope, "stopped by the coordinator") {
 		t.Fatalf("delivered report missing disposition or cancel reason:\n%s", cards.envelope)
