@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.nix_cache import source_rehearsal
+from scripts.rehearsal_refusal import RefusalError
 from scripts.nix_cache.source import describe_verified_source
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"
@@ -79,6 +80,29 @@ class NixSourceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.run_source(root, {**self.request, field: "not source authority"})
 
+    def test_real_source_refusal_reasons(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaises(RefusalError) as store_err:
+                self.run_source(root, source_store="ssh://builder.invalid")
+            self.assertEqual(store_err.exception.reason, "unsupported-source-store")
+
+            wrong_version = deepcopy(self.request)
+            wrong_version["version"] = "9.9.9"
+            with self.assertRaises(RefusalError) as ver_err:
+                self.run_source(root, wrong_version)
+            self.assertEqual(ver_err.exception.reason, "source-metadata-mismatch")
+
+            wrong_lock = deepcopy(self.request)
+            wrong_lock["flake_lock_sha256"] = "f" * 64
+            with self.assertRaises(RefusalError) as lock_err:
+                self.run_source(root, wrong_lock)
+            self.assertEqual(lock_err.exception.reason, "source-metadata-mismatch")
+
+            with self.assertRaises(RefusalError) as out_err:
+                self.run_source(root, evaluations=[json.dumps({"output": OUTPUT + "-other", "derivation": DERIVER}), ""])
+            self.assertEqual(out_err.exception.reason, "source-output-mismatch")
+
 
 class NixSourceRehearsalEdges(unittest.TestCase):
     def test_committed_source_is_stable_when_the_worktree_changes(self):
@@ -87,9 +111,11 @@ class NixSourceRehearsalEdges(unittest.TestCase):
 
         def describe(request, source, *, source_store, rehearsal=False):
             if source_store.startswith("ssh:"):
-                raise ValueError("remote store refused")
+                raise RefusalError("unsupported-source-store", "remote store refused")
             if first_request and request != first_request[0]:
-                raise ValueError("source authority changed")
+                if request["outputs"] != first_request[0]["outputs"]:
+                    raise RefusalError("source-output-mismatch", "source outputs changed")
+                raise RefusalError("source-metadata-mismatch", "source authority changed")
             if not first_request:
                 first_request.append(dict(request))
             observations.append((source, source_store, rehearsal, (source / "VERSION").read_text()))

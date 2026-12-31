@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from release_assembly import artifact_limits as limits
 from release_assembly import rehearsal
+from scripts.rehearsal_refusal import RefusalError
 from updater_signature import rehearsal_signature, require_version, signed_version
 
 
@@ -91,9 +92,46 @@ class AssemblyTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def test_a_seeded_fault_that_is_admitted_fails_the_rehearsal(self):
-        self.assertTrue(rehearsal.refused("fault", lambda: (_ for _ in ()).throw(ValueError("refused here"))))
+        self.assertEqual(
+            rehearsal.refused(
+                "fault",
+                lambda: (_ for _ in ()).throw(RefusalError("download-limit-exceeded", "refused here")),
+                expected="download-limit-exceeded",
+            ),
+            "refused here",
+        )
+        with self.assertRaisesRegex(ValueError, "unrelated same-type failure"):
+            rehearsal.refused(
+                "fault",
+                lambda: (_ for _ in ()).throw(ValueError("unrelated same-type failure")),
+                expected="download-limit-exceeded",
+            )
+        with self.assertRaisesRegex(RefusalError, "wrong reason"):
+            rehearsal.refused(
+                "fault",
+                lambda: (_ for _ in ()).throw(RefusalError("other-reason", "wrong reason")),
+                expected="download-limit-exceeded",
+            )
         with self.assertRaisesRegex(ValueError, "admitted its seeded fault"):
-            rehearsal.refused("fault", lambda: None)
+            rehearsal.refused("fault", lambda: None, expected="download-limit-exceeded")
+        with self.assertRaisesRegex(ValueError, "at least one non-empty reason code"):
+            rehearsal.refused("fault", lambda: None, expected="")
+
+    def test_assembly_fails_when_seeded_limit_check_raises_unrelated_value_error(self):
+        real_check_limits = rehearsal.check_limits
+        calls = 0
+
+        def check_limits_with_unrelated_failure(artifact, release, platform):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_check_limits(artifact, release, platform)
+            raise ValueError("unexpected setup failure on seeded limit check")
+
+        with patch.object(rehearsal, "check_limits", side_effect=check_limits_with_unrelated_failure), \
+             patch.object(rehearsal.feed_signing, "verify"):
+            with self.assertRaisesRegex(ValueError, "unexpected setup failure on seeded limit check"):
+                rehearsal.assembly(self.root, FixtureKey())
 
     def test_the_release_aggregate_assembles_every_public_platform_and_refuses_a_rebound_signature(self):
         verified = []

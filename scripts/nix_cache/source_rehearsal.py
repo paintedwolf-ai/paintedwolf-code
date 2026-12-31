@@ -57,12 +57,16 @@ def main():
         (source / "VERSION").write_text("9.9.9\n")
         if describe_verified_source(request, source, source_store=store, rehearsal=True) != report:
             raise ValueError("mutable worktree bytes changed immutable Git source admission")
-        for field, value in [("version", "9.9.9"), ("flake_lock_sha256", "f" * 64),
-                             ("outputs", [request["outputs"][0] + "-wrong"])]:
+        for field, value, expected in [
+            ("version", "9.9.9", "source-metadata-mismatch"),
+            ("flake_lock_sha256", "f" * 64, "source-metadata-mismatch"),
+            ("outputs", [request["outputs"][0] + "-wrong"], "source-output-mismatch"),
+        ]:
             must_refuse(lambda: describe_verified_source({**request, field: value}, source,
-                        source_store=store, rehearsal=True), "a mismatched source-only " + field)
+                        source_store=store, rehearsal=True), "a mismatched source-only " + field,
+                        expected=expected)
         must_refuse(lambda: describe_verified_source(request, source, source_store="ssh://builder.invalid"),
-                    "an implicit remote store")
+                    "an implicit remote store", expected="unsupported-source-store")
         if {"public_keys", "objects", "cache_prefix", "url"} & report.keys():
             raise ValueError("source-only verification acquired public cache authority")
         print(json.dumps({"schema_version": 1, "status": "passed", "mode": "rehearsal", "system": system,
