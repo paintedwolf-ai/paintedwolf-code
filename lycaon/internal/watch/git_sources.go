@@ -126,7 +126,7 @@ func handleSourceReadError(s *Store, ctx context.Context, reg Registration, root
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
 	if reg.Cursors[sourceStatusCursorKey] != SourceStatusUnreadable {
-		_ = updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, SourceStatusUnreadable)
+		readErr = errors.Join(readErr, updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, SourceStatusUnreadable))
 	}
 	return false, readErr
 }
@@ -227,7 +227,9 @@ func reconcileSourceWatch(s *Store, ctx context.Context, reg Registration) (bool
 		}
 	}
 	if len(failures) == 0 && reg.Cursors[sourceStatusCursorKey] != "" {
-		_ = updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, "")
+		if err := updateWatchCursor(s, ctx, reg.WatchID, sourceStatusCursorKey, ""); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	return changed, errors.Join(failures...)
 }
