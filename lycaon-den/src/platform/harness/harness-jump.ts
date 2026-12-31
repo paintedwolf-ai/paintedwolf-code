@@ -37,7 +37,33 @@ export type JumpDeps = {
 };
 
 async function harnessFetch(path: string, init?: RequestInit): Promise<Json> {
-  return harnessControlFetch(path, init) as Promise<Json>;
+  try {
+    return (await harnessControlFetch(path, init)) as Json;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function seedFailure(
+  deps: JumpDeps,
+  scenario: string,
+  seeded: Json,
+): Json | null {
+  if (seeded.ok !== false) return null;
+  const message =
+    typeof seeded.error === "string" && seeded.error.trim()
+      ? seeded.error
+      : `${scenario} seed failed`;
+  return {
+    ok: false,
+    scenario,
+    error: message,
+    seeded,
+    state: deps.readState(),
+  };
 }
 
 function sessionIdFromState(state: Json): string {
@@ -424,6 +450,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
     case "huge-transcript": {
       const count = typeof options.count === "number" ? options.count : 200;
       const seeded = await seedHugeTranscript(sessionId, count);
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "checkpoint-held": {
@@ -438,10 +466,18 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify(body),
       });
-      await waitUntil(
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
+      const waited = await waitUntil(
         () => !!(deps.liveByTestid("tool-approval-card") ?? byTestid("tool-approval-card")),
-        { timeoutMs: 15_000, label: "tool-approval-card" },
+        {
+          timeoutMs: typeof options.timeoutMs === "number" ? options.timeoutMs : 15_000,
+          label: "tool-approval-card",
+        },
       );
+      if (!waited.ok) {
+        return { ...waited, ok: false, scenario: name, seeded, state: deps.readState() };
+      }
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "ask-user": {
@@ -453,6 +489,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
           ...(typeof options === "object" ? options : {}),
         }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "untrusted-content": {
@@ -460,6 +498,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify({ session_id: sessionId }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "review-verdict": {
@@ -467,6 +507,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify({ session_id: sessionId, ...(typeof options === "object" ? options : {}) }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "visual-fixture": {
@@ -474,6 +516,8 @@ export async function goto(deps: JumpDeps, scenario: string, opts?: Json): Promi
         method: "POST",
         body: JSON.stringify({ session_id: sessionId, ...(typeof options === "object" ? options : {}) }),
       });
+      const failed = seedFailure(deps, name, seeded);
+      if (failed) return failed;
       return { ok: true, scenario: name, seeded, state: deps.readState() };
     }
     case "spend-ceiling": {
