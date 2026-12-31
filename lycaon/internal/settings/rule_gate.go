@@ -395,11 +395,15 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	}
 }
 
-// pathRule binds a path pattern to the folders it holds in.
+// pathRule binds a path pattern to the folders it holds in. The rule of a folder
+// that is not among them covers nothing here.
 func (r ApprovalRule) pathRule(folders []projectroot.RootRef) PathRule {
-	at := slices.IndexFunc(folders, func(folder projectroot.RootRef) bool { return folder.ID == r.Source.Folder })
-	if r.Source.Folder == "" || at < 0 {
+	if r.Source.Folder == "" {
 		return PathRuleEverywhere(r.Pattern, folders)
+	}
+	at := slices.IndexFunc(folders, func(folder projectroot.RootRef) bool { return folder.ID == r.Source.Folder })
+	if at < 0 {
+		return PathRule{}
 	}
 	return PathRuleIn(r.Pattern, folders[at])
 }

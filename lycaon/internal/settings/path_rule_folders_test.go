@@ -83,6 +83,33 @@ func TestUnreadableApprovalRulesTightenTheProject(t *testing.T) {
 	}
 }
 
+// Outside every folder a bare name holds at any depth of the path, and a
+// pattern that reads from a folder holds for nothing.
+func TestPathRuleOutsideEveryFolder(t *testing.T) {
+	folder := projectroot.RootRef{ID: "primary", Path: t.TempDir(), IsPrimary: true}
+	for _, tc := range []struct {
+		pattern, path string
+		folder, want  bool
+	}{
+		{"secrets", "/outside/secrets", false, true},
+		{"secrets", "/outside/secrets/below/key", false, true},
+		{"secrets", "/outside/secrets", true, true},
+		{"secrets", "/outside/other", true, false},
+		{"./*", "/outside", true, false},
+		{"./**", "/outside", true, false},
+		{"./**", "/outside/file", false, false},
+		{"**", "/outside", true, true},
+		{"/outside/**", "/outside", true, true},
+	} {
+		rule := settings.PathRuleEverywhere(tc.pattern, []projectroot.RootRef{folder})
+		for _, rel := range []string{"", tc.path} {
+			if got := rule.Covers(projectroot.Place{Rel: rel, Abs: tc.path, Folder: tc.folder}); got != tc.want {
+				t.Errorf("%s covers %s (folder %v, rel %q) = %v, want %v", tc.pattern, tc.path, tc.folder, rel, got, tc.want)
+			}
+		}
+	}
+}
+
 // An operation on a folder reaches every file in it, so the folder is covered
 // whenever any new file there would be.
 func TestFolderIsCoveredLikeAnyFileInIt(t *testing.T) {

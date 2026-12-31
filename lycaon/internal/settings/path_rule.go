@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"path"
 	"path/filepath"
 	"slices"
@@ -103,7 +104,10 @@ func (r PathRule) Covers(place projectroot.Place) bool {
 	if !place.Folder {
 		return r.coversFile(place)
 	}
-	place.Rel, place.Abs = path.Join(place.Rel, anyFile), path.Join(place.Abs, anyFile)
+	if place.Rel != "" || place.Root.ID != "" {
+		place.Rel = path.Join(place.Rel, anyFile)
+	}
+	place.Abs = path.Join(place.Abs, anyFile)
 	return r.coversFile(place)
 }
 
@@ -121,16 +125,19 @@ func (r PathRule) coversFile(place projectroot.Place) bool {
 		return s
 	}
 	if r.name != "" {
-		// A name holds at any depth of a folder, for what lies below it too.
-		names := []string{path.Base(place.Abs)}
-		if place.Rel != "" {
-			names = strings.Split(place.Rel, "/")
-		}
+		// A name holds at any depth, for what lies below it too. In a folder the
+		// depth counts from there.
+		names := strings.Split(cmp.Or(place.Rel, place.Abs), "/")
 		if slices.ContainsFunc(names, func(name string) bool { return pathglob.Match(fold(r.name), fold(name)) }) {
 			return true
 		}
 	}
+	// `./*` and `./**` read from a folder, so they hold for nothing outside one.
+	outside := place.Root.ID == "" && (place.Rel == "" || path.IsAbs(place.Rel) || strings.HasPrefix(place.Rel, "@"))
 	for _, anchor := range r.anchors {
+		if outside && (anchor.rel == "*" || anchor.rel == "**") && anchor.rootID == "" {
+			continue
+		}
 		if anchor.rel != "" && anchor.rootID == place.Root.ID && pathglob.Covers(fold(anchor.rel), fold(place.Rel)) {
 			return true
 		}
