@@ -757,9 +757,13 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("stale resolution err = %v, want errDecisionMissing", err)
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
+	stalePayload, err := json.Marshal(api.WorkerDecisionRequest{
+		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
+	})
+	testutil.FailErr(t, "marshal stale decision", err)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_decisions
-		(id, child_session_id, job_id, question, options_json, blocker_class, artifact_ids_json, created_at)
-		VALUES ('stale-decision', 'rounds-child', ?, 'Use JSON or CBOR?', '["JSON","CBOR"]', 'decision', '[]', '2026-05-01T12:00:00Z')`, jobID)
+		(child_session_id, job_id, decision_json, created_at, id)
+		VALUES ('rounds-child', ?, ?, '2026-05-01T12:00:00Z', 'stale-decision')`, jobID, string(stalePayload))
 	testutil.FailErr(t, "seed stale decision on terminal job", err)
 	staleRec, _, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "get stale decision", err)

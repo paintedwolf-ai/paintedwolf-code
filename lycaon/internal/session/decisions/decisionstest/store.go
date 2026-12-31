@@ -18,10 +18,16 @@ type Job struct{ ID, Child string }
 func New(t testing.TB, jobs ...Job) *decisions.SQL {
 	t.Helper()
 	database := testdbfixture.Open(t, "decisions.db")
-	for _, job := range jobs {
-		parent := "parent-" + job.ID
+	const parent = "decision-parent"
+	if len(jobs) > 0 {
 		testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
-		testdbseed.InsertChildSession(t, database, job.Child, parent)
+	}
+	seenChild := map[string]bool{}
+	for _, job := range jobs {
+		if !seenChild[job.Child] {
+			testdbseed.InsertChildSession(t, database, job.Child, parent)
+			seenChild[job.Child] = true
+		}
 		testdbseed.InsertWorkerJob(t, database, job.ID, job.Child)
 		_, err := database.ExecContext(t.Context(),
 			`UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, parent, job.ID)
