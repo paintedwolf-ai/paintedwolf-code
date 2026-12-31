@@ -72,11 +72,14 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 		ctx = llm.WithThinkingPolicy(ctx, policy)
 	}
 
-	// A user prompt can only continue a turn that is already running; when the
+	// A user prompt can only continue a turn that is already running. When the
 	// session is idle (for example after a restart), clear the mark before
-	// admission or refusal reads it.
-	if in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
-		in.Continuation = false
+	// admission or refusal reads it, unless the chat already holds the prompt
+	// as direction inside its turn.
+	if in.Continuation && in.IsUserTurn() && sess.Status != api.SessionStatusBusy {
+		if in.Continuation, err = m.Transcript.HoldsContinuation(ctx, id, in); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := m.checkTurnAdmission(ctx, id, sess, in); err != nil {
