@@ -355,7 +355,7 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
         self.assertIn("cannot open /proc", marker_rc1_err["error"])
 
         from wea import checker
-        missing = checker.missing_instrumentation({
+        verdict = checker.check_evidence({
             "provenance": {
                 "product_source": {"executable_sha256": "a" * 64, "go_build_id": "id", "verified": True},
                 "harness_source": {"git_head": "b" * 40},
@@ -363,11 +363,8 @@ class TestTB08_A07_LeftBehindProcesses(unittest.TestCase):
             "required_observers": ["host_process_table"],
             "observer": {"host_process_table": pid_rc1_err},
         })
-        self.assertIn("missing_instrumentation:observer.host_process_table", missing)
-        self.assertEqual(
-            checker.evidence_verdict(failures=[], missing=missing, retention_gaps=[], notes=[])["verdict"],
-            "unknown",
-        )
+        self.assertIn("missing_instrumentation:observer.host_process_table", verdict["missing_instrumentation"])
+        self.assertEqual(verdict["verdict"], "unknown")
 
         with patch("wea.observers.subprocess.run", side_effect=FileNotFoundError("ps not found")):
             oserr_unavail = read_host_process_table(marker=marker)
