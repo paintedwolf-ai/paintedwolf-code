@@ -102,7 +102,7 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 Programs and repository walks return handles after a bounded foreground wait.
 
 - **Command jobs.** A `running` program continues in order without replay. `command_output` reads retained output; `command_stop` cancels the program and its host-launched jobs. Check `running` separately from `stop_requested`.
-- **Room for output.** Chat stored output shares one row-counted limit (`internal/outputspace`). When new output needs room, the oldest results release their files (rows and previews stay; reads report removal). Running programs count too while leaving room for the next command.
+- **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
 - **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
 - **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues; delivered matches earn citable `watch_match#N` receipts. One-shot timers select the earliest. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
@@ -116,7 +116,7 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. The design is in [Files live](files-live.md).
 
-`native-tools.yaml` defines tool classes. OAR, workflows, guards, execution and prompts read the generated `internal/toolcontract` contracts. A class member needs a contract. Uncatalogued tools have no class. Contract ownership determines state and handoff membership. File changes require `file_change`.
+`native-tools.yaml` defines tool classes. OAR, workflows, guards, execution and prompts read the generated `internal/toolcontract` contracts. Uncatalogued tools have no class; members require contracts. Contract owners determine state and handoff classes. File changes require `file_change`.
 
 ### Source provenance
 
