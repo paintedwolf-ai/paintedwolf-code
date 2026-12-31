@@ -35,7 +35,7 @@ func TestFirstProgressGatedTool(t *testing.T) {
 
 func TestProgressGatedToolAttemptedSinceBoundary_countsRejectedTask(t *testing.T) {
 	rejectedTask := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Outcome: api.ToolResultOutcomeRejected}}
-	readMsg := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "read", Outcome: api.ToolResultOutcomeOK}}
+	readMsg := api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "read", Outcome: api.ToolResultOutcomeCompleted}}
 
 	if !ProgressGatedToolAttemptedSinceBoundary([]api.Message{rejectedTask}, 0) {
 		t.Fatal("rejected progress-gated tool at boundary 0 must count as attempted")
