@@ -15091,7 +15091,7 @@ export interface components {
              * @description When the request reached its terminal state; present exactly when complete.
              */
             completed_at?: string;
-        } & (unknown & unknown & unknown);
+        };
         SourceOperationList: {
             operations: components["schemas"]["SourceOperationStatus"][];
             next_cursor?: string;

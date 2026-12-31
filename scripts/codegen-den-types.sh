@@ -75,7 +75,10 @@ const header = `/**
 
 `;
 
-const body = raw.replace(/^\/\*\*[\s\S]*?\*\/\s*/, "");
+// Conditional schemas (if/then) have no type form and render as unknown intersections, which add nothing.
+const body = raw
+  .replace(/^\/\*\*[\s\S]*?\*\/\s*/, "")
+  .replace(/ & \(unknown(?: & unknown)*\)/g, "");
 
 const aliases = schemaNames
   .map((name) => `export type ${name} = components["schemas"]["${name}"];`)
