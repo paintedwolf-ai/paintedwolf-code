@@ -99,17 +99,23 @@ def _detach_owned_images(
     owned_paths: Sequence[Path],
     runner: Callable[..., subprocess.CompletedProcess[str]],
     hdiutil_bin: str,
-) -> None:
+) -> bool:
     if not owned_paths:
-        return
+        return True
     info = runner(
         [hdiutil_bin, "info", "-plist"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if info.returncode != 0 or not info.stdout:
-        return
+    if info.returncode != 0:
+        return False
+    if not info.stdout:
+        return True
+    try:
+        plistlib.loads(info.stdout.encode("utf-8"))
+    except Exception:
+        return False
     owned_set = {str(p) for p in owned_paths} | {_canonical_path(p) for p in owned_paths}
     for device in parse_owned_image_mounts(info.stdout.encode("utf-8"), owned_set):
         detach = runner(
@@ -119,12 +125,15 @@ def _detach_owned_images(
             check=False,
         )
         if detach.returncode != 0:
-            runner(
+            forced = runner(
                 [hdiutil_bin, "detach", "-force", device],
                 capture_output=True,
                 text=True,
                 check=False,
             )
+            if forced.returncode != 0:
+                return False
+    return True
 
 
 def run_hdiutil_create_with_retry(
@@ -140,8 +149,15 @@ def run_hdiutil_create_with_retry(
     if max_attempts < 1:
         raise ValueError("max_attempts must be >= 1")
     candidate_paths = extract_create_target_paths(hdiutil_args)
-    preexisting = {_canonical_path(p) for p in candidate_paths if p.exists()}
-    owned_paths = [p for p in candidate_paths if _canonical_path(p) not in preexisting]
+    preexisting: set[str] = set()
+    for p in candidate_paths:
+        if os.path.lexists(p):
+            preexisting.add(str(p))
+            preexisting.add(_canonical_path(p))
+    owned_paths = [
+        p for p in candidate_paths
+        if str(p) not in preexisting and _canonical_path(p) not in preexisting
+    ]
 
     last_result: subprocess.CompletedProcess[str] | None = None
     for attempt in range(1, max_attempts + 1):
@@ -161,13 +177,26 @@ def run_hdiutil_create_with_retry(
         if not is_transient_busy_error(combined) or attempt == max_attempts:
             return result
 
-        _detach_owned_images(owned_paths, runner, hdiutil_bin)
+        if not _detach_owned_images(owned_paths, runner, hdiutil_bin):
+            print(
+                f"macos_dmg_bundle: failed to detach owned image before retry "
+                f"(attempt {attempt}/{max_attempts}); aborting retry without deleting files",
+                file=sys.stderr,
+            )
+            return result
         for path in owned_paths:
-            if path.is_file():
+            if not path.is_symlink() and path.is_file():
                 try:
                     path.unlink()
-                except OSError:
+                except FileNotFoundError:
                     pass
+                except OSError as exc:
+                    print(
+                        f"macos_dmg_bundle: failed to remove partial image {path} before retry "
+                        f"(attempt {attempt}/{max_attempts}): {exc}; aborting retry",
+                        file=sys.stderr,
+                    )
+                    return result
 
         delay = (
             backoff_seconds[attempt - 1]

@@ -234,6 +234,109 @@ class MacosDmgBundleTest(unittest.TestCase):
                     self.assertEqual(Path(recorded[0]).resolve(), (shim.parent / "hdiutil_retry.py").resolve())
                     self.assertEqual(recorded[1:], ["create", "-volname", "Test", "out.dmg"])
 
+    def test_failed_detach_or_info_does_not_delete_partial_file_or_retry(self) -> None:
+        for scenario in ("info_fails", "detach_fails"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
+                target_dmg = Path(tmp) / "partial.dmg"
+                create_attempts = 0
+                sleeps: list[float] = []
+
+                def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                    nonlocal create_attempts
+                    if cmd[1] == "create":
+                        create_attempts += 1
+                        target_dmg.write_bytes(b"mounted-partial")
+                        return subprocess.CompletedProcess(
+                            cmd, 1, stdout="", stderr="hdiutil: create failed - Resource busy\n"
+                        )
+                    if cmd[1:3] == ["info", "-plist"]:
+                        if scenario == "info_fails":
+                            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="info failed\n")
+                        payload = plistlib.dumps(
+                            {
+                                "images": [
+                                    {
+                                        "image-path": str(target_dmg),
+                                        "system-entities": [{"dev-entry": "/dev/disk9"}],
+                                    }
+                                ]
+                            }
+                        ).decode("utf-8")
+                        return subprocess.CompletedProcess(cmd, 0, stdout=payload, stderr="")
+                    if cmd[1] == "detach":
+                        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="detach failed\n")
+                    raise AssertionError(f"unexpected command: {cmd}")
+
+                result = macos_dmg_bundle.run_hdiutil_create_with_retry(
+                    ["create", "-srcfolder", tmp, str(target_dmg)],
+                    max_attempts=3,
+                    backoff_seconds=(1.0,),
+                    runner=fake_runner,
+                    sleeper=sleeps.append,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(create_attempts, 1)
+                self.assertEqual(sleeps, [])
+                self.assertEqual(target_dmg.read_bytes(), b"mounted-partial")
+
+    def test_unlink_failure_stops_retry_instead_of_retrying_with_partial_file(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target_dmg = Path(tmp) / "stuck.dmg"
+            create_attempts = 0
+            sleeps: list[float] = []
+
+            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                nonlocal create_attempts
+                if cmd[1] == "create":
+                    create_attempts += 1
+                    target_dmg.write_bytes(b"partial")
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout="", stderr="hdiutil: create failed - Resource busy\n"
+                    )
+                if cmd[1:3] == ["info", "-plist"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps({"images": []}).decode(), stderr="")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+                result = macos_dmg_bundle.run_hdiutil_create_with_retry(
+                    ["create", "-srcfolder", tmp, str(target_dmg)],
+                    max_attempts=3,
+                    backoff_seconds=(1.0,),
+                    runner=fake_runner,
+                    sleeper=sleeps.append,
+                )
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(create_attempts, 1)
+            self.assertEqual(sleeps, [])
+            self.assertTrue(target_dmg.exists())
+
+    def test_does_not_delete_preexisting_dangling_symlink_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target_dmg = Path(tmp) / "dangling.dmg"
+            target_dmg.symlink_to(Path(tmp) / "missing-target.dmg")
+            sleeps: list[float] = []
+
+            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                if cmd[1] == "create":
+                    return subprocess.CompletedProcess(
+                        cmd, 1, stdout="", stderr="hdiutil: create failed - Resource busy\n"
+                    )
+                if cmd[1:3] == ["info", "-plist"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=plistlib.dumps({"images": []}).decode(), stderr="")
+                raise AssertionError(f"unexpected command: {cmd}")
+
+            result = macos_dmg_bundle.run_hdiutil_create_with_retry(
+                ["create", "-srcfolder", tmp, str(target_dmg)],
+                max_attempts=2,
+                backoff_seconds=(1.0,),
+                runner=fake_runner,
+                sleeper=sleeps.append,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertTrue(target_dmg.is_symlink(), "preexisting dangling symlink was deleted")
+
 
 if __name__ == "__main__":
     unittest.main()
