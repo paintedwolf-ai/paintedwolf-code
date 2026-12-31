@@ -53,7 +53,7 @@ func (d *PythonMutationDoor) describe(m agentMutation, target, from fseffect.Loc
 	if metadata {
 		preview.PreviewNote = m.MetadataChange
 	}
-	return mutationFileChange(m, preview)
+	return m.fileChange(preview, metadata)
 }
 
 func (d *PythonMutationDoor) previewWrite(ctx context.Context, target mutationTarget, data []byte) ([]tools.FileChange, error) {
