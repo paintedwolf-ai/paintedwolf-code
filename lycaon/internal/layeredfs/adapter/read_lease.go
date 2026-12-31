@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -25,17 +27,27 @@ type readLease struct {
 	record string
 	roots  map[string]string
 	file   *os.File
-	lent   []lentMode
+	lent map[lentEntry]*lentMode
 }
 
-// lentMode is one changed mode. The inode keeps it from being given to a replacement.
+// lentEntry names one lent file or folder. The inode keeps its mode from going to a replacement.
+type lentEntry struct {
+	root, rel string
+	inode     uint64
+}
+
+// lentMode is one changed mode. A later line for the same entry replaces an earlier one.
 type lentMode struct {
 	Root string      `json:"root"`
 	Rel  string      `json:"rel"`
 	Ino  uint64      `json:"ino"`
 	Mode fs.FileMode `json:"mode"`
 	Lent fs.FileMode `json:"lent"`
+	// open is set once this lease has changed the mode, rather than read the record of another.
+	open bool
 }
+
+func (m *lentMode) entry() lentEntry { return lentEntry{root: m.Root, rel: m.Rel, inode: m.Ino} }
 
 // copyReads holds one lock per copy: two captures of it must not see each other's lent modes.
 var copyReads sync.Map // map[string]*sync.Mutex
@@ -56,13 +68,13 @@ func (s *statCapture) lendReads(roots []PreparedRoot) (func() error, error) {
 		lease.roots[r.RootID] = r.WorkspacePath
 	}
 	left, err := readLentModes(s.lentModes)
+	lease.lent = left
 	switch {
 	case err != nil:
 	case len(left) == 0:
 	case s.readOnly:
 		err = fmt.Errorf("copied tree has %d modes an interrupted capture lent", len(left))
 	default:
-		lease.lent = left
 		err = lease.close()
 	}
 	if err != nil {
@@ -80,8 +92,8 @@ func (s *statCapture) lendReads(roots []PreparedRoot) (func() error, error) {
 	}, nil
 }
 
-// open makes one entry readable. info is its state before any change made here. A nil lease leaves
-// the tree as it is.
+// open makes one entry readable, once however often it is asked. info is its state before any change
+// made here. A nil lease leaves the tree as it is.
 func (l *readLease) open(qp layeredfs.QualifiedPath, info fs.FileInfo) error {
 	need := fs.FileMode(0o400)
 	if info.IsDir() {
@@ -91,9 +103,17 @@ func (l *readLease) open(qp layeredfs.QualifiedPath, info fs.FileInfo) error {
 	if l == nil || perm&need == need || !info.IsDir() && !info.Mode().IsRegular() {
 		return nil
 	}
-	lent := lentMode{Root: qp.RootID, Rel: qp.Rel, Ino: statIdentityOf(info).inode, Mode: perm, Lent: perm | need}
-	if err := l.note(lent); err != nil {
-		return fmt.Errorf("record mode of %s: %w", qp.Rel, err)
+	lent := &lentMode{Root: qp.RootID, Rel: qp.Rel, Ino: statIdentityOf(info).inode, Mode: perm, Lent: perm | need}
+	held := l.lent[lent.entry()]
+	switch {
+	case held != nil && held.open:
+		return nil
+	case held != nil && held.Mode == lent.Mode:
+		lent = held
+	default:
+		if err := l.note(lent); err != nil {
+			return fmt.Errorf("record mode of %s: %w", qp.Rel, err)
+		}
 	}
 	// The root keeps a name replaced by a link from reaching outside the tree.
 	root, err := os.OpenRoot(l.roots[qp.RootID])
@@ -101,10 +121,14 @@ func (l *readLease) open(qp layeredfs.QualifiedPath, info fs.FileInfo) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return root.Chmod(filepath.FromSlash(qp.Rel), lent.Lent)
+	if err := root.Chmod(filepath.FromSlash(qp.Rel), lent.Lent); err != nil {
+		return err
+	}
+	lent.open = true
+	return nil
 }
 
-func (l *readLease) note(lent lentMode) error {
+func (l *readLease) note(lent *lentMode) error {
 	if l.file == nil {
 		file, err := fseffect.OpenWrite(fseffect.PathLocation(l.record), true, 0o600)
 		if err != nil {
@@ -115,40 +139,69 @@ func (l *readLease) note(lent lentMode) error {
 	if err := json.NewEncoder(l.file).Encode(lent); err != nil {
 		return err
 	}
-	l.lent = append(l.lent, lent)
+	l.lent[lent.entry()] = lent
 	return l.file.Sync()
 }
 
 // close gives the modes back, children before their folders. The record stays until all are back.
 func (l *readLease) close() error {
 	var errs []error
+	for _, lent := range slices.Collect(maps.Values(l.lent)) {
+		errs = append(errs, l.openAbove(lent))
+	}
 	if l.file != nil {
 		errs = append(errs, l.file.Close())
 		l.file = nil
 	}
-	for _, lent := range slices.Backward(l.lent) {
+	childrenFirst := slices.SortedFunc(maps.Values(l.lent), func(a, b *lentMode) int { return strings.Compare(b.Rel, a.Rel) })
+	for _, lent := range childrenFirst {
 		errs = append(errs, lent.giveBack(l.roots[lent.Root]))
 	}
 	if err := errors.Join(errs...); err != nil || len(l.lent) == 0 {
 		return err
 	}
-	l.lent = nil
+	clear(l.lent)
 	if err := os.Remove(l.record); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-// giveBack leaves an entry alone that was removed, replaced or given another mode. A folder above it
-// that is closed again already got its mode back, and this entry did before it.
-func (m lentMode) giveBack(workDir string) error {
+// openAbove opens the folders above a lent entry that are closed, by an interrupted close or since.
+func (l *readLease) openAbove(lent *lentMode) error {
+	root, err := os.OpenRoot(l.roots[lent.Root])
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for i, r := range lent.Rel {
+		if r != '/' {
+			continue
+		}
+		dir := lent.Rel[:i]
+		info, err := root.Lstat(filepath.FromSlash(dir))
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.IsDir() {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := l.open(layeredfs.QualifiedPath{RootID: lent.Root, Rel: dir}, info); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// giveBack leaves an entry alone that was removed, replaced or given another mode.
+func (m *lentMode) giveBack(workDir string) error {
 	root, err := os.OpenRoot(workDir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	now, err := lstatWithoutLinks(root, m.Rel)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -162,16 +215,16 @@ func (m lentMode) giveBack(workDir string) error {
 
 // readLentModes reads what an interrupted capture left. A last line cut short names a mode that was
 // never lent.
-func readLentModes(record string) ([]lentMode, error) {
+func readLentModes(record string) (map[lentEntry]*lentMode, error) {
+	out := make(map[lentEntry]*lentMode)
 	file, err := os.Open(record)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return out, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = file.Close() }()
-	var out []lentMode
 	lines := bufio.NewReader(file)
 	for {
 		line, err := lines.ReadBytes('\n')
@@ -181,10 +234,10 @@ func readLentModes(record string) ([]lentMode, error) {
 			}
 			return nil, err
 		}
-		var lent lentMode
-		if err := json.Unmarshal(line, &lent); err != nil {
+		lent := new(lentMode)
+		if err := json.Unmarshal(line, lent); err != nil {
 			return nil, fmt.Errorf("read lent modes: %w", err)
 		}
-		out = append(out, lent)
+		out[lent.entry()] = lent
 	}
 }
