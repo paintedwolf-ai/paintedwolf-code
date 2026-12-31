@@ -143,8 +143,9 @@ func diffDumps(before, after storeDump) []string {
 // reclaimedTables hold rows that recovery or delivery may remove after a
 // crash: each removal is the row's purpose being fulfilled.
 var reclaimedTables = map[string]string{
-	"event_outbox":    "a settled event leaves the outbox; settlement is checked separately",
-	"llm_cost_totals": "an aggregate keyed by call status: settling an abandoned call moves its count and drops the empty bucket",
+	"event_outbox":                         "a settled event leaves the outbox; settlement is checked separately",
+	"invocation_program_publication_pages": "staged publication pages are removed once recovery commits the publication's provenance targets",
+	"llm_cost_totals":                      "an aggregate keyed by call status: settling an abandoned call moves its count and drops the empty bucket",
 }
 
 // bootVolatile are the rows every boot rewrites.
