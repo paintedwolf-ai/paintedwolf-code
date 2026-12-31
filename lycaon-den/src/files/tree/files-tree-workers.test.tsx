@@ -423,7 +423,7 @@ describe("FilesTree Workers section UI", () => {
       worker_workspaces: [readyWs],
     });
     let currentRev = "pr-1";
-    let currentDisclosures: SourceTreeIntent["disclosures"] = [];
+    let currentDisclosures: NonNullable<SourceTreeIntent["disclosures"]> = [];
     const buildView = (): SourceTreeView => ({
       kind: "tree",
       id: "view-1",
@@ -585,7 +585,7 @@ describe("FilesTree Workers section UI", () => {
       { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
     ];
     let currentWorkers: WorkerWorkspaceDescriptor[] = [wsA, wsBPreparing];
-    let currentDisclosures: SourceTreeIntent["disclosures"] = [];
+    let currentDisclosures: NonNullable<SourceTreeIntent["disclosures"]> = [];
     const fixture = createWorkerTreeFixture({
       roots: ROOTS,
       rows,

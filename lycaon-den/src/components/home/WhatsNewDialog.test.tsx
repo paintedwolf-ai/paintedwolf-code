@@ -102,7 +102,7 @@ describe("WhatsNewDialog", () => {
     openAppLink.mockClear();
     let resolveCopy!: () => void;
     writeClipboardText.mockImplementationOnce(
-      () => new Promise<void>((resolve) => { resolveCopy = resolve; }),
+      () => new Promise<undefined>((resolve) => { resolveCopy = () => resolve(undefined); }),
     );
     const { unmount } = render(() => (
       <WhatsNewDialog

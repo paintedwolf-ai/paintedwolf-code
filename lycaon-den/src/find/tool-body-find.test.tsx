@@ -24,7 +24,7 @@ import type {
   ActivitySpanEntry,
   DisplayTranscriptItem,
 } from "../chat/transcript/projection/transcript-item-model.ts";
-import { resolveCanonicalArtifactPlacements } from "../chat/visual/visual-artifact-canonical.ts";
+import { buildCanonicalArtifactPlacement } from "../chat/visual/visual-artifact-canonical.ts";
 import { clearTranscriptEntryMemory } from "../chat/transcript/presentation/transcript-entry.ts";
 import { setLycaonClientForTest } from "../platform/connection/app-connection.ts";
 import { stubClient } from "../test/client-fixture.ts";
@@ -296,7 +296,7 @@ describe("tool body find + collapsed reveal", () => {
             >
               <WorkerTranscriptList
                 items={items}
-                artifactPlacements={() => resolveCanonicalArtifactPlacements([])}
+                artifactPlacements={() => buildCanonicalArtifactPlacement([])}
                 sessionId="s-fold"
                 projectId="proj-1"
                 seamForItem={() => undefined}

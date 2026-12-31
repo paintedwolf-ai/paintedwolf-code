@@ -251,14 +251,8 @@ describe("line gutter — one column", () => {
   });
 
   it("severity reaches the paint, not just the shape", () => {
-    const levels: readonly FindingLineMark["level"][] = [
-      "critical",
-      "high",
-      "medium",
-      "low",
-      "info",
-    ];
-    const palette: Record<FindingLineMark["level"], { color: string; wash: string }> = {
+    const levels = ["critical", "high", "medium", "low", "info"] as const;
+    const palette: Record<(typeof levels)[number], { color: string; wash: string }> = {
       critical: { color: "rgb(201, 11, 21)", wash: "rgb(251, 211, 221)" },
       high: { color: "rgb(202, 22, 32)", wash: "rgb(252, 212, 222)" },
       medium: { color: "rgb(203, 33, 43)", wash: "rgb(253, 213, 223)" },
