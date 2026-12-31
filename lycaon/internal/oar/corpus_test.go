@@ -187,6 +187,12 @@ func TestFixtureMalformedExpectedValuesAreRefused(t *testing.T) {
 		})
 	}
 
+	t.Run("null expectation", func(t *testing.T) {
+		if _, err := decodeFixture([]byte(`{"id":"bad",` + baseRule + `,` + baseInput + `,"expected":null}`)); err == nil {
+			t.Fatal("a fixture that expects nothing was accepted")
+		}
+	})
+
 	t.Run("null error expectation", func(t *testing.T) {
 		badRule := `{"id":"bad-err","rule":{"spec_version":"1.0","id":"R","kind":"nonsense","on":"tool.pre_invoke","when":"true","effect":"block"},` + baseInput + `,"expected":{"error":null}}`
 		fx, decErr := decodeFixture([]byte(badRule))

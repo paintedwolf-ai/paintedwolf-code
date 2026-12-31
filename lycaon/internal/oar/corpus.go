@@ -188,6 +188,10 @@ func checkFixtureShape(raw []byte) error {
 			return fmt.Errorf("[OAR-CONF-13] fixture is missing %q", key)
 		}
 	}
+	var expected map[string]json.RawMessage
+	if err := json.Unmarshal(top["expected"], &expected); err != nil || expected == nil {
+		return fmt.Errorf("[OAR-CONF-13] fixture expected must be an object")
+	}
 	_, hasRule := top["rule"]
 	_, hasHints := top["hints"]
 	if !hasRule && !hasHints {
