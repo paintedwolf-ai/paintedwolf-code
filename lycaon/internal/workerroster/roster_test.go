@@ -166,7 +166,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 	testutil.FailErr(t, "build roster", err)
 
 	b := rowByName(t, roster, "builder")
-	if b.State != workerstate.Delivered || b.Result == nil || b.Result.Handle != "result-job-b1" || b.Result.Disposition != "open" {
+	if b.State != api.WorkerStateDelivered || b.Result == nil || b.Result.Handle != "result-job-b1" || b.Result.Disposition != "open" {
 		t.Fatalf("builder row = %+v", b)
 	}
 	if !slices.Equal(b.Changed.Shown, []string{"src/a.go"}) || !slices.Equal(b.Read.Shown, []string{"src/a.go", "src/b.go"}) {
@@ -176,7 +176,7 @@ func TestRosterRowsCarryStateResultQuestionAndPaths(t *testing.T) {
 		t.Fatalf("builder about = %q", b.About)
 	}
 	a := rowByName(t, roster, "asker")
-	if a.State != workerstate.Asking || a.Question != "Which parser?" {
+	if a.State != api.WorkerStateAsking || a.Question != "Which parser?" {
 		t.Fatalf("asker row = %+v", a)
 	}
 	if roster.Rows[0].Name != "asker" {

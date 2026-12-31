@@ -10,21 +10,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// State is what the roster shows for a worker.
-type State = api.WorkerState
-
-const (
-	Planned    = api.WorkerStatePlanned
-	Waiting    = api.WorkerStateWaiting
-	Working    = api.WorkerStateWorking
-	Asking     = api.WorkerStateAsking
-	Delivered  = api.WorkerStateDelivered
-	Idle       = api.WorkerStateIdle
-	Failed     = api.WorkerStateFailed
-	Recovering = api.WorkerStateRecovering
-	Closed     = api.WorkerStateClosed
-)
-
 // Reason qualifies a state. Working carries parked, approval and queued
 // reasons; the other states carry what put the worker there.
 type Reason string
@@ -121,7 +106,8 @@ type Facts struct {
 
 // View is a worker's derived state and what it admits.
 type View struct {
-	State  State
+	// State is what the roster shows for the worker.
+	State  api.WorkerState
 	Reason Reason
 	Ops    []Operation
 }
@@ -144,20 +130,20 @@ func Derive(f Facts) View {
 			ops = append(ops, changeOps(f)...)
 		}
 		ops = append(ops, OpHistory)
-		return View{State: Closed, Reason: reason, Ops: ops}
+		return View{State: api.WorkerStateClosed, Reason: reason, Ops: ops}
 	case f.Recovery != NoRecovery:
-		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
+		return View{State: api.WorkerStateRecovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:
-		return View{State: Planned, Ops: []Operation{OpStart, OpWithdraw, OpHistory}}
+		return View{State: api.WorkerStatePlanned, Ops: []Operation{OpStart, OpWithdraw, OpHistory}}
 	}
 	if r := f.Latest; r != nil && !r.Settled {
 		switch {
 		case r.Held:
-			return View{State: Waiting, Reason: ReasonPrerequisite, Ops: []Operation{OpWithdraw, OpHistory}}
+			return View{State: api.WorkerStateWaiting, Reason: ReasonPrerequisite, Ops: []Operation{OpWithdraw, OpHistory}}
 		case r.RunPaused:
-			return View{State: Waiting, Reason: ReasonRunPaused, Ops: []Operation{OpWithdraw, OpHistory}}
+			return View{State: api.WorkerStateWaiting, Reason: ReasonRunPaused, Ops: []Operation{OpWithdraw, OpHistory}}
 		case r.DecisionPending:
-			return View{State: Asking, Ops: []Operation{OpAnswer, OpCancel, OpHistory}}
+			return View{State: api.WorkerStateAsking, Ops: []Operation{OpAnswer, OpCancel, OpHistory}}
 		}
 		reason := ReasonNone
 		switch {
@@ -168,7 +154,7 @@ func Derive(f Facts) View {
 		case r.Queued:
 			reason = ReasonQueued
 		}
-		return View{State: Working, Reason: reason, Ops: []Operation{OpInstruct, OpCancel, OpHistory}}
+		return View{State: api.WorkerStateWorking, Reason: reason, Ops: []Operation{OpInstruct, OpCancel, OpHistory}}
 	}
 	changes := changeOps(f)
 	if r := f.Latest; r != nil && !r.Reported {
@@ -177,7 +163,7 @@ func Derive(f Facts) View {
 		if r.Unaccounted {
 			ops = append(ops, OpAccount)
 		}
-		return View{State: Failed, Reason: ReasonNoReport, Ops: append(ops, OpHistory)}
+		return View{State: api.WorkerStateFailed, Reason: ReasonNoReport, Ops: append(ops, OpHistory)}
 	}
 	if f.UnaccountedComplete || f.OpenChanges {
 		reason := ReasonChangesOpen
@@ -190,9 +176,9 @@ func Derive(f Facts) View {
 		if f.UnaccountedComplete {
 			ops = append(ops, OpAccount)
 		}
-		return View{State: Delivered, Reason: reason, Ops: append(ops, OpHistory)}
+		return View{State: api.WorkerStateDelivered, Reason: reason, Ops: append(ops, OpHistory)}
 	}
-	return View{State: Idle, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
+	return View{State: api.WorkerStateIdle, Ops: append([]Operation{OpInstruct}, append(changes, OpHistory)...)}
 }
 
 // changeOps are the operations on a worker's unlanded changes: open changes
@@ -225,7 +211,7 @@ func CheckAgentChange(v View, f Facts, fromWrite, toWrite bool) AgentChange {
 	switch {
 	case f.Role == RoleReviewer || f.Role == RolePlanned:
 		return AgentChangeSealed
-	case v.State == Working || !v.Admits(OpInstruct):
+	case v.State == api.WorkerStateWorking || !v.Admits(OpInstruct):
 		return AgentChangeBusy
 	case fromWrite && !toWrite && (f.OpenChanges || f.ShelvedChanges):
 		return AgentChangeOpenChanges

@@ -261,7 +261,7 @@ func verifyOverlayHandlesAndWithdraw(
 	testutil.FailErr(t, "withdraw planned workers on run stop", h.Workflows.Manager.Controls.Cleanup.Workers.WithdrawPlannedWorkersByRunID(ctx, run.ID))
 	reloaded, err := h.Workers.Records.Worker(ctx, actor, planned.WorkerID)
 	testutil.FailErr(t, "reload withdrawn planned leg", err)
-	if reloaded.ClosedAt == "" || workerstate.Derive(workerstate.Facts{Closed: reloaded.ClosedAt != "", Planned: true}).State != workerstate.Closed {
+	if reloaded.ClosedAt == "" || workerstate.Derive(workerstate.Facts{Closed: reloaded.ClosedAt != "", Planned: true}).State != api.WorkerStateClosed {
 		t.Fatalf("expected planned leg withdrawn and closed on run stop, got %+v", reloaded)
 	}
 }
