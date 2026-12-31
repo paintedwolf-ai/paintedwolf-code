@@ -37,6 +37,7 @@ vi.mock("../../home/idea-attachments.ts", async (importOriginal) => {
   };
 });
 
+import { ConfirmDestructiveHost } from "../ConfirmDestructiveDialog.tsx";
 import { HomeView } from "./HomeView.tsx";
 
 type Submitted = FrozenComposition & { mode: SessionMode };
@@ -403,17 +404,19 @@ describe("HomeView all projects list", () => {
   it("multi-selects and runs bulk star / delete", async () => {
     const onToggleStar = vi.fn();
     const onDelete = vi.fn();
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const summaries = [stubSummary(0), stubSummary(1), stubSummary(2)];
     const { getByTestId, queryByTestId, findByTestId } = render(() => (
-      <HomeView
-        summaries={summaries}
-        section="all"
-        registry={loaded(null)}
-        {...homeHandlers}
-        onToggleStar={onToggleStar}
-        onDelete={onDelete}
-      />
+      <>
+        <ConfirmDestructiveHost />
+        <HomeView
+          summaries={summaries}
+          section="all"
+          registry={loaded(null)}
+          {...homeHandlers}
+          onToggleStar={onToggleStar}
+          onDelete={onDelete}
+        />
+      </>
     ));
     expect(queryByTestId("home-list-toolbar")).toBeNull();
     fireEvent.click(getByTestId("project-list-select-p0"));
@@ -422,15 +425,29 @@ describe("HomeView all projects list", () => {
     fireEvent.click(getByTestId("home-list-bulk-star"));
     expect(onToggleStar).toHaveBeenCalledWith("p0", true);
     expect(onToggleStar).toHaveBeenCalledWith("p2", true);
-    fireEvent.click(getByTestId("home-list-overflow-trigger"));
-    // Overflow menu portals to document.body — query via screen.
-    fireEvent.click(await screen.findByTestId("home-list-bulk-delete"));
-    await vi.waitFor(() => {
-      expect(onDelete).toHaveBeenCalledWith("p0", { confirmed: true });
-      expect(onDelete).toHaveBeenCalledWith("p2", { confirmed: true });
-    });
-    expect(onDelete).not.toHaveBeenCalledWith("p1");
-    confirmSpy.mockRestore();
+    const askToDelete = async () => {
+      fireEvent.click(getByTestId("home-list-overflow-trigger"));
+      // Overflow menu portals to document.body — query via screen.
+      fireEvent.click(await screen.findByTestId("home-list-bulk-delete"));
+      await screen.findByTestId("confirm-destructive-dialog");
+    };
+    const checked = (id: string) => (getByTestId(`project-list-select-${id}`) as HTMLInputElement).checked;
+
+    await askToDelete();
+    fireEvent.click(screen.getByTestId("confirm-destructive-cancel"));
+    await vi.waitFor(() => expect(screen.queryByTestId("confirm-destructive-dialog")).toBeNull());
+    expect(onDelete).not.toHaveBeenCalled();
+    expect([checked("p0"), checked("p2")]).toEqual([true, true]);
+
+    // A project selected while the question is open was not part of it.
+    await askToDelete();
+    fireEvent.click(getByTestId("project-list-select-p1"));
+    flush();
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("confirm-destructive-ok"));
+    await vi.waitFor(() => expect(onDelete).toHaveBeenCalled());
+    expect(onDelete.mock.calls).toEqual([["p0", { confirmed: true }], ["p2", { confirmed: true }]]);
+    await vi.waitFor(() => expect([checked("p0"), checked("p1"), checked("p2")]).toEqual([false, true, false]));
   });
 
   it("triggers deletion for a single project without preliminary modal", () => {
