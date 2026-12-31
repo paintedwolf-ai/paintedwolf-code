@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/profiles"
@@ -76,14 +77,14 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, checkpointSessions.DB(), sid, testdbseed.DefaultProjectID, checkpointRoot)
 	checkpoints := sessioncheckpoint.New(t.TempDir(), checkpointRoot, checkpointSessions.Checkpoints)
 	testutil.FailErr(t, "open checkpoint capture", m.Chats.Captures.Capture.Open(t.Context(), checkpoints, sid, "anchor"))
-	m.Promotion.SetMergeReconcilePaths(sid, []string{"a.go"})
+	root := t.TempDir()
+	m.Promotion.SetMergeReconcilePaths(sid, "job", []sandbox.ReconcilePath{{Root: root, Rel: "a.go"}})
 	calibrationSession := &api.Session{ID: sid}
 	providerID, model := m.Runner.History.Model(t.Context(), calibrationSession)
 	m.Runner.History.ObserveTokens(sid, providerID, model, 150, 100)
 	if !m.Runner.History.Calibration(t.Context(), calibrationSession).Calibrated() {
 		t.Fatal("missing calibration before disposal")
 	}
-	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
 	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
@@ -109,11 +110,10 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	held := map[string]func() bool{
 		"progressClosureExpect": func() bool { _, ok := m.Coordinator.ProgressClosure.Baseline(sid); return ok },
 		"coordinatorBatchTurn":  func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
-		"mergeReconcile":        func() bool { return m.Promotion.Allowed(sid, "a.go") },
+		"mergeReconcile":        func() bool { return len(m.Promotion.Conflicts(sid, root, "a.go")) > 0 },
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},
-		"promotePathStatus": func() bool { return len(m.Promotion.PromotePathBoardLines(sid)) > 0 },
 	}
 	for name, stillThere := range held {
 		if stillThere() {

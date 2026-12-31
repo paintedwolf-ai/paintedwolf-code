@@ -418,7 +418,7 @@ func testDamagedRound(t *testing.T, damage string) {
 						t.Errorf("receipt count: %d", report.ReceiptCount)
 					}
 				}
-				released, err := q.store.releaseBranch(t.Context(), task.ID, true, f.manager)
+				released, err := branchDisposal{store: q.store, workspaces: f.manager}.releaseBranch(t.Context(), task.ID, true)
 				if path != "cancel with edits" {
 					if err != nil || !released {
 						t.Fatalf("clean aborted job: %v %v", released, err)

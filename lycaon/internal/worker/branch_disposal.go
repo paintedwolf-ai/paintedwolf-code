@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -47,8 +48,17 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask, proof *recove
 	return err
 }
 
-func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, manager WorkerWorkspaceManager) (bool, error) {
-	row, err := s.queries.GetWorkerJob(ctx, id)
+// branchDisposal removes worker folders whose work needs them no longer, and
+// ends what results say about the changes such a folder held.
+type branchDisposal struct {
+	store      *SQLStore
+	workspaces WorkerWorkspaceManager
+}
+
+// releaseBranch gives up a finished job's hold on its folder. empty accepts a
+// job that ended without changes.
+func (d branchDisposal) releaseBranch(ctx context.Context, id string, empty bool) (bool, error) {
+	row, err := d.store.queries.GetWorkerJob(ctx, id)
 	if err != nil || row.WorkspaceRelpath.String == "" {
 		return false, err
 	}
@@ -56,7 +66,7 @@ func (s *SQLStore) releaseBranch(ctx context.Context, id string, empty bool, man
 	if !api.WorkerStatus(row.Status).IsTerminal() || !(disposedResult(status) || empty && (status == api.WorkerMergeStatusAborted || status == "")) {
 		return false, fmt.Errorf("worker %s has no bound final result", id)
 	}
-	return releaseFolder(ctx, s, manager, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
+	return d.releaseFolder(ctx, row, db.ListReferencedWorkerBranchesRow{Folder: row.WorkspaceRelpath.String})
 }
 
 // A successful read-only review has no write survey. For a writer,
@@ -88,7 +98,7 @@ func cleanRound(row db.WorkerJobs, review bool) (bool, error) {
 
 // closedWorkerOwner identifies a closed worker's unpublished workspace that must
 // be moved into the recovery folder under the exclusive removal lock.
-func closedWorkerOwner(ctx context.Context, s *SQLStore, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, task *api.WorkerTask, round workerrecords.Round, roundFound bool) (*api.WorkerTask, bool, error) {
+func (d branchDisposal) closedWorkerOwner(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, task *api.WorkerTask, round workerrecords.Round, roundFound bool) (*api.WorkerTask, bool, error) {
 	if row.ID != "" {
 		if !row.ResultJson.Valid || row.ResultJson.String == "" {
 			return nil, false, nil
@@ -100,7 +110,7 @@ func closedWorkerOwner(ctx context.Context, s *SQLStore, row db.WorkerJobs, ref 
 		if result.ChangeReport == nil || result.ChangeReport.ChangesInWorkspace == "" || !roundFound || round.WorkerID == "" {
 			return nil, false, nil
 		}
-		wRow, err := s.queries.GetWorker(ctx, round.WorkerID)
+		wRow, err := d.store.queries.GetWorker(ctx, round.WorkerID)
 		if err != nil {
 			return nil, false, errors.Join(workspace.ErrBranchRetained, err)
 		}
@@ -112,7 +122,7 @@ func closedWorkerOwner(ctx context.Context, s *SQLStore, row db.WorkerJobs, ref 
 	if ref.Retired == 0 {
 		return nil, false, nil
 	}
-	wsJobs, err := s.queries.ListWorkerJobsWithChangesInWorkspace(ctx, filepath.Base(filepath.Clean(ref.Folder)))
+	wsJobs, err := d.store.queries.ListWorkerJobsWithChangesInWorkspace(ctx, filepath.Base(filepath.Clean(ref.Folder)))
 	if err != nil {
 		return nil, false, err
 	}
@@ -123,7 +133,7 @@ func closedWorkerOwner(ctx context.Context, s *SQLStore, row db.WorkerJobs, ref 
 	// baseline-backed folders pick the job that recorded the folder's baseline.
 	var owner *api.WorkerTask
 	for _, jobID := range wsJobs {
-		candidate, ok := s.getTask(ctx, jobID)
+		candidate, ok := d.store.getTask(ctx, jobID)
 		if !ok || candidate == nil {
 			continue
 		}
@@ -144,8 +154,8 @@ func closedWorkerOwner(ctx context.Context, s *SQLStore, row db.WorkerJobs, ref 
 
 // Only the final holder needs the disk. The transaction rechecks whether
 // another reference remains before committing either kind of release.
-func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceManager, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
-	refs, err := workerrecords.BranchReferences(ctx, s.queries)
+func (d branchDisposal) releaseFolder(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow) (bool, error) {
+	refs, err := workerrecords.BranchReferences(ctx, d.store.queries)
 	if err != nil {
 		return false, err
 	}
@@ -160,7 +170,7 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 	}
 	var task *api.WorkerTask
 	if row.ID != "" {
-		task, err = s.jobs.FromRow(ctx, s.db, row)
+		task, err = d.store.jobs.FromRow(ctx, d.store.db, row)
 		if err != nil {
 			return false, err
 		}
@@ -169,12 +179,12 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 	var round workerrecords.Round
 	var roundFound bool
 	if empty {
-		round, roundFound, err = workerrecords.New(s.db).RoundByJob(ctx, row.ID)
+		round, roundFound, err = workerrecords.New(d.store.db).RoundByJob(ctx, row.ID)
 		if err != nil {
 			return false, err
 		}
 	}
-	closedOwner, closedWorkspace, err := closedWorkerOwner(ctx, s, row, ref, task, round, roundFound)
+	closedOwner, closedWorkspace, err := d.closedWorkerOwner(ctx, row, ref, task, round, roundFound)
 	if err != nil {
 		return false, err
 	}
@@ -211,12 +221,12 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 		}
 	}
 	commit := func(amendRemoved bool, retainedRec *recovery.InterruptedWorkingRecord) (bool, error) {
-		return s.releaseVerifiedBranch(ctx, row, ref, holders == 1, amendRemoved, retainedRec)
+		return d.releaseVerifiedBranch(ctx, row, ref, holders == 1, amendRemoved, retainedRec)
 	}
 	if holders > 1 {
 		return commit(false, nil)
 	}
-	stateRoot, err := s.jobs.DataDir()
+	stateRoot, err := d.store.jobs.DataDir()
 	if err != nil {
 		return false, err
 	}
@@ -227,7 +237,7 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 			task = &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}}
 		}
 	}
-	if manager == nil {
+	if d.workspaces == nil {
 		return false, &workspace.SettlementError{Err: errors.New("worker workspace manager unavailable")}
 	}
 	root := task.WorkspaceRoot
@@ -238,7 +248,7 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 	}
 	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
 		if closedWorkspace {
-			retainer, ok := manager.(CanceledWorkRetainer)
+			retainer, ok := d.workspaces.(CanceledWorkRetainer)
 			if !ok {
 				return false, workspace.ErrBranchRetained
 			}
@@ -264,11 +274,11 @@ func releaseFolder(ctx context.Context, s *SQLStore, manager WorkerWorkspaceMana
 		}
 		return commit(closedWorkspace, nil)
 	}
-	err = manager.DestroyWorkerWorkspace(ctx, binding)
+	err = d.workspaces.DestroyWorkerWorkspace(ctx, binding)
 	return err == nil || isOnlyWriteLoss(err), err
 }
 
-func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, sole, amendRemoved bool, retainedRec *recovery.InterruptedWorkingRecord) (bool, error) {
+func (d branchDisposal) releaseVerifiedBranch(ctx context.Context, row db.WorkerJobs, ref db.ListReferencedWorkerBranchesRow, sole, amendRemoved bool, retainedRec *recovery.InterruptedWorkingRecord) (bool, error) {
 	id := row.ID
 	var last bool
 	commit := func(q *db.Queries, tx *sql.Tx) error {
@@ -293,20 +303,52 @@ func (s *SQLStore) releaseVerifiedBranch(ctx context.Context, row db.WorkerJobs,
 			return err
 		}
 		if last && amendRemoved {
-			if err := s.amendRemovedWorkspaceChangesTx(ctx, tx, ref.Folder, retainedRec); err != nil {
+			if err := d.amendRemovedWorkspaceChangesTx(ctx, tx, ref.Folder, retainedRec); err != nil {
 				return err
 			}
 		}
 		if id != "" {
-			return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id)
+			return d.store.emitJobTx(ctx, tx, id)
 		}
 		return nil
 	}
-	err := s.inTx(ctx, commit)
+	err := d.store.inTx(ctx, commit)
 	if err == nil && (id != "" || (last && amendRemoved)) {
-		s.notify()
+		d.store.notify()
 	}
 	return last, err
+}
+
+// amendRemovedWorkspaceChangesTx updates results that named workspaceRoot when
+// that folder is removed, recording the recovery folder only when rec holds
+// preserved bytes.
+func (d branchDisposal) amendRemovedWorkspaceChangesTx(ctx context.Context, tx *sql.Tx, workspaceRoot string, rec *recovery.InterruptedWorkingRecord) error {
+	name := filepath.Base(filepath.Clean(workspaceRoot))
+	q := d.store.queries.WithTx(tx)
+	jobs, err := q.ListWorkerJobsWithChangesInWorkspace(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find results with changes in workspace %s: %w", name, err)
+	}
+	for _, id := range jobs {
+		if _, err := amendResultTx(ctx, q, id, func(result *api.WorkerResult) bool {
+			result.ChangeReport.ChangesInWorkspace = ""
+			if rec != nil {
+				result.ChangeReport.ChangesInRecoveryFolder = true
+				for _, p := range rec.AffectedPaths {
+					if p.Rel != "" && !slices.Contains(result.ChangeReport.ChangedPaths, p.Rel) {
+						result.ChangeReport.ChangedPaths = append(result.ChangeReport.ChangedPaths, p.Rel)
+					}
+				}
+			}
+			return true
+		}); err != nil {
+			return err
+		}
+		if err := d.store.emitJobTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReleaseDisposedBranches finishes interrupted cleanups, including jobs
@@ -316,9 +358,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 	if err != nil {
 		return 0, err
 	}
-	b.mu.Lock()
-	manager := b.workerWorkspace
-	b.mu.Unlock()
+	disposal := branchDisposal{store: b.store, workspaces: b.workspaces()}
 	var blocked []error
 	removed := 0
 	record := func(gone bool, err error, id string) {
@@ -353,7 +393,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 		if !empty && !disposedResult(status) {
 			continue
 		}
-		gone, err := b.store.releaseBranch(ctx, row.ID, empty, manager)
+		gone, err := disposal.releaseBranch(ctx, row.ID, empty)
 		record(gone, err, row.ID)
 	}
 	for _, ref := range refs {
@@ -361,7 +401,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) (int, error
 			return removed, errors.Join(append(blocked, err)...)
 		}
 		if ref.Retired != 0 {
-			gone, err := releaseFolder(ctx, b.store, manager, db.WorkerJobs{}, ref)
+			gone, err := disposal.releaseFolder(ctx, db.WorkerJobs{}, ref)
 			record(gone, err, ref.LaneWorker)
 		}
 	}

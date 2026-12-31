@@ -169,7 +169,7 @@ func ExecuteFailureCode(err error) string {
 	}
 	var unreadable *workspace.BranchUnreadableError
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) ||
-		errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, workerworkspace.ErrTaskUnavailable) || errors.Is(err, workerworkspace.ErrTaskUnread) {
+		errors.Is(err, ErrWorkerBranchUnread) || errors.Is(err, errRoundStartUnread) || errors.Is(err, workerworkspace.ErrTaskUnavailable) || errors.Is(err, workerworkspace.ErrTaskUnread) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -308,8 +308,10 @@ func executionErrorRetryable(err error) bool {
 
 // WorkersConfig configures the local worker poller and executor instance.
 type WorkersConfig struct {
-	Wait   workeroutcomes.WaitReports `yaml:"wait"`
-	Poller struct {
+	Wait              workeroutcomes.WaitReports `yaml:"wait"`
+	UnreadableChanges string                     `yaml:"unreadable_changes"`
+	OverlapGuidance   string                     `yaml:"overlap_guidance"`
+	Poller            struct {
 		MaxConcurrency        int `yaml:"max_concurrency"`
 		MaintenanceIntervalMs int `yaml:"maintenance_interval_ms"`
 	} `yaml:"poller"`
@@ -368,6 +370,12 @@ func LoadWorkersConfig() (WorkersConfig, error) {
 		if strings.TrimSpace(report) == "" {
 			return WorkersConfig{}, fmt.Errorf("workers config requires all wait reports")
 		}
+	}
+	if strings.TrimSpace(cfg.UnreadableChanges) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing unreadable_changes in workers config")
+	}
+	if strings.TrimSpace(cfg.OverlapGuidance) == "" {
+		return WorkersConfig{}, fmt.Errorf("missing overlap_guidance in workers config")
 	}
 	if cfg.Poller.MaxConcurrency <= 0 {
 		cfg.Poller.MaxConcurrency = spawn.MaxInFlightTaskWorkers

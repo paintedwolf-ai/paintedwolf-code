@@ -43,8 +43,8 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
-	// LaneLost reports a held lane whose tree is gone and that nothing can
-	// rebuild, as a mounted one stopped before it published is.
+	// LaneLost reports a held lane whose tree is gone, as a mounted one is
+	// after its round stops. The next round gets a new lane from what it held.
 	LaneLost bool
 	// Generation is the lane binding these facts were read at.
 	Generation int64
@@ -61,10 +61,8 @@ type Facts struct {
 	// LastResultID names the latest settled result that has changes, which a
 	// refresh or reset follows.
 	LastResultID string
-	// UndoneAt is when a rewind last undid a landing of this worker.
-	UndoneAt string
-	// LaneUndone reports a lane prepared before that rewind which holds no
-	// result of its own, so its files still show the undone landing.
+	// LaneUndone reports a lane that holds no result of its own and was
+	// prepared before a rewind undid a landing, which its files still show.
 	LaneUndone bool
 	// PromotionUnsettled reports a landing that is applying or failed
 	// without its recovery finishing.

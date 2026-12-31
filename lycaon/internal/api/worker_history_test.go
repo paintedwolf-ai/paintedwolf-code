@@ -178,16 +178,20 @@ func TestGetWorkerHistoryValidatesQueryAndScope(t *testing.T) {
 	}
 }
 
+func completeHistoryResult(private wire.WorkerChangeReport) *wire.WorkerResult {
+	return &wire.WorkerResult{
+		Status:           "complete",
+		ChangeReport:     &private,
+		CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
+	}
+}
+
 func (e *workerHistoryTestEnv) enqueueHistoryJob(t *testing.T, jobID string, status wire.WorkerStatus, private wire.WorkerChangeReport) {
 	ctx := t.Context()
 	t.Helper()
 	var res *wire.WorkerResult
 	if status == wire.WorkerStatusComplete {
-		res = &wire.WorkerResult{
-			Status:           "complete",
-			ChangeReport:     &private,
-			CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
-		}
+		res = completeHistoryResult(private)
 	}
 	_, err := e.queue.Enqueue(ctx, wire.WorkerTask{
 		ID:              jobID,
@@ -204,12 +208,16 @@ func (e *workerHistoryTestEnv) enqueueHistoryJob(t *testing.T, jobID string, sta
 	testutil.FailErr(t, "enqueue "+jobID, err)
 }
 
-func (e *workerHistoryTestEnv) settleHistoryRound(t *testing.T, jobID, resultID, checkpointID string) {
+func (e *workerHistoryTestEnv) settleHistoryRound(t *testing.T, jobID, resultID, checkpointID string, private wire.WorkerChangeReport) {
 	ctx := t.Context()
 	t.Helper()
 	now := timelayout.Format(time.Now().UTC())
 	_, err := e.sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, resultID, jobID, now)
 	testutil.FailErr(t, "insert result "+resultID, err)
+	raw, err := json.Marshal(completeHistoryResult(private))
+	testutil.FailErr(t, "encode result "+resultID, err)
+	_, err = e.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', result_json = ? WHERE id = ?`, string(raw), jobID)
+	testutil.FailErr(t, "complete "+jobID, err)
 	_, err = db.New(e.sqlDB).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
 		SettledAt:    db.NullString(now),
 		CheckpointID: checkpointID,
@@ -343,7 +351,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round 1", err)
-	env.settleHistoryRound(t, job1, res1, "cp-1")
+	env.settleHistoryRound(t, job1, res1, "cp-1", private)
 	_, err = env.records.SetChange(ctx, coord, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
 		State:        workerrecords.ChangeShelved,
 		ShelveReason: "defer until API freeze",
@@ -363,7 +371,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	env.settleMessages(t, child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: started2.InstructionSeq}}}, "resp-r2")
 	notApplied, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-late"}, created.WorkerID, workerrecords.MessageSpec{Body: "Late note arriving as round 2 settled"})
 	testutil.FailErr(t, "append late instruction", err)
-	env.settleHistoryRound(t, job2, res2, "")
+	env.settleHistoryRound(t, job2, res2, "", private)
 
 	job3 := uuid.NewString()
 	env.enqueueHistoryJob(t, job3, wire.WorkerStatusRunning, private)

@@ -102,6 +102,9 @@ func (f resultFacts) standing() ResultStanding {
 		return StandingNeedsCoordinator
 	case api.WorkerCarriesOn(f.nextRound, f.nextRefused):
 		return StandingContinues
+	case f.nextRefused != "":
+		// An instruction or part the worker was to go on with was turned down.
+		return StandingNeedsCoordinator
 	case f.jobStatus == api.WorkerStatusCanceled || (f.jobStatus != api.WorkerStatusFailed && f.status == api.WorkerSummaryStatusCanceled):
 		return StandingStopped
 	case f.finishedAssignment():

@@ -492,7 +492,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 						// Mandatory retention ran without surveying this round.
 						kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
 					}
-				} else if paths, ok := q.Branches.recoveredWorkPaths(task.ID); ok {
+				} else if paths, ok := q.Branches.recoveredWorkPaths(task); ok {
 					kept.inRecoveryFolder = true
 					kept.changes.Paths = paths
 					kept.changes.observed = true
@@ -558,6 +558,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return err
 	}
 	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
+	stopped.NextRound, stopped.NextRefused = int(next.nextRound), next.nextRefused
 	if result != nil {
 		*result = stopped
 	}

@@ -397,11 +397,7 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 				f.touches[jobID] = []string{"recent/round45.go"}
 			}
 		}
-		cp := ""
-		if i == 45 {
-			cp = "cp-lh-45"
-		}
-		f.settle(t, longW, jobID, cp, nil)
+		f.settle(t, longW, jobID, "", nil)
 		if i < 45 {
 			_, _ = f.records.AccountResult(t.Context(), f.coord, workerrecords.Op{ID: fmt.Sprintf("acct-lh-%02d", i)}, "result-"+jobID)
 		}
@@ -459,25 +455,30 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if len(tmplRows) != workerroster.MaxRows || omitted != 50-workerroster.MaxRows {
 		t.Fatalf("template rows=%d omitted=%d", len(tmplRows), omitted)
 	}
-	latestMap, err := f.source.LatestResults(t.Context(), "coord")
-	testutil.FailErr(t, "latest results", err)
-	if latestMap["job-lh-45"].Worker != "long-history" {
-		t.Fatalf("latest results missing long-history: %+v", latestMap)
+	var tasks []api.WorkerTask
+	for _, job := range f.jobs {
+		tasks = append(tasks, *job)
+	}
+	plan, err := f.source.MergePlan(t.Context(), "coord", tasks)
+	testutil.FailErr(t, "open results", err)
+	for _, e := range plan.Entries {
+		if e.Worker == "long-history" {
+			t.Fatalf("no-change history appeared as pending: %+v", e)
+		}
 	}
 }
 
-// A change stays available to land until it is landed or rejected. Shelving it
-// or closing its worker decides nothing about it.
-func TestLatestResultsKeepEveryUndecidedChange(t *testing.T) {
+// Closing a worker decides nothing about its changes. Setting them aside or rejecting them does.
+func TestOpenResultsKeepEveryUndecidedChange(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change string
 		closed bool
 		listed bool
 	}{
 		"open":             {listed: true},
-		"shelved":          {change: workerrecords.ChangeShelved, listed: true},
+		"shelved":          {change: workerrecords.ChangeShelved},
 		"closed":           {closed: true, listed: true},
-		"shelved, closed":  {change: workerrecords.ChangeShelved, closed: true, listed: true},
+		"shelved, closed":  {change: workerrecords.ChangeShelved, closed: true},
 		"rejected":         {change: workerrecords.ChangeRejected},
 		"rejected, closed": {change: workerrecords.ChangeRejected, closed: true},
 	} {
@@ -498,10 +499,10 @@ func TestLatestResultsKeepEveryUndecidedChange(t *testing.T) {
 				_, err := f.records.Close(t.Context(), f.coord, workerrecords.Op{ID: "close"}, workerID, workerrecords.CloseWithdrawn)
 				testutil.FailErr(t, "close", err)
 			}
-			latest, err := f.source.LatestResults(t.Context(), "coord")
-			testutil.FailErr(t, "latest results", err)
-			if got, ok := latest["job"]; ok != tc.listed || ok && !got.CanPromote {
-				t.Fatalf("latest result = %+v (listed %t), want listed %t", got, ok, tc.listed)
+			results, err := f.source.LatestResults(t.Context(), "coord", []api.WorkerTask{*f.jobs["job"]}, "")
+			testutil.FailErr(t, "open results", err)
+			if listed := len(results) == 1 && results[0].Handle == "result-job"; listed != tc.listed || len(results) > 1 {
+				t.Fatalf("open results = %+v, want listed %t", results, tc.listed)
 			}
 		})
 	}

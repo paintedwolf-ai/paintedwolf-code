@@ -23,7 +23,7 @@ func TestClaimDamageStaysWithItsWorker(t *testing.T) {
 	journal.BackingDir = fx.prepareRequest(journal.ViewID).BackingDir
 	testutil.FailErr(t, "keep disconnected storage", fx.coord.SaveWorkerJournal(journal))
 	if working, err := layeredfs.ReadWorkingChanges(journal.BackingDir); err != nil || len(working.Changes) != 1 {
-		t.Fatalf("disconnected view = %v, %v", changes, err)
+		t.Fatalf("disconnected view = %+v, %v", working, err)
 	}
 	path := filepath.Join(fx.baseDir, "recovery", "retention", "claim-cp-cp-held.json")
 	raw, err := os.ReadFile(path)

@@ -107,59 +107,6 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 	return workerrecords.Round{}, false
 }
 
-// LatestOpenChange finds w's newest settled round whose file changes are open
-// and derives whether workerstate.DeriveResult currently admits promoting it.
-// Rounds already disposed in worker_result_dispositions are skipped without
-// reading their jobs, and scanning stops as soon as the latest open change is
-// found.
-func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (workerrecords.Round, bool, bool, error) {
-	rounds, err := r.Records.Rounds(ctx, actor, w.ID)
-	if err != nil {
-		return workerrecords.Round{}, false, false, err
-	}
-	if len(rounds) == 0 {
-		return workerrecords.Round{}, false, false, nil
-	}
-	dispositions, err := r.Records.Dispositions(ctx, actor, w.ID)
-	if err != nil {
-		return workerrecords.Round{}, false, false, err
-	}
-	dispByResult := make(map[string]workerrecords.Disposition, len(dispositions))
-	for _, d := range dispositions {
-		dispByResult[d.ResultID] = d
-	}
-	for i := len(rounds) - 1; i >= 0; i-- {
-		round := rounds[i]
-		if round.SettledAt == "" || round.ResultID == "" {
-			continue
-		}
-		d := dispByResult[round.ResultID]
-		// If the recorded disposition already settled the change, skip reading its job.
-		rc := workerstate.RoundChange(workerstate.RoundChangeFacts{HasCheckpoint: true, ChangeState: d.ChangeState})
-		if rc != workerstate.ResultChangeOpen && rc != workerstate.ResultChangeShelved {
-			continue
-		}
-		rf, err := r.resultFactsForRound(ctx, rounds, dispByResult, i, false)
-		if err != nil {
-			return workerrecords.Round{}, false, false, err
-		}
-		if rf.Change != workerstate.ResultChangeOpen && rf.Change != workerstate.ResultChangeShelved {
-			continue
-		}
-		facts := workerstate.Facts{
-			SessionUnusable: w.ChildSessionID == "",
-		}
-		if r.Readiness != nil {
-			if facts.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
-				return workerrecords.Round{}, false, false, err
-			}
-		}
-		ops := workerstate.DeriveResult(facts, rf)
-		return round, slices.Contains(ops, workerstate.OpPromote), true, nil
-	}
-	return workerrecords.Round{}, false, false, nil
-}
-
 // Read derives one worker's state.
 func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (Snapshot, error) {
 	snap, err := r.ReadBounded(ctx, actor, w, 0)
