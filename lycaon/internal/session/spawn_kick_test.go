@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -50,6 +51,39 @@ func (r *recordingKickPromptEngine) RenderKick(ctx context.Context, reader promp
 		}
 	}
 	return r.PromptTemplateEngine.RenderKick(ctx, reader, name, data)
+}
+
+// A spawn first renders the task text for the worker it is about to create.
+// That text must not use up a turn of the pool.
+func TestSpawnedWorkersAlternateOverThePool(t *testing.T) {
+	policy := policytest.New(t, llm.ModelPolicy{
+		Coordinator: llm.ModelRef{ProviderID: "coordinator", Model: "coordinator-model"},
+		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionRoundRobin, Models: []llm.ModelRef{
+			{ProviderID: "first-provider", Model: "first-model"},
+			{ProviderID: "second-provider", Model: "second-model"},
+		}},
+	})
+	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{
+		Client:   llm.NewMockProvider(&llm.MockConfig{}),
+		Provider: &llm.Service{Policy: policy, Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy)},
+		Limits:   settings.DefaultSessionLimits(),
+	}, toolstest.NewRegistry())
+	agents := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agents", orchestration.LoadRequiredAgentRegistry(t.Context(), agents))
+	mgr.Profiles.SetAgentRegistry(agents)
+	wirePromptTestManager(t, mgr)
+	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+	parent, err := mgr.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	testutil.FailErr(t, "create parent", err)
+	for i, want := range []string{"first-model", "second-model", "first-model", "second-model"} {
+		_, err := mgr.Workers.WorkerRequestReader(t.Context(), parent.ID, "", orchestration.ProfileImplementer)
+		testutil.FailErr(t, "project the uncreated worker", err)
+		child, err := mgr.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "inspect the fixture"})
+		testutil.FailErr(t, "spawn worker", err)
+		if child.Model != want {
+			t.Fatalf("worker %d got model %q, want %q", i, child.Model, want)
+		}
+	}
 }
 
 func TestSpawnChildInjectsWorkerKick(t *testing.T) {
