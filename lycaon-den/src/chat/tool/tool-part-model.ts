@@ -402,7 +402,6 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host === "::1" ||
       host === "[::1]" ||
       host.endsWith(".localhost") ||
-      host.endsWith(".local") ||
       /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host)
     );
   } catch {
