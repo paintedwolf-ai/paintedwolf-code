@@ -67,13 +67,14 @@ export function ProvidersSettingsPanel(props: Props) {
     setSavingPolicy(true);
     props.settingsStore.actions.setError(undefined);
     let caught: unknown;
+    const answer = props.settingsStore.capture();
     let failed = false;
     await writer.run({
       setting: "Model policy",
       write: ({ client: c }) => c.updateModelPolicySettings(next),
       isCancelled: () => propagateError,
       onSuccess: (updated) => {
-        props.settingsStore.actions.setModelPolicy(updated, undefined);
+        answer.setModelPolicy(updated, undefined);
       },
       onError: (err) => {
         if (propagateError) {

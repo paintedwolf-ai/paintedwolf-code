@@ -75,15 +75,21 @@ export function EditReviewSettingsPanel(props: Props) {
       const scope = activeScope();
       const review = storedReview();
       return scope && review
-        ? { scope, value: ownedRulesOf(review), revision: review.revision }
+        ? {
+            scope,
+            value: ownedRulesOf(review),
+            revision: review.revision,
+            read: props.settingsStore.state.reads?.review ?? 0,
+          }
         : undefined;
     },
     save: async ({ scope, value, revision }): Promise<SettingsSaveOutcome<ContentReviewRule[]>> => {
       let refreshed: ReviewSettingsResponse | undefined;
       const onScreen = () => writer.isMounted() && draft.isActive(scope);
+      const captured = props.settingsStore.capture();
       const publish = (review: ReviewSettingsResponse) => {
         if (draft.isActive(scope) || storeHolds(scope)) {
-          props.settingsStore.actions.setReview(review, scope.projectId);
+          captured.setReview(review, scope.projectId);
         }
       };
       if (onScreen()) props.settingsStore.actions.setError(undefined);

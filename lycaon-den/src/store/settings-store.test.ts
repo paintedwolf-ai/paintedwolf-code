@@ -13,6 +13,7 @@ import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-a
 import type {
   ApprovalConfigResponse,
   ModelPolicy,
+  ReviewSettingsResponse,
   SettingsLimitsResponse,
   SettingsPricingResponse,
 } from "../api/types.ts";
@@ -57,6 +58,31 @@ describe("scoped settings projections", () => {
     } finally {
       dispose();
     }
+  });
+
+  it("keeps what the host was read for during a save over the save's older answer", async () => {
+    const store = createSettingsStore();
+    const review = (revision: string): ReviewSettingsResponse => ({
+      scope: "project",
+      review_paths: [],
+      owned_review_paths: [],
+      inherited_review_paths: [],
+      revision,
+      merged_from: ["project"],
+    });
+    store.actions.setReview(review("before"), "project");
+
+    const overtaken = store.capture();
+    await store.load({}, "edit-review", async () => ({ review: review("other window"), reviewProjectId: "project" }));
+    overtaken.setReview(review("save"), "project");
+    expect(store.state.review?.revision).toBe("other window");
+
+    // Saves that overlap only each other store their answers in the order they arrive.
+    const first = store.capture();
+    const second = store.capture();
+    first.setReview(review("first"), "project");
+    second.setReview(review("second"), "project");
+    expect(store.state.review?.revision).toBe("second");
   });
 
   it("settles unresolved project scope as a retryable panel error", async () => {

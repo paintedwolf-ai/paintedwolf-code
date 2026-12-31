@@ -113,8 +113,10 @@ export function CostSourcesPanel(props: Props) {
     const token = saveState.saveOp.begin();
     setNeedsSource(false);
     clearOwnError(saveState, "lastError");
-    props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
+    // A choice not yet saved is no host read, so it does not outdate a running refresh.
+    props.settingsStore.capture().setPricing(withPendingPricing(cur, next));
     saveState.saves = saveState.saves.then(async () => {
+      const answer = props.settingsStore.capture();
       await writer.run({
         setting: "Pricing source",
         isSuperseded: () => !token.isCurrent(),
@@ -122,13 +124,13 @@ export function CostSourcesPanel(props: Props) {
         onSuccess: (updated) => {
           saveState.confirmed = structuredClone(updated);
           if (token.isCurrent()) {
-            props.settingsStore.actions.setPricing(updated);
+            answer.setPricing(updated);
             clearOwnError(saveState, "lastError");
           }
         },
         rollback: () => {
           if (token.isCurrent() && saveState.confirmed) {
-            props.settingsStore.actions.setPricing(saveState.confirmed);
+            answer.setPricing(saveState.confirmed);
           }
         },
         onFinally: () => {
@@ -170,6 +172,7 @@ export function CostSourcesPanel(props: Props) {
     clearOwnError(saveState, "refreshError");
     // Refreshes and choices answer with the same source rows, so they run in one order.
     saveState.saves = saveState.saves.then(async () => {
+      const answer = props.settingsStore.capture();
       await writer.run({
         setting: "Pricing source refresh",
         write: ({ client: c }) => c.refreshPricingSource(id),
@@ -181,7 +184,7 @@ export function CostSourcesPanel(props: Props) {
           // A later choice that fails goes back to the confirmed state; keep the new row there too.
           if (saveState.confirmed) saveState.confirmed = withMeta(saveState.confirmed, meta);
           const cur = pricing();
-          if (cur) props.settingsStore.actions.setPricing(withMeta(snapshot(cur), meta));
+          if (cur) answer.setPricing(withMeta(snapshot(cur), meta));
         },
         onFinally: () => {
           setRefreshingId((cur) => (cur === id ? undefined : cur));
