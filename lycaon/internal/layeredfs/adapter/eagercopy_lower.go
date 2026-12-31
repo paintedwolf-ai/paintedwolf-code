@@ -260,55 +260,14 @@ func overlayParentLayer(w *TreeWriter, rootID string, pl layeredfs.ParentLayer) 
 	return nil
 }
 
-// parentEntry is what the parent checkpoints have at qp. Below a folder they removed or replaced
-// that is nothing, whatever the project has gained there since.
+// parentEntry is what the parent checkpoints have at qp. A folder they know only from its children is
+// the project's own where the project has one.
 func (s *statCapture) parentEntry(qp layeredfs.QualifiedPath) (layeredfs.ParentEntry, bool, error) {
-	if hidden, err := s.hiddenByParents(path.Dir(qp.Rel), qp.RootID); err != nil || hidden {
-		return layeredfs.ParentEntry{Kind: layeredfs.EntryAbsent}, hidden, err
+	pe, _, ok, err := layeredfs.LookupParents(s.parents, qp)
+	if _, inProject := s.manifest[qp]; err != nil || pe.Synthetic && inProject {
+		return layeredfs.ParentEntry{}, false, err
 	}
-	var synthetic layeredfs.ParentEntry
-	var hasSynthetic bool
-	for _, parent := range s.parents {
-		pe, ok, err := parent.Lookup(qp)
-		if err != nil {
-			return layeredfs.ParentEntry{}, false, err
-		}
-		if !ok {
-			continue
-		}
-		if pe.Synthetic {
-			if !hasSynthetic {
-				synthetic, hasSynthetic = pe, true
-			}
-			continue
-		}
-		return pe, true, nil
-	}
-	if hasSynthetic {
-		if _, inManifest := s.manifest[qp]; !inManifest {
-			return synthetic, true, nil
-		}
-	}
-	return layeredfs.ParentEntry{}, false, nil
-}
-
-func (s *statCapture) hiddenByParents(dir, rootID string) (bool, error) {
-	if dir == "." || len(s.parents) == 0 {
-		return false, nil
-	}
-	qp := layeredfs.QualifiedPath{RootID: rootID, Rel: dir}
-	if hidden, ok := s.hiddenDirs[qp]; ok {
-		return hidden, nil
-	}
-	pe, ok, err := s.parentEntry(qp)
-	if err != nil {
-		return false, err
-	}
-	if s.hiddenDirs == nil {
-		s.hiddenDirs = make(map[layeredfs.QualifiedPath]bool)
-	}
-	s.hiddenDirs[qp] = ok && pe.Kind != layeredfs.EntryDirectory
-	return s.hiddenDirs[qp], nil
+	return pe, ok, nil
 }
 
 func (s *statCapture) effectiveBaseKind(qp layeredfs.QualifiedPath) (layeredfs.EntryKind, error) {

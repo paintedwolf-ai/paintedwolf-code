@@ -62,7 +62,21 @@ func readDirUnlocked(c *Core, dirPath QualifiedPath) ([]DirEntry, error) {
 	provider := c.roots.providers[dirPath.RootID]
 	c.mu.RUnlock()
 
-	if !opaquePrivate && provider != nil {
+	// Below a folder a parent checkpoint removed or replaced, neither older checkpoints nor the
+	// project have anything left.
+	projectShows := !opaquePrivate
+	for i, pl := range parentLayers {
+		closed, err := closesFolder(pl, dirPath)
+		if err != nil {
+			return nil, err
+		}
+		if closed {
+			parentLayers, projectShows = parentLayers[:i+1], false
+			break
+		}
+	}
+
+	if projectShows && provider != nil {
 		c.counters.lowerDirReads.Add(1)
 		lowerList, err := provider.ReadDir(dirPath.Rel)
 		if err != nil && !os.IsNotExist(err) {
