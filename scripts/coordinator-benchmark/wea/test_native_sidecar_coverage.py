@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+from wea.inproc_manifest import INPROC_MANIFEST_FILES, verify_inproc_go_results
 from wea.provenance import REPO_ROOT, file_sha256, inspect_product_source
 from wea.tb03_tb04_sidecar_runner import select_slots
 from wea.tb07_sidecar_runner import TB07_SIDECAR_SLOT_SPECS

@@ -239,7 +239,17 @@ def run_macos_native_den(
             })
 
         ps_table = read_host_process_table([owned_pid])
-        if str(owned_pid) not in ps_table["alive"]:
+        if ps_table.get("available") is False:
+            return _write_receipt(out, {
+                "schema": "wea-native-den-macos-v1",
+                "seat": "macos-native-den",
+                "status": "not_measured",
+                "blocked_reason": f"host_process_table_unavailable: {ps_table.get('error') or 'ps failed'}",
+                "provenance": prov,
+                "host_processes": ps_table,
+                "passed": False,
+            })
+        if str(owned_pid) not in (ps_table.get("alive") or {}):
             return _write_receipt(out, {
                 "schema": "wea-native-den-macos-v1",
                 "seat": "macos-native-den",
