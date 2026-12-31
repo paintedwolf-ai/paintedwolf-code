@@ -54,6 +54,10 @@ func prepareProcessGroup(cmd *exec.Cmd) (*ProcessGroup, error) {
 	if err != nil {
 		return nil, err
 	}
+	return guardProcessGroup(cmd, cleanup)
+}
+
+func guardProcessGroup(cmd *exec.Cmd, cleanup func()) (*ProcessGroup, error) {
 	guard, err := newRunGuard(ProcessPriorityNormal)
 	if err != nil {
 		cleanup()
