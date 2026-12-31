@@ -45,8 +45,6 @@ type statCapture struct {
 	baseSeq  int
 	meter    contentMeter
 	stats    CaptureStats
-	// hiddenDirs remembers for which folders a parent checkpoint has something else, or nothing.
-	hiddenDirs map[layeredfs.QualifiedPath]bool
 	// readOnly keeps an inspection from lending reads. lentModes is where a lease records them.
 	readOnly  bool
 	lentModes string

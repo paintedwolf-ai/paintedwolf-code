@@ -90,7 +90,10 @@ type ParentEntry struct {
 	Xattrs     map[string][]byte `json:"xattrs,omitempty"`
 	LinkGroup  string            `json:"link_group,omitempty"`
 	BackingAbs string            `json:"-"`
-	Synthetic  bool              `json:"-"`
+	// Synthetic is a folder known only from what a checkpoint records in it.
+	Synthetic bool `json:"-"`
+	// Replaced is a folder made where there was a file or link, so nothing older is in it.
+	Replaced bool `json:"-"`
 }
 
 type ParentLayer interface {

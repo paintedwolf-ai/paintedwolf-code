@@ -182,7 +182,7 @@ func (w *TreeWriter) writeFolder(rel string, e layeredfs.ParentEntry) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err != nil || !info.IsDir() {
+	if err != nil || !info.IsDir() || e.Replaced {
 		if err := w.remove(rel); err != nil {
 			return err
 		}
