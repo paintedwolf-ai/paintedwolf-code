@@ -129,17 +129,21 @@ func (p productInsert) host(t *testing.T) *writableRecordsHost {
 	h.bench.Services = map[string]recordcommits.Service{p.op.Service: h.bench.Service(recordcommitstest.Findings)}
 	h.bench.Open()
 	h.more = func(r *recordrelations.Readers) {
-		r.Workers = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, error) { return nil, nil })
-		r.Plan = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PlanRow, error) { return nil, nil })
-		r.PlanChecks = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PlanChecksRow, error) {
-			return nil, nil
-		})
-		r.ResultAcknowledgements = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, error) {
-			return nil, nil
-		})
-		r.Tasks = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.TasksRow, error) {
-			return []recordrelations.TasksRow{{Id: readableTask}}, nil
-		})
+		r.Workers = func(context.Context, recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.Plan = func(context.Context, recordrelations.Request) ([]recordrelations.PlanRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.PlanChecks = func(context.Context, recordrelations.Request) ([]recordrelations.PlanChecksRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.ResultAcknowledgements = func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, []recordrelations.Incomplete, error) {
+			return nil, nil, nil
+		}
+		r.Tasks = func(context.Context, recordrelations.Request) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
+			return []recordrelations.TasksRow{{Id: readableTask}}, nil, nil
+		}
 	}
 	return h
 }
