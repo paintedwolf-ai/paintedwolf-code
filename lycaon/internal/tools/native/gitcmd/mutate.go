@@ -127,14 +127,18 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 		// Git may rewrite its index without staging anything, so the status
 		// does not say whether a named path holds a change.
 		added := append(append([]string{}, result.Paths...), paths...)
-		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, currentlyStagedPaths(ctx, repo.Root, added))
+		staged, readErr := currentlyStagedPaths(ctx, repo.Root, added)
+		if readErr != nil {
+			_, _ = fmt.Fprintf(stderr, "git add: the staged changes could not be read back, so a commit may not recognize them: %v\n", readErr)
+		}
+		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, staged)
 	}
 	return settleOperate(ctx, p, result, out, stderr, has(p.Argv, "-q"), err)
 }
 
 // currentlyStagedPaths returns the files under the candidate paths that the
 // index holds changed against HEAD. A candidate may name a directory.
-func currentlyStagedPaths(ctx context.Context, repoRoot string, candidates []string) []string {
+func currentlyStagedPaths(ctx context.Context, repoRoot string, candidates []string) ([]string, error) {
 	within := make(map[string]bool, len(candidates))
 	for _, p := range candidates {
 		if p = strings.TrimSpace(p); p != "" {
@@ -142,12 +146,14 @@ func currentlyStagedPaths(ctx context.Context, repoRoot string, candidates []str
 		}
 	}
 	if len(within) == 0 {
-		return nil
+		return nil, nil
 	}
 	var buf bytes.Buffer
-	args := []string{"diff", "--cached", "--name-only", "--no-renames", "-z"}
-	if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, nil, &buf); err != nil || code != 0 {
-		return nil
+	args := []string{"diff", "--cached", "--name-only", "-z"}
+	if _, code, err := (git.CommandReader{}).ReadCommand(ctx, repoRoot, args, []string{"diff.renames=false"}, &buf); err != nil {
+		return nil, err
+	} else if code != 0 {
+		return nil, fmt.Errorf("git diff ended with status %d", code)
 	}
 	var staged []string
 	for _, entry := range strings.Split(buf.String(), "\x00") {
@@ -164,7 +170,7 @@ func currentlyStagedPaths(ctx context.Context, repoRoot string, candidates []str
 			}
 		}
 	}
-	return staged
+	return staged, nil
 }
 
 func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
