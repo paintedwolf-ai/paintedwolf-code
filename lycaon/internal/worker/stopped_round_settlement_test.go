@@ -12,10 +12,16 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -180,6 +186,54 @@ func TestARefusedInstructionAfterAStopReachesTheCoordinator(t *testing.T) {
 			testutil.FailErr(t, "read the recorded standing", err)
 			if standing := standings["job-1"]; standing.StartsCoordinatorTurn() != instructed {
 				t.Fatalf("recorded standing = %q", standing)
+			}
+		})
+	}
+}
+
+// The stopped round's one card in the coordinator's transcript says what became
+// of the instruction sent after the stop, which only the settlement decides.
+func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
+	for name, refused := range map[string]api.WorkerRoundNextRefused{"admitted": "", "refused": api.WorkerRoundNextRefusedWriteOverlap} {
+		t.Run(name, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			f.check = func(context.Context, SettlementAdmissionRequest) (api.WorkerRoundNextRefused, error) {
+				return refused, nil
+			}
+			claimed := f.seedAndClaim(t, api.WorkerTask{ID: "job-1", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, nil)
+
+			transcripts := store.NewSQL(f.db.(db.ReadHandle))
+			host := session.NewHost(transcripts, session.Models{Client: llm.NewMockProvider(testMockConfig(t)), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			host.SetWorkerQueue(f.q.reads, f.q, f.q.Branches)
+			host.Workers.Results.SetProofs(&coordinatorView{})
+			host.Workers.Results.SetWorkflowSource(&coordinatorView{})
+			runner := &fakePromptRunner{promptWorker: func(context.Context, string, string, string) (*promptresult.Result, error) {
+				f.requestStop(t)
+				f.instruct(t, "after-stop", "do this instead")
+				return &promptresult.Result{}, nil
+			}}
+			exec := NewLocalWorkerExecutor(host.Workers, f.q, host.Workspace, runner, host.Runner.Transcript, runner, f.records, host.Workers.Cancellations)
+			exec.SetPromptInjects(testInjectRenderer(t))
+			coordinator := &invariantMockSessions{}
+			poller := NewLocalWorkerPoller(f.q, f.q.reads, exec, DefaultWorkersConfig(),
+				&SessionOutcomeBridge{Workers: coordinator, State: coordinator, Closure: coordinator, Results: host.Workers.Results})
+			poller.execute(t.Context(), claimed)
+			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
+
+			messages, err := transcripts.Transcript.GetMessages(t.Context(), "coord")
+			testutil.FailErr(t, "read the coordinator's transcript", err)
+			var cards []*api.WorkerSummaryMeta
+			for _, message := range messages {
+				if message.WorkerSummary != nil {
+					cards = append(cards, message.WorkerSummary)
+				}
+			}
+			wantNext := 2
+			if refused != "" {
+				wantNext = 0
+			}
+			if len(cards) != 1 || cards[0].NextRound != wantNext || cards[0].NextRefused != refused || !strings.Contains(cards[0].Envelope, stopReason) {
+				t.Fatalf("cards = %+v, want one with next_round=%d next_refused=%q and the stop's reason", cards, wantNext, refused)
 			}
 		})
 	}
