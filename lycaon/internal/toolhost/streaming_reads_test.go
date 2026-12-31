@@ -203,6 +203,15 @@ func TestCommandLargeAppendStreamsOriginalPrefix(t *testing.T) {
 	if _, err = file.ReadAt(tail[:], 40<<20); err != nil || string(tail[:]) != "tail" || info.Size() != (40<<20)+4 {
 		t.Fatalf("appended size %d tail %q err %v", info.Size(), tail, err)
 	}
+	buf := make([]byte, len(chunk))
+	for i := range 40 {
+		if _, err := file.ReadAt(buf, int64(i)*int64(len(chunk))); err != nil {
+			t.Fatalf("read prefix chunk %d: %v", i, err)
+		}
+		if !bytes.Equal(buf, chunk) {
+			t.Fatalf("append altered original prefix bytes in MiB chunk %d", i)
+		}
+	}
 	if memory().Peak().State > 4<<20 {
 		t.Fatalf("append gathered old destination %+v", memory().Peak())
 	}

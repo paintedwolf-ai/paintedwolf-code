@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
@@ -162,14 +164,23 @@ func TestPipeSemanticsSecretScreeningPreservesExactBytesAcrossPipesAndRedirects(
 		if err != nil || d.IsDir() {
 			return err
 		}
-		raw, readErr := os.ReadFile(path)
+		rel, relErr := filepath.Rel(env.Runtime.Blobs.Root, path)
+		if relErr != nil {
+			return relErr
+		}
+		rc, openErr := env.Runtime.Blobs.Open(blobstore.Blob{Rel: filepath.ToSlash(rel)})
+		if openErr != nil {
+			return openErr
+		}
+		decoded, readErr := io.ReadAll(rc)
+		_ = rc.Close()
 		if readErr != nil {
 			return readErr
 		}
-		if bytes.Contains(raw, []byte(awsKey)) || bytes.Contains(raw, []byte(ghToken)) {
-			t.Fatalf("retained blob %s leaked secret bytes: %q", path, raw)
+		if bytes.Contains(decoded, []byte(awsKey)) || bytes.Contains(decoded, []byte(ghToken)) {
+			t.Fatalf("retained blob %s leaked secret bytes: %q", rel, decoded)
 		}
-		if bytes.Contains(raw, []byte("[REDACTED]")) {
+		if bytes.Contains(decoded, []byte("[REDACTED]")) {
 			redactedBlobs++
 		}
 		return nil

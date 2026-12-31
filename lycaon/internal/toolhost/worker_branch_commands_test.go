@@ -79,11 +79,19 @@ func TestWorkerBranchPinnedMutationsApplyAcrossCommandAndFormTool(t *testing.T) 
 edit --path main.go --old-string 'unwrap("alpha")' --new-string 'unwrap("beta")' &&
 grep -q 'unwrap("beta")' main.go &&
 replace-lines --path main.go --start 3 --end 3 --content 'func run() string { return unwrap("gamma") }' &&
-grep -q 'unwrap("gamma")' main.go &&
-printf 'package main\n\nfunc run() string { return unwrap("delta") }\n' > main.go
+grep -q 'unwrap("gamma")' main.go
 `)
 	if outcome.State != "completed" || outcome.Status != 0 {
-		t.Fatalf("command mutations outcome = %+v", outcome)
+		t.Fatalf("edit and replace-lines outcome = %+v", outcome)
+	}
+	mid, err := os.ReadFile(path)
+	testutil.FailErr(t, "read main.go after replace-lines", err)
+	if !strings.Contains(string(mid), `unwrap("gamma")`) {
+		t.Fatalf("main.go after replace-lines = %q, want unwrap(\"gamma\")", mid)
+	}
+	outcome = callComposedProgram(t, f, `printf 'package main\n\nfunc run() string { return unwrap("delta") }\n' > main.go`)
+	if outcome.State != "completed" || outcome.Status != 0 {
+		t.Fatalf("redirect write outcome = %+v", outcome)
 	}
 	got, err := os.ReadFile(path)
 	testutil.FailErr(t, "read main.go", err)
