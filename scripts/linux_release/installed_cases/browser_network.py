@@ -14,6 +14,7 @@ import uuid
 from .app import InstalledApp
 from .approval import approved_checkpoint, token
 from .browser import HTML, opened
+from .git_credentials.review import is_local_port_subject
 from .provider import ProviderFixture
 from .records import CaseUnavailable
 from .workflow import ToolTurn, accepted, wait_settled
@@ -92,7 +93,7 @@ def approval_selection(checkpoint: dict, session: str, calls: list[dict], argume
             or rows[0].get('args') != arguments or rows[0].get('args_malformed') or rows[0].get('args_truncated')
             or approval.get('joined_count', 1) != 1 or approval.get('joined_tool_call_ids')
             or plan.get('held_release') is not None or plan.get('stage') != 'pre_spawn'
-            or plan.get('subject', {}).get('kind') != 'loopback_connect'):
+            or not is_local_port_subject(plan.get('subject', {}).get('kind'))):
         raise ValueError('local server approval is not bound to the exact narrowed fixture operation')
     options = plan.get('options')
     if not isinstance(options, list) or any(not isinstance(row, dict) for row in options):

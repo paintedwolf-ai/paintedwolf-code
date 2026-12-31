@@ -173,13 +173,7 @@ def _poll_image_attachment(
     timeout: float,
 ) -> dict:
     deadline = time.monotonic() + timeout
-    last_scan: dict = {
-        "remove_button": None,
-        "clear_button": None,
-        "image_label_present": False,
-        "attach_count_label": None,
-        "reject_texts": [],
-    }
+    last_scan: dict | None = None
     while ui.app.process.poll() is None:
         now = time.monotonic()
         # Give each AT-SPI tree walk a full per-scan budget so short outer polling
@@ -203,6 +197,8 @@ def _poll_image_attachment(
         if time.monotonic() >= deadline:
             break
         time.sleep(0.1)
+    if last_scan is None:
+        raise CaseUnavailable("installed-app-image-attachment-inventory-unavailable")
     return last_scan
 
 

@@ -7,7 +7,7 @@ from ..app import InstalledApp
 from ..profile_observer import wait_session_idle
 from ..desktop_ui import interactive_window
 from ..desktop_git_transport import _installed_git_binary, _seed_bare_repo, _thin_git_env
-from ..git_credentials.review import choose_review, pending_review, program_receipt
+from ..git_credentials.review import choose_review, is_local_port_subject, pending_review, program_receipt
 from ..products import require_owned_guest
 from ..profile_observer import _database, fixture_call_ids, invocations
 from ..provider import ProviderFixture
@@ -36,8 +36,8 @@ def settled_operation(turn, provider, fixture, name, arguments, evidence):
         if name == "command" and not selected:
             checkpoint = pending_review(turn, call_id)
             if checkpoint:
-                if checkpoint[2] != "loopback_connect" or "public-refs" in fixture.events:
-                    raise CaseFailed("fixture request preceded its exact loopback approval")
+                if not is_local_port_subject(checkpoint[2]) or "public-refs" in fixture.events:
+                    raise CaseFailed("fixture request preceded its exact local_port approval")
                 selected = choose_review(turn.app, checkpoint, fixture, arguments["command"], "clean")
                 evidence["review"] = selected
                 call_id = checkpoint[1]

@@ -379,15 +379,16 @@ class InstalledImageClipboardTests(unittest.TestCase):
             res = img_clip._poll_image_attachment(ui, want_present=False, timeout=1.0)
         self.assertIsNone(res["remove_button"])
 
-        # _poll_image_attachment retries transient error then exits at deadline
+        # _poll_image_attachment retries transient error then raises CaseUnavailable at deadline when no scan succeeded
         with (
             mock.patch.object(img_clip, "scan_image_attachment_controls", side_effect=RuntimeError("transient")),
             mock.patch.object(img_clip, "retry_inventory", return_value=True),
             mock.patch.object(img_clip.time, "monotonic", side_effect=[0.0, 0.2, 1.5]),
             mock.patch.object(img_clip.time, "sleep", return_value=None),
         ):
-            res = img_clip._poll_image_attachment(ui, want_present=True, timeout=1.0)
-        self.assertIsNone(res["remove_button"])
+            with self.assertRaises(CaseUnavailable) as ctx:
+                img_clip._poll_image_attachment(ui, want_present=True, timeout=1.0)
+        self.assertEqual(str(ctx.exception), "installed-app-image-attachment-inventory-unavailable")
 
         # _poll_image_attachment raises CaseUnavailable when retry_inventory is False
         with (

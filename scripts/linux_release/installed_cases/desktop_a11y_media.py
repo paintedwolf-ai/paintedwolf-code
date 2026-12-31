@@ -119,6 +119,7 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                             failure.observations = {"target_control": target_name, "missing_on_refetch": True}
                             raise failure
                         name, role_name, node = fresh
+                        log_offset = debug_file.stat().st_size if debug_file.is_file() else 0
                         try:
                             grabbed = bool(node.queryComponent().grabFocus())
                         except Exception:
@@ -138,8 +139,17 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                             failure = CaseFailed("orca-navigation-focus-did-not-move")
                             failure.observations = {"target_control": name, "focused": False}
                             raise failure
-                        time.sleep(1.5)
-                        navigation_steps.append({"control": name, "role": role_name, "focused": True})
+                        speech_deadline = time.monotonic() + 3.0
+                        while time.monotonic() < speech_deadline:
+                            if _new_speech_for_control(debug_file, log_offset, name) is not None:
+                                break
+                            time.sleep(0.1)
+                        navigation_steps.append({
+                            "control": name,
+                            "role": role_name,
+                            "focused": True,
+                            "log_start_offset": log_offset,
+                        })
 
                 orca_alive_before_shutdown = orca_proc.poll() is None
         finally:
@@ -152,35 +162,15 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
                     orca_proc.wait(timeout=5)
             app.stop()
 
-        log_text = debug_file.read_text(encoding="utf-8", errors="replace") if debug_file.is_file() else ""
+        raw_log = debug_file.read_bytes() if debug_file.is_file() else b""
+        log_text = raw_log.decode("utf-8", errors="replace")
 
     if not orca_alive_before_shutdown:
         failure = CaseFailed("orca-exited-during-navigation")
         failure.observations = {"orca_exit_code": orca_proc.returncode if orca_proc else None}
         raise failure
 
-    # Correlate each navigated control in strict monotonic order in Orca's flushed SPEECH OUTPUT.
-    all_speech = _speech_lines_in(log_text)
-    cursor = 0
-    for step in navigation_steps:
-        needle = step["control"].lower()
-        correlated = None
-        for idx in range(cursor, len(all_speech)):
-            if needle in all_speech[idx].lower():
-                correlated = all_speech[idx]
-                cursor = idx + 1
-                break
-        if correlated is None:
-            failure = CaseFailed("orca-navigation-missing-correlated-speech")
-            failure.observations = {
-                "target_control": step["control"],
-                "role": step["role"],
-                "focused": step["focused"],
-                "navigation_steps": navigation_steps,
-                "speech_lines_count": len(all_speech),
-            }
-            raise failure
-        step["speech_output"] = correlated[:240]
+    _correlate_navigation_speech(raw_log, navigation_steps)
 
     observations = {
         "orca_version": orca_version,
@@ -191,6 +181,47 @@ def _run_orca_navigation(binding: dict) -> tuple[dict, dict[str, bytes]]:
         "desktop": app.observations,
     }
     return observations, app.streams()
+
+
+def _new_speech_for_control(debug_file: Path, start_offset: int, control_name: str) -> str | None:
+    """Return the first SPEECH OUTPUT line written after start_offset mentioning control_name."""
+    if not debug_file.is_file():
+        return None
+    tail = debug_file.read_bytes()[start_offset:].decode("utf-8", errors="replace")
+    needle = control_name.lower()
+    for line in _speech_lines_in(tail):
+        if needle in line.lower():
+            return line
+    return None
+
+
+def _correlate_navigation_speech(raw_log: bytes, navigation_steps: list[dict]) -> None:
+    """Correlate each navigated control against SPEECH OUTPUT written strictly after its focus move."""
+    byte_cursor = 0
+    for step in navigation_steps:
+        start = max(byte_cursor, int(step.get("log_start_offset", 0)))
+        segment_bytes = raw_log[start:]
+        needle = step["control"].lower()
+        correlated = None
+        rel_bytes = 0
+        for raw_line in segment_bytes.splitlines(keepends=True):
+            rel_bytes += len(raw_line)
+            stripped = raw_line.decode("utf-8", errors="replace").strip()
+            if "SPEECH OUTPUT" in stripped and needle in stripped.lower():
+                correlated = stripped
+                byte_cursor = start + rel_bytes
+                break
+        if correlated is None:
+            failure = CaseFailed("orca-navigation-missing-correlated-speech")
+            failure.observations = {
+                "target_control": step["control"],
+                "role": step["role"],
+                "focused": step["focused"],
+                "navigation_steps": navigation_steps,
+                "speech_lines_count": len(_speech_lines_in(segment_bytes.decode("utf-8", errors="replace"))),
+            }
+            raise failure
+        step["speech_output"] = correlated[:240]
 
 
 _GDK_SCREENSHOT_SCRIPT = (

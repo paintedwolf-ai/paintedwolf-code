@@ -153,6 +153,25 @@ def _reap_clipboard_owner(pgid: int | None) -> None:
             pass
 
 
+def _is_missing_selection(read_obs: dict) -> bool:
+    """True only when xclip reports that the CLIPBOARD selection or target is absent."""
+    if read_obs.get("returncode") == 0:
+        return False
+    stderr = (read_obs.get("stderr") or "").lower()
+    return "target" in stderr and "not available" in stderr
+
+
+def _verify_post_exit_clipboard(case: str, post_exit: dict, canary: str) -> None:
+    if post_exit["returncode"] == 0:
+        if case == "no-clipboard-manager" and post_exit["text"] == canary:
+            raise CaseUnavailable("hidden-clipboard-manager-persisted-selection-after-exit")
+        return
+    if not _is_missing_selection(post_exit):
+        raise CaseUnavailable(
+            f"xclip-post-exit-read-failed: rc={post_exit['returncode']} stderr={post_exit['stderr']!r}"
+        )
+
+
 def _find_visible_node(
     ui: DesktopUI,
     *,
@@ -446,8 +465,7 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             "elapsed_seconds": post_exit["elapsed_seconds"],
             "stderr": post_exit["stderr"],
         }
-        if case == "no-clipboard-manager" and post_exit["returncode"] == 0 and post_exit["text"] == canary:
-            raise CaseUnavailable("hidden-clipboard-manager-persisted-selection-after-exit")
+        _verify_post_exit_clipboard(case, post_exit, canary)
 
         if verify_replacement:
             owner_pgid = _write_clipboard(env, xclip_bin, replacement, timeout=5.0)

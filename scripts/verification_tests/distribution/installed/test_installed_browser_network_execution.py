@@ -1,9 +1,15 @@
 """Local browser fixtures never broaden or infer loopback authority."""
 import copy
 import json
+from pathlib import Path
 import unittest
 
 from linux_release.installed_cases import browser_network
+
+_LOCAL_PORT_SUBJECT = json.loads(
+    (Path(__file__).resolve().parents[4] / 'lycaon/internal/hitl/testdata/local_port_approval_subject.json')
+    .read_text(encoding='utf-8')
+)['connect']
 
 SESSION = '11111111-1111-4111-8111-111111111111'
 CHECKPOINT = '22222222-2222-4222-8222-222222222222'
@@ -14,7 +20,7 @@ CALLS = [{'id': 'fixture-call', 'name': 'page_open', 'args': ARGS}]
 def checkpoint():
     return {'id': CHECKPOINT, 'session_id': SESSION, 'kind': 'tool_approval', 'status': 'pending',
             'tool_approval': {'tool_call_id': 'fixture-call', 'plan': {'stage': 'pre_spawn',
-                'subject': {'kind': 'loopback_connect'}, 'options': [{'id': 'host-minted-once',
+                'subject': copy.deepcopy(_LOCAL_PORT_SUBJECT), 'options': [{'id': 'host-minted-once',
                     'kind': 'current_action', 'rung': 'once', 'decision_action': 'approve'}]}}}
 
 
