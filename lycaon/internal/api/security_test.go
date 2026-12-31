@@ -79,6 +79,8 @@ func TestCORSDevModeIgnoredWithoutDevFlag(t *testing.T) {
 	sessionFixture := storetest.New(t)
 
 	t.Setenv("LYCAON_DEV_CORS", "1")
+	t.Setenv("LYCAON_DEV", "")
+	t.Setenv("LYCAON_ENV", "")
 
 	srv := NewServer(requiredTestDeps(t, Dependencies{Core: CoreDependencies{
 		Store: sessionFixture, Projects: project.NewSQLRegistry(sessionFixture.DB())}}), slog.Default(), TestAPIToken)
@@ -99,6 +101,7 @@ func TestCORSDevModeAllowsAnyOrigin(t *testing.T) {
 
 	t.Setenv("LYCAON_DEV_CORS", "1")
 	t.Setenv("LYCAON_DEV", "1")
+	t.Setenv("LYCAON_ENV", "")
 
 	srv := NewServer(requiredTestDeps(t, Dependencies{Core: CoreDependencies{
 		Store: sessionFixture, Projects: project.NewSQLRegistry(sessionFixture.DB())}}), slog.Default(), TestAPIToken)

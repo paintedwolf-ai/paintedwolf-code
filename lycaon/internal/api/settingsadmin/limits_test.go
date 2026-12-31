@@ -165,6 +165,33 @@ func TestHandleUpdateApprovalsUpdatesGlobalAndProjectPosture(t *testing.T) {
 			t.Fatalf("target=%s status=%d body=%s", target, rec.Code, rec.Body.String())
 		}
 	}
+
+	// Changing the global posture later must not overwrite the explicit equal project override.
+	reqGlobal := httptest.NewRequest(http.MethodPatch, "/v1/settings/approvals", strings.NewReader(`{"approval_posture":"balanced"}`))
+	reqGlobal.Header.Set("Content-Type", "application/json")
+	recGlobal := httptest.NewRecorder()
+	h.HandleUpdateApprovals(recGlobal, reqGlobal)
+	if recGlobal.Code != http.StatusOK {
+		t.Fatalf("global balanced patch status=%d body=%s", recGlobal.Code, recGlobal.Body.String())
+	}
+
+	reqGet := httptest.NewRequest(http.MethodGet, "/v1/settings/approvals?scope=project&project_id="+proj.ID, nil)
+	recGet := httptest.NewRecorder()
+	h.HandleGetApprovals(recGet, reqGet)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("project get status=%d body=%s", recGet.Code, recGet.Body.String())
+	}
+	var projResp wire.ApprovalConfigResponse
+	testutil.FailErr(t, "decode project approvals", json.Unmarshal(recGet.Body.Bytes(), &projResp))
+	if projResp.ApprovalPosture != "strict" {
+		t.Fatalf("project approval_posture = %q after global change to balanced, want explicit strict", projResp.ApprovalPosture)
+	}
+	if projResp.FieldSources == nil || projResp.FieldSources.ApprovalPosture != "override" {
+		t.Fatalf("project approval_posture field source = %+v, want override", projResp.FieldSources)
+	}
+	if projResp.Defaults == nil || projResp.Defaults.ApprovalPosture != "balanced" {
+		t.Fatalf("project defaults = %+v, want global balanced", projResp.Defaults)
+	}
 }
 
 type contextWindows map[llm.ModelRef]int

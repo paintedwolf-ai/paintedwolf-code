@@ -421,6 +421,26 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if page.Rounds[1].ResultDisposition != wire.WorkerResultUnaccounted || page.Rounds[1].ResultHandle != res2 {
 			t.Fatalf("round 2 disposition = %+v", page.Rounds[1])
 		}
+		// Wire JSON must distinguish sealed changed=true, settled empty checkpoint changed=false, and running absent changed.
+		var rawWire struct {
+			Rounds []map[string]any `json:"rounds"`
+		}
+		testutil.FailErr(t, "decode raw rounds JSON", json.Unmarshal(rec.Body.Bytes(), &rawWire))
+		byJob := make(map[string]map[string]any, len(rawWire.Rounds))
+		for _, r := range rawWire.Rounds {
+			if id, _ := r["worker_id"].(string); id != "" {
+				byJob[id] = r
+			}
+		}
+		if v, ok := byJob[job1]["changed"]; !ok || v != true {
+			t.Fatalf("sealed round %s changed = (%v, ok=%v), want (true, true)", job1, v, ok)
+		}
+		if v, ok := byJob[job2]["changed"]; !ok || v != false {
+			t.Fatalf("settled empty-checkpoint round %s changed = (%v, ok=%v), want (false, true)", job2, v, ok)
+		}
+		if v, ok := byJob[job3]["changed"]; ok {
+			t.Fatalf("running round %s unexpectedly serialized changed=%v, want absent", job3, v)
+		}
 		if page.Messages[0].Seq != int(started2.InstructionSeq) || page.Messages[0].InstructionStatus != wire.WorkerInstructionStatusApplied {
 			t.Fatalf("msg 0 = %+v", page.Messages[0])
 		}
