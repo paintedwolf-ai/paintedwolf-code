@@ -31,15 +31,13 @@ func TestMain(m *testing.M) {
 	// installs; no rule may depend on another installing it first.
 	guidancetestsetup.Install()
 	code := snibtest.Run(m, promptrender.Family)
-	closeErr := false
 	if corpus, err := invariants.Shared(); err == nil {
 		if err := corpus.Close(); err != nil {
 			println("promptrender:", err.Error())
-			closeErr = true
 			code = 1
 		}
 	}
-	if err := promptRenderEvidence.WriteIfEnabled(code, closeErr); err != nil {
+	if err := promptRenderEvidence.WriteIfEnabled(code, true); err != nil {
 		println("promptrender: write invariant evidence:", err.Error())
 		code = 1
 	}
