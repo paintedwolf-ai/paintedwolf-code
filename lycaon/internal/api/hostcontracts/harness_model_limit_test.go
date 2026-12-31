@@ -10,6 +10,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -50,5 +51,9 @@ func TestHarnessModelLimitAuthenticatesAndPreservesAllowance(t *testing.T) {
 			}
 		})
 	}
-	testutil.FailErr(t, "verify original allowance", sessions.Turns.ConfigureModelLimit(t.Context(), sess.ID, 2))
+	stored, err := db.New(sessions.DB()).GetSessionModelLimit(t.Context(), sess.ID)
+	testutil.FailErr(t, "read stored model limit", err)
+	if stored.ResponseLimit != 2 {
+		t.Fatalf("stored response limit = %d, want 2", stored.ResponseLimit)
+	}
 }
