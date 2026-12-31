@@ -52,6 +52,9 @@ func newPathRule(pattern string, folders []projectroot.RootRef) PathRule {
 	slashed := filepath.ToSlash(pattern)
 	hasSlash := strings.Contains(slashed, "/")
 	pattern = path.Clean(slashed)
+	if pattern == ".." || strings.HasPrefix(pattern, "../") {
+		return PathRule{}
+	}
 	if !hasSlash && (pattern == "*" || pattern == "**") || pattern == "/" {
 		return PathRule{all: true}
 	}
