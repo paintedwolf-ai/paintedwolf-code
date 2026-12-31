@@ -69,8 +69,6 @@ type ImplementSessionState struct {
 	PendingOverlayIDs []string
 	// PendingOverlayPaths lists observed changes in pending overlays.
 	PendingOverlayPaths []string
-	WorkersInFlight     int
-	WorkersAsking       int
 	// WorkersUnread is why the worker facts are not known; they are then no
 	// evidence of an idle coordinator.
 	WorkersUnread error
