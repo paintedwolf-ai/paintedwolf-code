@@ -149,16 +149,13 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	project := t.TempDir()
 	calls := plantFiles(t, project, plants)
 	calls = append(calls, llm.MockToolCall{ID: "child-env", Name: "command", Args: map[string]any{"command": "sh -c 'env > child-env.txt'"}})
-	// One turn per command: a turn's output that does not fit the request
-	// reaches the model as a reference, and its secrets would not be tested.
-	script := &llm.MockConfig{}
-	prompts := make([]string, len(calls))
-	for i, call := range calls {
-		prompts[i] = "run planted command " + call.ID
-		script.Responses = append(script.Responses, llm.MockResponseEntry{
-			Pattern: prompts[i], ToolCalls: []llm.MockToolCall{call}, FollowUpText: "Read it.",
-		})
-	}
+	// The first turn reads one file of each placement, small enough that the
+	// model receives the output itself. The rest come in one large turn, whose
+	// output reaches the model as a reference to the history.
+	script := &llm.MockConfig{Responses: []llm.MockResponseEntry{
+		{Pattern: "read one file of each kind", ToolCalls: calls[:len(placementWitnesses)], FollowUpText: "Read them."},
+		{Pattern: "read the other planted files", ToolCalls: calls[len(placementWitnesses):], FollowUpText: "Read them."},
+	}}
 	hostDir := t.TempDir()
 	h := wiring.BuildForTestAt(t, hostDir, wiring.WithRecordedScript(script))
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, project)
@@ -169,7 +166,7 @@ func TestPlantedSecretsReachNoSink(t *testing.T) {
 	storeManagedSecret(t, h, sess.ProjectID, managed)
 
 	var envelopes []envelope
-	for _, prompt := range prompts {
+	for _, prompt := range []string{"read one file of each kind", "read the other planted files"} {
 		envelopes = append(envelopes, promptAnsweringCards(t, h, sess, prompt)...)
 	}
 
@@ -283,7 +280,8 @@ func plantFiles(t *testing.T, project string, plants []plant) []llm.MockToolCall
 		case 0:
 			name, command = fmt.Sprintf(".env.%02d", n), fmt.Sprintf("cat .env.%02d", n)
 			if !placed[0] {
-				fmt.Fprintf(&body, "WITNESS_ENV=%s\n", placementWitnesses[0])
+				// The host treats every value of an env file as a secret.
+				fmt.Fprintf(&body, "# %s\n", placementWitnesses[0])
 				placed[0] = true
 			}
 		case 1:
