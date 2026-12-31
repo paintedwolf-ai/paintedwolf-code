@@ -91,6 +91,7 @@ type LLMEmptyCompletionCapture struct {
 type LLMCommandGuidanceCapture struct {
 	Templates []string       `json:"templates,omitempty"`
 	Facts     map[string]any `json:"facts,omitempty"`
+	Error     string         `json:"error,omitempty"`
 }
 
 // LLMToolCapture is the tool schema recorded with a provider request.
@@ -272,11 +273,12 @@ func redactToolCaptures(toolMetas []LLMToolCapture) ([]string, []LLMToolCapture)
 }
 
 func redactCommandGuidanceCapture(in *LLMCommandGuidanceCapture) *LLMCommandGuidanceCapture {
-	if in == nil || (len(in.Templates) == 0 && len(in.Facts) == 0) {
+	if in == nil || (len(in.Templates) == 0 && len(in.Facts) == 0 && in.Error == "") {
 		return nil
 	}
 	out := &LLMCommandGuidanceCapture{
 		Templates: append([]string(nil), in.Templates...),
+		Error:     in.Error,
 	}
 	if len(in.Facts) > 0 {
 		if redacted, ok := RedactCaptureValue(in.Facts).(map[string]any); ok {

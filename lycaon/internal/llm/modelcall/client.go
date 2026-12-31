@@ -76,6 +76,8 @@ type HistoryCutFacts struct {
 type CommandGuidanceDebug struct {
 	Templates []string       `json:"templates,omitempty"`
 	Facts     map[string]any `json:"facts,omitempty"`
+	// Error names templates that could not be read, so the list may be short.
+	Error string `json:"error,omitempty"`
 }
 
 // DispatchPurposeRefresh labels a prompt-cache refresh in diagnostics.

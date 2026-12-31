@@ -198,12 +198,13 @@ func logStreamCapture(providerID string, req modelcall.CompletionRequest, start 
 }
 
 func captureCommandGuidance(in *modelcall.CommandGuidanceDebug) *observability.LLMCommandGuidanceCapture {
-	if in == nil || (len(in.Templates) == 0 && len(in.Facts) == 0) {
+	if in == nil || (len(in.Templates) == 0 && len(in.Facts) == 0 && in.Error == "") {
 		return nil
 	}
 	return &observability.LLMCommandGuidanceCapture{
 		Templates: append([]string(nil), in.Templates...),
 		Facts:     in.Facts,
+		Error:     in.Error,
 	}
 }
 

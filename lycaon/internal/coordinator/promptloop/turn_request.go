@@ -456,18 +456,19 @@ func (l *modelTurn) buildCommandGuidanceDebug(
 	if l != nil && l.Context != nil {
 		projectDir = l.Context.primaryProjectRoot(ctx, sess)
 	}
-	templates, facts := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
+	templates, facts, err := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
 		AgentType:             sess.AgentType,
 		ProjectDir:            projectDir,
 		SessionScratchDir:     frame.Machine.Surface.SessionScratchDir,
 		Posture:               frame.Machine.Surface.Posture,
 		CommandExternalHidden: frame.Machine.Surface.CommandExternalHidden,
 	})
-	if len(templates) == 0 && len(facts) == 0 {
+	if len(templates) == 0 && len(facts) == 0 && err == nil {
 		return nil
 	}
-	return &modelcall.CommandGuidanceDebug{
-		Templates: templates,
-		Facts:     facts,
+	debug := &modelcall.CommandGuidanceDebug{Templates: templates, Facts: facts}
+	if err != nil {
+		debug.Error = err.Error()
 	}
+	return debug
 }
