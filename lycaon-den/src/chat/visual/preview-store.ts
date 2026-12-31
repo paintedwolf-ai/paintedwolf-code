@@ -69,14 +69,11 @@ function evictSession(sessionId: string, retireWatches = false): void {
   if (retireWatches) {
     // Only actual session retirement drains host watches; cache-pressure
     // trimming in trimSessions() drops snapshots without killing active watches.
-    for (const [map, client] of [...activeWatchMaps]) {
-      for (const [key, state] of [...map]) {
-        if (!key.startsWith(prefix)) continue;
-        state.holds.clear();
-        state.version += 1;
-        const pid = key.slice(prefix.length);
-        reconcilePreviewWatch(client, map, key, sessionId, pid);
-      }
+    for (const [key, state] of [...watchStates]) {
+      if (!key.startsWith(prefix)) continue;
+      state.holds.clear();
+      state.version += 1;
+      reconcilePreviewWatch(key, sessionId, key.slice(prefix.length));
     }
   }
   refreshOps.invalidate(sessionId);
@@ -325,13 +322,11 @@ export async function refreshLivePreviewSnapshots(
 
 function resyncPreviewWatches(sessionId: string): void {
   const prefix = `${sessionId}\u0000`;
-  for (const [map, watchClient] of activeWatchMaps) {
-    for (const [key, state] of map) {
-      if (!key.startsWith(prefix) || state.holds.size === 0) continue;
-      state.synced = undefined;
-      state.version += 1;
-      reconcilePreviewWatch(watchClient, map, key, sessionId, key.slice(prefix.length));
-    }
+  for (const [key, state] of watchStates) {
+    if (!key.startsWith(prefix) || state.holds.size === 0) continue;
+    state.synced = undefined;
+    state.version += 1;
+    reconcilePreviewWatch(key, sessionId, key.slice(prefix.length));
   }
 }
 
@@ -339,69 +334,62 @@ type PreviewWatchClient = Pick<LycaonClient, "watchPreview">;
 
 type WatchSyncState = {
   holds: Set<symbol>;
-  inFlight: boolean;
+  /** The client that asked last; it speaks for every hold. */
+  client: PreviewWatchClient;
+  inFlight: Set<PreviewWatchClient>;
+  /** Requests of two clients overlapped, so the host may have applied them in either order. */
+  overlapped: boolean;
   synced: boolean | undefined;
   version: number;
 };
 
-let watchStateByClient = new WeakMap<PreviewWatchClient, Map<string, WatchSyncState>>();
-const activeWatchMaps = new Map<Map<string, WatchSyncState>, PreviewWatchClient>();
+/** The host keeps one watch per chat and page, whichever client asked for it. */
+const watchStates = new Map<string, WatchSyncState>();
 
-function watchMapForClient(client: PreviewWatchClient): Map<string, WatchSyncState> {
-  let map = watchStateByClient.get(client);
-  if (!map) {
-    map = new Map();
-    watchStateByClient.set(client, map);
-  }
-  return map;
-}
-
-function deleteWatchKey(map: Map<string, WatchSyncState>, key: string): void {
-  map.delete(key);
-  if (map.size === 0) activeWatchMaps.delete(map);
-}
-
-function reconcilePreviewWatch(
-  client: PreviewWatchClient,
-  map: Map<string, WatchSyncState>,
-  key: string,
-  sid: string,
-  pid: string,
-): void {
-  const state = map.get(key);
-  if (!state || state.inFlight) return;
+function reconcilePreviewWatch(key: string, sid: string, pid: string): void {
+  const state = watchStates.get(key);
+  // A replaced client may never answer, so it does not hold back its successor.
+  if (!state || state.inFlight.has(state.client)) return;
   const desired = state.holds.size > 0;
   if (state.synced === desired) {
-    if (!desired) deleteWatchKey(map, key);
+    if (!desired && state.inFlight.size === 0) watchStates.delete(key);
     return;
   }
-  state.inFlight = true;
+  const { client } = state;
+  if (state.inFlight.size > 0) state.overlapped = true;
+  state.inFlight.add(client);
   const attemptVersion = state.version;
+  /** Records the outcome and reports whether the last word must be repeated. */
+  const settle = (synced: boolean | undefined): boolean => {
+    state.inFlight.delete(client);
+    if (state.client === client) state.synced = synced;
+    if (!state.overlapped || state.inFlight.size > 0) return false;
+    state.overlapped = false;
+    state.synced = undefined;
+    return true;
+  };
   void client
     .watchPreview(sid, { watching: desired, page_id: pid })
     .then(
       () => {
-        state.inFlight = false;
-        if (map.get(key) !== state) return;
-        state.synced = desired;
-        reconcilePreviewWatch(client, map, key, sid, pid);
+        settle(desired);
+        if (watchStates.get(key) === state) reconcilePreviewWatch(key, sid, pid);
       },
       () => {
-        state.inFlight = false;
-        if (map.get(key) !== state) return;
-        state.synced = undefined;
+        const repeat = settle(undefined);
+        if (watchStates.get(key) !== state) return;
         // If hold state changed while the failed request was pending, converge
         // toward the latest intention; otherwise stop and let the next hold retry.
-        if (state.version !== attemptVersion) {
-          reconcilePreviewWatch(client, map, key, sid, pid);
-        } else if (state.holds.size === 0) {
-          deleteWatchKey(map, key);
+        if (repeat || state.version !== attemptVersion) {
+          reconcilePreviewWatch(key, sid, pid);
+        } else if (state.holds.size === 0 && state.inFlight.size === 0) {
+          watchStates.delete(key);
         }
       },
     );
 }
 
-/** Refcount and serialize one visible page watch per client; concurrent pages remain independent. */
+/** Refcount one visible page watch across clients; concurrent pages remain independent. */
 export function acquirePreviewWatch(
   client: PreviewWatchClient,
   sessionId: string,
@@ -411,22 +399,23 @@ export function acquirePreviewWatch(
   const pid = pageId.trim();
   if (!sid || !pid) return () => {};
   const key = `${sid}\u0000${pid}`;
-  const map = watchMapForClient(client);
-  let state = map.get(key);
+  let state = watchStates.get(key);
   if (!state) {
-    state = { holds: new Set(), inFlight: false, synced: undefined, version: 0 };
-    map.set(key, state);
-    activeWatchMaps.set(map, client);
+    state = { holds: new Set(), client, inFlight: new Set(), overlapped: false, synced: undefined, version: 0 };
+    watchStates.set(key, state);
+  } else if (state.client !== client) {
+    state.client = client;
+    state.synced = undefined;
   }
   const token = Symbol("preview-watch");
   state.holds.add(token);
   state.version += 1;
-  reconcilePreviewWatch(client, map, key, sid, pid);
+  reconcilePreviewWatch(key, sid, pid);
   return () => {
-    const current = map.get(key);
+    const current = watchStates.get(key);
     if (!current?.holds.delete(token)) return;
     current.version += 1;
-    reconcilePreviewWatch(client, map, key, sid, pid);
+    reconcilePreviewWatch(key, sid, pid);
   };
 }
 
@@ -443,8 +432,7 @@ export function resetLivePreviewStoreForTests(): void {
   pageInvocation.clear();
   pageSeq.clear();
   listeners.clear();
-  watchStateByClient = new WeakMap();
-  activeWatchMaps.clear();
+  watchStates.clear();
   refreshOps.invalidateAll();
   revision = 0;
 }
