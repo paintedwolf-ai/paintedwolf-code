@@ -54,6 +54,7 @@ func TestCheckPlainToolArgsControlAndBoundaries(t *testing.T) {
 		})
 	}
 
+<<<<<<< HEAD
 	t.Run("nested properties array items defs and combinators", func(t *testing.T) {
 		nestedSchemas := map[string]map[string]any{
 			"my_tool": {
@@ -110,6 +111,27 @@ func TestCheckPlainToolArgsControlAndBoundaries(t *testing.T) {
 			t.Fatalf("expected violations for def name and undeclared field, got %+v", rejected)
 		}
 	})
+=======
+	nestedSchemas := map[string]map[string]any{
+		"demo": {
+			"type": "object",
+			"properties": map[string]any{
+				"top": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"nested_only": map[string]any{"type": "string"},
+					},
+				},
+			},
+		},
+	}
+	if got := toolvocabtest.CheckPlainToolArgs("nested.md", "Call demo nested_only:value.", nestedSchemas); len(got) != 1 || got[0].Field != "nested_only" {
+		t.Fatalf("nested property accepted as top-level arg: %+v", got)
+	}
+	if got := toolvocabtest.CheckPlainToolArgs("slash.md", "Call demo missing:/etc/hosts.", nestedSchemas); len(got) != 1 || got[0].Field != "missing" {
+		t.Fatalf("non-URL slash value was skipped: %+v", got)
+	}
+>>>>>>> a9fbfe5c7d5 (fix(toolvocabtest): scope plain tool args to top-level schema properties and URL schemes only)
 }
 
 func TestPlainToolArgsCorpusClean(t *testing.T) {

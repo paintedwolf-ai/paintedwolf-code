@@ -66,7 +66,7 @@ func CheckPlainToolArgs(source, text string, schemas map[string]map[string]any) 
 	toolFields := make(map[string]map[string]bool, len(schemas))
 	for tool, schema := range schemas {
 		props := map[string]bool{}
-		collectDeclaredSchemaFields(schema, props)
+		collectTopLevelSchemaFields(schema, props)
 		toolFields[tool] = props
 	}
 
@@ -76,7 +76,7 @@ func CheckPlainToolArgs(source, text string, schemas map[string]map[string]any) 
 		for _, m := range plainToolArgRe.FindAllStringSubmatch(line, -1) {
 			tool, field, sep, val := m[1], m[2], m[3], m[4]
 			// Skip URL schemes such as `http://...` or `file://...`.
-			if sep == ":" && strings.HasPrefix(val, "/") {
+			if sep == ":" && strings.HasPrefix(val, "//") {
 				continue
 			}
 			fields, knownTool := toolFields[tool]
@@ -157,37 +157,13 @@ func stripPlainFences(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-func collectDeclaredSchemaFields(node map[string]any, out map[string]bool) {
+func collectTopLevelSchemaFields(node map[string]any, out map[string]bool) {
 	if len(node) == 0 {
 		return
 	}
-	for _, mapKey := range schemaMapKeywords {
-		sub, ok := node[mapKey].(map[string]any)
-		if !ok {
-			continue
-		}
-		for name, raw := range sub {
-			if mapKey == "properties" {
-				out[name] = true
-			}
-			if child, ok := raw.(map[string]any); ok {
-				collectDeclaredSchemaFields(child, out)
-			}
-		}
-	}
-	switch items := node["items"].(type) {
-	case map[string]any:
-		collectDeclaredSchemaFields(items, out)
-	case []any:
-		for _, elem := range items {
-			if child, ok := elem.(map[string]any); ok {
-				collectDeclaredSchemaFields(child, out)
-			}
-		}
-	}
-	for _, singleKey := range schemaSingleKeywords {
-		if child, ok := node[singleKey].(map[string]any); ok {
-			collectDeclaredSchemaFields(child, out)
+	if props, ok := node["properties"].(map[string]any); ok {
+		for name := range props {
+			out[name] = true
 		}
 	}
 	for _, listKey := range wireschema.Combinators() {
@@ -197,7 +173,7 @@ func collectDeclaredSchemaFields(node map[string]any, out map[string]bool) {
 		}
 		for _, elem := range list {
 			if child, ok := elem.(map[string]any); ok {
-				collectDeclaredSchemaFields(child, out)
+				collectTopLevelSchemaFields(child, out)
 			}
 		}
 	}
