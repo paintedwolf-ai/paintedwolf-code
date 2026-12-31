@@ -119,6 +119,28 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             self.assertFalse(idents["same_root"])
             self.assertFalse(idents["same_image_and_engine_digest"])
 
+    def test_folder_with_foreign_files_is_refused_untouched(self) -> None:
+        for mode in ("baseline", "compare"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                out_dir = Path(tmp) / "out"
+                notes = [out_dir / name / "notes.txt" for name in ("attempt-notes", "cold-rounds")]
+                for note in notes:
+                    note.parent.mkdir(parents=True)
+                    note.write_text("mine", encoding="utf-8")
+                before = sorted(out_dir.rglob("*"))
+                missing = str(Path(tmp) / "missing-engine")
+                proc = subprocess.run(
+                    [
+                        "bash", str(RUN_PAIRED), "--mode", mode, "--repo-root", str(REPO_ROOT),
+                        "--out-dir", str(out_dir), "--engine-root", missing,
+                        "--baseline-dir", missing, "--candidate-dir", missing,
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn("no paired run created", proc.stderr)
+                self.assertEqual(sorted(out_dir.rglob("*")), before)
+
     def test_real_receipt_grader_blocks_malformed_warm_and_same_image(self) -> None:
         grader = SCRIPT_DIR / "grade_paired_receipt.py"
         fixture = REPO_ROOT / "lycaon" / "test" / "contract" / "portablepython" / "testdata" / "py14" / "paired-baseline-receipt-sanitized.json"
@@ -193,6 +215,7 @@ class PairedCompareIdentityControlsTest(unittest.TestCase):
             attempt1.mkdir(parents=True)
             old_contaminated = out_dir / "contaminated-attempt-1"
             old_contaminated.mkdir(parents=True)
+            (out_dir / ".paired-run-output").touch()
             # Pre-seed stale final receipt, attempt-1 raw receipt, and old contaminated dir.
             (out_dir / "paired-baseline-receipt.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
             (attempt1 / "paired-baseline-raw.json").write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")

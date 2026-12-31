@@ -87,7 +87,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "${MODE}" && -n "${REPO_ROOT}" && -n "${OUT_DIR}" ]] || usage
+# A run clears its earlier results, so it accepts only a new or empty folder or one an earlier run marked.
+OUT_MARKER="${OUT_DIR}/.paired-run-output"
+if [[ -e "${OUT_DIR}" && ! -f "${OUT_MARKER}" ]] && { [[ ! -d "${OUT_DIR}" ]] || [[ -n "$(ls -A "${OUT_DIR}")" ]]; }; then
+  echo "ERROR: --out-dir ${OUT_DIR} holds files no paired run created; choose a new or empty folder." >&2
+  exit 2
+fi
 mkdir -p "${OUT_DIR}"
+touch "${OUT_MARKER}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 unset PW_PORTABLE_PYTHON_IMAGE_DIR
