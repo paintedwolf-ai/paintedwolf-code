@@ -236,9 +236,8 @@ func TestCompletionOwedLightweightFactsAndDecisionReadError(t *testing.T) {
 }
 
 type stubJobReader struct {
-	tasks     map[string]*api.WorkerTask
-	err       error
-	readCalls int
+	tasks map[string]*api.WorkerTask
+	err   error
 }
 
 func (s *stubJobReader) Get(id string) (*api.WorkerTask, bool) {
@@ -250,7 +249,6 @@ func (s *stubJobReader) Get(id string) (*api.WorkerTask, bool) {
 }
 
 func (s *stubJobReader) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
-	s.readCalls++
 	if s.err != nil {
 		return nil, false, s.err
 	}
@@ -298,16 +296,12 @@ func TestRoundRunningAndCompletionOwedPropagateJobReadErrors(t *testing.T) {
 		t.Fatalf("RoundRunning missing = (%v, %v), want (false, nil)", running, err)
 	}
 
-	// CompletionOwed uses ResultFacts as its single source without falling back to Tasks.
-	jobs.readCalls = 0
-	results.SetResultFacts(func(_ context.Context, _ string) (string, bool, bool, error) {
+	// A job without a settled round has no result facts, so its own disposition stands.
+	results.SetResultFacts(func(context.Context, string) (string, bool, bool, error) {
 		return "", false, false, nil
 	})
 	owed, facts, err := results.CompletionOwed(t.Context(), "coord", "job-done")
-	if err != nil || !owed || facts.Disposition != "none" {
-		t.Fatalf("CompletionOwed with ok=false ResultFacts = (owed=%v, facts=%+v, err=%v)", owed, facts, err)
-	}
-	if jobs.readCalls != 0 {
-		t.Fatalf("CompletionOwed fell back to Tasks %d times when ResultFacts was configured", jobs.readCalls)
+	if err != nil || !owed || !facts.OverlayPending() {
+		t.Fatalf("CompletionOwed without result facts = (%v, %+v, %v), want an owed pending change", owed, facts, err)
 	}
 }

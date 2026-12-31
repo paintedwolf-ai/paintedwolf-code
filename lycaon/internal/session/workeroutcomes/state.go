@@ -452,9 +452,6 @@ func (m *State) ShouldNudge(
 // queued has open changes waiting to land, including changes from an earlier
 // part once the worker has stopped or finished.
 func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session) (bool, error) {
-	if m == nil || sess == nil {
-		return false, nil
-	}
 	reading, err := m.ReadParent(ctx, sess)
 	return err == nil && len(reading.WakeableOverlayJobs()) > 0, err
 }

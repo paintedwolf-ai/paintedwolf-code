@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -360,6 +361,13 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	t.Cleanup(func() { loop.ForgetSession(ctx, "s12") })
 	deps := busyWaitLoopDeps()
 	deps.WorkerName = func(context.Context, string) (string, error) { return "worker-alpha", nil }
+	round := workeroutcomes.WorkerReading{
+		Key:   workeroutcomes.WorkerRoundKey{WorkerID: "worker-1", WorkerName: "worker-alpha", Ordinal: 2, JobID: "job-2-of-worker-alpha"},
+		State: workerstate.Working, JobStatus: api.WorkerStatusRunning,
+	}
+	deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+		return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{round}}, nil
+	}
 	rec := attachRecorder(&deps)
 	loop.SetDeps(deps)
 	res, err := runReleasedWait(t, loop, nil, "s12", map[string]any{
@@ -369,6 +377,7 @@ func TestReleasedWaitWorkerReusedSecondJob(t *testing.T) {
 	if res.Status != "parked" {
 		t.Fatalf("status = %q, want parked", res.Status)
 	}
+	round.State, round.JobStatus = workerstate.Delivered, api.WorkerStatusComplete
 	loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "s12", "job-2-of-worker-alpha", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
 	if loop.Waits.IsSleeping("s12") {
 		t.Fatal("expected s12 to wake when reused worker-alpha finished job-2")
