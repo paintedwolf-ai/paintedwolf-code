@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -728,9 +729,10 @@ func TestClaimNextSkipsDamagedPendingJobAndClaimsAfterRepair(t *testing.T) {
 	}
 }
 
-// ListSessionPage leaves out a damaged job and names it while still returning
-// the readable jobs on the page; after repair the job appears again.
-func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
+// A session page keeps a damaged job in its place, marked, and names it once in
+// the log. Pages follow the creation date, so only a job whose date is damaged
+// has no place on them.
+func TestListSessionPageMarksDamagedJobs(t *testing.T) {
 	database := testdbfixture.Open(t, "session_page_damaged.db")
 	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
 	q := NewSQLServices(database, 4).Queue
@@ -753,8 +755,12 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 	for range 2 {
 		page, err := q.reads.ListSessionPage(t.Context(), query)
 		testutil.FailErr(t, "list session page while damaged", err)
-		if len(page.Workers) != 1 || page.Workers[0].ID != job2 {
-			t.Fatalf("page workers=%+v, want only %s", page.Workers, job2)
+		unreadable := map[string]bool{}
+		for _, w := range page.Workers {
+			unreadable[w.ID] = w.WorkspaceKind == api.WorkerWorkspaceKindUnreadable
+		}
+		if want := map[string]bool{job1: true, job2: false}; !maps.Equal(unreadable, want) {
+			t.Fatalf("page workers=%+v, want unreadable %v", page.Workers, want)
 		}
 	}
 	if entries() != 1 {
@@ -765,8 +771,8 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 	testutil.FailErr(t, "repair job1", err)
 	page, err := q.reads.ListSessionPage(t.Context(), query)
 	testutil.FailErr(t, "list session page after repair", err)
-	if len(page.Workers) != 2 {
-		t.Fatalf("after repair page len=%d, want 2", len(page.Workers))
+	if len(page.Workers) != 2 || page.Workers[0].WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		t.Fatalf("after repair page=%+v, want both jobs readable", page.Workers)
 	}
 
 	t.Run("consecutive_damaged_ahead_of_healthy", func(t *testing.T) {
@@ -788,7 +794,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 		}
 		// Damage Limit+1 (2) consecutive leading rows with Limit=1.
 		for _, id := range ids[:2] {
-			_, err := db2.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`, id)
+			_, err := db2.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = '2026-06-01 damaged' WHERE id = ?`, id)
 			testutil.FailErr(t, "damage leading row", err)
 		}
 		page, err := q2.reads.ListSessionPage(t.Context(), SessionPageQuery{
@@ -818,7 +824,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 			ids = append(ids, id)
 		}
 		// Damage the +1 lookahead row (ids[2]) with Limit=2.
-		_, err := db3.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'bogus' WHERE id = ?`, ids[2])
+		_, err := db3.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = '2026-06-01U damaged' WHERE id = ?`, ids[2])
 		testutil.FailErr(t, "damage lookahead row", err)
 		page, err := q3.reads.ListSessionPage(t.Context(), SessionPageQuery{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 2,

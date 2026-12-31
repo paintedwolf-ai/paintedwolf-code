@@ -18,7 +18,7 @@ import (
 
 func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 	ctx := t.Context()
-	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers", "damaged peer"} {
+	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers", "damaged peer", "damaged after rejection"} {
 		t.Run(variant, func(t *testing.T) {
 			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
 			h := overlayNewDispositionHarness(t, files("base"))
@@ -98,6 +98,13 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				slices.Sort(want)
 				check("a", want...)
 				return
+			case "damaged after rejection":
+				_, err := h.runTool(t, "reject_overlay", "decide", map[string]any{"overlay_id": b, "reason": "not needed"})
+				testutil.FailErr(t, "reject", err)
+				_, err = h.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[]' WHERE id = 'b'`)
+				testutil.FailErr(t, "damage the decided job", err)
+				check("a")
+				return
 			case "damaged peer":
 				_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))
 				_, err := h.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET created_at = 'unreadable' WHERE id = 'b'`)
@@ -107,7 +114,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				if gap := out.UnknownOverlap; gap == nil || gap.ListUnread || !slices.Equal(gap.Workers, []string{"editor"}) || !slices.Equal(out.OverlapOverlayIDs, []string{c}) {
 					t.Fatalf("overlaps %v unknown %+v, want %s and only the editor unknown", out.OverlapOverlayIDs, gap, c)
 				}
-				tasks, err := h.svcs.Tasks.ReadableBySession(ctx, "", h.parent)
+				tasks, err := h.svcs.Tasks.ListBySession(ctx, "", h.parent)
 				testutil.FailErr(t, "read tasks", err)
 				plan, err := roster.MergePlan(ctx, h.parent, tasks)
 				testutil.FailErr(t, "plan beside a damaged peer", err)

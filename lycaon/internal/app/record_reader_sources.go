@@ -177,7 +177,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	if s.isWorker && s.workerID == "" {
 		return nil, nil, nil
 	}
-	tasks, err := s.tasks.ReadableBySession(ctx, s.projectID, sessionID)
+	tasks, err := s.tasks.ListBySession(ctx, s.projectID, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}

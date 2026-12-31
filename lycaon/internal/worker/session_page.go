@@ -116,16 +116,14 @@ func (r *TaskReads) ListSessionPage(ctx context.Context, query SessionPageQuery)
 			return SessionPage{}, err
 		}
 		for _, row := range rows {
-			task, err := r.store.jobs.FromRow(ctx, r.store.db, row)
-			if db.IsDamaged(err) {
-				r.store.damaged.LeaveOut(ctx, row.ID, "a worker job on the session page cannot be read and is left out until it is repaired",
-					"job_id", row.ID, "error", err)
-				continue
-			}
+			task, err := r.store.listed(ctx, row)
 			if err != nil {
 				return SessionPage{}, err
 			}
-			r.store.damaged.Read(row.ID)
+			// Pages follow the creation date; a job without a readable one has no place on them.
+			if task.CreatedAt.IsZero() {
+				continue
+			}
 			if query.Family && task.ParentSessionID != "" && task.ParentSessionID != rootSessionID {
 				if parentNames == nil {
 					parentNames = make(map[string]string)

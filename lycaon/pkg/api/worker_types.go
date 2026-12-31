@@ -672,7 +672,8 @@ func WorkerLegOutcomes() []string {
 	return append(out, WorkerLegUnreported)
 }
 
-// WorkerReviewSucceeded requires a completed review and its accepted full closeout.
+// WorkerReviewSucceeded requires a completed review and its accepted full closeout,
+// read from an undamaged job.
 func WorkerReviewSucceeded(task WorkerTask) bool {
-	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
+	return task.WorkspaceKind != WorkerWorkspaceKindUnreadable && WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }

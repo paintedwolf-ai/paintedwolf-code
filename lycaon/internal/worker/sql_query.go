@@ -132,8 +132,6 @@ func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*job
 type workerListScope struct {
 	projectID, sessionID, workflowRunID, workspaceKey string
 	cancellationRequestedOnly                         bool
-	// readableOnly leaves out jobs whose stored values are damaged instead of failing the list.
-	readableOnly bool
 }
 
 func (scope workerListScope) rows(ctx context.Context, q *db.Queries, statuses []api.WorkerStatus) ([]db.WorkerJobs, error) {
@@ -170,24 +168,29 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		if (scope.projectID != "" && r.ProjectID != scope.projectID) || (scope.workflowRunID != "" && r.WorkflowRunID.String != scope.workflowRunID) || (scope.workspaceKey != "" && r.WorkspaceKey != scope.workspaceKey) {
 			continue
 		}
-		read, readErr := s.jobs.FromRow(ctx, s.db, r)
-		// A damaged job still has to be seen and stopped, so its readable part stays in the list,
-		// marked as unreadable.
-		task, damaged, err := jobstate.ReadableTask(read, readErr)
+		task, err := s.listed(ctx, r)
 		if err != nil {
-			if scope.readableOnly && db.IsDamaged(err) {
-				continue
-			}
 			return nil, err
-		}
-		if damaged {
-			s.damaged.LeaveOut(ctx, r.ID, "a worker job cannot be read in full and is listed as unreadable until it is repaired", "job_id", r.ID, "error", readErr)
-		} else {
-			s.damaged.Read(r.ID)
 		}
 		out = append(out, *task)
 	}
 	return out, nil
+}
+
+// listed reads a job for a list. A damaged job still has to be seen and stopped,
+// so its readable part stays in the list, marked as unreadable.
+func (s *SQLStore) listed(ctx context.Context, r db.WorkerJobs) (*api.WorkerTask, error) {
+	read, readErr := s.jobs.FromRow(ctx, s.db, r)
+	task, damaged, err := jobstate.ReadableTask(read, readErr)
+	if err != nil {
+		return nil, err
+	}
+	if damaged {
+		s.damaged.LeaveOut(ctx, r.ID, "a worker job cannot be read in full and is listed as unreadable until it is repaired", "job_id", r.ID, "error", readErr)
+	} else {
+		s.damaged.Read(r.ID)
+	}
+	return task, nil
 }
 
 func (s *SQLStore) getTask(ctx context.Context, id string) (*api.WorkerTask, bool) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -458,7 +460,8 @@ func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths of write
-// workers whose landing still stands.
+// workers whose landing still stands. It fails when a damaged job leaves that
+// unknown: a list without its paths would pass for the whole one.
 func ParentSessionMergedWriteChangedPaths(
 	ctx context.Context,
 	list CycleLedger,
@@ -479,7 +482,14 @@ func ParentSessionMergedWriteChangedPaths(
 	seen := map[string]struct{}{}
 	var out []string
 	for _, task := range tasks {
-		if task.MergeStatus != api.WorkerMergeStatusMerged || task.ResultDisposition == api.WorkerResultUndone {
+		switch task.ResultDisposition {
+		case api.WorkerResultUndone, api.WorkerResultRejected, api.WorkerResultShelved:
+			continue
+		}
+		if task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			return nil, fmt.Errorf("%w: what worker job %s landed cannot be read", db.ErrDamaged, task.ID)
+		}
+		if task.MergeStatus != api.WorkerMergeStatusMerged {
 			continue
 		}
 		if !task.EffectiveScope().IsWrite() {

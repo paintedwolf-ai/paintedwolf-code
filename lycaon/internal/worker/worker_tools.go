@@ -313,13 +313,13 @@ type workerHistoryRound struct {
 }
 
 type workerHistoryMessage struct {
-	Seq        int64                    `json:"seq"`
-	From       string                   `json:"from"`
-	Round      int64                    `json:"round"`
-	Text       string                   `json:"text"`
-	NeedsReply bool                     `json:"needs_reply,omitempty"`
+	Seq        int64                `json:"seq"`
+	From       string               `json:"from"`
+	Round      int64                `json:"round"`
+	Text       string               `json:"text"`
+	NeedsReply bool                 `json:"needs_reply,omitempty"`
 	ReplyState api.WorkerReplyState `json:"reply_state,omitempty"`
-	ReplyTo    []int64                  `json:"reply_to,omitempty"`
+	ReplyTo    []int64              `json:"reply_to,omitempty"`
 }
 
 type workerHistoryResult struct {

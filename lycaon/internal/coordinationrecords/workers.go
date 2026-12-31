@@ -340,6 +340,9 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			continue
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)
+		if task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: task.ID, Count: 1})
+		}
 		if task.Scope != nil {
 			add(task.ID, rootID, WorkerPathKindScope, task.Scope.Paths)
 		}
