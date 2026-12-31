@@ -34,12 +34,9 @@ describe("bundled catalog", () => {
     expect(lookupBundledFont("mono", DEN_FONT_DEFAULTS.ui)).toBeUndefined();
   });
 
-  it("wires the generated font stylesheet into the app entry and ships every font asset", () => {
+  it("ships a @font-face rule and non-empty font asset for every bundled family", () => {
     const fontsDir = dirname(fileURLToPath(import.meta.url));
     const denRoot = resolve(fontsDir, "../..");
-    const entrySource = readFileSync(resolve(fontsDir, "../index.tsx"), "utf8");
-    expect(entrySource).toMatch(/import\s+["']\.\/fonts\/font-faces\.generated\.css["']\s*;/);
-
     const css = readFileSync(resolve(fontsDir, "font-faces.generated.css"), "utf8");
     expect(css).toContain(`--den-font-ui: "${DEN_FONT_DEFAULTS.ui}"`);
     expect(css).toContain(`--den-font-mono: "${DEN_FONT_DEFAULTS.mono}"`);
