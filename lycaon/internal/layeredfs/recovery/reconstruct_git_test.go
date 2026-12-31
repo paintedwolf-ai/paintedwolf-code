@@ -126,17 +126,8 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 		t.Fatalf("ApplyCheckpointToView: %v", err)
 	}
 
-	recPrimaryExec := privategit.NewGitExecutor(fx.gitMgr, viewRec.ViewID)
-	gotPrimaryOID, err := recPrimaryExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-primary")
-	if err != nil || strings.TrimSpace(gotPrimaryOID) != wantPrimaryOID {
-		t.Fatalf("restored primary ref = %q (err=%v), want %s", strings.TrimSpace(gotPrimaryOID), err, wantPrimaryOID)
-	}
-
-	recSecExec := privategit.NewGitExecutor(fx.gitMgr, privategit.SecondaryViewID(viewRec.ViewID, "second"))
-	gotSecondOID, err := recSecExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-second")
-	if err != nil || strings.TrimSpace(gotSecondOID) != wantSecondOID {
-		t.Fatalf("restored secondary ref = %q (err=%v), want %s", strings.TrimSpace(gotSecondOID), err, wantSecondOID)
-	}
+	assertBranchAt(t, fx.gitMgr, viewRec.ViewID, "feat-primary", wantPrimaryOID)
+	assertBranchAt(t, fx.gitMgr, privategit.SecondaryViewID(viewRec.ViewID, "second"), "feat-second", wantSecondOID)
 
 	// Also verify materialized view reconstruction when AdoptMaterializedView registered the view
 	// without pre-initialized Repos (so restoreRootGitRefs initializes via InitRepo on demand).
@@ -178,15 +169,16 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	if err := fx.coord.ApplyCheckpointToView(ctx, viewMat, manifest.Manifest); err != nil {
 		t.Fatalf("ApplyCheckpointToView materialized: %v", err)
 	}
-	matPrimaryExec := privategit.NewGitExecutor(fx.gitMgr, viewMat.ViewID)
-	gotMatPrimaryOID, err := matPrimaryExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-primary")
-	if err != nil || strings.TrimSpace(gotMatPrimaryOID) != wantPrimaryOID {
-		t.Fatalf("materialized restored primary ref = %q (err=%v), want %s", strings.TrimSpace(gotMatPrimaryOID), err, wantPrimaryOID)
-	}
-	matSecExec := privategit.NewGitExecutor(fx.gitMgr, privategit.SecondaryViewID(viewMat.ViewID, "second"))
-	gotMatSecondOID, err := matSecExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-second")
-	if err != nil || strings.TrimSpace(gotMatSecondOID) != wantSecondOID {
-		t.Fatalf("materialized restored secondary ref = %q (err=%v), want %s", strings.TrimSpace(gotMatSecondOID), err, wantSecondOID)
+	assertBranchAt(t, fx.gitMgr, viewMat.ViewID, "feat-primary", wantPrimaryOID)
+	assertBranchAt(t, fx.gitMgr, privategit.SecondaryViewID(viewMat.ViewID, "second"), "feat-second", wantSecondOID)
+}
+
+// assertBranchAt checks which commit a branch names in the private repository of a view.
+func assertBranchAt(t *testing.T, manager *privategit.Manager, viewID, branch, want string) {
+	t.Helper()
+	got, err := privategit.NewGitExecutor(manager, viewID).Run(t.Context(), ".", "rev-parse", "refs/heads/"+branch)
+	if err != nil || strings.TrimSpace(got) != want {
+		t.Fatalf("%s in view %s = %q (err=%v), want %s", branch, viewID, strings.TrimSpace(got), err, want)
 	}
 }
 

@@ -452,57 +452,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 
 	t.Run("blob", func(t *testing.T) {
 		t.Parallel()
-		fx := newRecoveryFixture(t)
-		for _, w := range collectedWorkers() {
-			publishCollectedWorker(t, fx, w)
-		}
-		apartManifest, err := fx.cpStore.LoadManifest("cp-apart")
-		testutil.FailErr(t, "load cp-apart manifest", err)
-		var apartOnlySHA string
-		for _, e := range apartManifest.Entries {
-			if e.Final.SHA256 != "" {
-				apartOnlySHA = e.Final.SHA256
-				break
-			}
-		}
-		if apartOnlySHA == "" {
-			t.Fatal("expected cp-apart to reference a blob")
-		}
-		firstManifest, err := fx.cpStore.LoadManifest("cp-first")
-		testutil.FailErr(t, "load cp-first manifest", err)
-		firstEntry := firstManifest.Entries[0]
-		wantFirstBytes, err := fx.cpStore.ReadEntryContent("cp-first", firstEntry.Path)
-		testutil.FailErr(t, "read cp-first entry before GC", err)
-
-		testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
-		blobsDir := filepath.Join(fx.cpStore.RootDir(), "blobs")
-		recordsDir := filepath.Join(fx.baseDir, "recovery")
-		testutil.FailErr(t, "chmod blobs read-only", os.Chmod(blobsDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(blobsDir, 0o700) })
-
-		if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
-			t.Fatalf("CollectGarbage err = nil, want blob removal refusal error")
-		}
-		kept := map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true}
-		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, recordsDir, kept)
-
-		testutil.FailErr(t, "restore blobs permissions", os.Chmod(blobsDir, 0o700))
-		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
-		testutil.FailErr(t, "reopen stores", err)
-		rep, err := coord2.CollectGarbage(t.Context())
-		testutil.FailErr(t, "collect after restoring blobs permissions", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
-		if !slices.Contains(rep.CollectedBlobs, apartOnlySHA) {
-			t.Fatalf("expected orphan blob %s collected on retry, got %v", apartOnlySHA, rep.CollectedBlobs)
-		}
-		if _, err := os.Stat(filepath.Join(blobsDir, apartOnlySHA)); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("expected orphan blob file %s removed on disk, got err=%v", apartOnlySHA, err)
-		}
-		gotFirstBytes, err := cpStore2.ReadEntryContent("cp-first", firstEntry.Path)
-		testutil.FailErr(t, "read cp-first entry after retry GC", err)
-		if !bytes.Equal(gotFirstBytes, wantFirstBytes) {
-			t.Fatalf("cp-first content after retry GC = %q, want %q", string(gotFirstBytes), string(wantFirstBytes))
-		}
+		testBlobRemovalRefusalIsRetried(t)
 	})
 
 	t.Run("landing_receipt", func(t *testing.T) {
@@ -575,6 +525,63 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		t.Parallel()
 		testCheckpointMoveRefusalKeepsGitCheckpoint(t)
 	})
+}
+
+// testBlobRemovalRefusalIsRetried keeps the content of every kept checkpoint and
+// collects the orphan once its folder can be written again.
+func testBlobRemovalRefusalIsRetried(t *testing.T) {
+	t.Helper()
+	fx := newRecoveryFixture(t)
+	for _, w := range collectedWorkers() {
+		publishCollectedWorker(t, fx, w)
+	}
+	apartManifest, err := fx.cpStore.LoadManifest("cp-apart")
+	testutil.FailErr(t, "load cp-apart manifest", err)
+	var apartOnlySHA string
+	for _, e := range apartManifest.Entries {
+		if e.Final.SHA256 != "" {
+			apartOnlySHA = e.Final.SHA256
+			break
+		}
+	}
+	if apartOnlySHA == "" {
+		t.Fatal("expected cp-apart to reference a blob")
+	}
+	firstManifest, err := fx.cpStore.LoadManifest("cp-first")
+	testutil.FailErr(t, "load cp-first manifest", err)
+	firstEntry := firstManifest.Entries[0]
+	wantFirstBytes, err := fx.cpStore.ReadEntryContent("cp-first", firstEntry.Path)
+	testutil.FailErr(t, "read cp-first entry before GC", err)
+
+	testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
+	blobsDir := filepath.Join(fx.cpStore.RootDir(), "blobs")
+	recordsDir := filepath.Join(fx.baseDir, "recovery")
+	testutil.FailErr(t, "chmod blobs read-only", os.Chmod(blobsDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(blobsDir, 0o700) })
+
+	if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
+		t.Fatalf("CollectGarbage err = nil, want blob removal refusal error")
+	}
+	kept := map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true}
+	assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, recordsDir, kept)
+
+	testutil.FailErr(t, "restore blobs permissions", os.Chmod(blobsDir, 0o700))
+	cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+	testutil.FailErr(t, "reopen stores", err)
+	rep, err := coord2.CollectGarbage(t.Context())
+	testutil.FailErr(t, "collect after restoring blobs permissions", err)
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
+	if !slices.Contains(rep.CollectedBlobs, apartOnlySHA) {
+		t.Fatalf("expected orphan blob %s collected on retry, got %v", apartOnlySHA, rep.CollectedBlobs)
+	}
+	if _, err := os.Stat(filepath.Join(blobsDir, apartOnlySHA)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected orphan blob file %s removed on disk, got err=%v", apartOnlySHA, err)
+	}
+	gotFirstBytes, err := cpStore2.ReadEntryContent("cp-first", firstEntry.Path)
+	testutil.FailErr(t, "read cp-first entry after retry GC", err)
+	if !bytes.Equal(gotFirstBytes, wantFirstBytes) {
+		t.Fatalf("cp-first content after retry GC = %q, want %q", string(gotFirstBytes), string(wantFirstBytes))
+	}
 }
 
 func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {

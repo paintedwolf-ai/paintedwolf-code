@@ -255,9 +255,9 @@ linters:
         source: '^func TestPhaseExitRendersEveryKind\('
         linters:
           - funlen
-      # One scenario whose steps share the state they check; not split yet.
-      - path: '^internal/layeredfs/recovery/(collection_invariants|reconstruct_entry|reconstruct_git)_test\.go$'
-        source: '^func (TestCollectionRemovalRefusedAtEachStep|TestRecordedCheckpointRebuildsTheSameInEveryView|TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs)\('
+      # One table of the ways a worker can change a folder.
+      - path: '^internal/layeredfs/recovery/reconstruct_entry_test\.go$'
+        source: '^func TestRecordedCheckpointRebuildsTheSameInEveryView\('
         linters:
           - funlen
       # Executes sandboxed subprocesses.
