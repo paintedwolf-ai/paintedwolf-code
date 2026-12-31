@@ -9,7 +9,9 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  onCleanup,
 } from "solid-js";
+import { OperationScope } from "../../shared/latest-operation.ts";
 import type { SessionListPage, SessionSummary } from "../../api/types.ts";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
 import { attentionReasonLabel } from "../../attention/attention-model.ts";
@@ -230,18 +232,22 @@ export function ProjectChatsView(props: Props) {
     afterMutation();
   };
 
-  let projectSwitchGen = 0;
-  createEffect(() => props.projectId, () => {
-    projectSwitchGen += 1;
+  const deleteScope = new OperationScope({
+    current: () => props.projectId,
+    equals: (a, b) => a === b,
   });
+  createEffect(() => props.projectId, () => {
+    deleteScope.invalidate();
+  });
+  onCleanup(() => deleteScope.invalidate());
 
   const deleteChats = async (ids: readonly string[]) => {
     if (ids.length === 0) return;
-    const startGen = projectSwitchGen;
+    const token = deleteScope.capture();
     const targetProjectId = props.projectId;
-    const isStale = () =>
-      projectSwitchGen !== startGen || props.projectId !== targetProjectId;
+    const isStale = () => !token.isCurrent();
     let pendingIds = [...ids];
+    try {
 
     while (pendingIds.length > 0) {
       const targets = pendingIds.map((id) => {
@@ -284,6 +290,9 @@ export function ProjectChatsView(props: Props) {
       void refetch();
       if (retryFromIndex < 0) return;
       pendingIds = pendingIds.slice(retryFromIndex);
+    }
+    } finally {
+      token.finish();
     }
   };
 

@@ -277,7 +277,7 @@ export function ManagedSecretsPanel(props: Props) {
   createEffect(() => presence() === "active", (active) => {
     if (!active) return;
     untrack(() => {
-      if (adding() || mode() !== "facts") return;
+      if (adding() || mode() !== "facts" || busy()) return;
       void load(true);
       const id = selectedId();
       if (id) void loadUses(id);
