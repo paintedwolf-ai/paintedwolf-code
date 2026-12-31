@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from verification_lifecycle import backstop
+from verification_plan import backstop_seconds, catalog
 
 SCRIPTS = Path(__file__).resolve().parents[2]
 TESTUTIL = SCRIPTS.parent / "lycaon" / "internal" / "testutil"
@@ -61,6 +62,13 @@ import "testing"
 
 func TestGood(t *testing.T) {}
 '''
+
+
+class RunLimitTests(unittest.TestCase):
+    def test_a_target_for_any_package_has_the_longest_lane_limit(self):
+        longest = max(lane["minutes"] for lane in catalog()["ci"].values()
+                      if isinstance(lane, dict) and "minutes" in lane)
+        self.assertEqual(backstop_seconds("test:digest"), 60 * longest)
 
 
 @unittest.skipIf(os.name == "nt", "the wait report is a POSIX signal")

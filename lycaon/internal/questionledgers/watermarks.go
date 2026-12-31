@@ -8,6 +8,14 @@ import (
 	"strings"
 )
 
+// SessionScanIDs selects the ids of the scans that a session asked for. It takes
+// the session's id twice. A scan that another one replaced is no longer bound to
+// the session, but keeps the bounds recorded for it.
+const SessionScanIDs = `
+	SELECT scan_id FROM session_scan_bindings WHERE session_id = ?
+	UNION
+	SELECT task_id FROM task_event_watermarks WHERE session_id = ? AND task_kind = 'scan'`
+
 // RecordTaskStartedTx captures each visible session's current high-water mark
 // at actual task start inside the owning transaction. It is idempotent per
 // (task_id, session_id, ledger_epoch) so calling it again on late child

@@ -424,21 +424,8 @@ func Of(pid int) (*Lineage, bool) {
 	return holderOf(pid)
 }
 
-// SessionMembers returns, from one fresh walk, every process descended from a
-// launch the session made, live or retired.
-func SessionMembers(session string) (map[int]struct{}, error) {
-	launches, err := SessionLaunches(session)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int]struct{}, len(launches))
-	for pid := range launches {
-		out[pid] = struct{}{}
-	}
-	return out, nil
-}
-
-// SessionLaunches is SessionMembers with the launch each process descends from.
+// SessionLaunches returns, from one fresh walk, every process descended from a
+// launch the session made, live or retired, with that launch.
 func SessionLaunches(session string) (map[int]ID, error) {
 	out := map[int]ID{}
 	if !supported || session == "" {

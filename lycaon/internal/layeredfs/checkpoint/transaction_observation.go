@@ -122,6 +122,16 @@ func verifyKeptTargets(txn *Transaction, preview *PromotionPreview) error {
 		if _, recorded := txn.index[target]; recorded {
 			continue
 		}
+		if obs.Unreadable {
+			current, err := txn.targets.observeTarget(target)
+			if err != nil {
+				return err
+			}
+			if !sameTargetObservation(obs, current) {
+				return fmt.Errorf("%w: kept %s", ErrStalePreviewTargetChanged, pathKey(obs.Path))
+			}
+			continue
+		}
 		current, err := txn.captureTarget(target)
 		if err != nil {
 			return err

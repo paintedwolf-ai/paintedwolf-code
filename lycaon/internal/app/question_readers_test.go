@@ -9,6 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -23,6 +26,22 @@ func questionReaders(store *db.Store, reach recordrelations.Reach) *recordrelati
 		}
 	}
 	newQuestionReadersBinder(store, unchanged)(tools.ToolContext{}, &reach, readers)
+	(&scanrecords.Provider{Passes: scan.NewSQLStore(store).FullPasses}).BindSession(readers, func(ctx context.Context) (scanrecords.SessionSummaryScope, error) {
+		scope := scanrecords.SessionSummaryScope{ProjectID: testdbseed.DefaultProjectID, SessionID: reach.Topology.SessionID, Authorized: true}
+		rows, err := store.QueryContext(ctx, "SELECT DISTINCT canonical_path FROM code_scans")
+		if err != nil {
+			return scope, err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var folder scanfindings.InventoryScope
+			if err := rows.Scan(&folder.RootPath); err != nil {
+				return scope, err
+			}
+			scope.Folders = append(scope.Folders, folder)
+		}
+		return scope, rows.Err()
+	})
 	return readers
 }
 

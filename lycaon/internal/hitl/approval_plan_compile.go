@@ -93,7 +93,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.AllowLine = text.explanation.AllowLine
 	}
 
-	options := approvalOptionsFromOffers(req.GrantOffers, true)
+	options := coverFurtherStages(approvalOptionsFromOffers(req.GrantOffers, true), displayAction.Presentation.FurtherStages)
 	switch {
 	case action.Execution.PackageExecution != nil:
 		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
@@ -275,6 +275,7 @@ func redactedApprovalAction(action ProposedAction) (ProposedAction, error) {
 	action.Presentation.PresentationTool = observability.RedactCaptureText(action.Presentation.PresentationTool)
 	action.Presentation.Command = observability.RedactCaptureText(action.Presentation.Command)
 	action.Presentation.EstimatedImpact = observability.RedactCaptureText(action.Presentation.EstimatedImpact)
+	action.Presentation.FurtherStages = observability.RedactCaptureText(action.Presentation.FurtherStages)
 	action.Scope.ProjectDir = observability.RedactCaptureText(action.Scope.ProjectDir)
 	action.Invocation.Files = append([]string(nil), action.Invocation.Files...)
 	for i := range action.Invocation.Files {
@@ -431,6 +432,24 @@ func approvalOptionsFromOffers(offers []ApprovalGrantOffer, includeCurrent bool)
 	}
 	for _, offer := range offers {
 		options = append(options, GrantOption(offer))
+	}
+	return options
+}
+
+// coverFurtherStages states on each choice about the exact action that it also
+// covers the program's further stages in this command.
+func coverFurtherStages(options []ApprovalOption, program string) []ApprovalOption {
+	if program == "" {
+		return options
+	}
+	for i := range options {
+		switch option := &options[i]; {
+		case option.Kind == ApprovalOptionCurrentAction:
+			option.Coverage = CoverageFurtherStages(program)
+			option.ExpiresWhen, option.ReaskWhen = ExpiresWhenCommandEnds, ReaskWhenAnotherCommandRunsIt
+		case option.Coverage == CoverageOnlyExactActionArgs:
+			option.Coverage += "; in this command, " + CoverageFurtherStages(program)
+		}
 	}
 	return options
 }

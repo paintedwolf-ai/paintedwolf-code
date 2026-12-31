@@ -104,6 +104,21 @@ func TestRecordWriteServiceEffectClassConfinement(t *testing.T) {
 			effect: recordrelations.EffectHostState,
 			want:   invariantstest.Violates,
 		},
+		"host_state_follows_a_variable_captured_by_a_field_literal": {
+			body:   "package fx\n\ntype hooks struct { insert func() error }\nfunc open() hooks { record := func() error { return nil }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open().insert() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Passes,
+		},
+		"host_state_reaches_workspace_via_variable_captured_by_a_field_literal": {
+			body:   "package fx\n\nimport \"os\"\n\ntype hooks struct { insert func() error }\nfunc open(write bool) hooks { record := func() error { return nil }; if write { record = func() error { return os.WriteFile(\"x\", nil, 0o600) } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(true).insert() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
+		"host_state_rejects_a_parameter_captured_by_a_field_literal": {
+			body:   "package fx\n\ntype hooks struct { insert func() error }\nfunc open(record func() error) hooks { if record == nil { record = func() error { return nil } }; return hooks{insert: func() error { return record() }} }\nfunc Apply() error { return open(nil).insert() }\n",
+			effect: recordrelations.EffectHostState,
+			want:   invariantstest.Violates,
+		},
 		"host_state_permits_absent_callback_and_context_cancel": {
 			body:   "package fx\n\nimport \"context\"\n\nfunc run(done func()) { if done != nil { done() } }\nfunc Apply() error { _, cancel := context.WithCancel(context.Background()); defer cancel(); run(nil); return nil }\n",
 			effect: recordrelations.EffectHostState,

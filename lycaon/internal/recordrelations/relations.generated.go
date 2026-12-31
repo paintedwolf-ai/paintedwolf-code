@@ -224,7 +224,7 @@ var compiled = []Relation{
 	{Name: ScanComparison, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "scan", Identity: []string{"new_scan_id", "fingerprint"}, Content: []string{"change_kind"}}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: []Require{{Column: "new_scan_id", From: Source{Relation: "scan_runs", Column: "scan_id", Order: "created_at"}}}, Disambiguates: nil, Presentation: Presentation{Tool: "scan_compare", Noun: "", Total: nil}, Columns: []string{"root_id", "change_kind", "fingerprint", "severity", "rule_id", "path", "line", "baseline_scan_id", "scope_complete", "withheld", "is_subtotal", "proof_digest"}, Arguments: []string{"new_scan_id", "old_scan_id"}, Write: nil},
 	{Name: ScanCoverage, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"detail"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Presentation: Presentation{Tool: "scan_query", Noun: "", Total: nil}, Columns: []string{"scan_id", "scanner", "path", "line", "start_column", "warning_kind", "construct", "rule_id", "detail"}, Arguments: nil, Write: nil},
 	{Name: ScanCurrentAssessment, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "delivery_only", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil, Write: nil},
-	{Name: ScanDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Subject: "scans", Requires: nil, Disambiguates: nil, Columns: []string{"id", "categories", "finding_count"}, Arguments: nil, Write: nil},
+	{Name: ScanDetails, Database: "records", Kind: "session", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "retained_body", Subject: "scans", Requires: nil, Disambiguates: nil, Columns: []string{"id", "categories", "finding_count"}, Arguments: nil, Write: nil},
 	{Name: ScanFindings, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "scan", Identity: []string{"scan_id", "fingerprint"}, Content: []string{"rule_id", "summary"}}, Untrusted: []string{"summary", "ecosystem", "package_name", "package_version"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Presentation: Presentation{Tool: "scan_query", Noun: "", Total: nil}, Columns: []string{"fingerprint", "scan_id", "scanner", "kind", "rule_id", "code", "advisory_id", "ecosystem", "package_name", "package_version", "level", "severity", "severity_rank", "state", "root_id", "path", "line", "start_column", "end_line", "end_column", "artifact_digest", "artifact_current", "scan_revision", "dataflow", "summary", "introduced_at", "introduced_scan_id", "fixed_at"}, Arguments: nil, Write: nil},
 	{Name: ScanGroups, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"message"}, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Presentation: Presentation{Tool: "scan_query", Noun: "", Total: nil}, Columns: []string{"group_id", "scan_id", "rule_id", "kind", "scanner", "level", "message", "state", "finding_count", "location_count", "advisory_id", "inventory_revision"}, Arguments: nil, Write: nil},
 	{Name: ScanLatestAttempt, Database: "root", Kind: "root", FurtherKinds: nil, Owner: "scans", ExecutionCapability: "", RequiresTool: "", WorkerRows: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: true, Completeness: "retained_body", Subject: "", Requires: nil, Disambiguates: nil, Columns: []string{"pass_id", "started_at", "required_roots", "state", "complete"}, Arguments: nil, Write: nil},
@@ -1650,9 +1650,9 @@ type WorkerRoundsRow struct {
 	ReplyState   *api.WorkerReplyState
 	Unread       *int64
 	ReadAt       *string
-	ReadState    *string
+	ReadState    *api.WorkerMessageReadState
 	OpenedRound  *int64
-	StartedBy    *string
+	StartedBy    *api.WorkerRoundStartedBy
 	NextRound    *int64
 	NextRefused  *api.WorkerRoundNextRefused
 	ResultHandle *string
@@ -1671,6 +1671,12 @@ func (r WorkerRoundsRow) validate() error {
 	}
 	if r.ReplyState != nil && !slices.Contains([]string{"waiting", "answered", "ended"}, string(*r.ReplyState)) {
 		return fmt.Errorf("record relation worker_rounds.reply_state: unlisted value %q", string(*r.ReplyState))
+	}
+	if r.ReadState != nil && !slices.Contains([]string{"read", "unread", "blocked"}, string(*r.ReadState)) {
+		return fmt.Errorf("record relation worker_rounds.read_state: unlisted value %q", string(*r.ReadState))
+	}
+	if r.StartedBy != nil && !slices.Contains([]string{"dispatch", "instruction", "continuation"}, string(*r.StartedBy)) {
+		return fmt.Errorf("record relation worker_rounds.started_by: unlisted value %q", string(*r.StartedBy))
 	}
 	if r.NextRefused != nil && !slices.Contains([]string{"spend_limit", "workflow_stopped", "approval_withdrawn", "results_waiting", "result_unsealed", "write_overlap"}, string(*r.NextRefused)) {
 		return fmt.Errorf("record relation worker_rounds.next_refused: unlisted value %q", string(*r.NextRefused))

@@ -160,7 +160,7 @@ func TestReleasedLineageResolvesNothing(t *testing.T) {
 
 // A session's members are the descendants of every launch it made, including
 // one that finished and left a process running, and nobody else's.
-func TestSessionMembersNameOnlyTheSessionsDescendants(t *testing.T) {
+func TestSessionLaunchesNameOnlyTheSessionsDescendants(t *testing.T) {
 	mine, err := lineage.Open("command:call_1", "session-members")
 	if err != nil {
 		t.Fatalf("open lineage: %v", err)
@@ -177,7 +177,7 @@ func TestSessionMembersNameOnlyTheSessionsDescendants(t *testing.T) {
 	theirs.Started()
 	mine.Retire()
 
-	members, err := lineage.SessionMembers("session-members")
+	members, err := lineage.SessionLaunches("session-members")
 	if err != nil {
 		t.Fatalf("session members: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestSessionMembersNameOnlyTheSessionsDescendants(t *testing.T) {
 	if _, ok := members[os.Getpid()]; ok {
 		t.Fatal("the engine itself listed as a session member")
 	}
-	if none, err := lineage.SessionMembers(""); err != nil || len(none) != 0 {
+	if none, err := lineage.SessionLaunches(""); err != nil || len(none) != 0 {
 		t.Fatalf("an unnamed session owns %v (%v)", none, err)
 	}
 }

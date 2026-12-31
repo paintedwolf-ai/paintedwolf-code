@@ -727,6 +727,9 @@ relations:
       - { field: api.AdvisoryRef.ghsa_ids, drop: derived }
       - { field: api.AdvisoryRef.aliases, drop: derived }
       - { field: api.AdvisoryRef.package, column: package_name }
+      - { field: api.AdvisoryPackageRef.name, column: package_name }
+      - { field: api.AdvisoryPackageRef.version, column: package_version }
+      - { field: api.AdvisoryPackageRef.ecosystem, column: ecosystem }
       - { field: api.AdvisoryRef.severity_source, drop: derived }
       - { field: api.AdvisoryRef.cvss, drop: derived }
       - { field: api.AdvisoryRef.fixed_versions, drop: derived }
@@ -1268,7 +1271,7 @@ relations:
     evidence: { kind: none }
     untrusted: []
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     subject: scans
     reader: none
   verification_details:

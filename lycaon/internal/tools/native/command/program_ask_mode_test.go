@@ -146,8 +146,8 @@ func TestAskProgramAdmitsReadPipelinesAndRefusesWritesCurlAndExternal(t *testing
 	for _, cmd := range []string{
 		"/bin/echo outside",
 		"external -- /bin/echo outside",
-		"cat --definitely-unsupported-flag src/notes.txt", // unsupported option triggers native-gap fallback to invokeExternal
-		"git commit --allow-empty -m 'gap'",               // unsupported git option triggers native-gap fallback to invokeExternal
+		"wc --definitely-unsupported-flag src/notes.txt", // unsupported option triggers native-gap fallback to invokeExternal
+		"git commit --allow-empty -m 'gap'",              // unsupported git option triggers native-gap fallback to invokeExternal
 	} {
 		raw, callErr := f.Call(t, t.Context(), cmd)
 		testutil.FailErr(t, "run refused external "+cmd, callErr)

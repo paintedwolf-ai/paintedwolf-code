@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -221,8 +222,8 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 		wire.GitWorktreeBindRequest{RepoID: repos.Repos[0].RepoID, Branch: "session/rows"}, http.StatusOK)
 }
 
-// startsWorkerLeg starts a worker child session linked to a running worker_jobs
-// row so worker-leg record operations (such as path_reservations) are authorized.
+// startsWorkerLeg starts the child session of a worker whose first round is
+// claimed, so record operations of a worker (such as path_reservations) are authorized.
 func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string) *commandProgramSession {
 	t.Helper()
 	parent := p.withClient(t, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, rules)
@@ -238,10 +239,25 @@ func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string
 	_, err = parent.h.DB.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs (
 			id, project_id, workspace_path, leg_id, parent_session_id, child_session_id,
-			agent_type, status, prompt, brief, files_json, scope_json, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z')`,
-		jobID, parent.project, parent.dir, legID, parent.session, child.ID)
+			agent_type, status, prompt, brief, files_json, scope_json, created_at,
+			attempt, claimed_by, claim_token, lease_expires_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z',
+			1, 'fixture', ?, ?)`,
+		jobID, parent.project, parent.dir, legID, parent.session, child.ID, "claim-"+child.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker_jobs row", err)
+	_, err = parent.h.DB.ExecContext(t.Context(), `
+		INSERT INTO worker_attempts (id, worker_job_id, attempt, claim_token, status, started_at)
+		VALUES (?, ?, 1, ?, 'running', '2026-01-01T00:00:00Z')`, "attempt-"+child.ID, jobID, "claim-"+child.ID)
+	testutil.FailErr(t, "insert worker_attempts row", err)
+	_, err = parent.h.DB.ExecContext(t.Context(), `
+		INSERT INTO workers (id, project_id, session_id, child_session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
+		VALUES (?1, ?2, ?3, ?4, 'reserver', 'implementer', 'write', ?1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		"worker-"+child.ID, parent.project, parent.session, child.ID)
+	testutil.FailErr(t, "insert workers row", err)
+	_, err = parent.h.DB.ExecContext(t.Context(), `
+		INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, operation_id, created_at)
+		VALUES (?1, 1, ?2, 'local', ?2, '2026-01-01T00:00:00Z')`, "worker-"+child.ID, jobID)
+	testutil.FailErr(t, "insert worker_rounds row", err)
 	s := *parent
 	s.session = child.ID
 	s.jobID = jobID
@@ -302,6 +318,8 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 				make    func(*testing.T, *commandProgramSession)
 				refused bool
 				code    string
+				// A worker keeps the folders of its own workspace and has no worktree of the chat.
+				chatOnly bool
 			}{
 				"nothing": {make: func(*testing.T, *commandProgramSession) {}},
 				"a rule denies it": {
@@ -320,9 +338,12 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 						}
 						testutil.FailErr(t, "remove the worktree", os.RemoveAll(binding.WorktreePath))
 					},
-					refused: true,
+					refused: true, chatOnly: true,
 				},
 			} {
+				if change.chatOnly && c.workerLeg {
+					continue
+				}
 				t.Run(op.ID+"/"+name, func(t *testing.T) {
 					rules, first, call := rule("ask"), c.program, "program-1"
 					if c.before != "" {

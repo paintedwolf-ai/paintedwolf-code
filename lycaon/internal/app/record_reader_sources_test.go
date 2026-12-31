@@ -90,6 +90,8 @@ type overlayFixture struct {
 	sqlDB  *db.Store
 	tasks  *worker.TaskReads
 	opened []string
+	// unreadable names the workers whose results the merge plan could not read.
+	unreadable []string
 }
 
 func newOverlayFixture(t *testing.T) *overlayFixture {
@@ -148,7 +150,7 @@ func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, req recordrel
 		records:   f.records,
 		paths:     f.readPaths,
 		mergePlan: func(context.Context, string, []api.WorkerTask) (overlayplan.Plan, error) {
-			return overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}}, nil
+			return overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: len(plan), Entries: plan, UnreadableWorkers: f.unreadable}}, nil
 		},
 	}
 	deps := coordinationrecords.Deps{SessionID: "sess-coord", VisibleRoots: map[string]bool{"root-vis": true}}
@@ -192,6 +194,34 @@ func TestOverlayPathsKeepReadableRowsAndNameOnlyRequestedGaps(t *testing.T) {
 				if gap.Reason != recordrelations.ReasonWithheld {
 					t.Fatalf("unexpected gap %v", gap)
 				}
+			}
+		})
+	}
+}
+
+// A worker whose results cannot be read is a gap by name for a reader that may see it, and leaves
+// the rows of the others alone.
+func TestOverlayPathsNameAnUnreadableWorkerBesideTheOthers(t *testing.T) {
+	f := newOverlayFixture(t)
+	f.unreadable = []string{"builder-b"}
+	named := recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: "builder-b", Count: 1}
+	for name, tc := range map[string]struct {
+		worker bool
+		equal  map[string]any
+		rows   int
+		gap    bool
+	}{
+		"coordinator":    {rows: 3, gap: true},
+		"peer":           {worker: true, rows: 3},
+		"that worker":    {equal: map[string]any{"worker_id": f.second}, gap: true},
+		"another worker": {equal: map[string]any{"worker_id": f.first}, rows: 3},
+		"another result": {equal: map[string]any{"overlay_id": "res-1"}, rows: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows, gaps, err := f.overlayPaths(t, tc.worker, recordrelations.Request{Equal: tc.equal}, api.OverlayMergePlanEntry{OverlayID: "res-1"})
+			testutil.FailErr(t, "read overlay paths", err)
+			if len(rows) != tc.rows || slices.Contains(gaps, named) != tc.gap {
+				t.Fatalf("%d rows, gaps %v; want %d rows and the gap %v", len(rows), gaps, tc.rows, tc.gap)
 			}
 		})
 	}

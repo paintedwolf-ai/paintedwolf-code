@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestCommandLiteralReadersRefuseUnsupportedOptionsWithoutExternalFallback(t *testing.T) {
+func TestClosedCommandsRefuseUnsupportedOptionsWithoutExternalFallback(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	testutil.FailErr(t, "write input.txt", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("alpha\n"), 0o644))
 
@@ -35,6 +35,8 @@ func TestCommandLiteralReadersRefuseUnsupportedOptionsWithoutExternalFallback(t 
 		{name: "head unsupported option", source: "head --not-a-version-1-option ./input.txt", word: "--not-a-version-1-option"},
 		{name: "tail unsupported follow", source: "tail -f ./input.txt", word: "-f"},
 		{name: "nl unsupported option", source: "nl --not-a-version-1-option ./input.txt", word: "--not-a-version-1-option"},
+		{name: "kill unsupported option", source: "kill --not-a-version-1-option 1", word: "--not-a-version-1-option"},
+		{name: "pkill unsupported option", source: "pkill --not-a-version-1-option sleep", word: "--not-a-version-1-option"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := &tools.ToolInvocationOut{}
