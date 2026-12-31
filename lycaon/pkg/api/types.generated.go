@@ -1579,11 +1579,12 @@ type BoardWorker struct {
 	// Host-owned revision that changes on every message arrival, read, block, round opening, or reply-state transition.
 	MessageHistoryRevision int64 `json:"message_history_revision,omitempty"`
 	// Most recent activity timestamp for recency ordering.
-	UpdatedAt      string   `json:"updated_at,omitempty"`
-	ReadPaths      []string `json:"read_paths,omitempty"`
-	ReadOmitted    int      `json:"read_omitted,omitempty"`
-	ChangedPaths   []string `json:"changed_paths,omitempty"`
-	ChangedOmitted int      `json:"changed_omitted,omitempty"`
+	UpdatedAt      string             `json:"updated_at,omitempty"`
+	ReadPaths      []string           `json:"read_paths,omitempty"`
+	ReadOmitted    int                `json:"read_omitted,omitempty"`
+	ChangedPaths   []string           `json:"changed_paths,omitempty"`
+	ChangedOmitted int                `json:"changed_omitted,omitempty"`
+	MissingWork    *WorkerMissingWork `json:"missing_work,omitempty"`
 	// Repo-relative paths held in path_reservations by the worker's live round.
 	Reservations []string `json:"reservations,omitempty"`
 }
@@ -7647,7 +7648,9 @@ type ProjectRemovalResult struct {
 	DocumentPaths []string `json:"document_paths,omitempty"`
 	// Titles or identifiers of active or preparing chats that blocked an unforced removal.
 	SessionTitles []string `json:"session_titles,omitempty"`
-	// Running background commands that kept the folder or project.
+	// Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays.
+	UnreadableWorkers []string `json:"unreadable_workers,omitempty"`
+	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 	// Canonical digest of the dependents when failure_code is root_busy.
 	DependentsDigest string `json:"dependents_digest,omitempty"`
@@ -8168,8 +8171,10 @@ type PutProjectSourceRequest struct {
 // QueueDraft Editable projection of eligible text-only turns waiting to run.
 type QueueDraft struct {
 	QueueItems []QueueItem `json:"queue_items"`
-	// When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder).
+	// When true, round-end draining is suppressed (either because the user paused the queue or because at least one window holds an arranging hold).
 	Hold bool `json:"hold"`
+	// Window client_ids that currently hold an arranging hold on the queue. Stored beside the pause so holds survive host restarts; cleared per window when arranging ends, or all at once when the user resumes or sends the queue or when the last waiting message is removed.
+	ArrangingClients []string `json:"arranging_clients,omitempty"`
 	// True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back.
 	Sending  bool   `json:"sending"`
 	Revision uint64 `json:"revision"`
@@ -8211,6 +8216,10 @@ type QueueMutateRequest struct {
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
 	Hold             *bool    `json:"hold,omitempty"`
+	// When true on op "hold", toggles the arranging hold owned by client_id while that window arranges waiting prompts; it survives host restarts and leaves any explicit pause or other windows' holds unchanged.
+	Transient bool `json:"transient,omitempty"`
+	// Window client_id owning an arranging hold when op is "hold" and transient is true.
+	ClientID string `json:"client_id,omitempty"`
 	// Replacement message body for op "update" (targets item_ids[0]).
 	Text *string `json:"text,omitempty"`
 }
@@ -13516,12 +13525,14 @@ type WorkerHistoryRound struct {
 	// The round ordinal admitted in this round's settlement. Absent when none was admitted.
 	NextRound int `json:"next_round,omitempty"`
 	// Why a round called for at settlement was not admitted. Absent when none was refused.
-	NextRefused   WorkerRoundNextRefused `json:"next_refused,omitempty"`
-	Result        *WorkerResult          `json:"result,omitempty"`
-	Failure       *WorkerFailure         `json:"failure,omitempty"`
-	WorkerSummary *WorkerSummaryMeta     `json:"worker_summary,omitempty"`
-	CreatedAt     string                 `json:"created_at"`
-	SettledAt     string                 `json:"settled_at,omitempty"`
+	NextRefused WorkerRoundNextRefused `json:"next_refused,omitempty"`
+	// Folder that still has the changes of this ended round, because they could not be saved for landing yet.
+	KeptWorkspace string             `json:"kept_workspace,omitempty"`
+	Result        *WorkerResult      `json:"result,omitempty"`
+	Failure       *WorkerFailure     `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
+	CreatedAt     string             `json:"created_at"`
+	SettledAt     string             `json:"settled_at,omitempty"`
 }
 
 // WorkerInstructReceipt
@@ -13573,6 +13584,19 @@ func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
 		value.Workers = []WorkerTask{}
 	}
 	return literaljson.Marshal(value)
+}
+
+// WorkerMissingWork Changes that may be missing from a worker's workspace after an interruption.
+type WorkerMissingWork struct {
+	// Changed paths that were not saved when the round was interrupted.
+	Paths        []string `json:"paths,omitempty"`
+	PathsOmitted int      `json:"paths_omitted,omitempty"`
+	// Some or all of the paths could not be determined.
+	PathsUnknown bool `json:"paths_unknown,omitempty"`
+	// Whether changes are missing could not be read.
+	Unread bool `json:"unread,omitempty"`
+	// Local folders that hold copies of the unsaved changes.
+	Folders []string `json:"folders,omitempty"`
 }
 
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -13630,6 +13654,10 @@ type WorkerResult struct {
 	PolicyFeedback *WorkerPolicyFeedback  `json:"policy_feedback,omitempty"`
 	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
 	ReportEvaluated bool `json:"report_evaluated,omitempty"`
+	// Why the changes of this round could not be saved for landing when it ended.
+	UnsavedChanges string `json:"unsaved_changes,omitempty"`
+	// Parts of a failed or stopped worker's stored record that could not be read when its round ended.
+	UnreadFacts []string `json:"unread_facts,omitempty"`
 }
 
 // WorkerResultBriefingTarget

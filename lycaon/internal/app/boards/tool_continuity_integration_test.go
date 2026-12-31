@@ -157,15 +157,9 @@ func seedWorkerRound(
 }
 
 func wireRealAffordances(state *workeroutcomes.State, reader workerops.Reader) {
-	state.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
+	state.SetWorkerAffordances(func(ctx context.Context, sessionID string, requestedAt time.Time) (workeroutcomes.AffordanceSnapshot, error) {
 		actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-		aff, err := reader.SessionAffordances(ctx, actor, workerops.AffordanceScope{
-			ActiveIntentSince:  scope.ActiveIntentSince,
-			ActiveIntentJobIDs: scope.ActiveIntentJobIDs,
-			HasPlan:            scope.HasPlan,
-			HasPendingPlan:     scope.HasPendingPlan,
-			ResumedAssignment:  scope.ResumedAssignment,
-		})
+		aff, err := reader.SessionAffordances(ctx, actor, requestedAt)
 		if err != nil {
 			return workeroutcomes.AffordanceSnapshot{}, err
 		}
@@ -177,152 +171,52 @@ func wireRealAffordances(state *workeroutcomes.State, reader workerops.Reader) {
 	})
 }
 
-func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
+func TestWorkerToolsLastUntilTheNextRequestAcrossRestart(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	t1 := time.Date(2026, 12, 12, 20, 0, 0, 0, time.UTC)
-	t2 := t1.Add(5 * time.Minute)
-	t3 := t2.Add(1 * time.Minute)
-
-	t.Run("compacted history with old-only workers and new unrelated pending plan does not revive old controls", func(t *testing.T) {
-		t.Parallel()
-		database := testdbfixture.Open(t, "aff-compacted-old.db")
-		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
+	path := filepath.Join(t.TempDir(), "worker-tools.db")
+	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
+	request := func(id string) api.Message {
+		return api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: id, CreatedAt: time.Now().UTC()}
+	}
+	// Every read opens the store again, as an engine does after a restart.
+	offered := func(history []api.Message) []string {
+		database := testdbfixture.OpenPath(t, path)
 		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
-		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Tasks, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
-
-		canonical := []api.Message{
-			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "old task", CreatedAt: t1},
-			{ID: "t1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-old"}}},
-			{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "new unrelated task", CreatedAt: t2},
-		}
-		compactedWindow := []api.Message{
-			{ID: "c1", Role: api.MessageRoleAssistant, CompactionCheckpoint: true, Content: "compacted"},
-		}
-		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
 		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Tasks,
-			SessionStore:    staticSessionStore{sess: sess},
-			TranscriptStore: staticTranscript{messages: canonical},
-			Progress:        staticProgress{snap: progress.NewSnapshot("run-2", progress.Row{ID: "p-new", Label: "unrelated", State: progress.ProgressStatePending})},
+			Workers: services.Tasks, SessionStore: staticSessionStore{sess: sess}, TranscriptStore: staticTranscript{messages: history},
+			Progress: staticProgress{snap: progress.NewSnapshot("run", progress.Row{ID: "p1", Label: "review", State: progress.ProgressStateDone})},
 		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
-
-		snap := state.AffordancesForSession(ctx, sess, compactedWindow)
-		if !snap.ObservedKnown || len(snap.Tools) != 0 {
-			t.Fatalf("compacted old-only workers + unrelated plan must not revive controls: %+v", snap)
+		wireRealAffordances(state, workerops.Reader{Records: workerrecords.New(database), Jobs: services.Tasks})
+		compacted := []api.Message{{ID: "c1", Role: api.MessageRoleAssistant, CompactionCheckpoint: true, Content: "compacted"}}
+		whole, window := state.AffordancesForSession(ctx, sess, history), state.AffordancesForSession(ctx, sess, compacted)
+		if !whole.ObservedKnown || !slices.Equal(whole.Tools, window.Tools) {
+			t.Fatalf("tools differ after compaction: %+v, %+v", whole, window)
 		}
-	})
+		return whole.Tools
+	}
+	seed := func(name string) {
+		database := testdbfixture.OpenPath(t, path)
+		seedWorkerRound(t, database, worker.NewSQLServices(database, 1).Tasks, workerrecords.New(database), coord,
+			name, "child-"+name, "job-"+name, "complete", time.Now().UTC(), true)
+	}
+	testdbseed.InsertSession(t, testdbfixture.OpenPath(t, path), "coord", testdbseed.DefaultProjectID)
+	both := []string{"instruct_worker", "worker_history"}
 
-	t.Run("compacted history with old partial and current workers scopes strictly to current workers", func(t *testing.T) {
-		t.Parallel()
-		database := testdbfixture.Open(t, "aff-compacted-mixed.db")
-		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
-		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
-		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Tasks, records, coord, "w-old", "child-old", "job-old", "partial", t1, true)
-		seedWorkerRound(t, database, services.Tasks, records, coord, "w-cur", "child-cur", "job-cur", "complete", t3, true)
-
-		canonical := []api.Message{
-			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "old task", CreatedAt: t1},
-			{ID: "t1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-old"}}},
-			{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "current task", CreatedAt: t2},
-			{ID: "t2", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-cur"}}},
-		}
-		compactedWindow := []api.Message{
-			{ID: "c1", Role: api.MessageRoleAssistant, CompactionCheckpoint: true, Content: "compacted"},
-		}
-		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
-		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Tasks,
-			SessionStore:    staticSessionStore{sess: sess},
-			TranscriptStore: staticTranscript{messages: canonical},
-		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
-
-		// Current worker is complete & accounted (no plan); old partial must NOT revive controls.
-		snapComplete := state.AffordancesForSession(ctx, sess, compactedWindow)
-		if len(snapComplete.Tools) != 0 {
-			t.Fatalf("old partial leaked into settled current intent: %+v", snapComplete)
-		}
-
-		// Now add a second current worker in u2 that finished partial: current partial DOES produce controls.
-		seedWorkerRound(t, database, services.Tasks, records, coord, "w-cur-partial", "child-cur2", "job-cur2", "partial", t3, true)
-		canonical = append(canonical, api.Message{
-			ID: "t3", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-cur2"}},
-		})
-		stateCurPartial := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Tasks,
-			SessionStore:    staticSessionStore{sess: sess},
-			TranscriptStore: staticTranscript{messages: canonical},
-		})
-		wireRealAffordances(stateCurPartial, workerops.Reader{Records: records, Jobs: services.Tasks})
-		snapPartial := stateCurPartial.AffordancesForSession(ctx, sess, compactedWindow)
-		if !slices.Equal(snapPartial.Tools, []string{"instruct_worker", "worker_history"}) {
-			t.Fatalf("current partial after compaction tools = %v, want [instruct_worker worker_history]", snapPartial.Tools)
-		}
-	})
-
-	t.Run("genuine continuation after compaction preserves controls for active intent workers", func(t *testing.T) {
-		t.Parallel()
-		database := testdbfixture.Open(t, "aff-compacted-cont.db")
-		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
-		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
-		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Tasks, records, coord, "w-1", "child-1", "job-1", "partial", t1, true)
-
-		canonical := []api.Message{
-			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "audit everything", CreatedAt: t1},
-			{ID: "t1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-1"}}},
-		}
-		compactedWindow := []api.Message{
-			{ID: "c1", Role: api.MessageRoleAssistant, CompactionCheckpoint: true, Content: "compacted"},
-		}
-		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
-		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Tasks,
-			SessionStore:    staticSessionStore{sess: sess},
-			TranscriptStore: staticTranscript{messages: canonical},
-			Progress:        staticProgress{snap: progress.NewSnapshot("run-1", progress.Row{ID: "p2", Label: "remaining", State: progress.ProgressStatePending})},
-		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
-
-		snap := state.AffordancesForSession(ctx, sess, compactedWindow)
-		if !slices.Equal(snap.Tools, []string{"instruct_worker", "worker_history"}) {
-			t.Fatalf("genuine continuation after compaction tools = %v, want [instruct_worker worker_history]", snap.Tools)
-		}
-	})
-
-	t.Run("plan-free history preserves acknowledged partial and clears settled complete", func(t *testing.T) {
-		t.Parallel()
-		database := testdbfixture.Open(t, "aff-planfree.db")
-		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
-		services := worker.NewSQLServices(database, 1)
-		records := workerrecords.New(database)
-		coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-		seedWorkerRound(t, database, services.Tasks, records, coord, "w-pf", "child-pf", "job-pf", "partial", t1, true)
-
-		history := []api.Message{
-			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "quick audit", CreatedAt: t1},
-			{ID: "t1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "task", Dispatch: &api.WorkerDispatch{WorkerID: "job-pf"}}},
-		}
-		sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID}
-		state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-			Workers:         services.Tasks,
-			SessionStore:    staticSessionStore{sess: sess},
-			TranscriptStore: staticTranscript{messages: history},
-		})
-		wireRealAffordances(state, workerops.Reader{Records: records, Jobs: services.Tasks})
-
-		snap := state.AffordancesForSession(ctx, sess, history)
-		if !slices.Equal(snap.Tools, []string{"instruct_worker", "worker_history"}) {
-			t.Fatalf("plan-free acknowledged partial tools = %v, want [instruct_worker worker_history]", snap.Tools)
-		}
-	})
+	history := []api.Message{request("first")}
+	seed("reviewer")
+	if got := offered(history); !slices.Equal(got, both) {
+		t.Fatalf("finished plan in the same request offers %v, want %v", got, both)
+	}
+	history = append(history, request("second"))
+	if got := offered(history); len(got) != 0 {
+		t.Fatalf("a worker of the earlier request still offers %v", got)
+	}
+	seed("builder")
+	if got := offered(history); !slices.Equal(got, both) {
+		t.Fatalf("a worker of the new request offers %v, want %v", got, both)
+	}
 }
 
 type prodBatchFixture struct {
@@ -608,7 +502,7 @@ func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.
 	standingLedger.Activate(f.sess.ID, []string{worker.InstructWorkerTool}, "keep worker control")
 
 	failingOutcomeState := workeroutcomes.NewState(workeroutcomes.StatePorts{})
-	failingOutcomeState.SetWorkerAffordances(func(context.Context, string, workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
+	failingOutcomeState.SetWorkerAffordances(func(context.Context, string, time.Time) (workeroutcomes.AffordanceSnapshot, error) {
 		return workeroutcomes.AffordanceSnapshot{}, errors.New("store unreadable")
 	})
 	llmUnreadable := &scriptedLLM{

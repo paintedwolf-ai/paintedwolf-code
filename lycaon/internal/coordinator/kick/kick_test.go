@@ -169,7 +169,7 @@ func TestWithLegCompletedAtZeroIsNoop(t *testing.T) {
 func TestBuildKickRenderDataPreservesCapturedPromotedPaths(t *testing.T) {
 	meta := kickMeta{}
 	WithPromotedPaths([]string{"captured.go"})(&meta)
-	data := buildKickRenderData(meta, CoordinatorKickRenderContext{PromotedPaths: []string{"live.go"}}, time.Now().UTC())
+	data := buildKickRenderData(t.Context(), meta, CoordinatorKickRenderContext{PromotedPaths: []string{"live.go"}}, time.Now().UTC())
 	paths, ok := data["promoted_paths"].([]string)
 	if !ok || len(paths) != 1 || paths[0] != "captured.go" {
 		t.Fatalf("promoted paths = %#v, want captured event paths", data["promoted_paths"])
@@ -439,6 +439,43 @@ func TestQueueDeferredLatestReplacesStagedLifecycleGuidance(t *testing.T) {
 	}
 }
 
+type callbackObservation struct {
+	onObserve func()
+	observed  bool
+}
+
+func (o *callbackObservation) Observe() {
+	o.observed = true
+	if o.onObserve != nil {
+		o.onObserve()
+	}
+}
+
+func (o *callbackObservation) Observed() bool { return o.observed }
+
+func TestAckPendingNudgeReleasesLockBeforeObservingDelivery(t *testing.T) {
+	k := &KickEngine{}
+	obs := &callbackObservation{
+		onObserve: func() {
+			// Re-queuing the same subject synchronously from Observe must not
+			// deadlock and must not be dropped as covered by the finished staged item.
+			k.QueueDeferred("s1", "kick-a", WithSubject("cmd-1"))
+		},
+	}
+	k.QueueDeferred("s1", "kick-a", WithSubject("cmd-1"), WithDeliveryObservation(obs))
+	if got := k.TakePendingKickIDUnless("s1", nil); got != "kick-a" {
+		t.Fatalf("staged = %q, want kick-a", got)
+	}
+	lease := k.sessionKickQueue("s1").stagedItem().lease
+	k.AckPendingNudge("s1", lease)
+	if !obs.observed {
+		t.Fatal("AckPendingNudge did not call Observe")
+	}
+	if id, ok := k.PeekPendingKickID("s1"); !ok || id != "kick-a" {
+		t.Fatalf("re-queued kick after Observe = (%q, %v), want (kick-a, true)", id, ok)
+	}
+}
+
 func TestSessionKickQueueClearAndEmptyPeek(t *testing.T) {
 	var q sessionKickQueue
 	if _, ok := q.peek(); ok {
@@ -481,8 +518,11 @@ func TestTakePendingKickIDUnlessSkipsStale(t *testing.T) {
 	k := &KickEngine{}
 	k.QueueDeferred("s1", "coordinator-feedback-pending")
 	k.QueueDeferred("s1", "coordinator-feedback-received")
-	id := k.TakePendingKickIDUnless("s1", func(kickID, _ string) bool {
-		return kickID == "coordinator-feedback-pending"
+	id := k.TakePendingKickIDUnless("s1", func(kickID, _ string) KickStanding {
+		if kickID == "coordinator-feedback-pending" {
+			return KickCleared
+		}
+		return KickDue
 	})
 	if id != "coordinator-feedback-received" {
 		t.Fatalf("TakePendingKickIDUnless = %q want %s", id, "coordinator-feedback-received")

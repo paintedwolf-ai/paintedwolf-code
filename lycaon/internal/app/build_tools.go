@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/boot"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -83,6 +82,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		Store: waitStore, Watches: watchStore, ProfileConditions: waitConditions,
 		SecretMatcher: b.security.Matcher, RuntimeContext: b.startup.ctx,
 		WorkerKnown: workerKnownFn,
+		WaitReports: b.worker.cfg.Wait,
 	}); err != nil {
 		return fmt.Errorf("wait tool: %w", err)
 	}
@@ -90,9 +90,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 		Store:             watchStore,
 		ProfileConditions: watchConditions,
 		SecretMatcher:     b.security.Matcher,
-		WorkerKnown: func(sessionID, handle string) bool {
-			return workerKnownFn == nil || workerKnownFn(b.startup.ctx, sessionID, handle)
-		},
+		WorkerKnown:       workerKnownFn,
 		ProcessKnown: func(sessionID, handle string) bool {
 			if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Processes == nil || b.sessions.Manager.Processes.Background == nil {
 				return true
@@ -204,15 +202,6 @@ func wireCoordinatorWatchDelivery(
 					return err
 				})
 			},
-		})
-	}
-	if mgr.Coordinator.Guidance != nil {
-		mgr.Coordinator.Guidance.SetKickAdmittedObserver(func(ctx context.Context, sessionID, kickID, subject, receiptID string) {
-			if anchor.SameInform(kickID, anchor.ProcessFinished) && subject != "" {
-				watchStore.RecordOrHold(ctx, watch.Happening{Key: "mark_presentation:" + sessionID + ":" + subject + ":" + receiptID, Record: func(ctx context.Context) error {
-					return watch.MarkPresentationAdmittedByHandle(ctx, watchStore, sessionID, subject, receiptID)
-				}})
-			}
 		})
 	}
 	if mgr.Submissions != nil && mgr.Submissions.Gate != nil {

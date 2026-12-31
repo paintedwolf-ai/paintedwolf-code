@@ -4,7 +4,7 @@ import { formatBackgroundCommandWithChat } from "../../session/confirm-chat-dele
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
 
-type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "failed_overlays" | "canceled_overlays" | "merged_files" | "document_paths" | "session_titles" | "background_processes">;
+type RemovalWork = Pick<ProjectRemovalResult, "documents" | "sessions" | "workers" | "overlays" | "failed_overlays" | "canceled_overlays" | "merged_files" | "document_paths" | "session_titles" | "unreadable_workers" | "background_processes">;
 
 const SUBJECTS = {
   folder: {
@@ -19,10 +19,10 @@ const SUBJECTS = {
 
 const MAX_NAMED = 5;
 
-function named(heading: string, items: readonly string[] | undefined, count: number): string[] {
+function named(heading: string, items: readonly string[] | undefined, count: number, limit = MAX_NAMED): string[] {
   const names = (items ?? []).map((item) => item.trim()).filter(Boolean);
   if (names.length === 0) return [];
-  const shown = names.slice(0, MAX_NAMED);
+  const shown = names.slice(0, limit);
   const remaining = Math.max(names.length, count) - shown.length;
   return [heading, ...shown.map((name) => `• ${name}`), ...(remaining > 0 ? [`• and ${remaining} more`] : [])];
 }
@@ -107,6 +107,13 @@ export function removalQuestion(
     removalWorkSummary(subject, work, commands.length, kept),
     ...named("Open or unsaved files:", work.document_paths, work.documents),
     ...named(chats, work.session_titles, work.sessions),
+    // Every one is named: the confirmation gives up changes that nobody could look at.
+    ...named(
+      "Unmerged worker results:",
+      work.unreadable_workers?.map((worker) => `${worker} (its state cannot be read)`),
+      work.overlays,
+      work.unreadable_workers?.length,
+    ),
   ];
   if (commands.length > 0) {
     lines.push(

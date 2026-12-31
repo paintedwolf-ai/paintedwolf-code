@@ -17774,6 +17774,9 @@ components:
         changed_omitted:
           type: integer
           minimum: 0
+        missing_work:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WorkerMissingWork'
         reservations:
           type: array
           items:
@@ -18587,10 +18590,11 @@ components:
         - unknown
     BackgroundProcessTerminationReason:
       type: string
-      description: 'Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
+      description: 'Why a background process ended: natural exit, timeout, a stop with or without a known requester, or host teardown of the owning chat, project, detached root, app process, or worker runtime.'
       enum:
         - exited
         - timed_out
+        - stopped
         - stopped_by_agent
         - stopped_by_user
         - chat_deleted
@@ -26167,7 +26171,12 @@ components:
             $ref: '#/components/schemas/QueueItem'
         hold:
           type: boolean
-          description: When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder).
+          description: When true, round-end draining is suppressed (either because the user paused the queue or because at least one window holds an arranging hold).
+        arranging_clients:
+          type: array
+          items:
+            type: string
+          description: Window client_ids that currently hold an arranging hold on the queue. Stored beside the pause so holds survive host restarts; cleared per window when arranging ends, or all at once when the user resumes or sends the queue or when the last waiting message is removed.
         sending:
           type: boolean
           description: True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back.
@@ -26220,6 +26229,12 @@ components:
         hold:
           x-go-pointer: true
           type: boolean
+        transient:
+          type: boolean
+          description: When true on op "hold", toggles the arranging hold owned by client_id while that window arranges waiting prompts; it survives host restarts and leaves any explicit pause or other windows' holds unchanged.
+        client_id:
+          type: string
+          description: Window client_id owning an arranging hold when op is "hold" and transient is true.
         text:
           x-go-pointer: true
           type: string
@@ -29166,6 +29181,23 @@ components:
         report_evaluated:
           type: boolean
           description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
+        unsaved_changes:
+          type: string
+          description: Why the changes of this round could not be saved for landing when it ended.
+        unread_facts:
+          type: array
+          items:
+            type: string
+            enum:
+              - scope
+              - files
+              - result
+              - failure
+              - workspace
+              - landing
+              - prerequisites
+              - times
+          description: Parts of a failed or stopped worker's stored record that could not be read when its round ended.
     ExecutionTarget:
       type: string
       description: Where a worker job runs.
@@ -29215,6 +29247,7 @@ components:
         - changes_unresolved
         - no_report
         - recovery_required
+        - instructions_unreadable
         - withdrawn
         - session_unusable
     WorkerResultDisposition:
@@ -29640,6 +29673,9 @@ components:
         merge_status:
           $ref: '#/components/schemas/WorkerMergeStatus'
           description: Lifecycle of this write overlay; every transition is an explicit event
+        kept_workspace:
+          type: string
+          description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.
         overlay_id:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
@@ -29780,6 +29816,9 @@ components:
         next_refused:
           $ref: '#/components/schemas/WorkerRoundNextRefused'
           description: Why a round called for at settlement was not admitted. Absent when none was refused.
+        kept_workspace:
+          type: string
+          description: Folder that still has the changes of this ended round, because they could not be saved for landing yet.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -31805,6 +31844,7 @@ components:
         - project_approvals_need_repair
         - root_not_found
         - root_busy
+        - local_data_in_use
         - duplicate_root
         - duplicate_root_label
         - project_removal_assessment_changed
@@ -35383,6 +35423,7 @@ components:
         - results_waiting
         - result_unsealed
         - write_overlap
+        - instructions_unreadable
     NavigationStatus:
       type: string
       enum:
@@ -35633,11 +35674,12 @@ components:
         - coordinator
     WorkerDependencyState:
       type: string
-      description: Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+      description: Whether an upstream worker's output is ready to use, still in progress, unreadable, or needs intervention.
       enum:
         - ready
         - waiting
         - blocked
+        - unreadable
     WorkerDependency:
       x-go-generate: true
       type: object
@@ -38452,6 +38494,11 @@ components:
         session_titles:
           type: array
           description: Titles or identifiers of active or preparing chats that blocked an unforced removal.
+          items:
+            type: string
+        unreadable_workers:
+          type: array
+          description: Workers with an ended job that cannot be read in full, so that its changes can only be given up. The jobs are counted in overlays.
           items:
             type: string
         background_processes:
@@ -44544,6 +44591,31 @@ components:
         - reset
         - recovering
         - unreadable
+    WorkerMissingWork:
+      x-go-generate: true
+      type: object
+      description: Changes that may be missing from a worker's workspace after an interruption.
+      additionalProperties: false
+      properties:
+        paths:
+          type: array
+          items:
+            type: string
+          description: Changed paths that were not saved when the round was interrupted.
+        paths_omitted:
+          type: integer
+          minimum: 0
+        paths_unknown:
+          type: boolean
+          description: Some or all of the paths could not be determined.
+        unread:
+          type: boolean
+          description: Whether changes are missing could not be read.
+        folders:
+          type: array
+          items:
+            type: string
+          description: Local folders that hold copies of the unsaved changes.
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

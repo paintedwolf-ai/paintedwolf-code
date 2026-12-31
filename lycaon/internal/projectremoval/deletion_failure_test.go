@@ -37,3 +37,17 @@ func TestFailedDeletionReportsObservedProjectState(t *testing.T) {
 		})
 	}
 }
+
+func TestRefusedDeletionNamesWhatItWouldLose(t *testing.T) {
+	o, _, id := fixture(t)
+	req := review(t, o, id)
+	o.Delete = func(context.Context, string, bool, string, func(wire.ProjectRemovalProgress)) error {
+		return &Failure{Code: wire.ApiErrorCodeRootBusy, Overlays: 1, UnreadableWorkers: []string{"fixer"}, DependentsDigest: "digest"}
+	}
+	result, err := o.Remove(t.Context(), id, req)
+	testutil.FailErr(t, "remove", err)
+	if result.FailureCode != string(wire.ApiErrorCodeRootBusy) || result.Overlays != 1 || result.DependentsDigest != "digest" ||
+		len(result.UnreadableWorkers) != 1 || result.UnreadableWorkers[0] != "fixer" {
+		t.Fatalf("result = %+v", result)
+	}
+}

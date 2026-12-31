@@ -109,6 +109,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if err != nil {
 		return nil, err
 	}
+	textOwners.Write = t.operations.Write
 	if textOwners.Regex, err = textsearch.NewPOSIXEngine(); err != nil {
 		return nil, err
 	}
@@ -212,7 +213,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				}
 				return command.NativePrepared{
 					Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close, DeferredSource: prepared.DeferredSource,
-					RecordSourceRead: prepared.RecordSourceRead,
+					RecordSourceRead: prepared.RecordSourceRead, ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
@@ -270,7 +271,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
-				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Mode: prepared.Mode, Review: prepared.Review, ManagedWrite: prepared.ManagedWrite.ToToolRequest(), Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		if httpNative.Prepare != nil {

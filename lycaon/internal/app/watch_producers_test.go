@@ -48,6 +48,7 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -291,17 +292,11 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	})
 	testutil.FailErr(t, "register unknown status watch", err)
 	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
-		_, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
-		testutil.FailErr(t, "report "+st, err)
+		testutil.FailErr(t, "report "+st, bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done"))
 	}
-	told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done")
-	testutil.FailErr(t, "reject unknown status", err)
-	if told {
-		t.Fatal("unknown summary status must be rejected")
-	}
+	testutil.FailErr(t, "leave out an unknown status", bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done"))
 
-	_, err = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
-	testutil.FailErr(t, "repeat failed job", err)
+	testutil.FailErr(t, "repeat failed job", bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done"))
 	probe.expectMatch(t, failure, "worker_failed")
 	probe.expectMatch(t, held, "next_worker_done")
 	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown.Handle); err != nil || insp.LatestMatch != nil {
@@ -372,6 +367,16 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 	if !snap.HasParentGeneration || snap.ParentGeneration != 3 {
 		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
 	}
+	reading.Workers = []workeroutcomes.WorkerReading{
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "q"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true, RoundOpen: true},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "r"}, State: api.WorkerStateWorking},
+	}
+	snap, err = lookupCoordinatorWatchState(b, t.Context(), parent.ID)
+	testutil.FailErr(t, "blocked snapshot", err)
+	if snap.AllWorkersIdle || snap.WholeSetInterruptReason != workeroutcomes.WaitInterruptInstructions || len(snap.WholeSetInterruptHandles) != 1 || snap.WholeSetInterruptHandles[0] != "reader" {
+		t.Fatalf("blocked workers=%+v", snap)
+	}
+
 }
 
 // For every job status, a watch armed before the round ended and one armed after
@@ -428,11 +433,7 @@ func TestWorkerWatchesClassifyEveryStatusAlikeLiveAndOnReplay(t *testing.T) {
 		live := register("live", job)
 		if status.IsTerminal() {
 			finishWatchWorker(t, database, job, status)
-			told, err := bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done")
-			testutil.FailErr(t, "report worker terminal", err)
-			if !told {
-				t.Errorf("%s: the end of the round reached no watch", status)
-			}
+			testutil.FailErr(t, "report worker terminal", bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, job, string(status), "done"))
 		} else {
 			setWatchJobStatus(t, database, job, status)
 		}
@@ -528,6 +529,7 @@ func TestNextWorkerDoneWatchMatchesBeforeOrAfterAcrossGeneratedHistories(t *test
 		api.WorkerRoundNextRefusedWorkflowStopped,
 		api.WorkerRoundNextRefusedApprovalWithdrawn,
 		api.WorkerRoundNextRefusedWriteOverlap,
+		api.WorkerRoundNextRefusedInstructionsUnreadable,
 	}
 
 	database := testdbfixture.Open(t, "watch_histories.db")

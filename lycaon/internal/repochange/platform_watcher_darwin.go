@@ -76,7 +76,7 @@ func newPlatformWatcher(root string) (PlatformWatcher, error) {
 		done:    make(chan struct{}),
 		wake:    make(chan struct{}, 1),
 	}
-	sp, err := admitFSEventStream(resolved)
+	sp, err := admitFSEventStream(resolved, (*fsevents.EventStream).Start)
 	if err != nil {
 		return nil, fmt.Errorf("start FSEvents stream: %w", err)
 	}
@@ -87,11 +87,7 @@ func newPlatformWatcher(root string) (PlatformWatcher, error) {
 	return w, nil
 }
 
-func admitFSEventStream(resolved string) (*fseventsStreamPump, error) {
-	return admitFSEventStreamWith(resolved, (*fsevents.EventStream).Start)
-}
-
-func admitFSEventStreamWith(resolved string, start func(*fsevents.EventStream) error) (*fseventsStreamPump, error) {
+func admitFSEventStream(resolved string, start func(*fsevents.EventStream) error) (*fseventsStreamPump, error) {
 	cost := 32 + len(strings.Split(resolved, string(os.PathSeparator)))
 	lease, ok := descriptors.Process().TryAcquire(descriptors.Watch, cost)
 	if !ok {
@@ -165,7 +161,7 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	}
 	w.mu.Unlock()
 
-	sp, err := admitFSEventStream(resolved)
+	sp, err := admitFSEventStream(resolved, (*fsevents.EventStream).Start)
 	if err != nil {
 		return fmt.Errorf("extend FSEvents stream: %w", err)
 	}

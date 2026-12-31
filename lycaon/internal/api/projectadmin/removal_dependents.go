@@ -164,7 +164,7 @@ func stillInUse(removal projectremoval.Removal, left projectcontrol.StillInUseEr
 		Code: wire.ApiErrorCodeRootBusy, Message: message,
 		Documents: len(dependents.Documents), Sessions: len(dependents.Sessions), Workers: len(dependents.Workers), Overlays: len(dependents.Overlays),
 		FailedOverlays: dependents.OverlaysOf(wire.WorkerStatusFailed), CanceledOverlays: dependents.OverlaysOf(wire.WorkerStatusCanceled),
-		DocumentPaths: dependents.DocumentPaths(), SessionTitles: dependents.SessionTitles(),
+		DocumentPaths: dependents.DocumentPaths(), SessionTitles: dependents.SessionTitles(), UnreadableWorkers: dependents.UnreadableWorkers(),
 		MergedFiles: left.MergedFiles(), BackgroundProcesses: commands, DependentsDigest: digest,
 	}
 }

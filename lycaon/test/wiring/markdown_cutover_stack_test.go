@@ -134,7 +134,7 @@ func codeCount(msgs []wire.Message, code string) int {
 // AC-MID-07, AC-MID-08, AC-MID-09, MC-INV-09: the wait path through the real batch,
 // the stock OAR policy and the real doom-loop guard, on one run.
 func TestWaitPathOnTheRealStack(t *testing.T) {
-	const pendingText = "Uncited progress."
+	const pendingText = "Progress [notes.txt:900]."
 	t.Run("AC-MID-08 a note in the same response lets the wait run", func(t *testing.T) {
 		h, sess, _, err := runStack(t, &stackScriptLLM{steps: []stackStep{
 			commandStep("", "cat -n notes.txt"),
@@ -169,7 +169,7 @@ func TestWaitPathOnTheRealStack(t *testing.T) {
 			t.Fatalf("the identical wait within the repair bound did not run: completed = %d, refusals = %+v", len(got), refused)
 		}
 		for _, note := range agentNotes(msgs) {
-			if strings.Contains(note.Content, pendingText) {
+			if strings.Contains(note.Content, "Progress") {
 				t.Fatalf("withheld text reached the user: %q", note.Content)
 			}
 		}

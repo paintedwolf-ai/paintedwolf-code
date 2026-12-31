@@ -39,6 +39,9 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 	if rejected == nil || (rejected.Code != policycode.CommandEffectNotAllowed && rejected.Code != policycode.CommandOperationNotAllowed) {
 		return err
 	}
+	if strings.TrimSpace(tc.Identity.ParentSessionID) != "" {
+		rejected.Data[commandsurface.RejectWorkerLeg] = true
+	}
 	if tc.Source.AskMode {
 		if _, ok := rejected.Data[commandsurface.RejectSessionMode]; !ok {
 			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
@@ -49,9 +52,6 @@ func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, ef
 			rejected.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
 			rejected.Data[commandsurface.RejectModeDenied] = true
 		}
-	}
-	if tc.Identity.ParentSessionID != "" {
-		rejected.Data["worker_leg"] = true
 	}
 
 	reach := toolreach.FromContext(ctx)

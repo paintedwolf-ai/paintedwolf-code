@@ -180,13 +180,13 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	call := result.Outcome().Checked(runErr)
 	settlement := call.Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, result, tracker, runErr, record)
+		return d.noteStatementStop(ctx, bound, result, tracker, runErr, record)
 	})
 }
 
 // A host decision can follow a successful command or a different producer
 // failure. Only the selected cause supplies the statement's feedback.
-func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr *trackingWriter, cause error, record bool) error {
+func (d *ProgramDispatcher) noteStatementStop(ctx context.Context, bound toolcontract.BoundOperation, result toolexecution.NativeInvocationResult, stderr *trackingWriter, cause error, record bool) error {
 	stop, code := cause, result.Producer.StopCode
 	if result.HostStop != nil {
 		stop, code = result.HostStop, result.HostStop.Code()
@@ -195,6 +195,13 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 	}
 	reject := toolrejection.AsToolReject(stop)
 	if reject == nil || code.IsZero() || reject.Code != code {
+		switch {
+		case stderr.wrote || stderr.reported:
+		case reject != nil:
+			d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
+		default:
+			writeUncodedFailure(ctx, stderr.w, bound.Command(), "", stop)
+		}
 		return cause
 	}
 	if host := result.HostStop; host != nil {
@@ -205,9 +212,12 @@ func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation,
 		writeShellRefusal(stderr.w, bound.Command(), "", code.String(), map[string]string{"cause": host.Body}, nil)
 		return toolrejection.Restate(cause, d.shared.note(bound, decision, record))
 	}
-	// An external process cannot report a host check of its socket binding.
-	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
-		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), stop)
+	if !stderr.reported {
+		command := bound.Command()
+		if written, _ := reject.Data["command"].(string); written != "" && toolcontract.IsExternalLaunchForm(command) {
+			command = written
+		}
+		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, command, stop)
 	}
 	return d.shared.note(bound, stop, record)
 }
@@ -230,6 +240,8 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
+			// The redirect that failed has already reported its reason.
+			stderr.reported = true
 			d.run.finishOpTracker(ctx, tracker, outputStreamClass{}, false, outputStreamClass{}, false)
 			return ownerFailure(err), err
 		}
@@ -256,8 +268,9 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 }
 
 // reportRefusal uses the same typed rejection owner as final command feedback.
-func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.RefusalReport) {
-	if w == nil || report.Code.IsZero() {
+func (d *ProgramDispatcher) reportRefusal(ctx context.Context, w io.Writer, report commandprogram.RefusalReport) {
+	if report.Code.IsZero() {
+		writeUncodedFailure(ctx, w, report.Operation, report.Operand, report.Cause)
 		return
 	}
 	reject := toolrejection.AsToolReject(report.Cause)

@@ -56,8 +56,17 @@ func recoverExpiredWorkerJobs(ctx context.Context, queue WorkerQueue, tasks Work
 		} else if state.stopped {
 			continue
 		}
+		expired := errors.New(workerClaimExpiredError)
+		lostAgain, err := queue.TurnLostAgain(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("recover worker %s claim: %w", id, err))
+			continue
+		}
+		if lostAgain {
+			expired = &PermanentExecutionError{Err: expired}
+		}
 		// No execution here holds the claim, so nobody here has programs to end.
-		won, _, err := settleFailedClaim(ctx, queue, tasks, task, errors.New(workerClaimExpiredError), func() error { return nil })
+		won, _, err := settleFailedClaim(ctx, queue, tasks, task, expired, func() error { return nil })
 		if errors.Is(err, lifecycle.ErrStopping) {
 			won, err = queue.RequestClaimCancellation(ctx, task)
 			if err == nil && won {
@@ -101,7 +110,7 @@ func recoverCancellations(ctx context.Context, queue *SQLQueue) ([]api.WorkerTas
 			errs = append(errs, fmt.Errorf("recover worker %s cancellation: %w", id, err))
 			continue
 		}
-		if task, ok, err := queue.reads.ReadTask(ctx, id); err != nil {
+		if task, ok, err := readTaskForCancel(ctx, queue.reads, id); err != nil {
 			errs = append(errs, fmt.Errorf("read stopped worker %s: %w", id, err))
 		} else if ok && task.Status == api.WorkerStatusCanceled {
 			recovered = append(recovered, *task)

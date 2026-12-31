@@ -36,9 +36,12 @@ func (f *promotionFixture) AppendPlain(_ context.Context, _ string, m ...api.Mes
 func (*promotionFixture) GiveUpOverlay(_ context.Context, id, _ string, _ func([]string) error) (api.OverlayRejectOutcome, error) {
 	return api.OverlayRejectOutcome{OverlayID: id}, nil
 }
+func (*promotionFixture) DiscardUnreadable(context.Context, string, string) error { return nil }
 func (*promotionFixture) LeftByInterruptedMerge(context.Context, string) ([]string, error) {
 	return nil, nil
 }
+
+func (*promotionFixture) DiscardUnreadable(context.Context, string, string) error { return nil }
 
 func TestRejectionRecordsAHostEvent(t *testing.T) {
 	f := &promotionFixture{}

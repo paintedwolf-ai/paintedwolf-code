@@ -85,6 +85,7 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT,
     -- Null is unknown. An empty ID means the prepared base itself.
     start_checkpoint_id TEXT,
+    preparation_generation INTEGER NOT NULL DEFAULT 0 CHECK (preparation_generation >= 0),
     -- Capture sole use at upgrade, before a second job can release its reference.
     legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     PRIMARY KEY (worker_id, ordinal),
@@ -112,6 +113,7 @@ BEGIN SELECT RAISE(ABORT, 'a round starts only at folder binding'); END;
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
+    OR (OLD.preparation_generation != 0 AND NEW.preparation_generation != OLD.preparation_generation)
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and
@@ -235,6 +237,8 @@ CREATE TABLE worker_workspace_preparations (
     created_at TEXT NOT NULL,
     -- The workspace lacks the result the worker was started on, because a rejection took it out.
     start_left_out INTEGER NOT NULL DEFAULT 0 CHECK (start_left_out IN (0, 1)),
+    lost_round_job_id TEXT NOT NULL DEFAULT '',
+    lost_lane_ref TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 

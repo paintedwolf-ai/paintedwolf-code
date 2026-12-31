@@ -2,12 +2,15 @@ package policyindex
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/governance"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -253,6 +256,9 @@ func (m *Service) Index(ctx context.Context, sess *api.Session, warm bool) Index
 		return snapshot
 	}
 	snapshot.Message = m.message(ctx, sess, block)
+	snapshot.Message.ID = messageview.ProjectGuidanceIndexID
+	digest := sha256.Sum256([]byte(block.Content))
+	snapshot.Message.RequestAssembly.Inputs = map[string]string{"published_index": hex.EncodeToString(digest[:])}
 	return snapshot
 }
 

@@ -66,6 +66,8 @@ type controllableResources struct {
 	calls int
 }
 
+func (r *controllableResources) StopPrograms(context.Context, string) error { return nil }
+
 func (r *controllableResources) ResetRuntime(context.Context, string) error {
 	r.calls++
 	return r.err

@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -284,7 +285,7 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 			if err := ctx.Err(); err != nil {
 				return closed, leftFiles, err
 			}
-			out, err := m.GiveUpChange(ctx, change.SessionID, change.OverlayID, removal.reason, removal.hooks.LeavesChanged)
+			out, err := m.giveUp(ctx, change, removal)
 			change.MergedFiles = out.MergedFiles
 			leftFiles = append(leftFiles, change.MergedFiles...)
 			for _, id := range slices.Concat(out.Orphaned, out.Later) {
@@ -292,7 +293,7 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 			}
 			if err != nil {
 				if out.OverlayID == "" {
-					return closed, leftFiles, fmt.Errorf("give up change %s: %w", change.OverlayID, err)
+					return closed, leftFiles, fmt.Errorf("give up change %s: %w", cmp.Or(change.Worker, change.OverlayID), err)
 				}
 				slog.WarnContext(ctx, "chat did not hear of a change that a removal closed", "session_id", change.SessionID, "overlay_id", change.OverlayID, "err", err)
 			}
@@ -305,6 +306,18 @@ func (m *Service) giveUpChanges(ctx context.Context, open []RootDependentOverlay
 	return closed, leftFiles, nil
 }
 
+// giveUp rejects a change, or gives it up without a review when its job cannot
+// be read.
+func (m *Service) giveUp(ctx context.Context, change RootDependentOverlay, removal forcedRemoval) (api.OverlayRejectOutcome, error) {
+	if !change.Unreadable {
+		return m.GiveUpChange(ctx, change.SessionID, change.OverlayID, removal.reason, removal.hooks.LeavesChanged)
+	}
+	if m.changes == nil {
+		return api.OverlayRejectOutcome{}, errors.New("giving up changes not configured")
+	}
+	return api.OverlayRejectOutcome{}, m.changes.DiscardUnreadable(ctx, change.SessionID, change.JobID)
+}
+
 func (m *Service) stopCommands(ctx context.Context, projectID string, folder bgprocess.Folder, reason bgprocess.TerminationReason, commands []RootDependentBackgroundProcess) error {
 	if m.processes == nil {
 		return nil
@@ -314,13 +327,13 @@ func (m *Service) stopCommands(ctx context.Context, projectID string, folder bgp
 		return err
 	}
 	if reason == bgprocess.TerminationProjectDeleted {
-		return m.processes.Lifecycle.StopForProjectDeletion(ctx, projectID, sessions)
+		return settledStop(ctx, projectID, m.processes.Lifecycle.StopForProjectDeletion(ctx, projectID, sessions))
 	}
 	handles := make([]bgprocess.RootProcess, 0, len(commands))
 	for _, proc := range commands {
 		handles = append(handles, bgprocess.RootProcess{Handle: proc.ProjectBackgroundProcess.ProcessID, SessionID: proc.ProjectBackgroundProcess.SessionID})
 	}
-	return m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, folder, handles, reason)
+	return settledStop(ctx, projectID, m.processes.Lifecycle.StopUnderRoot(ctx, projectID, sessions, folder, handles, reason))
 }
 
 func (m *Service) projectSessionIDs(ctx context.Context, projectID string) (map[string]struct{}, error) {

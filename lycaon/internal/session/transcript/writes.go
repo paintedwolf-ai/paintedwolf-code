@@ -26,11 +26,17 @@ func (m *Service) AppendWith(ctx context.Context, sessionID string, commit func(
 	})
 }
 
-// AppendOnce appends a message whose ID names what it carries. Appending it
-// again succeeds if the chat holds that same message, and is refused if it
-// holds another one under the ID.
-func (m *Service) AppendOnce(ctx context.Context, sessionID string, msg api.Message) error {
-	err := m.Append(ctx, sessionID, msg)
+// AppendOnce appends a message whose ID names what it carries, in one
+// transaction with commit if there is one. Appending it again succeeds if the
+// chat holds that same message, and is refused if it holds another one under
+// the ID.
+func (m *Service) AppendOnce(ctx context.Context, sessionID string, msg api.Message, commit func(*sql.Tx) error) error {
+	var err error
+	if commit == nil {
+		err = m.Append(ctx, sessionID, msg)
+	} else {
+		err = m.AppendWith(ctx, sessionID, commit, msg)
+	}
 	if !errors.Is(err, store.ErrDuplicateMessageID) {
 		return err
 	}
@@ -43,18 +49,6 @@ func (m *Service) AppendOnce(ctx context.Context, sessionID string, msg api.Mess
 		return fmt.Errorf("a different message is stored: %w", err)
 	}
 	return nil
-}
-
-func (m *Service) AppendWorkerNotice(ctx context.Context, sessionID string, msg api.Message, notice api.WorkerResultRef) (api.Message, error) {
-	rows := []api.Message{msg}
-	err := m.append(ctx, sessionID, rows, func(stamped []api.Message) (err error) {
-		stamped[0], err = m.transcriptStore.AppendWorkerNotice(ctx, sessionID, stamped[0], notice)
-		return err
-	})
-	if err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
 }
 
 func (m *Service) append(ctx context.Context, sessionID string, msgs []api.Message, write func([]api.Message) error) error {

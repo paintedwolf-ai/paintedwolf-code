@@ -112,6 +112,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		HasGit:                hasGit,
 		HasAnyGitRoot:         hasAnyGit,
 		OnWorkerBranch:        obs.OnWorkerBranch,
+		WorkerLeg:             sess.IsWorkerChild(),
 		PythonSession:         toolcontract.SessionPythonSource(sess, obs.PythonSource),
 		WebSearch:             obs.WebSearch,
 		ReviewsConfinedWrites: obs.ApprovalPosture.ReviewsConfinedWrites(),
@@ -183,7 +184,11 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 	if unreadable {
 		slog.WarnContext(ctx, "session databases not read for the prompt", "session_id", sess.ID, "error", frameErr)
 	}
-	branchRoot, onBranch := src.Workspaces.OnWorkerBranch(ctx, sess)
+	task, err := src.Workspaces.PromptJob(ctx, sess)
+	if err != nil {
+		return Observation{}, fmt.Errorf("reader facts: worker workspace: %w", err)
+	}
+	branchRoot, source := workerworkspace.PromptSource(sess, task)
 	topology, err := src.Workspaces.RecordTopology(ctx, sess)
 	if err != nil {
 		return Observation{}, fmt.Errorf("reader facts: %w", err)
@@ -195,8 +200,8 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		Schemas:               schemas,
 		Roots:                 roots,
 		BranchRoot:            branchRoot,
-		OnWorkerBranch:        onBranch,
-		PythonSource:          src.Workspaces.PythonSource(ctx, sess),
+		OnWorkerBranch:        source.OnBranch,
+		PythonSource:          source,
 		WebSearch:             r.webSearch(),
 		ApprovalPosture:       src.Profiles.ProjectApprovalPosture(ctx, sess),
 		CommandExternalHidden: src.Profiles.CommandExternalHidden(),

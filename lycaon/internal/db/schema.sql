@@ -1522,7 +1522,14 @@ CREATE TABLE IF NOT EXISTS turns (
     -- finish. Recovery and resume fence the head without moving it, so an
     -- abandoned turn clock stops where the work stopped.
     progressed_at TEXT NOT NULL,
-    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (-1, 0, 1))
+    continuation_handoff INTEGER NOT NULL DEFAULT 0 CHECK (continuation_handoff IN (-1, 0, 1)),
+    -- What stopped an interrupted turn; '' when it was something else or is not known.
+    stopped_by TEXT NOT NULL DEFAULT '' CHECK (stopped_by = '' OR stopped_by IN (
+        -- values:internal/session/store.TurnStop
+        'person', 'app_exit', 'app_loss'
+    )),
+    -- 1 once the turn was recovered from an app that ended without exiting.
+    loss_recovered INTEGER NOT NULL DEFAULT 0 CHECK (loss_recovered IN (0, 1))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_turns_session_created
@@ -5794,6 +5801,7 @@ CREATE TABLE worker_rounds (
     checkpoint_id TEXT,
     -- Null is unknown. An empty ID means the prepared base itself.
     start_checkpoint_id TEXT,
+    preparation_generation INTEGER NOT NULL DEFAULT 0 CHECK (preparation_generation >= 0),
     -- Capture sole use at upgrade, before a second job can release its reference.
     legacy_folder_holders INTEGER CHECK (legacy_folder_holders >= 0),
     -- The worker's standing brief when the round was admitted, after any change the admission made.
@@ -5809,7 +5817,7 @@ CREATE TABLE worker_rounds (
     -- Why a next round called for at settlement was not admitted; '' when none was refused.
     next_refused TEXT NOT NULL DEFAULT '' CHECK (next_refused IN ('',
         -- codegen:WorkerRoundNextRefused:start
-        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
+        'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'instructions_unreadable'
         -- codegen:WorkerRoundNextRefused:end
     )),
     PRIMARY KEY (worker_id, ordinal),
@@ -5837,6 +5845,7 @@ BEGIN SELECT RAISE(ABORT, 'a round starts only at folder binding'); END;
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id
+    OR (OLD.preparation_generation != 0 AND NEW.preparation_generation != OLD.preparation_generation)
 BEGIN SELECT RAISE(ABORT, 'a settled round is immutable'); END;
 
 -- Messages are immutable; a correction is another message. Sender and
@@ -6123,6 +6132,8 @@ CREATE TABLE worker_workspace_preparations (
     created_at TEXT NOT NULL,
     -- The workspace lacks the result the worker was started on, because a rejection took it out.
     start_left_out INTEGER NOT NULL DEFAULT 0 CHECK (start_left_out IN (0, 1)),
+    lost_round_job_id TEXT NOT NULL DEFAULT '',
+    lost_lane_ref TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 
@@ -6729,29 +6740,6 @@ CREATE TABLE watch_session_state (
     queued_wake_batch_id TEXT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TABLE watch_presentation_claims (
-    claim_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
-    producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN (
-        -- values:internal/watch.PresentationKind
-        'direct_wait', 'watch_evidence', 'collected_frame', 'fallback_kick'
-    )),
-    state TEXT NOT NULL CHECK (state IN (
-        -- codegen:WatchPresentationState:start
-        'queued', 'admitted'
-        -- codegen:WatchPresentationState:end
-    )),
-    receipt_id TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    UNIQUE (session_id, destination_scope, producer_occurrence_id)
-) STRICT;
-
-CREATE INDEX idx_watch_presentation_claims_session_fk ON watch_presentation_claims(session_id);
-CREATE INDEX idx_watch_presentation_claims_worker_job_fk ON watch_presentation_claims(worker_job_id);
-
 -- Home submissions: the reserved project, chat and first prompt of each launch.
 CREATE TABLE IF NOT EXISTS home_starts (
     launch_id TEXT PRIMARY KEY,
@@ -6831,14 +6819,22 @@ END;
 CREATE TABLE IF NOT EXISTS command_completions (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     handle TEXT NOT NULL CHECK (handle != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
     occurrence_id TEXT NOT NULL CHECK (occurrence_id != ''),
     outcome TEXT NOT NULL CHECK (outcome != ''),
     code TEXT NOT NULL,
     digest TEXT NOT NULL,
     finished_at TEXT NOT NULL,
     published_at TEXT NOT NULL,
-    observed INTEGER NOT NULL DEFAULT 0 CHECK (observed IN (0, 1)),
-    PRIMARY KEY (session_id, handle)
+    PRIMARY KEY (session_id, handle, attempt)
+) STRICT, WITHOUT ROWID;
+
+-- A session's next-turn queue holds: holder '' is the person's explicit pause;
+-- a non-empty holder is the client_id of a window arranging the queue.
+CREATE TABLE IF NOT EXISTS queue_holds (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    holder TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, holder)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS coordinator_completion_cues (
@@ -6976,50 +6972,6 @@ CREATE INDEX idx_verification_settlements_root
 CREATE INDEX idx_verification_settlements_objective
     ON verification_settlements(root_session_id, objective_id, settled_at);
 
-CREATE TABLE IF NOT EXISTS mid_turn_note_repairs (
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    carrier_id TEXT NOT NULL CHECK (carrier_id != ''),
-    draft_revision INTEGER NOT NULL CHECK (draft_revision >= 1),
-    intent_id TEXT NOT NULL DEFAULT '',
-    token TEXT NOT NULL CHECK (token != ''),
-    surface_id TEXT NOT NULL DEFAULT '',
-    screened_draft_ref TEXT NOT NULL DEFAULT '',
-    screened_draft_text TEXT NOT NULL DEFAULT '',
-    evidence_boundary_json TEXT NOT NULL CHECK (json_valid(evidence_boundary_json)),
-    status TEXT NOT NULL CHECK (status IN (
-        -- values:internal/session/store.MidTurnNoteRepairStatus
-        'pending', 'published', 'exhausted', 'retired'
-    )),
-    published_note_id TEXT NOT NULL DEFAULT '',
-    published_content_sha256 TEXT NOT NULL DEFAULT '',
-    accepted_body_sha256 TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (session_id, carrier_id, draft_revision)
-) STRICT, WITHOUT ROWID;
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_session_token
-    ON mid_turn_note_repairs(session_id, token);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_mid_turn_note_repairs_pending
-    ON mid_turn_note_repairs(session_id) WHERE status = 'pending';
-
--- Only the originating transcript row can present a staged notice.
-CREATE TABLE worker_result_notices (
-    message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-    result_id TEXT NOT NULL UNIQUE REFERENCES worker_results(id) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
-
--- Route identifiers survive pruning of the input history and wait lease.
-CREATE TABLE worker_result_presentations (
-    result_id TEXT PRIMARY KEY REFERENCES worker_results(id) ON DELETE CASCADE,
-    output_id TEXT REFERENCES model_outputs(id) ON DELETE SET NULL,
-    notice_id TEXT NOT NULL DEFAULT '',
-    lease_id TEXT NOT NULL DEFAULT '',
-    CHECK ((notice_id != '') != (lease_id != ''))
-) STRICT, WITHOUT ROWID;
-CREATE INDEX idx_worker_result_presentations_output ON worker_result_presentations(output_id);
-
 CREATE TABLE IF NOT EXISTS process_runs (
     handle TEXT NOT NULL CHECK (handle != ''),
     attempt INTEGER NOT NULL CHECK (attempt >= 1),
@@ -7029,6 +6981,8 @@ CREATE TABLE IF NOT EXISTS process_runs (
         -- values:internal/bgprocess.JobMode
         'awaited', 'background'
     )),
+    -- 1 once the call that started the run can return before its end.
+    backgrounded INTEGER NOT NULL DEFAULT 0 CHECK (backgrounded IN (0, 1)),
     command TEXT NOT NULL,
     started_at TEXT NOT NULL,
     ended_at TEXT,
@@ -7269,3 +7223,32 @@ CREATE TABLE IF NOT EXISTS record_commits (
 
 CREATE INDEX IF NOT EXISTS idx_record_commits_unsettled ON record_commits(session_id) WHERE state != 'settled';
 CREATE INDEX IF NOT EXISTS idx_record_commits_call ON record_commits(session_id, tool_call_id);
+
+-- One finished result a session has not been shown. The row opens with the
+-- fact and closes with the message that shows it; the result itself stays in
+-- its own record.
+CREATE TABLE owed_results (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/owedresults.Kind
+        'worker_result', 'worker_question', 'scan', 'process'
+    )),
+    source_id TEXT NOT NULL CHECK (source_id != ''),
+    attempt INTEGER NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+    opened_at TEXT NOT NULL,
+    -- 0 for a command's end and for a row an upgrade or a rewind left owed: only
+    -- a turn that starts for another reason shows it.
+    starts_turn INTEGER NOT NULL DEFAULT 1 CHECK (starts_turn IN (0, 1)),
+    closed_at TEXT,
+    closed_by TEXT CHECK (closed_by IN (
+        -- values:internal/owedresults.ClosedBy
+        'opening', 'wait', 'read', 'subscription', 'source_gone'
+    )),
+    -- The message or response that showed the result; null when its source is gone.
+    closed_ref TEXT CHECK (closed_ref != ''),
+    PRIMARY KEY (session_id, kind, source_id, attempt),
+    CHECK ((closed_at IS NULL) = (closed_by IS NULL) AND (closed_ref IS NULL) = (closed_by IS NULL OR closed_by = 'source_gone'))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_owed_results_open ON owed_results(session_id, opened_at) WHERE closed_at IS NULL;
+CREATE INDEX idx_owed_results_closed_ref ON owed_results(session_id, closed_ref) WHERE closed_ref IS NOT NULL;

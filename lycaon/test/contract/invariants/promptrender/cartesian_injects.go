@@ -75,7 +75,7 @@ func runKicksAndInjectsMatrix(
 	if err != nil {
 		return err
 	}
-	mergeInjectSummaries(sum, parts)
+	mergeSummaries(sum, parts)
 	return nil
 }
 
@@ -121,7 +121,7 @@ func runAllKicksAndNudges(
 		return err
 	}
 	if err := family(kickFamilyWorker, func() error {
-		return sweep.workerKicks(ctx, anchorReg, informKickIDs(anchorReg, "worker-"), wReps)
+		return sweep.workerKicks(ctx, anchorReg, workerKickIDs(anchorReg), wReps)
 	}); err != nil {
 		return err
 	}
@@ -441,7 +441,6 @@ func renderRemainingCoordInjectsForRep(
 			ExecutionModeEntered:  tr.ExecutionModeEntered,
 			ExecutionModeLeft:     tr.ExecutionModeLeft,
 			DirectWorkReturns:     cr.state.DirectWorkReturns,
-			SiblingsInFlight:      cr.state.ImplementState.WorkersInFlight,
 		}, "", occ); err != nil {
 			return err
 		}

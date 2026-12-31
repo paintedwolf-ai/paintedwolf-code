@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -70,7 +71,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	attached := make(chan error, 1)
 	registry, session := r.Supervisor.Background, run.tc.Identity.SessionID
 	var stamped confine.StampedRefusal
-	handle, err := e.stages.bind(func(history bgprocess.ProgramHistory, observed confine.SandboxRefusals) (string, error) {
+	handle, err := e.stages.Bind(func(history bgprocess.ProgramHistory, observed confine.SandboxRefusals) (string, error) {
 		stamped = confine.StampRefusal(run.tool, session, history.Boundary, confine.RefusalContext{
 			MediatedNetwork:        history.Network,
 			RemotePackageExecution: history.Report.RemotePackageExecution,
@@ -100,13 +101,13 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
 				settled := ending.jobResult(run)
 				if delivery != nil {
-					settled.ExitAlreadyObserved = !<-delivery
+					settled.EndReturned = !<-delivery
 				}
 				return settled, errors.Join(ending.err, attachErr)
 			},
 		})
-	}, func(handle string) func(bgprocess.ProgramStage) stageSettler {
-		return func(stage bgprocess.ProgramStage) stageSettler {
+	}, func(handle string) func(bgprocess.ProgramStage) programstages.Settler {
+		return func(stage bgprocess.ProgramStage) programstages.Settler {
 			return registry.AttachProgramStage(context.WithoutCancel(ctx), session, handle, stage)
 		}
 	})

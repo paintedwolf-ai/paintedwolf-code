@@ -73,10 +73,13 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionSQL", Reason: "claims one admitted receipt for execution; the run announces through its session and message events"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsTx", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:finishPromptSubmission", Reason: "finishes a claimed submission"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:CancelQueuedPromptSubmissions", Reason: "cancels queued receipts; the queue snapshot is published through PublishQueue"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:cancelQueuedSubmissions", Reason: "cancels queued receipts and releases the session queue hold when emptied; the queue snapshot is published through PublishQueue"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_submission.go:updateQueuedInputs", Reason: "edits queued receipt inputs and releases the session queue hold for send; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:InterruptPromptSubmissionsBySession", Reason: "interrupts a stopped session's receipts; the stop path publishes the queue snapshot"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:InterruptRunningPromptSubmissionsBySession", Reason: "interrupts a stopped session's running receipt; the stop path publishes the queue snapshot"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:ReturnStoppedPromptSubmissions", Reason: "lets a stopped session's unopened receipts wait again; the stop path publishes the queue snapshot"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:SetQueueHold", Reason: "stores or clears the session queue hold; the queue snapshot is published through PublishQueue"},
+	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:SetQueueArranging", Reason: "stores or clears the session queue arranging hold; the queue snapshot is published through PublishQueue"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/sql_prompt_attachment.go:recoverPromptSubmissionsSQL", Reason: "requeues interrupted receipts at boot, before any subscriber; recovered submissions announce as they dispatch"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsSQL", Reason: "completes running receipts whose turns finished before host exit, at boot before any subscriber; the idle transitions after it announce the sessions"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsForSessionSQL", Reason: "completes a panicked session's running receipts whose turns finished; the session's idle transition after it announces the recovery"},
@@ -102,13 +105,6 @@ var silentMutators = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/store/compaction_view.go:stagePendingCompactionEnrichment", Reason: "stages a private pending compaction enrichment off the active view and wire; PromotePendingCompactionEnrichment announces atomically on promotion"},
 	{Call: "check", Finding: "violation", Key: "internal/session/store/spill_refs.go:writePendingCompactionSpillRefs", Reason: "pins private spill-artifact references for a staged pending compaction enrichment until promotion or discard"},
 	{Call: "check", Finding: "violation", Key: "internal/session/decisions/sql.go:Put", Reason: "stores a decision surfaced by worker completion"},
-
-	// Mid-turn note repair targets are internal coordinator state with no wire
-	// event of their own; PublishMidTurnNoteRepairTx announces only the
-	// appended agent_note transcript message.
-	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:CreatePendingMidTurnNoteRepair", Reason: "records an internal pending mid-turn note repair target; no wire event carries repair targets"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:RetirePendingMidTurnNoteRepair", Reason: "retires an internal pending mid-turn note repair target; no wire event carries repair targets"},
-	{Call: "check", Finding: "violation", Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
 
 	// Worker and workflow internal receipts and leases.
 	{Call: "check", Finding: "violation", Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},

@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
@@ -77,16 +78,6 @@ type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 // delivered workers whose result awaits the coordinator.
 type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
 
-// AffordanceScope carries active intent and progress facts into worker
-// affordance derivation.
-type AffordanceScope struct {
-	ActiveIntentSince  time.Time
-	ActiveIntentJobIDs []string
-	HasPlan            bool
-	HasPendingPlan     bool
-	ResumedAssignment  bool
-}
-
 // AffordanceSnapshot is the per-turn worker-control tool set and observed
 // worker roster returned for a coordinator session.
 type AffordanceSnapshot struct {
@@ -97,8 +88,9 @@ type AffordanceSnapshot struct {
 }
 
 // WorkerAffordances derives transient worker-control affordances and observed
-// round ordinals for a coordinator session from its current scoped workers.
-type WorkerAffordances func(ctx context.Context, sessionID string, scope AffordanceScope) (AffordanceSnapshot, error)
+// round ordinals for a coordinator session. requestedAt is when the person made
+// the current request, zero when none is known.
+type WorkerAffordances func(ctx context.Context, sessionID string, requestedAt time.Time) (AffordanceSnapshot, error)
 
 // SetDeliveredWorkers sets how delivered workers are counted.
 func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = count }
@@ -115,8 +107,7 @@ func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, hi
 	if m == nil || m.affordances == nil || sess == nil || sess.IsWorkerChild() {
 		return AffordanceSnapshot{}
 	}
-	scope := m.buildAffordanceScope(ctx, sess, history)
-	aff, err := m.affordances(ctx, sess.ID, scope)
+	aff, err := m.affordances(ctx, sess.ID, m.requestedAt(ctx, sess, history))
 	if err != nil {
 		workerCycleLog.Warn("worker affordances unreadable", "session_id", sess.ID, "error", err)
 		return AffordanceSnapshot{ObservationFailed: true}
@@ -125,77 +116,22 @@ func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, hi
 	return aff
 }
 
-func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, history []api.Message) AffordanceScope {
-	var scope AffordanceScope
-	if m.progress != nil {
-		rootID := sessiontree.Root(sess)
-		if strings.TrimSpace(rootID) == "" {
-			rootID = sess.ID
+// requestedAt is when the person made the current request. A window that lost the
+// request, as after compaction, falls back to the stored transcript.
+func (m *State) requestedAt(ctx context.Context, sess *api.Session, history []api.Message) time.Time {
+	request, ok := api.LastUserIntentMessage(history)
+	if !ok && m.transcriptStore != nil {
+		canonical, err := m.transcriptStore.GetMessages(ctx, sess.ID)
+		if err != nil {
+			workerCycleLog.Warn("current request unreadable", "session_id", sess.ID, "error", err)
+			return time.Time{}
 		}
-		if snap, err := m.progress.Snapshot(ctx, rootID); err == nil && len(snap.Rows) > 0 {
-			scope.HasPlan = true
-			scope.HasPendingPlan = progress.Summarize(snap.Rows).Pending > 0
-		}
+		request, ok = api.LastUserIntentMessage(canonical)
 	}
-	// If the projected history window is empty or lost the user-intent boundary
-	// (e.g. after compaction), recover the canonical transcript from the store
-	// rather than blindly adopting every settled worker.
-	if m.transcriptStore != nil {
-		if _, hasIntent := api.LastUserIntentMessage(history); len(history) == 0 || !hasIntent {
-			if canonical, err := m.transcriptStore.GetMessages(ctx, sess.ID); err == nil && len(canonical) > 0 {
-				history = canonical
-			}
-		}
+	if !ok {
+		return time.Time{}
 	}
-	if len(history) == 0 {
-		return scope
-	}
-	since := api.UserIntentBoundary(history)
-	if msg, ok := api.LastUserIntentMessage(history); ok {
-		scope.ActiveIntentSince = msg.CreatedAt
-	}
-	// Collect jobs dispatched or reported BEFORE the active user intent so
-	// late-arriving summaries from superseded intents cannot revive controls.
-	priorIntentJobs := make(map[string]bool)
-	for i := 0; i < since; i++ {
-		msg := history[i]
-		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
-			if id := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); id != "" {
-				priorIntentJobs[id] = true
-			}
-		}
-		if msg.WorkerSummary != nil {
-			if id := strings.TrimSpace(msg.WorkerSummary.WorkerID); id != "" {
-				priorIntentJobs[id] = true
-			}
-		}
-	}
-	addActiveJob := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" || slices.Contains(scope.ActiveIntentJobIDs, id) {
-			return
-		}
-		scope.ActiveIntentJobIDs = append(scope.ActiveIntentJobIDs, id)
-	}
-	for i := since; i < len(history); i++ {
-		msg := history[i]
-		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
-			addActiveJob(msg.ToolResult.Dispatch.WorkerID)
-		}
-		if msg.WorkerSummary != nil {
-			id := strings.TrimSpace(msg.WorkerSummary.WorkerID)
-			if id == "" || priorIntentJobs[id] {
-				continue
-			}
-			if !scope.ActiveIntentSince.IsZero() && m.workers != nil {
-				if task, ok := m.workers.Get(id); ok && !task.CreatedAt.IsZero() && task.CreatedAt.Before(scope.ActiveIntentSince) {
-					continue
-				}
-			}
-			addActiveJob(id)
-		}
-	}
-	return scope
+	return request.CreatedAt
 }
 
 type StatePorts struct {
@@ -416,49 +352,17 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session) S
 	return SessionReading{State: state, Parent: reading}
 }
 
-// ShouldNudge decides whether a terminal job wakes coordination.
-// A result wakes the coordinator when the worker needs the coordinator or the
-// assignment is complete, for read and write workers alike, regardless of what
-// other workers are doing.
-func (m *State) ShouldNudge(
-	ctx context.Context,
-	parentID, projectID, completingJobID string,
-) bool {
-	if m == nil {
-		return false
-	}
-	completingJobID = strings.TrimSpace(completingJobID)
-	if completingJobID != "" && m.workers != nil {
-		if task, ok := m.workers.Get(completingJobID); ok && task != nil {
-			return TaskResultStanding(task).StartsCoordinatorTurn()
-		}
-		return true
-	}
-	if m.workers == nil {
-		return true
-	}
-	reading, err := ReadParent(ctx, ReadParentRequest{
-		ProjectID:            projectID,
-		CoordinatorSessionID: parentID,
-		Ledger:               m.workers,
-		Facts:                m.workerFacts,
-	})
-	return err == nil && reading.WholeSetWait("").Satisfied
-}
-
 // HasWakeablePendingOverlay reports whether any worker with no round running or
 // queued has open changes waiting to land, including changes from an earlier
 // part once the worker has stopped or finished.
 func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session) (bool, error) {
-	if m == nil || sess == nil {
-		return false, nil
-	}
 	reading, err := m.ReadParent(ctx, sess)
 	return err == nil && len(reading.WakeableOverlayJobs()) > 0, err
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths of write
-// workers whose landing still stands.
+// workers whose landing still stands. It fails when a damaged job leaves that
+// unknown: a list without its paths would pass for the whole one.
 func ParentSessionMergedWriteChangedPaths(
 	ctx context.Context,
 	list CycleLedger,
@@ -479,7 +383,14 @@ func ParentSessionMergedWriteChangedPaths(
 	seen := map[string]struct{}{}
 	var out []string
 	for _, task := range tasks {
-		if task.MergeStatus != api.WorkerMergeStatusMerged || task.ResultDisposition == api.WorkerResultUndone {
+		switch task.ResultDisposition {
+		case api.WorkerResultUndone, api.WorkerResultRejected, api.WorkerResultShelved:
+			continue
+		}
+		if task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			return nil, fmt.Errorf("%w: what worker job %s landed cannot be read", db.ErrDamaged, task.ID)
+		}
+		if task.MergeStatus != api.WorkerMergeStatusMerged {
 			continue
 		}
 		if !task.EffectiveScope().IsWrite() {

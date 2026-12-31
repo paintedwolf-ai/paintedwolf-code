@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
 	"slices"
 	"syscall"
@@ -17,8 +18,6 @@ func TestEvaluationProcessAggregatesMembersExcludesUnrelatedAndHandlesLeaderExit
 	leader := osprocess.Incarnation{PID: 5000, Start: 100}
 	workerA := osprocess.Incarnation{PID: 5001, Start: 101}
 	workerB := osprocess.Incarnation{PID: 5002, Start: 102}
-	reusedPID := 5003
-	uncertainPID := 5004
 
 	leaderStillAlive := true
 	var groupSignals []osprocess.Incarnation
@@ -40,28 +39,11 @@ func TestEvaluationProcessAggregatesMembersExcludesUnrelatedAndHandlesLeaderExit
 		leaderAlive: func(inc osprocess.Incarnation) bool {
 			return inc == leader && leaderStillAlive
 		},
-		sessionList: func(sid int) ([]int, osprocess.SessionListingStatus) {
+		sessionList: func(sid int) ([]osprocess.Incarnation, error) {
 			if sid != leader.PID {
 				t.Fatalf("unexpected session id %d", sid)
 			}
-			return []int{leader.PID, workerA.PID, workerB.PID, reusedPID, uncertainPID}, osprocess.SessionListingIncomplete
-		},
-		inspectMember: func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection) {
-			if sid != leader.PID {
-				t.Fatalf("unexpected sid %d", sid)
-			}
-			switch pid {
-			case workerA.PID:
-				return workerA, osprocess.SessionMemberVerified
-			case workerB.PID:
-				return workerB, osprocess.SessionMemberVerified
-			case reusedPID:
-				return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-			case uncertainPID:
-				return osprocess.Incarnation{}, osprocess.SessionMemberUncertain
-			default:
-				return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
-			}
+			return []osprocess.Incarnation{leader, workerA, workerB}, errors.New("one process could not be read")
 		},
 		signalGroup: func(inc osprocess.Incarnation, sig syscall.Signal) error {
 			if sig != syscall.SIGKILL {
@@ -109,7 +91,7 @@ func TestEvaluationProcessAggregatesMembersExcludesUnrelatedAndHandlesLeaderExit
 		t.Fatalf("sample = %+v, want Processes=3 RSSBytes=%d", sample, wantRSS)
 	}
 	if !slices.Equal(proc.members, []osprocess.Incarnation{workerA, workerB}) {
-		t.Fatalf("members = %+v, want only verified [%+v, %+v]", proc.members, workerA, workerB)
+		t.Fatalf("members = %+v, want [%+v, %+v]", proc.members, workerA, workerB)
 	}
 	if len(groupSignals) != 0 || len(procSignals) != 0 {
 		t.Fatalf("sample issued signals: group=%+v proc=%+v", groupSignals, procSignals)
@@ -125,7 +107,7 @@ func TestEvaluationProcessAggregatesMembersExcludesUnrelatedAndHandlesLeaderExit
 		t.Fatalf("sample after leader exit = %+v, want zero measurement", deadSample)
 	}
 
-	// Kill after leader exit must NOT signal the dead leader or its group, and MUST signal verified workers only.
+	// Kill after leader exit must NOT signal the dead leader or its group, and MUST signal the workers.
 	proc.kill()
 	if len(groupSignals) != 0 {
 		t.Fatalf("dead leader group should not be signaled: %+v", groupSignals)
@@ -148,14 +130,8 @@ func TestEvaluationProcessCancelCallbackSignalsGroupAndVerifiedMembers(t *testin
 			return leader, pid == leader.PID
 		},
 		leaderAlive: func(inc osprocess.Incarnation) bool { return inc == leader },
-		sessionList: func(int) ([]int, osprocess.SessionListingStatus) {
-			return []int{leader.PID, worker.PID}, osprocess.SessionListingComplete
-		},
-		inspectMember: func(pid, _ int) (osprocess.Incarnation, osprocess.SessionInspection) {
-			if pid == worker.PID {
-				return worker, osprocess.SessionMemberVerified
-			}
-			return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+		sessionList: func(int) ([]osprocess.Incarnation, error) {
+			return []osprocess.Incarnation{leader, worker}, nil
 		},
 		signalGroup: func(inc osprocess.Incarnation, _ syscall.Signal) error {
 			groupSignals = append(groupSignals, inc)
@@ -210,14 +186,10 @@ func TestEvaluationProcessLeaderExitMidObservationEnrollsNothingAndReportsNoSamp
 		leaderAlive: func(inc osprocess.Incarnation) bool {
 			return inc == leader && alive
 		},
-		sessionList: func(int) ([]int, osprocess.SessionListingStatus) {
+		sessionList: func(int) ([]osprocess.Incarnation, error) {
 			// Leader exits while session listing is in progress.
 			alive = false
-			return []int{leader.PID, worker.PID}, osprocess.SessionListingComplete
-		},
-		inspectMember: func(int, int) (osprocess.Incarnation, osprocess.SessionInspection) {
-			t.Fatal("inspectMember must not run after leader generation ended")
-			return osprocess.Incarnation{}, osprocess.SessionMemberAbsentOrReplaced
+			return []osprocess.Incarnation{leader, worker}, nil
 		},
 		signalGroup: func(osprocess.Incarnation, syscall.Signal) error { return nil },
 		signalProc:  func(osprocess.Incarnation, syscall.Signal) error { return nil },

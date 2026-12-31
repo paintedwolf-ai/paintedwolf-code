@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -48,7 +49,7 @@ func (c *ww03ManualClock) Advance(d time.Duration) time.Time {
 	return c.Now()
 }
 
-func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]map[string]bool, workerKnown func(context.Context, string, string) bool) (*LoopEngine, *awaitstore.Store, *tools.DefaultRegistry) {
+func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]map[string]bool, workerKnown func(context.Context, string, string) (bool, error)) (*LoopEngine, *awaitstore.Store, *tools.DefaultRegistry) {
 	t.Helper()
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, database, "s1", testdbseed.DefaultProjectID)
@@ -56,7 +57,7 @@ func ww03WaitFixture(t *testing.T, clock *ww03ManualClock, profiles map[string]m
 	loop := NewLoopEngine()
 	t.Cleanup(func() { loop.ForgetSession(context.Background(), "s1") })
 	if workerKnown == nil {
-		workerKnown = func(context.Context, string, string) bool { return true }
+		workerKnown = func(context.Context, string, string) (bool, error) { return true, nil }
 	}
 	deps := WaitToolDeps{
 		Store:             store,
@@ -301,7 +302,7 @@ func TestWW03C03DeadlinesResume(t *testing.T) {
 		testutil.FailErr(t, "register restarted wait", RegisterWaitTool(restartedReg, restarted.Subscriptions, WaitToolDeps{
 			Store:          store,
 			RuntimeContext: t.Context(),
-			WorkerKnown:    func(context.Context, string, string) bool { return true },
+			WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 		}))
 
 		out, err := restartedReg.Run(t.Context(), "wait", map[string]any{"resume": true}, tctx)
@@ -449,7 +450,7 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 			orchestration.ProfileCoordinator: {"next_worker_done": true, "process_done": true, "http_ready": true},
 			"worker_readonly":                {"http_ready": true, "port_ready": true},
 		}
-		known := func(_ context.Context, _, h string) bool { return h == "worker-known" }
+		known := func(_ context.Context, _, h string) (bool, error) { return h == "worker-known", nil }
 		loop, _, reg := ww03WaitFixture(t, nil, profiles, known)
 		loop.SetDeps(busyWaitLoopDeps())
 
@@ -574,9 +575,13 @@ func checkWW03ExactHandleAndStaleRetry(t *testing.T, tctx tools.ToolContext) {
 // next_worker_done, all_workers_idle, overlay_promote_pending, scan_done,
 // and interleaved round notice & reply-needed message (qualifying + nonqualifying control for each).
 func TestWW03C04WorkersWorkflow(t *testing.T) {
+	var owed *owedLedger
 	newEngine := func() (*LoopEngine, *map[string][]anchor.ID) {
 		loop := NewLoopEngine()
 		deps := loopDepsForTest()
+		deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+			return runningStandalone("worker-1"), nil
+		}
 		deps.GetSession = func(_ context.Context, sessionID string) (*api.Session, error) {
 			return &api.Session{ID: sessionID, Status: api.SessionStatusIdle}, nil
 		}
@@ -584,6 +589,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 		deps.QueueInform = func(_ context.Context, sid string, inform anchor.ID, _ anchor.Envelope) {
 			informs[sid] = append(informs[sid], inform)
 		}
+		owed = trackOwed(&deps)
 		loop.SetDeps(deps)
 		return loop, &informs
 	}
@@ -593,7 +599,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 	t.Run("next_worker_done_qualifying_and_control", func(t *testing.T) {
 		named := []WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}
 		// Qualifying: watched worker finishes.
-		inQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-a", WorkerHandles: []string{"worker-a"}}
+		inQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-a", hasGeneration: true, WholeSet: workeroutcomes.WholeSetProjection{Known: true}, WorkerHandles: []string{"worker-a"}}
 		if !waitEventMatches(named, inQual) {
 			t.Fatal("next_worker_done did not match qualifying worker-a")
 		}
@@ -602,7 +608,7 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 			t.Fatalf("qualifying next_worker_done cond = %+v ok=%v", cond, ok)
 		}
 		// Nonqualifying control: different worker finishes.
-		inNonQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-b", WorkerHandles: []string{"worker-a"}}
+		inNonQual := waitMatchInput{Wake: anchor.WorkerTaskFinished, CompletingJobID: "worker-b", hasGeneration: true, WholeSet: workeroutcomes.WholeSetProjection{Known: true}, WorkerHandles: []string{"worker-a"}}
 		if waitEventMatches(named, inNonQual) {
 			t.Fatal("next_worker_done matched nonqualifying worker-b")
 		}
@@ -645,8 +651,8 @@ func TestWW03C04WorkersWorkflow(t *testing.T) {
 		loop.Waits.EnterSleep(t.Context(), "scan-s", deadline, "wait scan", []WaitTrigger{WaitTriggerTimer, WaitTriggerScanDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 		loop.Waits.EnterSleep(t.Context(), "proc-s", deadline, "wait proc", []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
-		loop.Nudges.NudgeScanFinished(t.Context(), "scan-s", "scan-42", anchor.Envelope{})
-		loop.Nudges.NudgeScanFinished(t.Context(), "proc-s", "scan-42", anchor.Envelope{})
+		owed.finish(t, loop, "scan-s", finishedScan("scan-42"))
+		owed.finish(t, loop, "proc-s", finishedScan("scan-42"))
 
 		if loop.Waits.IsSleeping("scan-s") {
 			t.Fatal("scan_done nudge did not wake scan-s")
@@ -849,7 +855,7 @@ func TestWW03C06RefusalWhileLiveAndGitSSHTransport(t *testing.T) {
 				testutil.FailErr(t, "park wait for git ssh transport refusal", err)
 
 				digest := "handle=command-1 state=running\ngit_ssh_transport_refusal code=" + code + " host=github.com port=22"
-				loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusalDigest: digest})
+				loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "command-1", anchor.Envelope{CommandRefusal: func(context.Context) string { return digest }})
 				testutil.WaitFor(t, "git ssh refusal delivered", func() bool { return len(delivered()) == 1 })
 				loop.Turns.WaitForAsyncTurns(t.Context())
 
@@ -930,13 +936,13 @@ func checkWW03LiveRefusalThenTerminalExit(t *testing.T) {
 	testutil.FailErr(t, "park before refusal via real toolexecution.Executor", err)
 
 	// Nonqualifying control: refusal on unrelated handle does not wake.
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusalDigest: "unrelated refusal"})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", "unrelated-cmd", anchor.Envelope{CommandRefusal: func(context.Context) string { return "unrelated refusal" }})
 	if !loop.Waits.IsSleeping("s1") {
 		t.Fatal("unrelated refusal broke wait on command-1")
 	}
 
 	// Live refusal wakes wait with Outcome="refused" while process remains running.
-	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusalDigest: refusalReport})
+	loop.Nudges.NudgeProcessRefused(t.Context(), "s1", handle, anchor.Envelope{CommandRefusal: func(context.Context) string { return refusalReport }})
 	testutil.WaitFor(t, "refusal delivered", func() bool {
 		mu.Lock()
 		defer mu.Unlock()

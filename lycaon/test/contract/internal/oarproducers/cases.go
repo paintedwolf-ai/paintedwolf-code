@@ -978,7 +978,7 @@ func (p *CaseProducer) Run(ctx context.Context, site, recipient, id string, knob
 	o.sessID = fmt.Sprintf("gen-%d", p.runs)
 
 	tracker := hoststate.NewCoverageTracker()
-	tracker.ObserveConditions(func(map[string]any) string { return "" }, p.partition)
+	tracker.ObserveConditions(nil, p.partition)
 	tracker.SetCase(id)
 	ctx, restore := tracker.ScopeRuleRecording(ctx)
 	err = p.deliver(ctx, entry, o)

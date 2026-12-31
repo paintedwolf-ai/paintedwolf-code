@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -33,8 +34,7 @@ func aggregateGroupMemory(group int, entries []groupProcessMemory) processMemory
 type sessionIdentityOps struct {
 	incarnationOf func(int) (osprocess.Incarnation, bool)
 	leaderAlive   func(osprocess.Incarnation) bool
-	sessionList   func(int) ([]int, osprocess.SessionListingStatus)
-	inspectMember func(pid, sid int) (osprocess.Incarnation, osprocess.SessionInspection)
+	sessionList   func(int) ([]osprocess.Incarnation, error)
 	signalGroup   func(osprocess.Incarnation, syscall.Signal) error
 	signalProc    func(osprocess.Incarnation, syscall.Signal) error
 	groupEntries  func(int) ([]groupProcessMemory, error)
@@ -45,11 +45,22 @@ func defaultSessionIdentityOps() sessionIdentityOps {
 		incarnationOf: osprocess.IncarnationOf,
 		leaderAlive:   func(inc osprocess.Incarnation) bool { return inc.Alive() },
 		sessionList:   osprocess.SessionMembers,
-		inspectMember: osprocess.InspectSessionMember,
-		signalGroup:   osprocess.SignalGroup,
-		signalProc:    osprocess.Signal,
-		groupEntries:  processGroupEntries,
+		signalGroup: func(leader osprocess.Incarnation, sig syscall.Signal) error {
+			return signalRecorded(leader, -leader.PID, sig)
+		},
+		signalProc: func(inc osprocess.Incarnation, sig syscall.Signal) error {
+			return signalRecorded(inc, inc.PID, sig)
+		},
+		groupEntries: processGroupEntries,
 	}
+}
+
+// signalRecorded sends sig to target while inc still holds its PID.
+func signalRecorded(inc osprocess.Incarnation, target int, sig syscall.Signal) error {
+	if !inc.Phase().Reserves() {
+		return os.ErrProcessDone
+	}
+	return syscall.Kill(target, sig)
 }
 
 type evaluationProcess struct {
@@ -139,38 +150,20 @@ func (p *evaluationProcess) sample() (processMemorySample, error) {
 	return aggregateGroupMemory(leader.PID, entries), nil
 }
 
-// snapshotSessionLocked discovers session members and remembers only those
-// atomically verified against the live leader's session and generation.
-// Signal decisions remain separate from identity discovery.
+// snapshotSessionLocked remembers the members of the live leader's session. A
+// listing can miss some; those it names are certain.
 func (p *evaluationProcess) snapshotSessionLocked() {
 	leader := p.leader
 	if leader.PID <= 0 || !p.ops.leaderAlive(leader) {
 		return
 	}
-	pids, _ := p.ops.sessionList(leader.PID)
+	listed, _ := p.ops.sessionList(leader.PID)
 	if !p.ops.leaderAlive(leader) {
 		return
 	}
-	for _, pid := range pids {
-		if pid <= 0 || pid == leader.PID {
-			continue
-		}
-		inc, inspection := p.ops.inspectMember(pid, leader.PID)
-		if inspection != osprocess.SessionMemberVerified {
-			continue
-		}
-		if !p.ops.leaderAlive(leader) {
-			return
-		}
-		seen := false
-		for _, existing := range p.members {
-			if existing == inc {
-				seen = true
-				break
-			}
-		}
-		if !seen {
-			p.members = append(p.members, inc)
+	for _, member := range listed {
+		if member.PID != leader.PID && !slices.Contains(p.members, member) {
+			p.members = append(p.members, member)
 		}
 	}
 }

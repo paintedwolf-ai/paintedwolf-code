@@ -71,24 +71,21 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	parentID := strings.TrimSpace(sess.ParentSessionID)
 	jobID := strings.TrimSpace(tctx.Identity.WorkerJobID)
-	if jobID == "" {
-		jobID = workercontext.Job(ctx)
-	}
-	if m == nil || m.tasks == nil {
-		if jobID == "" {
-			return tctx, nil
+	if active := workercontext.Job(ctx); active != "" {
+		if jobID != "" && jobID != active {
+			return tctx, ErrTaskUnavailable
 		}
-		return tctx, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
+		jobID = active
 	}
-	if jobID == "" {
-		return tctx, fmt.Errorf("worker job id required")
+	if jobID == "" && (m == nil || m.tasks == nil) {
+		return tctx, nil
 	}
-	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	task, err := m.readTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
+		return tctx, err
 	}
-	if !found || task == nil {
-		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+	if task.ID != jobID || task.ChildSessionID != "" && task.ChildSessionID != sess.ID || task.ParentSessionID != "" && task.ParentSessionID != parentID {
+		return tctx, ErrTaskUnavailable
 	}
 	kind := workerrecords.WorkspaceKindOf(task)
 	if kind == api.WorkerWorkspaceKindUnreadable {
@@ -105,6 +102,9 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		}
 		if claimed == nil || strings.TrimSpace(claimed.WorkspaceRoot) == "" {
 			return tctx, fmt.Errorf("claim worker branch returned no folder")
+		}
+		if claimed.ID != jobID {
+			return tctx, ErrTaskUnavailable
 		}
 		task = claimed
 	}
@@ -128,8 +128,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Source.WorkerCoord = m
 	// A write worker's branch is its own; a reviewer's view is read-only.
 	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-		tctx, err = m.bindTaskFolder(ctx, tctx, task, root, sess.ID)
-		if err != nil {
+		if err := m.bindTaskBranch(ctx, &tctx, task, sess.ID); err != nil {
 			return tctx, err
 		}
 	}
@@ -149,64 +148,58 @@ func (m *Service) BoardRoots(ctx context.Context, sess *api.Session) ([]projectr
 	return tctx.Source.Roots, nil
 }
 
-// PythonSource observes the active worker job without claiming a write branch.
-func (m *Service) PythonSource(ctx context.Context, sess *api.Session) toolcontract.PythonSource {
-	if !sess.IsWorkerChild() {
-		return toolcontract.PythonSource{}
+func (m *Service) readTask(ctx context.Context, jobID string) (*api.WorkerTask, error) {
+	if jobID == "" {
+		return nil, fmt.Errorf("worker job id required")
 	}
-	source := toolcontract.PythonSource{Worker: true, ReadOnly: true}
 	if m == nil || m.tasks == nil {
-		return source
+		return nil, fmt.Errorf("%w: no task reader", ErrTaskUnavailable)
 	}
-	if job := workercontext.Job(ctx); job != "" {
-		if task, ok := m.tasks.Get(job); ok && task != nil {
-			source.OnBranch = strings.TrimSpace(task.WorkspaceRoot) != ""
-			source.ReadOnly = !task.EffectiveScope().IsWrite()
-		}
+	task, found, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 	}
-	return source
+	if !found || task == nil {
+		return nil, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
+	}
+	return task, nil
 }
 
-// OnWorkerBranch reports the isolated branch root for a worker child session,
-// or ("", false) when the session runs on the live project tree.
-func (m *Service) OnWorkerBranch(ctx context.Context, sess *api.Session) (string, bool) {
-	if sess == nil || strings.TrimSpace(sess.ParentSessionID) == "" {
-		return "", false
-	}
+// PromptJob observes the active job without claiming a branch. A preview
+// before dispatch cannot borrow the previous job from a reused child.
+func (m *Service) PromptJob(ctx context.Context, sess *api.Session) (*api.WorkerTask, error) {
 	jobID := workercontext.Job(ctx)
-	if m != nil && m.tasks != nil && jobID != "" {
-		if task, ok := m.tasks.Get(jobID); ok && task != nil {
-			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-				return root, true
-			}
-		}
+	if !sess.IsWorkerChild() || jobID == "" {
+		return nil, nil
 	}
-	if m != nil {
-		m.obsMu.RLock()
-		st := lookupStateLocked(&m.WorkspaceTrackerRegistry, jobID, strings.TrimSpace(sess.ID), "")
-		var branchRoot string
-		if st != nil {
-			branchRoot = strings.TrimSpace(st.BranchRoot)
-		}
-		m.obsMu.RUnlock()
-		if branchRoot != "" {
-			return branchRoot, true
-		}
+	task, err := m.readTask(ctx, jobID)
+	if err != nil {
+		return nil, err
 	}
-	if wsPath := strings.TrimSpace(sess.WorkspacePath); wsPath != "" {
-		if _, err := workspace.LoadBranchLayout(wsPath); err == nil {
-			return wsPath, true
-		}
+	if task.ParentSessionID != sess.ParentSessionID || task.ChildSessionID != "" && task.ChildSessionID != sess.ID {
+		return nil, fmt.Errorf("%w: job %q does not belong to child %q", ErrTaskUnavailable, task.ID, sess.ID)
 	}
-	return "", false
+	return task, nil
+}
+
+// PromptSource derives the branch and command authority from the same job.
+func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract.PythonSource) {
+	if !sess.IsWorkerChild() {
+		return "", toolcontract.PythonSource{}
+	}
+	if task == nil {
+		return "", toolcontract.PythonSource{Worker: true, ReadOnly: true}
+	}
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
 // BeforeWorkerWrite checks scope and reserves the target for this worker.
-func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) error {
+func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, target tools.WorkerWriteTarget) error {
 	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
 		return nil
 	}
-	if relPath == "" {
+	if target.Path == "" {
 		return nil
 	}
 	if m.tasks != nil {
@@ -219,7 +212,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,
 					Data: map[string]any{
-						"path":       relPath,
+						"path":       target.Path,
 						"agent_type": strings.TrimSpace(task.AgentType),
 						"scope_mode": string(scope.Mode),
 					},
@@ -229,10 +222,10 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if sessionID == "" || agent == "" || m.calls == nil {
+	if target.RootID == "" || sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	res, err := m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
+	res, err := m.calls.Reserve(ctx, sessionID, []string{target.Path}, agent)
 	if err != nil {
 		return err
 	}
@@ -312,8 +305,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 		return tctx, nil
 	}
 	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
-	tctx, err = m.bindTaskFolder(ctx, tctx, task, root, "")
-	if err != nil {
+	if err := m.bindTaskBranch(ctx, &tctx, task, tctx.Identity.SessionID); err != nil {
 		return tctx, err
 	}
 	m.EnsureTracker(jobID, "", task.WorkspacePath, root, tctx.Source.Roots)
@@ -325,36 +317,6 @@ func (m *Service) checkBranch(ctx context.Context, root string) error {
 		return fmt.Errorf("worker branch service unavailable")
 	}
 	return m.branches.CheckFolder(ctx, root)
-}
-
-func (m *Service) bindTaskFolder(ctx context.Context, tctx tools.ToolContext, task *api.WorkerTask, root, sessionID string) (tools.ToolContext, error) {
-	if err := m.checkBranch(ctx, root); err != nil {
-		tctx.Source.BranchWorkspace = nil
-		return tctx, err
-	}
-	layout, err := workspace.LoadBranchLayout(root)
-	if err != nil {
-		tctx.Source.BranchWorkspace = nil
-		return tctx, err
-	}
-	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-	tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
-	tctx.Source.Roots = layout.Roots
-	tctx.Source.WorkerBranchRoot, tctx.Source.WorkerBranchName = root, workspace.BranchName(root)
-	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
-	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
-	tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
-	branchState, err := m.branchState(root)
-	if err != nil {
-		return tctx, err
-	}
-	tctx.Source.BranchWorkspace = branchState
-	if !tctx.Source.ReadOnly {
-		if _, err := m.BindPreparedBranch(root, task.ID, sessionID); err != nil {
-			return tctx, err
-		}
-	}
-	return tctx, nil
 }
 
 func workerSourceRootPaths(roots []projectroot.RootRef) []string {

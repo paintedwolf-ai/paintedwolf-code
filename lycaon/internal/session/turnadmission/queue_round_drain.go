@@ -127,7 +127,7 @@ func (m *Service) RoundEnd(ctx context.Context, sessionID string) {
 	if stopping, err := m.Gate.InProgress(ctx, sessionID); err == nil && stopping {
 		return
 	}
-	queued, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
+	queued, err := m.submissionStore.ListRunnablePromptSubmissions(ctx, sessionID)
 	if err != nil {
 		slog.ErrorContext(ctx, "read queued prompts at round end", "session_id", sessionID, "error", err)
 	}

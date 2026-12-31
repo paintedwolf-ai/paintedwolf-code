@@ -183,7 +183,7 @@ func TestUnknownWinnerReplaySurfacesHostFailureThroughProductionDelivery(t *test
 		Kind:    string(WaitTriggerAllWorkersIdle),
 		Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
 		Code:    workerStateUnknownCode,
-		Report:  workerStateUnknownRecoveryReport,
+		Report:  h.loop.Subscriptions.waitReports.RecoveryRequired,
 	})
 	testutil.FailErr(t, "SettleLease unknown", err)
 	if !won {

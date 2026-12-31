@@ -46,8 +46,7 @@ func (l *toolBatch) publishMidTurnText(
 	if sess == nil || sess.IsWorkerChild() || carrierID == "" || !surface.PublishesMidTurnText(surfaceID) {
 		return history, nil
 	}
-	res := l.auditCarrierWithBoundary(ctx, sess, sessionID, history, carrierID, surfaceID)
-	audit := res.audit
+	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID)
 	if audit.Outcome == guidance.MidTurnPublish {
 		note := api.Message{
 			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
@@ -59,19 +58,12 @@ func (l *toolBatch) publishMidTurnText(
 		if history, err = l.commitMidTurnNote(ctx, sessionID, history, note, lastToolTS, st); err != nil {
 			return history, err
 		}
-		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-			return history, err
-		}
 	}
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		_, _ = l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
 	hasWait := slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait })
-	waitVis := guard.DeriveWaitVisibility(history)
-	if hasWait && waitVis.NeedsFallback() {
-		if err := l.retirePendingMidTurnNoteRepair(ctx, sessionID, st); err != nil {
-			return history, err
-		}
+	if hasWait && guard.DeriveWaitVisibility(history).NeedsFallback() {
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
@@ -82,9 +74,6 @@ func (l *toolBatch) publishMidTurnText(
 			}
 			roots := l.Context.citationRoots(ctx, sess)
 			audit.Data = attachUncreditedCitationFacts(sessionID, currentUserTurn(sess, history), audit.Offenders, reach, roots.VisibleRootIDs(), audit.Data)
-		}
-		if audit.Code == policycode.MidTurnNoteUngrounded.String() && !(hasWait && waitVis.Pending()) {
-			l.recordPendingMidTurnNoteRepair(ctx, sessionID, history, carrierID, surfaceID, res, &audit, st)
 		}
 		l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, audit)
 	}
@@ -108,21 +97,14 @@ func (c *turnCloseout) midTurnNoteSourceContext(ctx context.Context, sessionID, 
 	return sourceref.MentionedWithAreas(modelSourceContext(st), content, areas)
 }
 
-type midTurnCarrierAudit struct {
-	audit        guidance.MidTurnNoteAudit
-	screenedText string
-	evidence     guidance.CloseoutEvidence
-	presentable  []string
-}
-
-// auditCarrierWithBoundary returns both the audit decision and the pre-dispatch
-// screened text and evidence snapshot for optional citation-only repair.
-func (l *toolBatch) auditCarrierWithBoundary(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) midTurnCarrierAudit {
+// auditCarrier judges the carrier's screened text against the evidence observed
+// before its tools run.
+func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) guidance.MidTurnNoteAudit {
 	noteID := api.MidTurnNoteID(carrierID)
 	text := ""
 	for _, msg := range history {
 		if msg.ID == noteID {
-			return midTurnCarrierAudit{audit: guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}}
+			return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 		}
 		if msg.ID == carrierID {
 			// History may hold the raw overlay of a redacted carrier.
@@ -131,84 +113,28 @@ func (l *toolBatch) auditCarrierWithBoundary(ctx context.Context, sess *api.Sess
 		}
 	}
 	if strings.TrimSpace(text) == "" {
-		return midTurnCarrierAudit{audit: guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}}
+		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnSilent}
 	}
-	ev, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
+	reader := l.Closeout.Deps.EvidenceLedger
+	ev, err := guidance.MidTurnEvidence(ctx, reader, sessionID, history)
+	var received guidance.CloseoutEvidence
+	if err == nil {
+		received, err = ev.SincePreviousText(ctx, reader, sessionID, history, carrierID)
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "mid-turn note evidence unavailable; text stays unpublished", "session_id", sessionID, "error", err)
-		return midTurnCarrierAudit{audit: guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: policycode.MidTurnNoteEvidenceUnreadable.String()}}
+		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: policycode.MidTurnNoteEvidenceUnreadable.String()}
 	}
-	presentable := guidance.SessionPresentableArtifactIDs(history)
-	audit := guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
+	return guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
 		Text:              text,
 		Roots:             l.Context.citationRoots(ctx, sess),
 		SurfaceID:         surfaceID,
 		Evidence:          ev,
-		Presentable:       presentable,
+		Received:          received,
+		Presentable:       guidance.SessionPresentableArtifactIDs(history),
 		CitationsRequired: guidance.IntentWindowHasObservations(history, ev) && guidance.CloseoutLedgerHasCitableEvidence(ev),
 		RecentHandles:     guidance.IntentWindowHandles(history, midTurnHandleSample),
 	})
-	return midTurnCarrierAudit{
-		audit:        audit,
-		screenedText: text,
-		evidence:     ev,
-		presentable:  presentable,
-	}
-}
-
-func (l *toolBatch) recordPendingMidTurnNoteRepair(
-	ctx context.Context,
-	sessionID string,
-	history []api.Message,
-	carrierID, surfaceID string,
-	res midTurnCarrierAudit,
-	audit *guidance.MidTurnNoteAudit,
-	st *promptLoopTurnState,
-) {
-	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil || audit == nil {
-		return
-	}
-	boundaryJSON, err := guidance.CaptureMidTurnEvidenceBoundary(res.evidence, res.presentable)
-	if err != nil {
-		slog.WarnContext(ctx, "capture mid-turn note evidence boundary", "session_id", sessionID, "carrier_id", carrierID, "error", err)
-		return
-	}
-	created, err := l.Closeout.Deps.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
-		SessionID:            sessionID,
-		CarrierID:            carrierID,
-		IntentID:             currentUserIntentID(history),
-		SurfaceID:            surfaceID,
-		ScreenedDraftRef:     carrierID,
-		ScreenedDraftText:    res.screenedText,
-		EvidenceBoundaryJSON: boundaryJSON,
-	})
-	if err != nil {
-		slog.WarnContext(ctx, "persist pending mid-turn note repair", "session_id", sessionID, "carrier_id", carrierID, "error", err)
-		return
-	}
-	if st != nil {
-		st.midTurnRepairPending = true
-	}
-	if audit.Data == nil {
-		audit.Data = map[string]any{}
-	}
-	audit.Data["mid_turn_repair_token"] = created.Token
-}
-
-func (l *toolBatch) retirePendingMidTurnNoteRepair(ctx context.Context, sessionID string, st *promptLoopTurnState) error {
-	if l == nil || l.Closeout == nil || l.Closeout.Deps.MidTurnNoteRepairs == nil {
-		return nil
-	}
-	if st != nil && !st.midTurnRepairPending {
-		return nil
-	}
-	if err := l.Closeout.Deps.MidTurnNoteRepairs.RetirePendingMidTurnNoteRepair(ctx, sessionID); err != nil {
-		return err
-	}
-	if st != nil {
-		st.midTurnRepairPending = false
-	}
-	return nil
 }
 
 // commitMidTurnNote persists through the storage-safe path. A duplicate means an
@@ -216,7 +142,7 @@ func (l *toolBatch) retirePendingMidTurnNoteRepair(ctx context.Context, sessionI
 func (l *toolBatch) commitMidTurnNote(ctx context.Context, sessionID string, history []api.Message, note api.Message, lastToolTS *time.Time, st *promptLoopTurnState) ([]api.Message, error) {
 	stampCommitOrderTS(&note, lastToolTS)
 	stored, transient := l.Projection.storageSafeMessage(ctx, note)
-	if err := l.Projection.persistStorageSafeMessages(ctx, sessionID, []api.Message{stored}); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
+	if err := l.Projection.persistStorageSafeMessages(ctx, sessionID, []api.Message{stored}, nil); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
 		return history, err
 	}
 	return foldStorageSafeMessages(history, []api.Message{stored}, []*api.Message{transient}, st), nil

@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -90,9 +91,17 @@ func (e *Executor) applyPreInvokeBoundary(
 	// worker branch paths and expanded session operands, without mutating args.
 	inspectArgs = e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
 	// Capture one immutable version for both review and execution; cards retain references.
-	secrets, resolveErr := e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
-	if resolveErr != nil {
-		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
+	// Deferred managed-write sinks (sed / yq) resolve privately after admission, target,
+	// grant, revision, and sink validation all succeed.
+	var secrets *secretcap.Resolution
+	if tc.Invocation.DeferredManagedWrite != nil {
+		secrets = &secretcap.Resolution{Arguments: inspectArgs}
+	} else {
+		var resolveErr error
+		secrets, resolveErr = e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
+		if resolveErr != nil {
+			return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
+		}
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
@@ -393,6 +402,9 @@ type policyAct struct {
 	// refused gives a refusal the form that the act's caller reports. It is nil
 	// for a tool call.
 	refused func(error) error
+	// answered names the command that ran the act, once a person's answer about
+	// that command holds for the act. A rule about both then counts as answered.
+	answered string
 	// source is where the act works now. It is nil for a tool call, whose folders
 	// stay the ones it was admitted with.
 	source func() tools.InvocationSource
@@ -419,6 +431,7 @@ func (b *Boundary) judge(ctx context.Context, act *policyAct) error {
 	}
 	act.eval = b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
 	act.eval.RecordWriteOperation = act.recordOperation
+	act.eval.EntryTool = cmp.Or(act.eval.EntryTool, act.answered)
 	if act.settled != nil && *act.settled == hitl.ActionKeyForCurrentReview(proposedActionFromPolicy(act.eval)) {
 		return nil
 	}
@@ -473,8 +486,13 @@ func (b *Boundary) recordReview(act *policyAct) {
 	if b.pathGrantsSource != nil {
 		act.tc.Files.PathGrants = b.pathGrants(*act.tc)
 	}
+	b.recordApproval(act, reviewed)
+}
+
+// recordApproval counts a person's approval as given for the act as it stands.
+func (b *Boundary) recordApproval(act *policyAct, approval *hitl.ApprovalResult) {
 	eval := b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
-	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), reviewed)
+	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), approval)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

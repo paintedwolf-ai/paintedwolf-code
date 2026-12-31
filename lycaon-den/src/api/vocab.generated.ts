@@ -587,6 +587,7 @@ export const API_ERROR_CODE = {
   PROJECT_APPROVALS_NEED_REPAIR: "project_approvals_need_repair",
   ROOT_NOT_FOUND: "root_not_found",
   ROOT_BUSY: "root_busy",
+  LOCAL_DATA_IN_USE: "local_data_in_use",
   DUPLICATE_ROOT: "duplicate_root",
   DUPLICATE_ROOT_LABEL: "duplicate_root_label",
   PROJECT_REMOVAL_ASSESSMENT_CHANGED: "project_removal_assessment_changed",
@@ -1062,6 +1063,7 @@ export const ATTENTION_REASON = {
 export const BACKGROUND_PROCESS_TERMINATION_REASON = {
   EXITED: "exited",
   TIMED_OUT: "timed_out",
+  STOPPED: "stopped",
   STOPPED_BY_AGENT: "stopped_by_agent",
   STOPPED_BY_USER: "stopped_by_user",
   CHAT_DELETED: "chat_deleted",
@@ -3130,6 +3132,7 @@ export const WORKER_DEPENDENCY_STATE = {
   READY: "ready",
   WAITING: "waiting",
   BLOCKED: "blocked",
+  UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerDependencyState>;
 
 export const WORKER_INSTRUCT_OUTCOME = {
@@ -3226,6 +3229,7 @@ export const WORKER_ROUND_NEXT_REFUSED = {
   RESULTS_WAITING: "results_waiting",
   RESULT_UNSEALED: "result_unsealed",
   WRITE_OVERLAP: "write_overlap",
+  INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
 } as const satisfies Record<string, WorkerRoundNextRefused>;
 
 export const WORKER_ROUND_STARTED_BY = {
@@ -3256,6 +3260,7 @@ export const WORKER_STATE_REASON = {
   CHANGES_UNRESOLVED: "changes_unresolved",
   NO_REPORT: "no_report",
   RECOVERY_REQUIRED: "recovery_required",
+  INSTRUCTIONS_UNREADABLE: "instructions_unreadable",
   WITHDRAWN: "withdrawn",
   SESSION_UNUSABLE: "session_unusable",
 } as const satisfies Record<string, WorkerStateReason>;

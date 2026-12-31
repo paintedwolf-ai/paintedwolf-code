@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -68,7 +70,7 @@ type programEvaluation struct {
 	checks           *programChecks
 	failureAttempt   *commandFailureAttempt
 	// stages carries the program's external stages into its job if it continues.
-	stages           *stageTracker
+	stages           *programstages.Tracker
 	settleInvocation func(context.Context) error
 	release          func()
 	// callTC is the call's own tool context; evaluation writes its effects to
@@ -142,8 +144,8 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
-	e.stages = &stageTracker{}
-	e.ctx = withStageTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
+	e.stages = &programstages.Tracker{}
+	e.ctx = programstages.WithTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
@@ -257,9 +259,18 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		wakeUntil = blocked.state.Until
 		claim = func() bool { return e.park.claim(blocked) }
 	}
+	planCtx := context.WithoutCancel(callCtx)
+	e.park.planWith(func(state commandprogram.WaitState) json.RawMessage {
+		return recordStoredResume(planCtx, r, run, state)
+	})
+	var stored json.RawMessage
 	parked, err := r.Parking.ParkProgram(callCtx, e.callTC, tools.ProgramPark{
 		ProgramID: programID, Reason: reason,
-		Claim:     claim,
+		Claim: claim,
+		Resume: func() json.RawMessage {
+			stored = e.park.currentResume()
+			return stored
+		},
 		Interrupt: func(ctx context.Context) tools.ProgramReceipt { return r.interruptProgram(ctx, run, ending) },
 	})
 	if err != nil {
@@ -274,11 +285,16 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
+	e.park.keepWith(stored, func(resume json.RawMessage) {
+		if err := parked.KeepResume(settleCtx, resume); err != nil {
+			slog.WarnContext(settleCtx, "parked program's lease keeps an older resume command", "program_id", programID, "error", err)
+		}
+	})
 	go func() {
 		<-ending.done
 		settleParked(r, settleCtx, run, ending, parked)
 	}()
-	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
+	e.stages.OnHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(settleCtx, run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {
@@ -389,12 +405,23 @@ func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink,
 // a program whose live result the host no longer holds, such as one a restart
 // interrupted. A program without receipts returns tools.ErrProgramUnreported.
 func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error) {
+	return r.LostResult(ctx, sessionID, programID, nil)
+}
+
+// LostResult is ReceiptResult for a parked program a restart ended. stored is
+// what storedResume returned when it parked.
+func (r *ProgramRuntime) LostResult(ctx context.Context, sessionID, programID string, stored json.RawMessage) (tools.ProgramReceipt, error) {
 	if r == nil || r.Recorder == nil {
 		return tools.ProgramReceipt{}, fmt.Errorf("%w: command program runtime is not configured", tools.ErrProgramUnreported)
 	}
 	outcome, published, err := recordedOutcome(ctx, r.Recorder, sessionID, programID)
 	if err != nil {
 		return tools.ProgramReceipt{}, err
+	}
+	if outcome.State == api.CommandProgramStateInterrupted {
+		if outcome.Resume, err = lostResume(ctx, r, programID, stored); err != nil {
+			return tools.ProgramReceipt{}, err
+		}
 	}
 	return recordedReceipt(outcome, published, "")
 }
@@ -432,19 +459,11 @@ func recordedOutcome(ctx context.Context, recorder *invocation.SQLRecorder, sess
 		}
 		published = !pending
 	}
-	outcome := ProgramOutcome{
-		ProgramID: programID, DetailRef: projection.DetailReference, State: projection.Program.State, Status: 130, StopCode: projection.Program.StopCode,
-		ExecutedChildren: projection.ExecutedChildren, CompletedEffects: projection.CompletedEffects,
-		UncertainEffects: projection.UncertainEffects, NativeGaps: projection.NativeGaps,
-		OmittedNonzeroExecutions: projection.OmittedNonzero,
+	outcome, err := projectProgramOutcome(programID, projection)
+	if err != nil {
+		return ProgramOutcome{}, false, err
 	}
-	for _, child := range projection.Nonzero {
-		observed, err := projectNonzeroExecution(programID, child)
-		if err != nil {
-			return ProgramOutcome{}, false, err
-		}
-		outcome.NonzeroExecutions = append(outcome.NonzeroExecutions, observed)
-	}
+	outcome.Status, outcome.StopCode = 130, projection.Program.StopCode
 	outcome.Outputs = projection.Program.Outputs
 	for _, window := range outcome.Outputs {
 		if window.Stream == "stdout" {
@@ -530,6 +549,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	facts := receiptFacts{
 		refusal:        refusal,
 		cpuUnmeasured:  evaluated.CPUTimeUnmeasured,
+		resume:         screenResume(context.WithoutCancel(ctx), r.Projector, run, evaluated.Resume),
 		sourceWindow:   run.window.fact(),
 		drafts:         run.drafts.Unsaved(),
 		verified:       run.tc.Execution.VerificationCheck,
@@ -541,7 +561,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	// Settlement and bounded result projection survive cancellation; they cannot
 	// start another program operation.
-	outcome, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
+	outcome, hasAdmittedActivity, err := r.outcome(context.WithoutCancel(ctx), run, e.outputs, result, e.stdout, e.stderr, e.scope, facts)
 	if err != nil {
 		abandonErr := abandonProgramPublication(context.WithoutCancel(ctx), r, run)
 		releaseFeedback()
@@ -550,13 +570,14 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
-			BeforeAdmission: !outcome.hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
+			BeforeAdmission: !hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
 		}
 	}
+	comparison := completedComparison(result)
 	if settledNow {
-		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
+		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome, comparison)
 		stampProgramRun(ctx, run.tc, run.source, e.paths, outcome, e.sources, e.checks)
-		decision, err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.tc, e.checks.objectiveOutcome(outcome))
+		decision, err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.tc, e.checks.objectiveOutcome(outcome, hasAdmittedActivity))
 		if err != nil {
 			releaseFeedback()
 			return programSettlement{}, err
@@ -568,11 +589,11 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 			e.checks.stateRelated(run.tc.Effects.Out)
 		}
 	} else {
-		delayed.onOutcome(ctx, outcome)
+		delayed.onOutcome(ctx, outcome, hasAdmittedActivity)
 	}
 	settlement := programSettlement{
-		outcome: outcome, unstarted: unstarted, foreground: foregroundSettlement(run, result, evaluated, false).State,
-		comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication,
+		outcome: outcome, unstarted: unstarted, comparison: comparison,
+		foreground: foregroundSettlement(run, result, evaluated, false).State,
 	}
 	if refusal != nil {
 		settlement.releaseFeedback = sync.OnceFunc(releaseFeedback)
@@ -682,7 +703,7 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 	}
 }
 
-func toObjectiveOutcome(outcome ProgramOutcome) objective.TerminalOutcome {
+func toObjectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool) objective.TerminalOutcome {
 	refusalCode := ""
 	if outcome.Refusal != nil {
 		refusalCode = outcome.Refusal.Code
@@ -694,7 +715,7 @@ func toObjectiveOutcome(outcome ProgramOutcome) objective.TerminalOutcome {
 		StdoutRef:           outcome.StdoutRef,
 		StderrRef:           outcome.StderrRef,
 		DetailRef:           outcome.DetailRef,
-		HasAdmittedActivity: outcome.hasAdmittedActivity,
+		HasAdmittedActivity: hasAdmittedActivity,
 		CompletedEffects:    outcome.CompletedEffects,
 		UncertainEffects:    outcome.UncertainEffects,
 		NonzeroCount:        len(outcome.NonzeroExecutions),
@@ -714,8 +735,10 @@ type delayedVerificationHook struct {
 	settler    objective.Settler
 	sourceRuns SourceRunRecorder
 	sessions   SessionOwners
-	outcome    *ProgramOutcome
-	settled    *toolcontract.ProgramSettlement
+	// hasAdmittedActivity belongs to outcome.
+	hasAdmittedActivity bool
+	outcome             *ProgramOutcome
+	settled             *toolcontract.ProgramSettlement
 }
 
 func newDelayedVerificationHook(
@@ -754,8 +777,9 @@ func (h *delayedVerificationHook) onAfterJobs(ctx context.Context, settlement to
 	}
 }
 
-func (h *delayedVerificationHook) onOutcome(ctx context.Context, outcome ProgramOutcome) {
+func (h *delayedVerificationHook) onOutcome(ctx context.Context, outcome ProgramOutcome, hasAdmittedActivity bool) {
 	h.mu.Lock()
+	h.hasAdmittedActivity = hasAdmittedActivity
 	if settled := h.settled; settled != nil {
 		h.mu.Unlock()
 		h.settle(ctx, outcome, *settled)
@@ -775,7 +799,7 @@ func (h *delayedVerificationHook) settle(ctx context.Context, out ProgramOutcome
 	tc := h.run.tc
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	stampProgramRun(settleCtx, tc, h.run.source, h.paths, out, h.sources, h.checks)
-	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out)); err != nil {
+	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out, h.hasAdmittedActivity)); err != nil {
 		slog.WarnContext(settleCtx, "delayed verification objective settlement failed", "program_id", out.ProgramID, "error", err)
 	}
 	recordDetachedRun(settleCtx, h.sourceRuns, h.sessions, tc.Identity.SessionID, h.run.tool, tc.Effects.Out.SourceRun)

@@ -86,6 +86,7 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"RenewClaim":              "extends a running lease only",
 	"MarkOutcomeDelivered":    "delivery ledger only",
 	"MarkOutcomeDeliveredFor": "delivery ledger only",
+	"TurnLostAgain":           "reads what the app lost",
 }
 
 func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {

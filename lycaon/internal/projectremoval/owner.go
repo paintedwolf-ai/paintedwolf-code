@@ -52,6 +52,7 @@ type Failure struct {
 	MergedFiles         []string
 	DocumentPaths       []string
 	SessionTitles       []string
+	UnreadableWorkers   []string
 	BackgroundProcesses []wire.ProjectBackgroundProcess
 	DependentsDigest    string
 }
@@ -319,6 +320,7 @@ func (o *Owner) deletionFailure(ctx context.Context, result wire.ProjectRemovalR
 		result.FailedOverlays, result.CanceledOverlays = failure.FailedOverlays, failure.CanceledOverlays
 		result.MergedFiles = projectroot.UnionPaths(result.MergedFiles, failure.MergedFiles)
 		result.DocumentPaths, result.SessionTitles = failure.DocumentPaths, failure.SessionTitles
+		result.UnreadableWorkers = failure.UnreadableWorkers
 		if len(failure.BackgroundProcesses) > 0 {
 			result.BackgroundProcesses = append([]wire.ProjectBackgroundProcess(nil), failure.BackgroundProcesses...)
 		}

@@ -228,6 +228,7 @@
         "project_approvals_need_repair",
         "root_not_found",
         "root_busy",
+        "local_data_in_use",
         "duplicate_root",
         "duplicate_root_label",
         "project_removal_assessment_changed",
@@ -3512,6 +3513,7 @@
       "groups": {
         "resumable": [
           "user",
+          "loop_wake",
           "worker"
         ]
       }
@@ -3739,12 +3741,6 @@
         ]
       }
     },
-    "WatchPresentationState": {
-      "values": [
-        "queued",
-        "admitted"
-      ]
-    },
     "WatchReservationState": {
       "values": [
         "pending",
@@ -3868,7 +3864,8 @@
       "values": [
         "ready",
         "waiting",
-        "blocked"
+        "blocked",
+        "unreadable"
       ]
     },
     "WorkerInstructOutcome": {
@@ -3948,7 +3945,8 @@
         "approval_withdrawn",
         "results_waiting",
         "result_unsealed",
-        "write_overlap"
+        "write_overlap",
+        "instructions_unreadable"
       ]
     },
     "WorkerRoundStartedBy": {

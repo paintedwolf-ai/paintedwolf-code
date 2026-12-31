@@ -37,6 +37,20 @@ type RootDependentOverlay struct {
 	SessionID string `json:"session_id"`
 	// MergedFiles names what an interrupted merge changed and cannot restore.
 	MergedFiles []string `json:"merged_files,omitempty"`
+	// Unreadable marks a job that cannot be read in full. Its changes can only be
+	// given up with the folder, and Worker names it to the person who decides that.
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Worker     string `json:"worker,omitempty"`
+}
+
+// identity is what a confirmation covers. A job that became unreadable, or
+// readable again, is not the one that was shown.
+func (o RootDependentOverlay) identity() string {
+	id := o.OverlayID + "\x00" + o.JobID
+	if o.Unreadable {
+		id += "\x00unreadable"
+	}
+	return id
 }
 
 // RootDependentSession is a chat that prepares or runs a turn. The session of a
@@ -86,10 +100,13 @@ func (d RootDependents) uses() []use {
 	if slices.ContainsFunc(d.BackgroundProcesses, func(p RootDependentBackgroundProcess) bool { return p.ProjectBackgroundProcess.RootID != "" }) {
 		commandWait = project.PromotionWaitCommand
 	}
+	unreadable := len(d.UnreadableWorkers())
 	return []use{
 		{count: len(d.Sessions), wait: project.PromotionWaitChat, holdsFolderList: true},
 		{count: len(d.Workers), wait: project.PromotionWaitWorker, holdsFolderList: true},
-		{count: len(d.Overlays), wait: project.PromotionWaitChanges, holdsFolderList: true},
+		{count: len(d.Overlays) - unreadable, wait: project.PromotionWaitChanges, holdsFolderList: true},
+		// Nobody can land or reject these, so waiting for them would never end.
+		{count: unreadable},
 		{count: len(d.BackgroundProcesses), wait: commandWait},
 		// A document belongs to the folder's identity, not to its place, and keeps
 		// its unsaved text when the folder moves.
@@ -129,7 +146,7 @@ func (d RootDependents) Digest() (string, error) {
 		BackgroundProcesses []string `json:"background_processes"`
 	}{
 		Workers:   uniqueSortedStrings(len(d.Workers), func(i int) string { return d.Workers[i].JobID }),
-		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].OverlayID + "\x00" + d.Overlays[i].JobID }),
+		Overlays:  uniqueSortedStrings(len(d.Overlays), func(i int) string { return d.Overlays[i].identity() }),
 		Sessions:  uniqueSortedStrings(len(d.Sessions), func(i int) string { return d.Sessions[i].SessionID }),
 		Documents: uniqueSortedStrings(len(d.Documents), func(i int) string { return d.Documents[i].DocumentID + "\x00" + d.Documents[i].Path }),
 		BackgroundProcesses: uniqueSortedStrings(len(d.BackgroundProcesses), func(i int) string {
@@ -190,6 +207,17 @@ func (d RootDependents) SessionTitles() []string {
 	return namesOf(len(d.Sessions), func(i int) (string, string) { return d.Sessions[i].Title, d.Sessions[i].SessionID })
 }
 
+// UnreadableWorkers names the worker of each job whose changes cannot be read.
+func (d RootDependents) UnreadableWorkers() []string {
+	var out []string
+	for _, o := range d.Overlays {
+		if o.Unreadable {
+			out = append(out, o.Worker)
+		}
+	}
+	return out
+}
+
 func (d RootDependents) commandNames() []string {
 	return namesOf(len(d.BackgroundProcesses), func(i int) (string, string) {
 		p := d.BackgroundProcesses[i].ProjectBackgroundProcess
@@ -236,7 +264,7 @@ func (d RootDependents) Adds(live RootDependents) bool {
 		}) ||
 		adds(d.Documents, live.Documents, func(doc RootDependentDocument) string { return doc.DocumentID + "\x00" + doc.Path }) ||
 		slices.ContainsFunc(live.Overlays, func(o RootDependentOverlay) bool {
-			return !slices.ContainsFunc(d.Overlays, func(known RootDependentOverlay) bool { return known.OverlayID == o.OverlayID }) &&
+			return !slices.ContainsFunc(d.Overlays, func(known RootDependentOverlay) bool { return known.identity() == o.identity() }) &&
 				!slices.ContainsFunc(d.Workers, func(w RootDependentWorker) bool { return w.JobID == o.JobID })
 		})
 }
@@ -264,12 +292,16 @@ func (d RootDependents) Details() map[string]any {
 	}
 	overlays := make([]map[string]any, 0, len(d.Overlays))
 	for _, o := range d.Overlays {
-		overlays = append(overlays, map[string]any{
+		entry := map[string]any{
 			"overlay_id":    o.OverlayID,
 			"job_id":        o.JobID,
 			"worker_status": string(o.WorkerStatus),
 			"session_id":    o.SessionID,
-		})
+		}
+		if o.Unreadable {
+			entry["unreadable"], entry["worker"] = true, o.Worker
+		}
+		overlays = append(overlays, entry)
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
 	for _, s := range d.Sessions {
@@ -403,8 +435,8 @@ func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, 
 		return err
 	}
 	for _, task := range tasks {
-		unsettled := task.Status.IsUnsettled()
-		if !unsettled && !task.MergeStatus.IsInFlight() {
+		unsettled, unreadable := task.Status.IsUnsettled(), task.HasUnreadableChange()
+		if !unsettled && !unreadable && !task.MergeStatus.IsInFlight() {
 			continue
 		}
 		if folder != nil && !projectroot.WorkerTaskBindsRoot(task, *folder, roots) {
@@ -420,11 +452,13 @@ func (m *Service) addWorkerDependents(ctx context.Context, out *RootDependents, 
 			})
 			continue
 		}
-		change := RootDependentOverlay{OverlayID: strings.TrimSpace(task.OverlayID), JobID: task.ID, WorkerStatus: task.Status, SessionID: task.ParentSessionID}
-		if change.OverlayID == "" {
-			change.OverlayID = task.ID
+		change := RootDependentOverlay{
+			OverlayID: cmp.Or(strings.TrimSpace(task.OverlayID), task.ID), JobID: task.ID,
+			WorkerStatus: task.Status, SessionID: task.ParentSessionID, Unreadable: unreadable,
 		}
-		if m.changes != nil {
+		if unreadable {
+			change.Worker = cmp.Or(task.WorkerName, m.names.Name(ctx, task.ID), task.ID)
+		} else if m.changes != nil {
 			if change.MergedFiles, err = m.changes.LeftByInterruptedMerge(ctx, change.OverlayID); err != nil {
 				return err
 			}

@@ -100,6 +100,7 @@ func (s *stubMergeStore) ListMergeApplying(context.Context) ([]string, error) { 
 func (s *stubMergeStore) SetMergeStatuses(context.Context, []worker.MergeStatusUpdate) error {
 	return nil
 }
+func (s *stubMergeStore) DiscardUnreadable(context.Context, string) error { return nil }
 func (s *stubMergeStore) WorkerBusy(context.Context, string) (bool, error) {
 	return false, nil
 }
@@ -269,19 +270,18 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 
 		scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{fileName}}
 		task := &api.WorkerTask{
-			ID:                    jobID,
-			ParentSessionID:       sessionID,
-			ProjectID:             testdbseed.DefaultProjectID,
-			WorkerName:            "worker-e2e",
-			ResultHandle:          "res-" + jobID,
-			WorkspacePath:         primaryDir,
-			WorkerFolders:         testbaseline.Folders(t, branchDir),
-			MergeStatus:           api.WorkerMergeStatusPending,
-			AgentType:             "implementer",
-			Scope:                 &scope,
-			TouchedPaths:          touchedPaths,
-			WorkspaceBaselinePath: testbaseline.Capture(t, "root", primaryDir),
-			Status:                api.WorkerStatusComplete,
+			ID:              jobID,
+			ParentSessionID: sessionID,
+			ProjectID:       testdbseed.DefaultProjectID,
+			WorkerName:      "worker-e2e",
+			ResultHandle:    "res-" + jobID,
+			WorkspacePath:   primaryDir,
+			WorkerFolders:   testbaseline.BranchWithBaseline(t, branchDir, testbaseline.Capture(t, "root", primaryDir)),
+			MergeStatus:     api.WorkerMergeStatusPending,
+			AgentType:       "implementer",
+			Scope:           &scope,
+			TouchedPaths:    touchedPaths,
+			Status:          api.WorkerStatusComplete,
 		}
 		store := &stubMergeStore{}
 		queue := &stubMergeQueue{task: task}

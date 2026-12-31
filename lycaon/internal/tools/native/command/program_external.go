@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
@@ -80,13 +81,6 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	defer bound.close(context.WithoutCancel(ctx))
 	boundary := confine.BoundaryOf(bound.confinement)
 	report := CommandConfinementReport(boundary, "", tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
-	stage := bgprocess.ProgramStage{Folder: commandFolder(tctx, cwd), Boundary: boundary, Report: report}
-	if bound.lease != nil {
-		stage.Lease = bound.lease
-	}
-	settleJob := attachProgramStage(ctx, stage)
-	// A launch that never starts its process still detaches the stage.
-	defer settleJob(confine.SandboxRefusals{}, nil)
 	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
@@ -97,7 +91,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	opts.ServiceEnv = append([]string(nil), tctx.Host.HostResourceEnv...)
-	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), true
+	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), request.Process.ConsumerClosed
 	opts.Child = confine.ProcessAttributes{Limits: childLimits(request.Process.Limits), IgnoreHangup: request.Process.IgnoreHangup}
 	if streams.Input != nil && !commandprogram.IsNullInput(streams.Input) {
 		stdin := streams.Input
@@ -152,6 +146,11 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err != nil {
 		return l.startFailure(ctx, err, argv[0], nonNilWriter(streams.Error))
 	}
+	stage := bgprocess.ProgramStage{Folder: commandFolder(tctx, cwd), Boundary: boundary, Report: report}
+	if bound.lease != nil {
+		stage.Lease = bound.lease
+	}
+	settleJob := programstages.Attach(ctx, stage)
 	logExternalLaunchProvenance(ctx, request.Invocation.Identity.ExecutionID, async.ExecutablePath())
 	if bound.directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
@@ -180,11 +179,14 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if run != nil && len(run.Stages) == 1 {
 		request.Process.Times.Add(run.Stages[0].UserTime, run.Stages[0].SystemTime)
 	}
-	if ctx.Err() != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), waitErr)
+	if run != nil && run.Interrupted != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(run.Interrupted, waitErr)
 	}
 	if run == nil {
 		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, waitErr
+	}
+	if errors.Is(waitErr, lycexec.ErrBrokerExitUnknown) {
+		return ownerFailure(waitErr), waitErr
 	}
 	var socketErr *confine.SocketResolveError
 	if errors.As(waitErr, &socketErr) {
@@ -372,7 +374,7 @@ type launchClosure struct{ lycexec.StageRun }
 
 func (launchClosure) Error() string { return "external producer stopped after its consumer closed" }
 
-func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, report confine.Report, settleJob stageSettler, commandLine string, launchArgv, stageEnv []string, run *lycexec.PipelineResult) {
+func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, report confine.Report, settleJob programstages.Settler, commandLine string, launchArgv, stageEnv []string, run *lycexec.PipelineResult) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	network := bound.close(settleCtx)
@@ -395,14 +397,18 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 	}
 	termination := string(bgprocess.TerminationExited)
 	var failed, succeeded []string
+	var failedExecutable string
 	switch {
-	case ctx.Err() != nil:
-		termination = string(bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStoppedByAgent))
+	case run != nil && run.Interrupted != nil:
+		termination = string(bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationStopped))
 	case run == nil:
 		failed = []string{commandLine}
 	case len(run.Stages) == 1:
 		if run.Stages[0].Failed {
 			failed = []string{commandLine}
+			if len(launchArgv) > 0 {
+				failedExecutable = launchArgv[0]
+			}
 		} else if commandLine != "" {
 			succeeded = []string{commandLine}
 		}
@@ -417,6 +423,7 @@ func (l ExternalStages) settleStageConfine(ctx context.Context, tctx tools.ToolC
 		MediatedNetwork:        network,
 		RemotePackageExecution: report.RemotePackageExecution,
 		FailedStages:           failed,
+		FailedExecutable:       failedExecutable,
 		SucceededStages:        succeeded,
 		TerminationReason:      termination,
 		SettledProcesses:       settledProcesses,

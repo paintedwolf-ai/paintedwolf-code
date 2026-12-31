@@ -415,6 +415,9 @@ const (
 	// ApiErrorCodeRootBusy folder has in-flight dependents; a removal with force
 	// ends them, or records the work it could not end
 	ApiErrorCodeRootBusy ApiErrorCode = "root_busy"
+	// ApiErrorCodeLocalDataInUse some of this data was kept because a program may
+	// still be using it
+	ApiErrorCodeLocalDataInUse ApiErrorCode = "local_data_in_use"
 	// ApiErrorCodeDuplicateRoot project root path already attached
 	ApiErrorCodeDuplicateRoot ApiErrorCode = "duplicate_root"
 	// ApiErrorCodeDuplicateRootLabel project root label already used
@@ -1224,6 +1227,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeProjectApprovalsNeedRepair,
 	ApiErrorCodeRootNotFound,
 	ApiErrorCodeRootBusy,
+	ApiErrorCodeLocalDataInUse,
 	ApiErrorCodeDuplicateRoot,
 	ApiErrorCodeDuplicateRootLabel,
 	ApiErrorCodeProjectRemovalAssessmentChanged,
@@ -2158,6 +2162,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeProjectSettingsNeedRepair,
 		ApiErrorCodeProjectApprovalsNeedRepair,
 		ApiErrorCodeRootBusy,
+		ApiErrorCodeLocalDataInUse,
 		ApiErrorCodeDuplicateRoot,
 		ApiErrorCodeDuplicateRootLabel,
 		ApiErrorCodeProjectRemovalAssessmentChanged,

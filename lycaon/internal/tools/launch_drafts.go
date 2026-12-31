@@ -10,6 +10,7 @@ import (
 )
 
 // SaveLaunchDrafts publishes person-authored drafts and reports any left unsaved.
+// It is the one way to save drafts for a launch, and Ask mode saves nothing.
 func SaveLaunchDrafts(ctx context.Context, tc ToolContext) (toolcontract.LaunchDrafts, error) {
 	program, inProgram := ProgramDraftsFrom(ctx)
 	if inProgram {
@@ -19,6 +20,9 @@ func SaveLaunchDrafts(ctx context.Context, tc ToolContext) (toolcontract.LaunchD
 	var saved EditorLaunchSave
 	var err error
 	if documents, ok := ProjectDocuments(tc); ok {
+		if tc.Source.AskMode {
+			return toolcontract.LaunchDrafts{}, AskModeReject(DraftSaveCall(ctx, tc).ToolName)
+		}
 		saved, err = documents.SaveForAgentLaunch(ctx, tc.Identity.ProjectID, tc.Source.ProjectSourceBranch, DraftSaveCall(ctx, tc), program.Pinned)
 	}
 	if err != nil {

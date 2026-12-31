@@ -327,6 +327,9 @@ host_facts:
  - name: paintedwolf.refused_socket_host_resources
    type: list<string>
    observation: Available host resource ids whose local service is one of the refused sockets and whose launch points a client at it; empty when none.
+ - name: paintedwolf.approved_socket_paths
+   type: list<string>
+   observation: Refused socket paths that a saved approval for this chat, project or device still covers; empty when none.
  - name: paintedwolf.refused_connect_ports
    type: list<string>
    observation: Ports of TCP or UDP connections the kernel refused the invocation's processes; the kernel does not name the peer address. Empty when none.
@@ -1553,6 +1556,15 @@ host_facts:
  - name: paintedwolf.git_ignored_files_in_the_way
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_view_unavailable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_view_sync_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_command_failed
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_pull_branch
    type: string
    diagnostic: true
@@ -2365,12 +2377,6 @@ host_facts:
  - name: paintedwolf.observed_handles_sample
    type: string
    diagnostic: true
- - name: paintedwolf.mid_turn_repair_token
-   type: string
-   diagnostic: true
- - name: paintedwolf.mid_turn_repair_reason
-   type: string
-   diagnostic: true
  - name: paintedwolf.remaining_overlay_paths
    type: list<string>
    diagnostic: true
@@ -2727,6 +2733,7 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.worker_leg
    type: bool
+   observation: True in a worker's session, which reaches the user only through its coordinator; false in the session the user addresses.
  - name: paintedwolf.workflow_id
    type: string
    diagnostic: true

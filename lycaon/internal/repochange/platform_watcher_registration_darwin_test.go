@@ -72,7 +72,7 @@ func TestFSEventsAdmissionCapacityFailureAndCloseRelease(t *testing.T) {
 			t.Fatal("no watch capacity to use up")
 		}
 		started := false
-		pump, err := admitFSEventStreamWith("/project", func(*fsevents.EventStream) error {
+		pump, err := admitFSEventStream("/project", func(*fsevents.EventStream) error {
 			started = true
 			return nil
 		})
@@ -84,7 +84,7 @@ func TestFSEventsAdmissionCapacityFailureAndCloseRelease(t *testing.T) {
 	t.Run("a failed start returns its capacity", func(t *testing.T) {
 		before, refused := watching(), errors.New("start refused")
 		during := before
-		pump, err := admitFSEventStreamWith("/project", func(*fsevents.EventStream) error {
+		pump, err := admitFSEventStream("/project", func(*fsevents.EventStream) error {
 			during = watching()
 			return refused
 		})

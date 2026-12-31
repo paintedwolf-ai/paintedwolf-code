@@ -231,7 +231,7 @@ func (f *replayFixture) mountHostServices() {
 		Store:          f.awaitDB,
 		Watches:        f.watchDB,
 		RuntimeContext: t.Context(),
-		WorkerKnown:    func(context.Context, string, string) bool { return true },
+		WorkerKnown:    func(context.Context, string, string) (bool, error) { return true, nil },
 	})
 	testutil.FailErr(t, "RegisterWaitTool", err)
 
@@ -529,7 +529,7 @@ func TestParkedWorkerKeepsEveryConsumerOutstanding(t *testing.T) {
 				t.Fatalf("finish must hold while a worker is parked: blocked=%v reject=%v", blocked, reject)
 			}
 			if anyPartial {
-				aff, err := f.opsReader.SessionAffordances(ctx, f.actor, workerops.AffordanceScope{ActiveIntentSince: intentStart, ActiveIntentJobIDs: jobIDs})
+				aff, err := f.opsReader.SessionAffordances(ctx, f.actor, intentStart)
 				testutil.FailErr(t, "session affordances", err)
 				if !slices.Contains(aff.ToolNames(), "instruct_worker") || !slices.Contains(aff.ToolNames(), "worker_history") {
 					t.Fatalf("reusable partial workers must keep instruct_worker and worker_history, got %v", aff.ToolNames())

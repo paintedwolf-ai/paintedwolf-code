@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -40,8 +41,7 @@ func (m *Service) SaveNotice(ctx context.Context, sessionID, messageID string, i
 	if err != nil {
 		return err
 	}
-	msg := hostKickMessage(id.String(), rendered.Text, rendered.Parts)
-	msg.ID = messageID
+	msg := hostKickMessage(messageID, id.String(), rendered.Text, rendered.Parts, time.Now().UTC())
 	err = m.transcript.Append(ctx, sessionID, msg)
 	if errors.Is(err, store.ErrDuplicateMessageID) {
 		return nil

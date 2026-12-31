@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/questionledgers"
@@ -174,22 +175,80 @@ func TestARefusedInstructionAfterAStopReachesTheCoordinator(t *testing.T) {
 			f.settleStopped(t)
 			f.assertNoNextRound(t, want)
 
-			poller, _ := tellingPoller(f.q)
-			woken := &invariantMockSessions{}
-			bridge := poller.Outcomes.recorder.(*SessionOutcomeBridge)
-			bridge.Workers, bridge.State, bridge.Closure = woken, woken, woken
-			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
-			if woken.nudgeCalled != instructed {
-				t.Fatalf("coordinator woken = %v, want %v", woken.nudgeCalled, instructed)
+			owed, err := owedresults.Open(t.Context(), f.db, f.coord.SessionID)
+			testutil.FailErr(t, "read owed results", err)
+			if (len(owed) == 1) != instructed {
+				t.Fatalf("the coordinator is owed %+v, want the round = %v", owed, instructed)
 			}
 
 			tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
 			testutil.FailErr(t, "begin", err)
 			defer func() { _ = tx.Rollback() }()
-			standings, err := workeroutcomes.ResultStandings(t.Context(), tx, []string{"job-1"})
+			standings, err := workeroutcomes.ReadResultStandings(t.Context(), tx, []string{"job-1"})
 			testutil.FailErr(t, "read the recorded standing", err)
-			if standing := standings["job-1"]; standing.StartsCoordinatorTurn() != instructed {
-				t.Fatalf("recorded standing = %q", standing)
+			if standing := standings["job-1"]; standing.Kind != workeroutcomes.StandingKnown || standing.Standing.StartsCoordinatorTurn() != instructed {
+				t.Fatalf("recorded standing = %+v", standing)
+			}
+		})
+	}
+}
+
+// A stopped job whose scope or files cannot be read ends without a next round, which would have had
+// rights and files nobody gave it. Its waiting instruction is refused, and other workers go on.
+func TestAnUnreadableStoppedJobStartsNoRound(t *testing.T) {
+	for column, damage := range map[string]string{"scope_json": `[]`, "files_json": `{}`} {
+		t.Run(column, func(t *testing.T) {
+			f := newSettlementFixture(t, 4)
+			for i := 1; i <= 3; i++ {
+				job := fmt.Sprintf("job-%d", i)
+				if i > 1 {
+					f.child.SessionID, f.child.PrincipalID = "child-"+job, "child-"+job
+					testdbseed.InsertChildSession(t, f.db, f.child.SessionID, "coord")
+					created, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-" + job}, workerrecords.WorkerSpec{
+						Name: "w" + job, AgentType: "implementer", ScopeMode: "write", ChildSessionID: f.child.SessionID,
+					})
+					testutil.FailErr(t, "create worker", err)
+					f.worker = created
+				}
+				f.seedAndClaim(t, api.WorkerTask{
+					ID: job, ChildSessionID: f.child.SessionID, Files: []string{job + ".go"},
+					Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{job + ".go"}},
+				}, nil)
+				f.requestStop(t)
+				testutil.FailErr(t, "stop execution", f.q.StopExecution(t.Context(), job))
+				f.instruct(t, "after-stop-"+job, "do this instead")
+			}
+			_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET `+column+` = ? WHERE id = 'job-2'`, damage)
+			testutil.FailErr(t, "damage the second job", err)
+
+			for i := 1; i <= 3; i++ {
+				job := fmt.Sprintf("job-%d", i)
+				testutil.FailErr(t, "finish "+job, f.q.FinishCanceled(t.Context(), job, &api.WorkerResult{
+					Status: string(api.WorkerStatusCanceled), Provenance: api.WorkerResultProvenanceStopped,
+				}))
+				round, found, err := f.records.RoundByJob(t.Context(), job)
+				testutil.FailErr(t, "read the round of "+job, err)
+				next, started, err := f.q.reads.ReadTask(t.Context(), NextRoundJobID(job))
+				testutil.FailErr(t, "read the next round of "+job, err)
+				if i == 2 {
+					if !found || round.SettledAt == "" || round.NextRefused != api.WorkerRoundNextRefusedInstructionsUnreadable || started {
+						t.Errorf("damaged round = %+v, next started = %v", round, started)
+					}
+					continue
+				}
+				if !started || !next.EffectiveScope().IsWrite() || !slices.Equal(next.Scope.Paths, []string{job + ".go"}) || !slices.Equal(next.Files, []string{job + ".go"}) {
+					t.Errorf("next round of %s = %+v", job, next)
+				}
+			}
+			tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+			testutil.FailErr(t, "begin", err)
+			defer func() { _ = tx.Rollback() }()
+			standings, err := workeroutcomes.ReadResultStandings(t.Context(), tx, []string{"job-1", "job-2", "job-3"})
+			testutil.FailErr(t, "read the recorded standings", err)
+			for job, told := range map[string]bool{"job-1": false, "job-2": true, "job-3": false} {
+				if standing := standings[job]; standing.Kind != workeroutcomes.StandingKnown || standing.Standing.StartsCoordinatorTurn() != told {
+					t.Errorf("standing of %s = %+v", job, standing)
+				}
 			}
 		})
 	}
@@ -220,7 +279,7 @@ func TestAStoppedRoundsCardShowsItsSettlement(t *testing.T) {
 			exec.SetPromptInjects(testInjectRenderer(t))
 			coordinator := &invariantMockSessions{}
 			poller := NewLocalWorkerPoller(f.q, f.q.reads, exec, DefaultWorkersConfig(),
-				&SessionOutcomeBridge{Workers: coordinator, State: coordinator, Closure: coordinator, Results: host.Workers.Results})
+				&SessionOutcomeBridge{Workers: coordinator, Closure: coordinator, Results: host.Workers.Results})
 			poller.execute(t.Context(), claimed)
 			testutil.FailErr(t, "deliver", poller.Outcomes.DeliverPending(t.Context()))
 

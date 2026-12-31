@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -166,6 +167,9 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 					if turn.ProcessSteps, err = prompts.PersonaProcessSteps(fe, agentType, reader); err != nil {
 						return "", err
 					}
+					if turn.PrefixInputs, err = personaInputs(agentType, fe.Revision(), reader, workerVars); err != nil {
+						return "", err
+					}
 				}
 				return out, nil
 			}
@@ -177,6 +181,17 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 		}
 	}
 	return pe.Render(ctx, templateRef, vars)
+}
+
+// personaInputs digests the facts a worker persona is rendered from.
+func personaInputs(agentType, revision string, reader prompts.Reader, vars map[string]any) (map[string]string, error) {
+	b, err := json.Marshal(map[string]any{
+		"agent": agentType, "prompt_revision": revision, "reader_fingerprint": reader.Fingerprint(), "vars": vars,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal worker prompt inputs: %w", err)
+	}
+	return digestFields(b)
 }
 
 // Only a child reports to a parent. A root can run a worker persona

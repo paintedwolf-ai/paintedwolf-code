@@ -100,6 +100,8 @@ func (s *mergeStoreStub) SetMergeStatuses(_ context.Context, updates []worker.Me
 	return nil
 }
 
+func (s *mergeStoreStub) DiscardUnreadable(context.Context, string) error { return nil }
+
 func (s *mergeStoreStub) WorkerBusy(context.Context, string) (bool, error) {
 	return false, nil
 }
@@ -160,17 +162,16 @@ func verifiedOverlayService(t *testing.T, workspaces *workerworkspace.Service) *
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}}
 	revision, rootDigest := invocation.SourceRevisionForRoot(branch)
 	task := &api.WorkerTask{
-		ID:                    "job-1",
-		ChildSessionID:        "child-1",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-1",
+		ChildSessionID:  "child-1",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	task.Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{
@@ -248,16 +249,15 @@ func TestPreviewForSessionPublishesUnmetEvidence(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branch, "a.go"), []byte("package a\n"), 0o644))
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}}
 	task := &api.WorkerTask{
-		ID:                    "job-unmet",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-unmet",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -281,16 +281,15 @@ func TestPromoteOverlayPromotesAndClears(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"b.go"}}
 	task := &api.WorkerTask{
-		ID:                    "job-2",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-2",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	store := &mergeStoreStub{}
@@ -330,16 +329,15 @@ func TestPromoteOverlayRemovesDeletedPath(t *testing.T) {
 	}))
 
 	task := &api.WorkerTask{
-		ID:                    "job-del",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: baseline,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-del",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	store := &mergeStoreStub{}
@@ -369,16 +367,15 @@ func TestPromoteOverlayAppliesExplicitConflictResolution(t *testing.T) {
 
 	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"c.go": {Content: "original\n"}})
 	task := &api.WorkerTask{
-		ID:                    "job-conflict",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"c.go"}},
-		WorkspaceBaselinePath: baseline,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-conflict",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"c.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -404,16 +401,15 @@ func TestPromoteOverlayWritesResolvedContent(t *testing.T) {
 
 	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"e.go": {Content: "primary\n"}})
 	task := &api.WorkerTask{
-		ID:                    "job-resolve",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"e.go"}},
-		WorkspaceBaselinePath: baseline,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-resolve",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"e.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -447,16 +443,15 @@ func TestPromoteOverlayAppliesCleanAndResolvedPathsTogether(t *testing.T) {
 
 	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"conflict.go": {Content: "original\n"}})
 	task := &api.WorkerTask{
-		ID:                    "job-partial",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "conflict.go"}},
-		WorkspaceBaselinePath: baseline,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-partial",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "conflict.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	store := &mergeStoreStub{}
@@ -488,15 +483,14 @@ func TestPreviewForSessionReportsConflicts(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary-changed\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-prev",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-prev",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -543,16 +537,15 @@ func TestPromoteOverlayMergesVacuousBranch(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"noop.go"}}
 	task := &api.WorkerTask{
-		ID:                    "job-vacuous",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &scope,
-		WorkspaceBaselinePath: workspaceBaselinePath(t, dir),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-vacuous",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, workspaceBaselinePath(t, dir)),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &scope,
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	store := &mergeStoreStub{}
@@ -588,16 +581,15 @@ func lineShiftMergeFixture(t *testing.T) (context.Context, string, *api.WorkerTa
 
 	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}})
 	task := &api.WorkerTask{
-		ID:                    "job-shift",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
-		WorkspaceBaselinePath: baseline,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-shift",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baseline),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		AgentType:       "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	return ctx, dir, task

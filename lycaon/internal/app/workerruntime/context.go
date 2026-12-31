@@ -144,8 +144,8 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	records := r.Records
 	r.ContextLoader = &workercontext.CompositeWorkerContext{
 		Records:       records,
-		Tasks:         r.Tasks,
-		Runs:          deps.Workflows.Manager.Phases,
+		PromptJob:     deps.Sessions.Manager.Workers.Workspaces.PromptJob,
+		Runs:          deps.Workflows.Store.Runs,
 		Tools:         legToolLister,
 		AgentsMDChain: deps.Sessions.Manager.Coordinator.PolicyIndex.ForPaths,
 		Repo:          nil, // Bound via SetRepoProvider.
@@ -154,13 +154,6 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		},
 		AgentsFor:  agentsForSession,
 		MatcherFor: playbooksForSession,
-		WorkflowIDForRun: func(ctx context.Context, runID string) string {
-			run, getErr := deps.Workflows.Store.Runs.Get(ctx, runID)
-			if getErr != nil || run == nil {
-				return ""
-			}
-			return run.WorkflowID
-		},
 		ReviewSubject: func(ctx context.Context, jobID string) (string, string, bool, error) {
 			return reviewSubjectNames(ctx, records, jobID)
 		},
@@ -181,11 +174,17 @@ func reviewSubjectNames(ctx context.Context, records *workerrecords.Store, jobID
 		return "", "", false, err
 	}
 	if !reviewer {
+		if round.ReviewSubject != "" {
+			return "", "", false, fmt.Errorf("damaged review subject for job %q", jobID)
+		}
 		return "", "", false, nil
 	}
-	names, _, err := records.NamesByJob(ctx, subject.JobID)
+	names, found, err := records.NamesByJob(ctx, subject.JobID)
 	if err != nil {
 		return "", "", false, err
+	}
+	if !found || names.Worker == "" {
+		return "", "", false, fmt.Errorf("missing worker for review subject %q", subject.ResultID)
 	}
 	return names.Worker, subject.ResultID, true, nil
 }

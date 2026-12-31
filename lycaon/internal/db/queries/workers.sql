@@ -104,32 +104,36 @@ INSERT INTO worker_rounds (
 
 -- name: BindWorkerRoundStart :exec
 UPDATE worker_rounds
-SET start_checkpoint_id = sqlc.narg(start_checkpoint_id)
+SET start_checkpoint_id = sqlc.narg(start_checkpoint_id),
+    preparation_generation = COALESCE((
+        SELECT MAX(p.generation) FROM worker_workspace_preparations p
+        WHERE p.worker_id = worker_rounds.worker_id AND p.preparation_ref = CAST(sqlc.arg(preparation_ref) AS TEXT)
+    ), 0)
 WHERE job_id = sqlc.arg(job_id) AND EXISTS (
     SELECT 1 FROM worker_jobs j WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_relpath, '') = ''
 );
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetLatestWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE worker_id = ? ORDER BY ordinal DESC LIMIT 1;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_holders, brief,
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, preparation_generation, legacy_folder_holders, brief,
        started_by, next_round, next_refused
 FROM worker_rounds WHERE job_id = ?;
 
@@ -328,12 +332,12 @@ WHERE res.id = ?;
 -- name: InsertWorkerWorkspacePreparation :exec
 INSERT INTO worker_workspace_preparations (
     worker_id, generation, source_result_id, base_result_id, preparation_ref,
-    binding_generation, operation_id, created_at, start_left_out
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+    binding_generation, operation_id, created_at, start_left_out, lost_round_job_id, lost_lane_ref
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, base_result_id, preparation_ref,
-       binding_generation, operation_id, created_at, start_left_out
+       binding_generation, operation_id, created_at, start_left_out, lost_round_job_id, lost_lane_ref
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1;
 
 -- name: InsertWorkerDependency :exec
@@ -494,21 +498,6 @@ LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 LEFT JOIN landed_changes l ON l.id = d.landed_change_id
 WHERE r.job_id = ?;
-
--- name: ProducerAssignmentStateForJob :one
--- The producer's latest round job, whether that round is unsettled, whether
--- any settled result of the producer still has open or shelved changes, and
--- the change state of its latest settled result that changed anything.
--- For a job that runs no worker round, returns the job itself with empty/0 flags.
-SELECT
-    CAST(COALESCE(NULLIF(state.latest_job_id, ''), req.job_id) AS TEXT) AS latest_job_id,
-    CAST(COALESCE(state.latest_round_unsettled, 0) AS INTEGER) AS latest_round_unsettled,
-    CAST(COALESCE(state.has_unlanded_changes, 0) AS INTEGER) AS has_unlanded_changes,
-    CAST(COALESCE(state.latest_changed_state, '') AS TEXT) AS latest_changed_state
-FROM (SELECT CAST(sqlc.arg(job_id) AS TEXT) AS job_id) req
-LEFT JOIN worker_rounds origin ON origin.job_id = req.job_id
-LEFT JOIN worker_assignment_state state ON state.worker_id = origin.worker_id;
-
 
 -- name: ListWorkerRoundsBefore :many
 SELECT r.changed, r.file_result,
@@ -805,3 +794,21 @@ WITH RECURSIVE chain(ordinal, next_round) AS (
 )
 SELECT CAST(COALESCE((SELECT MAX(live.ordinal) FROM worker_rounds live WHERE live.worker_id = sqlc.arg(worker_id)), 0) AS INTEGER) AS live,
        CAST(COALESCE((SELECT MAX(chain.ordinal) FROM chain), 0) AS INTEGER) AS reached;
+
+-- All intervening losses matter, including generations no round ever used.
+-- name: ListWorkerRoundLosses :many
+SELECT p.generation, p.lost_lane_ref, p.lost_round_job_id
+FROM worker_rounds current_round
+JOIN worker_workspace_preparations p ON p.worker_id = current_round.worker_id
+WHERE current_round.job_id = sqlc.arg(job_id)
+  AND p.lost_lane_ref != '' AND p.generation <= current_round.preparation_generation
+  AND p.generation > COALESCE((
+      SELECT MAX(earlier.preparation_generation) FROM worker_rounds earlier
+      WHERE earlier.worker_id = current_round.worker_id AND earlier.ordinal < current_round.ordinal
+  ), 0)
+ORDER BY p.generation DESC;
+
+-- name: LatestJobInWorkerPreparation :one
+SELECT job_id FROM worker_rounds
+WHERE worker_id = ? AND preparation_generation = ?
+ORDER BY ordinal DESC LIMIT 1;

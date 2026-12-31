@@ -78,6 +78,7 @@ func (k keptChanges) applyStorageLocations(report *api.WorkerChangeReport) *api.
 
 func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
 	if notice := k.recoveryNotice(); notice != "" {
+		result.UnsavedChanges = notice
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 	}
 }

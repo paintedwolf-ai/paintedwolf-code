@@ -41,6 +41,10 @@ type removalWorld struct {
 	recordErr error
 }
 
+func (*removalWorld) DiscardUnreadable(context.Context, string, string) error {
+	return errors.New("no unreadable change in this test")
+}
+
 func (w *removalWorld) LeftByInterruptedMerge(_ context.Context, id string) ([]string, error) {
 	return w.merged[id], nil
 }

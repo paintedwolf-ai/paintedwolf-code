@@ -652,6 +652,10 @@ values:
     comment: >-
       folder has in-flight dependents; a removal with force ends them, or records
       the work it could not end
+  - id: local_data_in_use
+    status: 409
+    comment: >-
+      some of this data was kept because a program may still be using it
   - id: duplicate_root
     status: 409
     comment: >-

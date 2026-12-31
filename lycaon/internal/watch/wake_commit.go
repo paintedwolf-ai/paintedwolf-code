@@ -75,9 +75,6 @@ func commitAmbientWakeTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID st
 	demand := false
 	owners := map[string]regOwnerFact{}
 	for _, m := range batch.Matches {
-		if err := admitPresentation(ctx, tx, SessionOwner(sessionID), m.OccurrenceID, deliveryID); err != nil {
-			return nil, err
-		}
 		if _, ok := owners[m.WatchID]; ok {
 			continue
 		}
@@ -93,6 +90,9 @@ func commitAmbientWakeTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID st
 	}
 	if !demand {
 		return nil, errWakeWithdrawn
+	}
+	if err := closeOwedByDeliveryTx(ctx, tx, sessionID, deliveryID); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE watch_deliveries SET state='committed',committed_at=? WHERE delivery_id=?`, nowStr, deliveryID); err != nil {
 		return nil, err

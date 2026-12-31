@@ -31,6 +31,8 @@ func (*stubOverlayRejecter) LeftByInterruptedMerge(context.Context, string) ([]s
 	return nil, nil
 }
 
+func (*stubOverlayRejecter) DiscardUnreadable(context.Context, string, string) error { return nil }
+
 func setupHostEventManager(t *testing.T, rejecter projectcontrol.OpenChanges) (*Host, string) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))

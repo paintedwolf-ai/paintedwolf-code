@@ -73,7 +73,7 @@ func (h *wokenHost) run(ctx context.Context, receiptID string) error {
 		if err := h.f.ask(ctx); err != nil {
 			return loopwake.UnbegunTurn("", err)
 		}
-		h.receipt = "receipt"
+		h.receipt, h.f.owed = "receipt", nil
 	}
 	if err := h.f.ask(ctx); err != nil {
 		return loopwake.UnbegunTurn(h.receipt, err)
@@ -91,7 +91,6 @@ func (h *wokenHost) blocked(ctx context.Context, _ string) (bool, error) {
 func newWokenHost(t *testing.T) *wokenHost {
 	t.Helper()
 	h := &wokenHost{f: newEndingFixture(t, false), asked: map[string]bool{}}
-	h.f.finished = true
 	h.f.host = func(deps *loopwake.LoopDeps) {
 		deps.WorkflowSource = &loopwake.WorkflowDomains{Runs: h, Approvals: h, Obligations: h}
 		deps.WorkflowObligationsOpen = h.blocked
@@ -137,10 +136,8 @@ func wakeSources(t *testing.T) map[string]func(*testing.T, *wokenHost) {
 		sources[name] = func(t *testing.T, h *wokenHost) {
 			h.f.loop.Nudges.Nudge(t.Context(), endingSession, id, id, "subject", anchor.Envelope{})
 		}
-		if id == anchor.WorkerTaskFinished {
-			sources[name] = func(t *testing.T, h *wokenHost) {
-				h.f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), endingSession, "job-1", id, id, "", anchor.Envelope{WorkerAttempt: 1})
-			}
+		if id == anchor.WorkerTaskFinished || id == anchor.ScanFinished {
+			sources[name] = func(_ *testing.T, h *wokenHost) { h.f.finish(id, "job-1") }
 		}
 	}
 	return sources

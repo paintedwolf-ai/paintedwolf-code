@@ -54,6 +54,12 @@
       "emit": "guard:ask_user",
       "summary": "ask_user with 2–4 artifacts synthesizes A… options; caller must not pass options or multi_choice."
     },
+    "ASK_USER_DURING_CITATION_REPAIR": {
+      "branch_instruction": "Do not repeat the question during this repair",
+      "category": "recoverable",
+      "emit": "guard:coordinator",
+      "summary": "The question was not shown to the user"
+    },
     "ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN": {
       "branch_instruction": "Branch on Code ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN; never replace the parent Blueprint card with a chat approval",
       "category": "recoverable",
@@ -200,7 +206,7 @@
       "summary": "{{ tool }} received a {{ paintedwolf.type }} step{% if paintedwolf.index %} (actions[{{ paintedwolf.index }}]){% endif %} with fields it does not read: {{ paintedwolf.unused_fields }}."
     },
     "CAPTURE_DOWNLOAD_DIR_DENIED": {
-      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user for a destination",
+      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} for a destination",
       "category": "recoverable",
       "emit": "guard:visual_capture",
       "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
@@ -251,13 +257,13 @@
       "branch_instruction": "Branch on Code CAPTURE_RECORD_INVALID; correct record and retry the same drive",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received recording options it cannot use{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} received recording options it cannot use{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
     },
     "CAPTURE_ROUTE_INVALID": {
       "branch_instruction": "Branch on Code CAPTURE_ROUTE_INVALID; correct the fixture and retry the same call",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received a request fixture it cannot install{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} received a request fixture it cannot install{% if paintedwolf.reason_cause %}: {{ paintedwolf.reason_cause }}{% else %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}.{% endif %}"
     },
     "CAPTURE_SERVE_FAILED": {
       "branch_instruction": "Branch on Code CAPTURE_SERVE_FAILED; repair browser setup without substituting a TCP server",
@@ -275,7 +281,7 @@
       "branch_instruction": "Branch on Code CAPTURE_TARGET_INVALID; correct the indicated binding or actions without restarting unrelated work",
       "category": "recoverable",
       "emit": "guard:visual_capture",
-      "summary": "{{ tool }} received invalid page arguments{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} received invalid page arguments."
     },
     "CAPTURE_URL_NOT_LOOPBACK": {
       "branch_instruction": "Branch on Code CAPTURE_URL_NOT_LOOPBACK; use loopback url or project_dir",
@@ -671,7 +677,7 @@
     },
     "COORDINATOR_APPROVAL_SEAL_FAILED": {
       "category": "control-plane",
-      "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Tell the user the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
+      "summary": "[host:coordinator-authz-seal-failed]\n\nThe previous turn did not start: the host could not record the effective approval grants (authorization context seal failed). Never run privileged tools without that record. Wait for host recovery. Report that the app could not record approvals and work has stopped until it recovers. Do not claim a restart will repair it or describe the store, logs, or approval machinery."
     },
     "COORDINATOR_BATCH_ALREADY_CLOSED": {
       "branch_instruction": "Do not repeat the board or the closing report for the batch that is already closed.",
@@ -1086,7 +1092,7 @@
       "branch_instruction": "Use supported evidence or report the gap.",
       "category": "recoverable",
       "emit": "guard:fetch_url",
-      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }} ({{ paintedwolf.rejection_reason }})."
+      "summary": "fetch_url cannot read Content-Type {{ paintedwolf.content_type }}."
     },
     "FILE_CHANGE_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not retry the file change through another command while approval is unavailable.",
@@ -1167,7 +1173,7 @@
       "summary": "The bundled Git engine is unavailable."
     },
     "GIT_INTERNALS_WRITE_DENIED": {
-      "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user to apply `.git` changes in their terminal; do not retry the write",
+      "branch_instruction": "{% if paintedwolf.command_git_config_reachable %}Inspect settings with `git config --list` or `git config --get \u003ckey\u003e` inside command and ask{% else %}Ask{% endif %} the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to apply `.git` changes in their terminal; do not retry the write",
       "category": "recoverable",
       "emit": "guard:git_internals_write",
       "summary": "Cannot write {{ paintedwolf.path }} — repository git internals ({{ paintedwolf.class }}) are not writable via native tools."
@@ -1200,7 +1206,7 @@
       "branch_instruction": "Keep the current repository state until the precondition is resolved.",
       "category": "recoverable",
       "emit": "guard:git_operation_precondition",
-      "summary": "{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}{% if paintedwolf.git_ignored_files_in_the_way %}This would replace files that only this folder holds. Nothing was changed.{% else %}{% if paintedwolf.git_linked_storage_missing %}This repository’s Git storage links to another Git directory that is missing or not a Git directory, so nothing was done.{% else %}{% if paintedwolf.git_storage_link_not_followed %}This repository’s Git storage contains a link that is not followed, so nothing was done. The cause names the link, then any parts that would have to link to the same Git directory as it does.{% else %}{% if paintedwolf.git_marks_of_another_bisect %}This checkout holds marks of a bisect that was not started here. A new bisect would overwrite them, so nothing was done.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GIT_PATH_DENIED": {
       "branch_instruction": "Branch on Code; fix args and retry once",
@@ -1227,7 +1233,7 @@
       "summary": "The Git remote's host was not authorized."
     },
     "GIT_REPO_CONFIG_UNSAFE": {
-      "branch_instruction": "Report the refusal to the user; do not retry the git tool for this repository",
+      "branch_instruction": "Report the refusal to the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %}; do not retry the git tool for this repository",
       "category": "recoverable",
       "emit": "guard:git_repo_config",
       "summary": "Cannot run git here — this repository's own config declares commands the app will not run ({{ paintedwolf.keys }})."
@@ -1245,7 +1251,7 @@
       "summary": "git_restore refused path {{ paintedwolf.path }}."
     },
     "GIT_SIGNING_UNSUPPORTED": {
-      "branch_instruction": "Commit or tag from your terminal; do not retry unsigned here",
+      "branch_instruction": "Do not retry unsigned here",
       "category": "recoverable",
       "emit": "guard:git_signing",
       "summary": "This action asked for a signed commit or tag; signing is not supported yet."
@@ -1541,7 +1547,7 @@
       "branch_instruction": "Branch on Code; return the full document from the program",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "The jq program produced no document for {{ paintedwolf.path }}; nothing was written."
+      "summary": "The program produced no document for {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_EDIT_ENCODE": {
       "branch_instruction": "Branch on Code; keep the result representable in the document's format",
@@ -1553,19 +1559,19 @@
       "branch_instruction": "Branch on Code; edit the text directly",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "Rewriting {{ paintedwolf.path }} as {{ paintedwolf.format }} would lose a {{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %}; nothing was written."
+      "summary": "{{ paintedwolf.path }} was not changed: its {{ paintedwolf.format }} text cannot state the result and leave everything else as it is ({{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %})."
     },
     "JQ_EDIT_RESULT_COUNT": {
       "branch_instruction": "Branch on Code; make the program return one document",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "The jq program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written."
+      "summary": "The program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_EDIT_STREAM_CAP": {
       "branch_instruction": "Branch on Code; do not retry the same program on this file",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "The jq program produced more than {{ paintedwolf.cap }} documents for {{ paintedwolf.path }}; nothing was written."
+      "summary": "The program produced more than {{ paintedwolf.cap }} documents for {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_FORMAT_INVALID": {
       "branch_instruction": "Branch on Code; use a supported format value",
@@ -1753,26 +1759,8 @@
       "emit": "guard:mid_turn_note",
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] The update used {{ paintedwolf.offender_count }} visual artifact id(s) as an image source: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
     },
-    "MID_TURN_NOTE_REPAIR_INVALID": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_INVALID; continue without repeating the repair header",
-      "category": "recoverable",
-      "emit": "guard:mid_turn_note",
-      "summary": "Your [repair-note] correction was rejected; no note was published and no tools ran."
-    },
-    "MID_TURN_NOTE_REPAIR_PUBLISHED": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_PUBLISHED; continue from the recorded results",
-      "category": "recoverable",
-      "emit": "guard:mid_turn_note",
-      "summary": "Your corrected mid-turn update has been published to the user."
-    },
-    "MID_TURN_NOTE_REPAIR_STALE": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_REPAIR_STALE; continue without repeating the stale repair header",
-      "category": "recoverable",
-      "emit": "guard:mid_turn_note",
-      "summary": "Your [repair-note] token is not active for this turn; no note was published or overwritten."
-    },
     "MID_TURN_NOTE_UNGROUNDED": {
-      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED;{% if paintedwolf.mid_turn_repair_token %} reply with [repair-note: {{ paintedwolf.mid_turn_repair_token }}] to publish the cited update, or{% endif %} continue from the recorded results",
+      "branch_instruction": "Branch on Code MID_TURN_NOTE_UNGROUNDED; continue from the recorded results",
       "category": "recoverable",
       "emit": "guard:mid_turn_note",
       "summary": "[HOST: MESSAGE WITHHELD FROM USER] Your update was withheld because it cited nothing."
@@ -1912,13 +1900,13 @@
       "branch_instruction": "Preserve the intended dependency; resolve the base or explicitly choose an independent worker on primary before retrying.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session{% if paintedwolf.rejection_reason %}: {{ paintedwolf.rejection_reason }}{% endif %}"
+      "summary": "Dispatch could not resolve base_overlay_id {{ paintedwolf.base_overlay_id }} to a write overlay on this session."
     },
     "OVERLAY_BASE_NOT_PENDING": {
       "branch_instruction": "Use the observed merge_status and current worker roster to preserve required base changes; do not assume a closed base was merged.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}"
+      "summary": "Dispatch base_overlay_id {{ paintedwolf.base_overlay_id }} is {{ paintedwolf.merge_status }}, so it cannot stack on it."
     },
     "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT": {
       "branch_instruction": "Use native tool calls for the decision. Do not repeat the completion claim, mark pending delivery done, or dispatch replacement work merely to close out. If a human decision is required, ask once through the channel this request offers.",
@@ -2130,7 +2118,7 @@
       "summary": "A persistent terminal cannot carry instruction-file write approval."
     },
     "POSTURE_UNKNOWN": {
-      "branch_instruction": "Continue after the session has a registered posture.",
+      "branch_instruction": "Do not retry; each tool call in this session gets the same refusal",
       "category": "recoverable",
       "emit": "rule:coordinator",
       "summary": "The host could not find the rules for this session's posture."
@@ -2148,7 +2136,7 @@
       "summary": "The answer used markdown image syntax with {{ paintedwolf.offender_count }} visual artifact id(s) as the URL. Bare UUIDs in markdown are not resolved — that renders as a broken image."
     },
     "PROCESS_NOT_OWNED": {
-      "branch_instruction": "Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user to stop it themselves.",
+      "branch_instruction": "Branch on Code; do not retry with another reference, PID, name, or command for the same process. Ask the user{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to stop it themselves.",
       "category": "policy",
       "emit": "guard:host_process",
       "summary": "The target process was not started by this session."
@@ -2626,7 +2614,7 @@
       "summary": "The structured execution capability request was invalid{% if paintedwolf.rejection_reason %} — {{ paintedwolf.rejection_reason }}{% endif %}{% if paintedwolf.rejection_field %} (field {{ paintedwolf.rejection_field }}){% endif %}{% if paintedwolf.capability %} ({{ paintedwolf.capability }}){% endif %}."
     },
     "SANDBOX_CONTROL_PLANE_DENIED": {
-      "branch_instruction": "Ask the person to export the needed content or change the app settings.",
+      "branch_instruction": "Ask the person{% if paintedwolf.worker_leg %} through your coordinator{% endif %} to export the needed content or change the app settings.",
       "category": "control-plane",
       "emit": "guard:sandbox_control_plane",
       "summary": "This operation would reach the app's own state through {{ paintedwolf.path }}."
@@ -3091,7 +3079,7 @@
       "summary": "Variable `${{ paintedwolf.unset_variable }}` is unset{% if paintedwolf.prefix_assignment_unseen %} when this command's arguments expand{% endif %}."
     },
     "SECURITY_DISABLED": {
-      "branch_instruction": "Branch on Code; enable Security scanners in Settings before retrying scan tools",
+      "branch_instruction": "Branch on Code; retry scan tools only after the user enables Security scanners in Settings",
       "category": "recoverable",
       "emit": "guard:security",
       "summary": "Security scanners are disabled for this device."
@@ -3784,13 +3772,13 @@
       "branch_instruction": "Branch on Code VIDEO_UNDECODABLE; view a re-encoded file",
       "category": "recoverable",
       "emit": "guard:view_video",
-      "summary": "{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} could not draw frames from {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %}."
     },
     "VIDEO_WINDOW_INVALID": {
       "branch_instruction": "Branch on Code VIDEO_WINDOW_INVALID; correct the times, window, or crop",
       "category": "recoverable",
       "emit": "guard:view_video",
-      "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have{% if paintedwolf.rejection_reason %} ({{ paintedwolf.rejection_reason }}){% endif %}."
+      "summary": "{{ tool }} was asked for a part of {% if paintedwolf.path %}{{ paintedwolf.path }}{% else %}the video{% endif %} that it does not have."
     },
     "WAIT_CONDITION_NOT_ALLOWED": {
       "branch_instruction": "Do not poll through an unrelated tool",
@@ -3980,6 +3968,10 @@
       "category": "recoverable",
       "emit": "guard:instruct_worker",
       "summary": "No worker in this session has that name."
+    },
+    "WORKER_PROGRAMS_LEFT_RUNNING": {
+      "category": "recoverable",
+      "summary": "A program this worker started may still be running, because the host could not stop it. The worker's folder is kept until that program has ended."
     },
     "WORKER_REPORT_REQUIRED": {
       "branch_instruction": "Reuse completed work and its evidence.",

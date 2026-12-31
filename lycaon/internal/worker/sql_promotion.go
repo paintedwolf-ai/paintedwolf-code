@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,15 +43,8 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			if err := setWorkerMergeStatus(ctx, q, jobID, worker.MergeStatus, update.Status); err != nil {
 				return err
 			}
-			if err := disposeWorkerRound(ctx, q, jobID, update.Status, ""); err != nil {
+			if err := settleMergedRound(ctx, q, worker, update.Status); err != nil {
 				return err
-			}
-			if mergeStatusTerminal(update.Status) && worker.ParentSessionID.Valid {
-				if err := q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{
-					SessionID: worker.ParentSessionID, Agent: jobID,
-				}); err != nil {
-					return err
-				}
 			}
 			if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil {
 				return err
@@ -77,6 +71,49 @@ func setWorkerMergeStatus(ctx context.Context, q *db.Queries, jobID string, stor
 		return fmt.Errorf("worker %s not found for merge status update", jobID)
 	}
 	return nil
+}
+
+// settleMergedRound carries a new merge status of a job to its worker's result
+// and to the reservations its changes held.
+func settleMergedRound(ctx context.Context, q *db.Queries, job db.WorkerJobs, status api.WorkerMergeStatus) error {
+	if err := disposeWorkerRound(ctx, q, job.ID, status, ""); err != nil {
+		return err
+	}
+	if !mergeStatusTerminal(status) || !job.ParentSessionID.Valid {
+		return nil
+	}
+	return q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{SessionID: job.ParentSessionID, Agent: job.ID})
+}
+
+// DiscardUnreadable gives up the changes of an ended job that cannot be read.
+// It refuses a job that can be read again or whose changes are decided.
+func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		row, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		job, _, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, tx, row))
+		if err != nil {
+			return err
+		}
+		if !job.HasUnreadableChange() {
+			return fmt.Errorf("worker job %s has no unreadable changes to discard", jobID)
+		}
+		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: jobID,
+		}); err != nil {
+			return err
+		}
+		if err := settleMergedRound(ctx, q, row, api.WorkerMergeStatusOrphaned); err != nil {
+			return err
+		}
+		// Damage outside the merge status outlives the discard and has no event.
+		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil && !db.IsDamaged(err) {
+			return err
+		}
+		return nil
+	})
 }
 
 // WorkerBusy reports whether the job's worker has a later round that has not settled.
@@ -155,7 +192,7 @@ func (s *SQLStore) CommitPromotion(ctx context.Context, jobID, claimToken string
 		case !db.IsNoRows(lookupErr):
 			return lookupErr
 		default:
-			if err := insertLandedChangeTx(ctx, q, plan); err != nil {
+			if err := insertLandedChangeTx(ctx, tx, plan); err != nil {
 				return err
 			}
 		}
@@ -269,8 +306,8 @@ func mergeStatusTerminal(status api.WorkerMergeStatus) bool {
 
 // disposeWorkerRound records on a worker round's result what a merge status
 // did to its changes. Rejecting a result accounts for it, since its
-// deliverable stays open; a landing does not, and an orphaned stacked result
-// lost its changes with its parent. Jobs that run no worker round are
+// deliverable stays open; a landing does not, and an orphaned result lost its
+// changes with the result it was built on, or with its folder. Jobs that run no worker round are
 // untouched.
 func disposeWorkerRound(ctx context.Context, q *db.Queries, jobID string, status api.WorkerMergeStatus, landedChangeID string) error {
 	now := db.NullString(timelayout.Format(time.Now().UTC()))

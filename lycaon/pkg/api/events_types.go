@@ -144,6 +144,7 @@ type BackgroundProcessTerminationReason string
 const (
 	BackgroundProcessTerminationReasonExited          BackgroundProcessTerminationReason = "exited"
 	BackgroundProcessTerminationReasonTimedOut        BackgroundProcessTerminationReason = "timed_out"
+	BackgroundProcessTerminationReasonStopped         BackgroundProcessTerminationReason = "stopped"
 	BackgroundProcessTerminationReasonStoppedByAgent  BackgroundProcessTerminationReason = "stopped_by_agent"
 	BackgroundProcessTerminationReasonStoppedByUser   BackgroundProcessTerminationReason = "stopped_by_user"
 	BackgroundProcessTerminationReasonChatDeleted     BackgroundProcessTerminationReason = "chat_deleted"

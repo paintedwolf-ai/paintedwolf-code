@@ -61,7 +61,7 @@ func TestNudgeOnManifestReenterLegFinished(t *testing.T) {
 		t.Fatalf("nudges = %+v want 1", n.nudges)
 	}
 	got := n.nudges[0]
-	if got.sessionID != "sess-1" || got.wake != anchor.LegFinished || got.inform != anchor.LegFinished || got.legID != "leg:sess-1" {
-		t.Fatalf("nudge = %+v, want session=sess-1 wake=%s inform=%s legID=leg:sess-1", got, anchor.LegFinished, anchor.LegFinished)
+	if got.sessionID != "sess-1" || got.wake != anchor.LegFinished || got.inform != "" || got.legID != "leg:sess-1" {
+		t.Fatalf("nudge = %+v, want session=sess-1 wake=%s, no guidance of its own and legID=leg:sess-1", got, anchor.LegFinished)
 	}
 }

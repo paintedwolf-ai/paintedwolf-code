@@ -98,19 +98,22 @@ func checkClaimBlock(
 	resolveNamed func(string) (toolvocabtest.ActorAuthority, error),
 	checkBackticks bool,
 ) []string {
-	var memoKey string
+	// The memo keeps a digest: its keys spell out whole authorities.
+	var memoKey [sha256.Size]byte
+	memoized := false
 	if auth.Digest != "" && followup == nil && nextTurn == nil {
 		sum := sha256.Sum256([]byte(text))
 		rev := ""
 		if s.Catalog != nil {
 			rev = s.Catalog.Revision
 		}
-		memoKey = fmt.Sprintf(
+		memoKey = sha256.Sum256(fmt.Appendf(nil,
 			"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%t|%t|%t",
 			hex.EncodeToString(sum[:]), s.Site, rev, semanticClaimAuthorityKey(auth),
 			labelMemoClass(label), mode, posture, subject.Kind, subject.Modality, subject.AgentID, subject.Writes,
 			checkBackticks, resolveNamed != nil,
-		)
+		))
+		memoized = true
 		if cached, ok := claimEvalMemo.Load(memoKey); ok {
 			res := cached.(memoizedClaimResult)
 			return formatClaimViolations(label, text, res.viols, res.diags)
@@ -136,7 +139,7 @@ func checkClaimBlock(
 	if checkBackticks && s.Vocab != nil && !isAuthoringMetaDoc(label) {
 		diags = s.Vocab.CheckProse(label, text)
 	}
-	if memoKey != "" {
+	if memoized {
 		claimEvalMemo.Store(memoKey, memoizedClaimResult{viols: viols, diags: diags})
 	}
 	return formatClaimViolations(label, text, viols, diags)
@@ -187,6 +190,19 @@ func informKickIDs(reg *anchor.Registry, prefix string, extra ...string) []strin
 			continue
 		}
 		if strings.HasPrefix(b.Render, prefix) || slices.Contains(extra, b.Render) {
+			ids = append(ids, b.Render)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// workerKickIDs lists the notices a worker reads: its own, and each session
+// notice whose binding limits it to no surface.
+func workerKickIDs(reg *anchor.Registry) []string {
+	ids := informKickIDs(reg, "worker-")
+	for _, b := range reg.AllInform() {
+		if b != nil && b.IsInform() && strings.HasPrefix(b.Render, "coordinator-") && b.Selector.Surface == "" && !slices.Contains(ids, b.Render) {
 			ids = append(ids, b.Render)
 		}
 	}
@@ -247,6 +263,7 @@ func closeoutTurnReader(st hoststate.CoordinatorState, worker bool) (prompts.Rea
 		RootCount:             st.RootCount,
 		HasGit:                st.HasGit,
 		HasAnyGitRoot:         st.HasAnyGitRoot,
+		WorkerLeg:             worker,
 		WebSearch:             st.WebSearch,
 		CommandExternalHidden: st.CommandExternalHidden,
 		SessionScratchDir:     st.SessionScratchDir,
@@ -271,6 +288,7 @@ func workerCloseoutReader(ws hoststate.WorkerState) (prompts.Reader, error) {
 		HasGit:                ws.HasGit,
 		HasAnyGitRoot:         ws.HasAnyGitRoot,
 		OnWorkerBranch:        ws.OnWorkerBranch,
+		WorkerLeg:             true,
 		WebSearch:             ws.WebSearch,
 		CommandExternalHidden: ws.CommandExternalHidden,
 	}, prompts.TurnProjection{

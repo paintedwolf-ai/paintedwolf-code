@@ -101,6 +101,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	store.Ignores.SecretIgnores = deps.ScanIgnores
 
 	coord := scan.NewCoordinator(store, deps.GitMgr, deps.Snapshots)
+	coord.OnEnded = deps.OnScanDone
 	if deps.Settings != nil {
 		coord.Settings = deps.Settings.SecurityScanners
 	}

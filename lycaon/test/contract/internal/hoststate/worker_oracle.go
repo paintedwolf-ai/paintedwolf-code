@@ -53,7 +53,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		state.AgentID, state.ToolProfile, state.RootCount,
 		state.WebSearch, state.CommandExternalHidden, mcpState, sortedBoolKeys(state.Loaded),
 	)
-	cacheKey += fmt.Sprintf("|python-host=%+v", state.PythonHost)
+	cacheKey += fmt.Sprintf("|python-host=%+v|editor=%t", state.PythonHost, state.EditorTurn)
 	fullKey := fmt.Sprintf(
 		"%s|bv=%s|sec=%t|git=%t/%t|on=%t|appr=%s|scratch=%s|vision=%t",
 		cacheKey, state.BranchView, state.SecondaryRootGit, state.HasGit, state.HasAnyGitRoot,
@@ -93,7 +93,8 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		}
 		offeredMetas, plan := turn.Metas, turn.Plan
 		filter := platform.ToolFilter{ProfileID: state.ToolProfile, ProjectRootCount: state.RootCount, RecordsDatabase: recordsOperand,
-			RecordTopology: recordrelations.Topology{IsWorker: true}}
+			RecordTopology:  recordrelations.Topology{IsWorker: true},
+			RecordWriteMode: recordrelations.WriteModeFor(state.ParentSessionMode == api.SessionModeAsk)}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
 			return TurnAuthority{}, fmt.Errorf("worker Metadata.ProgramReach: %w", rErr)
@@ -163,6 +164,9 @@ func workerFixtureSession(state WorkerState) *api.Session {
 		Posture:         state.Posture,
 		AgentType:       state.AgentID,
 	}
+	if state.EditorTurn {
+		sess.ParentSessionID, sess.AgentType = "", ""
+	}
 	if state.RootCount > 0 {
 		sess.WorkspacePath = workerFixturePrimary
 	}
@@ -183,9 +187,14 @@ func WorkerHostFacts(state WorkerState, profiles []sandbox.ToolProfile, schemas 
 		roots = append(roots, projectroot.RootRef{ID: fmt.Sprintf("r%d", i), Label: "secondary", Variable: "secondary", Path: path})
 		repos[path] = state.SecondaryRootGit
 	}
+	services, err := recordServices()
+	if err != nil {
+		return prompts.HostFacts{}, err
+	}
 	obs := readerfacts.Observation{
 		Session:               workerFixtureSession(state),
 		RecordsDatabase:       recordsOperand,
+		RecordServices:        services,
 		FolderDatabase:        state.RootCount > 0,
 		PythonServices:        state.PythonHost.Services,
 		PythonSource:          state.PythonHost.Source,

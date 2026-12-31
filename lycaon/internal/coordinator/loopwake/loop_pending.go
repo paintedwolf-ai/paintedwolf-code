@@ -21,10 +21,11 @@ type wakeDedupKey struct {
 	attempt int
 	outcome string
 	leaseID string
+	owed    bool
 }
 
 func (k wakeDedupKey) active() bool {
-	return k.jobID != "" || k.leaseID != ""
+	return k.owed || k.jobID != "" || k.leaseID != ""
 }
 
 // pendingLoopWake preserves wake ordering across prompt execution.
@@ -45,11 +46,11 @@ type pendingLoopWake struct {
 	postTurnDrain          bool
 	settlementContinuation bool
 	workflowRelease        bool
-	recoverOwedOnRetry     bool
-	retryEpisode           uint64
 	budgeted               bool              // the wake has used its place in the workflow's budget
 	receiptID              string            // the stored receipt that owes this wake's turn
 	unbegun                int               // how often this wake's turn did not begin
+	owed                   bool              // for the session's open result rows; one turn shows them all
+	asksOwed               bool              // repeats a question about the open rows that could not be read
 	endsWaitOnly           bool              // a delivered worker outcome that may end a wait but raises no turn
 	recoveredWait          *awaitstore.Lease // a recovered wait on all workers whose state could not be read
 	dedupKey               wakeDedupKey

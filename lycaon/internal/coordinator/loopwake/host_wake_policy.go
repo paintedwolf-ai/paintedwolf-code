@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,6 +48,7 @@ func (l *HostWakePolicy) coordinatorBatchState(ctx context.Context, sessionID st
 	}
 	return batch.Read(vars)
 }
+
 func (l *HostWakePolicy) coordinatorBatchStateStrict(ctx context.Context, sessionID string) (batch.State, error) {
 	if l == nil {
 		return batch.State{Phase: batch.PhasePreDispatch, Seq: 0}, nil
@@ -80,6 +80,9 @@ func (l *HostWakePolicy) dropClosedBatchPendingKicks(ctx context.Context, sessio
 func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActionableInput) (api.WakeReason, error) {
 	if l == nil {
 		return "", nil
+	}
+	if in.Owed {
+		return l.actionabilityReason(ctx, in)
 	}
 	// Always-wake facts bypass worker-idle gating.
 	// Dormant terminal transitions do not start another model turn.
@@ -172,7 +175,7 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if readErr != nil || !proj.Known {
 		return api.WakeReasonLookupFailed, readErr
 	}
-	if proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
+	if workerWakeProjectionAdmissible(proj) {
 		return "", nil
 	}
 	return api.WakeReasonTurnRearm, nil

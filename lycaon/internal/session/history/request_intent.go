@@ -41,7 +41,7 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 		if snap.ViewCurrent {
 			omission.view = snap.View
 		}
-		omission.source = historySpans(snap.Canonical, snap.Earlier)
+		omission.source = newHistorySource(snap.Canonical, snap.Earlier, history)
 	}
 	rows, err := restoreRequestOmissions(ctx, omission, history, rows)
 	if err != nil {
@@ -102,10 +102,10 @@ func restoreRequestOmissions(ctx context.Context, omission requestOmission, sour
 	if len(cuts) == 0 && fallback == nil {
 		return kept, nil
 	}
-	if omission.source == nil {
-		omission.source = historySpans(source, nil)
+	if omission.source.spans == nil {
+		omission.source = newHistorySource(source, nil, source)
 	}
-	intervals := omittedFromSource(omission.source, modelcall.MergeOmissionIntervals(cuts))
+	intervals := omission.source.omitted(modelcall.MergeOmissionIntervals(cuts))
 	notices, err := renderOmissionNoticesForIntervals(ctx, intervals, fallback != nil)
 	if err != nil {
 		return nil, err

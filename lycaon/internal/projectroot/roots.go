@@ -41,8 +41,8 @@ func (root RootRef) PythonVariable() string {
 // DisplayPath renders a ledger (root, relative path) pair in the canonical
 // display spelling for a session: bare off the session's active root,
 // @label-qualified off any other attached root, and unqualified when the root
-// is unknown. A bare path whose first segment starts with "@" is written
-// "./@…" so it cannot read as a label.
+// is unknown. A bare path whose first segment reads as a folder address is
+// written "./…" so it names the file.
 func DisplayPath(roots []RootRef, activeRootID, rootID, rel string) string {
 	for _, root := range roots {
 		if root.ID == rootID && root.Outside {
@@ -61,7 +61,7 @@ func attachedDisplayPath(root RootRef, activeID, rel string) string {
 		rel = "."
 	}
 	if root.ID == activeID || root.Label == "" {
-		if strings.HasPrefix(rel, "@") {
+		if IsFolderAddress(rel) {
 			return "./" + rel
 		}
 		return rel
@@ -208,7 +208,9 @@ func IsUnionDiscoveryPath(path string) bool {
 	return p == "" || p == "." || p == "./"
 }
 
-// ResolveAbs maps a model path to an absolute filesystem path under a project root.
+// ResolveAbs maps a model path to an absolute filesystem path under a project
+// root. @label/path and $variable/path name an attached folder; a $name no
+// folder carries is an ordinary file name.
 func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root RootRef, err error) {
 	if len(roots) == 0 {
 		return "", RootRef{}, ErrNoProjectRoots
@@ -219,6 +221,9 @@ func ResolveAbs(roots []RootRef, activeRootID, path string) (abs string, root Ro
 	raw := path
 	if raw == "" {
 		return "", RootRef{}, ErrNoProjectRoots
+	}
+	if expanded, matched, expandErr := ExpandVariableAddress(roots, raw); matched && expandErr == nil {
+		raw = expanded
 	}
 
 	var rel string

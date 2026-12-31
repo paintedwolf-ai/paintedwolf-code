@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec/internal/procsignal"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -180,9 +181,8 @@ func setupDescendantTree(t *testing.T, workload, exitMode string, detach bool) (
 }
 
 // TestPipelineDrainInvariant_NormalExit verifies that an adversarial descendant
-// tree holding output pipes open via slow bytes or /dev/zero is bounded by the
-// 5s drain ceiling, reaps the process group cleanly with no zombies, and unblocks
-// reader goroutines.
+// tree holding output pipes open via slow bytes or /dev/zero ends with its command,
+// leaves no zombies in the process group, and unblocks reader goroutines.
 func TestPipelineDrainInvariant_NormalExit(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -315,7 +315,7 @@ func TestPipelineDrainInvariant_ForegroundCancellation_DetachedDrainCeiling(t *t
 	leaderPid := waitForPIDFile(t, filepath.Join(dir, "leader.pid"))
 	grandchildPid := waitForPIDFile(t, filepath.Join(dir, "grandchild.pid"))
 	if grandchildInc, ok := osprocess.IncarnationOf(grandchildPid); ok {
-		t.Cleanup(func() { _ = osprocess.Signal(grandchildInc, syscall.SIGKILL) })
+		t.Cleanup(func() { _ = procsignal.Signal(grandchildInc, syscall.SIGKILL) })
 	}
 	testutil.WaitFor(t, "detached grandchild writes to held stdout", func() bool {
 		return tw.bytesWritten.Load() > 0
