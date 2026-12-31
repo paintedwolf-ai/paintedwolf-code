@@ -1547,7 +1547,7 @@
       "branch_instruction": "Branch on Code; return the full document from the program",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "The jq program produced no document for {{ paintedwolf.path }}; nothing was written."
+      "summary": "The program produced no document for {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_EDIT_ENCODE": {
       "branch_instruction": "Branch on Code; keep the result representable in the document's format",
@@ -1559,19 +1559,19 @@
       "branch_instruction": "Branch on Code; edit the text directly",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "Rewriting {{ paintedwolf.path }} as {{ paintedwolf.format }} would lose a {{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %}; nothing was written."
+      "summary": "{{ paintedwolf.path }} was not changed: its {{ paintedwolf.format }} text cannot state the result and leave everything else as it is ({{ paintedwolf.kind }}{% if paintedwolf.line %} at line {{ paintedwolf.line }}{% endif %})."
     },
     "JQ_EDIT_RESULT_COUNT": {
       "branch_instruction": "Branch on Code; make the program return one document",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "The jq program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written."
+      "summary": "The program produced {{ paintedwolf.count }} documents from the single document {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_EDIT_STREAM_CAP": {
       "branch_instruction": "Branch on Code; do not retry the same program on this file",
       "category": "recoverable",
       "emit": "guard:jq_edit",
-      "summary": "The jq program produced more than {{ paintedwolf.cap }} documents for {{ paintedwolf.path }}; nothing was written."
+      "summary": "The program produced more than {{ paintedwolf.cap }} documents for {{ paintedwolf.path }}; nothing was written."
     },
     "JQ_FORMAT_INVALID": {
       "branch_instruction": "Branch on Code; use a supported format value",
