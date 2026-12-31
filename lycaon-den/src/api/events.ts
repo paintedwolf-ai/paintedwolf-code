@@ -777,6 +777,9 @@ export function subscribeEvents(
 
   const restart = (cursor: string) => {
     if (closed || !cursor) return;
+    // Do not let an incidental session bootstrap cursor skip over an
+    // unapplied event waiting to replay from the committed prefix.
+    if (applyFailurePending && !applyFailureWithoutCursor) return;
     // Apply buffered events before replacing the stream.
     const beforeFlush = runVersion;
     deliveryQueue.flush();
