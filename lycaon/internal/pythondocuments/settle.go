@@ -218,7 +218,7 @@ func (s *settlement) finish(complete bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for k, n := range a.overlay {
-		inPlace := n.kind != nodeTombstone && n.host != nil && n.lazyHostTarget == nil && !n.materialized && a.canonicalKey(*n.host) == k
+		inPlace := n.kind != nodeTombstone && n.host != nil && n.lazyHostTarget == nil && !n.materialized && a.mounts.canonicalKey(*n.host) == k
 		if gone[n] || complete && !inPlace {
 			delete(a.overlay, k)
 		}

@@ -60,12 +60,6 @@ type settlePlan struct {
 	out      []survivingMutation
 }
 
-func (a *OverlayAdapter) splitTarget(target pythonruntime.CanonicalTarget) (dir CanonicalKey, name string) {
-	key := a.canonicalKey(target)
-	dir = a.canonicalKey(parentTarget(target))
-	return dir, path.Base(key.RelPath)
-}
-
 func (e *planEntry) current() pythonruntime.CanonicalTarget {
 	if e.in == nil {
 		return e.at
@@ -77,7 +71,7 @@ func (e *planEntry) current() pythonruntime.CanonicalTarget {
 }
 
 func (p *settlePlan) placeOf(in *planEntry, target pythonruntime.CanonicalTarget) place {
-	dir, name := p.a.splitTarget(target)
+	dir, name := p.a.mounts.splitTarget(target)
 	if in != nil {
 		return place{in: in, name: name}
 	}
@@ -155,26 +149,26 @@ func (p *settlePlan) collectLocked() {
 	}
 	for _, e := range all {
 		if e.host != nil {
-			byHost[a.canonicalKey(*e.host)] = e
+			byHost[a.mounts.canonicalKey(*e.host)] = e
 		}
 	}
 
 	finals := make(map[place]*planEntry)
 	for _, e := range all {
 		if e.host != nil {
-			dir, _ := a.splitTarget(*e.host)
+			dir, _ := a.mounts.splitTarget(*e.host)
 			e.in, e.at, e.name = byHost[dir], *e.host, path.Base(cleanRelPath(e.host.RelPath))
-			p.used[a.canonicalKey(*e.host)] = true
+			p.used[a.mounts.canonicalKey(*e.host)] = true
 		}
 		if e.removed {
 			e.work = true
 			continue
 		}
-		dir, _ := a.splitTarget(e.final)
+		dir, _ := a.mounts.splitTarget(e.final)
 		e.parent = byKey[dir]
-		p.used[a.canonicalKey(e.final)] = true
+		p.used[a.mounts.canonicalKey(e.final)] = true
 		if e.host != nil {
-			from, _ := a.splitTarget(*e.host)
+			from, _ := a.mounts.splitTarget(*e.host)
 			sameFolder := e.in == e.parent && (e.in != nil || from == dir)
 			e.move = !sameFolder || e.name != path.Base(cleanRelPath(e.final.RelPath))
 		}
@@ -317,7 +311,7 @@ func (p *settlePlan) publish(e *planEntry) {
 	default:
 		m.op, m.target = pythonruntime.WorkspaceCreate, e.final
 	}
-	m.key = p.a.canonicalKey(m.target)
+	m.key = p.a.mounts.canonicalKey(m.target)
 	if e.host != nil {
 		m.addParent(e.in)
 		if !e.removed && p.occupied[p.finalPlace(e)] == e {
@@ -409,7 +403,7 @@ func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonru
 	for attempt := 1; attempt <= 1000; attempt++ {
 		cand := dir
 		cand.RelPath = path.Join(dir.RelPath, ".pw-swap-"+base+"-"+strconv.Itoa(attempt))
-		key := a.canonicalKey(cand)
+		key := a.mounts.canonicalKey(cand)
 		if used[key] {
 			continue
 		}
