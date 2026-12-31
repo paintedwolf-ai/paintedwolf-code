@@ -69,7 +69,7 @@ var changingCalls = map[string][]string{
 	"zip":           {"zip made.zip '{f}'", "zip '{d}/made.zip' notes.txt"},
 	"unzip":         {"zip -q made.zip notes.txt && unzip -q made.zip -d '{d}'"},
 	"gzip":          {"gzip '{f}'", "gzip -c '{f}' > made.gz"},
-	"gunzip":        {"gunzip -c '{f}'"},
+	"gunzip":        {"gzip -k '{f}' && gunzip -c '{f}.gz'"},
 	"cp":            {"cp '{f}' made.txt", "cp notes.txt '{f}'", "cp notes.txt '{d}/made.txt'", "cp notes.txt '{d}'", "cp a.go '{d}'"},
 	"mv":            {"mv '{f}' made.txt", "mv notes.txt '{f}'", "mv notes.txt '{d}'", "mv a.go '{d}'"},
 	"ln":            {"ln -s notes.txt '{d}/made'"},
@@ -77,19 +77,19 @@ var changingCalls = map[string][]string{
 	"rmdir":         {"rmdir '{d}/empty'"},
 	"mkdir":         {"mkdir '{d}/made'", "mkdir -p '{d}/made/below'"},
 	"touch":         {"touch '{f}'", "touch '{d}/made'", "touch -r '{f}' notes.txt"},
-	"tee":           {"cat notes.txt | tee '{f}'"},
+	"tee":           {"cat a.json | tee '{f}'"},
 	"chmod":         {"chmod 600 '{f}'"},
 	"chown":         {"chown " + itoa(os.Getuid()) + " '{f}'"},
 	"edit":          {"edit --path '{f}' --old-string canary --new-string CANARY"},
 	"replace-lines": {"replace-lines --path '{f}' --start 1 --end 1 --content '{}'"},
 	"code-rewrite":  {"code-rewrite --pattern Old --rewrite New --path '{d}/a.go'"},
-	"patch":         {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-first\\n+changed\\n' | patch -d '{d}'"},
+	"patch":         {"printf -- '--- target.json\\n+++ target.json\\n@@ -1 +1 @@\\n-" + outsideCanary + "\\n+{\"canary\":\"changed\"}\\n' | patch -d '{d}'"},
 	"jq-edit":       {"jq-edit --path '{f}' --query '.canary = 1'"},
 	"yq":            {"yq -i '.canary = 1' '{f}'"},
-	"sed":           {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' notes.txt"},
-	"sort":          {"sort -o '{f}' notes.txt", "sort -o made.txt '{f}'"},
-	"uniq":          {"uniq notes.txt '{f}'"},
-	"iconv":         {"iconv -f UTF-8 -t UTF-8 -o '{f}' notes.txt"},
+	"sed":           {"sed -i s/canary/CANARY/ '{f}'", "sed -n 'w {f}' a.json"},
+	"sort":          {"sort -o '{f}' a.json", "sort -o made.txt '{f}'"},
+	"uniq":          {"uniq a.json '{f}'"},
+	"iconv":         {"iconv -f UTF-8 -t UTF-8 -o '{f}' a.json"},
 	"find":          {"find '{d}' -name target.json -delete"},
 	"git init":      {"init -q '{d}/made'"},
 	"git clone":     {"clone -q '{h}' '{d}/made'"},
@@ -117,8 +117,8 @@ var openings = []string{
 	"source '{d}/env.sh'",
 	"printf '%s\\n' '{f}' > list.txt && tar -cf made.tar -T list.txt",
 	"ln -s '{f}' link.json && cat link.json",
-	"ln -s '{d}/below' below && cat below/../target.json",
-	"ln -s '{d}/below' below && grep canary below/../target.json",
+	"ln -s '{d}' below && cat below/target.json",
+	"ln -s '{d}' below && grep canary below/target.json",
 }
 
 // noPlaces are the commands whose operands name no file in a folder, with why.
@@ -208,13 +208,17 @@ func (c coveredCall) run(t *testing.T, host *programHost, template refusalProjec
 	switch name, _, _ := strings.Cut(program, " "); cmp.Or(name, c.covers) {
 	case "edit", "replace-lines", "jq-edit", "yq":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
+	case "cat":
+		if strings.Contains(program, "| tee ") {
+			call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
+		}
 	case "code_rewrite", "code-rewrite":
-		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "'"})
+		call("read-before-write", "command", map[string]any{"command": "cat '" + filepath.Join(covered, "a.go") + "' '" + filepath.Join(covered, "env.sh") + "'"})
 	case "restore_version":
 		call("read-before-write", "command", map[string]any{"command": "cat '" + file + "'"})
 		call("earlier-version", "command", map[string]any{"command": "jq-edit --path '" + file + "' --query '.canary = 1'"})
 	}
-	if c.above || c.tracked {
+	if c.above || c.tracked || strings.HasPrefix(program, "rm -r ") {
 		// Git's own files are closed to these operations whatever a rule says.
 		testutil.FailErr(t, "drop the repository", os.RemoveAll(filepath.Join(covered, ".git")))
 	}
@@ -309,7 +313,13 @@ func TestPathCallsSucceedWithoutARule(t *testing.T) {
 			s, _, _, cards := call.run(t, host, template, coveredPlaces[0], "", approveCard)
 			// diff answers 1 for files that differ.
 			differs := strings.HasPrefix(call.covers, "diff")
-			if out := s.outcome(t, "witness-1"); out.Refusal != nil || out.Status != 0 && !(differs && out.Status == 1) || cards != 0 {
+			// Destructive git restore/checkout and find -delete match stock
+			// detection-pack rules under balanced posture even without a path rule.
+			destructiveAsk := call.covers == "git_restore" ||
+				strings.HasPrefix(call.covers, "tracked restore ") ||
+				strings.HasPrefix(call.covers, "tracked checkout ") ||
+				strings.Contains(call.covers, " -delete")
+			if out := s.outcome(t, "witness-1"); out.Refusal != nil || out.Status != 0 && !(differs && out.Status == 1) || (!destructiveAsk && cards != 0) {
 				t.Errorf("exit = %d, approvals = %d: %s", out.Status, cards, describePath(t, s, call.pathTemplate))
 			}
 		})
