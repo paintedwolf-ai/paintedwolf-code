@@ -801,7 +801,24 @@ describe("dispatchKeyboardEvent", () => {
     setAskSendArmed(true, claimA, (target) => target instanceof Node && dockA.contains(target), sendA);
     setAskSendArmed(true, claimB, (target) => target instanceof Node && dockB.contains(target), sendB);
 
-    // Cleanup of claimA does not disarm claimB.
+    // While both owners exist, each routes Enter only to its own submit handler.
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioA }))
+        .handled,
+    ).toBe(true);
+    expect(sendA).toHaveBeenCalledTimes(1);
+    expect(sendB).not.toHaveBeenCalled();
+
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioB }))
+        .handled,
+    ).toBe(true);
+    expect(sendA).toHaveBeenCalledTimes(1);
+    expect(sendB).toHaveBeenCalledTimes(1);
+
+    // Removing the first owner (claimA) leaves the second owner (claimB) active.
+    sendA.mockClear();
+    sendB.mockClear();
     setAskSendArmed(false, claimA);
     expect(
       dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioA }))
@@ -814,7 +831,24 @@ describe("dispatchKeyboardEvent", () => {
     ).toBe(true);
     expect(sendB).toHaveBeenCalledOnce();
 
+    // Reverse order: re-arm both, then remove claimB first; claimA remains active.
+    sendA.mockClear();
+    sendB.mockClear();
+    setAskSendArmed(true, claimA, (target) => target instanceof Node && dockA.contains(target), sendA);
+    setAskSendArmed(true, claimB, (target) => target instanceof Node && dockB.contains(target), sendB);
     setAskSendArmed(false, claimB);
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioB }))
+        .handled,
+    ).toBe(false);
+    expect(sendB).not.toHaveBeenCalled();
+    expect(
+      dispatchKeyboardEvent(evt({ key: "Enter", code: "Enter", target: radioA }))
+        .handled,
+    ).toBe(true);
+    expect(sendA).toHaveBeenCalledOnce();
+
+    setAskSendArmed(false, claimA);
     dockA.remove();
     dockB.remove();
   });
