@@ -176,6 +176,11 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	}
 }
 
+// passedCheck is a submitted program that is the check itself, and passed.
+func passedCheck(source string) CheckRun {
+	return CheckRun{Text: source, SourceUnitID: "submitted", UnitText: source, Verdict: api.SourceVerdictPassed}
+}
+
 func seedMatchedChildForTest(
 	t *testing.T,
 	storeDB db.Handle,
@@ -261,7 +266,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-other",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &binding, crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Status: 0})
+	_, err = settler.SettleProgram(t.Context(), &binding, crossTC, TerminalOutcome{ProgramID: "prog-cross", State: "completed", Check: passedCheck("tox -e full")})
 	testutil.FailErr(t, "settle cross-intent run", err)
 	snap, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after cross-intent", err)
@@ -310,7 +315,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &fcBinding, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Status: 0})
+	_, err = settler.SettleProgram(t.Context(), &fcBinding, fcTC, TerminalOutcome{ProgramID: "prog-failclosed", State: "completed", Check: passedCheck(checkerSrc)})
 	testutil.FailErr(t, "settle fail-closed run", err)
 	snapFC, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after fail-closed", err)
@@ -335,7 +340,7 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &posBinding, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Status: 0})
+	_, err = settler.SettleProgram(t.Context(), &posBinding, posTC, TerminalOutcome{ProgramID: "prog-pos", State: "completed", Check: passedCheck(checkerSrc)})
 	testutil.FailErr(t, "settle positive control run", err)
 	snapPos, err := store.Snapshot(t.Context(), "sess-1")
 	testutil.FailErr(t, "reload progress after positive control", err)
@@ -421,7 +426,7 @@ func TestSettlementProvisionalAndAuthoritativeOrdering(t *testing.T) {
 			SourceRevision: liveRev, SourceRootDigest: liveRoot, UserIntentID: "turn-1",
 		},
 	}
-	_, err = settler.SettleProgram(t.Context(), &interleaveBinding, interleaveTC, TerminalOutcome{ProgramID: "prog-interleave", State: "completed", Status: 0})
+	_, err = settler.SettleProgram(t.Context(), &interleaveBinding, interleaveTC, TerminalOutcome{ProgramID: "prog-interleave", State: "completed", Check: passedCheck(checkerSrc)})
 	testutil.FailErr(t, "authoritative settle after gap", err)
 
 	afterSettlements, err := bindings.ListVerificationSettlements(t.Context(), "sess-1")
