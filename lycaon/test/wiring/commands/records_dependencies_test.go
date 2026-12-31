@@ -62,7 +62,7 @@ func TestDependencyFindingsReachTheCodeThatUsesThem(t *testing.T) {
  "":{"dependencies":{"short":"npm:long@1.0.0"}},
  "node_modules/short":{"name":"long","version":"1.0.0","dependencies":{"leaf":"1.0.0"}},
  "node_modules/leaf":{"version":"1.0.0"}}}`,
-		"alias/use.js": "import { call } from 'short';\nfunction run() { call(); }\n",
+		"alias/use.js":    "import { call } from 'short';\nfunction run() { call(); }\n",
 		"pn/package.json": `{"dependencies":{"other":"npm:long@1.0.0"}}`,
 		"pn/pnpm-lock.yaml": `lockfileVersion: '9.0'
 importers:
