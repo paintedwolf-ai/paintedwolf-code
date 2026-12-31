@@ -112,7 +112,7 @@ func TestUnrecordedVerificationEndMatchesTasksAndDetails(t *testing.T) {
 			Guards: settledGuards(),
 		}
 		var readErr error
-		if tasks, readErr = questionrelations.ReadTasks(t.Context(), rc, recordrelations.Request{}); readErr != nil {
+		if tasks, _, readErr = questionrelations.ReadTasks(t.Context(), rc, recordrelations.Request{}); readErr != nil {
 			return readErr
 		}
 		details, readErr = questionrelations.ReadVerificationDetails(t.Context(), rc, recordrelations.Request{})
