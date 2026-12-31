@@ -46,6 +46,8 @@ func preserveInterruptedWorkingStorage(
 type salvagedWork struct {
 	paths        []layeredfs.QualifiedPath
 	op           string
+	linked       []layeredfs.QualifiedPath
+	unkept       []layeredfs.QualifiedPath
 	unknownScope bool
 	bytes        int64
 }
@@ -94,6 +96,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	}
 	rec.FormatVersion, rec.ID, rec.QuarantineDir, rec.CreatedAt = FormatVersion, id, quarantineDir, time.Now().UTC()
 	rec.InterruptedOp, rec.AffectedPaths, rec.UnknownScope = work.op, work.paths, work.unknownScope
+	rec.LinkedPaths, rec.UnkeptPaths = work.linked, work.unkept
 	if err := upsertInventoryLocked(c, InventoryEntry{
 		ID:           "inv-interrupted-" + id,
 		Bucket:       BucketInterruptedWorkingData,

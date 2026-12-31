@@ -14,7 +14,8 @@ import (
 
 const (
 	// changedFilesDirName holds a materialized worker's changed paths inside its quarantine, by
-	// root id and root-relative path. A path recorded as affected with nothing here was deleted.
+	// root id and root-relative path. An affected path with nothing here was deleted, unless the
+	// record names it as unkept.
 	changedFilesDirName = "changed"
 	// wholeTreeDirName holds a whole tree whose changes could not be listed.
 	wholeTreeDirName = "tree"
@@ -48,9 +49,7 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workerID, viewID, diag string,
 			if file.Source == "" {
 				continue
 			}
-			written, err := retainEntry(c, &room, file.Source, staging, filepath.Join(changedFilesDirName, rel))
-			work.bytes += written
-			if err != nil {
+			if err := retainEntry(c, &room, &work, file.Path, file.Source, staging, filepath.Join(changedFilesDirName, rel)); err != nil {
 				return work, err
 			}
 		}
@@ -86,36 +85,42 @@ func (c *Coordinator) PreserveWholeWorkingTree(workerID, viewID, diag, tree stri
 				}
 				return os.MkdirAll(filepath.Join(staging, target), 0o700)
 			}
-			written, err := retainEntry(c, &room, path, staging, target)
-			work.bytes += written
-			return err
+			return retainEntry(c, &room, &work, layeredfs.QualifiedPath{Rel: filepath.ToSlash(rel)}, path, staging, target)
 		})
 		return work, err
 	})
 }
 
-// retainEntry keeps what a worker can have left at the path. A directory or special file has
-// no bytes of its own: a changed directory's children are entries themselves.
-func retainEntry(c *Coordinator, room *copyRoom, src, staging, rel string) (int64, error) {
+// retainEntry keeps what a worker can have left at the path and notes in work how it was kept. A
+// directory is kept as a directory only: its changed children are entries themselves.
+func retainEntry(c *Coordinator, room *copyRoom, work *salvagedWork, path layeredfs.QualifiedPath, src, staging, rel string) error {
 	info, err := os.Lstat(src)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	switch {
 	case info.Mode()&fs.ModeSymlink != 0:
 		link, err := os.Readlink(src)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(staging, rel)), 0o700); err != nil {
-			return 0, err
+			return err
 		}
 		_, err = fseffect.Link(fseffect.LinkRequest{Location: fseffect.Location{Root: staging, Rel: rel}, Target: link})
-		return 0, err
+		return err
 	case info.Mode().IsRegular():
-		return retainRegularFile(c, room, src, staging, rel, info)
+		written, linked, err := retainRegularFile(c, room, src, staging, rel, info)
+		work.bytes += written
+		if linked {
+			work.linked = append(work.linked, path)
+		}
+		return err
+	case info.IsDir():
+		return os.MkdirAll(filepath.Join(staging, rel), 0o700)
 	default:
-		return 0, nil
+		work.unkept = append(work.unkept, path)
+		return nil
 	}
 }
 
@@ -157,28 +162,28 @@ func (r *copyRoom) take(size int64) bool {
 }
 
 // retainRegularFile copies, so a later write to the working file cannot change the retained record. A
-// full disk or an unreadable file must not stop a cancel. There the record links the file instead,
-// which needs neither room nor read permission but shares any later write in place.
-func retainRegularFile(c *Coordinator, room *copyRoom, src, staging, rel string, info fs.FileInfo) (int64, error) {
+// full disk or an unreadable file must not stop a cancel. There it links the file and reports linked: that
+// needs neither room nor read permission but shares any later write in place.
+func retainRegularFile(c *Coordinator, room *copyRoom, src, staging, rel string, info fs.FileInfo) (size int64, linked bool, err error) {
 	copyErr := error(syscall.ENOSPC)
 	if room.take(info.Size()) {
 		var written int64
 		written, copyErr = copyRetainedFile(c, src, staging, rel, info)
 		if copyErr == nil || !copyImpossible(copyErr) {
-			return written, copyErr
+			return written, false, copyErr
 		}
 		// What a failed copy wrote holds the name the link needs.
 		if err := os.Remove(filepath.Join(staging, rel)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, errors.Join(copyErr, err)
+			return 0, false, errors.Join(copyErr, err)
 		}
 	}
 	if err := injectFault(c, PhaseRelease, "link_changed_file"); err != nil {
-		return 0, errors.Join(copyErr, err)
+		return 0, false, errors.Join(copyErr, err)
 	}
 	if err := fseffect.LinkIntoStaging(fseffect.PathLocation(src), fseffect.Location{Root: staging, Rel: rel}); err != nil {
-		return 0, errors.Join(copyErr, err)
+		return 0, false, errors.Join(copyErr, err)
 	}
-	return info.Size(), nil
+	return info.Size(), true, nil
 }
 
 // copyImpossible reports a full disk or a file that cannot be read.
