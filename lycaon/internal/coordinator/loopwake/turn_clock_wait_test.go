@@ -190,7 +190,7 @@ func waitSources() []waitSource {
 			},
 			resolve: func(t *testing.T, s *clockedSession) {
 				parked, _ := programs.Load(s.id)
-				parked.(tools.ParkedProgram).Settle(t.Context(), `{"state":"completed","status":0}`, nil)
+				parked.(tools.ParkedProgram).Settle(t.Context(), `{"state":"completed","status":0}`, nil, nil)
 			},
 		},
 		{

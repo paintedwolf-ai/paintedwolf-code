@@ -303,7 +303,7 @@ func TestInterruptedProgramSettlesOnceAsInterruptedAfterSettleFailure(t *testing
 	_, err = f.database.ExecContext(ctx, `DROP TRIGGER fail_wait_lease_update`)
 	testutil.FailErr(t, "drop fail trigger", err)
 
-	call.parked.Settle(ctx, "completed-after-interrupt", nil)
+	call.parked.Settle(ctx, "completed-after-interrupt", nil, nil)
 	pass(t, f)
 
 	status, winner := f.lease(t, leaseID)
@@ -523,7 +523,7 @@ func TestUnsettledCompletionDeliveredToInterruptingUserTurnWithoutSecondTurn(t *
 		`)
 		testutil.FailErr(t, "create fail trigger", err)
 
-		call.parked.Settle(ctx, "completed-result", nil)
+		call.parked.Settle(ctx, "completed-result", nil, nil)
 		status, _ := f.lease(t, leaseID)
 		if status != "armed" {
 			t.Fatalf("lease status after failed completion save = %q, want armed", status)
@@ -616,7 +616,7 @@ func TestTimerInterruptedProgramWakesOnceWhileItsEndingIsHeld(t *testing.T) {
 		testutil.FailErr(t, "drop fail trigger", err)
 
 		// The program's own end comes too late to change how its wait ended.
-		call.parked.Settle(ctx, "late-completion", nil)
+		call.parked.Settle(ctx, "late-completion", nil, nil)
 		synctest.Wait()
 
 		// Recording the interruption must not wake the session a second time.
@@ -670,7 +670,7 @@ func TestParkedProgramSelfCompletionRetriesAfterSettleFailure(t *testing.T) {
 		`)
 		testutil.FailErr(t, "create fail trigger", err)
 
-		call.parked.Settle(ctx, "completed-result", nil)
+		call.parked.Settle(ctx, "completed-result", nil, nil)
 		synctest.Wait()
 
 		status, _ := f.lease(t, leaseID)
@@ -746,7 +746,7 @@ func TestFailedLeaseLookupTimerMatchesDeadlineOnlyAndSkipsNewerWaits(t *testing.
 		t.Fatalf("newer parked program lease status = %q, want armed", status)
 	}
 
-	call.parked.Settle(ctx, "done", nil)
+	call.parked.Settle(ctx, "done", nil, nil)
 
 	// 4. An active wait with the same deadline as the timer is settled and wakes.
 	matchingLease, err := f.store.Arm(ctx, awaitstore.Lease{

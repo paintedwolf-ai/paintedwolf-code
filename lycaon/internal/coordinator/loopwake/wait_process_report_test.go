@@ -137,7 +137,7 @@ func TestTimedProcessWaitReturnsPublishedFailure(t *testing.T) {
 		t.Fatalf("terminal failure was lost: %+v", result)
 	}
 	var shownIDs []string
-	for _, end := range shown.RecordDeliveries.Ends {
+	for _, end := range shown.ShownEnds {
 		shownIDs = append(shownIDs, end.SourceID)
 	}
 	if !slices.Equal(shownIDs, result.Conditions[0].Handles) {
@@ -164,7 +164,7 @@ func TestTimedProcessWaitReportsUnavailableHandle(t *testing.T) {
 	testutil.FailErr(t, "wait on unavailable process", err)
 	var result WaitToolResult
 	testutil.FailErr(t, "decode unavailable outcome", json.Unmarshal([]byte(out), &result))
-	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" || len(shown.RecordDeliveries.Ends) != 0 {
-		t.Fatalf("unknown handle presented as completion: %+v, shown %v", result, shown.RecordDeliveries.Ends)
+	if len(result.Conditions) != 1 || result.Conditions[0].Outcome != "unavailable" || len(shown.ShownEnds) != 0 {
+		t.Fatalf("unknown handle presented as completion: %+v, shown %v", result, shown.ShownEnds)
 	}
 }

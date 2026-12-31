@@ -4,11 +4,14 @@ package command_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -89,8 +92,8 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) { tc.Effects.Out = shown }
 	out, err := f.call(t, t.Context(), "external -- /bin/sh -c 'exit 3' &\nwait $!")
 	testutil.FailErr(t, "launch and wait & job", err)
-	if outcome := decodeOutcome(t, out); outcome.Status != 3 || len(shown.RecordDeliveries.Ends) != 1 {
-		t.Fatalf("wait status = %d with shown ends %v, want the job's exit: %s", outcome.Status, shown.RecordDeliveries.Ends, out)
+	if outcome := decodeOutcome(t, out); outcome.Status != 3 || len(shown.ShownEnds) != 1 {
+		t.Fatalf("wait status = %d with shown ends %v, want the job's exit: %s", outcome.Status, shown.ShownEnds, out)
 	}
 
 	f = newProgramFixture(t)
@@ -108,13 +111,13 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 		})
 		testutil.FailErr(t, "read job output", err)
 		var ids []string
-		for _, end := range result.RecordDeliveries.Ends {
+		for _, end := range result.ShownEnds {
 			ids = append(ids, end.SourceID)
 		}
 		return ids
 	}
-	if running := read(); len(running) != 0 || len(started.RecordDeliveries.Ends) != 0 {
-		t.Fatalf("a running job was shown as ended: %v, %v", started.RecordDeliveries.Ends, running)
+	if running := read(); len(running) != 0 || len(started.ShownEnds) != 0 {
+		t.Fatalf("a running job was shown as ended: %v, %v", started.ShownEnds, running)
 	}
 	_, err = f.Background.Lifecycle.Stop(f.Session, handle, bgprocess.TerminationStoppedByUser)
 	testutil.FailErr(t, "stop job", err)
@@ -122,5 +125,47 @@ func TestTheResultThatShowsAJobsEndSaysSo(t *testing.T) {
 	testutil.FailErr(t, "wait for & job", err)
 	if ended := read(); !slices.Equal(ended, []string{handle}) {
 		t.Fatalf("shown ends = %v, want %s", ended, handle)
+	}
+}
+
+// A command that parks says with its own result, not with the parked call's,
+// which jobs' ends it shows, also of a job that ended before the command parked.
+func TestAParkedCommandsResultNamesTheJobEndsItShows(t *testing.T) {
+	f := newProgramFixture(t)
+	clock, parking := programtest.NewManualClock(), newRecordingParking()
+	f.Runtime.Clock, f.Runtime.Parking = clock, parking
+	var call *tools.ToolInvocationOut
+	f.Configure = func(tc *tools.ToolContext) {
+		call = &tools.ToolInvocationOut{}
+		tc.Effects.Out = call
+	}
+	_, err := f.call(t, t.Context(), "external -- /bin/sh -c 'until test -e go; do sleep 0.02; done; exit 3' &")
+	testutil.FailErr(t, "launch & job", err)
+	running := onlyLedgerJob(t, f)
+	_, err = f.call(t, t.Context(), "external -- /bin/sh -c 'exit 0' &")
+	testutil.FailErr(t, "launch the short & job", err)
+	jobs := f.Runtime.Supervisor.Jobs(f.Session, "default")
+	ended, err := jobs.Resolve("%2")
+	testutil.FailErr(t, "resolve the short job", err)
+	_, _, err = f.Background.Lifecycle.Wait(t.Context(), f.Session, ended)
+	testutil.FailErr(t, "wait for the short job", err)
+	done := make(chan callResult, 1)
+	go func() {
+		content, err := f.call(t, t.Context(), "wait %2; wait %1")
+		done <- callResult{content, err}
+	}()
+	testutil.WaitFor(t, "the wait can park", func() bool { return clock.Pending() >= 2 })
+	clock.Advance(toolcontract.ProgramParkThreshold)
+	testutil.FailErr(t, "park the wait", (<-done).err)
+	if ends := call.ShownEnds; len(ends) != 0 {
+		t.Fatalf("the parked call shows %v, which its command's result shows", ends)
+	}
+	parked := <-parking.parked
+	testutil.FailErr(t, "let the job end", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
+	settled := <-parked.settled
+	testutil.FailErr(t, "settle the parked wait", settled.err)
+	if outcome := decodeOutcome(t, settled.result); outcome.Status != 3 ||
+		!slices.Equal(settled.shown, []api.ShownEnd{owedresults.KindProcess.End(ended), owedresults.KindProcess.End(running)}) {
+		t.Fatalf("the wait ended with status %d and shows %v, want the ends of %s and %s", outcome.Status, settled.shown, ended, running)
 	}
 }
