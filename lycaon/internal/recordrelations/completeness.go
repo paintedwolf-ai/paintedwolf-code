@@ -1,9 +1,6 @@
 package recordrelations
 
-import (
-	"fmt"
-	"slices"
-)
+import "fmt"
 
 // IncompleteReason is the closed set of typed reasons a record read was
 // incomplete (status 3).
@@ -46,11 +43,6 @@ var incompleteReasons = []IncompleteReason{
 	ReasonNotCompleted,
 	ReasonNotStarted,
 	ReasonWithheldKind,
-}
-
-// ValidIncompleteReason reports whether r is in the closed reason set.
-func ValidIncompleteReason(r IncompleteReason) bool {
-	return slices.Contains(incompleteReasons, r)
 }
 
 // Allows reports whether a relation with completeness rule c may report reason r.

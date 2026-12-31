@@ -15,27 +15,31 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// changeRefusals names the fact that explains each reason a change to host
-// records is refused for.
-var changeRefusals = map[recordrelations.WriteRefusalReason]string{
-	recordrelations.ReasonWriteKindWithheld:   "change_not_permitted",
-	recordrelations.ReasonOperationDenied:     "change_not_permitted",
-	recordrelations.ReasonReadOnlyRelation:    "change_not_permitted",
-	recordrelations.ReasonReadOnlyMode:        "change_in_ask_mode",
-	recordrelations.ReasonContextNotAllowed:   "change_in_background",
-	recordrelations.ReasonSchemaProtected:     "change_by_schema_object",
-	recordrelations.ReasonConflictClause:      "change_conflict_clause",
-	recordrelations.ReasonFormNotAllowed:      "change_form_refused",
-	recordrelations.ReasonRowsArePermanent:    "change_form_refused",
-	recordrelations.ReasonCheckImmutable:      "change_form_refused",
-	recordrelations.ReasonColumnNotAllowed:    "change_value_refused",
-	recordrelations.ReasonUnknownOperation:    "change_value_refused",
-	recordrelations.ReasonOperationAmbiguous:  "change_value_refused",
-	recordrelations.ReasonInvalidResultsAhead: "change_value_refused",
-	recordrelations.ReasonNotOwnWorker:        "change_row_unknown",
-	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
-	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
-	recordcommits.ReasonStopped:               "change_after_stop",
+// setChangeRefusalFact records the typed fact explaining why a change to host
+// records was refused.
+func setChangeRefusalFact(data map[string]any, reason string) {
+	switch recordrelations.WriteRefusalReason(reason) {
+	case recordrelations.ReasonWriteKindWithheld, recordrelations.ReasonOperationDenied, recordrelations.ReasonReadOnlyRelation:
+		data["change_not_permitted"] = true
+	case recordrelations.ReasonReadOnlyMode:
+		data["change_in_ask_mode"] = true
+	case recordrelations.ReasonContextNotAllowed:
+		data["change_in_background"] = true
+	case recordrelations.ReasonSchemaProtected:
+		data["change_by_schema_object"] = true
+	case recordrelations.ReasonConflictClause:
+		data["change_conflict_clause"] = true
+	case recordrelations.ReasonFormNotAllowed, recordrelations.ReasonRowsArePermanent, recordrelations.ReasonCheckImmutable:
+		data["change_form_refused"] = true
+	case recordrelations.ReasonColumnNotAllowed, recordrelations.ReasonUnknownOperation, recordrelations.ReasonOperationAmbiguous, recordrelations.ReasonInvalidResultsAhead:
+		data["change_value_refused"] = true
+	case recordrelations.ReasonNotOwnWorker, recordrelations.ReasonReferenceNotFound, recordrelations.ReasonWorkerNotFound:
+		data["change_row_unknown"] = true
+	case recordcommits.ReasonStopped:
+		data["change_after_stop"] = true
+	default:
+		data["plan_reason"] = reason
+	}
 }
 
 // DatabaseStop attributes only this invocation. No replay or target is
@@ -151,11 +155,7 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 				data["database_accepts"] = invalid.Accepts
 			}
 			if invalid.Reason != "" {
-				if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
-					data[fact] = true
-				} else {
-					data["plan_reason"] = invalid.Reason
-				}
+				setChangeRefusalFact(data, invalid.Reason)
 			}
 			if invalid.RowID != "" {
 				data["plan_row_id"] = invalid.RowID

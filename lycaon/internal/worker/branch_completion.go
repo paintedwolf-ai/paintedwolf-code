@@ -255,7 +255,10 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, v
 		if err != nil {
 			workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
 		}
-		return keptChanges{changes: changes, checkpointID: id, unsaved: err}
+		kept := KeptCheckpoint(id)
+		kept.changes = changes
+		kept.unsaved = err
+		return kept
 	}
 	return keptChanges{held: b.keepWorkspace(ctx, task)}
 }

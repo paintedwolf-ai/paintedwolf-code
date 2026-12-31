@@ -331,9 +331,7 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 	if a.saved, err = a.findSaved(ctx, c); err != nil {
 		return nil, err
 	}
-	if ref, err := a.checkRecordTargetDDL(tokens); err != nil {
-		return nil, err
-	} else if ref != nil {
+	if ref := a.checkRecordTargetDDL(tokens); ref != nil {
 		return nil, ref
 	}
 	var denied error

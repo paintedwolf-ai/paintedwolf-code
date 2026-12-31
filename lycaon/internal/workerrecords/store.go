@@ -149,14 +149,6 @@ func (s *Store) Within(tx *sql.Tx) *Store {
 	return &Store{handle: s.handle, tx: tx, q: s.q.WithTx(tx), now: s.now, frameCache: newRoundFrameCache(MaxCachedRoundFrames)}
 }
 
-// transact runs fn in the bound transaction, or in one of its own.
-func (s *Store) transact(ctx context.Context, fn func(q *db.Queries, tx *sql.Tx) error) error {
-	if s.tx != nil {
-		return fn(s.q, s.tx)
-	}
-	return db.InTx(ctx, s.handle, s.q, nil, fn)
-}
-
 func (s *Store) stamp() string { return timelayout.Format(s.now()) }
 
 func (a Actor) check() error {

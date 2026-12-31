@@ -215,22 +215,6 @@ func buildComposedApprovalRaise(
 	}
 }
 
-func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
-	if final == nil {
-		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	}
-	switch final.Status {
-	case api.CheckpointStatusRejected, api.CheckpointStatusApproved:
-		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
-	case api.CheckpointStatusExpired:
-		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
-	case api.CheckpointStatusCanceled:
-		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
-	default:
-		return fmt.Errorf("approval decision unresolved: %s", final.Status)
-	}
-}
-
 func collectPreInvokeApprovals(
 	e *Executor,
 	ctx context.Context,

@@ -28,11 +28,11 @@ type workerRequests interface {
 	WorkerRequestReader(ctx context.Context, parentID, childSessionID, agentType string) (prompts.Reader, error)
 }
 
-func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.ToolContext, agentType string, brief wire.WorkerTaskCharter, task *wire.WorkerTask, review *reviewcoverage.Binding) (string, error) {
+func (b *serveBuilder) composeWorkerAssignment(ctx context.Context, tctx tools.ToolContext, agentType string, brief wire.WorkerTaskCharter, task *wire.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 	if b.sessions == nil || b.sessions.Manager == nil {
 		return "", fmt.Errorf("worker assignment: session host not configured")
 	}
-	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, brief, task, review)
+	return composeWorkerTaskAssignment(ctx, b.storage, b.workflows, b.scanning, b.boards, b.workerRuntime, b.sessions.Manager.Workers, tctx, agentType, brief, task)
 }
 
 func composeWorkerTaskAssignment(
@@ -47,7 +47,6 @@ func composeWorkerTaskAssignment(
 	agentType string,
 	brief wire.WorkerTaskCharter,
 	task *wire.WorkerTask,
-	review *reviewcoverage.Binding,
 ) (string, error) {
 	msgs, err := storage.Sessions.Transcript.GetMessages(ctx, tctx.Identity.SessionID)
 	if err != nil {
