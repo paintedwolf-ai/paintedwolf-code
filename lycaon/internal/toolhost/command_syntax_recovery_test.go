@@ -243,7 +243,7 @@ func TestThePythonWriteCheckComparesAnOpenFileWithItsUnsavedText(t *testing.T) {
 				},
 			}
 			roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
-			review := reviewPythonFiles(tc, native.NewPythonMutationDoor(tc, roots), newEditorDocumentsBridge(t.Context(), tc, roots))
+			review := reviewPythonFiles(tc, native.NewPythonMutationDoor(tc, roots), newEditorDocumentsBridge(t.Context(), tc, roots), newPythonProtectedPaths(tc))
 			_, err := review(t.Context(), []pythondocuments.StagedFileMutation{{
 				Operation:    pythonruntime.WorkspaceWrite,
 				Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "a.py"},
