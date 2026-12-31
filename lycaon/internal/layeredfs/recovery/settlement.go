@@ -64,12 +64,16 @@ func reconcileRecordedMount(ctx context.Context, c *Coordinator, ident MountIden
 	return rec, nil
 }
 
+// forgetSettledView removes the identity last and only once the rest is gone. A retry finds the
+// view by its identity, so a failure must leave it.
 func forgetSettledView(c *Coordinator, workerID, viewID string) error {
-	return errors.Join(
+	if err := errors.Join(
 		c.ReleaseClaim("claim-unsettled-"+viewID),
-		c.RemoveMountIdentity(workerID, viewID),
 		c.RemoveInventoryEntry("inv-runtime-"+viewID),
-	)
+	); err != nil {
+		return err
+	}
+	return c.RemoveMountIdentity(workerID, viewID)
 }
 
 // SettleUnassignedConnection asks the adapter about its own record without
