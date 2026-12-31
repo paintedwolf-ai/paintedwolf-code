@@ -728,9 +728,8 @@ func (m overlayJobNamesMap) NamesByJob(_ context.Context, jobID string) (workerr
 	return names, ok, nil
 }
 
-// Multi-worker overlay merge plan (overlayplan.Build / promote_sequence)
-// across disjoint and overlapping overlays, ordered promotion, and conflict resolution
-// without silent overwrite.
+// The merge plan and landing of disjoint and overlapping results, with conflicts
+// resolved and nothing overwritten silently.
 func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 	ctx := t.Context()
 

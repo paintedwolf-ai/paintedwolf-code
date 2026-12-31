@@ -88,14 +88,9 @@ func dropOneOverlayEntry(r *tooloutput.OverlayToolResult) bool {
 		r.NotCleanOmitted++
 		return true
 	}
-	if len(r.PromoteAfter) > 0 {
-		r.PromoteAfter = r.PromoteAfter[:len(r.PromoteAfter)-1]
-		r.PromoteAfterOmitted++
-		return true
-	}
-	if len(r.BlockedBy) > 0 {
-		r.BlockedBy = r.BlockedBy[:len(r.BlockedBy)-1]
-		r.BlockedByOmitted++
+	if len(r.SharedCleanPaths) > 0 {
+		r.SharedCleanPaths = r.SharedCleanPaths[:len(r.SharedCleanPaths)-1]
+		r.SharedCleanPathsOmitted++
 		return true
 	}
 	if len(r.OverlapOverlayIDs) > 0 {
@@ -113,9 +108,9 @@ func dropOneOverlayEntry(r *tooloutput.OverlayToolResult) bool {
 		r.Changed.Omitted++
 		return true
 	}
-	if r.SiblingsUnread != nil && len(r.SiblingsUnread.Results) > 0 {
-		r.SiblingsUnread.Results = r.SiblingsUnread.Results[:len(r.SiblingsUnread.Results)-1]
-		r.SiblingsUnread.Omitted++
+	if r.UnknownOverlap != nil && len(r.UnknownOverlap.Workers) > 0 {
+		r.UnknownOverlap.Workers = r.UnknownOverlap.Workers[:len(r.UnknownOverlap.Workers)-1]
+		r.UnknownOverlap.WorkersOmitted++
 		return true
 	}
 	return false
