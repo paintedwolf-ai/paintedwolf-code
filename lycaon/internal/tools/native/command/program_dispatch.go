@@ -366,11 +366,12 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // the literal argv and directory it will run with, then launches it once.
 func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	external := toolcontract.ExternalLaunchForm()
+	// A refusal names the command as written, which may reach here without the launch form.
+	command := external
+	if len(request.Argv) > 0 && request.Argv[0].Value != "" {
+		command = request.Argv[0].Value
+	}
 	if d.run.tc.Source.AskMode {
-		command := external
-		if len(request.Argv) > 0 && request.Argv[0].Value != "" {
-			command = request.Argv[0].Value
-		}
 		reject := tools.AskModeReject("command")
 		reject.Data["command"] = command
 		reject.Data["reason"] = "external_exec"
@@ -392,7 +393,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	spec := d.run.commands[external]
 	if reader, only := d.run.recordsOnly(ctx); only {
-		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(external, reader), streams))
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(command, reader), streams))
 	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
