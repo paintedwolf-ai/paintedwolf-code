@@ -60,7 +60,7 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	// Verify the reader for worker A knows it can write path_reservations, while coordinator cannot.
 	childA, err := f.h.Store.Sessions.Get(f.ctx, taskA.ChildSessionID)
 	testutil.FailErr(t, "load child A", err)
-	hostA, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, childA)
+	hostA, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, childA, "implement")
 	testutil.FailErr(t, "host facts A", err)
 	readerA, err := prompts.NewReader(hostA, prompts.TurnProjection{ProfileID: "implement", Declared: true, Offered: []string{"command"}})
 	testutil.FailErr(t, "reader A", err)
