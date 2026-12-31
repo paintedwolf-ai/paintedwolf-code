@@ -328,22 +328,25 @@ func TestRaiseToolApprovalReviewSuppressedReturnsRejected(t *testing.T) {
 
 func TestRaiseToolApprovalHeldReleaseTracksRejection(t *testing.T) {
 	cases := []struct {
-		name       string
-		status     api.CheckpointStatus
-		approved   bool
-		wantStatus api.CheckpointStatus
+		name         string
+		status       api.CheckpointStatus
+		approved     bool
+		wantStatus   api.CheckpointStatus
+		wantRefusals int
 	}{
 		{
-			name:       "rejected held release",
-			status:     api.CheckpointStatusRejected,
-			approved:   false,
-			wantStatus: api.CheckpointStatusRejected,
+			name:         "rejected held release",
+			status:       api.CheckpointStatusRejected,
+			approved:     false,
+			wantStatus:   api.CheckpointStatusRejected,
+			wantRefusals: 1,
 		},
 		{
-			name:       "approved held release",
-			status:     api.CheckpointStatusApproved,
-			approved:   true,
-			wantStatus: api.CheckpointStatusApproved,
+			name:         "approved held release",
+			status:       api.CheckpointStatusApproved,
+			approved:     true,
+			wantStatus:   api.CheckpointStatusApproved,
+			wantRefusals: 0,
 		},
 	}
 
@@ -384,6 +387,10 @@ func TestRaiseToolApprovalHeldReleaseTracksRejection(t *testing.T) {
 			}
 			if mgr.requested != 1 {
 				t.Fatalf("requested = %d, want 1", mgr.requested)
+			}
+			pending, refusals := secrets.heldAsks.state("sess-held")
+			if pending || refusals != tc.wantRefusals {
+				t.Fatalf("heldAsks.state(sess-held) = (pending=%v, refusals=%d), want (false, %d)", pending, refusals, tc.wantRefusals)
 			}
 		})
 	}
