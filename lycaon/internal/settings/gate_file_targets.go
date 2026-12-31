@@ -81,7 +81,7 @@ func fileTargetSeverityRank(t *gate.FileTarget) int {
 // where confinement answers for the process; its prepared stream writes reach
 // review as writes, like a native write's.
 func declaredFileWrites(action hitl.ProposedAction) (write, declared bool) {
-	if IsCommandToolName(action.Invocation.Tool) {
+	if IsCommandToolName(action.Invocation.RegistryTool()) {
 		return true, len(action.Mutations.FileChanges) > 0
 	}
 	return IsPathMutatingTool(action.Invocation.Tool), true

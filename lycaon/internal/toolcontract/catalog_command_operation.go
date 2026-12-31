@@ -45,3 +45,39 @@ func CatalogCommandOperation(spec CommandSpecification, limits []ResourceLimit) 
 	compiledCatalogCommandOperations.Store(spec.Name, definition)
 	return definition, nil
 }
+
+// CatalogCommandOf reports the catalog command whose own execution definition
+// is: the definition CatalogCommandOperation compiles for the command its
+// identity names, matched by digest. An offered tool or the external launch
+// sharing that name is not it.
+func CatalogCommandOf(definition OperationDefinition) (CommandSpecification, bool) {
+	identity := definition.ReadOnlyFacts().Identity
+	catalog, err := ReadOnlyLanguageV1()
+	if err != nil {
+		return CommandSpecification{}, false
+	}
+	for _, spec := range catalog.Commands {
+		if spec.Name != identity {
+			continue
+		}
+		compiled, err := CatalogCommandOperation(spec, catalog.Language.Limits)
+		if err != nil || compiled.Digest() != definition.Digest() {
+			return CommandSpecification{}, false
+		}
+		return spec, true
+	}
+	return CommandSpecification{}, false
+}
+
+// LaunchesProcess reports whether any effect mode of the command declares
+// external execution.
+func (spec CommandSpecification) LaunchesProcess() bool {
+	for _, effect := range spec.Effects {
+		for _, requirement := range effect.Requires {
+			if requirement == "external-exec" {
+				return true
+			}
+		}
+	}
+	return false
+}
