@@ -71,7 +71,7 @@ func catInput(inv *invocation, in *input, opts catOptions, state *lineState) err
 			}
 		}
 	}
-	return eachLine(in, func(f fragment) error {
+	return inv.copyLines(in, func(f fragment) error {
 		starts := f.starts && !state.midLine
 		state.midLine = !f.terminated()
 		blank := starts && f.ends && len(f.data) == 1 && f.data[0] == '\n'
@@ -188,23 +188,21 @@ func runNl(inv *invocation) error {
 	blankPrefix := strings.Repeat(" ", int(width)+len(separator))
 	next := start
 	terminated := true
-	err = inv.copyLines(in, func() error {
-		return eachLine(in, func(f fragment) error {
-			terminated = f.terminated()
-			if f.starts {
-				blank := f.ends && len(f.data) == 1 && f.data[0] == '\n'
-				prefix := blankPrefix
-				if mode == "a" || !blank {
-					prefix = numberPrefix(next, int(width), separator)
-					inv.out.printedLine = next
-					next++
-				}
-				if err := inv.out.text(prefix); err != nil {
-					return err
-				}
+	err = inv.copyLines(in, func(f fragment) error {
+		terminated = f.terminated()
+		if f.starts {
+			blank := f.ends && len(f.data) == 1 && f.data[0] == '\n'
+			prefix := blankPrefix
+			if mode == "a" || !blank {
+				prefix = numberPrefix(next, int(width), separator)
+				inv.out.printedLine = next
+				next++
 			}
-			return inv.out.literal(in, f.data, f.offset)
-		})
+			if err := inv.out.text(prefix); err != nil {
+				return err
+			}
+		}
+		return inv.out.literal(in, f.data, f.offset)
 	})
 	if err != nil || terminated {
 		return err
