@@ -234,13 +234,24 @@ func TestSQLStore_UnboundedListRecentAndSessionNamesPathBeyondOnePage(t *testing
 	if len(all) != total {
 		t.Fatalf("List(0) returned %d findings, want %d", len(all), total)
 	}
-	if all[0].ID != 1 || all[0].Summary != "finding-001" || all[total-1].ID != total {
-		t.Fatalf("List(0) bounds = first %+v last %+v", all[0], all[total-1])
+	for i, got := range all {
+		wantID := int64(i + 1)
+		wantSummary := fmt.Sprintf("finding-%03d", i+1)
+		if got.ID != wantID || got.Summary != wantSummary {
+			t.Fatalf("List(0)[%d] = (ID=%d, Summary=%q), want (ID=%d, Summary=%q)", i, got.ID, got.Summary, wantID, wantSummary)
+		}
 	}
 
 	recentAll, cursor := recentFindings(t, store, "/proj", "", 0, 0, time.Time{})
 	if len(recentAll) != total || cursor != total {
 		t.Fatalf("Recent(limit=0) returned %d findings cursor=%d, want %d", len(recentAll), cursor, total)
+	}
+	for i, got := range recentAll {
+		wantID := int64(i + 1)
+		wantSummary := fmt.Sprintf("finding-%03d", i+1)
+		if got.ID != wantID || got.Summary != wantSummary {
+			t.Fatalf("Recent(0)[%d] = (ID=%d, Summary=%q), want (ID=%d, Summary=%q)", i, got.ID, got.Summary, wantID, wantSummary)
+		}
 	}
 
 	newestFive := listFindings(t, store, "/proj", 5)
