@@ -450,7 +450,7 @@ export const API_OPERATIONS = {
   listCheckpoints: { method: "GET", path: "/v1/sessions/{id}/checkpoints", query: [
     {"name":"include_children","type":"boolean"},
     {"name":"kind","type":"string","enum":["tool_approval","content_apply"]},
-    {"name":"status","type":"string","enum":["pending","approved","rejected","expired","canceled"]},
+    {"name":"status","type":"string","enum":["pending"]},
   ] },
   listCodeScans: { method: "GET", path: "/v1/projects/{id}/scans", query: [
     {"name":"cursor","type":"string"},
