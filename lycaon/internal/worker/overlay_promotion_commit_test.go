@@ -429,7 +429,7 @@ func TestProjectFilesFollowTheCommittedLanding(t *testing.T) {
 				}
 				check := func(when string) {
 					t.Helper()
-					task, ok := f.svcs.Queue.Get("job")
+					task, ok := f.svcs.Tasks.Get("job")
 					if !ok || task.MergeStatus != status {
 						t.Errorf("%s: job = %+v, want %s", when, task, status)
 					}
