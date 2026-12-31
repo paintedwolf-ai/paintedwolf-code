@@ -195,15 +195,9 @@ func TestVersionAttributionUnknownWhenSavedBytesUnavailable(t *testing.T) {
 	assertSavedAgentLine(t, presentRes)
 
 	// Remove the superseded version's content blob while keeping its text metadata.
-	var objectPath string
-	err = store.sqlDB.QueryRowContext(ctx,
-		`SELECT object_path FROM source_file_versions WHERE id = ?`, v2Head.VersionID,
-	).Scan(&objectPath)
-	testutil.FailErr(t, "lookup v2 object_path", err)
-	if objectPath == "" {
-		t.Fatal("expected persisted object_path for v2")
-	}
-	testutil.FailErr(t, "remove v2 blob", store.Content.Remove(objectPath))
+	object, err := store.queries.GetSourceBlobObject(ctx, v2Head.SHA256)
+	testutil.FailErr(t, "look up v2 blob", err)
+	testutil.FailErr(t, "remove v2 blob", store.Content.Remove(object.StorageRelpath))
 
 	_, missingKnown, err := store.History.VersionAttribution(ctx, "p1", v2Head.VersionID)
 	testutil.FailErr(t, "VersionAttribution with missing saved blob", err)
