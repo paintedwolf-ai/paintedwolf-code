@@ -38,7 +38,7 @@ impl Limits {
         #[cfg(feature = "mlx")]
         {
             if self.peak != 0 {
-                crate::mlx::release_finished_work()?;
+                release_finished_work()?;
             }
             self.finish_with(
                 mlx_rs::memory::peak_memory,
@@ -80,6 +80,14 @@ impl Limits {
         }
         Ok(())
     }
+}
+
+/// Wait until MLX has released the buffers of finished work. A result can be read
+/// before that, and memory measured then still counts them.
+#[cfg(feature = "mlx")]
+fn release_finished_work() -> Result<()> {
+    mlx_sys::synchronize_default_stream()
+        .map_err(|status| Error::Mlx(format!("wait for finished work: status {status}")))
 }
 
 #[cfg(test)]
