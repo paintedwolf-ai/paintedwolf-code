@@ -702,7 +702,9 @@ func startSessionWithSetsidMember(t *testing.T) (*exec.Cmd, string) {
 	self, err := os.Executable()
 	testutil.FailErr(t, "locate test binary", err)
 	memberDir := t.TempDir()
-	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & sleep 60", strconv.Quote(self))
+	// exec keeps the sleep in the leader itself, so killing the leader alone
+	// leaves no unregistered member of its session behind.
+	script := fmt.Sprintf("%s -test.run=^TestReaperHelperProcess$ -test.v=false & exec sleep 60", strconv.Quote(self))
 	cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
 	cmd.Env = append(os.Environ(), reaperRoleEnv+"=setsid-member:"+memberDir)
 	return cmd, memberDir
