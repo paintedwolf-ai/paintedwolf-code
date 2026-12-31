@@ -288,13 +288,27 @@ func markBranchNeedsRebuild(stateRoot, root string) error {
 	return writeHeldMeta(dir, meta, replaceRecord)
 }
 
-// SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
-// this process serves releases through its adapter; anything else settles by recorded identity.
-func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish func()) error {
-	return m.settleBranchRuntime(ctx, root, nil, publish)
+// RuntimeSettlement keeps a blocking failure distinct from writes lost on settled views.
+type RuntimeSettlement struct {
+	Err    error
+	losses releaseLosses
 }
 
-func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func()) error {
+// Report includes write losses once the caller has finished its cleanup.
+func (r RuntimeSettlement) Report() error {
+	r.losses.finish(&r.Err)
+	return r.Err
+}
+
+// SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
+// this process serves releases through its adapter; anything else settles by recorded identity.
+func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish func()) RuntimeSettlement {
+	var result RuntimeSettlement
+	result.Err = m.settleBranchRuntime(ctx, root, nil, publish, &result.losses)
+	return result
+}
+
+func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func(), losses *releaseLosses) error {
 	jobID := BranchName(root)
 	if err := m.CheckFolder(ctx, root); err != nil {
 		return err
@@ -340,10 +354,10 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 		}
 	}
 	if removal != nil {
-		if err := m.releaseBranchRuntime(ctx, removal, root, jobID); err != nil {
+		if err := m.releaseBranchRuntime(ctx, removal, root, jobID, losses); err != nil {
 			return err
 		}
-	} else if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root); err != nil {
+	} else if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root, losses); err != nil {
 		return err
 	}
 	report := coord.RecoverWorkerRuntime(ctx, jobID)
@@ -356,7 +370,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal 
 	return nil
 }
 
-func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery.Coordinator, jobID, root string) error {
+func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery.Coordinator, jobID, root string, losses *releaseLosses) error {
 	if _, err := coord.LoadWorkerJournal(jobID); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -372,13 +386,24 @@ func (m *Manager) releaseLiveJournaledViews(ctx context.Context, coord *recovery
 	if !live || state.selection.Adapter == nil {
 		return nil
 	}
-	for _, view := range state.views {
+	*losses = append(*losses, state.losses...)
+	for i, view := range state.views {
 		if view == nil {
 			continue
 		}
-		if _, err := coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
+		result, err := coord.CancelAndRelease(ctx, recovery.CancelReleaseRequest{
 			WorkerID: jobID, ViewID: view.ViewID, View: view, Adapter: state.selection.Adapter,
-		}); err != nil {
+		})
+		if result != nil {
+			losses.record(result.ReleaseReceipt)
+		}
+		if err != nil {
+			state.views = state.views[i:]
+			state.losses = *losses
+			m.viewsMu.Lock()
+			m.views[key] = state
+			sharedBranchViews.Store(key, state)
+			m.viewsMu.Unlock()
 			return err
 		}
 	}

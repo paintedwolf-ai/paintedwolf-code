@@ -496,7 +496,11 @@ function FolderSecurityFindingsPane(props: Props & { rootId?: string; folderPick
   /** Uses project totals even when filters hide all loaded rows. */
   const hasLedgerRows = () => ledgerAllCount(ledger.counts()) > 0;
   const ledgerEmptyRead = () =>
-    isLedger() && ledger.query.value() != null && !hasLedgerRows() && ledger.totalMatch() === 0;
+    isLedger() &&
+    ledger.query.value() != null &&
+    !hasLedgerRows() &&
+    ledger.totalMatch() === 0 &&
+    (ledger.filtersActive() || (overview() != null && !securityQuery.error()));
   /** A background pass can invalidate the retained empty read before activation. */
   const ledgerHeld = () =>
     ledgerEmptyRead() && displayedPass() != null && !ledger.query.settledSinceActivation();

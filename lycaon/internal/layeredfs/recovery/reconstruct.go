@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,136 +166,19 @@ func applyCheckpointToView(ctx context.Context, c *Coordinator, view *adapter.Pr
 
 	entries := slices.Clone(m.Entries)
 	slices.SortFunc(entries, compareEntriesForReconstruction)
-
-	groupPrimary := make(map[string]layeredfs.QualifiedPath)
+	w := newEntryWriter(c.cfg.CheckpointStore, view, entries)
 	for _, e := range entries {
-		if err := applySingleEntryToView(c, view, e, groupPrimary); err != nil {
+		if err := applySingleEntryToView(w, e); err != nil {
+			return errors.Join(err, w.finish())
+		}
+	}
+	if err := w.finish(); err != nil {
+		return err
+	}
+	if view.Facts.PreparationKind == adapter.PreparationMaterialized {
+		if err := adapter.StartCaptureFromView(view.ViewID); err != nil {
 			return err
 		}
 	}
 	return restorePrivateGitToView(ctx, c, view, m)
-}
-
-func compareEntriesForReconstruction(a, b checkpoint.ManifestEntry) int {
-	aDel := a.Deleted || a.Kind == layeredfs.EntryAbsent
-	bDel := b.Deleted || b.Kind == layeredfs.EntryAbsent
-	if aDel != bDel {
-		if aDel {
-			return -1
-		}
-		return 1
-	}
-	da := strings.Count(a.Path.Rel, "/")
-	db := strings.Count(b.Path.Rel, "/")
-	if aDel && da != db {
-		return db - da
-	}
-	if da != db {
-		return da - db
-	}
-	return strings.Compare(a.Path.RootID+":"+a.Path.Rel, b.Path.RootID+":"+b.Path.Rel)
-}
-
-func applySingleEntryToView(
-	c *Coordinator,
-	view *adapter.PreparedView,
-	e checkpoint.ManifestEntry,
-	groupPrimary map[string]layeredfs.QualifiedPath,
-) error {
-	core := view.Core
-	matPath := materializedPathForRoot(view, e.Path)
-
-	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		_ = core.Unlink(e.Path, e.Base.Kind == layeredfs.EntryDirectory)
-		_ = core.Unlink(e.Path, false)
-		if matPath != "" {
-			_ = os.RemoveAll(matPath)
-		}
-		return nil
-	}
-	if e.DirectoryReplaced {
-		_ = core.Unlink(e.Path, true)
-		_ = core.Unlink(e.Path, false)
-		if matPath != "" {
-			_ = os.RemoveAll(matPath)
-		}
-	}
-	ensureParentDirsInCore(core, e.Path, matPath)
-
-	switch e.Kind {
-	case layeredfs.EntryDirectory:
-		mode := e.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o755
-		}
-		if _, err := core.Mkdir(e.Path, mode); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		if matPath != "" {
-			if err := os.MkdirAll(matPath, mode|0o700); err != nil {
-				return err
-			}
-		}
-	case layeredfs.EntrySymlink:
-		_ = core.Unlink(e.Path, false)
-		if _, err := core.Symlink(e.Final.LinkTarget, e.Path); err != nil {
-			return err
-		}
-		if matPath != "" {
-			_ = os.RemoveAll(matPath)
-			if err := os.Symlink(e.Final.LinkTarget, matPath); err != nil {
-				return err
-			}
-		}
-	case layeredfs.EntryRegular:
-		if err := applyRegularEntryToView(c, core, e, matPath, groupPrimary); err != nil {
-			return err
-		}
-	default:
-	}
-	for k, v := range e.Final.Xattrs {
-		_ = core.SetXattr(e.Path, k, v, false)
-	}
-	return nil
-}
-
-func applyRegularEntryToView(
-	c *Coordinator,
-	core *layeredfs.Core,
-	e checkpoint.ManifestEntry,
-	matPath string,
-	groupPrimary map[string]layeredfs.QualifiedPath,
-) error {
-	if grp := e.Final.HardLinkGroup; grp != "" {
-		if src, ok := groupPrimary[grp]; ok && src.RootID == e.Path.RootID {
-			_ = core.Unlink(e.Path, false)
-			if _, err := core.Link(src, e.Path); err == nil {
-				if matPath != "" {
-					srcMat := filepath.Join(filepath.Dir(matPath), mustRel(filepath.Dir(e.Path.Rel), src.Rel))
-					_ = os.RemoveAll(matPath)
-					_ = os.Link(srcMat, matPath)
-				}
-				return nil
-			}
-		} else {
-			groupPrimary[grp] = e.Path
-		}
-	}
-	raw, err := c.cfg.CheckpointStore.ReadBlob(e.Final.SHA256)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrMissingRetainedObject, err)
-	}
-	mode := e.Final.Mode.Perm()
-	if mode == 0 {
-		mode = 0o644
-	}
-	if _, err := core.WriteFile(e.Path, raw, mode); err != nil {
-		return err
-	}
-	if matPath != "" {
-		if err := os.WriteFile(matPath, raw, mode); err != nil {
-			return err
-		}
-	}
-	return nil
 }

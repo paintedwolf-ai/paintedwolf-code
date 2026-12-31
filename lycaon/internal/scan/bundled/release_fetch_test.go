@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/scan/bundled"
@@ -218,12 +219,30 @@ func TestReleaseLockWaitIsCancelable(t *testing.T) {
 	if !locked {
 		t.Fatal("fixture lock unavailable")
 	}
+
 	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = bundled.FetchReleaseArtifact(ctx, f.source, f.goos, f.goarch, bundled.ReleaseFetchOptions{CacheRoot: root, Archive: f.archive})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled lock acquisition: %v", err)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, fetchErr := bundled.FetchReleaseArtifact(ctx, f.source, f.goos, f.goarch, bundled.ReleaseFetchOptions{CacheRoot: root, Archive: f.archive})
+		done <- fetchErr
+	}()
+
+	select {
+	case err = <-done:
+		t.Fatalf("FetchReleaseArtifact returned while lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
 	}
+
+	cancel()
+	err = testutil.Receive(t, "canceled contended lock wait", done)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled lock acquisition: %v, want context.Canceled", err)
+	}
+
+	testutil.FailErr(t, "release held lock", lock.Close())
+	_, err = bundled.FetchReleaseArtifact(t.Context(), f.source, f.goos, f.goarch, bundled.ReleaseFetchOptions{CacheRoot: root, Archive: f.archive})
+	testutil.FailErr(t, "fetch after lock release", err)
 }
 
 func TestReleaseHTTPSRedirectCannotDowngrade(t *testing.T) {

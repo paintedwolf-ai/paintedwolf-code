@@ -98,6 +98,10 @@ func (e *ExpectedRevisions) Begin(ctx context.Context, m StagedFileMutation) (St
 	var sKey string
 	if m.Source != nil {
 		sKey = e.sourceKey(m)
+		if known, ok := e.known[sKey]; ok {
+			srcRev := known
+			m.SourceBaseRevision = &srcRev
+		}
 	}
 	parents := make(map[string]DocumentRevision)
 	if m.Operation != opSetTimes {

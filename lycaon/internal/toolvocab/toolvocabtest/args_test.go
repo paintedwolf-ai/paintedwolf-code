@@ -6,12 +6,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // An argument is read only where text attributes it to a known tool, and is
@@ -157,6 +160,14 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Ask via `ask_user({\"response_type\":\"text\"})`.",
 		},
 		{
+			name: "complete empty JSON call missing required field",
+			text: "Ask via `ask_user({})`.",
+		},
+		{
+			name: "complete zero-arg call missing required field",
+			text: "Ask via `ask_user()`.",
+		},
+		{
 			name: "tool path the projected schema lacks",
 			text: "Set `command.verification` on the call.",
 		},
@@ -198,6 +209,14 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			name: "argument spans outside a call claim nothing",
 			text: "Run `command` with `verification: true`, `secret_use.services`, and `response_type: secret`.",
 		},
+		{
+			name: "partial ellipsis call skips required field check",
+			text: "Ask via `ask_user(…)`.",
+		},
+		{
+			name: "partial JSON ellipsis call skips required field check",
+			text: "Ask via `ask_user({...})`.",
+		},
 	}
 	for _, tc := range passingCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,6 +225,20 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("UnacceptedArgs rejects empty calls missing required fields", func(t *testing.T) {
+		got := toolvocabtest.UnacceptedArgs(catalog, "Ask via `ask_user({})` or `ask_user()`.", lookup)
+		want := []toolvocabtest.ArgClaim{
+			{Tool: "ask_user", Arg: "ask_user()"},
+			{Tool: "ask_user", Arg: "ask_user({})"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("UnacceptedArgs = %v, want %v", got, want)
+		}
+		if partial := toolvocabtest.UnacceptedArgs(catalog, "Ask via `ask_user(…)` or `ask_user({...})`.", lookup); len(partial) != 0 {
+			t.Fatalf("partial calls unexpectedly flagged: %v", partial)
+		}
+	})
 }
 
 func argProfiles() []sandbox.ToolProfile {
@@ -228,18 +261,147 @@ func TestValidateCallExampleChecksZeroArgAndEmptyListCalls(t *testing.T) {
 				"required": []any{"query"},
 			},
 		},
+		"ping": {
+			Description: "Ping",
+			Schema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
 	})
-	proj := toolschema.ProjectArgsSchema(schemas.Tools["recall"].Schema)
-	cat, err := toolvocab.NewCatalog(schemas, argProfiles(), toolvocab.Provenance{})
+	projRecall := toolschema.ProjectArgsSchema(schemas.Tools["recall"].Schema)
+	projPing := toolschema.ProjectArgsSchema(schemas.Tools["ping"].Schema)
+	profs := []sandbox.ToolProfile{{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "ping": true}}}
+	cat, err := toolvocab.NewCatalog(schemas, profs, toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
 
-	zeroArg := toolvocabtest.ParseCallExamples(cat, "`recall()`")
-	if len(zeroArg) != 1 || len(toolvocabtest.ValidateCallExample(zeroArg[0], proj)) == 0 {
-		t.Fatalf("expected zero-arg recall() to fail required query check, got %+v", zeroArg)
+	for _, text := range []string{"`recall()`", "`recall({})`"} {
+		parsed := toolvocabtest.ParseCallExamples(cat, text)
+		if len(parsed) != 1 || len(toolvocabtest.ValidateCallExample(parsed[0], projRecall)) == 0 {
+			t.Fatalf("expected %s to fail required query check, got %+v", text, parsed)
+		}
+	}
+	for _, text := range []string{"`recall(query=\"x\", tags=[])`", "`recall(…)`", "`recall({...})`"} {
+		parsed := toolvocabtest.ParseCallExamples(cat, text)
+		if len(parsed) != 1 || len(toolvocabtest.ValidateCallExample(parsed[0], projRecall)) > 0 {
+			t.Fatalf("expected %s to pass, got %+v", text, parsed)
+		}
+	}
+	for _, text := range []string{"`ping()`", "`ping({})`"} {
+		parsed := toolvocabtest.ParseCallExamples(cat, text)
+		if len(parsed) != 1 || len(toolvocabtest.ValidateCallExample(parsed[0], projPing)) > 0 {
+			t.Fatalf("expected zero-arg-permitting %s to pass, got %+v", text, parsed)
+		}
+	}
+}
+
+func TestEvaluateClaimBlockChecksEmptyCallsForHeldAndLoadedTools(t *testing.T) {
+	schemas := toolschema.ConfigFromEntries(map[string]toolschema.Entry{
+		"ask_user": {
+			Description: "Ask user",
+			Schema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"prompt": map[string]any{"type": "string"}},
+				"required":   []any{"prompt"},
+			},
+		},
+		"recall": {
+			Description: "Recall",
+			Schema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"query": map[string]any{"type": "string"}},
+				"required":   []any{"query"},
+			},
+		},
+		"ping": {
+			Description: "Ping",
+			Schema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
+		"request_tools": {
+			Description: "Load tool",
+			Schema: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"need": map[string]any{"type": "string"}},
+				"required":   []any{"need"},
+			},
+		},
+	})
+	profs := []sandbox.ToolProfile{{
+		ID:    prompts.CoordinatorProfileID,
+		Tools: map[string]bool{"ask_user": true, "recall": true, "ping": true, "request_tools": true},
+	}}
+	cat, err := toolvocab.NewCatalog(schemas, profs, toolvocab.Provenance{})
+	testutil.FailErr(t, "catalog", err)
+
+	proj := func(name string) map[string]any {
+		return toolschema.ProjectArgsSchema(schemas.Tools[name].Schema)
+	}
+	offered := []string{"ask_user", "ping", "request_tools"}
+	deferred := []string{"recall"}
+	plan := toolsurface.Compile(offered, deferred)
+	loaded := map[string]bool{"ask_user": true, "ping": true, "request_tools": true}
+	projSchemas := map[string]map[string]any{
+		"ask_user":      proj("ask_user"),
+		"ping":          proj("ping"),
+		"request_tools": proj("request_tools"),
+	}
+	postSchemas := map[string]map[string]any{
+		"recall": proj("recall"),
+	}
+	r, err := prompts.NewReader(prompts.HostFacts{
+		SessionMode: string(api.SessionModeAgent),
+		Profiles:    profs,
+		Schemas:     schemas,
+		RootCount:   1,
+	}, prompts.TurnProjection{
+		ProfileID:        prompts.CoordinatorProfileID,
+		Plan:             readerLoadedPlan(plan, loaded),
+		Offered:          readerLoadedOffer(plan, offered, loaded),
+		ProjectedSchemas: projSchemas,
+	})
+	testutil.FailErr(t, "NewReader", err)
+
+	evalCtx := toolvocabtest.ClaimEvaluationContext{
+		Catalog: cat,
+		Self: toolvocabtest.ActorAuthority{
+			Reader:          r,
+			Schemas:         projSchemas,
+			PostLoadSchemas: postSchemas,
+		},
+		SessionMode: api.SessionModeAgent,
+		Posture:     api.SessionPostureBuild,
 	}
 
-	valid := toolvocabtest.ParseCallExamples(cat, "`recall(query=\"x\", tags=[])`")
-	if len(valid) != 1 || len(toolvocabtest.ValidateCallExample(valid[0], proj)) > 0 {
-		t.Fatalf("expected recall(query=\"x\", tags=[]) to pass, got %+v", valid)
+	for _, tc := range []struct {
+		name     string
+		text     string
+		wantFail bool
+	}{
+		{"held zero-arg missing required", "Call `ask_user()`.", true},
+		{"held empty object missing required", "Call `ask_user({})`.", true},
+		{"held ellipsis allowed", "Call `ask_user(…)`.", false},
+		{"held json ellipsis allowed", "Call `ask_user({...})`.", false},
+		{"held zero-arg tool allowed", "Call `ping()` or `ping({})`.", false},
+		{"loaded zero-arg missing required", "Load `request_tools(need=\"recall\")`, then call `recall()`.", true},
+		{"loaded empty object missing required", "Load `request_tools(need=\"recall\")`, then call `recall({})`.", true},
+		{"loaded ellipsis allowed", "Load `request_tools(need=\"recall\")`, then call `recall(…)`.", false},
+		{"loaded valid call allowed", "Load `request_tools(need=\"recall\")`, then call `recall(query=\"x\")`.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			viols := toolvocabtest.EvaluateClaimBlock(evalCtx, toolvocabtest.ClaimBlock{
+				Label:   tc.name,
+				Subject: toolvocabtest.SubjectSelfNow(),
+				Text:    tc.text,
+			})
+			if tc.wantFail && len(viols) == 0 {
+				t.Fatalf("expected violation for %q, got none", tc.text)
+			}
+			if !tc.wantFail && len(viols) > 0 {
+				t.Fatalf("unexpected violations for %q: %+v", tc.text, viols)
+			}
+		})
 	}
 }

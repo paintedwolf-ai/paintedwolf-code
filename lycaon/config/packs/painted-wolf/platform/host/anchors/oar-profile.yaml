@@ -680,6 +680,48 @@ host_facts:
  - name: paintedwolf.database_limit_seconds
    type: int
    diagnostic: true
+ - name: paintedwolf.database_limit_analysis
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_limit_database_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_databases
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_links
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_memory_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_name_bytes
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_objects
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_output_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_rows
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_script_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_session_mib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_statement_kib
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_statements
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_limit_value_kib
+   type: int
+   diagnostic: true
  - name: paintedwolf.database_objects
    type: list<string>
    diagnostic: true
@@ -818,6 +860,12 @@ host_facts:
    type: bool
    diagnostic: true
  - name: paintedwolf.database_write
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_command_form_refused
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_command_refused
    type: bool
    diagnostic: true
  - name: paintedwolf.records_example
@@ -2566,6 +2614,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.state
    type: string
+   diagnostic: true
+ - name: paintedwolf.version_binary
+   type: bool
    diagnostic: true
  - name: paintedwolf.status
    type: string

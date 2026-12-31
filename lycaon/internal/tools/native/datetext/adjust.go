@@ -42,9 +42,6 @@ func Adjust(t time.Time, spec string) (time.Time, error) {
 }
 
 func moveField(t time.Time, unitByte byte, n int64) (time.Time, error) {
-	y, m, d := t.Date()
-	h, mi, s := t.Clock()
-	ns, loc := t.Nanosecond(), t.Location()
 	var u unit
 	switch unitByte {
 	case 'y':
@@ -68,7 +65,12 @@ func moveField(t time.Time, unitByte byte, n int64) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	return applyRelative(y, m, d, h, mi, s, ns, loc, rel, unitByte == 'm')
+	if unitByte == 'H' || unitByte == 'M' || unitByte == 'S' {
+		return addElapsedSeconds(t, rel.seconds)
+	}
+	y, m, d := t.Date()
+	h, mi, s := t.Clock()
+	return applyRelative(y, m, d, h, mi, s, t.Nanosecond(), t.Location(), rel, unitByte == 'm')
 }
 
 // setField sets one field; a year below 69 is 20YY and below 100 is 19YY.

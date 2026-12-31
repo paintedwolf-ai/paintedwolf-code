@@ -49,7 +49,10 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, lan
 				return false, nil
 			}
 			pending, err := approvals.ListPending(ctx, childSessionID, &toolApproval)
-			return len(pending) > 0, err
+			if err != nil {
+				return false, err
+			}
+			return len(pending) > 0, nil
 		},
 	}
 }

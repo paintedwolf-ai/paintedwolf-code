@@ -212,7 +212,7 @@ func editorDocumentRefusalCases(docFixture *docCoreFixture) map[string]confineme
 		"openEditorDocument": {
 			srv: docFixture.srv, hits: &docFixture.hits,
 			build: func(t *testing.T, op specConfinementOperation) *http.Request {
-				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams), wire.OpenEditorDocumentRequest{
+				return jsonReq(t, op.Method, bindOperationPath(t, op.Path, docParams)+"?checkout_target=project", wire.OpenEditorDocumentRequest{
 					RootID: docFixture.rootID, Path: "other.txt", ClientID: "window",
 				})
 			},
@@ -518,7 +518,7 @@ func newDocumentCoreRefusalFixture(t *testing.T, notices *usernotice.Catalog, ca
 	testutil.FailErr(t, "get session project", err)
 	projectURL := "/v1/projects/" + p.ID
 
-	openW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, projectURL+"/editor-documents", wire.OpenEditorDocumentRequest{
+	openW := contractfixture.SourceJSONRequest(t, seedSrv, http.MethodPost, projectURL+"/editor-documents?checkout_target=project", wire.OpenEditorDocumentRequest{
 		Path: "content.txt", RootID: p.Roots[0].ID, ClientID: "window",
 	})
 	doc := contractfixture.DecodeSourceDocument(t, openW)

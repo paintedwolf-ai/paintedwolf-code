@@ -827,4 +827,199 @@ describe("literal HTML comment handling", () => {
     expect(ordinaryMarkup).toContain("&lt;div&gt;ordinary&lt;/div&gt;");
     expect(ordinaryMarkup).toContain("<strong>bold</strong>");
   });
+
+  it("renders all HTML including comments, unclosed comments, --!>, hidden elements, script, style, and <br> literally when literalHtml is all", () => {
+    const standardComment = renderMarkdownHtml(
+      'before <!-- lycaon:tasks [{"id":"second"}] --> after',
+      { literalHtml: "all" },
+    );
+    expect(standardComment).toContain("&lt;!-- lycaon:tasks");
+    expect(standardComment).toContain("second");
+
+    const unclosed = renderMarkdownHtml(
+      "<!-- unclosed block\nhidden payload",
+      { literalHtml: "all" },
+    );
+    expect(unclosed).toContain("&lt;!-- unclosed block");
+    expect(unclosed).toContain("hidden payload");
+
+    const bangCloser = renderMarkdownHtml(
+      "<!-- bang closed --!>\n\nafter",
+      { literalHtml: "all" },
+    );
+    expect(bangCloser).toContain("&lt;!-- bang closed --!&gt;");
+    expect(bangCloser).toContain("after");
+
+    const inlineBangCloser = renderMarkdownHtml(
+      "lead <!-- inline bang --!> tail",
+      { literalHtml: "all" },
+    );
+    expect(inlineBangCloser).toContain("inline bang");
+
+    const hiddenAndTags = renderMarkdownHtml(
+      '<div hidden>secret</div>\n\n<script>alert(1)</script>\n\n<style>p{display:none}</style>\n\nline1<br>line2',
+      { literalHtml: "all" },
+    );
+    expect(hiddenAndTags).toContain("&lt;div hidden&gt;secret&lt;/div&gt;");
+    expect(hiddenAndTags).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(hiddenAndTags).toContain("&lt;style&gt;p{display:none}&lt;/style&gt;");
+    expect(hiddenAndTags).toContain("line1&lt;br&gt;line2");
+    expect(hiddenAndTags).not.toContain("<br>");
+    expect(hiddenAndTags).not.toContain("<script>");
+  });
+
+  it("draws every parser token type visibly in literalHtml all mode without hiding text", () => {
+    const cases: Array<{ label: string; markdown: string; expectedWords: string[] }> = [
+      { label: "heading", markdown: "# MARK_HEADING", expectedWords: ["MARK_HEADING"] },
+      { label: "paragraph", markdown: "MARK_PARA", expectedWords: ["MARK_PARA"] },
+      { label: "blockquote", markdown: "> MARK_QUOTE", expectedWords: ["MARK_QUOTE"] },
+      {
+        label: "list_and_task",
+        markdown: "- [x] MARK_LIST_ITEM",
+        expectedWords: ["MARK_LIST_ITEM"],
+      },
+      {
+        label: "code_fence_info",
+        markdown: "```ts MARK_FENCE_INFO extra\nMARK_CODE_BODY\n```",
+        expectedWords: ["MARK_FENCE_INFO", "MARK_CODE_BODY"],
+      },
+      {
+        label: "table",
+        markdown: "| MARK_TH |\n| --- |\n| MARK_TD |",
+        expectedWords: ["MARK_TH", "MARK_TD"],
+      },
+      {
+        label: "def_top_level",
+        markdown: '[//]: # "MARK_DEF_COMMENT"\n\n[ref]: https://def.test/MARK_DEF_URL "MARK_DEF_TITLE"',
+        expectedWords: ["MARK_DEF_COMMENT", "MARK_DEF_URL", "MARK_DEF_TITLE"],
+      },
+      {
+        label: "def_in_quote_and_list",
+        markdown: "> [q]: <MARK_QUOTE_DEF>\n\n- [l]: <MARK_LIST_DEF>",
+        expectedWords: ["MARK_QUOTE_DEF", "MARK_LIST_DEF"],
+      },
+      {
+        label: "link_with_title_and_empty_text",
+        markdown:
+          '[MARK_LINK_TEXT](https://link.test/MARK_LINK_HREF "MARK_LINK_TITLE") [](https://empty.test/MARK_EMPTY_HREF "MARK_EMPTY_TITLE")',
+        expectedWords: [
+          "MARK_LINK_TEXT",
+          "MARK_LINK_HREF",
+          "MARK_LINK_TITLE",
+          "MARK_EMPTY_HREF",
+          "MARK_EMPTY_TITLE",
+        ],
+      },
+      {
+        label: "image_inline_and_ref",
+        markdown:
+          '![MARK_IMG_ALT](https://img.test/MARK_IMG_SRC "MARK_IMG_TITLE")\n\n![MARK_REF_IMG][imgref]\n\n[imgref]: https://img.test/MARK_REF_SRC "MARK_REF_TITLE"',
+        expectedWords: [
+          "MARK_IMG_ALT",
+          "MARK_IMG_SRC",
+          "MARK_IMG_TITLE",
+          "MARK_REF_IMG",
+          "MARK_REF_SRC",
+          "MARK_REF_TITLE",
+        ],
+      },
+      {
+        label: "inline_formatting",
+        markdown:
+          "**MARK_STRONG** *MARK_EM* ~~MARK_DEL~~ `MARK_CODESPAN` \\*MARK_ESCAPE\\* line1  \nMARK_BR",
+        expectedWords: [
+          "MARK_STRONG",
+          "MARK_EM",
+          "MARK_DEL",
+          "MARK_CODESPAN",
+          "MARK_ESCAPE",
+          "MARK_BR",
+        ],
+      },
+      {
+        label: "html_comment_and_tag",
+        markdown: "<!-- MARK_HTML_COMMENT -->\n\n<div hidden>MARK_HTML_TAG</div>",
+        expectedWords: ["MARK_HTML_COMMENT", "MARK_HTML_TAG"],
+      },
+    ];
+
+    for (const entry of cases) {
+      const html = renderMarkdownHtml(entry.markdown, { literalHtml: "all" });
+      const holder = document.createElement("div");
+      holder.innerHTML = html;
+      expect(holder.querySelector("img")).toBeNull();
+      const visible = holder.textContent ?? "";
+      for (const word of entry.expectedWords) {
+        expect(visible, `${entry.label} missing ${word}`).toContain(word);
+      }
+    }
+  });
+
+  it("reveals invisible chars and entities after parsing while preserving Persian ZWNJ and family emoji", () => {
+    const source = [
+      "Entity &#8203; caught.",
+      "",
+      "\u200B: MARK_NOT_A_LINK_DEF",
+      "",
+      "Extra \u2800 \u3164 \u{E0100} \u0007 controls.",
+      "",
+      "Stray Latin a\u200Cb\u200Dc\uFE0Fd.",
+      "",
+      "Persian می‌خواهم ok.",
+      "",
+      "Emoji 👨‍👩‍👧‍👦 and 👩‍❤️‍👩 ok.",
+    ].join("\n");
+
+    const html = renderMarkdownHtml(source, { literalHtml: "all" });
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    const visible = holder.textContent ?? "";
+
+    expect(visible).toContain("Entity [U+200B] caught.");
+    expect(visible).toContain("[U+200B]: MARK_NOT_A_LINK_DEF");
+    expect(visible).toContain("[U+2800]");
+    expect(visible).toContain("[U+3164]");
+    expect(visible).toContain("[U+E0100]");
+    expect(visible).toContain("[U+0007]");
+    expect(visible).toContain("a[U+200C]b[U+200D]c[U+FE0F]d");
+    expect(visible).toContain("Persian می‌خواهم ok.");
+    expect(visible).not.toContain("می[U+200C]خواهم");
+    expect(visible).toContain("Emoji 👨‍👩‍👧‍👦 and 👩‍❤️‍👩 ok.");
+    expect(visible).not.toContain("👨[U+200D]");
+    expect(visible).not.toContain("❤[U+FE0F]");
+  });
+
+  it("keeps normal links, project path buttons, and code language highlighting working in literalHtml all mode", () => {
+    const source = [
+      '[Docs](https://example.com/docs "Read docs")',
+      "",
+      "[parse.go](lycaon/internal/plantasks/parse.go)",
+      "",
+      "```go",
+      "package main",
+      "```",
+    ].join("\n");
+
+    const html = renderMarkdownHtml(source, {
+      literalHtml: "all",
+      projectId: "proj-1",
+    });
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+
+    const extLink = holder.querySelector("a.den-external-link");
+    expect(extLink?.getAttribute("href")).toBe("https://example.com/docs");
+    expect(extLink?.textContent).toBe("Docs");
+    expect(holder.textContent).toContain('(https://example.com/docs "Read docs")');
+
+    const pathBtn = holder.querySelector("button");
+    expect(pathBtn?.textContent).toContain("parse.go");
+    expect(holder.textContent).toContain("(lycaon/internal/plantasks/parse.go)");
+
+    const code = holder.querySelector("pre code");
+    expect(code?.className).toContain("language-go");
+    expect(code?.textContent).toContain("package main");
+    // A bare language name does not emit an extra info-string paragraph above the block.
+    expect(holder.querySelectorAll("p code").length).toBe(0);
+  });
 });

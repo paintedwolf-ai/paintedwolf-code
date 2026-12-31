@@ -26,7 +26,7 @@ func (s *DurableStore) Delete(ctx context.Context, projectID, artifactID, reason
 	if err != nil || rec.ID == "" {
 		return ArtifactDeleteResult{}, false, err
 	}
-	s.hot.forget(artifactID)
+	s.forgetHotOnMutation(artifactID)
 	if dir, derr := s.artifactsDir(projectID); derr == nil {
 		s.removeBlobIfOrphan(ctx, projectID, dir, rec.ContentHash, rec.ID)
 	} else {
@@ -51,7 +51,7 @@ func (s *DurableStore) Discard(ctx context.Context, projectID, artifactID string
 	if err != nil || !found {
 		return err
 	}
-	s.hot.forget(artifactID)
+	s.forgetHotOnMutation(artifactID)
 	if dir, derr := s.artifactsDir(projectID); derr == nil {
 		s.removeBlobIfOrphan(ctx, projectID, dir, rec.ContentHash, rec.ID)
 	} else {
@@ -73,10 +73,12 @@ func (s *DurableStore) DeleteGroup(ctx context.Context, projectID string, artifa
 		return 0, err
 	}
 	hashes := make(map[string]struct{}, len(records))
+	ids := make([]string, 0, len(records))
 	for _, rec := range records {
-		s.hot.forget(rec.ID)
+		ids = append(ids, rec.ID)
 		hashes[rec.ContentHash] = struct{}{}
 	}
+	s.forgetHotOnMutation(ids...)
 	if dir, err := s.artifactsDir(projectID); err == nil {
 		for hash := range hashes {
 			s.removeBlobIfOrphan(ctx, projectID, dir, hash, "")

@@ -125,15 +125,24 @@ func (m *Service) renderingAuthorityKey(ctx context.Context, sess *api.Session, 
 }
 
 func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
+	return m.projectFromConsistentSnapshotMode(ctx, sess, snap, cfg, refresh, false)
+}
+
+func (m *Service) projectFromConsistentSnapshotMode(ctx context.Context, sess *api.Session, snap store.HistorySnapshot, cfg compaction.CompactionConfig, refresh, preview bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
 	authority := m.renderingAuthorityKey(ctx, sess, cfg)
 	eval, err := m.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
-	if eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
+	cutoffs := &m.cutoffs
+	if preview {
+		// Detached tracker so read-only preview never mutates shared cutoff ownership.
+		cutoffs = &cutoffTracker{}
+	}
+	if !preview && eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
 		switch eval.decision.State {
 		case HistoryContinuityLostBoundary, HistoryContinuityCoveredSourceChanged, HistoryContinuityUnprovable:
-			m.cutoffs.clearAnchors(sess.ID)
+			cutoffs.clearAnchors(sess.ID)
 		case HistoryContinuityPureAppend,
 			HistoryContinuityRetainedSourceChanged,
 			HistoryContinuityGenerationChanged,
@@ -146,7 +155,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 		if usable && refresh {
 			m.Schedule(ctx, sess)
 		}
-		rows, advanced, schedule, err := projectCanonicalTail(ctx, sess.ID, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, nil), snap, cfg)
+		rows, advanced, schedule, err := projectCanonicalTail(ctx, sess.ID, cutoffs, m.cutoffKey(ctx, sess, cfg, nil), snap, cfg)
 		if refresh && schedule {
 			m.Schedule(ctx, sess)
 		}
@@ -167,7 +176,7 @@ func (m *Service) projectFromConsistentSnapshot(ctx context.Context, sess *api.S
 	if restored, ok := restoreCanonicalTailFromCanonical(snap.View, snap.Canonical, snap.CurrentIntentRow, cfg); ok {
 		return restored, snap, eval, nil
 	}
-	rows, advanced, schedule, err := projectViewTail(ctx, sess.ID, &m.cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), snap, cfg)
+	rows, advanced, schedule, err := projectViewTail(ctx, sess.ID, cutoffs, m.cutoffKey(ctx, sess, cfg, snap.View), snap, cfg)
 	if refresh && schedule {
 		m.Schedule(ctx, sess)
 	}

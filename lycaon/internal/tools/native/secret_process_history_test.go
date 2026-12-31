@@ -141,10 +141,10 @@ func TestTerminalOpenEnvDeliversAdminPasswordReference(t *testing.T) {
 	drafts := &nativefixture.DiskDrafts{}
 	f.Configure = func(tc *tools.ToolContext) { tc.Source.EditorDocuments = drafts }
 
-	// Child script hashes ADMIN_PASSWORD to a file (never writing secret bytes to screen/file).
-	outPath := filepath.Join(f.Dir, "env_len.txt")
+	// Child script writes ADMIN_PASSWORD to a private temp file for exact value verification.
+	outPath := filepath.Join(f.Dir, "env_value.txt")
 	script := filepath.Join(f.Dir, "check_env.sh")
-	scriptBody := "#!/bin/sh\nprintf '%d' \"${#ADMIN_PASSWORD}\" > " + strconv.Quote(outPath) + "\n"
+	scriptBody := "#!/bin/sh\nprintf '%s' \"$ADMIN_PASSWORD\" > " + strconv.Quote(outPath) + "\n"
 	testutil.FailErr(t, "write check_env.sh", os.WriteFile(script, []byte(scriptBody), 0o700))
 
 	args := map[string]any{
@@ -152,6 +152,7 @@ func TestTerminalOpenEnvDeliversAdminPasswordReference(t *testing.T) {
 		"env":        map[string]any{"ADMIN_PASSWORD": meta.Reference},
 		"secret_use": map[string]any{"services": []any{"http://127.0.0.1:8080"}},
 	}
+	var resolvedSecret string
 	raw, err := f.Invoke(t, t.Context(), "terminal_open", args, func(ctx context.Context, canonical map[string]any, tc tools.ToolContext) (string, error) {
 		r, err := service.Resolve(ctx, canonical, secretcap.ResolveContext{
 			ProjectID:  testdbseed.DefaultProjectID,
@@ -162,20 +163,24 @@ func TestTerminalOpenEnvDeliversAdminPasswordReference(t *testing.T) {
 			return "", err
 		}
 		defer r.Finish(ctx)
+		if envMap, ok := r.Arguments["env"].(map[string]any); ok {
+			resolvedSecret, _ = envMap["ADMIN_PASSWORD"].(string)
+		}
 		tc.Effects.Secrets, tc.Effects.CanonicalArgs = r, canonical
 		return terminal.OpenHandler(f.Background)(ctx, r.Arguments, tc)
 	})
 	testutil.FailErr(t, "terminal_open with env reference", err)
-	testutil.WaitFor(t, "child wrote ADMIN_PASSWORD length", func() bool {
+	if resolvedSecret == "" || resolvedSecret == meta.Reference {
+		t.Fatalf("expected resolved ADMIN_PASSWORD distinct from reference %q (raw=%s)", meta.Reference, raw)
+	}
+	testutil.WaitFor(t, "child wrote ADMIN_PASSWORD value", func() bool {
 		data, rerr := os.ReadFile(outPath)
 		return rerr == nil && len(data) > 0
 	})
-	gotLenBytes, err := os.ReadFile(outPath)
-	testutil.FailErr(t, "read env_len.txt", err)
-	gotLen, err := strconv.Atoi(string(gotLenBytes))
-	testutil.FailErr(t, "parse env_len.txt", err)
-	if gotLen < 16 {
-		t.Fatalf("expected resolved ADMIN_PASSWORD length >= 16, got %d (raw=%s)", gotLen, raw)
+	gotBytes, err := os.ReadFile(outPath)
+	testutil.FailErr(t, "read env_value.txt", err)
+	if string(gotBytes) != resolvedSecret {
+		t.Fatalf("child ADMIN_PASSWORD did not match exact resolved secret (len=%d want=%d, isRef=%v, raw=%s)", len(gotBytes), len(resolvedSecret), string(gotBytes) == meta.Reference, raw)
 	}
 	checkProcessHistory(t, service, meta.Reference, secretcap.DeliveryHandedOff)
 }

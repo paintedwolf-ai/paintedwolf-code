@@ -8,8 +8,12 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
+
+// maxImages bounds the database files one directory keeps track of.
+const maxImages = 4096
 
 // Hold the image identity for the directory's lifetime. SQLite must keep
 // exclusive ownership of its file descriptors. Opening and closing a second
@@ -29,8 +33,8 @@ func (d *Directory) observeImage(key string, info os.FileInfo) error {
 	if d.images == nil {
 		d.images = make(map[string]os.FileInfo)
 	}
-	if len(d.images) >= 4096 {
-		return shell.ErrQuota
+	if len(d.images) >= maxImages {
+		return shell.Quota(hardening.BoundDatabases, maxImages)
 	}
 	d.images[key] = info
 	return nil

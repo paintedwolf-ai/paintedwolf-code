@@ -148,7 +148,7 @@ func (d *document) mappedArgs(i int, dec decl, args []int) (int, bool) {
 		fixed = 0
 	}
 	for pos, j := range args[:min(fixed, len(args))] {
-		if has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
+		if has("keyword_argument splat_argument list_splat dictionary_splat spread_element", d.unit.nodes[j].Kind) {
 			fixed = pos
 			break
 		}

@@ -41,7 +41,7 @@ func TestReferenceReplayDistinguishesBackslashesFromDirectories(t *testing.T) {
 	caps, err := promptattach.LoadCaps()
 	testutil.FailErr(t, "load caps", err)
 	refs := &References{Projects: registry, Caps: caps}
-	deps := refs.ReferenceDeps(t.Context(), &wire.Session{ID: "replay", ProjectID: p.ID, WorkspaceRootID: root})
+	deps := refs.ReferenceDepsForProject(t.Context(), &wire.Session{ID: "replay", ProjectID: p.ID, WorkspaceRootID: root}, p)
 	for _, name := range []string{literal, sibling} {
 		folder, text, image := "./"+name, "./"+name+"/notes.txt ", "./"+name+"/pic.png"
 		for range 2 {
@@ -57,7 +57,8 @@ func TestReferenceReplayDistinguishesBackslashesFromDirectories(t *testing.T) {
 			var replay [3]string
 			for i, path := range []string{name, name + "/notes.txt ", name + "/pic.png"} {
 				framed := result.Parts[i]
-				part := framedContentPart(framed, wire.MessageOriginRetrieval)
+				part := framedContentPart(framed)
+				part.Origin = wire.MessageOriginRetrieval
 				replay[i] = part.Path
 				if part.RootID != root || part.Source != path || part.Path != "./"+path || framed.SourceContext.Locations[0].Path != path {
 					t.Fatalf("wrong address for %q: %+v", path, part)

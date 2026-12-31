@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -79,20 +80,38 @@ func TestAuditTurnPreservesWritesAndYieldsToReclamationPressure(t *testing.T) {
 	if _, err := RunMaintenancePass(canceled, store, DefaultRetention(), true); !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiting maintenance cancellation = %v", err)
 	}
-	store.audit.mu.Lock()
-	store.audit.maintenanceWaiting++
-	store.audit.mu.Unlock()
+	maintDone := make(chan error, 1)
+	go func() {
+		_, passErr := RunMaintenancePass(t.Context(), store, DefaultRetention(), true)
+		maintDone <- passErr
+	}()
+	for {
+		store.audit.mu.Lock()
+		waiting := store.audit.maintenanceWaiting
+		store.audit.mu.Unlock()
+		if waiting > 0 {
+			break
+		}
+		select {
+		case passErr := <-maintDone:
+			t.Fatalf("maintenance returned while audit still held background turn: %v", passErr)
+		default:
+			runtime.Gosched()
+		}
+	}
 	store.audit.resourceLimit(0)
-	store.audit.mu.Lock()
-	store.audit.maintenanceWaiting--
-	store.audit.mu.Unlock()
 	if !errors.Is(context.Cause(checkCtx), errAuditDeferred) {
 		t.Fatalf("low-space audit cause = %v", context.Cause(checkCtx))
 	}
 	finish()
 	release()
-	_, err = RunMaintenancePass(t.Context(), store, DefaultRetention(), true)
-	testutil.FailErr(t, "maintenance takes released turn", err)
+	testutil.FailErr(t, "maintenance takes released turn", <-maintDone)
+	store.audit.mu.Lock()
+	remainingWaiters := store.audit.maintenanceWaiting
+	store.audit.mu.Unlock()
+	if remainingWaiters != 0 {
+		t.Fatalf("maintenance waiters after completion = %d, want 0", remainingWaiters)
+	}
 	testutil.FailErr(t, "audit completes after maintenance", AuditIntegrity(t.Context(), store))
 	var value string
 	testutil.FailErr(t, "read foreground save", store.QueryRowContext(t.Context(), `SELECT value FROM store_meta WHERE key='foreground-during-audit'`).Scan(&value))

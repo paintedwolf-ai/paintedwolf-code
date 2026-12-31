@@ -67,7 +67,7 @@ func (m *Service) retireSessionForProjectDelete(
 		}
 		retired()
 	}
-	if err := m.sessionStore.Delete(ctx, sess.ID); err != nil && !errors.Is(err, store.ErrSessionNotFound) {
+	if err := m.deleteStoredTree(ctx, sess.ID, tree); err != nil && !errors.Is(err, store.ErrSessionNotFound) {
 		return err
 	}
 	m.removeScratch(ctx, scratchNames)

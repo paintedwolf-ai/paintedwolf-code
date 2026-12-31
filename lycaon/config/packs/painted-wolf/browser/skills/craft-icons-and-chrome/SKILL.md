@@ -18,12 +18,12 @@ metadata:
 3. **Author the markup** at its project path (`assets/icons/<name>.svg`, `components/chrome/<name>.html`).
    - SVG: `xmlns`, matching `viewBox`, `fill="none"`, `stroke="currentColor"`, `aria-hidden="true"`, integer anchor coordinates.
    - Chrome: `--kit-surface`, `--kit-border`, `--kit-radius`, layered `--kit-shadow`, and `--kit-bg` / `--kit-fg` so theme swaps work.
-4. **Preview with `render_view`:** pass the markup, a `viewport` sized to the component (`{width: 128, height: 128}` for an icon, `{width: 320, height: 240}` for chrome), `theme: "transparent"` or `"dark"`, and `handle: "<component-name>"`.
-5. **Inspect pixels with `view_image`** (`handle`, `scale: 2.0`). Check that straight strokes land on whole pixels, asymmetric glyphs (play, triangles, diagonal arrows) are optically centered, and cutouts and badges stay distinct from their container.
+4. **Preview with `render_view`:** pass the markup, a `viewport` sized to the component with raster `scale` (`{width: 128, height: 128, scale: 2.0}` for an icon, `{width: 320, height: 240, scale: 2.0}` for chrome), `theme: "transparent"` or `"dark"`, and `handle: "<component-name>"`.
+5. **Inspect pixels with `view_image`** (`handle`). Check that straight strokes land on whole pixels, asymmetric glyphs (play, triangles, diagonal arrows) are optically centered, and cutouts and badges stay distinct from their container.
 6. **Refine with `render_view` patches** (`handle`, `old_string`, `new_string`), at most 3 iterations; stop sooner once edges are crisp and weight matches neighboring controls.
    - `RENDER_MARKUP_FORBIDDEN`: remove external links and `<script>`; keep markup hermetic.
    - `RENDER_PATCH_NOT_FOUND` / `RENDER_PATCH_AMBIGUOUS`: widen `old_string` or pass full `markup`.
-   - `IMAGE_DIMENSIONS_EXCEEDED`: shrink the `viewport` or use `scale: 1.0`.
+   - `IMAGE_DIMENSIONS_EXCEEDED`: shrink `viewport` or lower `viewport.scale` (for example `1.0`) on `render_view`.
 7. **Export and report.** Remove preview scaffolding, save the production SVG or component, and report `asset_path`, `style_variant`, `viewbox`, `stroke_weight`, and `visual_handle`.
 
 ## References

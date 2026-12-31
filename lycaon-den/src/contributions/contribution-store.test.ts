@@ -333,4 +333,23 @@ describe("contribution store", () => {
     await Promise.resolve();
     expect(contributionFrame()).toBeNull();
   });
+
+  it.each(["request", "retry wait"])("hydrates from the new backend when the old one fails during its %s", async (moment) => {
+    resetContributionStoreForTest();
+    const reportError = vi.fn();
+    const clientB = clientWith(() => Promise.resolve(emptyFrame("rev-b")));
+    let activeClient: LycaonClient | null = null;
+    const clientA = clientWith(() => {
+      if (moment === "request") activeClient = clientB;
+      return Promise.reject(new Error("backend stopped"));
+    });
+    setContributionRetrySleepForTest(async () => { activeClient = clientB; });
+    activeClient = clientA;
+
+    initContributionStore(() => activeClient, () => ({ reportError }) as never);
+
+    await vi.waitFor(() => expect(contributionFrame()?.frame_revision).toBe("rev-b"));
+    expect(clientA.getContributions).toHaveBeenCalledOnce();
+    expect(reportError).not.toHaveBeenCalled();
+  });
 });

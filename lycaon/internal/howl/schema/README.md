@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 82757ad33d168fbbf16156155170032f28a30e0873118afe0035f83773a727e3
+DDL SHA-256 2f7b175ccfbfa7ff85578e9cb6f13234c889db018837b547da76099afa1cab6a
 
 Generated from [schema.sql](schema.sql). Run `./task codegen:workspace-schema` to regenerate this reference.
 
@@ -416,7 +416,7 @@ CREATE TABLE investigation_sources(object_name TEXT NOT NULL, root_id TEXT NOT N
 ## records.messages
 
 ```sql
-CREATE TABLE messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'tool', 'system')), kind TEXT CHECK(kind IN ('workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_decision_answer', 'closeout_blocked', 'prompt_not_restored')), worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE messages(message_id TEXT NOT NULL PRIMARY KEY, ord INTEGER NOT NULL, role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'tool', 'system')), kind TEXT CHECK(kind IN ('workflow_boundary', 'progress_complete', 'progress_update', 'workflow_feedback', 'workflow_explain', 'draft', 'index_warming', 'superseded', 'blueprint', 'agent_note', 'completion_report', 'iteration_cap_closeout', 'host_kick', 'coordinator_guidance', 'host_nudge', 'standing_watch_prompt', 'host_loop_wake', 'host_secret_redaction_notice', 'user_continuation', 'worker_assignment', 'worker_continuation', 'worker_decision_answer', 'person_decision', 'closeout_blocked', 'prompt_not_restored')), worker_id TEXT, created_at TEXT NOT NULL, source_seq INTEGER NOT NULL, body TEXT NOT NULL);
 ```
 
 ## records.message_parts
@@ -476,7 +476,7 @@ CREATE TABLE workers(worker_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, ag
 ## records.worker_rounds
 
 ```sql
-CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
+CREATE TABLE worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq INTEGER, agent_type TEXT, scope_mode TEXT CHECK(scope_mode IN ('read', 'write')), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, result_handle TEXT, created_at TEXT NOT NULL, PRIMARY KEY(worker_id,round,seq));
 ```
 
 ## records.worker_reports

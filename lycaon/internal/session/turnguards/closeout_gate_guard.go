@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -159,6 +160,35 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 	return reject, blocked
 }
 
+// completionRefusal stops a completion no policy rule evaluated, so it carries
+// its own words for the person.
+func completionRefusal(code policycode.Code, decision workeroutcomes.ReportEligibilityDecision, cause error) error {
+	return guidance.NewRefusal(code, cause.Error()).
+		WithPolicyCopy(map[string]string{"message": "The answer was held back: " + openWork(decision) + "."}).
+		WithCause(cause)
+}
+
+func openWork(decision workeroutcomes.ReportEligibilityDecision) string {
+	switch decision.BlockReason {
+	case workeroutcomes.EligibilityBlockOpenProgress:
+		return "the checklist still has open steps"
+	case workeroutcomes.EligibilityBlockPendingOverlays:
+		return "changes from a worker still await a decision"
+	case workeroutcomes.EligibilityBlockAskingDecisions:
+		return "a worker is waiting for an answer"
+	case workeroutcomes.EligibilityBlockActiveWorkers, workeroutcomes.EligibilityBlockPendingDeliveries:
+		return "workers have not finished"
+	case workeroutcomes.EligibilityBlockUnaccountedResults:
+		return "results from workers have not been considered"
+	case workeroutcomes.EligibilityBlockSourceVerification:
+		return "a required check has not passed"
+	case workeroutcomes.EligibilityBlockUnknownWorkerRead, workeroutcomes.EligibilityBlockUnknownProgressRead:
+		return "the state of the work could not be read"
+	default:
+		return "work on this request is still open"
+	}
+}
+
 // AssertCompletion also covers host-assembled and forced closeouts.
 // It requires a positive known worker reading; unknown reads never bypass
 // idle-only completion gates.
@@ -172,17 +202,15 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 		if decision.Inputs.Unknown != nil {
 			cause = errors.Join(cause, decision.Inputs.Unknown)
 		}
-		return guidance.NewRefusal(policycode.Code{}, cause.Error()).WithCause(cause)
+		return completionRefusal(policycode.Code{}, decision, cause)
 	}
 	if decision.Status == promptresult.EligibilityStatusBlockedReport {
 		if mode != promptresult.CompletionBarrierBlockedReport {
-			cause := guidance.ErrCloseoutStopped
-			return guidance.NewRefusal(policycode.ProgressOpenBeforeCloseout, cause.Error()).WithCause(cause)
+			return completionRefusal(policycode.ProgressOpenBeforeCloseout, decision, guidance.ErrCloseoutStopped)
 		}
 	} else if decision.Status == promptresult.EligibilityStatusBlocked && mode == promptresult.CompletionBarrierBlockedReport {
-		cause := guidance.ErrCloseoutStopped
 		remedyCode, _ := policycode.Resolve(decision.RemedyCode)
-		return guidance.NewRefusal(remedyCode, cause.Error()).WithCause(cause)
+		return completionRefusal(remedyCode, decision, guidance.ErrCloseoutStopped)
 	}
 	if reject, blocked := m.PendingOverlays(ctx, sess, implState, false); blocked {
 		return reject

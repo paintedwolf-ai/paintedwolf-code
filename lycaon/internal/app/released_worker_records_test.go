@@ -21,12 +21,19 @@ func TestReleasedWorkerRoundRecords(t *testing.T) {
 		if len(gaps) != 0 || len(rows) != 6 {
 			t.Fatalf("project %s rows %+v, gaps %v", project, rows, gaps)
 		}
+		seen := make(map[string]int, len(rows))
 		for _, row := range rows {
 			if row.ResultHandle == nil || row.OverlayId == nil || *row.ResultHandle != *row.OverlayId {
 				t.Fatalf("lost result identity: %+v", row)
 			}
+			seen[*row.ResultHandle]++
 			if (row.Changed != nil) != (*row.ResultHandle == "result-saved") || (row.Changed != nil && *row.Changed != 1) {
 				t.Fatalf("%s changed = %v", *row.ResultHandle, row.Changed)
+			}
+		}
+		for _, want := range []string{"result-waiting", "result-captured", "result-shared", "result-saved", "result-empty", "result-quiet"} {
+			if seen[want] != 1 {
+				t.Fatalf("project %s seeded handle %q count = %d, want 1 (seen=%v)", project, want, seen[want], seen)
 			}
 		}
 	})

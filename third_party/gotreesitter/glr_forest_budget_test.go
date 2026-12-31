@@ -160,10 +160,45 @@ func TestForestMemoryBudgetFinalCheckSamplesRuntimeUnmasked(t *testing.T) {
 	// The ordinary masked poll should skip its first sample. The final check
 	// must bypass that mask so EOF/root materialization cannot return a tree
 	// whose forest-only heap crossed the budget after the last token boundary.
-	if parser.forestMemoryBudgetExceeded(arena, false) {
+	if parser.forestMemoryBudgetExceeded(arena, 0, false) {
 		t.Fatal("ordinary masked poll unexpectedly sampled on its first call")
 	}
-	if !parser.forestMemoryBudgetExceeded(arena, true) {
+	if !parser.forestMemoryBudgetExceeded(arena, 0, true) {
 		t.Fatal("final forest budget check did not sample live runtime memory")
+	}
+}
+
+// TestForestMemoryBudgetCountsTheForestItself runs with the hard ceiling off and a
+// limit the tree alone fits in, so only the forest's nodes and links can reach it.
+func TestForestMemoryBudgetCountsTheForestItself(t *testing.T) {
+	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "0")
+	ResetParseEnvConfigCacheForTests()
+	t.Cleanup(ResetParseEnvConfigCacheForTests)
+
+	parser := NewParser(loadBlobForDecode(t, "json"))
+	source := []byte("[" + strings.Repeat("0,", 40_000) + "0]")
+	parse := func(limit int64) (treeBytes int64, accepted bool) {
+		DrainArenaPools()
+		arena := acquireNodeArena(arenaClassFull)
+		defer arena.Release()
+		before := arena.allocatedBytes
+		root, ok := parser.parseForest(arena, source, false, limit)
+		return arena.allocatedBytes - before, ok && root != nil
+	}
+
+	treeBytes, accepted := parse(1 << 30)
+	if !accepted {
+		t.Fatal("parseForest declined a source far below its limit")
+	}
+	limit := treeBytes + treeBytes/16
+	stoppedBytes, accepted := parse(limit)
+	if accepted {
+		t.Fatalf("parseForest accepted a tree of %d bytes plus its forest under a limit of %d", treeBytes, limit)
+	}
+	if _, _, reason, _ := parser.ForestDeclineInfo(); reason != "budget" {
+		t.Fatalf("forest decline reason = %q, want budget", reason)
+	}
+	if stoppedBytes >= limit {
+		t.Fatalf("the tree alone reached the limit: %d of %d bytes", stoppedBytes, limit)
 	}
 }

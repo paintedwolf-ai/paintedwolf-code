@@ -4,6 +4,7 @@ import { globSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs
 import os from "node:os";
 import path from "node:path";
 import { ESLint } from "eslint";
+import plugin from "./plugin.js";
 import invariants from "./invariants/index.js";
 import { loadDeclaredProviderKinds } from "./invariants/provider-boundary.js";
 import { cases as computationCases } from "./rules/no-computation-in-jsx-callback.js";
@@ -40,6 +41,34 @@ function countRuleErrors(result, entry) {
   ).length;
 }
 
+const ruleCaseMap = new Map([
+  ["no-computation-in-jsx-callback", computationCases],
+  ["no-error-text-branching", errorTextCases],
+  ["no-http-error-status-branching", statusCases],
+  ["no-keyed-settings-draft", draftCases],
+  ["no-native-smooth-scroll", scrollCases],
+  ["no-navigator-platform-sniffing", navigatorPlatformCases],
+  ["no-show-accessor-prop-leak", leakCases],
+  ["no-redeclared-vocab-groups", groupCases],
+  ["no-vocab-literal-comparisons", vocabLiteralCases],
+  ["require-exhaustive-vocab-defaults", vocabExhaustiveCases],
+  ["no-unscoped-real-time-in-tests", clockScopeCases],
+]);
+
+// Every rule registered on the plugin must have live seeded cases derived from plugin.rules.
+const registeredLocalRules = Object.keys(plugin.rules).filter((name) => name !== "invariants");
+for (const ruleName of registeredLocalRules) {
+  const entries = ruleCaseMap.get(ruleName);
+  if (!entries || entries.length === 0) {
+    failures.push(`den/${ruleName}: registered in plugin.js without seeded canary cases`);
+  }
+}
+for (const ruleName of ruleCaseMap.keys()) {
+  if (!Object.hasOwn(plugin.rules, ruleName)) {
+    failures.push(`den/${ruleName}: seeded in canary.js but not registered in plugin.js`);
+  }
+}
+
 const cases = [
   ...invariants.flatMap((invariant) => [
     {
@@ -58,19 +87,10 @@ const cases = [
       marker: `[${invariant.name}]`,
     })),
   ]),
-  ...[
-    ["den/no-computation-in-jsx-callback", computationCases],
-    ["den/no-error-text-branching", errorTextCases],
-    ["den/no-http-error-status-branching", statusCases],
-    ["den/no-keyed-settings-draft", draftCases],
-    ["den/no-native-smooth-scroll", scrollCases],
-    ["den/no-navigator-platform-sniffing", navigatorPlatformCases],
-    ["den/no-show-accessor-prop-leak", leakCases],
-    ["den/no-redeclared-vocab-groups", groupCases],
-    ["den/no-vocab-literal-comparisons", vocabLiteralCases],
-    ["den/require-exhaustive-vocab-defaults", vocabExhaustiveCases],
-    ["den/no-unscoped-real-time-in-tests", clockScopeCases],
-  ].flatMap(([rule, ruleCases]) => ruleCases.map((entry) => ({ ...entry, label: rule, rule }))),
+  ...registeredLocalRules.flatMap((ruleName) => {
+    const rule = `den/${ruleName}`;
+    return (ruleCaseMap.get(ruleName) ?? []).map((entry) => ({ ...entry, label: rule, rule }));
+  }),
   ...[
     { code: `export const Seed = () => <div class="flex flex-col flex-row" />;`, some: true },
     { code: `import { cn } from "../../shared/cn.ts"; export const Seed = () => <div class={cn("flex flex-col flex-row")} />;`, some: true },

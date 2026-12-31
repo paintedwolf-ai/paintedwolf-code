@@ -4,6 +4,7 @@ package launchbroker_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -39,11 +40,34 @@ func TestBrokerRequestsAreBoundedAndComplete(t *testing.T) {
 		request := valid
 		mutate(&request)
 		if name == "oversized payload" {
+			pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+			testutil.FailErr(t, "broker pair", err)
+			client, server := os.NewFile(uintptr(pair[0]), "client"), os.NewFile(uintptr(pair[1]), "server")
+			t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
 			null, err := os.Open("/dev/null")
 			testutil.FailErr(t, "open null", err)
 			t.Cleanup(func() { _ = null.Close() })
-			if _, err := launchbroker.Send(null, request, null, null, null); err == nil {
+
+			// Control: a valid request succeeds over the same real connection.
+			ch, err := launchbroker.Send(client, valid, null, null, null)
+			testutil.FailErr(t, "send valid control request", err)
+			buf, control := make([]byte, 4096), make([]byte, launchbroker.ControlSpace())
+			n, oobn, _, _, err := unix.Recvmsg(int(server.Fd()), buf, control, unix.MSG_CMSG_CLOEXEC)
+			testutil.FailErr(t, "receive valid control request", err)
+			_, fds, err := launchbroker.Decode(buf[:n], control[:oobn])
+			testutil.FailErr(t, "decode valid control request", err)
+			for _, fd := range fds {
+				_ = unix.Close(fd)
+			}
+			_ = ch.Close()
+
+			if _, err := launchbroker.Send(client, request, null, null, null); err == nil {
 				t.Fatalf("%s accepted", name)
+			} else if errors.Is(err, unix.ENOTSOCK) || errors.Is(err, unix.EMSGSIZE) {
+				t.Fatalf("%s failed at transport instead of bound check: %v", name, err)
+			}
+			if _, _, _, _, err := unix.Recvmsg(int(server.Fd()), buf, control, unix.MSG_DONTWAIT|unix.MSG_CMSG_CLOEXEC); !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EWOULDBLOCK) {
+				t.Fatalf("%s delivered a message on the socket: recv err=%v", name, err)
 			}
 			continue
 		}

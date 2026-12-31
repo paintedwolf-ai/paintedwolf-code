@@ -91,21 +91,32 @@ func eventFixtureProject(t *testing.T) string {
 }
 
 func TestCommandActivityEdgesBypassCounterCoalescing(t *testing.T) {
-	initial := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{Activities: []api.CommandActivity{{ID: "first", State: "running", Outcome: "Running"}}}}
+	initial := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", State: "running", Activities: []api.CommandActivity{{ID: "first", State: "running", Outcome: "Running"}}}}
 	if !commandActivityEdge(nil, initial) {
 		t.Fatal("first visible activity was delayed")
 	}
-	unchanged := *initial
-	if commandActivityEdge(initial, &unchanged) {
+	unchanged := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", State: "running", Activities: []api.CommandActivity{{ID: "first", State: "running", Outcome: "Running"}}}}
+	if commandActivityEdge(initial, unchanged) {
 		t.Fatal("unchanged snapshot bypassed coalescing")
 	}
-	next := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{Activities: []api.CommandActivity{{ID: "first", State: "completed", Outcome: "Exited 0"}}}}
+	// Changing only FailedCount at fixed program and child identity/state must be an edge.
+	failedCountOnly := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", State: "running", Activities: []api.CommandActivity{{ID: "first", State: "running", Outcome: "Running", FailedCount: 1}}}}
+	if !commandActivityEdge(initial, failedCountOnly) {
+		t.Fatal("failed-count-only change was coalesced")
+	}
+	// Changing only WaitingCount at fixed program and child identity/state must be an edge.
+	waitingCountOnly := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", State: "running", Activities: []api.CommandActivity{{ID: "first", State: "running", Outcome: "Running", WaitingCount: 1}}}}
+	if !commandActivityEdge(initial, waitingCountOnly) {
+		t.Fatal("waiting-count-only change was coalesced")
+	}
+	// Unchanged non-zero counts must still coalesce.
+	sameCounts := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", State: "running", Activities: []api.CommandActivity{{ID: "first", State: "running", Outcome: "Running", FailedCount: 1}}}}
+	if commandActivityEdge(failedCountOnly, sameCounts) {
+		t.Fatal("unchanged failed count bypassed coalescing")
+	}
+	next := &api.ToolProgress{CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", State: "running", Activities: []api.CommandActivity{{ID: "first", State: "completed", Outcome: "Exited 0"}}}}
 	if !commandActivityEdge(initial, next) {
 		t.Fatal("terminal activity was delayed")
-	}
-	next.CommandProgram.Activities[0].FailedCount = 3
-	if !commandActivityEdge(initial, next) {
-		t.Fatal("supporting failure was delayed")
 	}
 	if commandActivityEdge(nil, nil) {
 		t.Fatal("missing progress created an edge")

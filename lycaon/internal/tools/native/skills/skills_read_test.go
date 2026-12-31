@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -328,13 +329,43 @@ func TestSkillsReadNeedOpensOneSkill(t *testing.T) {
 	}
 }
 
-func TestSkillsReadSourceTouchesNoFilesystem(t *testing.T) {
-	data, err := os.ReadFile("skills_read.go")
-	testutil.FailErr(t, "read file", err)
-	src := string(data)
-	for _, banned := range []string{"os.", "projectpaths", "filepath.Join", "os/exec", "exec."} {
-		if strings.Contains(src, banned) {
-			t.Fatalf("skills_read.go must not contain %q", banned)
+func TestSkillsReadIgnoresUnlistedDiskFilesInSkillDir(t *testing.T) {
+	parent := t.TempDir()
+	skillDir := filepath.Join(parent, "demo")
+	testutil.FailErr(t, "mkdir refs", os.MkdirAll(filepath.Join(skillDir, "references"), 0o755))
+	testutil.FailErr(t, "write disk SKILL.md", os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("ON-DISK-BODY\n"), 0o600))
+	testutil.FailErr(t, "write disk ref", os.WriteFile(filepath.Join(skillDir, "references", "disk-only.md"), []byte("ON-DISK-SECRET\n"), 0o600))
+	testutil.FailErr(t, "write outside secret", os.WriteFile(filepath.Join(parent, "outside.txt"), []byte("OUTSIDE-SECRET\n"), 0o600))
+
+	resourceFS := fstest.MapFS{
+		"references/guide.md": {Data: []byte("IN-MEMORY-RESOURCE\n")},
+	}
+	sk := skills.Skill{Name: "demo", Dir: skillDir, Body: "IN-MEMORY-BODY\n"}
+	sk.BindResources(resourceFS, ".", skills.DiscoverBundledResources(resourceFS, "."), "")
+	tool := &skilltools.SkillsReadTool{
+		Skills: func(context.Context, tools.ToolContext) []skills.Skill { return []skills.Skill{sk} },
+	}
+
+	got, err := tool.Run(t.Context(), map[string]any{"need": "demo"}, tools.ToolContext{})
+	testutil.FailErr(t, "read skill body", err)
+	if !strings.Contains(got, "IN-MEMORY-BODY") || strings.Contains(got, "ON-DISK-BODY") {
+		t.Fatalf("skill body read from disk instead of catalog: %q", got)
+	}
+
+	gotRes, err := tool.Run(t.Context(), map[string]any{"need": "demo", "resource": "references/guide.md"}, tools.ToolContext{})
+	testutil.FailErr(t, "read bound resource", err)
+	if !strings.Contains(gotRes, "IN-MEMORY-RESOURCE") {
+		t.Fatalf("bound resource = %q, want IN-MEMORY-RESOURCE", gotRes)
+	}
+
+	for _, denied := range []string{"references/disk-only.md", "../outside.txt"} {
+		out, err := tool.Run(t.Context(), map[string]any{"need": "demo", "resource": denied}, tools.ToolContext{})
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != policycode.SkillResourceUnknown {
+			t.Fatalf("resource %q: out=%q err=%v, want SKILL_RESOURCE_UNKNOWN", denied, out, err)
+		}
+		if strings.Contains(out, "SECRET") {
+			t.Fatalf("resource %q leaked disk content: %q", denied, out)
 		}
 	}
 }

@@ -23,7 +23,9 @@ func TestLoopBeforeToolRunSkipsRegistryRun(t *testing.T) {
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 	reg := toolstest.NewRegistry()
+	registryCalls := 0
 	reg.Register("state_start", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		registryCalls++
 		return `{"started":true}`, nil
 	})
 	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
@@ -49,11 +51,14 @@ func TestLoopBeforeToolRunSkipsRegistryRun(t *testing.T) {
 	testutil.FailErr(t, "loop.Run failed", err)
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
+	if registryCalls != 0 {
+		t.Fatalf("registry state_start executed %d times, want 0", registryCalls)
+	}
 	found := false
 	for _, msg := range msgs {
 		if msg.Role == api.MessageRoleTool && strings.Contains(msg.Content, "host answered") {
 			found = true
-			if strings.Contains(msg.Content, `{"updated":true}`) {
+			if strings.Contains(msg.Content, `{"started":true}`) {
 				t.Fatal("registry state_start should not have run")
 			}
 		}

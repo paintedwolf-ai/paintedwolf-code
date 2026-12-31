@@ -119,6 +119,11 @@ export function InlineRenameInput(props: InlineRenameInputProps) {
       props.onCancel();
       return;
     }
+    if (props.maxLength !== undefined && Array.from(next).length > props.maxLength) {
+      // Still an overlong name being shortened: the host would refuse it, so the field stays open.
+      settled = false;
+      return;
+    }
     const result = props.onCommit(next);
     if (result) void result.then(accepted => { if (!accepted) settled = false; }, () => { settled = false; });
   };

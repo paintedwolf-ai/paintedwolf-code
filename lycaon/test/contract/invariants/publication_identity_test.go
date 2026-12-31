@@ -47,7 +47,7 @@ func checkPublicationFile(r *invariants.Run, path, text string) {
 			_, domain, _ := strings.Cut(email, "@")
 			badBot := strings.EqualFold(domain, "users.noreply.github.com") && (strings.HasPrefix(path, "packaging/") || email != actionsEmail)
 			if badBot || (publish && placeholderDomain.MatchString(domain)) {
-				r.ReportInput(snib.InputSite{File: path, Line: i + 1, Key: email}, invariants.ID{Call: "check", Finding: "violation", Key: email}, "use the Actions bot for GitHub commits or a project mailbox for publication")
+				r.ReportInput(snib.InputSite{File: path, Line: i + 1, Key: email}, invariants.ID{Call: "check", Finding: "violation", Key: path + ":" + email}, "use the Actions bot for GitHub commits or a project mailbox for publication")
 			}
 		}
 	}
@@ -85,7 +85,7 @@ func TestAutomationIdentityEvidence(t *testing.T) {
 			files := invariantstest.With(clean, map[string]string{path: tc.body})
 			result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
-			invariantstest.ExpectSite(t, result.Violations, path, tc.line, 0, invariants.ID{Call: "check", Finding: "violation", Key: tc.email})
+			invariantstest.ExpectSite(t, result.Violations, path, tc.line, 0, invariants.ID{Call: "check", Finding: "violation", Key: path + ":" + tc.email})
 		})
 	}
 }

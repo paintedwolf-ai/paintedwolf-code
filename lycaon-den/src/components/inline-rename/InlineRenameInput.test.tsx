@@ -106,6 +106,24 @@ describe("InlineRenameInput", () => {
     expect(onCommit).toHaveBeenCalledWith(exact);
   });
 
+  it("keeps an overlong name open until it fits", () => {
+    const onCommit = vi.fn();
+    const onCancel = vi.fn();
+    const { getByRole } = render(() => (
+      <InlineRenameInput initialValue="abcdefgh" maxLength={5} onCommit={onCommit} onCancel={onCancel} />
+    ));
+    const input = getByRole("textbox");
+    fireEvent.input(input, { target: { value: "abcdef" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.blur(input);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    fireEvent.input(input, { target: { value: "abcde" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith("abcde");
+  });
+
   it("refuses typing in the middle of a full name while preserving the tail and cursor", () => {
     const { getByRole } = render(() => (
       <InlineRenameInput

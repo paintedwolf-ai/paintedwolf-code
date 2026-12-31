@@ -184,13 +184,51 @@ func (s CallerScope) NarrowScan(rec api.CodeScan, folder AuthorizedFolder) (api.
 		withheld = withheld || dropped
 	}
 
+	if scoped.Delta != nil {
+		deltaCopy := *scoped.Delta
+		if len(deltaCopy.UnavailablePaths) > 0 {
+			kept := folder.Inventory.PathsReadable(deltaCopy.UnavailablePaths)
+			if len(kept) < len(deltaCopy.UnavailablePaths) {
+				withheld = true
+			}
+			deltaCopy.UnavailablePaths = kept
+		}
+		scoped.Delta = &deltaCopy
+	}
+
 	if !counts.Known {
 		scoped.Findings = nil
 		scoped.FindingsCount = 0
 		scoped.FindingsStored = nil
 		scoped.FindingsByLevel = nil
+		scoped.FindingsByKind = nil
+		scoped.UnmappedCount = 0
 		scoped.Guidance = nil
 		scoped.CoverageStatus = ""
+	} else if withheld || folder.Inventory.Limited() {
+		if len(scoped.Findings) > 0 {
+			scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+			scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		} else {
+			scoped.FindingsByKind = nil
+			scoped.UnmappedCount = 0
+		}
+	} else if len(scoped.Findings) > 0 {
+		if len(scoped.FindingsByKind) == 0 {
+			scoped.FindingsByKind = scanbase.CountFindingsByKind(scoped.Findings)
+		}
+		if scoped.UnmappedCount == 0 {
+			scoped.UnmappedCount = scanbase.CountUnmappedSAST(scoped.Findings)
+		}
+	}
+	if withheld || folder.Inventory.Limited() || !counts.Known {
+		scoped.FindingsMerged = 0
+		if scoped.Delta != nil {
+			scoped.Delta.Counts = nil
+		}
+	}
+	if counts.Unchecked || (scoped.Status == api.CodeScanStatusComplete && !counts.Known) {
+		scoped.DetailsUnavailable = true
 	}
 	if withheld || folder.Inventory.Limited() {
 		scoped.Error = ""
@@ -288,24 +326,6 @@ func (s CallerScope) ScopeFullPass(pass scanbase.FullPass) (scanbase.FullPass, b
 	return scoped, omitted, acceptedByPath
 }
 
-func queryScopedScan(scoped api.CodeScan, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
-	introduced := scanbase.FilterIntroducedSince(scoped.Findings, req.IntroducedSince)
-	filtered := scanbase.FilterAndDedupeFindings(introduced, req)
-	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(filtered))
-	if err != nil {
-		return nil, err
-	}
-	page := filtered[start:end]
-	return &api.ScanQueryResponse{
-		ScanID:     scoped.ID,
-		Findings:   page,
-		Guidance:   scanbase.GuidanceForFindings(page, scoped.Guidance),
-		TotalMatch: len(filtered),
-		Truncated:  truncated,
-		NextCursor: nextCursor,
-	}, nil
-}
-
 func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.RequiredRoot, omitted bool) api.ScanCoverageStatus {
 	if omitted {
 		return api.ScanCoveragePartial
@@ -318,7 +338,7 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 	if len(records) == 0 {
 		return ""
 	}
-	cov := api.ScanCoverageComplete
+	partial, bounded := false, false
 	for _, rec := range records {
 		if rec == nil {
 			continue
@@ -328,12 +348,16 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 		case api.ScanCoverageUnavailable:
 			return api.ScanCoverageUnavailable
 		case api.ScanCoveragePartial, "":
-			cov = api.ScanCoveragePartial
+			partial = true
 		case api.ScanCoverageBounded:
-			if cov == api.ScanCoverageComplete {
-				cov = api.ScanCoverageBounded
-			}
+			bounded = true
 		}
 	}
-	return cov
+	switch {
+	case partial:
+		return api.ScanCoveragePartial
+	case bounded:
+		return api.ScanCoverageBounded
+	}
+	return api.ScanCoverageComplete
 }

@@ -15,17 +15,25 @@ func TestCancellationSourcePreservesAttributionAndJoinedFailures(t *testing.T) {
 	shutdown := Interruption{Source: api.TurnCancellationSourceShutdown, Cause: context.Canceled}
 	wrapped := fmt.Errorf("admission stopped: %w", shutdown)
 	for _, tc := range []struct {
-		name string
-		err  error
-		want api.TurnCancellationSource
+		name         string
+		err          error
+		want         api.TurnCancellationSource
+		wantHostCont bool
 	}{
 		{name: "wrapped typed stop", err: wrapped, want: api.TurnCancellationSourceShutdown},
 		{name: "user wins among interruptions", err: errors.Join(wrapped, user), want: api.TurnCancellationSourceUser},
 		{name: "wrapped join preserves independent failure", err: fmt.Errorf("turn ended: %w", errors.Join(user, errors.New("journal failed")))},
+		{name: "sole host continuation", err: ErrHostContinuation, want: api.TurnCancellationSourceHost, wantHostCont: true},
+		{name: "host continuation joined with shutdown", err: errors.Join(ErrHostContinuation, shutdown), want: api.TurnCancellationSourceShutdown},
+		{name: "shutdown joined with host continuation", err: errors.Join(shutdown, ErrHostContinuation), want: api.TurnCancellationSourceShutdown},
+		{name: "host continuation joined with user", err: errors.Join(ErrHostContinuation, user), want: api.TurnCancellationSourceUser},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := CancellationSource(tc.err); got != tc.want {
 				t.Fatalf("cancellation source = %q, want %q", got, tc.want)
+			}
+			if got := IsHostContinuation(tc.err); got != tc.wantHostCont {
+				t.Fatalf("IsHostContinuation = %v, want %v", got, tc.wantHostCont)
 			}
 		})
 	}

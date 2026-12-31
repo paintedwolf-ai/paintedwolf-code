@@ -185,6 +185,19 @@ func (s Store) PutContext(ctx context.Context, name string, r io.Reader, limit b
 	return s.put(ctx, name, r, limit, nil, "", nil)
 }
 
+// PutStreamRetained stores a stream and records operationID's retention claim
+// before releasing the store lock, so concurrent cleanup cannot remove an
+// unretained publication belonging to another caller.
+func (s Store) PutStreamRetained(ctx context.Context, operationID, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission) (Blob, error) {
+	if memory == nil {
+		return Blob{}, fmt.Errorf("blobstore: stream codec admission required")
+	}
+	if _, err := retentionClaimID(operationID); err != nil {
+		return Blob{}, err
+	}
+	return s.put(ctx, name, r, limit, memory, operationID, nil)
+}
+
 func (s Store) put(ctx context.Context, name string, r io.Reader, limit bytebound.Materialization, memory StreamMemoryAdmission, claim string, stored func(int64)) (Blob, error) {
 	if ctx == nil {
 		return Blob{}, fmt.Errorf("blobstore: nil context")
@@ -231,6 +244,7 @@ func (s Store) put(ctx context.Context, name string, r io.Reader, limit byteboun
 	_ = os.Chtimes(filepath.Dir(filepath.Join(s.Root, filepath.FromSlash(rel))), now, now)
 	if retentionID != "" {
 		if err := touchRetentionMarker(s.dataRoot(), digest, retentionID); err != nil {
+			_ = s.releaseRetentionMarker(retentionID, digest)
 			return Blob{}, err
 		}
 	}

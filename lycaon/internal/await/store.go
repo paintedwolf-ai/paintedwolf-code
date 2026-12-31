@@ -448,6 +448,27 @@ func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, 
 	return lease, true, nil
 }
 
+// HasSettledWithDeadline reports whether sessionID already has a settled wait
+// lease recorded with deadline.
+func (s *Store) HasSettledWithDeadline(ctx context.Context, sessionID string, deadline time.Time) (bool, error) {
+	if s == nil || s.DB == nil {
+		return false, nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || deadline.IsZero() {
+		return false, nil
+	}
+	var count int
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM wait_leases WHERE session_id = ? AND status != 'armed' AND deadline_at = ?`,
+		sessionID, waitDeadlineValue(deadline.UTC()),
+	).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // LatestResumeCandidate returns the latest completed or interrupted wait.
 func (s *Store) LatestResumeCandidate(ctx context.Context, sessionID string) (Lease, bool, error) {
 	return s.LatestResumeCandidateForOwner(ctx, sessionID, "")

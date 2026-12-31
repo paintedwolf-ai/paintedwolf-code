@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -19,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/nfsdarwin"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/nfsserver"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/mappedfile"
 	nfs "github.com/willscott/go-nfs"
 )
@@ -143,7 +143,10 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	writeEntered := make(chan string, 4)
 	releaseHeldWrite := make(chan struct{})
 	fi := &nfsserver.FaultInjector{
-		OnWrite: func(viewID string, _ layeredfs.QualifiedPath, _ uint64, _ int, _ nfsserver.WriteStability) error {
+		OnWrite: func(viewID string, _ layeredfs.QualifiedPath, offset uint64, _ int, _ nfsserver.WriteStability) error {
+			if offset != 0 {
+				return nil
+			}
 			writeEntered <- viewID
 			<-releaseHeldWrite
 			return nil
@@ -176,6 +179,10 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 	defer func() { _ = connA.Close() }()
 	fileFHA := lookupTestNFSFile(t, connA, rootFHA, "shared.txt", uid, gid)
 
+	probeA, probeRootA := mountTestNFSConn(t, srv, extraTestExport(t, srv, viewA, uid, gid), uid, gid)
+	defer func() { _ = probeA.Close() }()
+	probeFHA := lookupTestNFSFile(t, probeA, probeRootA, "shared.txt", uid, gid)
+
 	writeDoneA := make(chan nfs.NFSStatus, 1)
 	go func() {
 		writeDoneA <- sendTestNFSWrite(t, connA, fileFHA, 0, []byte("held-on-A\n"), uint32(nfsserver.Unstable), uid, gid)
@@ -184,21 +191,50 @@ func TestBarrierDrainCancellationAndPerViewIsolationAndGateRetention(t *testing.
 		t.Fatalf("expected held write on %s, got %s", viewA, gotView)
 	}
 
-	cancelCtx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	cancelCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, _, cancelErr := adp.CheckpointBarrier(cancelCtx, viewA)
+	barrierErrCh := make(chan error, 1)
+	go func() {
+		_, _, err := adp.CheckpointBarrier(cancelCtx, viewA)
+		barrierErrCh <- err
+	}()
+	// A second write is turned away once the barrier has closed the view, and the
+	// barrier cannot pass while the held write is in flight.
+	for {
+		st := sendTestNFSWrite(t, probeA, probeFHA, 64, []byte("probe"), uint32(nfsserver.Unstable), uid, gid)
+		if st == nfs.NFSStatusJukebox {
+			break
+		}
+		if st != nfs.NFSStatusOk {
+			t.Fatalf("probe write on viewA = %v", st)
+		}
+		select {
+		case err := <-barrierErrCh:
+			t.Fatalf("CheckpointBarrier returned before cancel while write was held: %v", err)
+		default:
+		}
+	}
+	select {
+	case err := <-barrierErrCh:
+		t.Fatalf("CheckpointBarrier returned before cancel while write was held: %v", err)
+	default:
+	}
+	cancel()
+	cancelErr := testutil.Receive(t, "canceled CheckpointBarrier result", barrierErrCh)
 	var aErr *adapter.AdapterError
 	if !errors.As(cancelErr, &aErr) || aErr.ReasonCode != adapter.ReasonContextCanceled {
 		t.Fatalf("expected CheckpointBarrier cancellation to return ReasonContextCanceled, got %v", cancelErr)
 	}
 
 	close(releaseHeldWrite)
-	if st := <-writeDoneA; st != nfs.NFSStatusOk {
+	if st := testutil.Receive(t, "held write on viewA", writeDoneA); st != nfs.NFSStatusOk {
 		t.Fatalf("expected held write on viewA to complete after cancel, got %v", st)
 	}
-	retryCtx, cancelRetry := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelRetry()
-	recRetry, relRetry, err := adp.CheckpointBarrier(retryCtx, viewA)
+	// Verify cancellation cleared the admission gate so new writes on viewA succeed immediately.
+	if st := sendTestNFSWrite(t, connA, fileFHA, 0, []byte("post-cancel\n"), uint32(nfsserver.Unstable), uid, gid); st != nfs.NFSStatusOk {
+		t.Fatalf("expected write on viewA to succeed after barrier cancellation cleared gate, got %v", st)
+	}
+	recRetry, relRetry, err := adp.CheckpointBarrier(t.Context(), viewA)
 	if err != nil || !recRetry.OperationsDrained {
 		t.Fatalf("expected retry CheckpointBarrier on viewA to succeed, got %v", err)
 	}

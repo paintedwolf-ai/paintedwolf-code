@@ -344,6 +344,11 @@ class TestCF03Families(unittest.TestCase):
                     self.assertEqual(result.exception.code, 2)
                     self.assertIn(message, errors.getvalue())
                     self.assertFalse(out.exists())
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as result:
+                cf03_cli.main(["--engine-bin", "lycaon-dev", "--out-dir", str(out), "--families", "K01", "--k01-count", "0"])
+            self.assertEqual(result.exception.code, 2)
+            self.assertIn("counts must be positive", errors.getvalue())
+            self.assertFalse(out.exists())
 
     def test_cli_binds_families_incidents_and_replay_to_retained_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as scope:
@@ -593,6 +598,24 @@ class TestCF03Families(unittest.TestCase):
         self.assertFalse(all_ok2)
         self.assertTrue(incomplete2)
         self.assertEqual(verdict2, "incomplete")
+
+        # Skipped final generated record with planned=2 and only 1 pass must be incomplete, never passed.
+        short_rep = FamilyReport("K01", "sidecar", BASE_SEED_PRIMARY, 2, 0)
+        short_rep.record_generated(CheckResult(Verdict.PASS, "catalog"))
+        all_ok3, incomplete3, verdict3 = summarize_verdict({"K01": short_rep}, [])
+        self.assertFalse(all_ok3)
+        self.assertTrue(incomplete3)
+        self.assertEqual(verdict3, "incomplete")
+
+        # Complete generated and edge accounting passes.
+        complete_rep = FamilyReport("K01", "sidecar", BASE_SEED_PRIMARY, 2, 1)
+        complete_rep.record_generated(CheckResult(Verdict.PASS, "catalog"))
+        complete_rep.record_generated(CheckResult(Verdict.PASS, "catalog"))
+        complete_rep.record_edge("edge_1", True, {"ok": True})
+        all_ok4, incomplete4, verdict4 = summarize_verdict({"K01": complete_rep}, [])
+        self.assertTrue(all_ok4)
+        self.assertFalse(incomplete4)
+        self.assertEqual(verdict4, "passed")
 
     def test_snapshot_reflects_edit_rejects_unchanged_snapshot(self) -> None:
         from catalog_feed_search.families.cf03_k03_k04_k07 import _snapshot_reflects_edit

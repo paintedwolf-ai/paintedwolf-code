@@ -1,0 +1,6 @@
+{
+  "category": "go_struct_fields",
+  "artifact": "lycaon/pkg/api/api.CodeScan",
+  "cap": 52,
+  "reason": "One published scan record. The wire contract compares pkg/api structs field by field with OpenAPI and TypeScript, so published fields are spelled out and never embedded; the unpublished lease is a type of its own."
+}

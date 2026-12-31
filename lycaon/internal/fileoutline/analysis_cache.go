@@ -60,6 +60,8 @@ type CacheStats struct {
 	Bypasses  int64
 }
 
+var processParserVersion = func() string { return generatedParserVersion }
+
 var processAnalysisCache = newAnalysisCache(analysisCacheMaxEntries, analysisCacheByteBudget)
 
 func newAnalysisCache(maxEntries int, maxBytes int64) *analysisCache {
@@ -182,7 +184,7 @@ func analysisCacheKey(filenameHint string, src []byte) string {
 	name := filepath.Base(strings.TrimSpace(filenameHint))
 	digest := sha256.Sum256(src)
 	cfg, err := tsparse.LoadConfig()
-	return fmt.Sprintf("%s\x00%d:%v\x00%s", name, cfg.AnalysisTimeoutMS, err, hex.EncodeToString(digest[:]))
+	return fmt.Sprintf("%s\x00%s\x00%d:%v\x00%s", processParserVersion(), name, cfg.AnalysisTimeoutMS, err, hex.EncodeToString(digest[:]))
 }
 
 func analysisResultBytes(key string, result Result) int64 {

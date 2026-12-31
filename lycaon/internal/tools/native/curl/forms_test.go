@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -157,4 +158,93 @@ func TestCurlEmptyCodedAndExactResponseLimit(t *testing.T) {
 			t.Fatalf("over size: exit %d, %d bytes, error %v", r.result.Status, len(r.stdout), r.err)
 		}
 	}
+}
+
+func TestCurlSmallMaxTimeAndHeadWithJSON(t *testing.T) {
+	t.Run("submillisecond max-time clamps to 1ms instead of 0ms default", func(t *testing.T) {
+		small := &invocation{opts: options{url: "http://example.test", maxTime: 500 * time.Microsecond}}
+		args, err := small.buildRequestArgs("")
+		if err != nil {
+			t.Fatalf("buildRequestArgs small maxTime: %v", err)
+		}
+		if got := args["timeout_ms"]; got != float64(1) {
+			t.Fatalf("timeout_ms for 500µs = %v, want 1", got)
+		}
+
+		normal := &invocation{opts: options{url: "http://example.test", maxTime: 250 * time.Millisecond}}
+		args, err = normal.buildRequestArgs("")
+		if err != nil {
+			t.Fatalf("buildRequestArgs normal maxTime: %v", err)
+		}
+		if got := args["timeout_ms"]; got != float64(250) {
+			t.Fatalf("timeout_ms for 250ms = %v, want 250", got)
+		}
+
+		unset := &invocation{opts: options{url: "http://example.test"}}
+		args, err = unset.buildRequestArgs("")
+		if err != nil {
+			t.Fatalf("buildRequestArgs unset maxTime: %v", err)
+		}
+		if _, has := args["timeout_ms"]; has {
+			t.Fatalf("unset maxTime unexpectedly set timeout_ms = %v", args["timeout_ms"])
+		}
+
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		slow := fixedServer(t, func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		})
+		start := time.Now()
+		r := newHarness(t).curl(t.Context(), "-sS", "--max-time", "0.0005", slow.URL)
+		if r.result.Status != 28 {
+			t.Fatalf("small --max-time status = %d err=%v stderr=%q, want 28", r.result.Status, r.err, r.stderr)
+		}
+		if elapsed := time.Since(start); elapsed > 5*time.Second {
+			t.Fatalf("small --max-time took %v, expected immediate 1ms timeout rather than 30s default", elapsed)
+		}
+	})
+
+	t.Run("head with json refuses before sending like head with data", func(t *testing.T) {
+		var mu sync.Mutex
+		requests := 0
+		server := fixedServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			requests++
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		})
+		h := newHarness(t)
+
+		dataRef := h.curl(t.Context(), "-I", "-d", "a=1", server.URL)
+		dataReject := toolrejection.AsToolReject(dataRef.err)
+		if dataReject == nil {
+			t.Fatalf("-I -d err = %v, want ToolReject", dataRef.err)
+		}
+		jsonRef := h.curl(t.Context(), "-I", "--json", `{"a":1}`, server.URL)
+		jsonReject := toolrejection.AsToolReject(jsonRef.err)
+		if jsonReject == nil || jsonReject.Code != dataReject.Code {
+			t.Fatalf("-I --json err = %v, want ToolReject %s", jsonRef.err, dataReject.Code)
+		}
+		mu.Lock()
+		gotAfterRefusal := requests
+		mu.Unlock()
+		if gotAfterRefusal != 0 {
+			t.Fatalf("refused -I --json sent %d requests, want 0", gotAfterRefusal)
+		}
+
+		// Control: plain -I without body succeeds.
+		okRes := h.curl(t.Context(), "-s", "-I", server.URL)
+		if okRes.err != nil || okRes.result.Status != 0 {
+			t.Fatalf("plain -I failed: status=%d err=%v", okRes.result.Status, okRes.err)
+		}
+		mu.Lock()
+		gotAfterOK := requests
+		mu.Unlock()
+		if gotAfterOK != 1 {
+			t.Fatalf("plain -I sent %d requests, want 1", gotAfterOK)
+		}
+	})
 }

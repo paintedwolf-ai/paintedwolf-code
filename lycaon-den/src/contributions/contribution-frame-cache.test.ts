@@ -35,4 +35,29 @@ describe("contribution frame cache", () => {
     expect(() => syncAppearanceFromSnapshot()).not.toThrow();
     expect(localStorage.getItem(CONTRIBUTION_FRAME_STORAGE_KEY)).toBeNull();
   });
+
+  it("rejects cached keybindings with malformed when conditions", () => {
+    for (const badWhen of [
+      "files_stage_active",
+      {},
+      { fact: 42 },
+      { fact: "" },
+      { fact: "files_stage_active", is: 1 },
+      { all: "not-an-array" },
+      { all: [] },
+      { any: [{ fact: "files_stage_active" }, { bad: true }] },
+      { not: "files_stage_active" },
+      { fact: "files_stage_active", not: { fact: "overlay_active" } },
+    ]) {
+      writeContributionFrameCache(STOCK_FRAME);
+      const memo = JSON.parse(localStorage.getItem(CONTRIBUTION_FRAME_STORAGE_KEY) ?? "null") as {
+        version: number;
+        frame: { keybindings: Record<string, unknown>[] };
+      };
+      memo.frame.keybindings[0] = { ...memo.frame.keybindings[0], when: badWhen };
+      localStorage.setItem(CONTRIBUTION_FRAME_STORAGE_KEY, JSON.stringify(memo));
+      expect(readContributionFrameCache()).toBeNull();
+      expect(localStorage.getItem(CONTRIBUTION_FRAME_STORAGE_KEY)).toBeNull();
+    }
+  });
 });

@@ -98,7 +98,9 @@ func EnrichHistory(sessionID string, history []api.Message, stash *Stash) []api.
 			if msg.ToolResult == nil || msg.ToolResult.Outcome != api.ToolResultOutcomeRejected {
 				msg.Content = block
 				if msg.ToolResult != nil {
-					msg.ToolResult.Content = block
+					cloned := *msg.ToolResult
+					cloned.Content = block
+					msg.ToolResult = &cloned
 				}
 			}
 		case api.MessageRoleUser, api.MessageRoleSystem:

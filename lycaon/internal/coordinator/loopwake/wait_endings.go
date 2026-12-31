@@ -20,6 +20,8 @@ type waitEnding struct {
 	lease  awaitstore.Lease
 	status string
 	winner awaitstore.Condition
+	// find, if set, picks the wait such an ending is for among those armed.
+	find func(ctx context.Context) (lease awaitstore.Lease, armed bool, err error)
 	// read, if set, reads the winner; until then winner says that it is not known.
 	read func(ctx context.Context) (awaitstore.Condition, error)
 	// unread holds once read has failed. The next pass reads once more and then
@@ -181,7 +183,13 @@ func (l *WaitSubscriptions) recordEnding(ctx context.Context, ending *waitEnding
 		return waitAnswer{lease: lease}, store.RetireSession(ctx, lease.SessionID, ending.status, ending.retired)
 	}
 	if lease.ID == "" {
-		active, armed, err := store.ForSession(ctx, lease.SessionID)
+		find := ending.find
+		if find == nil {
+			find = func(ctx context.Context) (awaitstore.Lease, bool, error) {
+				return store.ForSession(ctx, lease.SessionID)
+			}
+		}
+		active, armed, err := find(ctx)
 		if err != nil || !armed {
 			return waitAnswer{lease: lease}, err
 		}
@@ -263,7 +271,7 @@ func (l *WaitSubscriptions) StopCommands(ctx context.Context, sessionIDs []strin
 // Resumed clears what the loop still held for sessions whose waits are over.
 func (l *WaitSubscriptions) Resumed(ctx context.Context, sessionIDs []string) {
 	for _, sessionID := range sessionIDs {
-		l.Waits.breakSleep(ctx, sessionID, "wait over", true)
+		l.Waits.BreakSleep(ctx, sessionID, "wait over", true)
 	}
 }
 

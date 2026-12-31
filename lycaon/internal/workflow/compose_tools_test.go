@@ -71,4 +71,10 @@ phases:
 	if !strings.Contains(out, "coordinator_brief") {
 		t.Fatalf("expected coordinator_brief in effective_summary: %s", out)
 	}
+	// dry_run=true preview must not persist any workflow draft to the session store.
+	drafts, err := composer.SessionStore.ListBySession(context.Background(), "sess-1")
+	testutil.FailErr(t, "SessionStore.ListBySession after dry_run", err)
+	if len(drafts) != 0 {
+		t.Fatalf("dry_run preview persisted %d workflow drafts, want 0", len(drafts))
+	}
 }

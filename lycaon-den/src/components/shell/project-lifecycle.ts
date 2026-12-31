@@ -15,7 +15,6 @@ import { LycaonApiError } from "../../api/http.ts";
 import { pickProjectFolder } from "../../platform/files/folder.ts";
 import {
   formatBackgroundCommandWithChat,
-  sameRunningCommandList,
   type RunningCommandSummary,
 } from "../../session/confirm-chat-delete.ts";
 import { type createProjectsStore } from "../../store/projects-store.ts";
@@ -121,7 +120,7 @@ export function formatForcedLifecycleMessage(
     lines.push("Open or unsaved files:", ...documents.map((item) => `• ${item}`));
   }
   if (sessions.length > 0) {
-    lines.push("Active turns:", ...sessions.map((item) => `• ${item}`));
+    lines.push("Active chats of this project that may use this folder:", ...sessions.map((item) => `• ${item}`));
   }
   if (workers.length > 0) {
     lines.push("Workers:", ...workers.map((item) => `• ${item}`));
@@ -323,30 +322,6 @@ export function createProjectLifecycle(options: {
         if (!(await confirmForcedLifecycle("Remove folder", "Remove anyway", busyError, projectId))) {
           return;
         }
-        if (typeof client.listProjectBackgroundProcesses === "function") {
-          const currentBg = extractRootBusyBackgroundProcesses(busyError.details);
-          const resp = await client.listProjectBackgroundProcesses(projectId);
-          const liveForRoot = (resp.processes ?? []).filter(
-            (p) =>
-              p.running &&
-              (p.root_id === rootId ||
-                currentBg.some((c) => (c.process_id ?? c.handle) === p.process_id)),
-          );
-          if (!sameRunningCommandList(currentBg, liveForRoot)) {
-            try {
-              await mutateProjectRoots(() =>
-                client.detachProjectRoot(projectId, rootId),
-              );
-              break;
-            } catch (refreshErr) {
-              if (refreshErr instanceof LycaonApiError && refreshErr.code === API_ERROR_CODE.ROOT_BUSY) {
-                busyError = refreshErr;
-                continue;
-              }
-              throw refreshErr;
-            }
-          }
-        }
         const dependentsDigest = extractRootBusyDependentsDigest(busyError.details);
         if (!dependentsDigest) {
           throw busyError;
@@ -405,23 +380,42 @@ export function createWorkspaceProjectRemoval(
     },
     report: (error) => noticeReporterFor(APP_SCOPE).reportError(error),
     notify: (notice) => noticeReporterFor(APP_SCOPE).publish(notice),
-    progress: (projectId, progress) => {
+    progress: (projectId, progress, cancel) => {
       if (!progress) {
         withdrawNotice("project_removal_running");
         return;
       }
-      const phase = {
-        preparing: "Preparing deletion",
-        chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
-        project_data: "Deleting project data",
-        files: "Removing managed project files",
-        extensions: "Removing selected extensions",
-      }[progress.phase];
+      const phase =
+        cancel === null && progress.phase === "preparing"
+          ? "Cancelling"
+          : {
+              preparing: "Preparing deletion",
+              chats: `Deleting chats: ${progress.completed} of ${progress.total} complete`,
+              project_data: "Deleting project data",
+              files: "Removing managed project files",
+              extensions: "Removing selected extensions",
+            }[progress.phase];
       noticeReporterFor(APP_SCOPE).publish({
         code: "project_removal_running",
         title: CLIENT_NOTICES.project_removal_running.title,
         message: `${props.projects.summary(projectId)?.displayName ?? "Project"}: ${phase}. You can keep using other projects.`,
         severity: "info",
+        interaction:
+          typeof cancel === "function"
+            ? {
+                actions: [
+                  {
+                    id: "cancel-project-removal",
+                    label: "Cancel deletion",
+                    variant: "secondary",
+                    dismiss: false,
+                    run: () => {
+                      void cancel();
+                    },
+                  },
+                ],
+              }
+            : undefined,
       });
     },
     extensionsChanged: () => { void invalidateContributionFrame(); },

@@ -60,9 +60,9 @@ func TestTrimOverlayPromoteChunkPreservesRealProjectOverlayToolResult(t *testing
 		t.Fatal("real ProjectOverlayToolResult with conflicts must be conflict-protected")
 	}
 
-	trimmed, ok := compaction.TrimOverlayPromoteChunk(payload)
+	trimmed, ok := compaction.TrimOverlayPromoteChunkToBudget(payload, 0)
 	if !ok {
-		t.Fatal("TrimOverlayPromoteChunk returned ok=false for real ProjectOverlayToolResult")
+		t.Fatal("TrimOverlayPromoteChunkToBudget returned ok=false for real ProjectOverlayToolResult")
 	}
 	if strings.Contains(trimmed, "L10-12") {
 		t.Fatalf("conflict digest summary must be dropped: %q", trimmed)

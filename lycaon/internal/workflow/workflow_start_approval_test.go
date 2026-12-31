@@ -138,18 +138,35 @@ func TestHumanStartAfterProposal(t *testing.T) {
 
 func TestStateStartChatDoesNotGrantApproval(t *testing.T) {
 	mgr, sessionID, _ := testWorkflowManager(t)
+	// Chat is only looked at while a run is active.
+	ambient, err := mgr.Ambient.StartAmbient(t.Context(), sessionID, "implement", "1.0.0")
+	testutil.FailErr(t, "start the ambient workflow", err)
 	if err := mgr.Blueprints.Scaffold.NoteWorkflowStartProposal(context.Background(), sessionID, "plan", "1.0.1"); err != nil {
 		testutil.FailErr(t, "mgr.Blueprints.Scaffold.NoteWorkflowStartProposal failed", err)
 	}
 	for _, msg := range []string{"yes, start plan", "go ahead", "lgtm", "approved"} {
 		testutil.FailErr(t, "TryResolveUserFeedback", mgr.Feedback.TryResolveUserFeedback(context.Background(), sessionID, "", testutil.HostOwner().ID, msg))
 	}
-	_, err := mgr.Starts.Start(context.Background(), sessionID, api.StartWorkflowRunRequest{
+	active, err := mgr.Store.Runs.ActiveBySession(t.Context(), sessionID)
+	testutil.FailErr(t, "read the active run", err)
+	if active == nil || active.ID != ambient.ID {
+		t.Fatalf("active run after chat = %+v, want the ambient run %q", active, ambient.ID)
+	}
+	_, err = mgr.Starts.Start(context.Background(), sessionID, api.StartWorkflowRunRequest{
 		WorkflowID:      "plan",
 		WorkflowVersion: "1.0.1",
 	})
 	if !errors.Is(err, runstate.ErrWorkflowStartRequiresHumanApproval) {
 		t.Fatalf("Start err = %v want WORKFLOW_START_REQUIRES_HUMAN_APPROVAL after chat affirmation", err)
+	}
+	// Contrast with explicit human authorization on the exact same session and request.
+	started, err := mgr.Starts.StartHuman(context.Background(), sessionID, api.StartWorkflowRunRequest{
+		WorkflowID:      "plan",
+		WorkflowVersion: "1.0.1",
+	})
+	testutil.FailErr(t, "StartHuman after chat affirmation", err)
+	if started == nil || started.WorkflowID != "plan" {
+		t.Fatalf("StartHuman run = %+v, want plan run", started)
 	}
 }
 

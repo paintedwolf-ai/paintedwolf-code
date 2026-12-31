@@ -100,8 +100,16 @@ describe("root worktree tag", () => {
         for (const root of rootsOf(shape)) {
           const displayed = entryOf(catalogView(shape, root.repoId, chatId), shownOf(root.repoId));
           const tag = tagOf(root.id);
-          if (tag && displayed?.is_project_checkout) expect(tag.textContent).toBe(WORKTREE_KIND_LABELS.projectFolder);
-          if (tag && displayed && !displayed.is_project_checkout) expect(tag.textContent).not.toBe(worktreeEntryLabel(displayed));
+          if (displayed?.is_project_checkout && !kept.has(root.repoId)) {
+            expect(tag, `${shape.name} ${chatId} ${root.id} unpicked project before load`).toBeNull();
+          } else if (displayed?.is_project_checkout) {
+            expect(tag, `${shape.name} ${chatId} ${root.id} picked project before load`).not.toBeNull();
+            expect(tag!.textContent).toBe(WORKTREE_KIND_LABELS.projectFolder);
+          } else if (displayed) {
+            expect(tag, `${shape.name} ${chatId} ${root.id} non-project before load`).not.toBeNull();
+            expect(tag!.textContent).toBe("Worktree");
+            expect(tag!.textContent).not.toBe(worktreeEntryLabel(displayed));
+          }
         }
         await w.loadChat(chatId);
         for (const repo of shape.repos) {

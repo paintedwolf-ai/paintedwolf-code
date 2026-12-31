@@ -174,7 +174,7 @@ func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *te
 		t.Helper()
 		select {
 		case <-armed:
-		case <-time.After(5 * time.Second):
+		case <-t.Context().Done():
 			t.Fatalf("timed out waiting for timer arm: %s", desc)
 		}
 	}
@@ -279,12 +279,9 @@ func TestCredentialWaitClosesLeaseOnRootWithdrawalAndSimultaneousRoots(t *testin
 		CallID:    "call-coord-2",
 		Role:      observability.CallRoleCoordinator,
 	})
-	waitCtx, cancelWait := context.WithCancel(coordCtx)
-	defer cancelWait()
-
 	result := make(chan error, 1)
 	go func() {
-		result <- files.Await(waitCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
+		result <- files.Await(coordCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
 	}()
 	ticks <- time.Now()
 	active := recorder.next(t)
@@ -292,16 +289,31 @@ func TestCredentialWaitClosesLeaseOnRootWithdrawalAndSimultaneousRoots(t *testin
 		t.Fatalf("expected active lease on r1, got %+v", active)
 	}
 
-	// Withdraw r1 while waiter is blocked -> waiter must close r1 lease cleanly.
+	// Remove r1 from project_roots and reconcile while the waiter is blocked,
+	// then release the root lock WITHOUT cancelling the waiter: Await must close
+	// r1's lease and finish on r2, and the withdrawal closes r1's anchor.
 	files.index.mu.Lock()
 	r1 := files.index.roots[credentialRootKey("proj-1", "r1")]
-	files.index.withdraw(t.Context(), r1)
 	files.index.mu.Unlock()
-	cancelWait()
+	err = files.index.files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "proj-1", ID: "r1"})
+	testutil.FailErr(t, "delete r1 project root", err)
+	_, err = files.index.admit(t.Context(), "proj-1")
+	testutil.FailErr(t, "reconcile the removed root", err)
+	release()
 
-	<-result
+	testutil.FailErr(t, "await after r1 withdrawal", testutil.Receive(t, "await completion after r1 withdrawal", result))
 	done := recorder.next(t)
 	if done.ActivityID != active.ActivityID || done.Status != api.ActivityStatusDone {
 		t.Fatalf("expected r1 lease closed on withdrawal, got %+v", done)
+	}
+	files.index.mu.Lock()
+	_, r1StillPresent := files.index.roots[credentialRootKey("proj-1", "r1")]
+	r1Anchor := r1.anchor
+	files.index.mu.Unlock()
+	if r1StillPresent {
+		t.Fatal("withdrawn root r1 still present in credential index")
+	}
+	if r1Anchor != nil && !r1Anchor.isClosed() {
+		t.Fatal("withdrawn root r1 anchor was not closed")
 	}
 }

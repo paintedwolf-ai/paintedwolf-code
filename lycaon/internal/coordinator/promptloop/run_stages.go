@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -398,7 +399,7 @@ func (l *PromptLoop) processPromptLoopToolTurn(
 	}
 	// Close the slot; the next model turn opens a fresh one.
 	st.closeCoordinatorDraftSlot(assistantMsg.ID)
-	if sess != nil && sess.IsWorkerChild() && batchHasUnsettledOwner(st.history, assistantMsg.ID) {
+	if sess != nil && sess.IsWorkerChild() && messageview.BatchHasUnsettledOwner(st.history, assistantMsg.ID) {
 		return out, ErrOwnerUnsettled
 	}
 	st.turnTools = append(st.turnTools, batchTurnTools...)

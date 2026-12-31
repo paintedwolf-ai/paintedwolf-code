@@ -42,6 +42,10 @@ func reviewLayerRevision(cfg ReviewConfig) (string, error) {
 func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.snapshotLocked(scope, projectDir)
+}
+
+func (s *ReviewStore) snapshotLocked(scope llm.SettingsScope, projectDir string) (ReviewSnapshot, error) {
 
 	snap := ReviewSnapshot{
 		MergedFrom: []string{"bundled"},
@@ -86,44 +90,45 @@ func (s *ReviewStore) Snapshot(scope llm.SettingsScope, projectDir string) (Revi
 	return snap, nil
 }
 
-// PutScoped writes cfg to the requested scope under s.mu.Lock(). When
-// expectedRevision is non-empty, it verifies the live owned layer still matches
-// expectedRevision before writing, returning ErrReviewRevisionConflict if a
-// concurrent skip-path or sibling save modified the layer.
-func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg ReviewConfig, expectedRevision string) error {
+// PutScoped writes cfg to the requested scope under s.mu.Lock() and returns
+// the resulting snapshot captured under the same lock. When expectedRevision is
+// non-empty, it verifies the live owned layer still matches expectedRevision
+// before writing, returning ErrReviewRevisionConflict if a concurrent skip-path
+// or sibling save modified the layer.
+func (s *ReviewStore) PutScoped(scope llm.SettingsScope, projectDir string, cfg ReviewConfig, expectedRevision string) (ReviewSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	own, _, err := s.loadLayerLocked(scope, projectDir)
 	if err != nil {
-		return err
+		return ReviewSnapshot{}, err
 	}
 	if expected := strings.TrimSpace(expectedRevision); expected != "" {
 		currentRev, err := reviewLayerRevision(own)
 		if err != nil {
-			return err
+			return ReviewSnapshot{}, err
 		}
 		if currentRev != expected {
-			return ErrReviewRevisionConflict
+			return ReviewSnapshot{}, ErrReviewRevisionConflict
 		}
 	}
 
 	next := normalizeReviewConfig(cfg)
 	data, err := yaml.Marshal(next)
 	if err != nil {
-		return err
+		return ReviewSnapshot{}, err
 	}
 	switch scope {
 	case llm.SettingsScopeProject:
 		if err := writeSettingsFile(projectReviewPath(projectDir), data); err != nil {
-			return err
+			return ReviewSnapshot{}, err
 		}
 	default:
 		if err := writeSettingsFile(s.globalPath, data); err != nil {
-			return err
+			return ReviewSnapshot{}, err
 		}
 		copied := next
 		s.global = &copied
 	}
-	return nil
+	return s.snapshotLocked(scope, projectDir)
 }

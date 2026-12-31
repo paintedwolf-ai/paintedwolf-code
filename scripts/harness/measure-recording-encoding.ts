@@ -70,16 +70,46 @@ async function playback(page: Page, bytes: Buffer, seekDuration?: number) {
     const video = document.createElement("video");
     video.muted = true; video.playsInline = true; video.style.cssText = "width:360px;height:270px";
     document.body.append(video);
-    const loaded = new Promise<void>((resolve, reject) => { video.onloadedmetadata = () => resolve(); video.onerror = () => reject(new Error(`video error ${video.error?.code}`)); });
+    const waitVideoEvent = (label: string, setup: (done: () => void, fail: (err: Error) => void) => () => void, timeoutMs = 15_000) =>
+      new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let cleanup = () => {};
+        const finish = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          cleanup();
+          fn();
+        };
+        const timer = setTimeout(() => finish(() => reject(new Error(`video ${label} timed out after ${timeoutMs}ms`))), timeoutMs);
+        cleanup = setup(
+          () => finish(() => resolve()),
+          (err) => finish(() => reject(err)),
+        );
+      });
+    const loaded = waitVideoEvent("loadedmetadata", (done, fail) => {
+      video.onloadedmetadata = () => done();
+      video.onerror = () => fail(new Error(`video error ${video.error?.code}`));
+      return () => { video.onloadedmetadata = null; video.onerror = null; };
+    });
     video.src = url; await loaded;
     const duration = video.duration;
-    await video.play();
-    await new Promise<void>((resolve) => { video.ontimeupdate = () => { if (video.currentTime > 0.15) resolve(); }; });
+    await waitVideoEvent("playback progress", (done, fail) => {
+      video.ontimeupdate = () => { if (video.currentTime > 0.15) done(); };
+      video.onended = () => fail(new Error(`video ended at ${video.currentTime}s before reaching 0.15s`));
+      video.onerror = () => fail(new Error(`video error ${video.error?.code}`));
+      video.play().catch((err) => fail(err instanceof Error ? err : new Error(String(err))));
+      return () => { video.ontimeupdate = null; video.onended = null; video.onerror = null; };
+    });
     video.pause();
     const seeks = [];
     for (const fraction of [0.1, 0.5, 0.9]) {
       const requested = (seekDuration ?? duration) * fraction;
-      const sought = new Promise<void>((resolve) => { video.onseeked = () => resolve(); });
+      const sought = waitVideoEvent(`seek(${requested.toFixed(3)}s)`, (done, fail) => {
+        video.onseeked = () => done();
+        video.onerror = () => fail(new Error(`video error ${video.error?.code}`));
+        return () => { video.onseeked = null; video.onerror = null; };
+      });
       video.currentTime = requested; await sought;
       const canvas = document.createElement("canvas"); canvas.width = video.videoWidth; canvas.height = video.videoHeight;
       const ctx = canvas.getContext("2d");

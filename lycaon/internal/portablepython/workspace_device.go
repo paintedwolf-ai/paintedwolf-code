@@ -31,8 +31,9 @@ type workspaceDevice struct {
 	mu      sync.Mutex
 	active  *workspaceFile
 	closed  bool
+	// unsettled marks access that had ended, or could not be closed, at the end.
+	unsettled bool
 }
-
 
 func (d *workspaceDevice) OpenFile(name string, _ w.Oflag, _ fs.FileMode) (w.File, w.Errno) {
 	d.mu.Lock()
@@ -88,6 +89,7 @@ func (d *workspaceDevice) end() error {
 	}
 	s := d.session
 	if s.closeConnections() != nil || s.failed || s.usage.Requests != 0 && !s.valid() {
+		d.unsettled = true
 		return errWorkspace
 	}
 	return nil

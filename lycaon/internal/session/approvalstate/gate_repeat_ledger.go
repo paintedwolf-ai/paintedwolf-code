@@ -40,7 +40,6 @@ type repeatReasonState struct {
 	seen         map[string]struct{}
 	asks         int
 	suppressed   int
-	truncated    bool
 }
 
 // NewGateRepeatLedger constructs empty repeat state.
@@ -87,9 +86,6 @@ func (state *repeatReasonState) noteSubject(subject string) bool {
 	}
 	state.seen[subject] = struct{}{}
 	state.subjectOrder = append(state.subjectOrder, subject)
-	if len(state.subjectOrder) > repeatSubjectCap {
-		state.truncated = true
-	}
 	return true
 }
 
@@ -105,7 +101,8 @@ func (state *repeatReasonState) snapshot(reasonKey, currentSubject string) Repea
 			subjects = append(subjects, label)
 		}
 	}
-	if len(subjects) > repeatSubjectCap {
+	truncated := len(subjects) > repeatSubjectCap
+	if truncated {
 		subjects = subjects[:repeatSubjectCap]
 	}
 	return RepeatSnapshot{
@@ -113,7 +110,7 @@ func (state *repeatReasonState) snapshot(reasonKey, currentSubject string) Repea
 		Count:             state.count(),
 		Asks:              state.asks,
 		Subjects:          subjects,
-		SubjectsTruncated: state.truncated || len(state.subjectOrder) > repeatSubjectCap+1,
+		SubjectsTruncated: truncated,
 		Suppressed:        state.suppressed,
 	}
 }

@@ -49,9 +49,15 @@ function rowFacts(item: TranscriptItem): string {
     case "user":
       return `${item.text}\u0001${(item.artifactIds ?? []).join(",")}`;
     case "pending_user":
-    case "assistant":
     case "fallback":
       return item.text;
+    case "assistant":
+      return [
+        item.text,
+        item.grounding ? JSON.stringify(item.grounding) : "",
+        item.navigationRefs?.length ? JSON.stringify(item.navigationRefs) : "",
+        item.note ? JSON.stringify(item.note) : "",
+      ].join("\u0001");
     case "host_notice":
       return `${item.code}\u0001${item.text}`;
     case "draft":

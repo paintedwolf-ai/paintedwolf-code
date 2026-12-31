@@ -4,6 +4,7 @@ import { dependenciesAccepted, updateDependencies } from "./document-causality.t
 import { documentChangeHighlights } from "./document-change-highlights.ts";
 import * as Y from "yjs";
 import { documentPresence } from "./document-presence.ts";
+import { DocumentPresenceDelivery } from "./document-presence-delivery.ts";
 import { documentAgentPresence } from "./document-agent-presence.ts";
 import { DocumentFormatQueue, type DocumentFormat } from "./document-format.ts";
 import { DocumentHistory } from "../history/document-history.ts";
@@ -11,13 +12,13 @@ import { documentReplacementChanges } from "./document-replacement-changes.ts";
 import { documentEditorBinding, documentDeltaChanges, documentSynchronization, synchronizeEditor } from "./document-editor-binding.ts";
 import { isolateHistory } from "@codemirror/commands";
 import type { EditorView } from "@codemirror/view";
-import { ChangeSet, EditorState, Transaction, type ChangeSpec, type EditorSelection, type Extension } from "@codemirror/state";
+import { ChangeSet, EditorState, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import { DocumentByteBudget } from "./document-size.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError, isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
-import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange, RetainedReplica } from "../../api/types.ts";
+import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, RetainedReplica } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import {
@@ -28,8 +29,9 @@ import {
   CHECKPOINT_BYTES, CHECKPOINT_IDLE_MS, EPOCH_REFUSAL, HUMAN_COMMAND, LOCAL,
   MAX_PENDING_ENCODED_BYTES, RECOVERED_LOCAL, REMOTE, SEND_DELAY_MS,
   buildRefusalCommitPlan, clearReplicaTimers, decodeDocumentState, estimateReplicaBytes,
-  normalizeAcceptedDocument, refusalMessage, retainedCheckpointIdentity, selectForeignOutboxRemovals,
-  type DocumentAuthorContext, type ReplicaStatus,
+  mergePendingUpdates, normalizeAcceptedDocument, refusalMessage, retainedCheckpointIdentity, retireForeignRefusals,
+  selectRefusedPendingUpdates,
+  type DocumentAuthorContext, type ReplicaStatus, type UnreadableOutboxEntry,
 } from "./document-replica-helpers.ts";
 
 export { CHECKPOINT_IDLE_MS, decodeDocumentState, retainedCheckpointIdentity, type DocumentAuthorContext, type ReplicaStatus };
@@ -81,12 +83,11 @@ export class DocumentReplica {
   private coveredSequence = 0;
   private readonly deliveryBoundaries = new Map<symbol, number>();
   private readonly observers = new Set<() => void>();
-  private heartbeat: ReturnType<typeof setInterval> | undefined;
-  private presenceTimer: ReturnType<typeof setTimeout> | undefined;
-  private presenceDelivery: Promise<void> | undefined;
-  private presenceAgain = false;
-  private selection: { ranges: EditorPresenceRange[]; main: number } = { ranges: [], main: 0 };
+  /** What other windows see of this window's selection. */
+  readonly presence: DocumentPresenceDelivery;
   private readonly retiredRecords = new Map<string, PendingDocumentUpdate>();
+  private readonly refusedRecords = new Map<string, PendingDocumentUpdate>();
+  private readonly reportedUnreadableRecords = new Set<string>();
   private readonly unpreserved = new Map<string, PendingDocumentUpdate>();
   private stopped = false;
   resolving = false;
@@ -109,6 +110,14 @@ export class DocumentReplica {
     this.confirmedSnapshot = this.accepted;
     this.outbox = outbox;
     this.formats = new DocumentFormatQueue(outbox);
+    this.presence = new DocumentPresenceDelivery({
+      client,
+      text: () => this.text,
+      address: () => ({ projectId: this.accepted.project_id, documentId: this.accepted.id, clientId: this.clientId, incarnation: this.incarnation }),
+      stopped: () => this.stopped,
+      closing: () => this.closure !== undefined,
+      synchronize: () => this.synchronize(),
+    });
   }
 
   async initialize(recovered?: OutboxRecord[], offline = false): Promise<void> {
@@ -178,7 +187,7 @@ export class DocumentReplica {
     }
     this.doc.on("update", this.onUpdate);
     this.ready = true;
-    this.heartbeat = setInterval(() => this.sendPresence(), 25_000);
+    this.presence.start();
     this.notify();
     if (offline) this.scheduleRecovery();
     else if (this.pendingCount > 0) this.scheduleDelivery();
@@ -204,54 +213,6 @@ export class DocumentReplica {
     for (const observer of this.observers) observer();
   }
 
-  publishPresence(selection: EditorSelection): void {
-    if (this.stopped) return;
-    const encode = (position: number) => encodeUpdate(Y.encodeRelativePosition(Y.createRelativePositionFromTypeIndex(this.text, position)));
-    const ranges = selection.ranges.length <= 256 ? selection.ranges : [selection.main];
-    this.selection = { ranges: ranges.map(range => ({ anchor: encode(range.anchor), head: encode(range.head) })),
-      main: ranges.length === selection.ranges.length ? selection.mainIndex : 0 };
-    if (this.presenceTimer) return;
-    this.presenceTimer = setTimeout(() => {
-      this.presenceTimer = undefined;
-      this.sendPresence();
-    }, 75);
-  }
-
-  clearPresence(): void {
-    clearTimeout(this.presenceTimer);
-    this.presenceTimer = undefined;
-    this.selection = { ranges: [], main: 0 };
-    this.sendPresence();
-  }
-
-  private sendPresence(): void {
-    if (this.closure || this.stopped) return;
-    this.presenceAgain = true;
-    if (this.presenceDelivery) return;
-    this.presenceDelivery = this.deliverPresence().finally(() => {
-      this.presenceDelivery = undefined;
-      if (this.presenceAgain) this.sendPresence();
-    });
-  }
-
-  private async deliverPresence(): Promise<void> {
-    while (this.presenceAgain && !this.closure && !this.stopped) {
-      this.presenceAgain = false;
-      const client = this.client();
-      if (!client) return;
-      const publish = () => client.publishEditorDocumentPresence(this.accepted.project_id, this.accepted.id,
-        { client_id: this.clientId, incarnation: this.incarnation, ...this.selection });
-      try { await publish(); }
-      catch (error) {
-        if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) continue;
-        try {
-          await this.synchronize();
-          if (!this.closure && !this.stopped) await publish();
-        } catch { /* The heartbeat retries after connectivity recovers. */ }
-      }
-    }
-  }
-
   private persist(run: () => Promise<void>): Promise<void> {
     this.persistence = this.persistence.catch(() => undefined).then(run);
     return this.persistence;
@@ -267,22 +228,10 @@ export class DocumentReplica {
         const retired = [...this.retiredRecords.values()];
         const formats = this.formats.unpreserved();
         const refusalCleanup = this.refusalCleanupPending;
-        const foreignRemovals: OutboxRecord[] = [];
-        if (refusalCleanup) {
-          for (const record of await this.outbox.read(this.accepted.id)) {
-            if (record.kind === "checkpoint" && record.clientId !== this.clientId) {
-              foreignRemovals.push(record);
-            } else if (
-              record.kind === "update" &&
-              !record.acknowledged &&
-              record.clientId !== this.clientId &&
-              !this.retiredRecords.has(record.operationId) &&
-              !this.records.has(record.operationId)
-            ) {
-              foreignRemovals.push(record);
-            }
-          }
-        }
+        const foreignCleanup = refusalCleanup
+          ? await this.retireForeignRefusals()
+          : { hasForeignRemovals: false, complete: true };
+        const ownRetired = retired.filter((record) => record.clientId === this.clientId);
         // Typing continues while the commit is in flight; only the captured boundary is acknowledged.
         const retain = this.retainHistory && this.history.hasHistory && !this.retentionEstablished;
         const captured = (
@@ -297,9 +246,8 @@ export class DocumentReplica {
         const checkpoint = captured?.checkpoint;
         const dropOwnCheckpoint = refusalCleanup && !captured && this.checkpoint !== undefined;
         const removals: OutboxRecord[] = [
-          ...retired,
+          ...ownRetired,
           ...covered,
-          ...foreignRemovals,
           ...(dropOwnCheckpoint && this.checkpoint ? [this.checkpoint] : []),
         ];
         const retention = retain
@@ -314,10 +262,13 @@ export class DocumentReplica {
             this.retentionEstablished = false;
             this.checkpoint = undefined;
           }
-          if (refusalCleanup) this.refusalCleanupPending = false;
-        } else if (refusalCleanup) {
+          if (refusalCleanup && foreignCleanup.complete && this.refusedRecords.size === 0) {
+            this.refusalCleanupPending = false;
+          }
+        } else if (refusalCleanup && foreignCleanup.complete && this.refusedRecords.size === 0) {
           this.refusalCleanupPending = false;
         }
+        if (this.refusalCleanupPending) this.scheduleRecovery();
         if (captured) {
           this.checkpoint = captured.checkpoint;
           this.preservedHistoryRevision = captured.revision;
@@ -380,9 +331,7 @@ export class DocumentReplica {
     }
     if (records.length < 2) return;
     records.reverse();
-    const latest = records[records.length - 1]!;
-    const merged: PendingDocumentUpdate = { ...latest, operationId: crypto.randomUUID(),
-      update: encodeUpdate(Y.mergeUpdates(records.map((record) => decodeUpdate(record.update)))) };
+    const merged = mergePendingUpdates(records);
     this.records.set(merged.operationId, merged);
     this.unpreserved.set(merged.operationId, merged);
     for (const record of records) {
@@ -417,7 +366,7 @@ export class DocumentReplica {
     } catch (error) { this.fail(error); }
     finally {
       this.recovering = false;
-      if (this.status === "error") this.scheduleRecovery();
+      if (this.status === "error" || this.refusalCleanupPending) this.scheduleRecovery();
       else if (this.pendingCount) this.scheduleDelivery();
     }
   }
@@ -677,9 +626,13 @@ export class DocumentReplica {
     try {
       await delivery;
       succeeded = true;
-      this.recoveryFailures = 0;
-      clearTimeout(this.recoveryTimer);
-      this.recoveryTimer = undefined;
+      if (!this.refusalCleanupPending) {
+        this.recoveryFailures = 0;
+        clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = undefined;
+      } else {
+        this.scheduleRecovery();
+      }
     } catch (error) { this.fail(error); throw error; }
     finally {
       if (this.delivery === delivery) {
@@ -708,6 +661,7 @@ export class DocumentReplica {
     if (!client) throw new Error("The editor is offline. Your preserved edits will synchronize after reconnecting.");
     const remaining = through.filter((record) => !record.acknowledged);
     const dependencies = new Map(remaining.map((record) => [record.operationId, updateDependencies(decodeUpdate(record.update))]));
+    let hadRefusal = false;
     while (remaining.length) {
       const accepted = Y.decodeStateVector(Y.encodeStateVector(this.confirmed));
       const ready = remaining.findIndex((record) => {
@@ -729,10 +683,16 @@ export class DocumentReplica {
         if (error instanceof LycaonApiError) {
           if (error.code === API_ERROR_CODE.EDITOR_REPLICA_EPOCH || error.code === API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) await this.synchronize();
           else if (error instanceof LycaonApiError && isApiErrorCodeDocumentUpdateRefusal(error.code)) {
-            // Every later record depends on this one through its clocks.
-            this.retireUnacknowledged(refusalMessage(error, remaining.length + 1));
+            const retiredIds = this.retireUnacknowledged(
+              (count) => refusalMessage(error, count),
+              record,
+            );
+            for (let index = remaining.length - 1; index >= 0; index--) {
+              if (retiredIds.has(remaining[index]!.operationId)) remaining.splice(index, 1);
+            }
             if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) throw error;
-            return;
+            hadRefusal = true;
+            continue;
           }
         }
         throw error;
@@ -744,10 +704,13 @@ export class DocumentReplica {
       record.acknowledged = true;
       this.receive(response);
     }
-    await this.compact();
-    this.status = this.pendingCount ? "pending" : "accepted";
-    this.error = null;
-    this.refusal = null;
+    if (hadRefusal) await this.persistence.catch(() => undefined);
+    if (!this.refusalCleanupPending) {
+      await this.compact();
+      this.status = this.pendingCount ? "pending" : "accepted";
+      this.error = null;
+    }
+    if (!hadRefusal) this.refusal = null;
     this.notify();
   }
 
@@ -775,27 +738,60 @@ export class DocumentReplica {
     this.notify();
   }
 
-  /** Sets aside every unacknowledged update; its text stays one undo away. */
-  private retireUnacknowledged(reason: string): void {
-    const refused = [...this.records.values()].filter((record) => !record.acknowledged);
+  private reportUnreadableOnce(entries: ReadonlyArray<UnreadableOutboxEntry>): void {
+    for (const { key, error } of entries) {
+      if (this.reportedUnreadableRecords.has(key)) continue;
+      this.reportedUnreadableRecords.add(key);
+      this.fail(error);
+    }
+  }
+
+  private retireForeignRefusals(): Promise<{ hasForeignRemovals: boolean; complete: boolean }> {
+    return retireForeignRefusals({ outbox: this.outbox, documentId: this.accepted.id, clientId: this.clientId,
+      refused: this.refusedRecords, pending: this.records, unreadable: (entries) => this.reportUnreadableOnce(entries) });
+  }
+
+  /**
+   * Sets aside refused unacknowledged updates (all of them on a new epoch, or
+   * only the refused update and its causal dependents on a single-update refusal).
+   * Remaining independent pending edits stay applied and continue synchronizing.
+   */
+  private retireUnacknowledged(
+    reason: string | ((count: number) => string),
+    refusedRoot?: PendingDocumentUpdate,
+  ): Set<string> {
+    let refused: PendingDocumentUpdate[];
+    if (refusedRoot) {
+      const selected = selectRefusedPendingUpdates(this.records.values(), refusedRoot);
+      refused = selected.refused;
+      this.reportUnreadableOnce(selected.unreadable);
+    } else {
+      refused = [...this.records.values()].filter((record) => !record.acknowledged);
+    }
+    const retiredIds = new Set<string>();
+    let refusedEditCount = 0;
     for (const record of refused) {
+      retiredIds.add(record.operationId);
+      refusedEditCount += record.mergedEditCount ?? 1;
       this.records.delete(record.operationId);
       this.unpreserved.delete(record.operationId);
       this.retiredRecords.set(record.operationId, record);
+      this.refusedRecords.set(record.operationId, record);
     }
-    this.resetToConfirmed(reason);
+    const message = typeof reason === "function" ? reason(refusedEditCount) : reason;
+    this.resetToConfirmed(message);
     this.refusalCleanupPending = true;
     void this.persist(async () => {
-      const stored = await this.outbox.read(this.accepted.id);
-      const foreignRemovals = selectForeignOutboxRemovals(stored, this.clientId, this.retiredRecords, this.records);
+      const foreignCleanup = await this.retireForeignRefusals();
       const retired = [...this.retiredRecords.values()];
       const { replacement, writes, removals, retention } = buildRefusalCommitPlan({
-        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, foreignRemovals,
+        replicaId: this.replicaId, checkpoint: this.checkpoint, retired, hasForeignRemovals: foreignCleanup.hasForeignRemovals,
         captureCheckpoint: () => this.captureCheckpoint(), historyRevision: this.history.revision,
         checkpointBytes: this.checkpointBytes, sequence: this.sequence, outboxAddress: this.outboxAddress(), clientId: this.clientId,
       });
       if (writes.length || removals.length || retention) await this.outbox.commit(writes, removals, retention);
-      this.refusalCleanupPending = false;
+      this.refusalCleanupPending = !foreignCleanup.complete || this.refusedRecords.size > 0;
+      if (this.refusalCleanupPending) this.scheduleRecovery();
       for (const record of retired) this.retiredRecords.delete(record.operationId);
       if (replacement) {
         this.checkpoint = replacement.checkpoint;
@@ -809,6 +805,7 @@ export class DocumentReplica {
         this.checkpoint = undefined;
       }
     }).catch((error: unknown) => this.fail(error));
+    return retiredIds;
   }
 
   /** Rebuilds the local document from the host's accepted state under the same replica identity. */
@@ -820,6 +817,9 @@ export class DocumentReplica {
     this.doc = new Y.Doc();
     if (this.replicaId) this.doc.clientID = this.replicaId;
     Y.applyUpdate(this.doc, Y.encodeStateAsUpdate(this.confirmed), REMOTE);
+    for (const record of this.records.values()) {
+      if (!record.acknowledged) Y.applyUpdate(this.doc, decodeUpdate(record.update), REMOTE);
+    }
     const accepted = this.text.toString();
     this.lastHistoryCommand = undefined;
     let transaction: Transaction | undefined;
@@ -943,9 +943,9 @@ export class DocumentReplica {
     }
     this.stopped = true;
     clearReplicaTimers({
-      preservation: this.preservationTimer, send: this.timer, checkpoint: this.checkpointTimer,
-      presence: this.presenceTimer, recovery: this.recoveryTimer, heartbeat: this.heartbeat,
+      preservation: this.preservationTimer, send: this.timer, checkpoint: this.checkpointTimer, recovery: this.recoveryTimer,
     });
+    this.presence.stop();
     this.observers.clear();
     this.doc.off("update", this.onUpdate);
     const client = this.client();
@@ -958,8 +958,8 @@ export class DocumentReplica {
       this.doc.destroy();
       this.confirmed.destroy();
     };
-    if (this.delivery || this.synchronization || this.presenceDelivery || this.recovery) {
-      await Promise.allSettled([this.delivery, this.synchronization, this.presenceDelivery, this.recovery]);
+    if (this.delivery || this.synchronization || this.presence.delivery || this.recovery) {
+      await Promise.allSettled([this.delivery, this.synchronization, this.presence.delivery, this.recovery]);
     }
     release();
     return true;

@@ -16,7 +16,7 @@ func TestDiscoverCloudflareWorkersAIModels(t *testing.T) {
 		wantAuth      = "cf_test_key"
 		wantAccountID = "acct-123"
 	)
-	var calls int
+	var seenPages []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || !strings.Contains(r.URL.Path, "/ai/models/search") {
 			http.NotFound(w, r)
@@ -33,8 +33,10 @@ func TestDiscoverCloudflareWorkersAIModels(t *testing.T) {
 		if got := r.URL.Query().Get("task"); got != cloudflareDiscoverTaskTextGen {
 			t.Fatalf("task = %q", got)
 		}
-		calls++
-		if calls == 1 {
+		page := r.URL.Query().Get("page")
+		seenPages = append(seenPages, page)
+		switch page {
+		case "", "1":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"success": true,
 				"result": []map[string]string{
@@ -42,15 +44,17 @@ func TestDiscoverCloudflareWorkersAIModels(t *testing.T) {
 				},
 				"result_info": map[string]any{"page": 1, "total_pages": 2},
 			})
-			return
+		case "2":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result": []map[string]string{
+					{"name": "@cf/qwen/qwen2.5-coder-32b-instruct"},
+				},
+				"result_info": map[string]any{"page": 2, "total_pages": 2},
+			})
+		default:
+			http.Error(w, "unexpected page "+page, http.StatusBadRequest)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"success": true,
-			"result": []map[string]string{
-				{"name": "@cf/qwen/qwen2.5-coder-32b-instruct"},
-			},
-			"result_info": map[string]any{"page": 2, "total_pages": 2},
-		})
 	}))
 	defer srv.Close()
 
@@ -65,6 +69,9 @@ func TestDiscoverCloudflareWorkersAIModels(t *testing.T) {
 		srv.Client(),
 	)
 	testutil.FailErr(t, "discover cloudflare models", err)
+	if len(seenPages) != 2 || seenPages[0] != "1" || seenPages[1] != "2" {
+		t.Fatalf("requested pages = %v, want [1 2]", seenPages)
+	}
 	if len(ids) != 2 {
 		t.Fatalf("ids = %v", ids)
 	}

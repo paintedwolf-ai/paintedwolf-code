@@ -82,6 +82,7 @@ struct Evidence {
     /// Qualification under load: the condition, and samples read while the page was too busy to answer.
     load: Option<&'static str>,
     blocked: usize,
+    advanced_under_load: usize,
     /// The window's and machine's conditions, read once while the turn is parked.
     host_conditions: Option<host_conditions::HostConditions>,
     pressure_after: Option<String>,
@@ -184,6 +185,7 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
     // The element, angle and time of the last judged read.
     let mut previous: Option<(u32, f64, Instant)> = None;
     let mut settle = 0;
+    let mut load_active = matches!(load, Some(Load::Cpu));
     let started = Instant::now();
     for index in 0..MAX_SAMPLES {
         // An action leads its sample by a full interval, so WebKit commits the
@@ -202,6 +204,7 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
         if index == PARKED_SAMPLE {
             if let Some(load @ (Load::PageBusy | Load::Memory)) = load {
                 start_load(&den, load, &mut processes);
+                load_active = true;
             }
         }
         // Samples keep a fixed cadence whatever each one costs.
@@ -268,7 +271,11 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
             continue;
         }
         evidence.checked += 1;
-        *evidence.rotations.entry(kind(&rotation)).or_default() += 1;
+        let rotation_kind = kind(&rotation);
+        *evidence.rotations.entry(rotation_kind).or_default() += 1;
+        if load_active && rotation_kind == "advanced" {
+            evidence.advanced_under_load += 1;
+        }
         let (passed, seen) = match rotation {
             SpinnerRotation::First { degrees }
             | SpinnerRotation::Advanced { degrees }
@@ -321,7 +328,8 @@ fn evaluate_verdict(evidence: &Evidence, load: Option<Load>) -> bool {
     let enough = evidence.checked >= evidence.required_checked
         && evidence.checked >= 1
         && advanced >= 1
-        && (load.is_none() || evidence.host_conditions.is_some());
+        && (load.is_none()
+            || (evidence.host_conditions.is_some() && evidence.advanced_under_load >= 1));
     evidence.failures == 0 && enough && evidence.woke
 }
 
@@ -359,6 +367,12 @@ mod tests {
         assert!(!evaluate_verdict(&under_load, Some(Load::Cpu)), "zero judged advances must fail under load");
 
         under_load.rotations.insert("advanced", 1);
+        assert!(
+            !evaluate_verdict(&under_load, Some(Load::Cpu)),
+            "advance observed only before load began must fail under load"
+        );
+
+        under_load.advanced_under_load = 1;
         assert!(evaluate_verdict(&under_load, Some(Load::Cpu)), "judged advance under load with conditions must pass");
 
         under_load.host_conditions = None;

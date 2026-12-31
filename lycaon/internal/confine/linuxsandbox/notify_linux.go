@@ -176,6 +176,9 @@ func (s *supervisor) decideAndPerform(target *targetProcess, n seccompNotif, fd,
 	if !target.valid() {
 		return 0, unix.EINTR
 	}
+	if req.Op == OpConnect {
+		letSignalsInterrupt(target.listener, n)
+	}
 	decision := s.network.Decide(req)
 	if decision.Refusal != nil {
 		decision.Refusal.Process = target.comm()

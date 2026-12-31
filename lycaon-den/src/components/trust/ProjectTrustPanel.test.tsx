@@ -489,4 +489,39 @@ describe("ProjectTrustPanel", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.queryByTestId("project-trust-error")).toBeNull();
   });
+
+  it("keeps a failed save reported through a later source refresh, but drops a load error once a refresh succeeds", async () => {
+    vi.useFakeTimers();
+    const getProjectTrust = vi.fn(async () => suggestionTrust());
+    const updateProjectTrust = vi.fn().mockRejectedValue(new Error("save refused"));
+    const client = stubClient({
+      getProjectTrust,
+      updateProjectTrust,
+      openProjectTrustReview: vi.fn(async () => suggestionTrust()),
+    });
+    render(() => <ProjectTrustPanel client={client} projectId="project-1" projectRoots={[]} />);
+    const panelText = () => screen.getByTestId("project-trust-panel").textContent;
+    const refresh = async () => {
+      const reads = getProjectTrust.mock.calls.length;
+      invalidateSourceQueries({ projectId: "project-1" });
+      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS * 20);
+      expect(getProjectTrust.mock.calls.length).toBeGreaterThan(reads);
+      flush();
+    };
+    await vi.advanceTimersByTimeAsync(0);
+    flush();
+
+    getProjectTrust.mockRejectedValueOnce(new Error("load refused"));
+    await refresh();
+    expect(panelText()).toContain("load refused");
+    await refresh();
+    expect(panelText()).not.toContain("load refused");
+
+    fireEvent.click(screen.getByTestId("project-trust-suggestions-toggle-extension_suggestions"));
+    await vi.advanceTimersByTimeAsync(0);
+    flush();
+    expect(panelText()).toContain("save refused");
+    await refresh();
+    expect(panelText()).toContain("save refused");
+  });
 });

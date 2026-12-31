@@ -307,7 +307,7 @@ func (p PromoteRoots) dropPrimaryAt(task *api.WorkerTask, rootID, scopeRel strin
 	if err != nil {
 		return err
 	}
-	err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
+	_, err = fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile,
 		Location:     fseffect.Location{Root: primaryRoot, Rel: primaryRel},
 		BeforeCommit: verify,
 	})

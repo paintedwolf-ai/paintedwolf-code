@@ -40,9 +40,13 @@ func (s *Removal) HandleAssessProjectRemoval(w http.ResponseWriter, r *http.Requ
 		s.writeRemovalLookupError(w, r, err)
 		return
 	}
+	result.BackgroundProcessesState = wire.ProjectRemovalCheckStateUnknown
 	if s.Sessions != nil && s.Sessions.ProjectControl != nil {
-		if procs, bgErr := s.Sessions.ProjectControl.RunningProjectBackground(r.Context(), projectID); bgErr == nil && len(procs) > 0 {
-			result.BackgroundProcesses = procs
+		procs, err := s.Sessions.ProjectControl.RunningProjectBackground(r.Context(), projectID)
+		if err != nil {
+			slog.WarnContext(r.Context(), "read running commands for project removal", "project_id", projectID, "err", err)
+		} else {
+			result.BackgroundProcesses, result.BackgroundProcessesState = procs, wire.ProjectRemovalCheckStateChecked
 		}
 	}
 	httpio.WriteJSON(w, http.StatusOK, result)
@@ -82,6 +86,30 @@ func (s *Removal) HandleGetProjectRemoval(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, result)
+}
+
+// HandleCancelProjectRemoval cancels an in-flight removal before the point of no return.
+func (s *Removal) HandleCancelProjectRemoval(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "id")
+	result, err := s.Owner.Cancel(r.Context(), projectID, chi.URLParam(r, "operation_id"))
+	if errors.Is(err, projectremoval.ErrCancelTooLate) {
+		s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, "Project deletion has already started and can no longer be canceled.")
+		return
+	}
+	if errors.Is(err, projectremoval.ErrAlreadyFinished) {
+		s.responses.FailReason(w, wire.ApiErrorCodeProjectBusy, "This deletion has already ended.")
+		return
+	}
+	if errors.Is(err, projectremoval.ErrOperationNotFound) {
+		if _, ok := s.Projects.requireProject(w, r, projectID); !ok {
+			return
+		}
+	}
+	if err != nil {
+		s.writeRemovalLookupError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusAccepted, result)
 }
 
 // writeRemovalLookupError answers a failed read of a project's removal

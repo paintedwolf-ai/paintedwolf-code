@@ -25,13 +25,20 @@ func TestStateOfObservesRunningStoppedAndExited(t *testing.T) {
 	if !ok {
 		t.Fatal("incarnation unavailable")
 	}
+	wrongStart := osprocess.Incarnation{PID: inc.PID, Start: inc.Start - 1}
 	if got := osprocess.StateOf(inc); got != osprocess.StateRunning {
 		t.Fatalf("initial state = %v, want StateRunning", got)
+	}
+	if got := osprocess.StateOf(wrongStart); got != osprocess.StateExited {
+		t.Fatalf("mismatched incarnation while running = %v, want StateExited", got)
 	}
 	testutil.FailErr(t, "SIGSTOP", osprocess.Signal(inc, syscall.SIGSTOP))
 	testutil.WaitFor(t, "process reaches StateStopped", func() bool {
 		return osprocess.StateOf(inc) == osprocess.StateStopped
 	})
+	if got := osprocess.StateOf(wrongStart); got != osprocess.StateExited {
+		t.Fatalf("mismatched incarnation while stopped = %v, want StateExited", got)
+	}
 	testutil.FailErr(t, "SIGKILL", osprocess.Signal(inc, syscall.SIGKILL))
 	err := cmd.Wait()
 	waited = true
@@ -41,7 +48,7 @@ func TestStateOfObservesRunningStoppedAndExited(t *testing.T) {
 	if got := osprocess.StateOf(inc); got != osprocess.StateExited {
 		t.Fatalf("post-exit state = %v, want StateExited", got)
 	}
-	if got := osprocess.StateOf(osprocess.Incarnation{PID: inc.PID, Start: inc.Start - 1}); got != osprocess.StateExited {
+	if got := osprocess.StateOf(wrongStart); got != osprocess.StateExited {
 		t.Fatalf("mismatched incarnation state = %v, want StateExited", got)
 	}
 	if got := osprocess.StateOf(osprocess.Incarnation{}); got != osprocess.StateExited {

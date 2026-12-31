@@ -144,6 +144,8 @@ def assemble(result: dict, registry: dict, archives: Path | None, source: Path, 
             if published is not None:
                 shutil.copyfile(published[0], pointer)
                 signature = published[1]
+            elif result.get("candidate_source") == "published":
+                raise ValueError("published upgrade offer has no authenticated source pointer")
             elif step["version"] == candidate["version"]:
                 pointer.write_text(json.dumps(step, indent=2) + "\n")
                 signature = sign(pointer, number, registry)

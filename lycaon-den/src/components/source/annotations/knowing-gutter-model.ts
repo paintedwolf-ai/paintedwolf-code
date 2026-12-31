@@ -5,6 +5,7 @@ import type {
   SourceAttributionInterval,
 } from "../../../api/types.ts";
 import { FINDING_LEVEL } from "../../../api/vocab.generated.ts";
+import { slashPath } from "../../../platform/files/reveal-in-file-manager.ts";
 
 export type AttributionContributor = {
   sessionId: string;
@@ -120,7 +121,7 @@ export function findingLocationsIn(
   path: string,
   findings: readonly SecurityFinding[],
 ): FindingLocationHit[] {
-  const norm = path.replace(/\\/g, "/").replace(/^\.\//, "");
+  const norm = slashPath(path).replace(/^\.\//, "");
   const hits: FindingLocationHit[] = [];
   for (const finding of findings) {
     for (const location of finding.locations ?? []) {

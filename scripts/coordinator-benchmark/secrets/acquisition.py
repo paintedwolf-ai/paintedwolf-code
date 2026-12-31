@@ -69,7 +69,7 @@ def file_mark(args, scratch, value, variant):
     with _application(args, scratch / "app") as app:
         session, project_id, root = _open_session(app, project)
         base = f"/v1/projects/{project_id}"
-        document = _api(app, base + "/editor-documents", (201,), editor_open_request(
+        document = _api(app, base + "/editor-documents?checkout_target=project", (201,), editor_open_request(
             root_id=root,
             path=source.name,
             client_id="qualification-editor",
@@ -128,7 +128,7 @@ def changed_editor_revision(args, scratch, tokens):
             secret_value=tokens["A"],
         ))
         client = "revision-editor"
-        doc = _api(app, base + "/editor-documents", (201,), editor_open_request(
+        doc = _api(app, base + "/editor-documents?checkout_target=project", (201,), editor_open_request(
             root_id=root,
             path=source.name,
             client_id=client,

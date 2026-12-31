@@ -169,8 +169,8 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 	}
 }
 
-// Citation and report-document repairs offer resuming work exactly when the
-// repair turn can call the closed turn's tools.
+// Citation and report-document repairs pass exact callable-tool flags and
+// select the matching repair kick for the transition.
 func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	reg, err := anchor.LoadRegistryFromConfigRoot()
@@ -179,27 +179,31 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 	defer release()
 
 	for _, repair := range []struct {
-		code     policycode.Code
-		contract string
-		offer    string
+		code       policycode.Code
+		wantKickID string
 	}{
-		{code: policycode.InvestHandleNotObserved, contract: "Keep the answer and its valid citations", offer: "use a tool with effects"},
-		{code: policycode.ReportFenceUnreadable, contract: "emit only the report fence", offer: "use an offered tool"},
+		{code: policycode.InvestHandleNotObserved, wantKickID: anchor.InformRenderFor(t.Context(), anchor.CoordinatorCitationGrounding, anchor.MatchContext{Surface: "coordinator", SessionID: "session"})},
+		{code: policycode.ReportFenceUnreadable, wantKickID: anchor.InformRenderFor(t.Context(), anchor.CoordinatorReportDocument, anchor.MatchContext{Surface: "coordinator", SessionID: "session"})},
 	} {
 		for _, tc := range []struct {
 			name          string
 			offered       []string
-			prose, want   bool
+			prose         bool
+			wantResume    bool
+			wantCanRecall bool
 			priorDocument bool
 		}{
-			{name: "callable", offered: []string{"read", "request_tools"}, want: true},
-			{name: "unstamped"}, {name: "empty", offered: []string{}},
-			{name: "prose only", offered: []string{"read"}, prose: true},
-			{name: "after a document repair", offered: []string{"read"}, priorDocument: true, want: true},
+			{name: "callable_with_recall", offered: []string{"read", "recall"}, wantResume: true, wantCanRecall: true},
+			{name: "callable_without_recall", offered: []string{"read", "request_tools"}, wantResume: true, wantCanRecall: false},
+			{name: "unstamped"},
+			{name: "empty", offered: []string{}},
+			{name: "prose_only", offered: []string{"read", "recall"}, prose: true, wantResume: false, wantCanRecall: true},
+			{name: "after_document_repair", offered: []string{"read", "recall"}, priorDocument: true, wantResume: true, wantCanRecall: true},
 		} {
 			t.Run(repair.code.String()+"/"+tc.name, func(t *testing.T) {
 				engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-				var rendered string
+				var rendered, gotKickID string
+				var gotData map[string]any
 				loop := NewPromptLoopForTest(PromptLoopDeps{Projection: ProjectionDeps{AppendMessages: func(context.Context, string, ...api.Message) error { return nil }}, Closeout: CloseoutDeps{
 					HintConfig: loadCoordinatorTestHintConfig(t),
 					CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout {
@@ -210,6 +214,8 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 					},
 					CloseoutTrackingDeps: CloseoutTrackingDeps{
 						RenderRepairKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+							gotKickID = id
+							gotData = data
 							var err error
 							rendered, err = engine.RenderRepairKick(ctx, reader, id, data)
 							return rendered, err
@@ -218,13 +224,22 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 				}})
 				st := &promptLoopTurnState{proseFinish: tc.prose, turnStreamState: turnStreamState{offeredToolNames: tc.offered}}
 				st.reader = testCoordinatorReader(t, st.offeredToolNames...)
-				_, err := loop.Closeout.rejectCloseoutGrounding(t.Context(), "session", st, nil, "", &oar.Decision{Code: repair.code, Copy: map[string]string{"what": "Closeout refused"}}, markdownRead("Pinned report", false).Draft, nil)
+				out, err := loop.Closeout.rejectCloseoutGrounding(t.Context(), "session", st, nil, "", &oar.Decision{Code: repair.code, Copy: map[string]string{"what": "Closeout refused"}}, markdownRead("Pinned report", false).Draft, nil)
 				testutil.FailErr(t, "render closeout rejection", err)
-				if got := strings.Contains(rendered, repair.offer); got != tc.want {
-					t.Fatalf("offered guidance = %v, want %v: %s", got, tc.want, rendered)
+				if strings.TrimSpace(rendered) == "" {
+					t.Fatal("rendered repair kick must be non-empty")
 				}
-				if !strings.Contains(rendered, repair.contract) {
-					t.Fatalf("repair contract %q missing: %s", repair.contract, rendered)
+				if gotKickID != repair.wantKickID {
+					t.Fatalf("kick id = %q, want %q", gotKickID, repair.wantKickID)
+				}
+				if got, _ := gotData["resume_work_allowed"].(bool); got != tc.wantResume {
+					t.Fatalf("resume_work_allowed = %v, want %v (data=%+v)", got, tc.wantResume, gotData)
+				}
+				if got, _ := gotData["can_recall"].(bool); got != tc.wantCanRecall {
+					t.Fatalf("can_recall = %v, want %v (data=%+v)", got, tc.wantCanRecall, gotData)
+				}
+				if !out.retry {
+					t.Fatalf("expected closeout rejection to transition into retry, got %+v", out)
 				}
 			})
 		}

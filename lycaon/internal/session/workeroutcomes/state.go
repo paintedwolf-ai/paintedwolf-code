@@ -478,7 +478,8 @@ func (m *State) HasWakeablePendingOverlay(ctx context.Context, sess *api.Session
 	return err == nil && len(reading.WakeableOverlayJobs()) > 0, err
 }
 
-// ParentSessionMergedWriteChangedPaths returns deduplicated changed paths from merged write workers.
+// ParentSessionMergedWriteChangedPaths returns deduplicated changed paths of write
+// workers whose landing still stands.
 func ParentSessionMergedWriteChangedPaths(
 	ctx context.Context,
 	list CycleLedger,
@@ -499,7 +500,7 @@ func ParentSessionMergedWriteChangedPaths(
 	seen := map[string]struct{}{}
 	var out []string
 	for _, task := range tasks {
-		if task.MergeStatus != api.WorkerMergeStatusMerged {
+		if task.MergeStatus != api.WorkerMergeStatusMerged || task.ResultDisposition == api.WorkerResultUndone {
 			continue
 		}
 		if !task.EffectiveScope().IsWrite() {

@@ -110,7 +110,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	}
 	s.statements++
 	if s.statements > MaxStatements {
-		return fail(BudgetExceeded, "statement count exceeded")
+		return reached(hardening.BoundStatements, MaxStatements)
 	}
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
@@ -490,7 +490,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, sources rowSou
 		return nil
 	}
 	if len(b) > s.output.room() {
-		return fail(BudgetExceeded, "delivery limit exceeded")
+		return reached(hardening.BoundOutput, maxOutput)
 	}
 	if s.store.tx.dirty {
 		return s.hold(ctx, deps, b, sources)

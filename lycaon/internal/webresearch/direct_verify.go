@@ -126,8 +126,13 @@ func probeText(c indexCandidate, p pageProbe) string {
 // host. perHostCap <= 0 disables the cap; capped-out hits are dropped, not
 // deferred.
 func (crawler *Crawler) verifyHits(ctx context.Context, picks []indexCandidate, scorer *queryScorer, maxResults, perHostCap int) ([]WebHit, []indexCandidate, []string) {
+	hits, expand, dead, _ := crawler.verifyHitsWithDetails(ctx, picks, scorer, maxResults, perHostCap)
+	return hits, expand, dead
+}
+
+func (crawler *Crawler) verifyHitsWithDetails(ctx context.Context, picks []indexCandidate, scorer *queryScorer, maxResults, perHostCap int) ([]WebHit, []indexCandidate, []string, []string) {
 	if maxResults <= 0 || len(picks) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	budget := maxResults + verifyOverfetch
 	if budget > len(picks) {
@@ -154,6 +159,7 @@ func (crawler *Crawler) verifyHits(ctx context.Context, picks []indexCandidate, 
 	wg.Wait()
 
 	var dead []string
+	var robotsBlocked []string
 	survivors := make([]scoredVerifyHit, 0, budget)
 	for i := 0; i < budget; i++ {
 		c, probe := picks[i], probes[i]
@@ -197,6 +203,9 @@ func (crawler *Crawler) verifyHits(ctx context.Context, picks []indexCandidate, 
 				})
 				continue
 			}
+			if ctx.Err() == nil && probe.robotsBlocked {
+				robotsBlocked = append(robotsBlocked, canonicalURL(c.URL))
+			}
 			// Only a completed probe that found nothing there is evidence the page
 			// is gone; deadlines, cooldowns, and 503s leave the index alone.
 			if ctx.Err() == nil && verdict == "dead" {
@@ -226,5 +235,5 @@ func (crawler *Crawler) verifyHits(ctx context.Context, picks []indexCandidate, 
 	for _, s := range survivors {
 		harvest = append(harvest, s.probe)
 	}
-	return out, harvestExpandCandidates(picks, harvest, scorer), dead
+	return out, harvestExpandCandidates(picks, harvest, scorer), dead, robotsBlocked
 }

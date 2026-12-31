@@ -18,12 +18,14 @@ func InventoryRevision(scans []api.CodeScan) (string, error) {
 	}
 	slices.Sort(ids)
 	var rows []string
-	for _, finding := range InventoryFindings(scans) {
-		raw, err := json.Marshal(finding)
-		if err != nil {
-			return "", fmt.Errorf("inventory revision: encode finding %s: %w", finding.RuleID, err)
+	for _, folder := range InventoryFindings(scans) {
+		for _, finding := range folder.Findings {
+			raw, err := json.Marshal(finding)
+			if err != nil {
+				return "", fmt.Errorf("inventory revision: encode finding %s: %w", finding.RuleID, err)
+			}
+			rows = append(rows, string(raw))
 		}
-		rows = append(rows, string(raw))
 	}
 	slices.Sort(rows)
 	raw, err := json.Marshal(struct {

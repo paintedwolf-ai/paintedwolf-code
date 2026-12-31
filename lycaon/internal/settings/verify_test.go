@@ -181,6 +181,71 @@ func TestDetectVerifyCommandLLM(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("rejects partial command substrings", func(t *testing.T) {
+		for _, reply := range []string{
+			`{"command":"./task chec","source":"README.md"}`,
+			`{"command":"task check","source":"README.md"}`,
+		} {
+			sum := llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: reply}
+			if cand, outcome := DetectVerifyCommandLLM(context.Background(), sum, []string{dir}); outcome != VerifyDetectUnavailable {
+				t.Fatalf("partial reply %s = (%+v,%v) want VerifyDetectUnavailable", reply, cand, outcome)
+			}
+		}
+	})
+
+	t.Run("passes AGENTS.md to summarizer and grounds commands from it", func(t *testing.T) {
+		agentsDir := t.TempDir()
+		seedDoc(t, agentsDir, "AGENTS.md", "## Verification\nRun `./task test:digest` before handoff.\n")
+		rec := &recordingVerifySummarizer{reply: `{"command":"./task test:digest","source":"AGENTS.md"}`}
+		cand, outcome := DetectVerifyCommandLLM(context.Background(), rec, []string{agentsDir})
+		if rec.calls != 1 {
+			t.Fatalf("summarizer calls = %d, want 1", rec.calls)
+		}
+		if !strings.Contains(rec.userPrompt, "AGENTS.md") || !strings.Contains(rec.userPrompt, "./task test:digest") {
+			t.Fatalf("summarizer input missed AGENTS.md content: %q", rec.userPrompt)
+		}
+		if outcome != VerifyDetectFound || cand.Command != "./task test:digest" || cand.Source != "AGENTS.md" {
+			t.Fatalf("DetectVerifyCommandLLM = (%+v,%v) want ./task test:digest from AGENTS.md", cand, outcome)
+		}
+	})
+}
+
+type recordingVerifySummarizer struct {
+	calls      int
+	userPrompt string
+	reply      string
+}
+
+func (r *recordingVerifySummarizer) Summarize(_ context.Context, _, userPrompt string, _ int) (string, error) {
+	r.calls++
+	r.userPrompt = userPrompt
+	return r.reply, nil
+}
+
+func TestDocContainsCommandWholeTokenBoundaries(t *testing.T) {
+	cases := []struct {
+		name string
+		doc  string
+		cmd  string
+		want bool
+	}{
+		{name: "backticked whole command", doc: "Run `./task check` before committing.", cmd: "./task check", want: true},
+		{name: "prose with sentence period", doc: "Run go test.", cmd: "go test", want: true},
+		{name: "second occurrence after hyphenated target", doc: "Use ./task check-fast or ./task check.", cmd: "./task check", want: true},
+		{name: "whitespace normalized whole command", doc: "Run   ./task   check   now", cmd: "./task check", want: true},
+		{name: "truncated suffix rejected", doc: "Run `./task check` before committing.", cmd: "./task chec", want: false},
+		{name: "missing path prefix rejected", doc: "Run `./task check` before committing.", cmd: "task check", want: false},
+		{name: "hyphenated target prefix rejected", doc: "Run `./task check-fast` locally.", cmd: "./task check", want: false},
+		{name: "truncated ellipsis rejected", doc: "Run go test ./...", cmd: "go test ./..", want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := docContainsCommand(tc.doc, tc.cmd); got != tc.want {
+				t.Fatalf("docContainsCommand(%q, %q) = %t, want %t", tc.doc, tc.cmd, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestReadVerifyDetectDocsDedup(t *testing.T) {
@@ -195,10 +260,11 @@ func TestReadVerifyDetectDocsDedup(t *testing.T) {
 }
 
 func TestVerifyStoreProposalCache(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := NewVerifyStore()
+	stateDir := t.TempDir()
+	path, detectPath := filepath.Join(stateDir, "verify.yaml"), filepath.Join(stateDir, "verify-detect.json")
+	s, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("NewVerifyStore: %v", err)
+		t.Fatalf("NewVerifyStoreAt: %v", err)
 	}
 	const dir = "/tmp/project-a"
 
@@ -212,9 +278,9 @@ func TestVerifyStoreProposalCache(t *testing.T) {
 	}
 
 	// Reloads from disk on a fresh store (survives sidecar restart).
-	fresh, err := NewVerifyStore()
+	fresh, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("reload NewVerifyStore: %v", err)
+		t.Fatalf("reload NewVerifyStoreAt: %v", err)
 	}
 	if cand, ok := fresh.ProposalFor(dir); !ok || cand.Command != "./task check" {
 		t.Fatalf("reloaded proposal = (%+v,%v) want ./task check", cand, ok)
@@ -233,10 +299,11 @@ func TestVerifyStoreProposalCache(t *testing.T) {
 }
 
 func TestVerifyStoreDismissProposal(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	s, err := NewVerifyStore()
+	stateDir := t.TempDir()
+	path, detectPath := filepath.Join(stateDir, "verify.yaml"), filepath.Join(stateDir, "verify-detect.json")
+	s, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("NewVerifyStore: %v", err)
+		t.Fatalf("NewVerifyStoreAt: %v", err)
 	}
 	const dir = "/tmp/project-dismiss"
 	s.SetProposal(dir, VerifyDetectCandidate{Command: "./task check", Source: "README.md"})
@@ -252,9 +319,9 @@ func TestVerifyStoreDismissProposal(t *testing.T) {
 	}
 
 	// Sticky across a sidecar restart.
-	fresh, err := NewVerifyStore()
+	fresh, err := NewVerifyStoreAt(path, detectPath)
 	if err != nil {
-		t.Fatalf("reload NewVerifyStore: %v", err)
+		t.Fatalf("reload NewVerifyStoreAt: %v", err)
 	}
 	if cand, ok := fresh.ProposalFor(dir); !ok || !cand.Dismissed {
 		t.Fatalf("reloaded dismiss = (%+v,%v) want dismissed", cand, ok)

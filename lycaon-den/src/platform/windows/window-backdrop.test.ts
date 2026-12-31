@@ -234,4 +234,19 @@ describe("syncWindowBackdrop", () => {
       mode: "system",
     });
   });
+
+  it.each([
+    { usable: "light", palette: { light: "#faf4ed", dark: "invalid" } },
+    { usable: "dark", palette: { light: undefined, dark: "#1a1b26" } },
+  ] as const)("keeps the usable $usable side when the other side is unusable", async ({ usable, palette }) => {
+    const canonical = loadCanonicalStockBackgrounds();
+    syncWindowBackdrop("system", "light", palette);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    expect(invoke).toHaveBeenCalledWith("den_set_window_backdrop", {
+      light: usable === "light" ? { r: 250, g: 244, b: 237 } : parseBackdropHex(canonical.light),
+      dark: usable === "dark" ? { r: 26, g: 27, b: 38 } : parseBackdropHex(canonical.dark),
+      scheme: "light",
+      mode: "system",
+    });
+  });
 });

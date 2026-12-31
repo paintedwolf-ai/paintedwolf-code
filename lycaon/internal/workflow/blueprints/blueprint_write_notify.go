@@ -43,11 +43,20 @@ func (m *Service) NotifyBlueprintPathWritten(ctx context.Context, sessionID, pro
 	if moved := m.maybeRetargetBoundBlueprint(ctx, active); moved != nil {
 		active = moved
 	}
-	_ = m.SyncTranscriptForRun(ctx, active, true)
 	run, err := m.Phases.TryAutoAdvanceThroughCommittedGates(ctx, active.ID, 8)
-	if err != nil || run.Revision == active.Revision {
+	committed := run
+	if committed == nil || err != nil {
+		if fresh, getErr := m.Runs.Get(ctx, active.ID); getErr == nil && fresh != nil {
+			committed = fresh
+		}
+	}
+	if committed == nil {
+		return
+	}
+	_ = m.SyncTranscriptForRun(ctx, committed, true)
+	if committed.Revision == active.Revision {
 		// The run row did not change, so no committed event shows what the new
 		// blueprint text means for its approval.
-		m.Publication.PublishView(ctx, active)
+		m.Publication.PublishView(ctx, committed)
 	}
 }

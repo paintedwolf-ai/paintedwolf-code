@@ -3,6 +3,7 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -20,21 +21,59 @@ var writeDoor = []invariants.Invariant{{
 			{Pkg: "os", Name: "OpenFile"},
 		}
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
-			var found []token.Pos
+			type writeHit struct {
+				pos token.Pos
+				key string
+			}
+			var found []writeHit
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
 				if ref.Object.Name == "OpenFile" {
 					if ref.Use == invariants.RefCall && !openFileWrites(r, f, ref.Node.(*ast.CallExpr)) {
 						return
 					}
 				}
-				found = append(found, ref.Pos)
+				key := f.Rel
+				switch f.Rel {
+				case "internal/eval/toolusage/suite_run.go":
+					if fn := f.EnclosingFunc(ref.Pos); fn != nil {
+						key = f.Rel + ":" + invariants.FuncName(fn)
+					}
+					if ref.Object.Name == "OpenFile" && ref.Use == invariants.RefCall && openFileExclusive(r, f, ref.Node.(*ast.CallExpr)) {
+						key += ":exclusive"
+					}
+				case "cmd/codegen-detection-packs/structured_cloud.go":
+					if fn := f.EnclosingFunc(ref.Pos); fn != nil {
+						key = f.Rel + ":" + invariants.FuncName(fn)
+					}
+					if ref.Object.Name == "Rename" {
+						key += ":rename"
+					}
+				}
+				found = append(found, writeHit{pos: ref.Pos, key: key})
 			}, writeTargets...)
-			for _, pos := range found {
-				r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Rel}, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
+			for _, hit := range found {
+				r.ReportAt(hit.pos, invariants.ID{Call: "check", Finding: "violation", Key: hit.key}, "durable write outside internal/fseffect; route it through the door or record the property the door cannot express")
 			}
 		}
 	},
 }}
+
+// openFileExclusive reports OpenFile flags that enforce exclusive creation (O_CREATE|O_EXCL).
+func openFileExclusive(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	var hasCreate, hasExcl bool
+	r.RefsTo(f, call.Args[1], func(ref invariants.Reference) {
+		switch ref.Object.Name {
+		case "O_CREATE":
+			hasCreate = true
+		case "O_EXCL":
+			hasExcl = true
+		}
+	}, invariants.Identity{Pkg: "os", Name: "O_CREATE"}, invariants.Identity{Pkg: "os", Name: "O_EXCL"})
+	return hasCreate && hasExcl
+}
 
 // openFileWrites reports OpenFile flags that permit a write.
 func openFileWrites(r *invariants.Run, f *invariants.GoFile, call *ast.CallExpr) bool {
@@ -104,6 +143,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/testutil/localdatatest/markers.go", Reason: "disposable test tree: protected local data markers"},
 	{Call: "check", Finding: "violation", Key: "internal/testutil/mappedfile/mappedfile.go", Reason: "disposable test tree: writable memory mapping backing file"},
 	{Call: "check", Finding: "violation", Key: "internal/testutil/scantest/osv_export.go", Reason: "disposable test tree: OSV archive for the scanner"},
+	{Call: "check", Finding: "violation", Key: "internal/repochange/repochangetest/deliveries_testsupport.go", Reason: "disposable test tree: filesystem change fixture for watch delivery tests"},
 	{Call: "check", Finding: "violation", Key: "internal/testvolume/clone.go", Reason: "disposable test tree: exclusive destination of a volume clone"},
 
 	{Call: "check", Finding: "violation", Key: "internal/fileclone/probe.go", Reason: "O_EXCL volume-capability probe in a private temporary directory; its fsynced input and clone are removed before return, never published as durable content"},
@@ -113,7 +153,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/sourceblob/store.go", Reason: "stream-then-name: the object's destination is its digest"},
 
 	// Directory transactions promote and roll back whole trees.
-	{Call: "check", Finding: "violation", Key: "cmd/codegen-detection-packs/structured_cloud.go", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
+	{Call: "check", Finding: "violation", Key: "cmd/codegen-detection-packs/structured_cloud.go:generateStructuredCloudPacksWithCatalog:rename", Reason: "whole-directory exchange with backup and rollback of the replaced generated pack tree"},
 	{Call: "check", Finding: "violation", Key: "internal/editoroutbox/capture.go", Reason: "streams published frames into the backup caller's private staging tree before whole-tree publication"},
 	{Call: "check", Finding: "violation", Key: "internal/detectionpack/import.go", Reason: "directory promotion with rollback of the replaced pack tree"},
 	{Call: "check", Finding: "violation", Key: "internal/extpacks/meta_install.go", Reason: "directory promotion with backup and rollback"},
@@ -142,7 +182,7 @@ var doorExemptions = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/db/rebuild_copy.go", Reason: "O_EXCL staging database created with 0600 mode before SQLite populates and fseffect exchanges it"},
 	{Call: "check", Finding: "violation", Key: "internal/db/store_mode_unix.go", Reason: "in-place O_CREATE|O_NOFOLLOW|O_NONBLOCK 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
 	{Call: "check", Finding: "violation", Key: "internal/db/store_mode_other.go", Reason: "in-place O_CREATE 0600 pre-open preserving existing SQLite inode and lock identity with no data mutation"},
-	{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_run.go", Reason: "O_EXCL report path claim refuses collisions without replacing an existing report"},
+	{Call: "check", Finding: "violation", Key: "internal/eval/toolusage/suite_run.go:claimSuiteReportPath:exclusive", Reason: "O_EXCL report path claim refuses collisions without replacing an existing report"},
 	{Call: "check", Finding: "violation", Key: "internal/filelock/filelock.go", Reason: "lock file opened for the flock it carries, not for its contents"},
 	{Call: "check", Finding: "violation", Key: "internal/launchguard/stage_linux.go", Reason: "/dev/null opened read-write for the detached broker agent's standard streams"},
 	{Call: "check", Finding: "violation", Key: "internal/packagegeneration/lifetime.go", Reason: "lock file opened for the flock it carries, not for its contents"},
@@ -183,9 +223,7 @@ var doorExemptions = []invariants.Exemption{
 
 	// Worker branches are unpublished until snapshot completion names them complete.
 	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_content.go", Reason: "O_EXCL file in an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_lower.go", Reason: "applies a parent layer to an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/reconstruct.go", Reason: "reconstructs an unpublished branch under its provision lock; SnapshotComplete publishes it"},
-	{Call: "check", Finding: "violation", Key: "internal/layeredfs/recovery/stacked.go", Reason: "reconstructs an unpublished branch under its provision lock; SnapshotComplete publishes it"},
+	{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/tree_writer.go", Reason: "writes checkpoint entries into an unpublished worker tree; SnapshotComplete publishes the assembled tree"},
 
 	// Copies into a staging tree the caller promotes or discards whole.
 	{Call: "check", Finding: "violation", Key: "internal/backup/stage.go", Reason: "streams into an exclusive staging tree the caller promotes"},
@@ -221,6 +259,10 @@ const runVarsHome = "internal/workflow/runstate/variables.go"
 // runVarsCallerHoldsLock participates in a wider caller-managed critical section.
 const runVarsCallerHoldsLock = "stampLocked"
 
+// runVarsLockedStamps are the primitive's stamps whose caller holds the lock.
+// The exported one only forwards, so its own callers answer for the lock.
+var runVarsLockedStamps = []string{runVarsCallerHoldsLock, "StampLocked"}
+
 var runVars = []invariants.Invariant{{
 	Name:    "run-vars-written-by-the-primitive",
 	Claim:   "Scaffold vars are written only by the primitive, which loads the run under its lock immediately before the compare-and-set.",
@@ -236,6 +278,39 @@ var runVars = []invariants.Invariant{{
 				site := f.Rel + ":" + invariants.FuncName(w.decl)
 				r.ReportAt(w.writePos, invariants.ID{Call: "check", Finding: "violation", Key: site}, "writes vars outside %s", runVarsHome)
 				w.checkFreshLoad(r, site)
+			}
+			for _, decl := range f.Syntax().Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || f.Rel == runVarsHome && invariants.FuncName(fn) == "Variables.StampLocked" {
+					continue
+				}
+				var lockPos, stampPos token.Pos
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					sel, ok := call.Fun.(*ast.SelectorExpr)
+					if !ok {
+						return true
+					}
+					switch {
+					case sel.Sel.Name == "Lock":
+						if !lockPos.IsValid() {
+							lockPos = call.Pos()
+						}
+					case !stampPos.IsValid() && slices.Contains(runVarsLockedStamps, sel.Sel.Name):
+						callee := r.ResolveCall(f, call)
+						if callee.IsResolved() && callee.Object.Pkg == internalPath+"workflow/runstate" && callee.Object.Recv == "Variables" {
+							stampPos = call.Pos()
+						}
+					}
+					return true
+				})
+				if stampPos.IsValid() && (!lockPos.IsValid() || lockPos > stampPos) {
+					site := f.Rel + ":" + invariants.FuncName(fn)
+					r.ReportAt(stampPos, invariants.ID{Call: "check", Finding: "violation", Key: site + ":stamp-lock"}, "calls %s without acquiring the lock first", runVarsCallerHoldsLock)
+				}
 			}
 		}
 	},

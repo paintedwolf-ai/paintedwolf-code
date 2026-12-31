@@ -243,6 +243,11 @@ func verifyOwnedGeneratedPackDir(packDir string, allowedFiles map[string]bool) e
 	if !strings.HasPrefix(string(data), generatedHeader) || !strings.Contains(string(data), "\nsource: generated\n") {
 		return fmt.Errorf("refusing to overwrite non-generated pack at %q", packDir)
 	}
+	root, err := os.OpenRoot(packDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	return filepath.WalkDir(packDir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -264,7 +269,7 @@ func verifyOwnedGeneratedPackDir(packDir string, allowedFiles map[string]bool) e
 		if !allowedFiles[relSlash] {
 			return fmt.Errorf("refusing to remove unexpected file %q outside planned generated outputs; delete the old file manually before regenerating", path)
 		}
-		body, readErr := os.ReadFile(path) // #nosec G304 -- validated destination path
+		body, readErr := root.ReadFile(rel)
 		if readErr != nil {
 			return readErr
 		}

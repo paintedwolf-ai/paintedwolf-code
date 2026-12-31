@@ -49,10 +49,11 @@ type Inventory struct {
 	refreshes sync.WaitGroup
 	slots     chan struct{}
 	list      func(*os.File) ([]fs.DirEntry, error)
+	now       func() time.Time
 }
 
 func NewInventory() *Inventory {
-	i := &Inventory{roots: make(map[string]*inventoryRoot), slots: make(chan struct{}, 2), list: listFolder}
+	i := &Inventory{roots: make(map[string]*inventoryRoot), slots: make(chan struct{}, 2), list: listFolder, now: time.Now}
 	i.ctx, i.cancel = context.WithCancel(context.Background())
 	return i
 }
@@ -196,8 +197,9 @@ func (i *Inventory) join(ctx context.Context, root string, maxAge time.Duration)
 				entry.denied, entry.ready = nil, false
 			}
 		}
-		entry.touched = time.Now()
-		if entry.ready && maxAge > 0 && time.Since(entry.validated) < maxAge {
+		now := i.now()
+		entry.touched = now
+		if entry.ready && maxAge > 0 && now.Sub(entry.validated) < maxAge {
 			return nil, slices.Clone(entry.listed), nil
 		}
 		if entry.flight == nil {
@@ -228,7 +230,7 @@ func (i *Inventory) refresh(root string, entry *inventoryRoot, flight *inventory
 	defer i.mu.Unlock()
 	entry.flight = nil
 	entry.ready = flight.err == nil
-	entry.listed, entry.paths, entry.validated = flight.index, entry.index.evidence.Len(), time.Now()
+	entry.listed, entry.paths, entry.validated = flight.index, entry.index.evidence.Len(), i.now()
 	if denied := projectroot.DeniedCoverage(root, flight.err); denied != nil {
 		entry.denied = denied
 		flight.err = denied

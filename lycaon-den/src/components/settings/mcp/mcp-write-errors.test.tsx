@@ -73,4 +73,49 @@ describe("MCP settings failed writes report after unmount", () => {
     });
     expect(appNotices(noticesOpen)).toHaveLength(0);
   });
+
+  it("keeps the add dialog open with the reload error and selects the new provider when reload fails after create", async () => {
+    const notices = createNoticeStore();
+    registerNoticePublisher(notices);
+
+    const listMcpProviders = vi
+      .fn()
+      .mockResolvedValueOnce(servers)
+      .mockRejectedValueOnce(new Error("reload mcp list failed"));
+    const client: LycaonClient = stubClient({
+      listMcpProviders,
+      listMcpRecipes: vi.fn().mockResolvedValue({
+        recipes: [
+          {
+            id: "github",
+            label: "GitHub",
+            description: "GitHub MCP",
+            class: "web",
+            transport: "http",
+            added: false,
+          },
+        ],
+      }),
+      createMcpProvider: vi.fn().mockResolvedValue({
+        id: "github",
+        enabled: false,
+        class: "web",
+        tool_loading: "auto",
+      }),
+    });
+
+    render(() => <McpSettingsPanel client={client} />);
+    await screen.findByTestId("mcp-provider-opengrep");
+    fireEvent.click(screen.getByTestId("mcp-add-provider"));
+    fireEvent.click(await screen.findByTestId("mcp-recipe-github"));
+
+    await waitFor(() => {
+      const dialog = screen.getByTestId("mcp-add-dialog");
+      expect(dialog).toBeTruthy();
+      const err = screen.getByTestId("mcp-editor-error");
+      expect(err.textContent).toContain("could not be refreshed");
+      expect(err.textContent).toContain("reload mcp list failed");
+    });
+    expect(appNotices(notices)).toHaveLength(0);
+  });
 });

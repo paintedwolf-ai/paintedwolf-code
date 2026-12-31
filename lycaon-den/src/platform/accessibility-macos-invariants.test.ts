@@ -74,19 +74,36 @@ describe("macOS a11y root + rem type scale", () => {
   });
 });
 
+function cssRuleBodiesFor(css: string, selector: RegExp): string[] {
+  const bodies: string[] = [];
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const blockRe = /([^{}]+)\{([^{}]*)\}/g;
+  for (const match of stripped.matchAll(blockRe)) {
+    const sel = match[1]?.trim() ?? "";
+    const body = match[2] ?? "";
+    if (selector.test(sel)) bodies.push(body);
+  }
+  return bodies;
+}
+
 describe("macOS a11y transcript + live regions", () => {
   it("keeps transcript prose selectable (not user-select:none)", () => {
-    const bubbles = read("global-components.css");
+    const bubbles = read("styling/chrome/transcript.css");
     const md = read("markdown.css");
     const citations = read("citation-utilities.css");
-    expect(bubbles).toMatch(/\.bubble--user\s*\{[\s\S]*?user-select:\s*text/);
-    expect(bubbles).toMatch(/\.bubble--assistant\s*\{[\s\S]*?user-select:\s*text/);
-    expect(md).toMatch(/\.markdown-body\s*\{[\s\S]*?user-select:\s*text/);
-    expect(md).not.toMatch(/\.markdown-body\s*\{[\s\S]*?user-select:\s*none/);
-    expect(md).toMatch(/\.markdown-body\s+a\s*\{[\s\S]*?user-select:\s*text/);
-    expect(md).toMatch(/\.markdown-body\s+\.den-source-path-link\s*\{[\s\S]*?user-select:\s*text/);
-    expect(citations).toMatch(/\.den-source-path-link\s*\{[\s\S]*?user-select:\s*text/);
-    expect(citations).toMatch(/\.den-source-url-link\s*\{[\s\S]*?user-select:\s*text/);
+    const expectSelectable = (css: string, sel: RegExp) => {
+      const bodies = cssRuleBodiesFor(css, sel);
+      expect(bodies.length).toBeGreaterThan(0);
+      expect(bodies.some((b) => /user-select:\s*text/.test(b))).toBe(true);
+      expect(bodies.some((b) => /user-select:\s*none/.test(b))).toBe(false);
+    };
+    expectSelectable(bubbles, /(?:^|,)\s*\.bubble--user\s*(?:,|$)/);
+    expectSelectable(bubbles, /(?:^|,)\s*\.bubble--assistant\s*(?:,|$)/);
+    expectSelectable(md, /(?:^|,)\s*\.markdown-body\s*(?:,|$)/);
+    expectSelectable(md, /(?:^|,)\s*\.markdown-body\s+a\s*(?:,|$)/);
+    expectSelectable(md, /(?:^|,)\s*\.markdown-body\s+\.den-source-path-link\s*(?:,|$)/);
+    expectSelectable(citations, /(?:^|,)\s*\.den-source-path-link\s*(?:,|$)/);
+    expectSelectable(citations, /(?:^|,)\s*\.den-source-url-link\s*(?:,|$)/);
   });
 });
 
@@ -96,14 +113,13 @@ describe("macOS a11y modal handling", () => {
       join(denSrc, dir),
       (p) => p.endsWith(".tsx") && !p.includes(".test."),
     ))
-      .filter((p) => readRepo(p).includes('class="den-dialog-backdrop'))
+      .filter((p) => /class="den-dialog-backdrop(?=["\s])/.test(readRepo(p)))
       .filter((p) => {
         const body = readRepo(p);
-        return !(
-          body.includes('aria-modal="true"') &&
-          (body.includes("createModalFocusTrap(") ||
-            body.includes("createOverlayScopeFocusTrap("))
-        );
+        const backdropCount = (body.match(/class="den-dialog-backdrop(?=["\s])/g) ?? []).length;
+        const modalCount = (body.match(/aria-modal="true"/g) ?? []).length;
+        const trapCount = (body.match(/create(?:Modal|OverlayScope)FocusTrap\(/g) ?? []).length;
+        return modalCount < backdropCount || trapCount < backdropCount;
       })
       .map((p) => p.slice(denSrc.length + 1));
 
@@ -118,12 +134,11 @@ describe("macOS a11y modal handling", () => {
       .filter((p) => readRepo(p).includes('aria-modal="true"'))
       .filter((p) => {
         const body = readRepo(p);
-        return !(
-          body.includes("createModalFocusTrap(") ||
-            body.includes("createOverlayScopeFocusTrap(") ||
-          body.includes("activateFocusTrap(") ||
-          body.includes("<DenOverlay")
-        );
+        const modalCount = (body.match(/aria-modal="true"/g) ?? []).length;
+        const controlCount = (
+          body.match(/create(?:Modal|OverlayScope)FocusTrap\(|activateFocusTrap\(|<DenOverlay\b/g) ?? []
+        ).length;
+        return controlCount < modalCount;
       })
       .map((p) => p.slice(denSrc.length + 1));
 

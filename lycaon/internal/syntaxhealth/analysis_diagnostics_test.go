@@ -80,12 +80,15 @@ func TestAnalysisDiagnosticsUnknownGrammar(t *testing.T) {
 }
 
 func TestAnalysisDiagnosticsSameRowCollapsed(t *testing.T) {
-	// Diagnostics share the cap by source row.
-	src := []byte("package main\n\nvar x = ) ) ) ) )\n")
+	// Diagnostics share the cap by source row, keeping one diagnostic for each affected row.
+	src := []byte("package main\n\nvar x = ) ) ) ) )\nvar y = ] ] ]\n")
 	parsed := syntaxhealth.Analyze(t.Context(), "go", "", src, tsparse.Analysis)
 	diags := parsed.Diagnostics
-	if parsed.Status != syntaxhealth.StatusClean && parsed.Status != syntaxhealth.StatusBroken {
-		t.Fatal("parsed = false for supported grammar")
+	if parsed.Status != syntaxhealth.StatusBroken {
+		t.Fatalf("status = %q, want %q", parsed.Status, syntaxhealth.StatusBroken)
+	}
+	if len(diags) < 2 {
+		t.Fatalf("expected diagnostics on both malformed rows, got %+v", diags)
 	}
 	rows := map[int]int{}
 	for _, d := range diags {
@@ -93,6 +96,9 @@ func TestAnalysisDiagnosticsSameRowCollapsed(t *testing.T) {
 		if rows[d.Row] > 1 {
 			t.Fatalf("row %d reported %d times: %+v", d.Row, rows[d.Row], diags)
 		}
+	}
+	if rows[3] != 1 || rows[4] != 1 {
+		t.Fatalf("expected exactly one diagnostic on row 3 and row 4, got rows=%v diags=%+v", rows, diags)
 	}
 }
 
@@ -124,8 +130,8 @@ func TestAnalysisDiagnosticsMultiLanguageMatrix(t *testing.T) {
 		t.Run(c.name+"/clean", func(t *testing.T) {
 			parsed := syntaxhealth.Analyze(t.Context(), c.lang, c.filename, []byte(c.clean), tsparse.Analysis)
 			diags := parsed.Diagnostics
-			if parsed.Status != syntaxhealth.StatusClean && parsed.Status != syntaxhealth.StatusBroken {
-				t.Fatal("parsed = false for supported grammar")
+			if parsed.Status != syntaxhealth.StatusClean {
+				t.Fatalf("clean status = %q, want %q", parsed.Status, syntaxhealth.StatusClean)
 			}
 			if len(diags) != 0 {
 				t.Fatalf("diags = %+v want none", diags)
@@ -134,8 +140,8 @@ func TestAnalysisDiagnosticsMultiLanguageMatrix(t *testing.T) {
 		t.Run(c.name+"/broken", func(t *testing.T) {
 			parsed := syntaxhealth.Analyze(t.Context(), c.lang, c.filename, []byte(c.broken), tsparse.Analysis)
 			diags := parsed.Diagnostics
-			if parsed.Status != syntaxhealth.StatusClean && parsed.Status != syntaxhealth.StatusBroken {
-				t.Fatal("parsed = false for supported grammar")
+			if parsed.Status != syntaxhealth.StatusBroken {
+				t.Fatalf("broken status = %q, want %q", parsed.Status, syntaxhealth.StatusBroken)
 			}
 			if len(diags) == 0 {
 				t.Fatal("expected diagnostics for broken source")

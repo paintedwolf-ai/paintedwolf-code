@@ -24,15 +24,20 @@ def main(argv=None):
     if sys.version_info < (3, 11):
         raise SystemExit("Script verification requires Python 3.11 or newer")
     args = sys.argv[1:] if argv is None else argv
+    suites = coverage_policy.python_suites()
+    if args == ["--provision"]:
+        requirements = SCRIPTS.parent / suites["test:runner"]["requirements"]
+        python_tools.provision(requirements)
+        return
+    orphans = python_coverage.orphan_test_files(SCRIPTS.parent, suites)
+    if orphans:
+        raise SystemExit(f"Undiscovered script test file(s) not matched by any suite: {', '.join(orphans)}")
     if args == [EVERY_SUITE]:
-        failed = python_coverage.run(SCRIPTS.parent, coverage_policy.python_suites())
+        failed = python_coverage.run(SCRIPTS.parent, suites)
         if failed:
             raise SystemExit(f"Script suites failed: {', '.join(failed)}")
         return
-    requirements = SCRIPTS.parent / coverage_policy.python_suites()["test:runner"]["requirements"]
-    if args == ["--provision"]:
-        python_tools.provision(requirements)
-        return
+    requirements = SCRIPTS.parent / suites["test:runner"]["requirements"]
     try:
         packages = python_tools.prepared(requirements)
     except ValueError as error:

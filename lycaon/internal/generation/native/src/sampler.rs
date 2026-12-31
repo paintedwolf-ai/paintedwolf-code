@@ -233,6 +233,29 @@ mod tests {
     }
 
     #[test]
+    fn nucleus_sampling_excludes_tail_tokens_beyond_top_p() {
+        // Softmax([2.0, 1.5, 0.0, 0.0]): token 0 ~0.533, token 1 ~0.323 (sum ~0.856),
+        // tokens 2 and 3 ~0.072 each. With top_p = 0.80, cutoff keeps only tokens 0 and 1.
+        let logits = [2.0, 1.5, 0.0, 0.0];
+        let mut rng_clipped = Rng::new(42);
+        for _ in 0..256 {
+            let tok = sample(&logits, 1.0, 0.80, 0, &mut rng_clipped).unwrap();
+            assert!(
+                tok == 0 || tok == 1,
+                "top_p=0.80 selected tail token {tok} outside nucleus"
+            );
+        }
+
+        // Control: with top_p = 1.0, tail tokens (2 or 3) are reachable.
+        let mut rng_full = Rng::new(42);
+        let saw_tail = (0..256).any(|_| {
+            let tok = sample(&logits, 1.0, 1.0, 0, &mut rng_full).unwrap();
+            tok == 2 || tok == 3
+        });
+        assert!(saw_tail, "control top_p=1.0 never selected tail tokens");
+    }
+
+    #[test]
     fn zero_temperature_is_greedy() {
         let mut rng = Rng::new(7);
         assert_eq!(sample(&[0.1, 5.0, 0.2], 0.0, 1.0, 0, &mut rng).unwrap(), 1);
