@@ -123,7 +123,7 @@ func TestRecordCommitsPythonMatrix(t *testing.T) {
 func TestRecordCommitsPythonCannotWriteThroughARoot(t *testing.T) {
 	r := newRecordRun(t)
 	attach := "ATTACH '$db/" + workspace.RecordsName + "' AS records"
-	for _, parts := range recordcommitstest.AllParts {
+	for _, parts := range recordcommitstest.AllParts() {
 		operation := "attached " + parts.String()
 		r.bench.RequireNothing(t, operation, r.call(t, "one.db", operation, append([]string{attach}, parts.Statements("records.", operation)...)))
 	}

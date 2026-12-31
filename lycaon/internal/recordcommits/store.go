@@ -178,6 +178,8 @@ type callKey struct{ session, call string }
 // liveCall is one tool call that a command, or the programs it runs, still use.
 type liveCall struct {
 	users int
+	// positions counts the commits of each operation, across every user.
+	positions map[string]int64
 	// wrote means the call has records for End to look at.
 	wrote bool
 	// stopped means the session was stopped while the call ran.

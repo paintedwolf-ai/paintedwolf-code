@@ -21,9 +21,8 @@ type Call struct {
 	id        string
 	principal string
 
-	mu        sync.Mutex
-	positions map[string]int64
-	ended     bool
+	mu    sync.Mutex
+	ended bool
 }
 
 // ErrCallRequired reports a record write that no tool call made. A record names
@@ -35,11 +34,11 @@ func (s *Store) Begin(sessionID, toolCallID, principal string) *Call {
 	s.mu.Lock()
 	key := callKey{sessionID, toolCallID}
 	if s.live[key] == nil {
-		s.live[key] = &liveCall{}
+		s.live[key] = &liveCall{positions: map[string]int64{}}
 	}
 	s.live[key].users++
 	s.mu.Unlock()
-	return &Call{store: s, sessionID: sessionID, id: toolCallID, principal: principal, positions: map[string]int64{}}
+	return &Call{store: s, sessionID: sessionID, id: toolCallID, principal: principal}
 }
 
 func (c *Call) next(operationID string) (Commit, error) {
@@ -49,10 +48,11 @@ func (c *Call) next(operationID string) (Commit, error) {
 		return Commit{}, ErrCallRequired
 	}
 	c.store.mu.Lock()
-	c.store.live[callKey{c.sessionID, c.id}].wrote = true
-	c.store.mu.Unlock()
-	c.positions[operationID]++
-	return Commit{Key: Key{c.sessionID, operationID, c.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil
+	defer c.store.mu.Unlock()
+	call := c.store.live[callKey{c.sessionID, c.id}]
+	call.wrote = true
+	call.positions[operationID]++
+	return Commit{Key: Key{c.sessionID, operationID, call.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil
 }
 
 // Proposal is a commit whose requests are complete and wait for approval. The
@@ -504,11 +504,15 @@ func (s *Store) validate(ctx context.Context, tx *sql.Tx, c Commit, requests []r
 }
 
 // owedBy collects what records have yet to apply through a service. What a stop
-// of the session already refused is not owed.
+// of the session already refused is not owed, nor what waits on a root whose
+// history is gone.
 func (s *Store) owedBy(records []Record, service string) Owed {
 	var out Owed
 	for _, r := range records {
-		if r.unreadable {
+		if r.SetAside == RootWasReplaced {
+			continue
+		}
+		if r.unreadable || r.SetAside == RequestsUnreadable {
 			out.Unreadable = true
 			continue
 		}

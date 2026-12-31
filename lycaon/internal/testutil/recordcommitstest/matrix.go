@@ -21,9 +21,11 @@ type Parts struct {
 }
 
 // AllParts are the shapes a commit can have.
-var AllParts = []Parts{
-	{Commit: true}, {End: true}, {Commit: true, End: true},
-	{Commit: true, Savepoint: true}, {End: true, Savepoint: true}, {Commit: true, End: true, Savepoint: true},
+func AllParts() []Parts {
+	return []Parts{
+		{Commit: true}, {End: true}, {Commit: true, End: true},
+		{Commit: true, Savepoint: true}, {End: true, Savepoint: true}, {Commit: true, End: true, Savepoint: true},
+	}
 }
 
 func (p Parts) String() string {
@@ -125,7 +127,7 @@ var followUps = []struct {
 func Matrix(t *testing.T, b *Bench, s Surface) {
 	t.Helper()
 	n := 0
-	for _, parts := range AllParts {
+	for _, parts := range AllParts() {
 		b.Faults.Arm(0, NoFault)
 		n++
 		clean := fmt.Sprintf("op-%d", n)
@@ -136,7 +138,7 @@ func Matrix(t *testing.T, b *Bench, s Surface) {
 			t.Fatalf("%s: a call took no durable step", parts)
 		}
 		for step := 1; step <= steps; step++ {
-			for _, fault := range AllFaults {
+			for _, fault := range AllFaults() {
 				for _, follow := range followUps {
 					n++
 					operation := fmt.Sprintf("op-%d", n)
