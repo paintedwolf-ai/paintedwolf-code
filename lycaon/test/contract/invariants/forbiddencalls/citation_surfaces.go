@@ -17,6 +17,7 @@ var citationSurfaces = []invariants.Invariant{{
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/citationmd/present.go", Reason: "PlainLabel parses the label to remove protocol nodes and neutralize links"},
 		{Call: "check", Finding: "violation", Key: "internal/guidance/evaluate_worker_citations.go", Reason: "resolves evidence for worker citations"},
+		{Call: "check", Finding: "violation", Key: "internal/guidance/closeout_finding_outcome.go", Reason: "decides a citation that names a file alone, for the final answer and the worker report"},
 		{Call: "check", Finding: "violation", Key: "internal/guidance/finding_grounding.go", Reason: "checks the evidence cited by a finding"},
 		{Call: "check", Finding: "violation", Key: "internal/guidance/closeout_draft.go", Reason: "parses the draft closeout before publication"},
 		{Call: "check", Finding: "violation", Key: "internal/guidance/closeout_read.go", Reason: "reads the published closeout citation structure"},
@@ -98,7 +99,7 @@ var citationSurfaces = []invariants.Invariant{{
 	},
 	Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/coordinator/promptloop/citation_roots.go:(*promptContext).citationRoots", Reason: "a session without a project has its own folder only"},
-		{Call: "check", Finding: "violation", Key: "internal/guidance/ledgertest/fixture.go:Fixture", Reason: "the fixture has one folder"},
+		{Call: "check", Finding: "violation", Key: "internal/guidance/ledgertest/fixture.go:BuildFromMessages", Reason: "the fixture has one folder"},
 		{Call: "check", Finding: "violation", Key: "internal/llm/curator_impl.go:resolveSelections", Reason: "chooses lines for a summary of one folder; a selection it cannot place is dropped, never accepted"},
 		{Call: "check", Finding: "violation", Key: "internal/session/promptsource/tools.go:(*Tools).shareCustodyWithChat", Reason: "records where a worker saved a download, not a citation; it covers the worker's folder only"},
 	},
