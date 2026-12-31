@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"io/fs"
 	"slices"
 	"sync"
 )
@@ -222,12 +223,13 @@ func refuseUngatedChanges(ctx context.Context, changes []tools.FileChange, polic
 }
 
 // fileReadReview builds the question about path rules that a call asks at each
-// file it opens. What a sensitive place asks came before the opening. A file
+// file it opens, and whether naming a file would raise a question. What a
+// sensitive place asks came before the opening, except for a program. A file
 // the call's own card already named is answered by that card, but not the name
 // of a link that leads to it.
-func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) tools.FileReadReviewer {
+func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (tools.FileReadReviewer, tools.FileAsks) {
 	if e.Approvals.approvalGate == nil {
-		return nil
+		return nil, nil
 	}
 	ctx = context.WithoutCancel(ctx)
 	// Most calls open files under no rule, so the rules are read once and the
@@ -241,13 +243,18 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 	placer := sync.OnceValue(func() tools.FilePlacer { return tools.NewFilePlacer(tc) })
 	// Steps of one call wait for each other's answers, so a file is asked once.
 	var asking sync.Mutex
-	return func(ctx context.Context, approved []pathgrant.Path, paths []string) error {
+	asks := func(path string, write bool) bool {
 		holds := rules()
-		if holds == nil || !holds.Ruled {
+		return holds != nil && holds.Asks != nil && holds.Asks(path, write)
+	}
+	return func(ctx context.Context, approved []pathgrant.Path, paths []string, program bool) error {
+		holds := rules()
+		if holds == nil || !holds.Ruled && !program {
 			return nil
 		}
 		var files []string
 		var places []projectroot.FilePlaces
+		closed := false
 		for _, path := range paths {
 			canonical := fspath.CanonicalPath(path)
 			own := placesOfRead(path, placer().Of)
@@ -261,8 +268,9 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 				}
 			}
 			file := hitl.FoundFile{Path: canonical, Named: path, Places: own}
-			if held, _ := holds.Of(file); held.Rule != "" && !slices.Contains(files, path) {
+			if held, holding := holds.Of(file); (held.Rule != "" || program && holding) && !slices.Contains(files, path) {
 				files, places = append(files, path), append(places, own)
+				closed = closed || held.Closed
 			}
 		}
 		if len(files) == 0 {
@@ -281,6 +289,9 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		reviewedAs(&action, args, tc, confReq)
 		result, err := e.evaluateFileRead(ctx, tc, action)
 		if err != nil || result == nil || !result.Required() {
+			if err == nil && closed {
+				err = fs.ErrPermission
+			}
 			return err
 		}
 		if e.Approvals.checkpointMgr == nil {
@@ -291,5 +302,5 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		}
 		tc.RecordCurrentActionReview(args, confReq, action, result)
 		return nil
-	}
+	}, asks
 }

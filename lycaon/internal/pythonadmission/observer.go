@@ -41,8 +41,8 @@ type ObserverConfig struct {
 	Surface        string
 	ReadOnly       bool
 	AllowedEffects *AllowedEffects
-	// Protected reports a workspace entry that no program may use.
-	Protected   func(pythonruntime.CanonicalTarget) bool
+	// Protected reports an operation that no answer of a person opens.
+	Protected   func(pythonruntime.ReachedOperation) bool
 	MaxHostWork uint64
 	StopLatch   *pythonruntime.StopLatch
 	Clock       pythonruntime.Clock
@@ -247,7 +247,7 @@ func (o *AdmissionObserver) checkWorkspaceInvariants(op pythonruntime.ReachedOpe
 		return ConditionOutOfScopePath, fmt.Sprintf("path %q escapes workspace root", op.Target.RelPath), true
 	}
 
-	if o.cfg.Protected != nil && o.cfg.Protected(op.Target) {
+	if o.cfg.Protected != nil && o.cfg.Protected(op) {
 		return ConditionProtectedSink, fmt.Sprintf("path %q is a protected sink", op.Target.RelPath), true
 	}
 

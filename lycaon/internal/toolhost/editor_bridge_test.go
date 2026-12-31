@@ -793,7 +793,7 @@ func TestEditorBridgeMergedEditReportsSavedBaseSHA256(t *testing.T) {
 // ReviewPythonFilesForTest exposes reviewPythonFiles to package toolhost_test.
 func ReviewPythonFilesForTest(ctx context.Context, tc tools.ToolContext, door *native.PythonMutationDoor, bridge pythondocuments.EditorBridge, changes []pythondocuments.StagedFileMutation) error {
 	eb, _ := bridge.(*editorDocumentsBridge)
-	review, err := reviewPythonFiles(tc, door, eb)(ctx, changes)
+	review, err := reviewPythonFiles(tc, door, eb, newPythonProtectedPaths(tc))(ctx, changes)
 	if err != nil {
 		return err
 	}

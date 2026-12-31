@@ -76,7 +76,7 @@ func (e *Executor) prepareOwnerDispatch(ctx context.Context, qualifiedName, prof
 	}
 	tc.Execution.ProcessReview = e.Process.processReviewer(qualifiedName, canonicalArgs, *tc)
 	tc.Files.FileChangeReview, tc.Files.FileChangeAsks = e.Boundary.fileChangeReviews(qualifiedName, canonicalArgs, *tc)
-	tc.Files.FileReadReview = e.Boundary.fileReadReview(ctx, qualifiedName, canonicalArgs, *tc)
+	tc.Files.FileReadReview, tc.Files.FileAsks = e.Boundary.fileReadReview(ctx, qualifiedName, canonicalArgs, *tc)
 	ctx = sandbox.WithLeftOutFiles(ctx, e.Boundary.leftOutFiles(ctx, qualifiedName, canonicalArgs, *tc))
 	if e.Rejections.blockPlane != nil {
 		for _, anchor := range []string{oar.AnchorToolPreInvoke, oar.AnchorToolHandler} {

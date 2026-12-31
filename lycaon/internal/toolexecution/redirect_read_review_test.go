@@ -186,7 +186,8 @@ func TestOpenedLinkIsJudgedByItsOwnName(t *testing.T) {
 				return slices.ContainsFunc(places.Own, func(place projectroot.Place) bool { return place.Rel == test.ruled })
 			},
 		}
-		testutil.FailErr(t, "review", e.Boundary.fileReadReview(t.Context(), "python", nil, tc)(t.Context(), approved, []string{test.opened}))
+		review, _ := e.Boundary.fileReadReview(t.Context(), "python", nil, tc)
+		testutil.FailErr(t, "review", review(t.Context(), approved, []string{test.opened}, false))
 		if asked := len(seen.Invocation.Files) > 0; asked != test.asks {
 			t.Errorf("a rule on %s asks when %s is opened = %v, want %v", test.ruled, filepath.Base(test.opened), asked, test.asks)
 		}

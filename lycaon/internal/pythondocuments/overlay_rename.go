@@ -9,6 +9,7 @@ import (
 )
 
 func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) pythonruntime.Errno {
+	ctx = withPathUse(ctx, PathReplace)
 	oldTarget, errno := a.mounts.resolvePath(oldPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
