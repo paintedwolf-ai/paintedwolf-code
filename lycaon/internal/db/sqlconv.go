@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -67,6 +68,9 @@ func NullTimePtr(t *time.Time) sql.NullString {
 	}
 	return sql.NullString{String: timelayout.Format(*t), Valid: true}
 }
+
+// ErrDamaged marks a stored value that was read and that no reader can use.
+var ErrDamaged = errors.New("damaged stored value")
 
 // INPlaceholders returns n comma-separated ? markers for parameterized IN clauses.
 func INPlaceholders(n int) string {

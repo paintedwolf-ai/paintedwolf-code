@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,6 +78,44 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 			if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil {
 				return err
 			}
+		}
+		return nil
+	})
+}
+
+// DiscardUnreadable gives up the changes of an ended job that cannot be read.
+// It refuses a job that can be read again or whose changes are decided.
+func (s *SQLStore) DiscardUnreadable(ctx context.Context, jobID string) error {
+	return s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
+		row, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		job, err := jobstate.ReadableTask(s.jobs.FromRow(ctx, tx, row))
+		if err != nil {
+			return err
+		}
+		if !job.HasUnreadableChange() {
+			return fmt.Errorf("worker job %s has no unreadable changes to discard", jobID)
+		}
+		if _, err := q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
+			MergeStatus: db.NullString(string(api.WorkerMergeStatusOrphaned)), ID: jobID,
+		}); err != nil {
+			return err
+		}
+		if err := disposeWorkerRound(ctx, q, jobID, api.WorkerMergeStatusOrphaned, ""); err != nil {
+			return err
+		}
+		if row.ParentSessionID.Valid {
+			if err := q.DeleteAgentCallReservations(ctx, db.DeleteAgentCallReservationsParams{
+				SessionID: row.ParentSessionID, Agent: jobID,
+			}); err != nil {
+				return err
+			}
+		}
+		// Damage outside the merge status outlives the discard and has no event.
+		if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID); err != nil && !errors.Is(err, db.ErrDamaged) {
+			return err
 		}
 		return nil
 	})

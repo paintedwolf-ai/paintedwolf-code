@@ -1,6 +1,7 @@
 package projectcontrol
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -24,6 +25,10 @@ type RootDependentOverlay struct {
 	OverlayID string `json:"overlay_id"`
 	JobID     string `json:"job_id"`
 	SessionID string `json:"session_id"`
+	// Unreadable marks a job that cannot be read in full. Its changes can only be
+	// given up with the folder, and Worker names it to the person who decides that.
+	Unreadable bool   `json:"unreadable,omitempty"`
+	Worker     string `json:"worker,omitempty"`
 }
 
 // RootDependentSession is a busy coordinator session bound to a root mid-turn.
@@ -73,10 +78,18 @@ type use struct {
 
 // uses is the one list of the kinds, the most telling one first.
 func (d RootDependents) uses() []use {
+	unreadable := 0
+	for _, o := range d.Overlays {
+		if o.Unreadable {
+			unreadable++
+		}
+	}
 	return []use{
 		{count: len(d.Sessions), wait: project.PromotionWaitChat, holdsFolderList: true},
 		{count: len(d.Workers), wait: project.PromotionWaitWorker, holdsFolderList: true},
-		{count: len(d.Overlays), wait: project.PromotionWaitChanges, holdsFolderList: true},
+		{count: len(d.Overlays) - unreadable, wait: project.PromotionWaitChanges, holdsFolderList: true},
+		// Nobody can land or reject these, so waiting for them would never end.
+		{count: unreadable},
 		// A command works in one folder, which stays where it is when the list changes.
 		{count: len(d.BackgroundProcesses), wait: project.PromotionWaitCommand},
 		// A document belongs to the folder's identity, not to its place, and keeps
@@ -118,11 +131,15 @@ func (d RootDependents) Details() map[string]any {
 	}
 	overlays := make([]map[string]any, 0, len(d.Overlays))
 	for _, o := range d.Overlays {
-		overlays = append(overlays, map[string]any{
+		entry := map[string]any{
 			"overlay_id": o.OverlayID,
 			"job_id":     o.JobID,
 			"session_id": o.SessionID,
-		})
+		}
+		if o.Unreadable {
+			entry["unreadable"], entry["worker"] = true, o.Worker
+		}
+		overlays = append(overlays, entry)
 	}
 	sessions := make([]map[string]any, 0, len(d.Sessions))
 	for _, s := range d.Sessions {
@@ -308,29 +325,27 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				Status:    task.Status,
 			})
 		}
-		complete, err := lister.List(ctx, projectID, api.WorkerStatusComplete)
+		ended, err := lister.List(ctx, projectID, api.WorkerStatusTerminalValues()...)
 		if err != nil {
 			return RootDependents{}, err
 		}
-		for _, task := range complete {
-			if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-				continue
-			}
-			if task.MergeStatus != api.WorkerMergeStatusPending {
-				continue
-			}
+		for _, task := range ended {
 			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {
 				continue
 			}
-			overlayID := strings.TrimSpace(task.OverlayID)
-			if overlayID == "" {
-				overlayID = task.ID
+			overlay := RootDependentOverlay{
+				OverlayID:  cmp.Or(strings.TrimSpace(task.OverlayID), task.ID),
+				JobID:      task.ID,
+				SessionID:  task.ParentSessionID,
+				Unreadable: task.HasUnreadableChange(),
 			}
-			out.Overlays = append(out.Overlays, RootDependentOverlay{
-				OverlayID: overlayID,
-				JobID:     task.ID,
-				SessionID: task.ParentSessionID,
-			})
+			if overlay.Unreadable {
+				overlay.Worker = cmp.Or(task.WorkerName, task.ID)
+			} else if task.Status != api.WorkerStatusComplete || task.MergeStatus != api.WorkerMergeStatusPending ||
+				!task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+				continue
+			}
+			out.Overlays = append(out.Overlays, overlay)
 		}
 	}
 	projectSessionIDs := map[string]struct{}(nil)

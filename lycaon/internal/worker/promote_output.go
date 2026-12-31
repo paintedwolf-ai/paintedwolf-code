@@ -240,6 +240,28 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	return out, nil
 }
 
+// DiscardUnreadable gives up the changes of an ended job that cannot be read,
+// once a person confirmed that they are lost with their folder.
+func (s *MergeService) DiscardUnreadable(ctx context.Context, sessionID, jobID string) error {
+	if s == nil || s.Store == nil {
+		return fmt.Errorf("merge service not configured")
+	}
+	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	commitCtx, cancel := promoteCleanupContext(ctx)
+	defer cancel()
+	if err := s.Store.DiscardUnreadable(commitCtx, jobID); err != nil {
+		return err
+	}
+	s.reviews.replace(jobID, nil, nil)
+	s.clearReconcilePaths(sessionID)
+	if s.Coord != nil {
+		_ = s.Coord.ReleaseReservations(ctx, sessionID, jobID)
+	}
+	// A folder that cannot be released now stays where it is.
+	_ = s.teardownBranch(context.WithoutCancel(ctx), jobID)
+	return nil
+}
+
 // RebaseChildren assesses stacked children against the promoted primary.
 func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOverlayID string) ([]api.OverlayRebaseOutcome, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)

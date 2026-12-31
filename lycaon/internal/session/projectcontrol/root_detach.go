@@ -2,6 +2,7 @@ package projectcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -70,6 +71,15 @@ func (m *Service) forceCancelDependents(ctx context.Context, projectID, rootID s
 		}
 	}
 	for _, overlay := range dependents.Overlays {
+		if overlay.Unreadable {
+			if m.overlayPromoter == nil {
+				return errors.New("worker results are not configured")
+			}
+			if err := m.overlayPromoter.DiscardUnreadable(ctx, overlay.SessionID, overlay.JobID); err != nil {
+				return fmt.Errorf("discard the changes of worker %s: %w", overlay.Worker, err)
+			}
+			continue
+		}
 		sessionID := strings.TrimSpace(overlay.SessionID)
 		overlayID := strings.TrimSpace(overlay.OverlayID)
 		if sessionID == "" || overlayID == "" {

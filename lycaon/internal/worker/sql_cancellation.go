@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -80,7 +81,8 @@ func (s *SQLStore) CancelJob(ctx context.Context, id string, result *api.WorkerR
 	}); err != nil {
 		return false, err
 	}
-	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
+	// A damaged job has no event, and still has to stop.
+	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil && !errors.Is(err, db.ErrDamaged) {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
