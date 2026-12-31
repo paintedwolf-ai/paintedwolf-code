@@ -126,7 +126,7 @@ func (s *Lifecycle) writeSessionLifecycleError(w http.ResponseWriter, r *http.Re
 	case errors.Is(err, chats.ErrSessionBusy):
 		s.responses.Fail(w, wire.ApiErrorCodeSessionNotIdle, "session has a turn in flight — stop it first")
 	case errors.Is(err, chats.ErrSessionBackgroundChanged):
-		s.responses.Fail(w, wire.ApiErrorCodeSessionBackgroundChanged, "background processes changed since confirmation")
+		s.responses.Fail(w, wire.ApiErrorCodeSessionBackgroundChanged, "Background commands are running that were not in the list you confirmed.")
 	case errors.Is(err, chats.ErrSessionWorktreeBound):
 		s.responses.Fail(w, wire.ApiErrorCodeWorktreeAlreadyBound, "Unbind this chat's worktree before deleting it.")
 	case errors.Is(err, store.ErrSessionNotFound):
