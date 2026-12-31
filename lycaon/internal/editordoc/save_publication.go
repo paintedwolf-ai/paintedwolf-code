@@ -320,7 +320,7 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 		op = api.SourceChangeOpCreate
 	}
 	change := sourcefeed.Change{
-		ProjectID: d.ProjectID, WorkspaceID: p.WorkspaceID(), WorkspaceKind: api.SourceWorkspaceKindProject,
+		ProjectID: d.ProjectID, WorkspaceID: p.WorkspaceID(), WorkspaceKind: api.SourceWorkspaceKindProject, BranchID: d.BranchID,
 		RootID: d.RootID, Path: d.Path, Op: op, Origin: m.Origin,
 		SessionID: m.SessionID, Turn: m.Turn, ToolCallID: m.ToolCallID, AfterSHA256: m.AfterSHA256,
 		AbsPath: filepath.Join(rootPath(p, d.RootID), filepath.FromSlash(d.Path)),

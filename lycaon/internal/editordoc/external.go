@@ -125,7 +125,7 @@ func (r externalReconciler) noteEntry(ctx context.Context, p *project.Project, d
 	if err != nil {
 		return // Without an entry there is nothing to follow.
 	}
-	entry := db.EditorDocumentEntry{ID: d.ID, RootID: d.RootID, Path: d.Path, EntryIdentity: identity}
+	entry := db.EditorDocumentEntry{ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path, EntryIdentity: identity}
 	if err := db.SetEditorDocumentEntry(ctx, r.s.store.db, entry); err != nil {
 		slog.WarnContext(ctx, "note editor document entry", "document_id", d.ID, "err", err)
 	}
