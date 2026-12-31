@@ -33,12 +33,18 @@ type CanceledWorkRetainer interface {
 	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error)
 }
 
+// UnkeptSpecialsRecorder names what no checkpoint can hold of a canceled worker's saved work.
+type UnkeptSpecialsRecorder interface {
+	RecordUnkeptSpecials(ctx context.Context, jobID, root string) error
+}
+
 // RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
 type RecoveredWorkReader interface {
 	RecoveredWorkPaths(jobID string) ([]string, bool)
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
+var _ UnkeptSpecialsRecorder = (*workspace.Manager)(nil)
 var _ RecoveredWorkReader = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
@@ -85,6 +91,11 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string,
 		return settlement, nil
 	}
 	if needsRetention != nil && !needsRetention() {
+		if recorder, ok := ws.(UnkeptSpecialsRecorder); ok && !b.keepWorkspace(ctx, task) {
+			if err := recorder.RecordUnkeptSpecials(ctx, jobID, task.WorkspaceRoot); err != nil {
+				workerWorkspaceLog.Warn("pipes and sockets of a canceled worker were not recorded", "job_id", jobID, "error", err)
+			}
+		}
 		return settlement, nil
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
