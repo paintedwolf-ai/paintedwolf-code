@@ -670,7 +670,7 @@ for label, sql, all_at_once, want_reasons, want_rows in cases:
 				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 				Broker:    broker,
 				Budget:    p,
-				Validate:  func(ctx context.Context) error { return ctx.Err() },
+				Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 				Refusal:   testGuestRefusal,
 			}
 		}},

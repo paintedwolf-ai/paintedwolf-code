@@ -140,10 +140,6 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 	if !rec.Custody.External || len(urls) == 0 {
 		return nil
 	}
-	urls := evidence.ObservedURLsForRecord(rec)
-	if urls == nil {
-		urls = []string{}
-	}
 	var origins []evidence.FileOrigin
 	for _, path := range evidence.IndexedPathsForRecord(rec) {
 		origins = append(origins, evidence.FileOrigin{Path: path, External: true, URLs: urls})
