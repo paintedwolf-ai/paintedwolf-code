@@ -57,6 +57,8 @@ type restoreReview struct {
 	files                      []RestoreFile
 	inputs                     map[string]RestoreContent
 	previewBytes               int64
+	// replacedLink is the last linked folder listed; files are visited in order.
+	replacedLink string
 }
 
 func (r *restoreReview) close() { _ = os.RemoveAll(r.scratch) }
@@ -160,13 +162,18 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			return fmt.Errorf("restore target is outside the project")
 		}
 		if worktree {
-			before, err := readRestoreContent(filepath.Join(top, path))
+			before, link, err := readRestoreWorktree(top, path)
 			if err != nil {
 				return err
 			}
 			after, err := readRestoreContent(filepath.Join(afterDir, path))
 			if err != nil {
 				return err
+			}
+			if link != "" && link != r.replacedLink && after.Exists {
+				if err := r.appendReplacedLink(top, prefix, link); err != nil {
+					return err
+				}
 			}
 			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before, After: after})
 		}
@@ -182,6 +189,22 @@ func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, wo
 			r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), IndexOnly: true, Before: before, After: after})
 		}
 	}
+	return nil
+}
+
+// appendReplacedLink records a linked parent folder that Git removes to write
+// the files below it.
+func (r *restoreReview) appendReplacedLink(top, prefix, link string) error {
+	before, err := readOperationContent(top, link)
+	if err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(prefix, link)
+	if err != nil {
+		return err
+	}
+	r.replacedLink = link
+	r.appendFile(RestoreFile{Path: filepath.ToSlash(rel), Before: before})
 	return nil
 }
 
@@ -235,6 +258,29 @@ func (r *restoreReview) prepareTree(ctx context.Context, top, label, tree string
 		}
 	}
 	return output, selected, nil
+}
+
+// readRestoreWorktree reads the file Git would find at path. Git does not
+// follow a linked parent folder, so nothing exists below one; link names it.
+func readRestoreWorktree(root, path string) (content RestoreContent, link string, err error) {
+	path = filepath.FromSlash(path)
+	for i, char := range path {
+		if char != filepath.Separator {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, path[:i]))
+		if os.IsNotExist(err) {
+			return RestoreContent{}, "", nil
+		}
+		if err != nil {
+			return RestoreContent{}, "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return RestoreContent{}, path[:i], nil
+		}
+	}
+	content, err = readOperationContent(root, path)
+	return content, "", err
 }
 
 func readRestoreContent(path string) (RestoreContent, error) {
@@ -309,7 +355,7 @@ func (r *restoreReview) validate(ctx context.Context, dir string) error {
 		if file.IndexOnly {
 			continue
 		}
-		current, err := readRestoreContent(filepath.Join(dir, file.Path))
+		current, _, err := readRestoreWorktree(dir, file.Path)
 		if err != nil {
 			return err
 		}
