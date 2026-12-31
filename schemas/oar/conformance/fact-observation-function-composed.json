@@ -8,19 +8,24 @@
     "spec_version": "1.0",
     "id": "PATH_ESCAPED",
     "kind": "policy",
-    "on": "tool.pre_invoke",
+    "on": "tool.post_invoke",
     "selector": {},
     "effect": "block",
-    "when": "path_outside_scope",
+    "when": "mcp_field_bool(\"outside_scope\") && mcp_field_int(\"depth\") == 2",
     "requires_facts": [
-      "path_outside_scope"
+      "mcp_field_bool",
+      "mcp_field_int",
+      "mcp_result"
     ]
   },
   "input": {
-    "anchor": "tool.pre_invoke",
+    "anchor": "tool.post_invoke",
     "facts": {
-      "tool": "read",
-      "path_outside_scope": true
+      "tool": "fs_read",
+      "mcp_result": {
+        "outside_scope": true,
+        "depth": 2
+      }
     }
   },
   "expected": {
