@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -215,7 +214,7 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 // fixture's present files, and gives the call a turn that owns it.
 func (f *checkFixture) declareObjective(t *testing.T, ledger *sourceledger.Store, checker string) string {
 	t.Helper()
-	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database.(db.ReadHandle)).Transcript.AppendMessages(t.Context(), f.Session,
+	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database).Transcript.AppendMessages(t.Context(), f.Session,
 		api.Message{ID: "intent", Role: api.MessageRoleUser, Content: "Check it"},
 		api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Checking"}))
 	revision, root := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
@@ -263,7 +262,7 @@ func TestOnlyTheDeclaredCheckDecidesItsRow(t *testing.T) {
 		{name: "another command", program: "printf ok | verify ROW", outcome: passed, related: true},
 		{name: "another folder", program: "cd sub && CHECK | verify ROW", outcome: passed, related: true},
 		{name: "another environment", program: "export GOFLAGS=-run=^$; CHECK | verify ROW", outcome: passed, related: true},
-		{name: "a function in its place", program: "external() { :; }; CHECK | verify ROW", outcome: passed, related: true},
+		{name: "a function of its own", program: "added() { :; }; CHECK | verify ROW", outcome: passed, related: true},
 		{name: "prefix", program: "GOFLAGS=-run=^$ verify ROW", outcome: passed, related: true},
 		{name: "own state for the check alone", program: "cd sub; export GOFLAGS=x; verify ROW", outcome: passed, decision: verified},
 		{name: "several commands", checker: "cd sub && " + check, program: "verify ROW", outcome: passed, decision: verified},

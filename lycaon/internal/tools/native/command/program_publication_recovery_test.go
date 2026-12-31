@@ -989,7 +989,7 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	}
 
 	// Force RecordBinding to fail once without any host restart.
-	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER reject_objective_binding BEFORE INSERT ON invocation_program_objectives
+	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER reject_objective_binding BEFORE INSERT ON event_log WHEN NEW.kind = 'verification_started'
 		BEGIN SELECT RAISE(ABORT, 'binding failed'); END`)
 	testutil.FailErr(t, "install binding failure trigger", err)
 

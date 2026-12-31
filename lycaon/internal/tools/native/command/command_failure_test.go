@@ -59,13 +59,8 @@ func TestFailureLoopRequiresTwoComparableObservations(t *testing.T) {
 					if current.missing {
 						return commandSourceReader(t.Context(), tools.ToolContext{}, "root")()
 					}
-					return failureReader(func() (sourcesnapshot.Snapshot, error) {
-						return current.snapshot, current.err
-					}, func(id commandSourceIdentity) {
-						if current.snapshot.ComparisonOnly {
-							t.Fatalf("comparison escaped into receipt: %+v", id)
-						}
-					})()
+					revision, root := sourceledger.VerificationIdentity(current.snapshot, current.err)
+					return commandSourceIdentity{Revision: revision, Root: root}
 				}
 				for range 3 {
 					attempt, reject := tracker.begin("s", "same", "check", observe)

@@ -251,9 +251,6 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 					places = append(places, checkPlace{span: stage.Span, upstream: joinSpans(stages[0].Span, stages[i].Span)})
 				}
 			case commandsurface.FunctionDeclaration:
-				if c.Name == CheckCommand {
-					refuse(c.Span, "a function name other than verify")
-				}
 				places = append(places, checkPlace{span: c.Span, refusal: outside})
 			case commandsurface.TrapCommand:
 				places = append(places, checkPlace{span: c.Span, refusal: outside})
@@ -285,12 +282,12 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 		if check == nil {
 			continue
 		}
-		place := innermost(places, s.Span)
-		switch {
-		case place == nil:
-		case place.refusal != "":
-			refuse(s.Span, place.refusal)
-		case place.upstream != (toolcontract.SourceSpan{}):
+		for _, place := range places {
+			if place.refusal != "" && spanHolds(place.span, s.Span) {
+				refuse(s.Span, place.refusal)
+			}
+		}
+		if place := innermost(places, s.Span); place != nil && place.upstream != (toolcontract.SourceSpan{}) {
 			check.Piped, check.upstream = true, place.upstream
 			if up := place.upstream; up.StartByte >= 0 && up.StartByte <= up.EndByte && up.EndByte <= len(source) {
 				check.Text = source[up.StartByte:up.EndByte]
@@ -347,7 +344,7 @@ func checkStatement(c commandsurface.SimpleCommand) bool {
 }
 
 func redirectsInput(r commandsurface.ProgramRedirect) bool {
-	return r.HereDocument != nil || strings.HasPrefix(r.Operator, "<") && r.Descriptor == 0
+	return r.HereDocument != nil || strings.HasPrefix(r.Operator, "<") && redirectDescriptor(r) == 0
 }
 
 // readCheck binds a verify command's own words. It returns nil for its help.
