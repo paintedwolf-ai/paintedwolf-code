@@ -704,7 +704,8 @@ mod tests {
     }
     #[test]
     fn stepping_away_during_confirmation_refuses_the_native_proof() {
-        use std::io::{Read, Write};
+        use crate::test_support::read_http_request;
+        use std::io::Write;
         use std::sync::{
             atomic::{AtomicUsize, Ordering},
             Arc,
@@ -724,9 +725,7 @@ mod tests {
             let server = std::thread::spawn(move || {
                 for step in 0..expected_requests {
                     let (mut stream, _) = listener.accept().unwrap();
-                    let mut buf = [0u8; 4096];
-                    let n = stream.read(&mut buf).unwrap();
-                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let req = read_http_request(&mut stream);
                     let body = if step == 0 {
                         assert!(req.starts_with("POST /begin "), "unexpected begin: {req}");
                         serde_json::json!({
@@ -791,6 +790,13 @@ mod tests {
                     )
                 },
             );
+            // An early refusal leaves the engine waiting for a completion, so
+            // it must fail here and not wait for the engine to finish.
+            assert_eq!(
+                result.is_err(),
+                lock_during_prompt,
+                "unexpected confirmation result: {result:?}"
+            );
             server.join().unwrap();
             (result, completions.load(Ordering::SeqCst))
         };
@@ -819,8 +825,7 @@ mod tests {
             let completions = Arc::new(AtomicUsize::new(0));
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf).unwrap();
+                read_http_request(&mut stream);
                 let body = serde_json::json!({
                     "challenge_id": "10000000-0000-4000-8000-000000000002",
                     "proof_payload": proof_payload,
@@ -874,9 +879,9 @@ mod tests {
                 },
             )
             .unwrap_err();
-            server.join().unwrap();
             assert_eq!(err.code, "presence_denied");
             assert_eq!(err.message, PresenceDenial::WindowInactive.message());
+            server.join().unwrap();
             assert_eq!(completions.load(Ordering::SeqCst), 0);
         }
 
@@ -891,8 +896,7 @@ mod tests {
             );
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf).unwrap();
+                read_http_request(&mut stream);
                 let body = serde_json::json!({
                     "challenge_id": "10000000-0000-4000-8000-000000000003",
                     "proof_payload": wrong_payload,
@@ -941,8 +945,8 @@ mod tests {
                 },
             )
             .unwrap_err();
-            server.join().unwrap();
             assert_eq!(err.code, "presence_failed");
+            server.join().unwrap();
             assert!(!asked, "wrong challenge content must not prompt the user");
         }
     }
