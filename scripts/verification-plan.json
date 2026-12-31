@@ -2035,6 +2035,85 @@
         "nativegen-macos",
         "declindex-macos"
       ]
+    },
+    "third-party-gojq": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/itchyny/gojq"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-gojq"
+      ]
+    },
+    "third-party-goawk": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/benhoyt/goawk/interp",
+        "github.com/benhoyt/goawk/parser"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-goawk"
+      ]
+    },
+    "third-party-gitleaks": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "github.com/zricethezav/gitleaks/v8/detect"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-gitleaks"
+      ]
+    },
+    "third-party-mvdan-sh": {
+      "targets": [
+        "test:digest"
+      ],
+      "arguments": [
+        "mvdan.cc/sh/v3/syntax",
+        "mvdan.cc/sh/v3/expand",
+        "mvdan.cc/sh/v3/pattern"
+      ],
+      "minutes": 30,
+      "profiles": [
+        "integration",
+        "nightly",
+        "release"
+      ],
+      "suite": "behavior",
+      "setup": "verification",
+      "changes": [
+        "third-party-mvdan-sh"
+      ]
     }
   },
   "ready_drift": {
@@ -2407,6 +2486,38 @@
       "nativegen-macos": {
         "paths": [
           "lycaon/internal/llm/providers/nativegen/*"
+        ]
+      },
+      "third-party-gojq": {
+        "paths": [
+          "third_party/gojq/*",
+          "third_party/gojq.patch",
+          "lycaon/internal/tools/native/jq/*",
+          "lycaon/internal/tools/native/query/*"
+        ]
+      },
+      "third-party-goawk": {
+        "paths": [
+          "third_party/goawk/*",
+          "third_party/goawk.patch",
+          "lycaon/internal/tools/native/textutil/*"
+        ]
+      },
+      "third-party-gitleaks": {
+        "paths": [
+          "third_party/gitleaks/*",
+          "third_party/gitleaks.patch",
+          "lycaon/internal/secretmatch/*",
+          "lycaon/internal/scan/drivers/library/*"
+        ]
+      },
+      "third-party-mvdan-sh": {
+        "paths": [
+          "third_party/mvdan-sh/*",
+          "third_party/mvdan-sh.patch",
+          "lycaon/internal/commandprogram/*",
+          "lycaon/internal/commandsurface/*",
+          "lycaon/internal/tools/native/search/*"
         ]
       }
     },
