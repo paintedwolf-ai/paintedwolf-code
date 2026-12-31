@@ -28,7 +28,7 @@ x-paintedwolf-scenarios:
       - An approval request is still open with no answer yet.
   - id: pending_read
     vars:
-      tool: python
+      tool: command
       pending_read_paths: [/opt/config/app.key]
     expect_contains:
       - Reads of /opt/config/app.key are awaiting approval.
