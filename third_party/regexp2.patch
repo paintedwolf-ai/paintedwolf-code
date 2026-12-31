@@ -1,6 +1,9 @@
+diff --git b/bounded.go b/bounded.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a3bb2f01d0f15ad4baaf79cf7e5806e758a89732
 --- /dev/null
 +++ b/bounded.go
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +package regexp2
 +
 +import (
@@ -19,6 +22,7 @@
 +type SyntaxBudgetError = budget.Error
 +type SyntaxParseError = posixsyntax.Error
 +
++const HostMarkers = posixsyntax.HostMarkers
 +const ScalarCollation = posixsyntax.ScalarCollation
 +
 +// MatchSyntaxBounded executes only a host-validated regular tree. It exposes no
@@ -97,6 +101,9 @@
 +	}
 +	return matchSyntaxWithMeter(ast, input, m)
 +}
+diff --git b/bounded_find.go b/bounded_find.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9f5ecdd051154c148952ac00aecdd1dd4f99d65
 --- /dev/null
 +++ b/bounded_find.go
 @@ -0,0 +1,240 @@
@@ -340,6 +347,9 @@
 +		panic(recovered)
 +	}
 +}
+diff --git b/internal/budget/budget.go b/internal/budget/budget.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..87868cf9777bd0ba71510acb5c27c79883f8b0f2
 --- /dev/null
 +++ b/internal/budget/budget.go
 @@ -0,0 +1,109 @@
@@ -452,9 +462,11 @@
 +	}
 +	m.releases = nil
 +}
+diff --git a/runner.go b/runner.go
+index 022a67ee7904ddef8e18a921b6ba1b397c757047..eb0dd583a2d8f563b085b82da2c77da8e1f4d6b1 100644
 --- a/runner.go
 +++ b/runner.go
-@@ -3,6 +3,7 @@
+@@ -3,21 +3,31 @@ package regexp2
  import (
  	"bytes"
  	"fmt"
@@ -462,7 +474,13 @@
  	"math"
  	"slices"
  	"strconv"
-@@ -15,9 +16,17 @@
+ 	"strings"
+ 	"time"
+ 	"unicode"
++	"unicode/utf8"
+ 
+ 	"github.com/dlclark/regexp2/v2/helpers"
+ 	"github.com/dlclark/regexp2/v2/syntax"
  )
  
  type Runner struct {
@@ -483,7 +501,7 @@
  
  	Runtextstart int // starting point for search
  
-@@ -155,6 +164,7 @@
+@@ -155,6 +165,7 @@ func (r *Runner) scan(rt []rune, textInfo *matchText, textstart int, quick bool,
  
  	r.startTimeoutWatch()
  	for {
@@ -491,7 +509,7 @@
  		if minRequiredLength > 0 {
  			if r.code.RightToLeft {
  				if r.Runtextpos < minRequiredLength {
-@@ -222,6 +232,7 @@
+@@ -222,6 +233,7 @@ func executeDefault(r *Runner) error {
  	}
  
  	for {
@@ -499,7 +517,7 @@
  
  		if r.debug {
  			r.dumpState()
-@@ -235,6 +246,13 @@
+@@ -235,6 +247,13 @@ func executeDefault(r *Runner) error {
  
  		switch r.operator {
  		case syntax.Stop:
@@ -513,7 +531,7 @@
  			return nil
  
  		case syntax.Nothing:
-@@ -535,6 +553,7 @@
+@@ -535,6 +554,7 @@ func executeDefault(r *Runner) error {
  			r.trackto(r.stackPeek())
  
  			for r.Crawlpos() != r.stackPeekN(1) {
@@ -521,7 +539,7 @@
  				r.uncapture()
  			}
  
-@@ -554,6 +573,7 @@
+@@ -554,6 +574,7 @@ func executeDefault(r *Runner) error {
  			r.trackPop()
  
  			for r.Crawlpos() != r.trackPeek() {
@@ -529,7 +547,7 @@
  				r.uncapture()
  			}
  
-@@ -701,6 +721,7 @@
+@@ -701,6 +722,7 @@ func executeDefault(r *Runner) error {
  			ch := rune(r.operand(0))
  
  			for c > 0 {
@@ -537,7 +555,7 @@
  				if r.forwardcharnext() != ch {
  					goto BreakBackward
  				}
-@@ -720,6 +741,7 @@
+@@ -720,6 +742,7 @@ func executeDefault(r *Runner) error {
  			ch := rune(r.operand(0))
  
  			for c > 0 {
@@ -545,7 +563,7 @@
  				if r.forwardcharnext() == ch {
  					goto BreakBackward
  				}
-@@ -740,6 +762,7 @@
+@@ -740,6 +763,7 @@ func executeDefault(r *Runner) error {
  			set := r.code.Sets[r.operand(0)]
  
  			for c > 0 {
@@ -553,7 +571,7 @@
  				if !set.CharIn(r.forwardcharnext()) {
  					goto BreakBackward
  				}
-@@ -761,6 +784,7 @@
+@@ -761,6 +785,7 @@ func executeDefault(r *Runner) error {
  			i := c
  
  			for ; i > 0; i-- {
@@ -561,7 +579,7 @@
  				if r.forwardcharnext() != ch {
  					r.backwardnext()
  					break
-@@ -786,6 +810,7 @@
+@@ -786,6 +811,7 @@ func executeDefault(r *Runner) error {
  			i := c
  
  			for ; i > 0; i-- {
@@ -569,7 +587,7 @@
  				if r.forwardcharnext() == ch {
  					r.backwardnext()
  					break
-@@ -811,6 +836,7 @@
+@@ -811,6 +837,7 @@ func executeDefault(r *Runner) error {
  			i := c
  
  			for ; i > 0; i-- {
@@ -577,7 +595,7 @@
  				if !set.CharIn(r.forwardcharnext()) {
  					r.backwardnext()
  					break
-@@ -969,6 +995,8 @@
+@@ -969,6 +996,8 @@ func executeDefault(r *Runner) error {
  // increase the size of stack and track storage
  func (r *Runner) ensureStorage() error {
  	if r.Runstackpos < r.runtrackcount*4 {
@@ -586,7 +604,7 @@
  		doubleIntSlice(&r.runstack, &r.Runstackpos)
  	}
  	if r.Runtrackpos < r.runtrackcount*4 && !r.growTrack() {
-@@ -979,6 +1007,8 @@
+@@ -979,6 +1008,8 @@ func (r *Runner) ensureStorage() error {
  
  func (r *Runner) ensureStack(plus int) {
  	if r.Runstackpos-plus < r.runtrackcount*4 {
@@ -595,7 +613,7 @@
  		doubleIntSlice(&r.runstack, &r.Runstackpos)
  	}
  }
-@@ -995,6 +1025,8 @@
+@@ -995,6 +1026,8 @@ func doubleIntSlice(s *[]int, pos *int) {
  // Save a number on the longjump unrolling stack
  func (r *Runner) crawl(i int) {
  	if r.runcrawlpos == 0 {
@@ -604,7 +622,7 @@
  		doubleIntSlice(&r.runcrawl, &r.runcrawlpos)
  	}
  	r.runcrawlpos--
-@@ -1065,6 +1097,8 @@
+@@ -1065,6 +1098,8 @@ func (r *Runner) growTrack() bool {
  		return false
  	}
  
@@ -613,7 +631,7 @@
  	newTrack := make([]int, newLen)
  	copy(newTrack[newLen-oldLen:], r.runtrack)
  	r.Runtrackpos += newLen - oldLen
-@@ -1276,6 +1310,7 @@
+@@ -1276,6 +1311,7 @@ func (r *Runner) runematch(str []rune) bool {
  
  	if !r.caseInsensitive {
  		for c != 0 {
@@ -621,7 +639,7 @@
  			c--
  			pos--
  			if str[c] != r.Runtext[pos] {
-@@ -1284,6 +1319,7 @@
+@@ -1284,6 +1320,7 @@ func (r *Runner) runematch(str []rune) bool {
  		}
  	} else {
  		for c != 0 {
@@ -629,7 +647,7 @@
  			c--
  			pos--
  			if str[c] != unicode.ToLower(r.Runtext[pos]) {
-@@ -1323,6 +1359,7 @@
+@@ -1323,6 +1360,7 @@ func (r *Runner) refmatch(index, len int) bool {
  
  	if !r.caseInsensitive {
  		for c != 0 {
@@ -637,7 +655,7 @@
  			c--
  			cmpos--
  			pos--
-@@ -1333,6 +1370,7 @@
+@@ -1333,11 +1371,12 @@ func (r *Runner) refmatch(index, len int) bool {
  		}
  	} else {
  		for c != 0 {
@@ -645,7 +663,41 @@
  			c--
  			cmpos--
  			pos--
-@@ -1427,6 +1465,7 @@
+ 
+-			if unicode.ToLower(r.Runtext[cmpos]) != unicode.ToLower(r.Runtext[pos]) {
++			if !simpleFoldEqual(r.Runtext[cmpos], r.Runtext[pos]) {
+ 				return false
+ 			}
+ 		}
+@@ -1352,6 +1391,27 @@ func (r *Runner) refmatch(index, len int) bool {
+ 	return true
+ }
+ 
++func simpleFoldEqual(a, b rune) bool {
++	if a == b {
++		return true
++	}
++	if a < utf8.RuneSelf && b < utf8.RuneSelf {
++		if a >= 'A' && a <= 'Z' {
++			a += 'a' - 'A'
++		}
++		if b >= 'A' && b <= 'Z' {
++			b += 'a' - 'A'
++		}
++		return a == b
++	}
++	for f := unicode.SimpleFold(a); f != a; f = unicode.SimpleFold(f) {
++		if f == b {
++			return true
++		}
++	}
++	return false
++}
++
+ func (r *Runner) backwardnext() {
+ 	if r.rightToLeft {
+ 		r.Runtextpos++
+@@ -1427,6 +1487,7 @@ func findFirstCharDefault(r *Runner) bool {
  	if set.IsSingleton() {
  		ch := set.SingletonChar()
  		for i := r.forwardchars(); i > 0; i-- {
@@ -653,7 +705,7 @@
  			if ch == r.forwardcharnext() {
  				r.backwardnext()
  				return true
-@@ -1434,6 +1473,7 @@
+@@ -1434,6 +1495,7 @@ func findFirstCharDefault(r *Runner) bool {
  		}
  	} else {
  		for i := r.forwardchars(); i > 0; i-- {
@@ -661,7 +713,7 @@
  			n := r.forwardcharnext()
  			//fmt.Printf("%v in %v: %v\n", string(n), set.String(), set.CharIn(n))
  			if set.CharIn(n) {
-@@ -1560,7 +1600,9 @@
+@@ -1560,7 +1622,9 @@ func findLeadingStringsLeftToRight(r *Runner, prefixes [][]rune, firstRunes []ru
  	// between possible first runes.
  	if ignoreCase || len(firstRunes) == 0 {
  		for start := r.Runtextpos; start <= latestPossibleStart(r); start++ {
@@ -671,7 +723,7 @@
  				if ignoreCase {
  					if helpers.StartsWithIgnoreCase(r.Runtext[start:], prefix) {
  						r.Runtextpos = start
-@@ -1578,6 +1620,7 @@
+@@ -1578,6 +1642,7 @@ func findLeadingStringsLeftToRight(r *Runner, prefixes [][]rune, firstRunes []ru
  
  	latest := min(latestPossibleStart(r), r.Runtextend-1)
  	for searchAt := r.Runtextpos; searchAt <= latest; {
@@ -679,7 +731,7 @@
  		offset := indexOfAnyRunes(r.Runtext[searchAt:latest+1], firstRunes)
  		if offset < 0 {
  			break
-@@ -1585,6 +1628,7 @@
+@@ -1585,6 +1650,7 @@ func findLeadingStringsLeftToRight(r *Runner, prefixes [][]rune, firstRunes []ru
  		start := searchAt + offset
  		first := r.Runtext[start]
  		for _, prefix := range prefixes {
@@ -687,7 +739,7 @@
  			if len(prefix) > 0 && prefix[0] == first && helpers.StartsWith(r.Runtext[start:], prefix) {
  				r.Runtextpos = start
  				return true
-@@ -1615,6 +1659,7 @@
+@@ -1615,6 +1681,7 @@ func indexOfAnyRunes(input, find []rune) int {
  func findFixedDistanceCharLeftToRight(r *Runner, ch rune, distance int) bool {
  	searchStart := r.Runtextpos + distance
  	for searchStart < r.Runtextend {
@@ -695,7 +747,7 @@
  		offset := helpers.IndexOfAny1(r.Runtext[searchStart:], ch)
  		if offset < 0 {
  			r.Runtextpos = r.Runtextend
-@@ -1643,6 +1688,7 @@
+@@ -1643,6 +1710,7 @@ func findFixedDistanceStringLeftToRight(r *Runner, literal []rune, distance int)
  
  	searchStart := r.Runtextpos + distance
  	for searchStart <= r.Runtextend-len(literal) {
@@ -703,7 +755,7 @@
  		offset := helpers.IndexOf(r.Runtext[searchStart:], literal)
  		if offset < 0 {
  			r.Runtextpos = r.Runtextend
-@@ -1672,6 +1718,7 @@
+@@ -1672,6 +1740,7 @@ func findFixedDistanceSetsLeftToRight(r *Runner, sets []syntax.FixedDistanceSet)
  	primary := sets[0]
  	searchStart := r.Runtextpos + primary.Distance
  	for searchStart < r.Runtextend {
@@ -711,7 +763,7 @@
  		offset := indexOfSet(r.Runtext[searchStart:], primary)
  		if offset < 0 {
  			r.Runtextpos = r.Runtextend
-@@ -1701,6 +1748,7 @@
+@@ -1701,6 +1770,7 @@ func findLiteralAfterLoopLeftToRight(r *Runner, literal *syntax.LiteralAfterLoop
  
  	searchStart := r.Runtextpos
  	for searchStart < r.Runtextend {
@@ -719,7 +771,7 @@
  		literalIndex := indexOfLiteralAfterLoop(r, literal, searchStart)
  		if literalIndex < 0 {
  			r.Runtextpos = r.Runtextend
-@@ -1709,6 +1757,7 @@
+@@ -1709,6 +1779,7 @@ func findLiteralAfterLoopLeftToRight(r *Runner, literal *syntax.LiteralAfterLoop
  
  		start := literalIndex
  		for start > r.Runtextpos && literal.LoopNode.Set.CharIn(r.Runtext[start-1]) {
@@ -727,7 +779,7 @@
  			start--
  		}
  		if hasRequiredLengthAt(r, start) {
-@@ -1728,6 +1777,7 @@
+@@ -1728,6 +1799,7 @@ func findRequiredLandmarkChainLeftToRight(r *Runner, chain *syntax.RequiredLandm
  	}
  
  	for searchStart := r.Runtextpos; searchStart <= latestPossibleStart(r); {
@@ -735,7 +787,7 @@
  		first, ok := findNextRequiredLandmarkRunes(r.Runtext, searchStart, r.Runtextend, chain.Landmarks[0])
  		if !ok {
  			r.Runtextpos = r.Runtextend
-@@ -1736,6 +1786,7 @@
+@@ -1736,6 +1808,7 @@ func findRequiredLandmarkChainLeftToRight(r *Runner, chain *syntax.RequiredLandm
  
  		nextStart := first.End
  		for i := 1; i < len(chain.Landmarks); i++ {
@@ -743,7 +795,7 @@
  			landmark, ok := findNextRequiredLandmarkRunes(r.Runtext, nextStart, r.Runtextend, chain.Landmarks[i])
  			if !ok {
  				r.Runtextpos = r.Runtextend
-@@ -1749,6 +1800,7 @@
+@@ -1749,6 +1822,7 @@ func findRequiredLandmarkChainLeftToRight(r *Runner, chain *syntax.RequiredLandm
  			candidate = r.Runtextpos
  		}
  		for candidate > r.Runtextpos && chain.LeadingLoopSet.CharIn(r.Runtext[candidate-1]) {
@@ -751,7 +803,7 @@
  			candidate--
  		}
  		if hasRequiredLengthAt(r, candidate) {
-@@ -1878,6 +1930,7 @@
+@@ -1878,6 +1952,7 @@ func indexOfSet(chars []rune, set syntax.FixedDistanceSet) int {
  
  func fixedDistanceSetsMatchAt(r *Runner, sets []syntax.FixedDistanceSet, start int) bool {
  	for _, set := range sets {
@@ -759,7 +811,7 @@
  		index := start + set.Distance
  		if index < 0 || index >= r.Runtextend || !charInFixedDistanceSet(set, r.Runtext[index]) {
  			return false
-@@ -1924,8 +1977,10 @@
+@@ -1924,8 +1999,10 @@ func (r *Runner) initMatch(textInfo *matchText) {
  
  	if r.runmatch == nil {
  		if r.re.caps != nil {
@@ -770,7 +822,7 @@
  			r.runmatch = newMatch(r.re, r.re.capsize, textInfo, r.Runtextstart)
  		}
  	} else {
-@@ -1959,6 +2014,7 @@
+@@ -1959,6 +2036,7 @@ func (r *Runner) initMatch(textInfo *matchText) {
  		stacksize = 32
  	}
  
@@ -778,7 +830,7 @@
  	r.runtrack = make([]int, tracksize)
  	r.Runtrackpos = tracksize
  
-@@ -2006,6 +2062,11 @@
+@@ -2006,6 +2084,11 @@ func (r *Runner) Capture(capnum, start, end int) {
  	}
  
  	r.crawl(capnum)
@@ -790,7 +842,7 @@
  	r.runmatch.addMatch(capnum, start, end-start)
  }
  
-@@ -2047,6 +2108,11 @@
+@@ -2047,6 +2130,11 @@ func (r *Runner) transferCapture(capnum, uncapnum, start, end int) {
  
  	if capnum != -1 {
  		r.crawl(capnum)
@@ -802,7 +854,7 @@
  		r.runmatch.addMatch(capnum, start, end-start)
  	}
  }
-@@ -2085,6 +2151,7 @@
+@@ -2085,6 +2173,7 @@ func (r *Runner) stackDescription(a []int, index int) string {
  
  	buf.WriteRune('(')
  	for i := index; i < len(a); i++ {
@@ -810,7 +862,7 @@
  		if i > index {
  			buf.WriteRune(' ')
  		}
-@@ -2115,6 +2182,7 @@
+@@ -2115,6 +2204,7 @@ func (r *Runner) textposDescription() string {
  	buf.WriteRune('>')
  
  	for i := r.Runtextpos; i < r.Runtextend; i++ {
@@ -818,7 +870,7 @@
  		buf.WriteString(syntax.CharDescription(r.Runtext[i]))
  	}
  	if buf.Len() >= 64 {
-@@ -2168,6 +2236,7 @@
+@@ -2168,6 +2258,7 @@ func (r *Runner) decodeString(s string) ([]rune, *[]rune) {
  	buf, pooled := pooledRuneBuffers.get(len(s), r.re.optimizations.MaxCachedRuneBufferLength)
  	n := 0
  	for _, ch := range s {
@@ -826,7 +878,7 @@
  		buf[n] = ch
  		n++
  	}
-@@ -2179,6 +2248,7 @@
+@@ -2179,6 +2270,7 @@ func (r *Runner) decodeStringWithStart(s string, startAt int) (runes []rune, run
  	n := 0
  	runeStart = -1
  	for strIdx, ch := range s {
@@ -834,7 +886,7 @@
  		if startAt >= 0 && strIdx == startAt {
  			runeStart = n
  		}
-@@ -2211,6 +2281,7 @@
+@@ -2211,6 +2303,7 @@ func (re *Regexp) putRunner(r *Runner) {
  
  func (r *Runner) LastIndexOfRune(startIndex int, endIndex int, find rune) int {
  	for i := endIndex - 1; i >= startIndex; i-- {
@@ -842,7 +894,7 @@
  		if r.Runtext[i] == find {
  			return i
  		}
-@@ -2221,6 +2292,7 @@
+@@ -2221,6 +2314,7 @@ func (r *Runner) LastIndexOfRune(startIndex int, endIndex int, find rune) int {
  // Undo captures until it reaches the specified capture position
  func (r *Runner) UncaptureUntil(capturePos int) {
  	for r.Crawlpos() > capturePos {
@@ -850,7 +902,7 @@
  		r.uncapture()
  	}
  }
-@@ -2294,6 +2366,7 @@
+@@ -2294,6 +2388,7 @@ func (r *Runner) StackPushN(vals ...int) {
  	// check if we need to size up stack
  	r.ensureStack(len(vals))
  	for _, val := range vals {
@@ -858,6 +910,9 @@
  		r.Runstackpos--
  		r.runstack[r.Runstackpos] = val
  	}
+diff --git b/syntax/bounded_tree.go b/syntax/bounded_tree.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b6cda59f41925d3f5cbe3fa1f84fa04c3192668
 --- /dev/null
 +++ b/syntax/bounded_tree.go
 @@ -0,0 +1,281 @@
@@ -1142,6 +1197,9 @@
 +	}
 +	return node
 +}
+diff --git b/syntax/posix/bounded.go b/syntax/posix/bounded.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..886be9f0cc19f700e5fe8b1fde20fb24697ce223
 --- /dev/null
 +++ b/syntax/posix/bounded.go
 @@ -0,0 +1,32 @@
@@ -1177,6 +1235,9 @@
 +// any operation can cancel halfway through sync.Once and retain a partial map.
 +// Their storage remains module-static, outside per-operation scratch admission.
 +func init() { categoryAliases.once.Do(func() { initCategoryAliases(nil) }) }
+diff --git b/syntax/posix/equal.go b/syntax/posix/equal.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..600dfb4c1bfbd22666bda55cbc35d7d49480e9f1
 --- /dev/null
 +++ b/syntax/posix/equal.go
 @@ -0,0 +1,72 @@
@@ -1252,9 +1313,12 @@
 +	}
 +	return true
 +}
+diff --git b/syntax/posix/types.go b/syntax/posix/types.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..01121d027373c935cbabc602d961822782dd9dcf
 --- /dev/null
 +++ b/syntax/posix/types.go
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,36 @@
 +package syntax
 +
 +import standard "regexp/syntax"
@@ -1285,11 +1349,17 @@
 +	opPseudo         = 128
 +)
 +
++// HostMarkers keeps private-use host marker scalars (U+10FF00..U+10FFFF)
++// out of merged character classes so alternation branches preserve them.
++const HostMarkers standard.Flags = 1 << 14
++
 +// ScalarCollation selects locale-independent single-scalar collating atoms.
 +const ScalarCollation standard.Flags = 1 << 15
+diff --git a/syntax/writer.go b/syntax/writer.go
+index ab7f7feac25e3bd631c811045bfd5b4ba147bbf7..2a7f324737a793b7fc34ab52ee8a2dbdc38f3a23 100644
 --- a/syntax/writer.go
 +++ b/syntax/writer.go
-@@ -3,19 +3,28 @@
+@@ -3,19 +3,28 @@ package syntax
  import (
  	"bytes"
  	"fmt"
@@ -1319,7 +1389,7 @@
  		quickCode, err := quickWriter.codeFromTree(tree)
  		if err != nil {
  			return nil, err
-@@ -36,6 +45,7 @@
+@@ -36,6 +45,7 @@ func newWriter(quickCaptureSlots []bool) writer {
  }
  
  type writer struct {
@@ -1327,7 +1397,7 @@
  	emitted []int
  
  	intStack          []int
-@@ -89,7 +99,9 @@
+@@ -89,7 +99,9 @@ func (w *writer) codeFromTree(tree *RegexTree) (*Code, error) {
  	w.counting = true
  
  	for {
@@ -1337,7 +1407,7 @@
  			w.emitted = make([]int, w.count)
  		}
  
-@@ -99,6 +111,7 @@
+@@ -99,6 +111,7 @@ func (w *writer) codeFromTree(tree *RegexTree) (*Code, error) {
  		w.emit1(Lazybranch, 0)
  
  		for {
@@ -1345,7 +1415,7 @@
  			if len(curNode.Children) == 0 {
  				if err := w.emitFragment(curNode.T, curNode, 0); err != nil {
  					return nil, err
-@@ -141,6 +154,10 @@
+@@ -141,6 +154,10 @@ func (w *writer) codeFromTree(tree *RegexTree) (*Code, error) {
  		return &Code{Codes: w.emitted, TrackCount: w.trackcount}, nil
  	}
  
@@ -1356,7 +1426,7 @@
  	fcPrefix := getFirstCharsPrefix(tree)
  	prefix := getPrefix(tree)
  	rtl := (tree.Options & RightToLeft) != 0
-@@ -405,6 +422,9 @@
+@@ -405,6 +422,9 @@ func (w *writer) emitCapture(node *RegexNode) bool {
  // To avoid recursion, we use a simple integer stack.
  // This is the push.
  func (w *writer) pushInt(i int) {
@@ -1366,7 +1436,7 @@
  	w.intStack = append(w.intStack, i)
  }
  
-@@ -441,6 +461,7 @@
+@@ -441,6 +461,7 @@ func (w *writer) setCode(set *CharSet) int {
  		return 0
  	}
  
@@ -1374,7 +1444,7 @@
  	buf := &bytes.Buffer{}
  
  	set.mapHashFill(buf)
-@@ -448,7 +469,11 @@
+@@ -448,7 +469,11 @@ func (w *writer) setCode(set *CharSet) int {
  	i, ok := w.sethash[hash]
  	if !ok {
  		i = len(w.sethash)
@@ -1386,7 +1456,7 @@
  		w.settable = append(w.settable, set)
  	}
  	return i
-@@ -461,11 +486,16 @@
+@@ -461,11 +486,16 @@ func (w *writer) stringCode(str []rune) int {
  		return 0
  	}
  
