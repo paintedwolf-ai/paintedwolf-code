@@ -3,6 +3,7 @@
 package toolexecution
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -20,6 +21,14 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func captureApprovedSocket(ctx context.Context, path string) (confine.SocketGrant, error) {
+	grant, err := confine.ResolveSocketRequest(path)
+	if err != nil {
+		return confine.SocketGrant{}, err
+	}
+	return confine.CaptureSocketGrant(ctx, grant)
+}
 
 // A stage that changes a file inherits the sockets of its call. The review of
 // the change asks for what the file needs and never again for a socket the
@@ -79,7 +88,7 @@ func TestFileChangeReviewKeepsTheCallsSocketApprovals(t *testing.T) {
 				listenUnixSocket(t, path)
 				paths = append(paths, path)
 			}
-			grant, err := confine.CaptureSocketGrant(ctx, confine.SocketGrant{ApprovedPath: paths[0].(string), ResolvedPath: paths[0].(string)})
+			grant, err := captureApprovedSocket(ctx, paths[0].(string))
 			testutil.FailErr(t, "capture the approved socket", err)
 			_, err = grants.ApplyGrant(hitl.ApprovalGrant{
 				ID: "socket", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: tc.chat, ExpiresAt: tc.expires,
@@ -127,7 +136,7 @@ func TestFileChangeReviewKeepsTheCallsSocketApprovals(t *testing.T) {
 		root := shortTempDir(t)
 		path := filepath.Join(root, "service")
 		listenUnixSocket(t, path)
-		grant, err := confine.CaptureSocketGrant(ctx, confine.SocketGrant{ApprovedPath: path, ResolvedPath: path})
+		grant, err := captureApprovedSocket(ctx, path)
 		testutil.FailErr(t, "capture the socket", err)
 		registry, err := tools.NewCatalogRegistry(approvalCatalog(t))
 		testutil.FailErr(t, "registry", err)

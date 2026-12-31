@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // newWorkerPathsFixture runs programs as one worker job whose project files are
@@ -35,7 +36,8 @@ func newWorkerPathsFixture(t *testing.T) (*pathsFixture, *call.SQLManager) {
 	workers.SetCalls(calls)
 	f.Configure = func(tc *tools.ToolContext) {
 		tc.Identity.WorkerJobID, tc.Identity.HandoffSessionID, tc.Identity.HandoffAgentID = "job", "parent", "job"
-		tc.Source.WorkerCoord = workers
+		tc.Source.SourceWorkspaceKind, tc.Source.WorkerCoord = api.SourceWorkspaceKindWorker, workers
+		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.api.Path, writeLegWorkspace{}
 	}
 	return f, calls
 }
