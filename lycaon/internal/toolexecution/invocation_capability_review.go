@@ -517,6 +517,9 @@ func collectToolPolicyReviews(
 				// A reached stage or compound redirect carries the entry that
 				// reached it, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
+				if evalTool == toolcontract.ToolRead && len(evalTC.Invocation.PathArguments) == 0 {
+					evalTC.Invocation.PathArguments = []string{"path"}
+				}
 				evalTC.Invocation.EntryTool = tool
 				evalTC.Execution = tools.InvocationExecution{}
 			}
