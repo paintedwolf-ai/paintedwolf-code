@@ -30,7 +30,7 @@ import {
   buildRefusalCommitPlan, clearReplicaTimers, decodeDocumentState, estimateReplicaBytes,
   normalizeAcceptedDocument, refusalMessage, remainingRefusedRecordIds, retainedCheckpointIdentity,
   selectForeignOutboxRemovals, selectRefusedPendingUpdates,
-  type DocumentAuthorContext, type ReplicaStatus,
+  type DocumentAuthorContext, type ReplicaStatus, type UnreadableOutboxEntry,
 } from "./document-replica-helpers.ts";
 
 export { CHECKPOINT_IDLE_MS, decodeDocumentState, retainedCheckpointIdentity, type DocumentAuthorContext, type ReplicaStatus };
@@ -89,6 +89,7 @@ export class DocumentReplica {
   private selection: { ranges: EditorPresenceRange[]; main: number } = { ranges: [], main: 0 };
   private readonly retiredRecords = new Map<string, PendingDocumentUpdate>();
   private readonly refusedRecords = new Map<string, PendingDocumentUpdate>();
+  private readonly reportedUnreadableRecords = new Set<string>();
   private readonly unpreserved = new Map<string, PendingDocumentUpdate>();
   private stopped = false;
   resolving = false;
@@ -309,6 +310,7 @@ export class DocumentReplica {
         } else if (refusalCleanup && foreignCleanup.complete && this.refusedRecords.size === 0) {
           this.refusalCleanupPending = false;
         }
+        if (this.refusalCleanupPending) this.scheduleRecovery();
         if (captured) {
           this.checkpoint = captured.checkpoint;
           this.preservedHistoryRevision = captured.revision;
@@ -372,8 +374,21 @@ export class DocumentReplica {
     if (records.length < 2) return;
     records.reverse();
     const latest = records[records.length - 1]!;
-    const merged: PendingDocumentUpdate = { ...latest, operationId: crypto.randomUUID(),
-      update: encodeUpdate(Y.mergeUpdates(records.map((record) => decodeUpdate(record.update)))) };
+    const mergedOperationIds = [...new Set(
+      records.flatMap((record) =>
+        record.mergedOperationIds?.length
+          ? [record.operationId, ...record.mergedOperationIds]
+          : [record.operationId],
+      ),
+    )];
+    const mergedEditCount = records.reduce((sum, record) => sum + (record.mergedEditCount ?? 1), 0);
+    const merged: PendingDocumentUpdate = {
+      ...latest,
+      operationId: crypto.randomUUID(),
+      mergedOperationIds,
+      mergedEditCount,
+      update: encodeUpdate(Y.mergeUpdates(records.map((record) => decodeUpdate(record.update)))),
+    };
     this.records.set(merged.operationId, merged);
     this.unpreserved.set(merged.operationId, merged);
     for (const record of records) {
@@ -408,7 +423,7 @@ export class DocumentReplica {
     } catch (error) { this.fail(error); }
     finally {
       this.recovering = false;
-      if (this.status === "error") this.scheduleRecovery();
+      if (this.status === "error" || this.refusalCleanupPending) this.scheduleRecovery();
       else if (this.pendingCount) this.scheduleDelivery();
     }
   }
@@ -668,9 +683,13 @@ export class DocumentReplica {
     try {
       await delivery;
       succeeded = true;
-      this.recoveryFailures = 0;
-      clearTimeout(this.recoveryTimer);
-      this.recoveryTimer = undefined;
+      if (!this.refusalCleanupPending) {
+        this.recoveryFailures = 0;
+        clearTimeout(this.recoveryTimer);
+        this.recoveryTimer = undefined;
+      } else {
+        this.scheduleRecovery();
+      }
     } catch (error) { this.fail(error); throw error; }
     finally {
       if (this.delivery === delivery) {
@@ -742,9 +761,12 @@ export class DocumentReplica {
       record.acknowledged = true;
       this.receive(response);
     }
-    await this.compact();
-    this.status = this.pendingCount ? "pending" : "accepted";
-    this.error = null;
+    if (hadRefusal) await this.persistence.catch(() => undefined);
+    if (!this.refusalCleanupPending) {
+      await this.compact();
+      this.status = this.pendingCount ? "pending" : "accepted";
+      this.error = null;
+    }
     if (!hadRefusal) this.refusal = null;
     this.notify();
   }
@@ -773,12 +795,19 @@ export class DocumentReplica {
     this.notify();
   }
 
+  private reportUnreadableOnce(entries: ReadonlyArray<UnreadableOutboxEntry>): void {
+    for (const { key, error } of entries) {
+      if (this.reportedUnreadableRecords.has(key)) continue;
+      this.reportedUnreadableRecords.add(key);
+      this.fail(error);
+    }
+  }
+
   private async retireForeignRefusals(): Promise<{ hasForeignRemovals: boolean; complete: boolean }> {
     if (this.refusedRecords.size === 0) {
       return { hasForeignRemovals: false, complete: true };
     }
     let hasForeignRemovals = false;
-    let hadUnreadable = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       const stored = await this.outbox.read(this.accepted.id);
       const { removals: foreignRemovals, unreadable } = selectForeignOutboxRemovals(
@@ -787,19 +816,16 @@ export class DocumentReplica {
         this.refusedRecords,
         this.records,
       );
-      if (unreadable.length) {
-        hadUnreadable = true;
-        for (const error of unreadable) this.fail(error);
-      }
+      this.reportUnreadableOnce(unreadable);
       if (foreignRemovals.length === 0) {
-        if (!hadUnreadable) this.refusedRecords.clear();
-        return { hasForeignRemovals, complete: !hadUnreadable };
+        this.refusedRecords.clear();
+        return { hasForeignRemovals, complete: true };
       }
       hasForeignRemovals = true;
       const survivingCount = await this.outbox.retireUnchanged(this.accepted.id, foreignRemovals);
       if (survivingCount === 0) {
-        if (!hadUnreadable) this.refusedRecords.clear();
-        return { hasForeignRemovals, complete: !hadUnreadable };
+        this.refusedRecords.clear();
+        return { hasForeignRemovals, complete: true };
       }
       const after = await this.outbox.read(this.accepted.id);
       const stillNeeded = remainingRefusedRecordIds(
@@ -812,7 +838,7 @@ export class DocumentReplica {
         if (!stillNeeded.has(opId)) this.refusedRecords.delete(opId);
       }
       if (this.refusedRecords.size === 0) {
-        return { hasForeignRemovals, complete: !hadUnreadable };
+        return { hasForeignRemovals, complete: true };
       }
     }
     return { hasForeignRemovals, complete: false };
@@ -831,19 +857,21 @@ export class DocumentReplica {
     if (refusedRoot) {
       const selected = selectRefusedPendingUpdates(this.records.values(), refusedRoot);
       refused = selected.refused;
-      for (const error of selected.unreadable) this.fail(error);
+      this.reportUnreadableOnce(selected.unreadable);
     } else {
       refused = [...this.records.values()].filter((record) => !record.acknowledged);
     }
     const retiredIds = new Set<string>();
+    let refusedEditCount = 0;
     for (const record of refused) {
       retiredIds.add(record.operationId);
+      refusedEditCount += record.mergedEditCount ?? 1;
       this.records.delete(record.operationId);
       this.unpreserved.delete(record.operationId);
       this.retiredRecords.set(record.operationId, record);
       this.refusedRecords.set(record.operationId, record);
     }
-    const message = typeof reason === "function" ? reason(refused.length) : reason;
+    const message = typeof reason === "function" ? reason(refusedEditCount) : reason;
     this.resetToConfirmed(message);
     this.refusalCleanupPending = true;
     void this.persist(async () => {
@@ -856,6 +884,7 @@ export class DocumentReplica {
       });
       if (writes.length || removals.length || retention) await this.outbox.commit(writes, removals, retention);
       this.refusalCleanupPending = !foreignCleanup.complete || this.refusedRecords.size > 0;
+      if (this.refusalCleanupPending) this.scheduleRecovery();
       for (const record of retired) this.retiredRecords.delete(record.operationId);
       if (replacement) {
         this.checkpoint = replacement.checkpoint;
