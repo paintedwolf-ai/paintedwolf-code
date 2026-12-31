@@ -16,12 +16,12 @@ func TestLockfilesFollowTheDeclaredEntries(t *testing.T) {
 			name = "deps" + entry.Suffix
 		}
 		for _, uri := range []string{name, "nested/dir/" + strings.ToUpper(name), "file:///repo/" + name} {
-			if !isLockfileURI(uri) {
+			if !IsLockfileURI(uri) {
 				t.Fatalf("%s is not a lockfile under %+v", uri, entry)
 			}
 		}
 	}
-	if isLockfileURI("") {
+	if IsLockfileURI("") {
 		t.Fatal("an empty location is a lockfile")
 	}
 	for name, raw := range map[string]string{

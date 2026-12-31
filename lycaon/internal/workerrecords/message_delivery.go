@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Messages answers what each side of a worker has been shown: the messages
@@ -375,7 +376,7 @@ func (m *Messages) NotRead(ctx context.Context, actor Actor, refs []MessageRef) 
 			sides[item.WorkerID] = sd
 		}
 		state, known := states[item.WorkerID][item.Seq]
-		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != ReadStateRead {
+		if known && state.Recipient == sides[item.WorkerID].recipient() && state.Read != api.WorkerMessageReadStateRead {
 			out = append(out, item)
 		}
 	}

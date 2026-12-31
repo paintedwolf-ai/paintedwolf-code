@@ -592,13 +592,11 @@ func send(
 	return resp, loopbackObs.settle(ctx, tctx, spec, resp), nil
 }
 
-// withExchangeFacts records on reject how far the exchange got before err.
+// withExchangeFacts returns reject with how far the exchange got before err.
 func withExchangeFacts(err error, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
+	reject = reject.Clone()
 	var exchange *outboundhttp.ExchangeError
 	if errors.As(err, &exchange) {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
 		reject.Data["http_method"] = exchange.Method
 		reject.Data["http_requests_started"] = exchange.RequestsStarted
 		reject.Data["http_responses_received"] = exchange.ResponsesReceived
@@ -609,9 +607,6 @@ func withExchangeFacts(err error, reject *toolrejection.ToolReject) *toolrejecti
 	}
 	var tlsFault *outboundhttp.TLSFault
 	if errors.As(err, &tlsFault) {
-		if reject.Data == nil {
-			reject.Data = map[string]any{}
-		}
 		reject.Data["tls_fault"] = tlsFault.Type
 		detail := tlsFault.Detail
 		if detail == "" {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"slices"
 	"time"
 )
 
@@ -233,18 +232,6 @@ type SettlementReport struct {
 	Waiting             []CanonicalTarget `json:"waiting,omitempty"`
 	PartialFailure      error             `json:"-"`
 	PartialFailureError string            `json:"partial_failure_error,omitempty"`
-}
-
-// NotSaved names the changes that are not on disk. One that may or may not have
-// been made is not among them.
-func (r *SettlementReport) NotSaved() []CanonicalTarget {
-	out := slices.Concat(r.Discarded, r.Unsaved)
-	for _, failed := range r.Failed {
-		if failed.Reason != FileChangeUnresolved {
-			out = append(out, failed.Target)
-		}
-	}
-	return append(out, r.Waiting...)
 }
 
 // GuestFile is the byte-oriented open descriptor handle returned by

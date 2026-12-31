@@ -30,8 +30,7 @@ import (
 // directory frame and returns the reviewed form; it runs nothing.
 type NativeOperation struct {
 	Tool string
-	// ClosedForms keeps unsupported owner forms as typed refusals instead of launching externally.
-	ClosedForms bool
+	// DisallowGap refuses argv that policy bars from its installed program.
 	DisallowGap func(commandprogram.Fields) bool
 	// SecretSlots are the review argument slots where this command form
 	// carries managed-secret references to its owner; elsewhere they refuse.
@@ -73,6 +72,9 @@ type NativePrepared struct {
 	// Release frees any admitted resources retained by the prepared invocation
 	// across start/approval refusals and owner completion.
 	Release func()
+	// BoundOnce marks a form bound to running programs. Binding its words
+	// again after an approval could name others than the card did.
+	BoundOnce bool
 	// LaunchesConfined marks a form whose owner starts a confined process; it
 	// is admitted with the call's launch capabilities, as an external launch is.
 	LaunchesConfined bool
@@ -472,7 +474,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 // refuseUnimplemented runs a catalogued name with no host owner here as its
 // installed program, recorded as a native gap; without one it refuses.
 func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
-	if d.GapLaunchable(request) {
+	if d.installedLaunchable(request) {
 		request.Gap = &toolcontract.NativeGap{Command: spec.Name, Code: policycode.CommandNativeFormUnsupported.String()}
 		return d.invokeExternal(ctx, request, streams)
 	}
@@ -608,6 +610,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			var actual NativePrepared
 			if disclosed != nil {
 				actual = *disclosed
+			} else if prepared.BoundOnce {
+				actual = prepared
+				actual.Review = review
 			} else {
 				actual, err = operation.Prepare(ctx, frame, d, prepareReq)
 				if err != nil {

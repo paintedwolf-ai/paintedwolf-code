@@ -10,9 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-// GapLaunchable reports whether a native name may run as its installed
-// program: a request that names one, found by the launch's own lookup.
+// GapLaunchable reports whether an unsupported form may run as its installed
+// program: the catalog allows it for the command, and one is installed.
 func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationRequest) bool {
+	return len(request.Argv) > 0 && d.run.commands[request.Argv[0].Value].Unsupported.Fallback && d.installedLaunchable(request)
+}
+
+// installedLaunchable reports whether a native name has an installed program
+// that the launch's own lookup finds and policy lets run.
+func (d *ProgramDispatcher) installedLaunchable(request commandprogram.OperationRequest) bool {
 	if len(request.Argv) == 0 || toolcontract.IsExternalLaunchForm(request.Argv[0].Value) {
 		return false
 	}
@@ -23,12 +29,13 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 			return false
 		}
 	}
-	native := d.natives[request.Argv[0].Value]
+	name := request.Argv[0].Value
+	native := d.natives[name]
 	// A closed owner or a policy-barred argv refuses wherever it is bound.
 	if native.ClosedForms || (native.DisallowGap != nil && native.DisallowGap(request.Argv)) {
 		return false
 	}
-	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.launch.environment}).Installed(request.Argv[0].Value, request.Environment)
+	return (ExternalStages{ToolContext: d.run.tc, Cwd: d.paths.Cwd(), BaseEnvironment: d.run.launch.environment}).Installed(name, request.Environment)
 }
 
 // unsupportedForm is the native gap a typed unsupported-form refusal names;

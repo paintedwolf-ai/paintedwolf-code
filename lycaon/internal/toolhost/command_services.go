@@ -126,7 +126,7 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
 		if r.reviews != nil {
-			r.reviews.SetStoppedJobsResolver(programs.Supervisor.NamedJobs)
+			r.reviews.SetStoppedJobsResolver(programs.Supervisor.HeldJobs)
 		}
 	}
 }
