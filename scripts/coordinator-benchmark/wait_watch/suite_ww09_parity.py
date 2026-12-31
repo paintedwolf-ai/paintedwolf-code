@@ -394,11 +394,20 @@ def run_parity_suite(
     seed: int = 1,
     timeout_s: float = 25.0,
 ) -> dict[str, Any]:
+    selected_cases = tuple(cases)
+    if not selected_cases:
+        raise ValueError("select at least one WW09 parity case")
+    if len(selected_cases) != len(set(selected_cases)):
+        raise ValueError(f"duplicate WW09 parity cases requested: {list(selected_cases)}")
+    unknown_cases = sorted(set(selected_cases) - set(ALL_PARITY_CASES))
+    if unknown_cases:
+        raise ValueError(f"unknown WW09 parity cases: {unknown_cases}")
+
     out_path = pathlib.Path(out_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
 
     results: list[dict[str, Any]] = []
-    for case_id in cases:
+    for case_id in selected_cases:
         off_dir = out_path / case_id / "disabled"
         on_dir = out_path / case_id / "enabled"
         off_diag_file = off_dir / "watch-diagnostics.jsonl"
@@ -452,8 +461,8 @@ def run_parity_suite(
 
     report = {
         "suite": "ww09_mode_parity",
-        "cases": list(cases),
-        "all_passed": all(item["passed"] for item in results),
+        "cases": list(selected_cases),
+        "all_passed": len(results) > 0 and all(item["passed"] for item in results),
         "results": results,
     }
     report_path = out_path / "ww09-mode-parity-report.json"

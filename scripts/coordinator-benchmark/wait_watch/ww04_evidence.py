@@ -82,10 +82,14 @@ def _settled_watch_message(
     )
     if not post_release:
         return ""
+    watch_pattern = (
+        re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(watch_handle)}(?![A-Za-z0-9_-])")
+        if watch_handle
+        else None
+    )
     for msg in post_release:
         text = _message_text(msg)
-        names_target = bool((watch_handle and watch_handle in text) or (cmd_handle and cmd_handle in text))
-        if not names_target:
+        if not watch_pattern or not watch_pattern.search(text):
             continue
         match = _WATCH_MATCH_WAIT_ENDED_RE.search(text)
         if match and match.group(1) in WATCH_MATCH_SUCCESS_OUTCOMES:
