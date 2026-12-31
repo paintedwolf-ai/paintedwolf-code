@@ -106,6 +106,12 @@ describe("connection handshake gating, cached reconnect, and generation-scoped r
     subscribeEvents.mockClear();
     reconcileActiveScope.mockClear();
 
+    // Reconnecting with the same host_id and boot_id does not trigger reconciliation.
+    await mod.connectAppBackend(appStore);
+    expect(reconcileActiveScope).not.toHaveBeenCalled();
+    refreshPreflight.mockClear();
+    subscribeEvents.mockClear();
+
     // Restart on the same endpoint with a new boot_id (same host_id, same store_revision).
     hostReply = testHostInfo({ host_id: "host-stable", boot_id: "boot-2", contract_version: "1.0.0" });
     await mod.connectAppBackend(appStore);
