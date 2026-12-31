@@ -76,8 +76,10 @@ func TestWorkerBranchPinnedMutationsApplyAcrossCommandAndFormTool(t *testing.T) 
 		t.Fatalf("code_rewrite outcome = %+v", outcome)
 	}
 	outcome = callComposedProgram(t, f, `
-edit --path main.go --old-string 'unwrap("alpha")' --new-string 'unwrap("beta")'
-replace-lines --path main.go --start 3 --end 3 --content 'func run() string { return unwrap("gamma") }'
+edit --path main.go --old-string 'unwrap("alpha")' --new-string 'unwrap("beta")' &&
+grep -q 'unwrap("beta")' main.go &&
+replace-lines --path main.go --start 3 --end 3 --content 'func run() string { return unwrap("gamma") }' &&
+grep -q 'unwrap("gamma")' main.go &&
 printf 'package main\n\nfunc run() string { return unwrap("delta") }\n' > main.go
 `)
 	if outcome.State != "completed" || outcome.Status != 0 {

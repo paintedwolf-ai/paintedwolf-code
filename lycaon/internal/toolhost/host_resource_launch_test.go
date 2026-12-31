@@ -40,4 +40,12 @@ func TestProgramHostResourceExecutableLaunchesFromTheDeclaringChild(t *testing.T
 			t.Errorf("%s: %+v, want stdout %q", source, result, want)
 		}
 	}
+	// A launch that does not declare the host resource must not inherit its PATH addition.
+	undeclared, err := env.CallArgs(t, t.Context(), map[string]any{
+		"command": "pw-resource-tool",
+	})
+	testutil.FailErr(t, "run undeclared pw-resource-tool", err)
+	if result := decodePipeOutcome(t, undeclared); result.Status == 0 && result.Refusal == nil {
+		t.Fatalf("undeclared launch unexpectedly found resource executable: %+v", result)
+	}
 }
