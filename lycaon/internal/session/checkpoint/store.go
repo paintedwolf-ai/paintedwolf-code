@@ -367,7 +367,10 @@ func hasTruncatedMarkerAt(stateRoot, projectDir, sessionID, anchorMessageID stri
 	return !os.IsNotExist(err)
 }
 
-func decodeManifestWithTruncatedMarker(raw, stateRoot, projectDir, sessionID, anchorMessageID string) (*Manifest, error) {
+// decodeManifestWithTruncatedMarker reads a manifest and its incomplete marker.
+// The marker is kept under the path of the store that wrote it: the manifest's
+// own, or one of projectDirs when the project has since named the folder otherwise.
+func decodeManifestWithTruncatedMarker(raw, stateRoot string, projectDirs []string, sessionID, anchorMessageID string) (*Manifest, error) {
 	var man Manifest
 	if err := json.Unmarshal([]byte(raw), &man); err != nil {
 		return nil, err
@@ -375,13 +378,10 @@ func decodeManifestWithTruncatedMarker(raw, stateRoot, projectDir, sessionID, an
 	if man.Version != ManifestVersion {
 		return nil, fmt.Errorf("checkpoint manifest version %d unsupported", man.Version)
 	}
-	markerProjectDir := projectDir
-	if strings.TrimSpace(markerProjectDir) == "" {
-		markerProjectDir = man.ProjectDir
+	marked := func(projectDir string) bool {
+		return hasTruncatedMarkerAt(stateRoot, projectDir, sessionID, anchorMessageID)
 	}
-	if !man.Truncated && hasTruncatedMarkerAt(stateRoot, markerProjectDir, sessionID, anchorMessageID) {
-		man.Truncated = true
-	}
+	man.Truncated = man.Truncated || marked(man.ProjectDir) || slices.ContainsFunc(projectDirs, marked)
 	return &man, nil
 }
 
@@ -550,7 +550,7 @@ func (s *Store) Load(ctx context.Context, sessionID, anchorMessageID string) (*M
 	if err != nil {
 		return nil, err
 	}
-	man, err := decodeManifestWithTruncatedMarker(raw, s.stateRoot, s.projectDir, sessionID, anchorMessageID)
+	man, err := decodeManifestWithTruncatedMarker(raw, s.stateRoot, []string{s.projectDir}, sessionID, anchorMessageID)
 	if err != nil {
 		return nil, err
 	}
