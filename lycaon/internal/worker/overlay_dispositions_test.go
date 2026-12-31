@@ -130,7 +130,7 @@ type overlayPendingSessionLister struct {
 	ids   []string
 }
 
-func (l overlayPendingSessionLister) ListLiveOverlaysForSession(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
+func (l overlayPendingSessionLister) pending(sessionID string) []api.WorkerTask {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
 		task, ok := l.queue.reads.Get(id)
@@ -144,16 +144,12 @@ func (l overlayPendingSessionLister) ListLiveOverlaysForSession(_ context.Contex
 			out = append(out, *task)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (l overlayPendingSessionLister) OpenResults(ctx context.Context, _, sessionID, skip string) ([]overlayplan.LatestResult, error) {
-	tasks, err := l.ListLiveOverlaysForSession(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
 	var results []overlayplan.LatestResult
-	for _, task := range tasks {
+	for _, task := range l.pending(sessionID) {
 		if task.ID == skip {
 			continue
 		}

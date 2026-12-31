@@ -51,8 +51,11 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	}})
 
 	ctx := sandbox.WithSessionID(context.Background(), "sess-1")
-	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err != nil {
-		t.Fatalf("expected reconcile write allowed: %v", err)
+	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusRebasing, api.WorkerMergeStatusPending} {
+		task.MergeStatus = status
+		if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err != nil {
+			t.Fatalf("conflict of a %s result refused a write: %v", status, err)
+		}
 	}
 	if err := boundary.AssertWriteScope(ctx, t.TempDir(), "src/main.go", "coordinator"); err == nil {
 		t.Fatal("conflict allowed a write in another root")

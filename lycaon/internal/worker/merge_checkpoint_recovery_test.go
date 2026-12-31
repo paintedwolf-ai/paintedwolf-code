@@ -500,7 +500,7 @@ func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
 				edit = func(*testing.T, *layeredfs.Core) {}
 			}
 			result := newSharedFileResult(t, seed, edit, func(*testing.T, string) {})
-			task, ok := result.queue.reads.Get(result.jobID)
+			task, ok := result.tasks.Get(result.jobID)
 			if !ok {
 				t.Fatal("pending checkpoint missing")
 			}
@@ -535,7 +535,7 @@ func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
 			if string(got) != "base\n" {
 				t.Fatalf("project left changed: %q", got)
 			}
-			pending, ok := result.queue.reads.Get(result.jobID)
+			pending, ok := result.tasks.Get(result.jobID)
 			if !ok || pending.MergeStatus != api.WorkerMergeStatusPending || pending.WorkspaceRoot != task.WorkspaceRoot {
 				t.Fatalf("pending checkpoint lost: %+v", pending)
 			}

@@ -77,7 +77,6 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 			JobID:           item.jobID,
 			StartedBy:       string(api.WorkerRoundStartedByDispatch),
 			ExecutionTarget: string(api.ExecutionTargetLocal),
-			StartedBy:       string(api.WorkerRoundStartedByDispatch),
 			OperationID:     fmt.Sprintf("op-round-%d", i+1),
 			CreatedAt:       stamp,
 		}))

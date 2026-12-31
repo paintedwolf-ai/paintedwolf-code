@@ -3,7 +3,6 @@ package workerops
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -43,18 +42,9 @@ func (r Reader) LatestOpenChange(ctx context.Context, actor workerrecords.Actor,
 		if !ok || job.ParentSessionID != actor.SessionID {
 			return nil, fmt.Errorf("missing job %q for settled worker round", round.JobID)
 		}
-		if roundChange(round, job, dispByResult[round.ResultID]) == workerstate.ResultChangeOpen {
+		if RoundChangeForJob(round, job, dispByResult[round.ResultID]) == workerstate.ResultChangeOpen {
 			open = append(open, round)
 		}
 	}
 	return open, nil
-}
-
-func roundChange(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
-	return workerstate.RoundChange(workerstate.RoundChangeFacts{
-		HasCheckpoint: round.CheckpointID != "",
-		ChangeState:   disp.ChangeState,
-		WriteScope:    job.EffectiveScope().IsWrite(),
-		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),
-	})
 }

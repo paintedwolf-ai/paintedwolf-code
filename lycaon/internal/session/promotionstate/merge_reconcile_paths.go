@@ -71,7 +71,7 @@ func (w ConflictWrites) Allowed(ctx context.Context, sessionID, projectDir, relP
 			readErr = errors.Join(readErr, err)
 			continue
 		}
-		if !ok || task == nil || task.ParentSessionID != sessionID || task.MergeStatus != api.WorkerMergeStatusPending {
+		if !ok || task == nil || task.ParentSessionID != sessionID || !task.MergeStatus.IsUnclaimed() {
 			continue
 		}
 		if task.ResultDisposition == api.WorkerResultOpen || (task.WorkerRecordID == "" && task.ResultHandle == "") {

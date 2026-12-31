@@ -509,16 +509,6 @@ func TestPromoteOverlayReturnsCodedRejectionOnStalePreview(t *testing.T) {
 	}
 }
 
-type interruptAfterWrite struct {
-	MergeSessionLister
-	interrupt func(context.Context)
-}
-
-func (l interruptAfterWrite) ListLiveOverlaysForSession(ctx context.Context, _ string) ([]api.WorkerTask, error) {
-	l.interrupt(ctx)
-	return nil, nil
-}
-
 func TestInterruptedPromotionReturnsToPendingOnlyAfterRestoration(t *testing.T) {
 	for _, stop := range []string{"panic", "rollback blocked"} {
 		t.Run(stop, func(t *testing.T) {

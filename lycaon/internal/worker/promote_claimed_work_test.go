@@ -134,15 +134,6 @@ func (j promotionJobs) OpenResults(_ context.Context, _, _, skip string) ([]over
 	}
 	return nil, nil
 }
-func (j promotionJobs) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	if j.afterApply != nil {
-		j.afterApply()
-	}
-	if j.stage == "child" {
-		return []api.WorkerTask{*j.other}, nil
-	}
-	return nil, nil
-}
 
 func TestPromotionPropagatesFailedListings(t *testing.T) {
 	for _, stage := range []string{"plan", "empty", "pending", "sibling", "child"} {

@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -916,16 +915,6 @@ func (s redirectOnClaim) BeginMergeApply(ctx context.Context, id string) (string
 		s.redirect()
 	}
 	return token, claimed, err
-}
-
-type redirectAfterApply struct{ redirect func() }
-
-func (redirectAfterApply) OpenResults(_ context.Context, _, _, skip string) ([]overlayplan.LatestResult, error) {
-	return nil, nil
-}
-func (s redirectAfterApply) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	s.redirect()
-	return nil, nil
 }
 
 func TestPromoteRechecksTheSelectedDestination(t *testing.T) {

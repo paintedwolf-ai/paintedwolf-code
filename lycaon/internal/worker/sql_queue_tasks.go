@@ -97,16 +97,6 @@ func (r *TaskReads) OpenResults(ctx context.Context, projectID, sessionID, previ
 	return source.LatestResults(ctx, sessionID, tasks, previewJob)
 }
 
-// ListLiveOverlaysForSession returns actionable write overlays.
-func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID,
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusComplete, api.WorkerStatusHeld)
-	if err != nil {
-		return nil, err
-	}
-	return filterLiveOverlays(tasks), nil
-}
-
 // Get returns a task within a bounded lookup for callers without a context.
 func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), sqlQueueGetTimeout)
@@ -168,21 +158,4 @@ func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (
 		return nil, err
 	}
 	return r.store.jobs.FromRow(ctx, r.store.db, row)
-}
-
-func filterLiveOverlays(tasks []api.WorkerTask) []api.WorkerTask {
-	out := make([]api.WorkerTask, 0, len(tasks))
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() {
-			continue
-		}
-		if strings.TrimSpace(task.WorkspaceRoot) == "" && task.Status == api.WorkerStatusComplete {
-			continue
-		}
-		if task.MergeStatus != "" && !task.MergeStatus.IsInFlight() {
-			continue
-		}
-		out = append(out, task)
-	}
-	return out
 }

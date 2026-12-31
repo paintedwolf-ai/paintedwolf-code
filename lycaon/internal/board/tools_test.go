@@ -90,7 +90,7 @@ func TestPackBoardToolFiltersWorkersByPlan(t *testing.T) {
 		Repo:  repotest.NewProvider(t),
 		NamedWorkers: func(_ context.Context, _ string) ([]api.BoardWorker, error) {
 			return []api.BoardWorker{
-				{Name: "leg-auth", AgentType: "implementer", State: api.WorkerStatePlanned},
+				{Name: "leg-auth", AgentType: "implementer", State: api.WorkerStatePlanned, UnreadMessageCount: 1, RepliesWaiting: 2},
 				{Name: "adhoc-1", AgentType: "explore", State: api.WorkerStateWorking},
 			}, nil
 		},
@@ -115,6 +115,9 @@ func TestPackBoardToolFiltersWorkersByPlan(t *testing.T) {
 	testutil.FailErr(t, "decode board view", json.Unmarshal([]byte(raw), &view))
 	if len(view.Workers) != 1 || view.Workers[0].Name != "leg-auth" {
 		t.Fatalf("plan filter workers = %+v", view.Workers)
+	}
+	if w := view.Workers[0]; w.UnreadMessageCount != 1 || w.RepliesWaiting != 2 {
+		t.Fatalf("messages of the worker = %+v", w)
 	}
 }
 

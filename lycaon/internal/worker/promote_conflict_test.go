@@ -214,10 +214,6 @@ func (s overlapSessionLister) OpenResults(_ context.Context, _, _, skip string) 
 	return results, nil
 }
 
-func (s overlapSessionLister) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	return append([]api.WorkerTask(nil), s.tasks...), nil
-}
-
 func TestPromotionOverlapReadsQualifiedSecondaryRoot(t *testing.T) {
 	primary, secondary := t.TempDir(), t.TempDir()
 	roots := []projectroot.RootRef{{ID: "primary", Label: "app", Path: primary, IsPrimary: true}, {ID: "secondary", Label: "library", Path: secondary}}

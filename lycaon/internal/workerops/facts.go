@@ -152,7 +152,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" && !workeroutcomes.TaskResultStanding(&job).CarriesOn() {
 			f.UnaccountedComplete = true
 		}
-		change := roundChange(round, job, d)
+		change := RoundChangeForJob(round, job, d)
 		snap.RoundChanges[round.ResultID] = change
 		switch change {
 		case workerstate.ResultChangeOpen:
@@ -506,7 +506,7 @@ func (r Reader) resultFactsForRound(
 	if err != nil {
 		return workerstate.ResultFacts{}, err
 	}
-	change := roundChange(round, job, disp)
+	change := RoundChangeForJob(round, job, disp)
 	rf := workerstate.ResultFacts{
 		Settled:    round.SettledAt != "",
 		Change:     change,
@@ -577,4 +577,3 @@ func RoundChangeForJob(round workerrecords.Round, job api.WorkerTask, disp worke
 		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),
 	})
 }
-

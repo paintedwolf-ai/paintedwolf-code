@@ -89,6 +89,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			case "rebasing":
 				testutil.FailErr(t, "rebase", q.store.SetMergeStatuses(ctx, []MergeStatusUpdate{{JobID: "b", Status: api.WorkerMergeStatusRebasing}}))
 				check("a", b)
+				check("b", a)
 				return
 			case "three workers":
 				_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))

@@ -74,10 +74,9 @@ type PromotedDocumentWriter interface {
 	CommitTx(ctx context.Context, tx *sql.Tx) error
 }
 
-// MergeSessionLister supplies pending and live overlay sets.
+// MergeSessionLister supplies the open results a landing can overlap.
 type MergeSessionLister interface {
 	OpenResults(ctx context.Context, projectID, sessionID, previewJob string) ([]overlayplan.LatestResult, error)
-	ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 }
 
 // WorkerCoordinationCleanup releases landed worker coordination state.
@@ -188,7 +187,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && session.CheckpointStoreDirForTask(task) == "" {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
 	}
-	if task.MergeStatus != api.WorkerMergeStatusPending {
+	if !task.MergeStatus.IsUnclaimed() {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id":       jobID,
 			"merge_status": string(task.MergeStatus),

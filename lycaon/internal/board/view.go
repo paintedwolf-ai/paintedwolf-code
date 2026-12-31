@@ -47,7 +47,6 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 
 	tasks := packboard.WorkerTasksFromSnapshot(snap)
 	view := api.BoardView{
-
 		SessionID:         strings.TrimSpace(sessionID),
 		Summary:           BuildBoardSummary(snap),
 		Repo:              snap.Repo,

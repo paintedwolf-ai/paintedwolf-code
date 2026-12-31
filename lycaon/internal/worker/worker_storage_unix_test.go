@@ -763,18 +763,9 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	}
 }
 
-type promoteSessionHook struct {
-	onListLive func()
-}
+type promoteSessionHook struct{}
 
-func (h promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
-	return nil, nil
-}
-
-func (h promoteSessionHook) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	if h.onListLive != nil {
-		h.onListLive()
-	}
+func (promoteSessionHook) OpenResults(context.Context, string, string, string) ([]overlayplan.LatestResult, error) {
 	return nil, nil
 }
 
