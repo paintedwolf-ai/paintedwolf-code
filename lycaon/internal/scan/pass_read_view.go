@@ -91,9 +91,13 @@ func (v *PassReadView) PassesForScope(ctx context.Context, projectID, rootID, in
 	}
 	out := make([]PassWithScans, 0, len(summaries))
 	for _, sum := range summaries {
+		scans, err := summaryScansFromRows(sum.rec.PassID, sum.scanRows)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, PassWithScans{
 			Pass:       sum.rec,
-			Scans:      summaryScansFromRows(sum.rec.PassID, sum.scanRows),
+			Scans:      scans,
 			OwedOnPath: sum.owedOnPath,
 		})
 	}
@@ -190,11 +194,11 @@ func (v *PassReadView) PassesForProject(ctx context.Context, projectID string, o
 		if selected {
 			hydrated = opts.HydrateFindings && v.store.reads != nil
 			scans, err = hydratePassScanRows(ctx, qtx, sum.rec.PassID, sum.scanRows, hydrated)
-			if err != nil {
-				return nil, err
-			}
 		} else {
-			scans = summaryScansFromRows(sum.rec.PassID, sum.scanRows)
+			scans, err = summaryScansFromRows(sum.rec.PassID, sum.scanRows)
+		}
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, PassWithScans{
 			Pass:             sum.rec,
