@@ -308,7 +308,7 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
 		ProviderID: "mock",
-		Model:      "mock",
+		Model:      "claude-sonnet-4-5",
 		Posture:    wire.SessionPostureBuild,
 	}, workspace)
 	testutil.FailErr(t, "create harness session", err)
