@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { createLycaonClient } from "../api/client-impl.ts";
 import type { ProjectWatchSnapshot, StandingWatch, WatchRun } from "../api/types.ts";
@@ -6,6 +8,17 @@ import {
   applyWatchRunUpdatedEvent, applyWatchUpdatedEvent, invalidateWatchesForReconnect,
   projectWatchesFor, refreshProjectWatches, retainProjectWatchesProject,
 } from "./watches-store.ts";
+import { RunWindow } from "./run-window.ts";
+
+type ActiveRunCase = {
+  name: string;
+  runs: Array<Pick<WatchRun, "run_id" | "status" | "scheduled_at" | "created_at" | "ended_at">>;
+  expected_active_run_id: string | null;
+};
+// The host answers the same cases in lycaon/internal/watch/run_projection_test.go.
+const activeRunCases = (JSON.parse(
+  readFileSync(resolve(__dirname, "../../../schemas/fixtures/watch-active-run-cases.json"), "utf8"),
+) as { cases: ActiveRunCase[] }).cases;
 
 const pid = "00000000-0000-4000-8000-000000000101";
 const wid = "00000000-0000-4000-8000-000000000102";
@@ -149,6 +162,19 @@ it("selects the host's highest-ranked outstanding run as active_run and expires 
   // Second ended run expires at 2026-12-02T11:30:00Z.
   vi.advanceTimersByTime(2.5 * 3_600_000);
   expect(view().recentlyEndedRuns).toEqual([]);
+});
+
+it.each(activeRunCases)("picks the active run the host picks: $name", ({ runs, expected_active_run_id }) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(start));
+  const events = runs.map((run, index) => row(index + 1, run.status, run));
+  for (const arrival of [events, [...events].reverse()]) {
+    const window = new RunWindow();
+    for (const run of arrival) window.merge(run);
+    const [standing] = window.project([watch], new Set(), () => {}).standing;
+    window.dispose();
+    expect(standing?.active_run?.run_id ?? null).toBe(expected_active_run_id);
+  }
 });
 
 it("refreshes after a shared pre-reconnect request settles without further events", async () => {
