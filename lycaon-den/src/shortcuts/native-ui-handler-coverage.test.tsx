@@ -24,6 +24,9 @@ const COMPONENT_SCOPED_HANDLER_IDS: readonly string[] = [
   "editor.goToSymbol",
   "editor.nextChange",
   "editor.previousChange",
+  // InlineEditPanel key matcher
+  "editor.renameScopeEverywhere",
+  "editor.renameScopeFile",
   // DiffsPage
   "files.diffNextFile",
   "files.diffPrevFile",
@@ -71,7 +74,7 @@ describe("native UI handler inventory coverage", () => {
           documents: {},
           versions: {},
           restoration: {},
-          editorActions: {},
+          editorActions: { abortEditorAction: () => {} },
         } as unknown as Parameters<typeof bindFilesCommands>[0]);
         createTranscriptKeyboard({
           active: () => true,
