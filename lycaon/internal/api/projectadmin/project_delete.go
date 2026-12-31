@@ -16,10 +16,10 @@ import (
 // projectDeletion is one attempt to delete a project. Its steps before the point
 // of no return answer a user's cancel first and leave the project in place.
 type projectDeletion struct {
-	*Removal
-	id    string
-	force bool
-	gate  *projectremoval.CancelGate
+	removal *Removal
+	id      string
+	force   bool
+	gate    *projectremoval.CancelGate
 	// dependents and digest are what the admission read found.
 	dependents projectcontrol.RootDependents
 	digest     string
@@ -28,7 +28,7 @@ type projectDeletion struct {
 // deleteProject holds the project's gates and fences while its steps run:
 // admit the deletion, stop the work, recheck, pass the point of no return, clean up.
 func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expectedDigest string, report func(wire.ProjectRemovalProgress)) error {
-	d := &projectDeletion{Removal: s, id: id, force: force, gate: projectremoval.CancelGateFromContext(ctx)}
+	d := &projectDeletion{removal: s, id: id, force: force, gate: projectremoval.CancelGateFromContext(ctx)}
 	if d.gate.IsUserCanceled(ctx) {
 		return d.cancelFailure()
 	}
@@ -114,7 +114,7 @@ func (d *projectDeletion) busyFailure(ctx context.Context, deps projectcontrol.R
 }
 
 func (d *projectDeletion) readDocuments(ctx context.Context) ([]projectcontrol.RootDependentDocument, error) {
-	withDocs, err := d.Roots.withEditorDocumentDependents(ctx, projectcontrol.RootDependents{}, d.id, "")
+	withDocs, err := d.removal.Roots.withEditorDocumentDependents(ctx, projectcontrol.RootDependents{}, d.id, "")
 	if err != nil {
 		return nil, err
 	}
@@ -124,11 +124,11 @@ func (d *projectDeletion) readDocuments(ctx context.Context) ([]projectcontrol.R
 // admit reads the project's dependents and refuses the deletion unless there are
 // none or the user confirmed exactly these.
 func (d *projectDeletion) admit(ctx context.Context, expectedDigest string) error {
-	dependents, err := d.Sessions.ProjectControl.ProjectDependents(ctx, d.id)
+	dependents, err := d.removal.Sessions.ProjectControl.ProjectDependents(ctx, d.id)
 	if err != nil {
 		return d.preCommitErr(ctx, err)
 	}
-	dependents, err = d.Roots.withEditorDocumentDependents(ctx, dependents, d.id, "")
+	dependents, err = d.removal.Roots.withEditorDocumentDependents(ctx, dependents, d.id, "")
 	if err != nil {
 		return d.preCommitErr(ctx, err)
 	}
@@ -141,7 +141,7 @@ func (d *projectDeletion) admit(ctx context.Context, expectedDigest string) erro
 		if !d.force || strings.TrimSpace(expectedDigest) == "" || strings.TrimSpace(expectedDigest) != liveDigest {
 			return d.busyFailure(ctx, dependents, liveDigest, "The project has in-flight dependents.")
 		}
-	} else if !d.force && !d.MutationGate.MutationDrained(d.id) {
+	} else if !d.force && !d.removal.MutationGate.MutationDrained(d.id) {
 		return d.busyFailure(ctx, dependents, liveDigest, "The project has in-flight work.")
 	}
 	return nil
@@ -155,27 +155,27 @@ func (d *projectDeletion) stopWork(ctx context.Context, waitForDrain func(contex
 			return err
 		}
 	}
-	running, err := d.Sessions.ProjectControl.RunningProjectBackground(ctx, d.id)
+	running, err := d.removal.Sessions.ProjectControl.RunningProjectBackground(ctx, d.id)
 	if err != nil {
 		return d.preCommitErr(ctx, err)
 	}
 	if len(running) > 0 {
 		d.gate.RecordWorkStopped()
 	}
-	if err := d.Sessions.ProjectControl.StopProjectBackground(ctx, d.id); err != nil {
+	if err := d.removal.Sessions.ProjectControl.StopProjectBackground(ctx, d.id); err != nil {
 		return d.preCommitErr(ctx, err)
 	}
 	if d.force {
 		return d.preCommitErr(ctx, waitForDrain(ctx))
 	}
-	if !d.MutationGate.MutationDrained(d.id) {
+	if !d.removal.MutationGate.MutationDrained(d.id) {
 		return d.busyFailure(ctx, d.dependents, d.digest, "The project has in-flight work.")
 	}
 	return nil
 }
 
 func (d *projectDeletion) cancelDependents(ctx context.Context) error {
-	err := d.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, d.id, d.dependents, projectcontrol.ForceCancelHooks{
+	err := d.removal.Sessions.ProjectControl.ForceCancelForProjectDelete(ctx, d.id, d.dependents, projectcontrol.ForceCancelHooks{
 		ReadDocuments:      d.readDocuments,
 		OnWorkStopped:      d.gate.RecordWorkStopped,
 		OnOverlayDiscarded: d.gate.RecordOverlayDiscarded,
@@ -203,7 +203,7 @@ func (d *projectDeletion) cancelDependents(ctx context.Context) error {
 // recheck reads dependents again once the project is drained and watches are suspended,
 // so work or documents opened during drain are caught before any chat is retired.
 func (d *projectDeletion) recheck(ctx context.Context) (projectcontrol.RootDependents, error) {
-	final, err := d.Sessions.ProjectControl.RecheckProjectDependents(ctx, d.id, d.readDocuments)
+	final, err := d.removal.Sessions.ProjectControl.RecheckProjectDependents(ctx, d.id, d.readDocuments)
 	if err != nil {
 		return projectcontrol.RootDependents{}, d.preCommitErr(ctx, err)
 	}
