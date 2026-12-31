@@ -4,7 +4,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ApprovalGrant, ApprovalSubject } from "../../../api/types.ts";
-import { invalidateApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
+import { hasGrant, invalidateApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
 import { SAVED_APPROVALS_COPY } from "../../../settings/security/saved-approvals-copy.ts";
 import { SavedApprovalsPanel } from "./SavedApprovalsPanel.tsx";
 
@@ -471,21 +471,25 @@ describe("SavedApprovalsPanel", () => {
     expect(revokeApprovalGrants).not.toHaveBeenCalled();
   });
 
-  it("surfaces partial bulk failures", async () => {
+  it("keeps only the approvals a bulk revoke could not remove and revokes them on retry", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const client = mockClient({
-      listApprovalGrants: vi.fn().mockResolvedValue({
-        grants: [
-          grant({ id: "p1", project_dir: "/proj" }),
-          grant({ id: "p2", project_dir: "/proj", subject: subjectOf("write") }),
-        ],
-      }),
-      revokeApprovalGrants: vi.fn().mockResolvedValue({
+    const p1 = grant({ id: "p1", project_dir: "/proj" });
+    const p2 = grant({ id: "p2", project_dir: "/proj", subject: subjectOf("write") });
+    let refresh!: (list: { grants: ApprovalGrant[] }) => void;
+    const revokeApprovalGrants = vi.fn()
+      .mockResolvedValueOnce({
         results: [
           { id: "p1", revoked: true },
           { id: "p2", revoked: false, error: "store busy" },
         ],
-      }),
+      })
+      .mockImplementation(async ({ ids }: { ids: string[] }) => bulkRevokeAll(ids));
+    const client = mockClient({
+      listApprovalGrants: vi.fn()
+        .mockResolvedValueOnce({ grants: [p1, p2] })
+        .mockImplementationOnce(() => new Promise((resolve) => { refresh = resolve; }))
+        .mockResolvedValue({ grants: [] }),
+      revokeApprovalGrants,
     });
 
     render(() => <SavedApprovalsPanel client={client} />);
@@ -499,6 +503,17 @@ describe("SavedApprovalsPanel", () => {
     await waitFor(() => {
       expect(screen.getByTestId("saved-approvals-action-error").textContent).toMatch(/1/);
     });
+    // Before the list is read again, only the revoked approval is gone.
+    expect(hasGrant("p1")).toBe(false);
+    expect(hasGrant("p2")).toBe(true);
+
+    refresh({ grants: [p2] });
+    await waitFor(() => expect(screen.getAllByTestId("saved-approvals-row")).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("saved-approvals-revoke-group"));
+    flush();
+    await waitFor(() => expect(screen.getByTestId("saved-approvals-empty")).toBeTruthy());
+    expect(revokeApprovalGrants.mock.calls).toEqual([[{ ids: ["p1", "p2"] }], [{ ids: ["p2"] }]]);
+    expect(screen.queryByTestId("saved-approvals-action-error")).toBeNull();
   });
 
   it("shows empty copy when there are no grants", async () => {
