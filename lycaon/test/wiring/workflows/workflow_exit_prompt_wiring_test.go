@@ -136,8 +136,10 @@ func TestAPromptBehindAnExitIsTheNextRequest(t *testing.T) {
 					if len(userMsgs) != 3 || userMsgs[0].Content != "/plan split the parser" || userMsgs[1].Content != exit || userMsgs[2].Content != next {
 						t.Fatalf("stored user requests = %+v, want [/plan split the parser, %s, %s]", userMsgs, exit, next)
 					}
-					if userMsgs[2].WorkflowRunID != "" {
-						t.Errorf("next request attached to exited workflow %q", userMsgs[2].WorkflowRunID)
+					// The next request opens the chat's ambient workflow.
+					exited := userMsgs[1].WorkflowRunID
+					if exited == "" || userMsgs[0].WorkflowRunID != exited || userMsgs[2].WorkflowRunID == exited {
+						t.Errorf("requests ran in workflows %q, %q and %q, want the first two in one and the next request outside it", userMsgs[0].WorkflowRunID, exited, userMsgs[2].WorkflowRunID)
 					}
 					switch name {
 					case "a file":
