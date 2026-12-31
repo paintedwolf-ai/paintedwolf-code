@@ -1,6 +1,8 @@
 package toolhost
 
 import (
+	"testing"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -9,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"testing"
 )
 
 func TestBuildNativeRegistryConstructsSummarizeWithoutProviderServices(t *testing.T) {

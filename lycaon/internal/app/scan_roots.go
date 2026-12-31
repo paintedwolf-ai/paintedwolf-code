@@ -345,7 +345,7 @@ func readCurrentFile(ctx context.Context, tctx tools.ToolContext, resolved proje
 			return doc.Text, doc.SHA256, nil
 		}
 	}
-	disk, err := sourceview.ReadTextDocument("command", sourceview.AccessCommand, resolved, tctx.Host.MaxToolSpillBytes)
+	disk, _, err := sourceview.ReadTextDocument(ctx, "command", sourceview.AccessCommand, tctx, resolved)
 	if err != nil {
 		return "", "", err
 	}
