@@ -1,10 +1,11 @@
 //go:build darwin
 
-package logview
+package osprocess
 
 import "golang.org/x/sys/unix"
 
-func isTerminalFD(fd uintptr) bool {
+// IsTerminal reports whether fd is backed by a real terminal.
+func IsTerminal(fd uintptr) bool {
 	_, err := unix.IoctlGetTermios(int(fd), unix.TIOCGETA)
 	return err == nil
 }
