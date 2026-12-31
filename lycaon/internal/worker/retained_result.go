@@ -83,7 +83,7 @@ func extractWriteLossDetails(err error) []string {
 		if e == nil {
 			return
 		}
-		if loss, ok := e.(*adapter.ReleaseWriteLossError); ok {
+		if loss, ok := e.(*adapter.ReleaseWriteLossError); ok { //nolint:errorlint // The walk below visits each wrapped and joined error itself.
 			added := false
 			for _, d := range loss.Details {
 				if d = strings.TrimSpace(d); d != "" {
@@ -119,7 +119,7 @@ func isOnlyWriteLoss(err error) bool {
 		if e == nil {
 			return false, false
 		}
-		if _, ok := e.(*adapter.ReleaseWriteLossError); ok {
+		if _, ok := e.(*adapter.ReleaseWriteLossError); ok { //nolint:errorlint // Every branch of a joined error must be a write loss.
 			return true, false
 		}
 		if joined, ok := e.(interface{ Unwrap() []error }); ok {

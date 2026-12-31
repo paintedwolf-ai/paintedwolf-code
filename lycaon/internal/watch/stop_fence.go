@@ -160,32 +160,10 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 }
 
 func (e *StandingEngine) settleStoppedSessionBefore(ctx context.Context, sessionID string, stoppedAt time.Time) error {
-	rows, err := e.store.db.QueryContext(ctx, stoppedSessionRunsSQL, sessionID)
+	chosenRunID, err := e.store.lastRunBefore(ctx, sessionID, stoppedAt)
 	if err != nil {
 		return err
 	}
-	var chosenRunID string
-	var chosenTime time.Time
-	for rows.Next() {
-		var runID, startedAt, createdAt string
-		if sErr := rows.Scan(&runID, &startedAt, &createdAt); sErr != nil {
-			_ = rows.Close()
-			return sErr
-		}
-		runTime, ok := parseRunBeginTime(startedAt, createdAt)
-		if !ok || runTime.After(stoppedAt) {
-			continue
-		}
-		if chosenRunID == "" || runTime.After(chosenTime) {
-			chosenRunID = runID
-			chosenTime = runTime
-		}
-	}
-	if rErr := rows.Err(); rErr != nil {
-		_ = rows.Close()
-		return rErr
-	}
-	_ = rows.Close()
 	if chosenRunID != "" {
 		return e.SettleRunByID(ctx, chosenRunID, sessionID, RunCanceled)
 	}
@@ -201,6 +179,32 @@ func (e *StandingEngine) settleStoppedSessionBefore(ctx context.Context, session
 		return nil
 	}
 	return e.DispatchProjectRuns(ctx, projectID)
+}
+
+// lastRunBefore names the session's newest run begun by stoppedAt, or "" when there is none.
+func (s *Store) lastRunBefore(ctx context.Context, sessionID string, stoppedAt time.Time) (string, error) {
+	rows, err := s.db.QueryContext(ctx, stoppedSessionRunsSQL, sessionID)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	var chosenRunID string
+	var chosenTime time.Time
+	for rows.Next() {
+		var runID, startedAt, createdAt string
+		if sErr := rows.Scan(&runID, &startedAt, &createdAt); sErr != nil {
+			return "", sErr
+		}
+		runTime, ok := parseRunBeginTime(startedAt, createdAt)
+		if !ok || runTime.After(stoppedAt) {
+			continue
+		}
+		if chosenRunID == "" || runTime.After(chosenTime) {
+			chosenRunID = runID
+			chosenTime = runTime
+		}
+	}
+	return chosenRunID, rows.Err()
 }
 
 func parseRunBeginTime(startedAt, createdAt string) (time.Time, bool) {

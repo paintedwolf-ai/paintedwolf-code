@@ -238,7 +238,7 @@ func expandTemplateScalar(node *yaml.Node, resolved map[string]any) error {
 		if !ok {
 			return fmt.Errorf("unresolved template parameter placeholder %q", raw[m[0]:m[1]])
 		}
-		b.WriteString(fmt.Sprint(v))
+		fmt.Fprint(&b, v)
 		cursor = m[1]
 	}
 	tail := raw[cursor:]

@@ -121,7 +121,7 @@ func resolveReleaseGraph(ctx context.Context, source, constraint, projectDir str
 	if err != nil {
 		return nil, "", err
 	}
-	if err = rejectDependencyCycles(selected); err != nil {
+	if err := rejectDependencyCycles(selected); err != nil {
 		return nil, "", err
 	}
 	r.cleanupUnselected(selected)
@@ -147,7 +147,7 @@ func resolveExactGraph(ctx context.Context, source, ref, projectDir string) (_ m
 	if err != nil {
 		return nil, "", err
 	}
-	if err = rejectDependencyCycles(selected); err != nil {
+	if err := rejectDependencyCycles(selected); err != nil {
 		return nil, "", err
 	}
 	result := cloneCandidates(selected)

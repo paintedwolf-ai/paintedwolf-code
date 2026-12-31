@@ -100,6 +100,7 @@ func applyPreparedAgentMutation(ctx context.Context, tc tools.ToolContext, mutat
 	case writeUnconfirmed:
 		state := fseffect.PublicationUnknown
 		pub = &state
+	case writeUnchanged:
 	}
 	return finishAgentMutation(ctx, tc, mutation, journal, pub, err)
 }

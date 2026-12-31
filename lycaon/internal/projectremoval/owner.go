@@ -270,6 +270,7 @@ func (o *Owner) Cancel(ctx context.Context, projectID, operationID string) (wire
 		return result, nil
 	case cancelStatusCommitted:
 		return wire.ProjectRemovalResult{}, ErrCancelTooLate
+	case cancelStatusNotLive:
 	}
 	row, found, err := o.Store.read(ctx, operationID)
 	if err != nil {

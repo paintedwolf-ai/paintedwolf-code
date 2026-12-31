@@ -341,7 +341,6 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 						step := int64(len(chunk))
 						t.offset += step
 						consumed += step
-						chunk = nil
 						break
 					}
 					step := int64(nl + 1)
@@ -364,7 +363,6 @@ func (t *Tailer[T]) PollChunkUpTo(maxBytes int64, maxRecords int, endOffset int6
 					} else {
 						t.pendingLine = append(t.pendingLine, chunk...)
 					}
-					chunk = nil
 					break
 				}
 

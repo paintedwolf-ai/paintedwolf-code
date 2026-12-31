@@ -55,7 +55,7 @@ func isNonRetryableError(err error) bool {
 		return false
 	}
 	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
-		if cur == ErrNonRetryable {
+		if cur == ErrNonRetryable { //nolint:errorlint // Match this node only; every joined part must be non-retryable.
 			return true
 		}
 		if isErr, ok := cur.(interface{ Is(error) bool }); ok && isErr.Is(ErrNonRetryable) {

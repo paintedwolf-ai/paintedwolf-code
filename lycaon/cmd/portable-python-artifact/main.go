@@ -206,7 +206,7 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 		return err
 	}
 	parentDir := filepath.Join(opts.root, "portable-python")
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+	if err := os.MkdirAll(parentDir, 0o755); err != nil { //nolint:gosec // The bundle ships with the app; every account reads it.
 		return fmt.Errorf("create bundle stage parent dir %s: %w", parentDir, err)
 	}
 	stagingRoot, err := os.MkdirTemp(parentDir, ".bundle-staging-*")

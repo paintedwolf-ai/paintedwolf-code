@@ -46,7 +46,7 @@ func parseValidateFlags(args []string) (validateCLIFlags, error) {
 			if i+1 >= len(args) {
 				return f, fmt.Errorf("--project requires a directory")
 			}
-			f.projectDir = args[i+1]
+			f.projectDir = args[i+1] //nolint:gosec // The check above bounds the index.
 			i++
 		default:
 			if strings.HasPrefix(args[i], "-") {
@@ -114,13 +114,10 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 		os.Exit(2)
 	}
 
-	errors := diags
-	var warnings []api.ComposeValidationError
-
 	if flags.jsonOut {
 		out := cliValidateResult{
-			Errors:   toCLIDiags(errors),
-			Warnings: toCLIDiags(warnings),
+			Errors:   toCLIDiags(diags),
+			Warnings: []cliDiagnostic{},
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -128,17 +125,13 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 			return err
 		}
 	} else {
-		for _, d := range errors {
+		for _, d := range diags {
 			printHumanDiag(os.Stderr, d)
 		}
-		for _, d := range warnings {
-			fmt.Fprintf(os.Stderr, "warning: ")
-			printHumanDiag(os.Stderr, d)
-		}
-		fmt.Printf("workflow validate: %d error(s), %d warning(s)\n", len(errors), len(warnings))
+		fmt.Printf("workflow validate: %d error(s), 0 warning(s)\n", len(diags))
 	}
 
-	if len(errors) > 0 {
+	if len(diags) > 0 {
 		os.Exit(1)
 	}
 	return nil

@@ -70,7 +70,7 @@ func New(t *testing.T, kind Kind) (*Volume, bool) {
 		hdiutil(t, "attach", image, "-nobrowse", "-owners", "on", "-mountpoint", mount, "-quiet")
 	}
 	attached := false
-	v := &Volume{Root: mount, image: image, recordPath: recPath}
+	v := &Volume{Root: mount, image: image}
 	v.eject = func(t *testing.T) {
 		if out, err := runHdiutil("detach", mount, "-quiet"); err != nil {
 			t.Fatalf("eject test volume: %v: %s; this process holds %v", err, out, descriptorsUnder(mount))
@@ -96,8 +96,15 @@ func New(t *testing.T, kind Kind) (*Volume, bool) {
 
 var (
 	sharedMu     sync.Mutex
-	sharedMounts = map[Kind]*Volume{}
+	sharedMounts = map[Kind]sharedMount{}
 )
+
+// sharedMount is a shared volume with the files its process removes at the end.
+type sharedMount struct {
+	*Volume
+	ownedDir   string
+	recordPath string
+}
 
 // sharedVolume returns the one volume of a kind for this test binary, attaching
 // it on first use. Movable shares the Clonable image: on macOS they are the same
@@ -113,20 +120,20 @@ func sharedVolume(t *testing.T, kind Kind) (*Volume, bool) {
 	sharedMu.Lock()
 	defer sharedMu.Unlock()
 	if v, ok := sharedMounts[kind]; ok {
-		return v, false
+		return v.Volume, false
 	}
 	v, err := attachSharedVolume(kind)
 	if err != nil {
 		t.Fatalf("attach shared test volume: %v", err)
 	}
 	sharedMounts[kind] = v
-	return v, false
+	return v.Volume, false
 }
 
-func attachSharedVolume(kind Kind) (*Volume, error) {
+func attachSharedVolume(kind Kind) (sharedMount, error) {
 	base, err := os.MkdirTemp("", "pwplacement-") // the mount must outlive every test in the binary
 	if err != nil {
-		return nil, err
+		return sharedMount{}, err
 	}
 	if resolved, err := filepath.EvalSymlinks(base); err == nil {
 		base = resolved
@@ -143,7 +150,7 @@ func attachSharedVolume(kind Kind) (*Volume, error) {
 	}()
 	image, mount := placementPaths(base)
 	if err := os.Mkdir(mount, 0o750); err != nil {
-		return nil, err
+		return sharedMount{}, err
 	}
 	recPath, err = writeVolumeRecord(volumeRegistryDir(), volumeRecord{
 		PID:      os.Getpid(),
@@ -152,23 +159,25 @@ func attachSharedVolume(kind Kind) (*Volume, error) {
 		OwnedDir: base,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("record: %w", err)
+		return sharedMount{}, fmt.Errorf("record: %w", err)
 	}
 	if out, err := runHdiutil("create", "-size", "32m", "-fs", filesystemName(kind), "-volname", filepath.Base(mount), "-quiet", image); err != nil {
-		return nil, fmt.Errorf("create: %w: %s", err, out)
+		return sharedMount{}, fmt.Errorf("create: %w: %s", err, out)
 	}
 	if out, err := runHdiutil("attach", image, "-nobrowse", "-owners", "on", "-mountpoint", mount, "-quiet"); err != nil {
-		return nil, fmt.Errorf("attach: %w: %s", err, out)
+		return sharedMount{}, fmt.Errorf("attach: %w: %s", err, out)
 	}
 	attached = true
-	return &Volume{
-		Root:       mount,
-		image:      image,
+	return sharedMount{
+		Volume: &Volume{
+			Root:    mount,
+			image:   image,
+			shared:  true,
+			eject:   sharedLifecycleFatal,
+			remount: sharedLifecycleFatal,
+		},
 		ownedDir:   base,
 		recordPath: recPath,
-		shared:     true,
-		eject:      sharedLifecycleFatal,
-		remount:    sharedLifecycleFatal,
 	}, nil
 }
 
