@@ -149,6 +149,9 @@ implement_investigate:
     - skills_read
     - update_progress
     - task
+    - worker_cancel
+    - answer_decision
+    - wait
     - watch
     - ask_user
     - request_tools
@@ -161,7 +164,6 @@ implement_investigate:
     - command_output
     - command_stop
     - verify
-    - wait
     - terminal_send
     - terminal_read
     - terminal_snapshot
@@ -193,8 +195,6 @@ implement_investigate:
     # workers
     - pack_board
     - read_findings
-    - worker_cancel
-    - answer_decision
     - instruct_worker
     - worker_history
 

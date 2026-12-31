@@ -43,7 +43,6 @@ func seedRunningPassForViewTest(
 		ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},
 		Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: startOrder,
 	}))
-	testutil.FailErr(t, "bind scan "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 	return claimed
 }
 
@@ -430,12 +429,14 @@ func TestStatementReadViewAccountingAndOverlappingStatements(t *testing.T) {
 		Coordinator: coord,
 		Passes:      sqlStore.FullPasses,
 		Accounting:  dbBackedAccounting{store: rawDB, scanID: "scan-acct", scan: *finalized},
-		ScannedDigest: func(ctx context.Context, revision, _, _ string) string {
+		ScannedDigest: func(ctx context.Context, revision, _, _ string) (string, error) {
 			var n int
-			_ = db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
+			if err := db.InReadSnapshot(ctx, rawDB, func(tx *sql.Tx) error {
 				return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_scans WHERE id = 'scan-acct'`).Scan(&n)
-			})
-			return fmt.Sprintf("%s:%d", revision, n)
+			}); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%s:%d", revision, n), nil
 		},
 	}
 

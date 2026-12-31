@@ -73,7 +73,7 @@ func TestCommitVisualEvidenceBindsHandleToArtifact(t *testing.T) {
 			})
 			testutil.FailErr(t, "put artifact", err)
 
-			handle, _, err := sessions.Evidence.CommitVisualEvidenceToolResult(ctx, sess.ID, t.TempDir(), tc.tool, tc.args, tc.content, stored.ID)
+			handle, _, err := sessions.Evidence.CommitDeliveredToolResult(ctx, sess.ID, t.TempDir(), tc.tool, tc.args, tc.content, stored.ID, nil)
 			testutil.FailErr(t, "commit visual evidence", err)
 			if handle == "" {
 				t.Fatalf("%s minted no evidence handle", tc.tool)
@@ -105,8 +105,8 @@ func TestCommitVisualEvidenceRollsBackWhenArtifactMissing(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	sessions.SetArtifactRecords(visual.NewRecords(sqlDB, eventoutbox.New(sqlDB, nil), visual.ArtifactProjection{}))
 
-	_, _, err = sessions.Evidence.CommitVisualEvidenceToolResult(ctx, sess.ID, t.TempDir(), "fetch_url",
-		map[string]any{"url": "https://example.org/a.png"}, `{"url":"https://example.org/a.png"}`, "00000000-0000-4000-8000-000000000000")
+	_, _, err = sessions.Evidence.CommitDeliveredToolResult(ctx, sess.ID, t.TempDir(), "fetch_url",
+		map[string]any{"url": "https://example.org/a.png"}, `{"url":"https://example.org/a.png"}`, "00000000-0000-4000-8000-000000000000", nil)
 	if err == nil {
 		t.Fatal("binding to an absent artifact succeeded")
 	}

@@ -37,13 +37,13 @@ func TestMultiRootScanLifecycleInvariantI12(t *testing.T) {
 	insert := func(path, id, scanner string) {
 		t.Helper()
 		if err := store.Runs.Insert(ctx, api.CodeScan{
+			ScanSource:    api.ScanSource{HeadSHA: "head"},
 			ID:            id,
 			CanonicalPath: path,
 			Categories:    []api.ScanCategory{api.ScanCategorySecurity},
 			ScannerID:     scanner,
 			Status:        api.CodeScanStatusComplete,
 			CreatedAt:     time.Now().UTC(),
-			HeadSHA:       "head",
 		}, nil, ""); err != nil {
 			contractcheck.FailErr(t, "insert scan", err)
 		}
@@ -53,9 +53,9 @@ func TestMultiRootScanLifecycleInvariantI12(t *testing.T) {
 	insert(secondary, "s2-dup", "lycaon-secrets")
 	insert(t.TempDir(), "outside", "lycaon-sast")
 
-	visible, err := coord.List(ctx, project.RootPaths(proj), 50)
+	visible, err := coord.ListPage(ctx, project.RootPaths(proj), scan.PageQuery{Limit: 50})
 	contractcheck.FailErr(t, "List visible", err)
-	if got, want := scanIDs(visible), []string{"s1", "s2", "s2-dup"}; !slices.Equal(got, want) {
+	if got, want := scanIDs(visible.Scans), []string{"s1", "s2", "s2-dup"}; !slices.Equal(got, want) {
 		t.Fatalf("visible scans = %v, want %v", got, want)
 	}
 
@@ -79,11 +79,11 @@ func TestMultiRootScanLifecycleInvariantI12(t *testing.T) {
 
 	change, err := projects.DetachRoot(ctx, proj.ID, proj.Roots[1].ID)
 	contractcheck.FailErr(t, "detach secondary root", err)
-	afterDetach, err := coord.List(ctx, project.RootPaths(change.After), 50)
+	afterDetach, err := coord.ListPage(ctx, project.RootPaths(change.After), scan.PageQuery{Limit: 50})
 	contractcheck.FailErr(t, "List after detach", err)
 	want := sortedIDs([]string{"s1", first.ID})
 	want = slices.Compact(want)
-	if got := scanIDs(afterDetach); !slices.Equal(got, want) {
+	if got := scanIDs(afterDetach.Scans); !slices.Equal(got, want) {
 		t.Fatalf("scans after detach = %v, want %v", got, want)
 	}
 	for _, id := range []string{"s2", "s2-dup"} {

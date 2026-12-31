@@ -24,15 +24,14 @@ func TestScanStubPredicatesWithSQLiteLedger(t *testing.T) {
 	categories := []api.ScanCategory{api.ScanCategorySecurity, api.ScanCategorySecret}
 	now := time.Now().UTC()
 	scanRec := api.CodeScan{
-		ID:               "scan-sql-1",
-		CanonicalPath:    "/tmp/project",
-		Categories:       categories,
-		Status:           api.CodeScanStatusComplete,
-		SessionID:        "sess-1",
-		HeadSHA:          "head-sql",
-		SourceSnapshotID: "head-sql",
-		CreatedAt:        now,
-		CompletedAt:      &now,
+		ScanSource:    api.ScanSource{HeadSHA: "head-sql", SourceSnapshotID: "head-sql"},
+		ID:            "scan-sql-1",
+		CanonicalPath: "/tmp/project",
+		Categories:    categories,
+		Status:        api.CodeScanStatusComplete,
+		SessionID:     "sess-1",
+		CreatedAt:     now,
+		CompletedAt:   &now,
 	}
 	if err := store.Runs.Insert(context.Background(), scanRec, nil, ""); err != nil {
 		testutil.FailErr(t, "store.Insert failed", err)

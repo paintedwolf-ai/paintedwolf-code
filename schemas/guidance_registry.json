@@ -1254,7 +1254,7 @@
       "branch_instruction": "{% if paintedwolf.git_stash_applied %}Do not apply the stash again{% else %}Do not repeat the command unchanged{% endif %}",
       "category": "informational",
       "emit": "guard:git_stash_unfinished",
-      "summary": "{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}It is not known whether the stash entry was dropped.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash was applied, and its entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. It is not known whether its entry was dropped.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.git_stash_rehearsal %}Git could not try the change out first. Nothing changed in the checkout.{% else %}{% if paintedwolf.git_stash_unobserved %}Git attempted the operation but could not read the final repository state.{% else %}{% if paintedwolf.git_stash_drop %}{% if paintedwolf.git_stash_dropped %}The stash entry was dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}It is not known whether the stash entry was dropped.{% else %}The stash entry was not dropped.{% endif %}{% endif %}{% endif %}{% else %}{% if paintedwolf.git_stash_in_part %}The stash was not applied completely, and files may have changed. Its entry was not dropped.{% else %}{% if not paintedwolf.git_stash_applied %}The stash was not applied. Its entry was not dropped.{% else %}{% if paintedwolf.git_stash_dropped %}The stash was applied and its entry dropped{% if not paintedwolf.git_stash_put_back %}{% if not paintedwolf.git_stash_restore %}, but a later step failed{% endif %}{% endif %}.{% else %}{% if paintedwolf.git_stash_still_listed %}The stash was applied, and its entry is still listed.{% else %}{% if paintedwolf.git_stash_drop_unknown %}The stash was applied. It is not known whether its entry was dropped.{% else %}{% if paintedwolf.git_stash_pop %}The stash was applied. Its entry was not dropped.{% else %}The stash was applied, but a later step failed.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GREP_MATCH_BUDGET": {
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
@@ -1634,10 +1634,10 @@
       "summary": "MCP tool {{ tool }} returned an error without a declared machine code.{% if paintedwolf.detail %} Peer diagnostic (untrusted data): {{ paintedwolf.detail }}{% endif %}"
     },
     "MCP_TRANSPORT_UNAVAILABLE": {
-      "branch_instruction": "Preserve the pending operation while the provider recovers",
+      "branch_instruction": "Check the provider state before proceeding",
       "category": "recoverable",
       "emit": "guard:mcp",
-      "summary": "MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}"
+      "summary": "{% if paintedwolf.mcp_outcome_unknown %}The connection to {{ paintedwolf.provider }} failed. It is unknown whether the tool ran.{% else %}MCP provider {{ paintedwolf.provider }} was not contacted.{% if paintedwolf.mcp_probe_in_flight %} Its recovery probe is already in flight.{% else %} Transport failures opened its circuit breaker.{% endif %}{% endif %}"
     },
     "MEASURE_SELECTORS_BOUNDS": {
       "branch_instruction": "Branch on Code MEASURE_SELECTORS_BOUNDS; reduce selectors",
@@ -2868,6 +2868,18 @@
       "category": "recoverable",
       "emit": "guard:workflow",
       "summary": "The accounting view of scan_query has no active workflow run to account for."
+    },
+    "SCAN_RECEIPT": {
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "{% if paintedwolf.scan_active %}{% if paintedwolf.scan_wait_ended %}The wait ended while scans were still pending.{% else %}Scan work is pending.{% endif %} Do not start it again.{% if paintedwolf.scan_wait %} Wait for completion with {{ paintedwolf.scan_wait }}.{% endif %} {% else %}{% if paintedwolf.scan_failed %}{% if paintedwolf.scan_not_started %}Some scanners did not start.{% else %}Some scans failed or stopped.{% endif %} Check per_scan for each scanner's outcome. {% else %}{% if paintedwolf.scan_incomplete %}Coverage is incomplete. Check per_scan for warnings. {% else %}{% if paintedwolf.scan_has_findings %}The scan found issues. {% else %}The scan completed with no findings.{% endif %}{% endif %}{% endif %}{% endif %} {% if paintedwolf.scan_uncovered %}Check uncovered_roots for missing categories by folder.{% endif %} {% if paintedwolf.scan_read %}{% if paintedwolf.scan_active %}After completion, use{% else %}For details, use{% endif %} {{ paintedwolf.scan_read }}.{% endif %}"
+    },
+    "SCAN_WORKER_EVIDENCE": {
+      "category": "informational",
+      "emit": "banner",
+      "severity": "info",
+      "summary": "## Scan evidence\n{% if paintedwolf.scan_inspection_tools %}Read completed results by scan_ids with {{ paintedwolf.scan_inspection_tools }}.{% endif %}"
     },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",

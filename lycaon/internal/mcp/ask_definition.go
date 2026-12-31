@@ -10,14 +10,16 @@ import (
 
 func mcpDefinitionUnavailable(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: policycode.McpConsentStateUnavailable,
-		Data: map[string]any{"provider": providerID, "tool": toolName},
+		Code:        policycode.McpConsentStateUnavailable,
+		MCPServerID: providerID,
+		Data:        map[string]any{"provider": providerID, "tool": toolName},
 	}
 }
 
 func mcpDefinitionChanged(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: policycode.McpConsentStateUnavailable,
+		Code:        policycode.McpConsentStateUnavailable,
+		MCPServerID: providerID,
 		Data: map[string]any{
 			"provider": providerID,
 			"tool":     toolName,
@@ -28,7 +30,8 @@ func mcpDefinitionChanged(providerID, toolName string) *toolrejection.ToolReject
 
 func mcpToolRemoved(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: policycode.McpConsentStateUnavailable,
+		Code:        policycode.McpConsentStateUnavailable,
+		MCPServerID: providerID,
 		Data: map[string]any{
 			"provider": providerID,
 			"tool":     toolName,
@@ -39,7 +42,8 @@ func mcpToolRemoved(providerID, toolName string) *toolrejection.ToolReject {
 
 func askModeMCPReadOnlyReject(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: policycode.SessionAskModeActive,
+		Code:        policycode.SessionAskModeActive,
+		MCPServerID: providerID,
 		Data: map[string]any{
 			"tool":     QualifiedToolName(providerID, toolName),
 			"provider": providerID,
@@ -72,7 +76,7 @@ func (r *ToolCalls) verifyAskDefinition(ctx context.Context, scope CallScope, en
 	}
 	available, err := session.ListTools(ctx)
 	if err != nil {
-		r.Connections.evictDeadSession(scope, entry.ID, err)
+		r.Connections.evictDeadSession(scope, entry.ID, session, err)
 		return nil, err
 	}
 	for _, tool := range available {

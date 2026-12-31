@@ -561,6 +561,7 @@ func (m *gitBranchManager) PushRef(ctx context.Context, projectDir, remote, ref 
 	if code != 0 {
 		return fmt.Errorf("git push failed: %s", strings.TrimSpace(string(out)))
 	}
+	notifyRepoChange(ctx, dir, repochange.RefsChanged)
 	return nil
 }
 

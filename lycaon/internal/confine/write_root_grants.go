@@ -23,7 +23,10 @@ const (
 // outside the agent workspaces the engine manages there. The tree is a fact of
 // the install; the read-floor switch decides only whether reads of it are refused.
 func ControlPlaneTree(path string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	if p == "" || p == "." {
 		return false
 	}
@@ -75,7 +78,10 @@ func (c ControlPlane) Meets(p string) bool {
 // sessionScratch is the invocation's own scratch root; like the confinement floor,
 // the verdict leaves it to the invocation and still denies every other session's.
 func ControlPlanePathDenied(path string, write bool, sessionScratch, sessionOutput string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	if p == "." {
 		return false
 	}
@@ -118,18 +124,27 @@ func SessionScratchOwner(path string) (scratch, folderName string, ok bool) {
 
 // WithinSessionDirectory reports whether path lies in a session folder.
 func WithinSessionDirectory(path, directory string) bool {
-	p := filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	p := filepath.Clean(path)
 	return filepath.IsAbs(p) && withinCanonicalSessionDirectory(fspath.CanonicalPath(p), directory)
 }
 
 func withinCanonicalSessionDirectory(canonicalPath, directory string) bool {
-	root := filepath.Clean(strings.TrimSpace(directory))
+	if strings.TrimSpace(directory) == "" {
+		return false
+	}
+	root := filepath.Clean(directory)
 	return filepath.IsAbs(root) && PathAtOrUnder(canonicalPath, fspath.CanonicalPath(root))
 }
 
 // ControlPlaneReadDenied refuses active host reads outside managed workspaces.
 func ControlPlaneReadDenied(root string) bool {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." {
 		return false
 	}
@@ -139,7 +154,10 @@ func ControlPlaneReadDenied(root string) bool {
 // ControlPlaneWriteDenied refuses writes to active host inputs. The state tree
 // stays write-denied when the read floor is switched off.
 func ControlPlaneWriteDenied(root string) bool {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return false
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." {
 		return false
 	}
@@ -186,7 +204,10 @@ func GrantedWriteRootRefused(root string) (refused bool, code string) {
 
 // writeRootStructuralRefusal rejects malformed roots.
 func writeRootStructuralRefusal(root string) (cleaned, code string) {
-	p := filepath.Clean(strings.TrimSpace(root))
+	if strings.TrimSpace(root) == "" {
+		return "", WriteRootCodeNotAbsolute
+	}
+	p := filepath.Clean(root)
 	if p == "" || p == "." {
 		return "", WriteRootCodeNotAbsolute
 	}
