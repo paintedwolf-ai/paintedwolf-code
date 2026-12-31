@@ -317,17 +317,18 @@ func TestPauseWhileFirstWorkerIsRunningThenResumeStartsEachWorkerOnce(t *testing
 				return nil, errors.New("claim first worker failed")
 			}
 			// The first worker is now running in worker_jobs. Hold it open until
-			// Pause commits, then complete it while paused.
+			// Pause commits, then complete it using the test context (independent
+			// of waveCtx cancellation, like a real worker process).
 			close(firstStarted)
 			select {
 			case <-releaseFirst:
-			case <-dCtx.Done():
-				return nil, dCtx.Err()
+			case <-ctx.Done():
+				return nil, ctx.Err()
 			}
 			if settled, err := f.queue.Complete(ctx, claimed, result); err != nil || !settled {
 				return nil, errors.New("complete first worker after pause failed")
 			}
-			return rec.TopologyWorkers.GetUnit(dCtx, batchID, unitID)
+			return rec.TopologyWorkers.GetUnit(ctx, batchID, unitID)
 		}
 		return origDispatch(dCtx, batchID, unitID, result)
 	}
