@@ -94,8 +94,11 @@ func TestApprovalDecisionStampJoinsLaterToolRow(t *testing.T) {
 		t.Fatalf("checkpoint decision missing: %+v", messages)
 	}
 	decision := messages[0].ToolResult.CheckpointDecision
-	if decision.CheckpointID != final.CheckpointID || decision.Subject != "git status" {
-		t.Fatalf("checkpoint decision = %+v", decision)
+	if decision.CheckpointID != final.CheckpointID ||
+		decision.Kind != api.CheckpointKindToolApproval ||
+		decision.Status != api.CheckpointStatusApproved ||
+		decision.Subject != "git status" {
+		t.Fatalf("checkpoint decision = %+v, want approved tool_approval for %q", decision, final.CheckpointID)
 	}
 	var remaining int
 	testutil.FailErr(t, "count stamps", sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM checkpoint_decision_stamps`).Scan(&remaining))
