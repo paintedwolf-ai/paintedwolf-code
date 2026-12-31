@@ -31,6 +31,7 @@ func (s *SQLStore) ListCancellationRequestsByRunID(ctx context.Context, runID st
 }
 
 const defaultPendingOutcomePageLimit = 256
+
 // ListPendingOutcomes returns terminal or suspended jobs whose side effects are
 // unacknowledged. It paginates through all pages so unreadable jobs at the front
 // never hide later ones; the next pass begins at the front again so repaired

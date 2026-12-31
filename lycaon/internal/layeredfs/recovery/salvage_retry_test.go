@@ -38,7 +38,7 @@ func TestInterruptedWorkSurvivesUnreadableRecordAndRetry(t *testing.T) {
 	}
 	for file, want := range map[string]string{
 		record: "{",
-		filepath.Join(first.QuarantineDir, "backing", "unsealed"): "one",
+		filepath.Join(first.QuarantineDir, "backing", "unsealed"):  "one",
 		filepath.Join(second.QuarantineDir, "backing", "unsealed"): "two",
 	} {
 		got, err := os.ReadFile(file)

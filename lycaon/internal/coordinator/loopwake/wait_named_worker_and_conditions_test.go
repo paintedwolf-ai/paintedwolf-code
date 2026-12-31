@@ -86,8 +86,10 @@ func TestNamedWorkerWaitEndsOnRunningWorkerWakesLiveAndAfterRestart(t *testing.T
 				configure(loop, store)
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
-					Store:       store,
-					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) { return handle == "fixer" || handle == "reviewer", nil },
+					Store: store,
+					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) {
+						return handle == "fixer" || handle == "reviewer", nil
+					},
 				}))
 
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
@@ -242,8 +244,10 @@ func TestMixedUnscopedAndScopedConditionsMatchIndependently(t *testing.T) {
 
 				reg := tools.NewDefaultRegistry()
 				testutil.FailErr(t, "register wait", RegisterWaitTool(reg, loop.Subscriptions, WaitToolDeps{
-					Store:       store,
-					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) { return handle == "worker-a" || handle == "worker-b", nil },
+					Store: store,
+					WorkerKnown: func(_ context.Context, _, handle string) (bool, error) {
+						return handle == "worker-a" || handle == "worker-b", nil
+					},
 				}))
 				tctx := tools.ToolContext{Identity: tools.InvocationIdentity{
 					SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "wait-worker",
