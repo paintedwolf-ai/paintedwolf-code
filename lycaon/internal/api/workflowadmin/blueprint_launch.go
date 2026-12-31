@@ -12,7 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/plantasks"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/workerplan"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -43,6 +45,18 @@ func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.
 			s.responses.Fail(w, wire.ApiErrorCodeWorkflowRunNotFound, "workflow run not found")
 			return
 		}
+		var tasksErr *plantasks.GraphError
+		if errors.As(err, &tasksErr) {
+			details := map[string]any{"reason": tasksErr.Reason}
+			if tasksErr.Task != "" {
+				details["task"] = tasksErr.Task
+			}
+			if tasksErr.Other != "" {
+				details["other_task"] = tasksErr.Other
+			}
+			s.responses.FailDetails(w, wire.ApiErrorCodeHumanApprovalNotReady, details, tasksErr.Message())
+			return
+		}
 		if errors.Is(err, runstate.ErrHumanApprovalNotReady) {
 			s.responses.Fail(w, wire.ApiErrorCodeHumanApprovalNotReady, "human approval is not ready")
 			return
@@ -70,6 +84,7 @@ func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.
 	}
 	_ = rm.Blueprints.SyncBlueprintTranscript(r.Context(), projectID, out.Path, false)
 	response := *out
+	workerplan.PopulateBlueprintTasks(&response)
 	response.ContinuationID = continuationID
 	httpio.WriteJSON(w, http.StatusOK, response)
 }

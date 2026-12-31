@@ -12,11 +12,19 @@ import (
 // hold across every caller.
 var process = &hub{entries: make(map[string]*entry), byID: make(map[int]map[*entry]struct{})}
 
+type watcher interface {
+	add(path string) (int, fs.FileInfo, *descriptors.Lease, error)
+	remove(id int, lease *descriptors.Lease)
+	stop()
+	run(changed func(id int, gone bool))
+}
+
 type hub struct {
-	mu      sync.Mutex
-	limit   int
-	kernel  *kernel
-	entries map[string]*entry
+	mu         sync.Mutex
+	limit      int
+	newWatcher func() (watcher, error)
+	kernel     watcher
+	entries    map[string]*entry
 	// byID groups the entries that share a kernel registration: Linux gives
 	// two paths of one file the same one.
 	byID map[int]map[*entry]struct{}
@@ -73,7 +81,11 @@ func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error)
 
 func (h *hub) open(path string) (*entry, error) {
 	if h.kernel == nil {
-		k, err := newKernel()
+		open := h.newWatcher
+		if open == nil {
+			open = func() (watcher, error) { return newKernel() }
+		}
+		k, err := open()
 		if err != nil {
 			return nil, err
 		}
@@ -169,7 +181,7 @@ func (h *hub) release(s *Set, keep func(path string) bool) {
 // changed passes on one kernel notice. A path that is gone is dropped, so that
 // the caller's next Follow follows whatever has its name then. lostAll means that
 // the kernel dropped notices, so any path may have changed.
-func (h *hub) changed(from *kernel, id int, gone bool) {
+func (h *hub) changed(from watcher, id int, gone bool) {
 	type notice struct {
 		set  *Set
 		path string

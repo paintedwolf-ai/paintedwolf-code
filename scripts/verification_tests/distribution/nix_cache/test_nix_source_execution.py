@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.nix_cache import source_rehearsal
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 from scripts.nix_cache.source import describe_verified_source
 
 OUTPUT = "/nix/store/" + "0" * 32 + "-application"

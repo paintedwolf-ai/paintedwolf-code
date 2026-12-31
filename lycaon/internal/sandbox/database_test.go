@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -60,6 +61,26 @@ func TestDatabaseAuthorityRequiresBothLiveAndFrozenProfiles(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("both read-only profiles", func(t *testing.T) {
+		readOnly := base
+		readOnly.CommandEffects = read
+		b := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{readOnly})
+		b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+			return []sandbox.ToolProfile{readOnly}
+		})
+		ctx := sandbox.WithScopeTokens(sandbox.WithSessionID(t.Context(), "worker"), sandbox.ScopeTokens{Job: "job"})
+		frozen, _, err := toolprofiles.NewProfilePolicyEngine(b).FreezeCommandProfile(ctx, readOnly.ID)
+		testutil.FailErr(t, "freeze read-only profile", err)
+
+		key1, visible, writable := b.DatabaseAuthority(frozen, "worker", readOnly.ID)
+		key2, visible2, writable2 := b.DatabaseAuthority(frozen, "worker", readOnly.ID)
+		python := b.DatabasePythonAllowed(frozen, "worker", readOnly.ID)
+		if !visible || writable || key1 == "" || key1 != key2 || !visible2 || writable2 || !python {
+			t.Fatalf("read-only pair: key1=%q key2=%q visible=%v/%v writable=%v/%v python=%v",
+				key1, key2, visible, visible2, writable, writable2, python)
+		}
+	})
 }
 
 func TestDatabaseAuthorityRejectsForeignOrMissingListing(t *testing.T) {
@@ -92,5 +113,111 @@ func TestDatabaseAuthorityRejectsForeignOrMissingListing(t *testing.T) {
 		if (key != "") != trial.granted || read != trial.granted || write != trial.granted || python != trial.granted {
 			t.Errorf("%s: key=%q read=%v write=%v python=%v", trial.name, key, read, write, python)
 		}
+	}
+}
+
+func TestToolProfileSnapshotClonesAllMutableSlices(t *testing.T) {
+	wait := []string{"http_ready"}
+	watch := []string{"file_change"}
+	records := []recordrelations.Kind{recordrelations.SessionKind}
+	roots := []string{"r1"}
+	live := sandbox.ToolProfile{
+		ID:              "agent",
+		Tools:           map[string]bool{"command": true},
+		WaitConditions:  wait,
+		WatchConditions: watch,
+		Records:         records,
+		CommandScope:    recordrelations.CommandScopeRecords,
+		RootRelations:   roots,
+	}
+	b := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{live})
+	b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+		return []sandbox.ToolProfile{live}
+	})
+	ctx := sandbox.WithSessionID(t.Context(), "worker")
+	frozen, err := b.WithToolProfileSnapshot(ctx, live.ID)
+	testutil.FailErr(t, "freeze profile snapshot", err)
+
+	// Mutating the source slices in place must not alter the frozen snapshot.
+	wait[0] = "timer"
+	watch[0] = "timer"
+	records[0] = recordrelations.ReviewKind
+	roots[0] = "r2"
+
+	// Give the live profile full access so any withheld access must come from the frozen snapshot.
+	live = sandbox.ToolProfile{
+		ID:             "agent",
+		Tools:          map[string]bool{"command": true},
+		WaitConditions: []string{"http_ready"},
+		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.ReviewKind},
+		CommandScope:   recordrelations.CommandScopeRecords,
+		RootRelations:  []string{"r1", "r2"},
+	}
+	reach, ok := b.ProfileRecordsReach(frozen, "worker", live.ID, recordrelations.Topology{})
+	if !ok {
+		t.Fatal("ProfileRecordsReach returned ok=false")
+	}
+	if !reach.LoopbackProbe {
+		t.Fatal("mutated WaitConditions leaked into frozen snapshot")
+	}
+	if !reach.Kinds[recordrelations.SessionKind] || reach.Kinds[recordrelations.ReviewKind] {
+		t.Fatalf("mutated Records leaked into frozen snapshot: %+v", reach.Kinds)
+	}
+	if len(reach.RootRelations) != 1 || reach.RootRelations[0] != "r1" {
+		t.Fatalf("mutated RootRelations leaked into frozen snapshot: %+v", reach.RootRelations)
+	}
+}
+
+func TestProfileRecordsReachIntersectsReadinessAcrossCommandAndProbe(t *testing.T) {
+	extExec, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+	testutil.FailErr(t, "external exec effects", err)
+	byCommand := sandbox.ToolProfile{
+		ID:             "agent",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: extExec,
+	}
+	byProbe := sandbox.ToolProfile{
+		ID:             "agent",
+		Tools:          map[string]bool{"wait": true},
+		WaitConditions: []string{"http_ready"},
+	}
+	neither := sandbox.ToolProfile{
+		ID:    "agent",
+		Tools: map[string]bool{"read": true},
+	}
+
+	for _, tc := range []struct {
+		name        string
+		frozen      sandbox.ToolProfile
+		live        sandbox.ToolProfile
+		wantCmdExec bool
+		wantProbe   bool
+	}{
+		{"command_then_probe", byCommand, byProbe, false, true},
+		{"probe_then_command", byProbe, byCommand, false, true},
+		{"command_then_neither", byCommand, neither, false, false},
+		{"neither_then_probe", neither, byProbe, false, false},
+		{"command_then_command", byCommand, byCommand, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{tc.frozen})
+			current := tc.frozen
+			b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+				return []sandbox.ToolProfile{current}
+			})
+			ctx := sandbox.WithSessionID(t.Context(), "worker")
+			frozenCtx, err := b.WithToolProfileSnapshot(ctx, tc.frozen.ID)
+			testutil.FailErr(t, "freeze profile", err)
+			current = tc.live
+
+			reach, ok := b.ProfileRecordsReach(frozenCtx, "worker", tc.live.ID, recordrelations.Topology{})
+			if !ok {
+				t.Fatal("ProfileRecordsReach returned ok=false")
+			}
+			if reach.CommandExecution != tc.wantCmdExec || reach.LoopbackProbe != tc.wantProbe {
+				t.Fatalf("reach = {cmd:%v probe:%v}, want {cmd:%v probe:%v}",
+					reach.CommandExecution, reach.LoopbackProbe, tc.wantCmdExec, tc.wantProbe)
+			}
+		})
 	}
 }

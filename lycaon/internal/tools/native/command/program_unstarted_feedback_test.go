@@ -136,6 +136,52 @@ func TestReceiptStatesWhichStatementsBegan(t *testing.T) {
 			}
 		})
 	}
+
+	// Identical statement text in both arms must keep per-occurrence unit, span, and state.
+	for _, tc := range []struct {
+		name        string
+		source      string
+		firstState  string
+		secondState string
+	}{
+		{
+			name:        "repeated_arm_true",
+			source:      "if true; then\nx=1\nelse\nx=1\nfi",
+			firstState:  reached,
+			secondState: notStarted,
+		},
+		{
+			name:        "repeated_arm_false",
+			source:      "if false; then\nx=1\nelse\nx=1\nfi",
+			firstState:  notStarted,
+			secondState: reached,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newProgramFixture(t)
+			raw, err := f.call(t, t.Context(), tc.source)
+			testutil.FailErr(t, "call", err)
+			nodes := storedNodeSpans(t, f.Database, decodeOutcome(t, raw).ProgramID)
+
+			firstStart := strings.Index(tc.source, "x=1")
+			secondStart := strings.LastIndex(tc.source, "x=1")
+			if firstStart < 0 || secondStart <= firstStart {
+				t.Fatalf("expected two distinct x=1 spans in %q", tc.source)
+			}
+			wantFirst := storedNodeSpan{unit: "submitted", start: firstStart, end: firstStart + len("x=1"), state: tc.firstState}
+			wantSecond := storedNodeSpan{unit: "submitted", start: secondStart, end: secondStart + len("x=1"), state: tc.secondState}
+
+			var matched []storedNodeSpan
+			for _, n := range nodes {
+				if n.unit == "submitted" && n.start >= 0 && n.end <= len(tc.source) && tc.source[n.start:n.end] == "x=1" {
+					matched = append(matched, n)
+				}
+			}
+			if len(matched) != 2 || matched[0] != wantFirst || matched[1] != wantSecond {
+				t.Fatalf("x=1 node spans = %+v, want [%+v %+v] (all nodes: %+v)", matched, wantFirst, wantSecond, nodes)
+			}
+		})
+	}
 }
 
 // TestCommandsRunWhereverAWordExpands puts one command at each place whose
@@ -176,6 +222,30 @@ func TestCommandsRunWhereverAWordExpands(t *testing.T) {
 			t.Errorf("%q is not among the statements reached: %v", inner, got)
 		})
 	}
+}
+
+type storedNodeSpan struct {
+	unit  string
+	start int
+	end   int
+	state string
+}
+
+func storedNodeSpans(t *testing.T, database *db.Store, programID string) []storedNodeSpan {
+	t.Helper()
+	rows, err := database.QueryContext(t.Context(),
+		"SELECT source_unit_id, start_byte, end_byte, state FROM invocation_program_nodes WHERE program_id=? ORDER BY source_unit_id, start_byte, end_byte",
+		programID)
+	testutil.FailErr(t, "read node spans", err)
+	defer func() { _ = rows.Close() }()
+	var out []storedNodeSpan
+	for rows.Next() {
+		var n storedNodeSpan
+		testutil.FailErr(t, "scan node span", rows.Scan(&n.unit, &n.start, &n.end, &n.state))
+		out = append(out, n)
+	}
+	testutil.FailErr(t, "iterate node spans", rows.Err())
+	return out
 }
 
 // storedStates returns the state of each statement by its text. The text of an

@@ -30,6 +30,7 @@ from scripts.linux_release import (
     repository_withdrawal,
     rpm_metadata_rehearsal,
 )
+from scripts.linux_release.native_package_records import PACMAN_FIXTURE_CASES
 from scripts.linux_release.repository_validation import admit, check_bytes, selected_object
 from scripts.nix_cache import r2 as nix_r2
 from scripts.verification_tests.distribution.native_repository_fixtures import (
@@ -130,10 +131,16 @@ class RepositoryValidationTests(unittest.TestCase):
         self.refuses(rebind(receipt, directory), directory, "gpgv failed")
 
     def test_signed_rpm_metadata_binds_every_listed_metadata_object(self):
-        receipt, directory = generation("rpm-0.0.1", self.work / "primary")
-        [primary] = directory.glob("repodata/*-primary.xml.gz")
-        primary.write_bytes(primary.read_bytes() + b"changed")
-        self.refuses(rebind(receipt, directory), directory, "selected size")
+        native_tools("rpm", "rpmkeys", "gpg")
+        receipt, directory = generation("rpm-0.0.1", self.work / "unchanged")
+        admit(receipt, directory, self.catalog, True)
+        for kind in ("primary", "filelists", "other"):
+            with self.subTest(metadata=kind):
+                receipt, directory = generation("rpm-0.0.1", self.work / kind)
+                matches = list(directory.glob(f"repodata/*-{kind}.xml*"))
+                self.assertTrue(matches, f"fixture missing {kind} metadata object")
+                matches[0].write_bytes(matches[0].read_bytes() + b"changed")
+                self.refuses(rebind(receipt, directory), directory, "selected size|checksum")
         receipt, directory = generation("rpm-0.0.1", self.work / "repomd")
         metadata = directory / "repodata/repomd.xml"
         metadata.write_bytes(metadata.read_bytes().replace(b"<revision>", b"<revision>1"))
@@ -452,6 +459,46 @@ class PublishValidationAndIndexMatchingTests(unittest.TestCase):
         with patch.object(repository_validation, "verify"):
             repository_validation.admit(deb_w_empty, deb_w_dir, self.catalog, True)
 
+    def test_apt_admit_requires_packages_gz_to_decompress_to_packages(self):
+        deb_receipt, deb_dir = generation("deb-0.0.1", self.work / "deb-stale-gz")
+        packages_path = next(deb_dir.glob("dists/*/main/binary-*/Packages"))
+        gz_path = packages_path.with_name("Packages.gz")
+        stale_gz = gzip.compress(b"", mtime=0)
+        gz_path.write_bytes(stale_gz)
+        for algo in ("SHA256", "SHA512"):
+            by_hash = packages_path.parent / "by-hash" / algo
+            for stale in list(by_hash.iterdir()):
+                stale.unlink()
+        for path in (packages_path, gz_path):
+            raw = path.read_bytes()
+            for algo in ("SHA256", "SHA512"):
+                (packages_path.parent / "by-hash" / algo / hashlib.new(algo.lower(), raw).hexdigest()).write_bytes(raw)
+        release_path = next(deb_dir.glob("dists/*/Release"))
+        dist_dir = release_path.parent
+        lines = []
+        in_sha256 = False
+        for line in release_path.read_text().splitlines():
+            if line.startswith("SHA256:"):
+                in_sha256 = True
+                lines.append(line)
+                for rel in sorted(
+                    p.relative_to(dist_dir).as_posix()
+                    for p in dist_dir.rglob("*")
+                    if p.is_file() and p.name in {"Packages", "Packages.gz"}
+                ):
+                    raw = (dist_dir / rel).read_bytes()
+                    lines.append(f" {hashlib.sha256(raw).hexdigest()} {len(raw)} {rel}")
+                continue
+            if in_sha256 and line.startswith(" "):
+                continue
+            in_sha256 = False
+            lines.append(line)
+        release_path.write_text("\n".join(lines) + "\n")
+        tampered = rebind(deb_receipt, deb_dir)
+        with patch.object(repository_validation, "verify"):
+            with self.assertRaisesRegex(ValueError, "Packages\\.gz"):
+                repository_validation.admit(tampered, deb_dir, self.catalog, True)
+
     def test_rpm_admit_requires_indexed_packages_to_match_manifest_and_allows_empty_withdrawal(self):
         # Empty primary.xml.gz beside non-empty receipt["packages"] must be refused.
         rpm_receipt, rpm_dir = generation("rpm-0.0.1", self.work / "rpm-empty-primary")
@@ -687,6 +734,7 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             ):
                 with self.assertRaises(repository_installation.PackageManagerRefusal) as ctx:
                     repository_installation.apt(work / "apt-root", "https://example.invalid/deb", None, catalog, "pkg", "0.0.1")
+            self.assertEqual(ctx.exception.reason, "signature_refused")
             self.assertIn("NO_PUBKEY", ctx.exception.detail)
             self.assertIn("NO_PUBKEY", str(ctx.exception))
 
@@ -707,20 +755,45 @@ class NegativeCaseAndRehearsalGuardTests(unittest.TestCase):
             ):
                 with self.assertRaises(repository_installation.PackageManagerRefusal) as ctx:
                     repository_installation.dnf(work / "dnf-root", "https://example.invalid/mirrorlist", None, catalog, "pkg", "0.0.1")
+            self.assertEqual(ctx.exception.reason, "signature_refused")
             self.assertIn("Bad GPG signature", ctx.exception.detail)
             self.assertIn("Bad GPG signature", str(ctx.exception))
+
+        with self.subTest(case="rehearsal_refusal_requires_typed_reason"):
+            from scripts.release_assembly.refusal import RefusalError, require_refusal
+
+            detail = require_refusal(
+                lambda: (_ for _ in ()).throw(RefusalError("signature_refused", "bad sig")),
+                label="typed",
+                expected="signature_refused",
+            )
+            self.assertEqual(detail, "bad sig")
+            with self.assertRaises(ValueError):
+                require_refusal(
+                    lambda: (_ for _ in ()).throw(ValueError("signature_refused in untyped message")),
+                    label="untyped",
+                    expected="signature_refused",
+                )
+            with self.assertRaises(RefusalError):
+                require_refusal(
+                    lambda: (_ for _ in ()).throw(RefusalError("other_reason", "different")),
+                    label="wrong reason",
+                    expected="signature_refused",
+                )
 
     def test_repository_remote_refuses_receipt_without_required_cases_and_generations(self):
         complete_receipt = {
             "format_version": 1,
             "rehearsal": True,
             "application_qualified": False,
-            "cases": ["native-makepkg"],
+            "cases": [*PACMAN_FIXTURE_CASES],
             "generations": [{"version": "0.0.1"}],
         }
         bad_receipts = [
             ("missing_format_version", {k: v for k, v in complete_receipt.items() if k != "format_version"}),
             ("missing_cases", {k: v for k, v in complete_receipt.items() if k != "cases"}),
+            ("first_case_only", {**complete_receipt, "cases": ["native-makepkg"]}),
+            ("last_case_absent", {**complete_receipt, "cases": complete_receipt["cases"][:-1]}),
             ("missing_generations", {k: v for k, v in complete_receipt.items() if k != "generations"}),
             ("bool_format_version", {**complete_receipt, "format_version": True}),
             ("float_format_version", {**complete_receipt, "format_version": 1.0}),

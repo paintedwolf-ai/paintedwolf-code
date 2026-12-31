@@ -100,6 +100,14 @@ func TestScopedReadersShareOneParse(t *testing.T) {
 			if parses.Load() != 1 || !reflect.DeepEqual(cold, out) || !reflect.DeepEqual(cold.Definitions, defs) || borrowed.Definitions[0].Name != "private" {
 				t.Fatalf("lost projection or repeated parse (%d): %+v, %+v", parses.Load(), defs, out)
 			}
+			// Mutating the borrowed tags copy must not corrupt cached tags for subsequent callers.
+			out.Tags[0].Name = "mutated"
+			out.Definitions[0].Name = "mutated"
+			again, againErr := borrowedTags(ctx, "sample.go", src)
+			testutil.FailErr(t, "re-borrow tags after mutation", againErr)
+			if !reflect.DeepEqual(cold, again) {
+				t.Fatalf("mutating borrowedTags corrupted cached tags: got %+v, want %+v", again, cold)
+			}
 			requireDrained(t, ctx)
 		})
 	}

@@ -90,6 +90,9 @@ func newKeptRoom(ctx context.Context, admission KeptAdmission, published bool) (
 // Grow makes room for present bytes. Room reserved ahead of bytes comes only
 // from free room; kept output is released only for bytes that are already
 // present.
+// Probe checks that room admission is available without reserving bytes.
+func (r *Room) Probe() error { return r.admit(0, r.reserve) }
+
 func (r *Room) Grow(bytes int64) error {
 	if bytes <= r.reserved {
 		return nil

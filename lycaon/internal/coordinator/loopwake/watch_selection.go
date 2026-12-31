@@ -36,11 +36,6 @@ func (l *WaitSubscriptions) WatchStore() *watch.Store {
 	return l.watchStore
 }
 
-// BreakSleep clears the runtime sleep projection for a session.
-func (l *Waits) BreakSleep(ctx context.Context, sessionID, reason string, preserveDeadline bool) {
-	l.breakSleep(ctx, sessionID, reason, preserveDeadline)
-}
-
 // NotifyWatchLeaseResolved records the settled watch winner and wakes the coordinator turn.
 func (l *WaitDeliveries) NotifyWatchLeaseResolved(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition) {
 	if l == nil {
@@ -52,7 +47,7 @@ func (l *WaitDeliveries) NotifyWatchLeaseResolved(ctx context.Context, sessionID
 	}
 	l.rememberWaitDelivery(ctx, sessionID, "", leaseID, winner, activity)
 	if l.Subscriptions != nil {
-		l.Subscriptions.Waits.breakSleep(ctx, sessionID, winner.Kind, false)
+		l.Subscriptions.Waits.BreakSleep(ctx, sessionID, winner.Kind, false)
 	}
 	l.runWaitResumeAsync(ctx, sessionID)
 }
@@ -176,7 +171,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 					Deadline:      until,
 					UntilComplete: request.UntilComplete,
 					Conditions:    request.Conditions,
-					LoopbackPorts: append([]uint16(nil), tctx.Local.LoopbackConnectPorts...),
+					LoopbackPorts: request.probePorts,
 					Reason:        request.Reason,
 				},
 			})

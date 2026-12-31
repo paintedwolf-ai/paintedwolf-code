@@ -10,30 +10,48 @@ func TestRootDependentsDigestCanonicalAndSensitiveToEveryCategory(t *testing.T) 
 	base := RootDependents{
 		Workers: []RootDependentWorker{
 			{JobID: "job-1", SessionID: "sess-1", Status: api.WorkerStatusRunning},
+			{JobID: "job-2", SessionID: "sess-2", Status: api.WorkerStatusRunning},
 		},
 		Overlays: []RootDependentOverlay{
 			{OverlayID: "ov-1", JobID: "job-1", SessionID: "sess-1"},
+			{OverlayID: "ov-2", JobID: "job-2", SessionID: "sess-2"},
 		},
 		Sessions: []RootDependentSession{
 			{SessionID: "sess-1", Status: api.SessionStatusBusy},
+			{SessionID: "sess-2", Status: api.SessionStatusIdle},
 		},
 		Documents: []RootDependentDocument{
 			{DocumentID: "doc-1", Path: "src/main.go"},
+			{DocumentID: "doc-2", Path: "src/util.go"},
 		},
 		BackgroundProcesses: []RootDependentBackgroundProcess{
 			{Handle: "bg-1", ProcessID: "bg-1", SessionID: "sess-1", Command: "sleep 30"},
+			{Handle: "bg-2", ProcessID: "bg-2", SessionID: "sess-2", Command: "sleep 60"},
 		},
 	}
 
 	reordered := RootDependents{
 		Workers: []RootDependentWorker{
-			{JobID: "job-1", SessionID: "sess-1", Status: api.WorkerStatusRunning},
-			{JobID: "job-1", SessionID: "sess-1", Status: api.WorkerStatusRunning},
+			base.Workers[1],
+			base.Workers[0],
+			base.Workers[0],
 		},
-		Overlays:            append([]RootDependentOverlay(nil), base.Overlays...),
-		Sessions:            append([]RootDependentSession(nil), base.Sessions...),
-		Documents:           append([]RootDependentDocument(nil), base.Documents...),
-		BackgroundProcesses: append([]RootDependentBackgroundProcess(nil), base.BackgroundProcesses...),
+		Overlays: []RootDependentOverlay{
+			base.Overlays[1],
+			base.Overlays[0],
+		},
+		Sessions: []RootDependentSession{
+			base.Sessions[1],
+			base.Sessions[0],
+		},
+		Documents: []RootDependentDocument{
+			base.Documents[1],
+			base.Documents[0],
+		},
+		BackgroundProcesses: []RootDependentBackgroundProcess{
+			base.BackgroundProcesses[1],
+			base.BackgroundProcesses[0],
+		},
 	}
 
 	baseDigest, err := base.Digest()

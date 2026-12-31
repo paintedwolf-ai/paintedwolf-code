@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -94,7 +95,7 @@ func sessionListScope(q store.SummaryQuery) string {
 		pinned = fmt.Sprintf("%t", *q.Pinned)
 	}
 	return pagecursor.Scope(strings.TrimSpace(q.ProjectID), fmt.Sprintf("%t", q.Archived), pinned,
-		strings.ToLower(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
+		db.TitleFold(strings.TrimSpace(q.TitleQuery)), string(q.Sort), string(q.Order))
 }
 
 // SetArchived changes session list membership.
@@ -231,30 +232,22 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 			return fmt.Errorf("dispose session workers: %w", err)
 		}
 	}
-	if err := m.DisposeRuntime(ctx, id); err != nil {
-		return fmt.Errorf("dispose session runtime: %w", err)
+	if err := m.disposeTree(ctx, deleteSet, func() {}); err != nil {
+		return err
 	}
 	if m.settlements != nil {
 		if err := m.settlements.StopSettlements(ctx, deleteSet); err != nil {
 			return fmt.Errorf("stop unfinished file changes: %w", err)
 		}
 	}
-	if m.queue != nil {
-		m.queue.Clear(id)
-	}
 	checkpointStore, checkpointErr := m.Captures.ForSession(ctx, id)
 	if errors.Is(checkpointErr, checkpointcontrol.ErrCheckpointRootUnset) {
 		checkpointErr = nil
 	}
-	if err := m.sessionStore.Delete(ctx, id); errors.Is(err, workerrecords.ErrRoundUnsettled) {
+	if err := m.deleteStoredTree(ctx, id, deleteSet); errors.Is(err, workerrecords.ErrRoundUnsettled) {
 		return errors.Join(ErrSessionBusy, err)
 	} else if err != nil {
 		return err
-	}
-	if m.resources != nil {
-		if err := m.resources.ForgetDisposed(resourcelifecycle.SessionScope(id)); err != nil {
-			slog.WarnContext(ctx, "forget deleted session resource scope", "session_id", id, "error", err)
-		}
 	}
 	if checkpointErr == nil && checkpointStore != nil {
 		checkpointErr = m.Captures.Capture.DropSession(ctx, checkpointStore, id)
@@ -262,8 +255,7 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	if checkpointErr != nil {
 		slog.WarnContext(ctx, "remove deleted session checkpoints", "session_id", id, "error", checkpointErr)
 	}
-	m.removeScratch(ctx, scratchNames)
-	m.Gate.Forget(id)
+	m.forgetTree(ctx, deleteSet, scratchNames)
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)
 	}
@@ -272,6 +264,53 @@ func (m *Service) DeleteWithOptions(ctx context.Context, id string, opts DeleteO
 	}
 	if m.events != nil {
 		m.events.PublishAttention(ctx)
+	}
+	return nil
+}
+
+// disposeTree ends the runtime of every session of a tree that is being deleted,
+// while the sessions can still be read. disposed is called after each one.
+func (m *Service) disposeTree(ctx context.Context, tree []string, disposed func()) error {
+	for _, id := range tree {
+		if err := m.DisposeRuntime(ctx, id); err != nil {
+			return fmt.Errorf("dispose session runtime: %w", err)
+		}
+		disposed()
+	}
+	return nil
+}
+
+// forgetTree drops what the host still holds of sessions that are gone.
+func (m *Service) forgetTree(ctx context.Context, tree, scratchNames []string) {
+	m.removeScratch(ctx, scratchNames)
+	for _, id := range tree {
+		if m.resources != nil {
+			if err := m.resources.ForgetDisposed(resourcelifecycle.SessionScope(id)); err != nil {
+				slog.WarnContext(ctx, "forget deleted session resource scope", "session_id", id, "error", err)
+			}
+		}
+		m.Gate.Forget(id)
+	}
+}
+
+// deleteStoredTree releases command history only after the tree is gone.
+// A finished worker's runtime may have been disposed long before its parent.
+func (m *Service) deleteStoredTree(ctx context.Context, id string, deleteSet []string) error {
+	if m.queue != nil {
+		for _, sessionID := range deleteSet {
+			m.queue.Clear(sessionID)
+		}
+	}
+	if err := m.sessionStore.Delete(ctx, id); err != nil {
+		return err
+	}
+	if m.processes != nil {
+		reason := bgprocess.TerminationReasonFromContext(ctx, bgprocess.TerminationChatDeleted)
+		for _, sessionID := range deleteSet {
+			if err := m.processes.Lifecycle.DisposeSession(ctx, sessionID, reason); err != nil {
+				slog.WarnContext(ctx, "release deleted chat output", "session_id", sessionID, "error", err)
+			}
+		}
 	}
 	return nil
 }

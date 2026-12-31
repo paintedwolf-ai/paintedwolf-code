@@ -3,12 +3,14 @@ package survey
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEncodeRepoResponseFitsSnapshotAsValidJSON(t *testing.T) {
@@ -30,7 +32,8 @@ func TestEncodeRepoResponseFitsSnapshotAsValidJSON(t *testing.T) {
 		}
 	}
 
-	originalCount := len(resp.Snapshot)
+	original := slices.Clone(resp.Snapshot)
+	originalCount := len(original)
 	out, err := capRepoResponse(&resp)
 	testutil.FailErr(t, "encode repo response", err)
 	if len(out) > surveyRepoMaxResponseBytes {
@@ -47,6 +50,9 @@ func TestEncodeRepoResponseFitsSnapshotAsValidJSON(t *testing.T) {
 	if len(decoded.Snapshot) == 0 || len(decoded.Snapshot) >= originalCount {
 		t.Fatalf("snapshot size = %d want a non-empty fitted prefix", len(decoded.Snapshot))
 	}
+	if !slices.Equal(decoded.Snapshot, original[:len(decoded.Snapshot)]) {
+		t.Fatalf("decoded snapshot is not the ordered prefix of original entries")
+	}
 	capture := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "p"},
 		Source: tools.InvocationSource{ActiveRootID: "r",
@@ -57,5 +63,10 @@ func TestEncodeRepoResponseFitsSnapshotAsValidJSON(t *testing.T) {
 	if capture.Effects.Out.SourceContext == nil || len(capture.Effects.Out.SourceContext.Locations) != len(decoded.Snapshot) {
 		t.Fatalf("fitted survey sources = %+v", capture.Effects.Out.SourceContext)
 	}
-
+	for i, loc := range capture.Effects.Out.SourceContext.Locations {
+		want := original[i]
+		if loc.ProjectID != "p" || loc.RootID != "r" || loc.Path != want.Path || loc.EntryKind != api.NavigationEntryKindFile {
+			t.Fatalf("location[%d] = %+v, want project=p root=r path=%q kind=%q", i, loc, want.Path, api.NavigationEntryKindFile)
+		}
+	}
 }

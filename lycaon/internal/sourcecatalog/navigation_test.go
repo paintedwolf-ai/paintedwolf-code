@@ -68,6 +68,14 @@ func TestPinnedNavigationsDoNotBlockStructuralOrProjectionWrites(t *testing.T) {
 			t.Fatalf("pinned snapshot changed after publication: %v", err)
 		}
 	}
+	fresh, err := catalog.Directories.OpenNavigation(ctx, "project", root)
+	testutil.FailErr(t, "open fresh navigation after publication", err)
+	t.Cleanup(func() { testutil.FailErr(t, "release fresh navigation", fresh.Close()) })
+	entry, err := fresh.Entry(ctx, "new/b.txt")
+	testutil.FailErr(t, "fresh navigation sees published entry", err)
+	if entry.Path != "new/b.txt" {
+		t.Fatalf("fresh navigation entry = %+v, want new/b.txt", entry)
+	}
 	overlay, err := catalog.Directories.NewTreeOverlay(ctx, "project", root)
 	testutil.FailErr(t, "create projection while navigations are pinned", err)
 	defer overlay.Close()

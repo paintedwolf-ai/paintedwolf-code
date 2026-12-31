@@ -4,6 +4,8 @@ package workflow
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -12,6 +14,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func TestPersistReloadIntegration(t *testing.T) {
@@ -125,5 +128,27 @@ phases:
 	}
 	if !foundBefore {
 		t.Fatal("expected project scope before second list")
+	}
+	// Modify the persisted project workflow on disk and verify a second ListResolved reflects it.
+	diskPath := filepath.Join(projectDir, workflowcomposition.ProjectWorkflowOverlayPath("hotfix"))
+	rawDisk, err := os.ReadFile(diskPath)
+	testutil.FailErr(t, "read persisted hotfix", err)
+	var onDisk map[string]any
+	testutil.FailErr(t, "decode persisted hotfix", yaml.Unmarshal(rawDisk, &onDisk))
+	onDisk["description"] = "Updated on disk"
+	updatedDisk, err := yaml.Marshal(onDisk)
+	testutil.FailErr(t, "encode changed hotfix", err)
+	testutil.FailErr(t, "rewrite persisted hotfix", os.WriteFile(diskPath, updatedDisk, 0o600))
+
+	after, err := workflowcatalog.Resolver{SessionStore: store, ProjectTierApplies: func(context.Context, string) bool { return true }}.ListResolved(context.Background(), projectDir, "")
+	testutil.FailErr(t, "second ListResolved", err)
+	foundUpdated := false
+	for _, s := range after {
+		if s.ID == "hotfix" && s.Scope == api.WorkflowScopeProject && s.Description == "Updated on disk" {
+			foundUpdated = true
+		}
+	}
+	if !foundUpdated {
+		t.Fatalf("second ListResolved did not reflect disk change: %+v", after)
 	}
 }

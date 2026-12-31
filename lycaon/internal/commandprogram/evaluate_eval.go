@@ -25,12 +25,27 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 	defer run.close(ctx)
 	source := strings.Join(fields.Values()[1:], " ")
 	sum := sha256.Sum256([]byte(source))
-	unitID := "eval:" + hex.EncodeToString(sum[:])
+	sig, err := f.sourceText(ctx, run, s, "eval:"+hex.EncodeToString(sum[:]), source, "eval")
+	if !run.settled {
+		result := ordinaryResult(f.state.control.Status())
+		if stop, ok := f.state.latch.Stop(); ok {
+			result = stop.Result
+		}
+		run.settle(ctx, result, err)
+	}
+	return sig, err
+}
+
+// sourceText parses text as a source unit of its own and runs it in this frame
+// under run, which it settles only when the text is refused. command names the
+// builtin that brought the text.
+func (f *frame) sourceText(ctx context.Context, run *childRun, s commandsurface.Statement, unitID, source, command string) (signal, error) {
+	sum := sha256.Sum256([]byte(source))
 	parsed, err := commandsurface.ParseAdmitted(ctx, f.e.ports.Memory, []byte(source), commandsurface.ParseOptions{
 		SourceName: unitID, Sourced: true, Version: toolcontract.LanguageVersion, CatalogDigest: run.inv.CatalogDigest,
 	})
 	if err != nil {
-		return signal{}, f.sourceRefusal(ctx, run, s, "eval", err)
+		return signal{}, f.sourceRefusal(ctx, run, s, command, err)
 	}
 	lease, err := parsed.SnapshotWithMemory(ctx, f.e.ports.Memory)
 	_ = parsed.Close()
@@ -39,7 +54,7 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 		return signal{}, f.stateRefusal(ctx, s.SyntaxLocation, err)
 	}
 	defer func() { _ = lease.Close() }()
-	if err := preflight(lease.Plan.Statements, f.e.ports, f.state.dispatch.Files()); err != nil {
+	if err := preflight(lease.Plan.Statements, f.e.ports.sourced(), f.state.dispatch.Files()); err != nil {
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		if errors.As(err, &refusal) {
@@ -59,11 +74,5 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 	g := *f
 	g.parent, g.unit, g.sources = run.inv, unitID, f.sources+1
 	g.parent.SourceUnitID = unitID
-	sig, err := g.statements(ctx, lease.Plan.Statements)
-	result := ordinaryResult(f.state.control.Status())
-	if stop, ok := f.state.latch.Stop(); ok {
-		result = stop.Result
-	}
-	run.settle(ctx, result, err)
-	return sig, err
+	return g.statements(ctx, lease.Plan.Statements)
 }

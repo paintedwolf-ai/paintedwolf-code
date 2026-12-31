@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -65,14 +66,14 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 		)
 	}()
 
-	<-snapshotTaken
+	testutil.AwaitClosed(t, "reconcile took initial retention snapshot", snapshotTaken)
 	// Reconcile has taken its initial snapshot (which does not include
 	// inFlightID) and must block on the preparation guard before settling or
 	// removing inFlightID.
 	select {
 	case <-reconcileDone:
 		t.Fatal("reconcile completed before preparation guard released")
-	default:
+	case <-time.After(25 * time.Millisecond):
 	}
 
 	// Publish durable retention before releasing the preparation guard.
@@ -81,7 +82,7 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 	mu.Unlock()
 	releasePrep()
 
-	<-reconcileDone
+	testutil.AwaitClosed(t, "reconcile completed after preparation guard released", reconcileDone)
 	testutil.FailErr(t, "ReconcileStaleSandboxes", reconcileErr)
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1 (only stale candidate)", removed)

@@ -258,10 +258,12 @@ describe("composer-attachments", () => {
   });
 
   it("counts a video against the image slots its frame sheet takes, and bounds its bytes", () => {
-    Array.from({ length: 4 }, (_, i): ComposerPendingAttachment => ({
+    const existing = Array.from({ length: 4 }, (_, i): ComposerPendingAttachment => ({
       id: String(i), kind: i === 0 ? "video" : "image", name: "x", mime: "image/png", blobId: "b", byteLength: 1,
     }));
     expect(byteAttachmentIntakeReject([], 1024, "video/webm")).toBeNull();
+    expect(byteAttachmentIntakeReject(existing, 1024, "video/webm")).not.toBeNull();
+    expect(byteAttachmentIntakeReject([], 1024 * 1024 * 1024, "video/webm")).not.toBeNull();
   });
 
   it("uploads media under a root rather than referencing it", () => {

@@ -123,6 +123,7 @@ type call struct {
 	lifecycle sync.Mutex
 	settled   *Settled
 	settledAt time.Time
+	reported  bool
 }
 
 type sessionState struct {
@@ -369,6 +370,22 @@ func (r *Registry) discard(sessionID string, c *call) {
 }
 
 // pruneLocked evicts the oldest settled results past the retention bound.
+// MarkReported records that a settled held call's completion report has been
+// durably persisted, allowing bounded pruning of older settled entries.
+func (r *Registry) MarkReported(sessionID, handle string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.lookupLocked(sessionID, handle)
+	if c == nil || c.settled == nil {
+		return
+	}
+	c.reported = true
+	r.pruneLocked(strings.TrimSpace(sessionID))
+}
+
 func (r *Registry) pruneLocked(sessionID string) {
 	state := r.sessions[sessionID]
 	if state == nil {
@@ -376,7 +393,7 @@ func (r *Registry) pruneLocked(sessionID string) {
 	}
 	var settled []*call
 	for _, c := range state.calls {
-		if c.held && c.settled != nil {
+		if c.held && c.settled != nil && (r.onSettle == nil || c.reported) {
 			settled = append(settled, c)
 		}
 	}

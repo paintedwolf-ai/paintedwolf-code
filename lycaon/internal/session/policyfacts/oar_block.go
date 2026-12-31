@@ -220,7 +220,8 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	if ingestion.IsMCPToolName(tool) && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
-	ObserveConfine(gc, raised.RunningCommand, raised.Confine)
+	gc.Execution.CheckUnverifiable = raised.HasCode(policycode.VerifyUnverifiable)
+	ObserveConfine(gc, raised.Confine)
 	if ref := raised.SystemRefusal; ref != nil {
 		gc.PutRejectData(policycode.SystemPathRefused.String(), ref.Facts())
 	}

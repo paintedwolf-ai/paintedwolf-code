@@ -600,8 +600,10 @@ type SpawnChildRequest struct {
 	AgentType string   `json:"agent_type"`
 	Prompt    string   `json:"prompt"`
 	Files     []string `json:"files,omitempty"`
-	// WorkerJobID identifies the worker run associated with the initial assignment row.
+	// WorkerJobID is the job that asks for the chat. Asking again for the same job finds the same chat.
 	WorkerJobID string `json:"-"`
+	// Copied says that Prompt holds text the coordinator copied rather than wrote.
+	Copied bool `json:"-"`
 }
 
 type ToolResultUiVisibility string

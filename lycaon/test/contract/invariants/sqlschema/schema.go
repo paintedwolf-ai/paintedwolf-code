@@ -24,6 +24,7 @@ var schemaRules = []invariants.Invariant{
 	{Name: "record-stamps-are-never-domain-time", Claim: "Domain chronology comes from event timestamps rather than record or file update stamps.", Anchors: []invariants.Anchor{schema}, Exempt: stampAgedCaches, Check: recordStampsAreNeverDomainTime},
 	{Name: "no-inline-ddl-in-internal-db", Claim: "Schema definitions live in migrations and schema files outside Go code.", Anchors: []invariants.Anchor{schema}, Exempt: []invariants.Exemption{
 		{Call: "check", Finding: "violation", Key: "internal/db/migrations/authority_kinds.go", Reason: "a registered migration step that rebuilds chat_grants with re-encoded authority rows"},
+		{Call: "check", Finding: "violation", Key: "internal/db/migrations/recovery_format.go", Reason: "a registered migration step that renames checkpoint_decision_stamps_new after retiring released columns"},
 		{Call: "check", Finding: "violation", Key: "internal/db/migrations/retire.go", Reason: "a registered migration step; migrations are where a released schema changes"},
 	}, Check: noInlineDDLInInternalDB},
 	{Name: "person-columns-are-keyed-constrained-and-indexed", Claim: "Person columns have foreign keys and leading indexes and constrain nullable references.", Anchors: []invariants.Anchor{schema}, Check: personColumnsAreKeyedConstrainedAndIndexed},
@@ -53,6 +54,9 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 	for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
 		for _, match := range statements.FindAllIndex(f.Bytes(), -1) {
 			pos := r.Go().Fset.File(f.Syntax().Pos()).Pos(match[0])
+			if inComment(f.Syntax(), pos) {
+				continue
+			}
 			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
@@ -62,6 +66,12 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), invariants.ID{Call: "check", Finding: "violation", Key: file}, "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
+}
+
+func inComment(file *ast.File, pos token.Pos) bool {
+	return slices.ContainsFunc(file.Comments, func(group *ast.CommentGroup) bool {
+		return group.Pos() <= pos && pos < group.End()
+	})
 }
 
 // Events for durable entities are enqueued in Go, inside the transaction

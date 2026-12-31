@@ -25,6 +25,7 @@ const (
 	WorkerResultAccounted   WorkerResultDisposition = "accounted"
 	WorkerResultOpen        WorkerResultDisposition = "open"
 	WorkerResultLanded      WorkerResultDisposition = "landed"
+	WorkerResultUndone      WorkerResultDisposition = "undone"
 	WorkerResultRejected    WorkerResultDisposition = "rejected"
 	WorkerResultShelved     WorkerResultDisposition = "shelved"
 )
@@ -39,30 +40,11 @@ const (
 	WorkerMessageSenderHost        WorkerMessageSenderRole = "host"
 )
 
-// WorkerMessageReadState describes whether a message's complete body reached its recipient's model.
-type WorkerMessageReadState string
+// WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
+type WorkerMessageBlockReason string
 
 const (
-	WorkerMessageReadStateRead   WorkerMessageReadState = "read"
-	WorkerMessageReadStateUnread WorkerMessageReadState = "unread"
-)
-
-// WorkerReplyState describes the lifecycle state of a message's reply request.
-type WorkerReplyState string
-
-const (
-	WorkerReplyStateWaiting  WorkerReplyState = "waiting"
-	WorkerReplyStateAnswered WorkerReplyState = "answered"
-	WorkerReplyStateEnded    WorkerReplyState = "ended"
-)
-
-// WorkerRoundStartedBy names what caused a worker round to start.
-type WorkerRoundStartedBy string
-
-const (
-	WorkerRoundStartedByDispatch     WorkerRoundStartedBy = "dispatch"
-	WorkerRoundStartedByInstruction  WorkerRoundStartedBy = "instruction"
-	WorkerRoundStartedByContinuation WorkerRoundStartedBy = "continuation"
+	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
 )
 
 // WorkerResultProvenance names the host-recorded origin of a worker result.

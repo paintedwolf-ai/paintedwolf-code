@@ -19,7 +19,7 @@ describe("package-source observations", () => {
     expect(screen.getByTestId("updates-database-version").textContent).toContain("1.1.0-1");
     expect(screen.getByTestId("updates-database-owner").textContent).toContain("painted-wolf-code");
     expect(screen.getByTestId("updates-current-version").textContent).toBe("Version 1.0.2");
-    expect(screen.getByTestId("updates-package-source").textContent).toContain("suite: preview");
+    expect(screen.getByTestId("updates-package-source").textContent).toContain("Source: Painted Wolf Code; suite: preview.");
     expect(screen.getByTestId("updates-source-priority").textContent).toContain("700");
     expect(screen.getByTestId("updates-package-upgrade").textContent).toContain("Upstream version 1.1.0");
     expect(screen.queryByTestId("updates-install")).toBeNull();
@@ -28,6 +28,8 @@ describe("package-source observations", () => {
   it("reports held packages without suggesting that a cached candidate is installable", async () => {
     renderSource({ availability: "blocked", reason: "held", held: true });
     await screen.findByTestId("updates-source-reason");
+    expect(screen.queryByTestId("updates-source-candidate")).toBeNull();
+    expect(screen.queryByTestId("updates-install")).toBeNull();
     expect(screen.queryByTestId("updates-up-to-date")).toBeNull();
   });
   it("keeps DNF transaction policy unknown even when its query returns a candidate", async () => {
@@ -37,6 +39,7 @@ describe("package-source observations", () => {
     render(() => <UpdatesSettingsPanel updateService={updateServiceFixture({ getState: async () => state })} />);
     await screen.findByTestId("updates-source-reason");
     expect(screen.getByTestId("updates-source-candidate").textContent).toContain(dnfCandidateFixture.candidate.version);
+    expect(screen.getByTestId("updates-package-source").textContent).toContain("painted-wolf-code-stable");
     expect(screen.queryByTestId("updates-database-owner")).toBeNull();
   });
   it("reports a failed fresh source check without a stale candidate", async () => {
@@ -94,10 +97,29 @@ describe("package-source observations", () => {
     expect(screen.queryByTestId("updates-source-candidate")).toBeNull();
     expect(screen.queryByTestId("updates-install")).toBeNull();
   });
+  it("renders a distinct non-empty message for each source reason", async () => {
+    const reasons: Array<NonNullable<PackageSourceFacts["reason"]>> = [
+      "held",
+      "policy_unobserved",
+      "query_failed",
+      "unsupported_owner",
+      "owner_changed",
+    ];
+    const messages: string[] = [];
+    for (const reason of reasons) {
+      cleanup();
+      renderSource({ availability: "blocked", reason });
+      const text = (await screen.findByTestId("updates-source-reason")).textContent?.trim() ?? "";
+      expect(text.length).toBeGreaterThan(0);
+      messages.push(text);
+    }
+    expect(new Set(messages).size).toBe(reasons.length);
+  });
   it("keeps an absent repository identity or suite unknown", async () => {
     renderSource({ availability: "candidate_found", candidate: { version: "1.2.0", architecture: "amd64", newer_than_installed: true,
       repositories: [{ id: "", suite: null, trusted: true }] } });
     const source = await screen.findByTestId("updates-package-source");
+    expect(source.textContent).toContain("Unknown repository");
     expect(source.textContent).not.toContain("suite:");
   });
 });

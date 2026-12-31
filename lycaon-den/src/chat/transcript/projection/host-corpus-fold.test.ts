@@ -34,12 +34,13 @@ function messageEventsBetween(sessionId: string, from: string, to: string): Mess
 /** Live affordances the host stamps on a read; they are not row state. */
 const runtimeStamped = new Set(["status", "generating_tokens"]);
 
-/** Each row's stored fields, as the host's last bootstrap names them. */
-function rowState(rows: readonly object[], fields: readonly object[]) {
-  return rows.map((row, index) =>
-    Object.fromEntries(Object.keys(fields[index] ?? row)
-      .filter(key => !runtimeStamped.has(key))
-      .map(key => [key, (row as Record<string, unknown>)[key]])));
+/** Each row's stored fields from the row itself, so stale extra client fields are detected. */
+function rowState(rows: readonly object[]) {
+  return rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row as Record<string, unknown>)
+        .filter(([key, value]) => !runtimeStamped.has(key) && value !== undefined),
+    ));
 }
 
 describe("host corpus transcript fold", () => {
@@ -53,6 +54,6 @@ describe("host corpus transcript fold", () => {
       applyMessageEvent(store, event);
     }
     const host = last.transcript.messages;
-    expect(rowState(store.state.messages, host)).toEqual(rowState(host, host));
+    expect(rowState(store.state.messages)).toEqual(rowState(host));
   });
 });

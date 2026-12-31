@@ -2,19 +2,33 @@ package toolreach
 
 import "github.com/lycaon/lycaon/internal/toolcontract"
 
-// FormCommand is the program a form tool runs, quoted as the host submits it.
-func FormCommand(tool string, args map[string]any) (string, bool) {
-	argv, ok := formArgv[tool]
-	if !ok {
-		return "", false
-	}
-	return QuoteProgram(argv(args)), true
+// FormTool pairs a callable form tool name with its native command argv builder.
+type FormTool struct {
+	Name string
+	Argv func(map[string]any) []string
 }
 
-var formArgv = map[string]func(map[string]any) []string{
-	toolcontract.ToolSummarize:   SummarizeArgv,
-	toolcontract.ToolSurveyRepo:  SurveyRepoArgv,
-	toolcontract.ToolCodeRewrite: CodeRewriteArgv,
+var formRegistry = []FormTool{
+	{Name: toolcontract.ToolSummarize, Argv: SummarizeArgv},
+	{Name: toolcontract.ToolSurveyRepo, Argv: SurveyRepoArgv},
+	{Name: toolcontract.ToolCodeRewrite, Argv: CodeRewriteArgv},
+}
+
+// FormTools returns the registered form tools in deterministic order.
+func FormTools() []FormTool {
+	out := make([]FormTool, len(formRegistry))
+	copy(out, formRegistry)
+	return out
+}
+
+// FormCommand is the program a form tool runs, quoted as the host submits it.
+func FormCommand(tool string, args map[string]any) (string, bool) {
+	for _, entry := range formRegistry {
+		if entry.Name == tool {
+			return QuoteProgram(entry.Argv(args)), true
+		}
+	}
+	return "", false
 }
 
 func stringArg(args map[string]any, key string) string {

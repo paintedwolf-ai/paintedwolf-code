@@ -36,10 +36,12 @@ webE2e.describe("first-run golden path", () => {
     });
     const assistant = page.getByTestId("transcript-article-assistant").last();
     await expect(assistant).toBeVisible({ timeout: 60_000 });
+    const prose = assistant.locator(".assistant-prose");
+    await expect(prose).toBeVisible({ timeout: 60_000 });
     await expect
-      .poll(async () => ((await assistant.textContent()) ?? "").trim(), { timeout: 60_000 })
+      .poll(async () => ((await prose.textContent()) ?? "").trim(), { timeout: 60_000 })
       .not.toBe("");
-    const assistantText = ((await assistant.textContent()) ?? "").trim();
+    const assistantText = ((await prose.textContent()) ?? "").trim();
     expect(assistantText).not.toBe(prompt);
     await expect(page.getByTestId("thinking-indicator")).toHaveCount(0, { timeout: 60_000 });
   });

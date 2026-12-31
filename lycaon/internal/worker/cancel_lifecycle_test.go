@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,14 +73,17 @@ func TestWorkerCancellationCoversEveryActiveState(t *testing.T) {
 					err = (&RunStopService{Queue: queue, Tasks: q.reads}).CancelWorkersByRunID(t.Context(), runID, "fixture stopped")
 				}
 				testutil.FailErr(t, "cancel active worker", err)
-				testutil.FailErr(t, "repeat cancellation", queue.Cancel(t.Context(), jobID, nil))
 				got, ok := q.reads.Get(jobID)
 				if !ok || got.Status != api.WorkerStatusCanceled {
-					t.Fatalf("worker after cancel = %+v", got)
+					t.Fatalf("worker after %s cancel = %+v, want canceled", route, got)
 				}
 				// Retried and held jobs can retain a child runtime too.
 				if interrupted != 1 {
-					t.Fatalf("interrupts=%d want=1", interrupted)
+					t.Fatalf("interrupts after %s cancel = %d want 1", route, interrupted)
+				}
+				testutil.FailErr(t, "repeat cancellation", queue.Cancel(t.Context(), jobID, nil))
+				if interrupted != 1 {
+					t.Fatalf("interrupts after repeat cancel = %d want 1", interrupted)
 				}
 			})
 		}
@@ -303,7 +305,8 @@ func TestDamagedReviewLeavesOtherWorkersRunnable(t *testing.T) {
 					}
 				}
 			}
-			replay := accountReplayedReview(ctx, TaskToolDeps{WorkerRecords: f.records}, tools.ToolContext{}, "first")
+			starts := WorkerStarts{deps: TaskToolDeps{WorkerRecords: f.records}}
+			_, replay := starts.alreadyStarted(ctx, f.coord, api.WorkerTask{ID: "first"})
 			req := ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}
 			got, err := q.ClaimNext(ctx, req)
 			testutil.FailErr(t, "claim healthy job", err)

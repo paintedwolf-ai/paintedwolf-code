@@ -472,7 +472,11 @@ def _pw_install_database_paths(names_pattern):
 
     class _Listing:
         def __init__(self, target, folder):
-            self._items = iter([_Entry(folder, n) for n in names(target)])
+            as_bytes = isinstance(folder, bytes)
+            items = []
+            for n in names(target):
+                items.append(_Entry(folder, os.fsencode(n) if as_bytes else n))
+            self._items = iter(items)
 
         def __iter__(self):
             return self
@@ -506,17 +510,26 @@ def _pw_install_database_paths(names_pattern):
         target = managed(path)
         if target is None:
             return raw_listdir(path)
-        if entry(target) != "dir":
+        kind = entry(target)
+        if kind is None:
+            raise FileNotFoundError(2, "No such file or directory", path)
+        if kind != "dir":
             raise NotADirectoryError(20, "Not a directory", path)
-        return names(target)
+        listed = names(target)
+        if isinstance(os.fspath(path), bytes):
+            return [os.fsencode(n) for n in listed]
+        return listed
 
     def scandir(path="."):
         target = managed(path)
         if target is None:
             return raw_scandir(path)
-        if entry(target) != "dir":
+        kind = entry(target)
+        if kind is None:
+            raise FileNotFoundError(2, "No such file or directory", path)
+        if kind != "dir":
             raise NotADirectoryError(20, "Not a directory", path)
-        return _Listing(target, os.fsdecode(os.fspath(path)))
+        return _Listing(target, os.fspath(path))
 
     def stat_of(original):
         def call(*args, **kwargs):

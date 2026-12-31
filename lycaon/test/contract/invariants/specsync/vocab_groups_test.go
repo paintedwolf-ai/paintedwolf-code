@@ -1,6 +1,7 @@
 package specsync
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -40,6 +41,7 @@ func TestVocabMemberKeyIsInjectiveForEmptyAndLookalikes(t *testing.T) {
 	invariantstest.Expect(t, runCheck([]string{"", "shelved"}, []string{"", "shelved"}), invariantstest.Passes, 0)
 	invariantstest.Expect(t, runCheck([]string{""}, []string{" "}), invariantstest.Violates, 2)
 	invariantstest.Expect(t, runCheck([]string{""}, []string{"<empty>"}), invariantstest.Violates, 2)
+	invariantstest.Expect(t, runCheck([]string{""}, []string{`""`}), invariantstest.Violates, 2)
 }
 
 func TestGroupedVocabGoConsumerDetectsYAMLDeclaredCopies(t *testing.T) {
@@ -99,7 +101,7 @@ func StateEmptyLikeValues() []State {
 }
 `
 
-	evaluateConsumer := func(t *testing.T, consumerGo string) invariants.Result {
+	evaluate := func(t *testing.T, generatedGo, consumerGo string) invariants.Result {
 		t.Helper()
 		corpus := invariantstest.Fixture(t, map[string]string{
 			"docs/openapi/vocab/State.yaml":     vocabYAML,
@@ -117,6 +119,11 @@ func StateEmptyLikeValues() []State {
 		})
 	}
 
+	evaluateConsumer := func(t *testing.T, consumerGo string) invariants.Result {
+		t.Helper()
+		return evaluate(t, generatedGo, consumerGo)
+	}
+
 	// Control: uses generated predicate, distinct-receiver comparison, and partial membership.
 	control := `package use
 
@@ -132,6 +139,12 @@ func ok(one, two api.State) bool {
 }
 `
 	invariantstest.Expect(t, evaluateConsumer(t, control), invariantstest.Passes, 0)
+
+	// A generated predicate that names its members but answers no for them carries no group.
+	denied := strings.Replace(generatedGo, "return true", "return false", 1)
+	if res := evaluate(t, denied, control); len(res.Violations) == 0 {
+		t.Fatal("a predicate that denies its own members passes")
+	}
 
 	// Duplicate comparison chain for ordinary and empty/lookalike group members.
 	chainCopy := `package use

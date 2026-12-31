@@ -322,9 +322,8 @@ export class RegistrationLifetimes {
       ));
       return holders;
     }
-    // Library module (.ts) exports are shared infrastructure; a component module's exports are part of its components.
-    if (!file.rel.endsWith(".tsx")) return [];
-    holders.push(...this.#referenceHolders(file, file.ast, name.text, name, via, visited));
+    const propagatedGuard = guarded || conditionallyReached(fn, target);
+    holders.push(...this.#referenceHolders(file, file.ast, name.text, name, via, visited, propagatedGuard));
     for (const importer of this.#corpus.files) {
       for (const statement of importer.ast.statements) {
         if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
@@ -333,7 +332,7 @@ export class RegistrationLifetimes {
         if (!bindings || !ts.isNamedImports(bindings)) continue;
         for (const element of bindings.elements) {
           if ((element.propertyName ?? element.name).text !== name.text) continue;
-          holders.push(...this.#referenceHolders(importer, importer.ast, element.name.text, element.name, via, visited));
+          holders.push(...this.#referenceHolders(importer, importer.ast, element.name.text, element.name, via, visited, propagatedGuard));
         }
       }
     }

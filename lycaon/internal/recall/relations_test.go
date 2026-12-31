@@ -614,7 +614,7 @@ func TestAnswersSayWhatFoldersWithheld(t *testing.T) {
 	if rows, untrusted, gaps := read(limited, recordrelations.Observations, nil, "handle_id", "snippet"); rows != 1 || !untrusted || len(gaps) != 0 {
 		t.Errorf("nothing hidden: %d rows, untrusted %v, gaps %v; want one untrusted row and no gap", rows, untrusted, gaps)
 	}
-	mixed := record(open, `{"other.txt":"`+closed+`"}`)
+	mixed := record(open, `{"other.txt":["`+closed+`"]}`)
 	if rows, _, gaps := read(limited, recordrelations.Observations, nil, "handle_id"); rows != 2 || len(gaps) != 0 {
 		t.Errorf("a hidden body nobody asked for: %d rows, gaps %v; want two and no gap", rows, gaps)
 	}

@@ -64,13 +64,34 @@ func TestReleaseMetadataProjectsSemverAndNativeVersions(t *testing.T) {
 
 func TestReleaseMetadataRejectsNonPortableBuildNumbers(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
-	for _, build := range []string{"0", "01", "65536", "candidate"} {
+	keys, err := os.ReadFile(filepath.Join(root, "packaging", "update-keys.json"))
+	contractcheck.FailErr(t, "read update keys", err)
+	makeFixture := func(t *testing.T, build string) string {
+		t.Helper()
 		dir := t.TempDir()
 		contractcheck.FailErr(t, "write VERSION", os.WriteFile(filepath.Join(dir, "VERSION"), []byte("1.0.0\n"), 0o644))
 		contractcheck.FailErr(t, "write RELEASE_BUILD", os.WriteFile(filepath.Join(dir, "RELEASE_BUILD"), []byte(build+"\n"), 0o644))
+		contractcheck.FailErr(t, "create packaging", os.Mkdir(filepath.Join(dir, "packaging"), 0o755))
+		contractcheck.FailErr(t, "write update keys", os.WriteFile(filepath.Join(dir, "packaging", "update-keys.json"), keys, 0o644))
+		return dir
+	}
+
+	for _, build := range []string{"1", "65535"} {
+		dir := makeFixture(t, build)
 		cmd := exec.Command("python3", filepath.Join(root, "scripts", "release-metadata.py"), "--root", dir)
-		if err := cmd.Run(); err == nil {
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("portable RELEASE_BUILD=%q was rejected: %v\n%s", build, err, out)
+		}
+	}
+	for _, build := range []string{"0", "01", "65536", "candidate"} {
+		dir := makeFixture(t, build)
+		cmd := exec.Command("python3", filepath.Join(root, "scripts", "release-metadata.py"), "--root", dir)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
 			t.Fatalf("RELEASE_BUILD=%q was accepted", build)
+		}
+		if !strings.Contains(strings.ToLower(string(out)), "release build") {
+			t.Fatalf("RELEASE_BUILD=%q failed for an unrelated reason: %s", build, out)
 		}
 	}
 }

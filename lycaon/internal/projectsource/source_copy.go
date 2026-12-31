@@ -38,10 +38,7 @@ func (s *SourceEffects) applySourceCopy(ctx context.Context, row *sourceMutation
 	if err != nil {
 		return err
 	}
-	if err := s.publishSourceStage(ctx, row, filepath.FromSlash(plan.ToPath)); err != nil {
-		return err
-	}
-	return s.removeSourceStage(plan)
+	return publishAndRemoveStage(ctx, s, row, filepath.FromSlash(plan.ToPath))
 }
 
 func (s *SourceEffects) prepareSourceCopy(ctx context.Context, row *sourceMutationRow) error {

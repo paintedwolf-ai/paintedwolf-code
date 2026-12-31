@@ -5,10 +5,11 @@ import os
 import re
 
 from ci_policy.tier_reach.source import parse_file, test_kind
-from ci_policy.tier_reach.expression import MAX_DEPTH
+from ci_policy.tier_reach.expression import MAX_DEPTH, Expression
 from ci_policy.tier_reach.walk import Walker
 
 REEXEC = re.compile(r"""-test\.run(?:=|\s|"\s*,\s*")['"]?\^?(\w+)""")
+ASSIGNED = re.compile(r"([A-Za-z_]\w*)=")
 
 
 class Index:
@@ -25,6 +26,7 @@ class Index:
         self.subtests_memo = {}
         self._may_skip = None
         self.reexecuted_memo = {}
+        self.child_environment_memo = {}
         for directory, names, files in os.walk(module_root):
             relative = os.path.relpath(directory, module_root)
             names[:] = sorted(n for n in names if n != "testdata" and not n.startswith((".", "_"))
@@ -59,6 +61,28 @@ class Index:
             texts += [value for file in files for value in file.constants.values()]
             self.reexecuted_memo[directory] = {name for text in texts for name in REEXEC.findall(text)}
         return self.reexecuted_memo[directory]
+
+    def child_environment(self, directory):
+        """Variables a package's functions name beside `-test.run`: they set them for the test process they start."""
+        if directory not in self.child_environment_memo:
+            self.child_environment_memo[directory] = {
+                name for (d, _), group in self.packages.items() if d == directory
+                for file in group for function in file.functions if "-test.run" in function.text
+                for name in self.assigned_variables(file, function.body)}
+        return self.child_environment_memo[directory]
+
+    def assigned_variables(self, file, body):
+        """The names in `"NAME=value"`, and in `name+"="` when name is a constant."""
+        for index, token in enumerate(body):
+            if token.kind != "string":
+                continue
+            if match := ASSIGNED.match(token.value):
+                yield match.group(1)
+            elif token.value.startswith("=") and index > 1 and body[index - 1].text == "+":
+                start = index - (4 if index > 3 and body[index - 3].text == "." else 2)
+                name = Expression(self, file, {}).parse(body[start:index - 1])
+                if name[0] == "str":
+                    yield name[1]
 
     def tests(self):
         for file in self.files:
@@ -109,10 +133,16 @@ class Index:
 
     def subtests(self, function):
         """The subtests a test starts with a function literal, and theirs, as far as they can skip."""
+        for subtest, _ in self.subtest_chains(function):
+            yield subtest
+
+    def subtest_chains(self, function, ancestors=()):
+        """Each subtest paired with its chain of enclosing subtests (outermost to innermost)."""
         self.clauses(function, test=True)
         for subtest in self.subtests_memo.get(id(function), []):
-            yield subtest
-            yield from self.subtests(subtest)
+            chain = (*ancestors, subtest)
+            yield subtest, chain
+            yield from self.subtest_chains(subtest, chain)
 
     def clauses(self, function, depth=0, test=False):
         """Lists of conditions, each list a conjunction under which the function skips."""
@@ -120,8 +150,7 @@ class Index:
         if key in self.clauses_memo:
             return self.clauses_memo[key]
         self.clauses_memo[key] = []
-        if not (function.skips or function.calls & self.may_skip()
-                or test and function.returns):
+        if not (test or function.skips or function.calls & self.may_skip()):
             return []
         result = []
         walker = Walker(function)

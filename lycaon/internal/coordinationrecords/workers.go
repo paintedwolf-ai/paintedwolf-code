@@ -2,6 +2,7 @@ package coordinationrecords
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -9,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -25,6 +25,14 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
 	if err != nil {
 		return nil, nil, err
+	}
+	tasks, err := d.Workers.WorkerTasks(ctx, sessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	taskByID := make(map[string]api.WorkerTask, len(tasks))
+	for _, task := range tasks {
+		taskByID[task.ID] = task
 	}
 	recByID := make(map[string]workerrecords.Worker, len(recs))
 	recByChild := make(map[string]workerrecords.Worker, len(recs))
@@ -58,6 +66,13 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			continue
 		}
 		rec := recByID[wid]
+		unread := int64(bw.UnreadMessageCount)
+		if d.IsWorker {
+			// The board counts the coordinator's unread messages.
+			if unread, err = d.unreadForReader(ctx, wid); err != nil {
+				return nil, nil, err
+			}
+		}
 		role := "worker"
 		if strings.TrimSpace(bw.AgentType) != "" {
 			role = strings.TrimSpace(bw.AgentType)
@@ -71,7 +86,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			about = strings.TrimSpace(rec.Charter.Goal)
 		}
 		var attentionRank *int64
-		if rank, ok := workerroster.AttentionRank(workerstate.State(strings.TrimSpace(string(bw.State)))); ok {
+		if rank, ok := workerroster.AttentionRank(bw.State); ok {
 			attentionRank = int64Ptr(int64(rank))
 		}
 		row := recordrelations.WorkersRow{
@@ -88,18 +103,100 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			LatestTaskId:   strPtr(bw.LatestJobID),
 			ChildSessionId: strPtr(bw.ChildSessionID),
 			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
-			UnreadMessages: int64(bw.UnreadMessageCount),
+			UnreadMessages: unread,
+			RepliesWaiting: int64(bw.RepliesWaiting),
+			ResultsAhead:   rec.ResultsAhead,
 			AttentionRank:  attentionRank,
 			StartedAt:      strPtr(rec.CreatedAt),
 			UpdatedAt:      strPtr(bw.UpdatedAt),
 			EndedAt:        endedAt,
-			RowUntrusted:   about != "" || bw.ParkedReason != "",
+			// An assignment is in the words of the session that reads it, unless it
+			// was copied. The reason for a wait is the worker's.
+			RowUntrusted: rec.TextCopied || bw.ParkedReason != "",
+		}
+		latest, found := taskByID[bw.LatestJobID]
+		if bw.LatestJobID != "" && !found || bw.LatestJobID == "" && rec.NextRoundOrdinal > 1 {
+			return nil, nil, fmt.Errorf("worker %s has no job for its last round", wid)
+		}
+		workerAssignment(&row, rec, latest, taskByID)
+		if latest.ID != "" {
+			stop, err := d.Workers.JobStop(ctx, latest.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if stop != nil {
+				row.Stop, row.StopReason = strPtr("requested"), strPtr(stop.Reason)
+			}
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
 	gaps := append(recordrelations.WithheldWorkerRecord(recordrelations.Workers, req, excludedByID), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
+}
+
+// workerAssignment fills the columns a worker is started and stopped by. latest
+// is its latest round's job, empty for a worker that has none.
+func workerAssignment(row *recordrelations.WorkersRow, rec workerrecords.Worker, latest api.WorkerTask, tasks map[string]api.WorkerTask) {
+	brief := rec.Charter
+	row.SharedContext, brief.SharedContext = strPtr(brief.SharedContext), ""
+	if brief.Goal != "" {
+		row.Brief = jsonPtr(brief)
+	}
+	row.WorkflowWorkId = strPtr(rec.WorkflowWorkID)
+	if latest.ID == "" {
+		row.Scope = jsonPtr(api.TaskScope{Mode: api.TaskScopeMode(rec.ScopeMode)})
+		row.Files = jsonPtr(rec.Files)
+		return
+	}
+	row.Scope = jsonPtr(latest.EffectiveScope())
+	row.Files = jsonPtr(append([]string{}, latest.Files...))
+	var after []string
+	for _, id := range latest.AfterWorkers {
+		if name := tasks[id].WorkerName; name != "" {
+			after = append(after, name)
+		}
+	}
+	if len(after) > 0 {
+		row.AfterWorkers = jsonPtr(after)
+	}
+	row.ReviewOf = strPtr(latest.ReviewOf)
+	row.Outcome = strPtr("started")
+	if row.State == api.WorkerStateWaiting {
+		row.Outcome = strPtr("queued")
+	}
+	if rec.NextRoundOrdinal > 1 {
+		row.Round = int64Ptr(rec.NextRoundOrdinal - 1)
+	}
+}
+
+// readerRole is the side of a worker's messages this invocation reads as.
+func (d Deps) readerRole() workerrecords.Role {
+	if d.IsWorker {
+		return workerrecords.RoleWorker
+	}
+	return workerrecords.RoleCoordinator
+}
+
+// unreadBy reports whether m is outstanding for this invocation's reader.
+func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
+	return m.RecipientRole == d.readerRole() && state.Read == api.WorkerMessageReadStateUnread
+}
+
+func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {
+	_, msgs, err := d.roundHistory(ctx, workerID)
+	if err != nil {
+		return 0, err
+	}
+	states, err := d.Workers.MessageStates(ctx, workerID)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, m := range msgs {
+		n += boolInt64(d.unreadBy(m, states[m.Seq]))
+	}
+	return n, nil
 }
 
 func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {
@@ -300,14 +397,6 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 	if err != nil {
 		return nil, nil, err
 	}
-	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, nil, err
-	}
-	taskRoots := make(map[string]string, len(tasks))
-	for _, task := range tasks {
-		taskRoots[task.ID] = task.WorkspaceRootID
-	}
 	hidden := false
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	out := make([]recordrelations.PathReservationsRow, 0, len(entries))
@@ -315,15 +404,13 @@ func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Requ
 		if filterTaskID != "" && e.JobID != filterTaskID {
 			continue
 		}
-		folder := taskRoots[e.JobID]
-		if d.VisibleRoots != nil && !projectroot.WorkerPathInReach(d.Roots, d.VisibleRoots, folder, e.Path) {
+		if d.VisibleRoots != nil && !d.VisibleRoots[e.RootID] {
 			hidden = true
 			continue
 		}
-		rootID, _ := projectroot.BindWorkerPath(d.Roots, folder, e.Path)
 		out = append(out, recordrelations.PathReservationsRow{
 			Path:         e.Path,
-			RootId:       strPtr(rootID),
+			RootId:       strPtr(e.RootID),
 			TaskId:       e.JobID,
 			LegLabel:     strPtr(e.LegLabel),
 			RowUntrusted: true,

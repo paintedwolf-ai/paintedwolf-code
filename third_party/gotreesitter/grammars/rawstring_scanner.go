@@ -95,14 +95,14 @@ func scanRawStringDelimiter(s *rawStringState, lexer *gotreesitter.ExternalLexer
 	s.delimiter = s.delimiter[:0]
 	for {
 		ch := lexer.Lookahead()
-		if len(s.delimiter) >= maxRawStringDelimiterLen || ch == 0 || ch == '\\' || unicode.IsSpace(ch) {
-			return false
-		}
 		if ch == '(' {
 			if len(s.delimiter) > 0 {
 				lexer.MarkEnd()
 				return true
 			}
+			return false
+		}
+		if len(s.delimiter) >= maxRawStringDelimiterLen || ch == 0 || ch == '\\' || unicode.IsSpace(ch) {
 			return false
 		}
 		s.delimiter = append(s.delimiter, ch)

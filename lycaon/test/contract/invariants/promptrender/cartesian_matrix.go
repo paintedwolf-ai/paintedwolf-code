@@ -320,7 +320,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		fmt.Sprintf(coordinatorFloorOnly, "source_history")+" (inject-source-changes.yaml selects surface: coordinator)")
 	tracker.ExpectZeroTemplateBranch("shared/partials/agent-tool-surface@L33:C4:if", hoststate.ExpectedZeroFalse,
 		"prompts.fillWorkerReaderFacts sets reject_codes from recoverableRejectCodes over the host's shipped hint catalog, which is never empty")
-	runnerReach := "native-tools.yaml: command and verify each accept capability_request.socket_paths, " +
+	runnerReach := "native-tools.yaml: command accepts capability_request.socket_paths, " +
 		"and no runner tool reaches a turn without workspace roots (no_folder_allowlist omits them; internal/worker/task_tool.go WORKER_WORKSPACE_REQUIRED)"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C732:if", hoststate.ExpectedZeroFalse, runnerReach)
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C320:if", hoststate.ExpectedZeroFalse,
@@ -349,6 +349,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, effectFlags)
 	}
 	commandRoots := "command reaches no turn without workspace roots: coordinator-surfaces.yaml no_folder_allowlist omits it, and internal/worker/task_tool.go refuses a rootless worker whose profile surveys with command (WORKER_WORKSPACE_REQUIRED)"
+	tracker.ExpectZeroTemplateBranch("shared/partials/command-search@L2:C15:if", hoststate.ExpectedZeroTrue,
+		"every stock profile that admits readtags also admits sqlite3, whose definitions table is the taught way to find a declaration")
 	tracker.ExpectZeroTemplateBranch("shared/partials/command-surface@L5:C4:if", hoststate.ExpectedZeroFalse, commandRoots)
 	tracker.ExpectZeroTemplateBranch("skills/run-a-throwaway-service/SKILL.md@L10:C402:if", hoststate.ExpectedZeroFalse,
 		"the stock recipients admit this host_resources skill with command offered and workspace roots; the shared process runner filter excludes a deferred-only command")

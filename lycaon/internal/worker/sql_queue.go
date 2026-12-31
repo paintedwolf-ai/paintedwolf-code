@@ -11,9 +11,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +42,7 @@ type SQLQueue struct {
 	onRunningCancel   func(context.Context, string) error
 	activeExecution   func(string) bool
 	workflowRuns      *WorkflowDomains
-	sessionAdmission  func(context.Context, string, func() error) error
+	sessionAdmission  func(context.Context, string) (func(), error)
 	failureCatalog    ExecuteFailureRenderer
 	criteriaEvaluator CriteriaEvaluator
 	onRoundSettled    func(context.Context, string)
@@ -48,6 +51,7 @@ type SQLQueue struct {
 	reads             *TaskReads
 	mu                sync.Mutex
 	cancelReports     ChangeReportDeps
+	cancelWriteLosses map[string][]string
 	runnable          *wakeSignal
 	outcomes          *wakeSignal
 	waitLoop          WaitLoop
@@ -61,8 +65,43 @@ func (q *SQLQueue) SetCancellationReports(deps ChangeReportDeps) {
 	q.cancelReports = deps
 }
 
+func (q *SQLQueue) recordCancelWriteLoss(jobID string, observed []string) []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	existing := q.cancelWriteLosses[jobID]
+	for _, detail := range observed {
+		detail = strings.TrimSpace(detail)
+		if detail == "" {
+			continue
+		}
+		dup := false
+		for _, prev := range existing {
+			if prev == detail {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			existing = append(existing, detail)
+		}
+	}
+	if len(existing) > 0 {
+		if q.cancelWriteLosses == nil {
+			q.cancelWriteLosses = make(map[string][]string)
+		}
+		q.cancelWriteLosses[jobID] = existing
+	}
+	return append([]string(nil), existing...)
+}
+
+func (q *SQLQueue) clearCancelWriteLoss(jobID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	delete(q.cancelWriteLosses, jobID)
+}
+
 // SetSessionAdmission wires session admission.
-func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID string, fn func() error) error) {
+func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID string) (leave func(), err error)) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.sessionAdmission = admit
@@ -105,14 +144,28 @@ func (q *SQLQueue) notifyHeldByPause(ctx context.Context, jobID string) {
 
 // WithTaskAdmission guards worker admission against session stop.
 func (q *SQLQueue) WithTaskAdmission(ctx context.Context, task api.WorkerTask, fn func() error) error {
+	leave, err := q.AdmitSession(ctx, task.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	return fn()
+}
+
+// AdmitSession holds back a stop of the session until leave is called.
+func (q *SQLQueue) AdmitSession(ctx context.Context, sessionID string) (leave func(), err error) {
 	q.mu.Lock()
 	admit := q.sessionAdmission
 	q.mu.Unlock()
-	sessionID := strings.TrimSpace(task.ParentSessionID)
+	sessionID = strings.TrimSpace(sessionID)
 	if admit == nil || sessionID == "" {
-		return fn()
+		return func() {}, nil
 	}
-	return admit(ctx, sessionID, fn)
+	leave, err = admit(ctx, sessionID)
+	if errors.Is(err, tree.ErrChatRead) && !errors.Is(err, sessionstore.ErrSessionNotFound) {
+		return nil, runstate.NotWritten(err)
+	}
+	return leave, err
 }
 
 // SetFailureRenderer wires user-notice rendering for failed worker execute copy.
@@ -235,4 +288,30 @@ func (q *SQLQueue) SettleLeftHeldJobs(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// jobChanges publishes derived board state after durable job transitions.
+type jobChanges struct {
+	store     *SQLStore
+	publisher *events.Publisher
+}
+
+func (c *jobChanges) board(ctx context.Context, task api.WorkerTask, projectID string) {
+	if c.publisher == nil {
+		return
+	}
+	key := strings.TrimSpace(task.ProjectID)
+	if key == "" {
+		key = strings.TrimSpace(projectID)
+	}
+	c.publisher.PublishBoard(ctx, key, strings.TrimSpace(task.ParentSessionID))
+}
+
+func (c *jobChanges) byID(ctx context.Context, jobID string) {
+	// Read the committed job even if its caller has canceled.
+	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sqlQueueGetTimeout)
+	defer cancel()
+	if task, ok := c.store.getTask(lookupCtx, jobID); ok {
+		c.board(ctx, *task, task.ProjectID)
+	}
 }

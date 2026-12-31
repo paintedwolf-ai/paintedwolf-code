@@ -51,7 +51,9 @@ webE2e.describe("demo workflow smoke", () => {
       expect(runId).toBeTruthy();
 
       await openWorkflowsTab(page);
-      await expect(page.getByTestId("workflow-active-row")).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.locator(`[data-testid="workflow-active-row"][data-workflow-run-id="${runId}"]`),
+      ).toBeVisible({ timeout: 30_000 });
       await expect(
         page.locator(`[data-testid="den-chat-span-run"][data-workflow-run-id="${runId}"]`),
       ).toHaveCount(1, { timeout: 30_000 });

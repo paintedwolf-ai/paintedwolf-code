@@ -279,12 +279,7 @@ func verifyStopCell(t *testing.T, cell stateCell, view workerstate.View) {
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("stop-matrix"), w.Name, "stop test", func(_ context.Context, jobID string) error {
-		if round, ok, rerr := f.records.RoundByJob(t.Context(), jobID); rerr == nil && ok && round.SettledAt == "" {
-			_, serr := db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-				SettledAt: db.NullString(now()), JobID: jobID,
-			})
-			return serr
-		}
+		f.settleStop(t, jobID)
 		return nil
 	})
 	if view.Admits(workerstate.OpCancel) || view.Admits(workerstate.OpWithdraw) {

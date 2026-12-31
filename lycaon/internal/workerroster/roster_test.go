@@ -243,10 +243,10 @@ func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 
 	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
 	testutil.FailErr(t, "result notice", err)
-	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
+	if notice == nil || notice.Worker != "fixer" || notice.ResultHandle != "result-job-f1" || notice.LegStatus != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
-	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) {
+	if !slices.Equal(notice.Changed, []string{"src/enc.go"}) {
 		t.Fatalf("notice paths = %+v", notice)
 	}
 	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
@@ -455,10 +455,16 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if len(tmplRows) != workerroster.MaxRows || omitted != 50-workerroster.MaxRows {
 		t.Fatalf("template rows=%d omitted=%d", len(tmplRows), omitted)
 	}
-	latestMap, err := f.source.LatestResults(t.Context(), "coord")
-	testutil.FailErr(t, "latest results", err)
-	if latestMap["job-lh-45"].Worker != "long-history" {
-		t.Fatalf("latest results missing long-history: %+v", latestMap)
+	var tasks []api.WorkerTask
+	for _, job := range f.jobs {
+		tasks = append(tasks, *job)
+	}
+	plan, err := f.source.MergePlan(t.Context(), "coord", tasks)
+	testutil.FailErr(t, "open results", err)
+	for _, e := range plan.Entries {
+		if e.Worker == "long-history" {
+			t.Fatalf("no-change history appeared as pending: %+v", e)
+		}
 	}
 }
 
@@ -623,17 +629,21 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 			Name: "iso-done", AgentType: "explorer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "inspect"}, ChildSessionID: child,
 		})
 		testutil.FailErr(t, "create worker", err)
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES ('job-iso-done', ?, 'coord', ?, 'explorer', 'complete', 'p', 'b', ?)`, testdbseed.DefaultProjectID, child, now())
-		testutil.FailErr(t, "insert job", err)
-		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-iso-done", ExecutionTarget: "local"})
+		svcs := worker.NewSQLServices(f.db, 1)
+		f.source.Reader.Jobs = svcs.Tasks
+		jobID, err := svcs.Queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID: "coord", ChildSessionID: child, AgentType: "explorer", Prompt: "inspect", Brief: "inspect",
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true},
+		})
+		testutil.FailErr(t, "enqueue job", err)
+		_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-iso-done"}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit round", err)
-		f.settle(t, w.WorkerID, "job-iso-done", "", nil)
-		f.jobs["job-iso-done"] = &api.WorkerTask{
-			ID: "job-iso-done", ParentSessionID: "coord", Status: api.WorkerStatusComplete,
-			Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
-			WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true, WorkspaceRoot: ""},
-			WorkspaceKind: api.WorkerWorkspaceKindOwnFolder,
+		claimed, err := svcs.Queue.ClaimNext(t.Context(), worker.ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+		testutil.FailErr(t, "claim job", err)
+		won, err := svcs.Queue.Complete(t.Context(), claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete), Summary: "done"})
+		testutil.FailErr(t, "complete job", err)
+		if !won {
+			t.Fatal("the job did not complete")
 		}
 		board, err := f.source.Board(t.Context(), "coord")
 		testutil.FailErr(t, "board", err)

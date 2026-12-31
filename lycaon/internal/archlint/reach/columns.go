@@ -34,7 +34,7 @@ var (
 	assignedName   = regexp.MustCompile(`^\s*(?:["` + "`" + `]?\w+["` + "`" + `]?|\([^()]*\))\s*=`)
 	assignmentsEnd = regexp.MustCompile(`(?i)^(?:where|returning|from)\b`)
 	wordOrParen    = regexp.MustCompile(`\w+|[()]`)
-	wholeRow       = regexp.MustCompile(`(?i)\bselect\s+(?:distinct\s+|all\s+)?\*|\.\s*\*|,\s*\*`)
+	wholeRow       = regexp.MustCompile(`(?i)\b(?:select\s+(?:distinct\s+|all\s+)?|returning\s+)\*|\.\s*\*|,\s*\*`)
 )
 
 // blank replaces each match with spaces, so offsets and lines stay.
@@ -204,7 +204,7 @@ func (r *columnReads) add(text string) (tables, fragment []string) {
 // unread already names is not reported again column by column, and a queried
 // schema's columns are read by its users.
 func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) []archlint.Finding {
-	texts, queried := map[sqlText]string{}, map[string]bool{}
+	texts, queried := map[sqlText]string{}, map[sqlText]bool{}
 	for _, p := range passes {
 		maps.Copy(queried, p.queried)
 		for text, pos := range p.texts {
@@ -218,7 +218,7 @@ func writeOnlyColumns(schema Schema, unread []archlint.Finding, passes []*pass) 
 		for _, c := range created {
 			reads.tables[c.Table] = true
 		}
-		if !queried[text.text] {
+		if !queried[text] {
 			columns = append(columns, created...)
 		}
 	}

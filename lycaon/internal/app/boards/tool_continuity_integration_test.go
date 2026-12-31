@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -381,7 +382,7 @@ func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
 		Tasks:   services.Tasks,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    plantest.New(t, plantest.Deps(records)),
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			return brief.Goal, nil
 		},
 	}))
@@ -565,6 +566,25 @@ func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBat
 		testutil.FailErr(t, "rounds w"+fmt.Sprint(i+1), err)
 		if len(rounds) != 2 {
 			t.Fatalf("w%d has %d rounds, want exactly 2 (no duplicate from replay or stale call)", i+1, len(rounds))
+		}
+		// Join each original call ID to its intended worker, persisted ordinal-2 job, and instruction.
+		wantWorkerName := fmt.Sprintf("w%d", i+1)
+		wantInstruction := fmt.Sprintf("finish gap %d", i+1)
+		round2 := rounds[1]
+		if receipt.WorkerID != f.workerIDs[i] || round2.JobID != receipt.JobID || round2.Ordinal != 2 {
+			t.Fatalf("%s receipt=%+v did not match %s (%s) persisted round 2 %+v", opID, receipt, wantWorkerName, f.workerIDs[i], round2)
+		}
+		msgs, err := f.records.Messages.History(ctx, f.coord, f.workerIDs[i], 0, 20)
+		testutil.FailErr(t, "history "+wantWorkerName, err)
+		foundInst := false
+		for _, msg := range msgs {
+			if msg.Seq == receipt.InstructionSeq && msg.Body == wantInstruction {
+				foundInst = true
+				break
+			}
+		}
+		if !foundInst {
+			t.Fatalf("%s instruction seq %d did not match %q in %s history %+v", opID, receipt.InstructionSeq, wantInstruction, wantWorkerName, msgs)
 		}
 	}
 	w6Rounds, err := f.records.Rounds(ctx, f.coord, f.workerIDs[5])

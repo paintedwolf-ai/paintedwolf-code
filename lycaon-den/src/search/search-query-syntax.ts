@@ -30,10 +30,13 @@ function quotedEnd(query: string, from: number): { end: number; closed: boolean 
   return { end: query.length, closed: false };
 }
 
-function quotedBody(query: string, from: number): { text: string; end: number } {
+function quotedBody(
+  query: string,
+  from: number,
+): { text: string; end: number; closed: boolean } {
   const { end, closed } = quotedEnd(query, from);
   const raw = query.slice(from + 1, closed ? end - 1 : end);
-  return { text: unescapeQuoted(raw, query[from]!), end };
+  return { text: unescapeQuoted(raw, query[from]!), end, closed };
 }
 
 /**
@@ -97,7 +100,7 @@ function scanFilter(
   start: number,
   endOfField: number,
   allowedFields: ReadonlySet<string>,
-): { token?: SearchQueryToken; next: number } {
+): { token?: SearchQueryToken; next: number; unclosedQuote?: boolean } {
   if (query[endOfField] !== ":") return { next: endOfField };
   const field = query.slice(start, endOfField).toLowerCase();
   if (!allowedFields.has(field)) {
@@ -120,9 +123,10 @@ function scanFilter(
     };
   }
   if (query[valueStart] === '"' || query[valueStart] === "'") {
-    const { text, end } = quotedBody(query, valueStart);
+    const { text, end, closed } = quotedBody(query, valueStart);
     return {
       next: end,
+      unclosedQuote: !closed,
       token: {
         ...token("filter", query, start, end),
         field,
@@ -141,15 +145,12 @@ function scanFilter(
   };
 }
 
-/**
- * Tokenize a query as the host lexer does: unknown punctuation separates
- * words, an open quote runs to the end, a stray ")" is dropped.
- */
-export function scanSearchQuery(
+function scanSearchQueryInternal(
   query: string,
   allowedFields: ReadonlySet<string>,
-): SearchQueryToken[] {
+): { tokens: SearchQueryToken[]; unclosedQuote: boolean } {
   const tokens: SearchQueryToken[] = [];
+  let unclosedQuote = false;
   let i = 0;
   let depth = 0;
   while (i < query.length) {
@@ -172,7 +173,8 @@ export function scanSearchQuery(
       continue;
     }
     if (query[i] === '"' || query[i] === "'") {
-      const { text, end } = quotedBody(query, i);
+      const { text, end, closed } = quotedBody(query, i);
+      if (!closed) unclosedQuote = true;
       if (text.trim()) tokens.push(token("text", query, i, end, text));
       i = end;
       continue;
@@ -181,6 +183,7 @@ export function scanSearchQuery(
     const endOfField = fieldEnd(query, i);
     if (endOfField > i && query[endOfField] === ":") {
       const scanned = scanFilter(query, i, endOfField, allowedFields);
+      if (scanned.unclosedQuote) unclosedQuote = true;
       if (scanned.token) {
         tokens.push(scanned.token);
       } else {
@@ -208,7 +211,26 @@ export function scanSearchQuery(
     const codePoint = query.codePointAt(i);
     i += codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
   }
-  return tokens;
+  return { tokens, unclosedQuote };
+}
+
+/**
+ * Tokenize a query as the host lexer does: unknown punctuation separates
+ * words, an open quote runs to the end, a stray ")" is dropped.
+ */
+export function scanSearchQuery(
+  query: string,
+  allowedFields: ReadonlySet<string>,
+): SearchQueryToken[] {
+  return scanSearchQueryInternal(query, allowedFields).tokens;
+}
+
+/** True when the tokenizer leaves a quoted phrase or filter value open at EOF. */
+export function hasUnclosedSearchQuote(
+  query: string,
+  allowedFields: ReadonlySet<string>,
+): boolean {
+  return scanSearchQueryInternal(query, allowedFields).unclosedQuote;
 }
 
 type QueryExpr =

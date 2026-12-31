@@ -21,7 +21,7 @@ afterEach(() => {
 
 describe("modal focus traps", () => {
   it("cancels queued popover focus after the popover closes", async () => {
-    const [open, setOpen] = createSignal(true);
+    const [open, setOpen] = createSignal(false);
 
     function Harness() {
       let trigger: HTMLButtonElement | undefined;
@@ -41,6 +41,24 @@ describe("modal focus traps", () => {
 
     const view = render(() => <Harness />);
     const control = view.getByRole("button", { name: "Popover control" });
+    const destination = view.getByRole("button", { name: "Destination" });
+    destination.focus();
+
+    // Open and close synchronously before the queued initial-focus microtask runs.
+    setOpen(true);
+    flush();
+    expect(document.activeElement).toBe(destination);
+    setOpen(false);
+    flush();
+    destination.focus();
+
+    // Drain microtasks; the cancelled focusInitial callback must not steal focus.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(destination);
+
+    // Reopening focuses the popover control and ignores IME-composing Escape.
+    setOpen(true);
     await waitFor(() => expect(document.activeElement).toBe(control));
     for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
       fireEvent.keyDown(control, { key: "Escape", ...composition });
@@ -49,11 +67,6 @@ describe("modal focus traps", () => {
     fireEvent.keyDown(control, { key: "Escape" });
     flush();
     expect(open()).toBe(false);
-    const destination = view.getByRole("button", { name: "Destination" });
-    destination.focus();
-    await Promise.resolve();
-
-    expect(document.activeElement).toBe(destination);
   });
 
   it("controls and releases the app shortcut boundary with the modal", async () => {

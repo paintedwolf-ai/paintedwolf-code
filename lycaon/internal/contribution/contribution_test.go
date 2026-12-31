@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -505,10 +506,27 @@ func TestBindingEqualProvenanceDeactivates(t *testing.T) {
 	units := append(bindingFixture("acme/one", "one", "Mod+K"),
 		bindingFixture("acme/two", "two", "Mod+K")...)
 	set := compileWith(t, CompileInput{Units: units})
-	for _, def := range set.BindingDefaults() {
-		if def.Chord == "Mod+K" && def.Active != nil {
-			t.Fatalf("equal-provenance collision must deactivate all: %+v", def)
-		}
+	defaults := set.BindingDefaults()
+	if len(defaults) != 1 {
+		t.Fatalf("binding defaults = %+v, want 1 macos/files row", defaults)
+	}
+	def := defaults[0]
+	if def.Platform != "macos" || def.Scope != "files" || def.Chord != "Mod+K" {
+		t.Fatalf("unexpected default row = %+v", def)
+	}
+	if def.Active != nil {
+		t.Fatalf("equal-provenance collision must deactivate all: %+v", def)
+	}
+	gotIDs := make([]string, len(def.Candidates))
+	for i, id := range def.Candidates {
+		gotIDs[i] = id.String()
+	}
+	wantIDs := []string{"acme/one:one", "acme/two:two"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("candidates = %v, want %v", gotIDs, wantIDs)
+	}
+	if len(set.Notes()) != 1 || set.Notes()[0].Code != NoteBindingConflict {
+		t.Fatalf("notes = %+v, want 1 %s note", set.Notes(), NoteBindingConflict)
 	}
 }
 

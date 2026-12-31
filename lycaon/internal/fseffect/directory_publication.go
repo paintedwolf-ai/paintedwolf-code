@@ -13,7 +13,14 @@ func PublishDirectory(root, from, to, identity string, mode os.FileMode) (result
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, dir.Chmod(mode), fssync.File(dir), dir.Close()) }()
+	defer func() {
+		finished := errors.Join(dir.Chmod(mode), fssync.File(dir), dir.Close())
+		if result == nil {
+			result = afterRename(finished)
+			return
+		}
+		result = errors.Join(result, finished)
+	}()
 	if err := dir.Chmod(mode | 0o700); err != nil {
 		return err
 	}

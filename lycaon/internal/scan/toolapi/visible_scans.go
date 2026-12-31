@@ -107,7 +107,10 @@ func (v visibleScans) page(ctx context.Context, paths []string, limit int, worke
 				continue
 			}
 			narrowed, _, _ := v.Scope.NarrowScan(*full, folder)
-			visible = append(visible, *scan.ApplyScanView(&narrowed, "summary"))
+			if compact := scan.ProjectListScan(&narrowed); compact != nil {
+				narrowed = *compact
+			}
+			visible = append(visible, narrowed)
 		}
 		if page.NextCursor == "" {
 			return visible, false, nil

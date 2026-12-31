@@ -317,7 +317,7 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 	if u.contentSHA256 == "" {
 		return ReasonConcurrentModification, errors.New("missing content digest before publication")
 	}
-	data, readErr := readFileBounded(f, fInfo.Size(), MaxFileBytes)
+	data, readErr := readFileBounded(f, fInfo.Size(), max(MaxFileBytes, u.readBytes))
 	if readErr != nil {
 		return ReasonConcurrentModification, readErr
 	}
@@ -392,12 +392,13 @@ func scanOneFile(
 	}
 
 	// The limit applies to the bytes read, since a file can grow after its stat.
-	data, err := readFileBounded(file, openedInfo.Size(), MaxFileBytes)
+	maxBytes := stored.maxBytes()
+	data, err := readFileBounded(file, openedInfo.Size(), maxBytes)
 	if err != nil {
 		return failed(failureText(err))
 	}
 	digest := contentSHA256Hex(data)
-	if int64(len(data)) > MaxFileBytes {
+	if int64(len(data)) > maxBytes {
 		var size int64
 		if digest, size, err = digestWithRest(data, file); err != nil {
 			return failed(failureText(err))
@@ -407,7 +408,7 @@ func scanOneFile(
 		}
 		u.state = DeclarationStateEmpty
 		if extractor.Provides(ctx, f.Path, data) {
-			u.state, u.errorMsg = DeclarationStateOversized, fmt.Sprintf("larger than %d bytes", MaxFileBytes)
+			u.state, u.errorMsg = DeclarationStateOversized, fmt.Sprintf("larger than %d bytes", maxBytes)
 		}
 		if ctx.Err() != nil {
 			return fileUpdate{}

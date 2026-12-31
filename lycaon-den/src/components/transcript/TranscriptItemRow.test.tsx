@@ -61,6 +61,7 @@ function mountPlan(wireContent: string) {
   const plan: Blueprint = {
     id: "plan-1", project_id: project.id, path, title: "Plan", content: initial,
     status: "draft", version: 1, updated_at: project.created_at,
+    tasks: [{ id: "task-1", title: "Task 1", files: ["**/*"], default: true }],
   };
   const load = deferred<Blueprint>();
   const getBlueprint = vi.fn(async () => ({ ...plan })).mockReturnValueOnce(load.promise);
@@ -168,6 +169,21 @@ it("blocks approval of hidden wire text through a failed initial read until retr
   expect(row.body()).not.toContain("Alpha");
   await row.click();
   row.expectSubmission(1, revised);
+});
+
+it("shows the message's title while the file is unavailable, then the title that belongs to the loaded text", async () => {
+  const row = mountPlan(initial);
+  const title = () => screen.getByRole("heading", { level: 3 }).textContent;
+  await waitFor(() => expect(row.getBlueprint).toHaveBeenCalledOnce());
+  row.load.reject(new Error("offline"));
+  const retry = await screen.findByTestId("blueprint-retry");
+  expect(title()).toBe("Plan");
+
+  row.plan.title = "Renamed plan";
+  row.plan.content = revised.replace("title: Plan", "title: Renamed plan");
+  retry.click();
+  await waitFor(() => expect(row.body()).toContain("Bravo"));
+  expect(title()).toBe("Renamed plan");
 });
 
 it("keeps a conflicted preview read-only through a failed reload and a held retry", async () => {

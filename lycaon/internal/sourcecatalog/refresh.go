@@ -72,6 +72,9 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 			"entries", len(snapshot.Entries), "moving", snapshot.Moving)
 	}
 	c.publish(key, snapshot, buildErr)
+	if buildErr == nil {
+		reportMissedChanges(ctx, root, build.missed)
+	}
 }
 
 // buildStopped reports a canceled build, which says nothing about the tree.
@@ -337,7 +340,8 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 			continue
 		}
 		parts[i] = part
-		complete := repochange.Coverage(root.watchRoot()).Complete
+		watch := repochange.Coverage(root.watchRoot())
+		complete := watch.Complete
 		epoch, ok := part.Epochs[root.ID]
 		if delivering || !ok || !repochange.EpochCurrent(root.Path, epoch) {
 			// With complete coverage the watcher has delivered, or is delivering,
@@ -349,6 +353,9 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		if !complete && !c.recentlyValidated(projectID, root, incompleteCoverageTTL) {
 			settled = false
 			c.requestReconcile(projectID, root, true)
+		}
+		if complete && c.requestRecheck(projectID, root, watch) {
+			settled = false
 		}
 	}
 	if len(parts) == 1 {
@@ -375,7 +382,19 @@ func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (S
 	c.mu.Unlock()
 	policy := c.Trees.policyFor(ctx, root.Path).forRoot(root)
 	if full || !repochange.Coverage(root.watchRoot()).Complete {
-		return c.build(ctx, []Root{root}, policy)
+		started := c.now()
+		snapshot, err := c.build(ctx, []Root{root}, policy)
+		if err != nil {
+			return snapshot, err
+		}
+		c.mu.Lock()
+		rec.sweptAt = started
+		if rec.recheck && rec.build != nil && base.State == StateReady {
+			rec.build.missed = snapshotChanges(base, snapshot)
+		}
+		rec.recheck = false
+		c.mu.Unlock()
+		return snapshot, nil
 	}
 	snapshot := base
 	if len(paths) > 0 {

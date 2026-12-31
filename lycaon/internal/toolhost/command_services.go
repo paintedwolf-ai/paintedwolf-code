@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/command/messagereads"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandsurface"
@@ -35,7 +36,7 @@ type CommandServices struct {
 	owners            programOwnerTools
 	bgRegistry        *bgprocess.Registry
 	commandTool       *command.CommandTool
-	verifyTool        *native.VerifyTool
+	checkObserver     *native.CheckObserver
 	commandOutputTool *command.CommandOutputTool
 	pythonRunner      *portablePythonRunner
 	reviews           *toolexecution.Approvals
@@ -125,7 +126,7 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
 		if r.reviews != nil {
-			r.reviews.SetStoppedJobsResolver(programs.Supervisor.NamedJobs)
+			r.reviews.SetStoppedJobsResolver(programs.Supervisor.HeldJobs)
 		}
 	}
 }
@@ -213,11 +214,11 @@ func (r *CommandServices) SetVerifyDeclaredCommand(resolve command.DeclaredVerif
 	if r == nil {
 		return
 	}
-	if r.verifyTool != nil {
-		r.verifyTool.DeclaredCommand = resolve
-	}
 	if r.commandTool != nil {
 		r.commandTool.DeclaredCommand = resolve
+	}
+	if programs := r.programs(); programs != nil {
+		programs.DeclaredCommand = resolve
 	}
 }
 
@@ -230,6 +231,8 @@ type ProgramServices struct {
 	Sessions       command.SessionOwners
 	Provenance     command.ProgramProvenance
 	SourceObserver invocation.ProgramSourceObserver
+	// UnreadMessages finds the worker messages a program's output may complete.
+	UnreadMessages messagereads.Unread
 	// SourceRuns records the run evidence of a program that ended parked.
 	SourceRuns command.SourceRunRecorder
 	// ExternalHidden withdraws the explicit external selector.
@@ -259,13 +262,12 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 		return fmt.Errorf("command program evidence services are not configured")
 	}
 	programs.Provenance, programs.SourceObserver = services.Provenance, services.SourceObserver
+	programs.UnreadMessages = services.UnreadMessages
 	programs.Recorder, programs.Blobs, programs.Projector = services.Recorder, services.Blobs, services.Projector
 	programs.Progress, programs.Sessions, programs.SourceRuns = services.Progress, services.Sessions, services.SourceRuns
 	programs.Supervisor.Interrupter = services.Recorder
-	if r.verifyTool != nil && services.Recorder != nil {
-		receipts := services.Recorder.VerificationReceipts()
-		r.verifyTool.ChildReceipt = receipts.ReadChild
-		r.verifyTool.MatchingChild = receipts.MatchingChild
+	if r.checkObserver != nil && services.Recorder != nil {
+		r.checkObserver.ChildReceipt = services.Recorder.VerificationReceipts().ReadChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
@@ -345,7 +347,6 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 			r.pythonRunner.mu.Unlock()
 		}
 		executor.SetProgramEntry("command", command.CaptureInvocation)
-		executor.SetProgramEntry("verify", nil)
 		for _, tool := range formTools {
 			executor.SetProgramEntry(tool.name, nil)
 		}
@@ -366,8 +367,8 @@ func (r *CommandServices) SetVerificationProgress(store progress.Store) {
 	if r == nil {
 		return
 	}
-	if r.verifyTool != nil {
-		r.verifyTool.Progress = store
+	if r.checkObserver != nil {
+		r.checkObserver.Progress = store
 	}
 	if programs := r.programs(); programs != nil {
 		programs.ProgressStore = store

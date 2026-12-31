@@ -2,7 +2,6 @@ package workerrecords_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -105,33 +104,26 @@ func TestOperationReplayAndMismatch(t *testing.T) {
 	wantErr(t, "missing identity", err, workerrecords.ErrOperationRequired)
 }
 
-// The hook commits with the state: a failing hook leaves nothing behind, and
-// the same operation can then run.
-func TestHookCommitsWithStateOrNothing(t *testing.T) {
+// The receipt is the last write of an operation: when it fails, nothing of the
+// operation is left behind and the same operation can then run.
+func TestStateCommitsWithItsReceiptOrNotAtAll(t *testing.T) {
 	f := newFixture(t)
-	failing := workerrecords.Op{ID: "op-hook", Hook: func(context.Context, *sql.Tx, any) error { return errors.New("outbox unavailable") }}
 	spec := workerrecords.WorkerSpec{Name: "w", AgentType: "implementer", ScopeMode: "write"}
-	_, err := f.store.CreateWorker(t.Context(), f.coord, failing, spec)
-	if err == nil {
-		t.Fatal("hook failure ignored")
+	accept := refuseReceipts(t, f.db)
+	_, err := f.store.CreateWorker(t.Context(), f.coord, op("op-create"), spec)
+	if err == nil || !strings.Contains(err.Error(), receiptFault) {
+		t.Fatalf("create with a refused receipt = %v", err)
 	}
 	if n := countRows(t, f.db, `SELECT COUNT(*) FROM workers`); n != 0 {
-		t.Fatalf("workers after failed hook = %d", n)
+		t.Fatalf("workers after a refused receipt = %d", n)
 	}
-	if n := countRows(t, f.db, `SELECT COUNT(*) FROM worker_operations`); n != 0 {
-		t.Fatalf("receipts after failed hook = %d", n)
-	}
-	calls := 0
-	ok := workerrecords.Op{ID: "op-hook", Hook: func(ctx context.Context, tx *sql.Tx, receipt any) error {
-		calls++
-		return outboxHook("worker.created")(ctx, tx, receipt)
-	}}
-	_, err = f.store.CreateWorker(t.Context(), f.coord, ok, spec)
+	accept()
+	first, err := f.store.CreateWorker(t.Context(), f.coord, op("op-create"), spec)
 	testutil.FailErr(t, "create after failure", err)
-	_, err = f.store.CreateWorker(t.Context(), f.coord, ok, spec)
+	replayed, err := f.store.CreateWorker(t.Context(), f.coord, op("op-create"), spec)
 	testutil.FailErr(t, "replay", err)
-	if calls != 1 || countRows(t, f.db, `SELECT COUNT(*) FROM event_outbox WHERE topic = 'worker.created'`) != 1 {
-		t.Fatalf("hook calls = %d; a replay must not emit again", calls)
+	if replayed.WorkerID != first.WorkerID || countRows(t, f.db, `SELECT COUNT(*) FROM workers`) != 1 {
+		t.Fatalf("replay created %+v after %+v", replayed, first)
 	}
 }
 
@@ -156,8 +148,11 @@ func TestCrossSessionDenial(t *testing.T) {
 	if self.ID != w.WorkerID {
 		t.Fatalf("self = %+v", self)
 	}
-	_, err = f.store.Self(t.Context(), f.coord)
-	wantErr(t, "coordinator is no worker", err, workerrecords.ErrWorkerNotFound)
+	coordinating := workerrecords.Actor{SessionID: child.SessionID, Role: workerrecords.RoleCoordinator, PrincipalID: child.PrincipalID}
+	for _, actor := range []workerrecords.Actor{f.coord, coordinating} {
+		_, err = f.store.Self(t.Context(), actor)
+		wantErr(t, "coordinator is no worker", err, workerrecords.ErrWorkerNotFound)
+	}
 
 	// The worker's own session may message its coordinator but not act for it.
 	_, err = f.store.AppendMessage(t.Context(), child, op("c-msg"), w.WorkerID, workerrecords.MessageSpec{Body: "note"})

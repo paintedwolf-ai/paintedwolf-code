@@ -16,8 +16,12 @@ import cost_evidence
 from catalog_feed_search.families import cf07_harness
 from grounding import checker, delivery_log, friction_probe, inprocess_driver, sidecar_controls, sidecar_evidence
 from grounding.reference_resolver import Citation
+from grounding.sidecar_results import evaluate_run_result, split_unavailable
 from grounding.sidecar_runtime import SidecarRunArtifact
+from grounding.suites.gb03_evidence import catalog as gb03_catalog
 from grounding.suites.gb03_evidence import v02_inprocess_runner as v02
+from grounding.suites.gb05_surfaces import catalog as gb05_catalog
+from grounding.suites.gb06_writes_verdicts import catalog as gb06_catalog
 from grounding.suites.gb07_freshness_gates import execution_plan as gb07_plan
 from grounding.suites.gb07_freshness_gates import full_runner as gb07_runner
 
@@ -55,6 +59,26 @@ def _make_record(
 
 
 class GroundingAndCostChecksTests(unittest.TestCase):
+    def test_only_declared_gaps_leave_a_run_passing(self) -> None:
+        for catalog in (gb03_catalog, gb05_catalog, gb06_catalog):
+            slots = [spec for spec in catalog.SLOTS_BY_SELECTOR.values() if spec.lane == "sidecar"]
+            declared = [{"selector": spec.selector} for spec in slots if not spec.observable]
+            expected = [{"selector": spec.selector} for spec in slots if spec.observable]
+            for outcome, selected, unavailable, exit_status in (
+                ("full run", len(slots), declared, 0),
+                ("an expected slot is unavailable", len(slots), [*declared, expected[0]], 1),
+                ("only declared gaps selected", len(declared), declared, 1),
+                ("nothing selected", 0, [], 1),
+            ):
+                with self.subTest(catalog=catalog.__name__, outcome=outcome):
+                    not_observable, missing = split_unavailable(unavailable, catalog.SLOTS_BY_SELECTOR)
+                    self.assertEqual(len(not_observable) + len(missing), len(unavailable))
+                    _, status = evaluate_run_result(
+                        slot_count=selected, passed_count=selected - len(unavailable),
+                        not_observable_count=len(not_observable), unavailable_count=len(missing),
+                    )
+                    self.assertEqual(status, exit_status)
+
     def test_v02_main_exits_nonzero_on_divergence_and_requires_exact_seed_and_indices(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -365,6 +389,17 @@ class GroundingAndCostChecksTests(unittest.TestCase):
                     fixture_file=fixture,
                 )
                 self.assertEqual(ranges_tagged, (delivery_log.LineRange(6, 7),))
+
+            # Interior blank lines must be preserved so A\n\nB tagged 1-3 is not misattributed to A\nB at 5-6.
+            with self.subTest("interior_blank_lines_retained"):
+                blank_fixture = Path(tmp) / "blank.txt"
+                blank_fixture.write_text("A\n\nB\nX\nA\nB\n", encoding="utf-8")
+                ranges_blank, _, _ = sidecar_evidence._derive_actual_range_and_numbering(
+                    "[read#1 blank.txt:1-3]\nA\n\nB\n",
+                    delivery_tags=("[read#1 blank.txt:1-3]",),
+                    fixture_file=blank_fixture,
+                )
+                self.assertEqual(ranges_blank, (delivery_log.LineRange(1, 3),))
 
     def test_cost_evidence_null_stage_counted_as_missing_not_attribute_error(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -306,4 +306,70 @@ describe("bounded apply-failure recovery", () => {
 
     await sub.close();
   });
+
+  it("ignores resumeAfter while replaying a failed apply from a committed cursor, then allows it after recovery", async () => {
+    vi.useFakeTimers();
+    const appStore = createAppStore();
+    const seenCursors: string[] = [];
+    const applied: number[] = [];
+    let e2Throws = true;
+
+    const sub = subscribeEvents(connection, "proj-1", {
+      activity: (ev) => {
+        const turns = (ev as unknown as { active_turns: number }).active_turns;
+        if (turns === 2 && e2Throws) {
+          e2Throws = false;
+          throw new Error("transient apply failure");
+        }
+        applied.push(turns);
+      },
+    }, {
+      appStore,
+      storeActions: appStore.actions,
+      fallbackRefetchMs: 120_000,
+      connect: async function* (_conn, _pid, signal, after) {
+        seenCursors.push(after ?? "");
+        yield { comment: "connected" };
+        if (!after) {
+          yield { data: activityData("ev-1", "c1", 1) };
+          yield { data: activityData("ev-2", "c2", 2) };
+        } else if (after === "c1") {
+          yield { data: activityData("ev-2", "c2", 2) };
+        }
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    });
+
+    // Stream 1 applies E1 (cursor c1), then E2 throws and arms the 2000ms retry backoff.
+    await vi.advanceTimersByTimeAsync(50);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(applied).toEqual([1]);
+    expect(seenCursors).toEqual([""]);
+    expect(appStore.state.sidecarStatus).not.toBe("connected");
+
+    // Incidental resumeAfter during the backoff wait must not start a new stream or advance past c1.
+    sub.resumeAfter("c-newer");
+    await vi.advanceTimersByTimeAsync(100);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(seenCursors).toEqual([""]);
+    expect(appStore.state.sidecarStatus).not.toBe("connected");
+
+    // When the backoff finishes, the retry connects from c1 and applies E2.
+    await vi.advanceTimersByTimeAsync(2_000);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    expect(seenCursors).toEqual(["", "c1"]);
+    expect(applied).toEqual([1, 2]);
+    expect(appStore.state.sidecarStatus).toBe("connected");
+
+    // After E2 is applied and recovery has settled, resumeAfter opens a new stream from c-newer.
+    sub.resumeAfter("c-newer");
+    await vi.advanceTimersByTimeAsync(50);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    expect(seenCursors).toEqual(["", "c1", "c-newer"]);
+
+    await sub.close();
+  });
 });

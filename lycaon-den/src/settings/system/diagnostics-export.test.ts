@@ -7,7 +7,7 @@ import {
 } from "./diagnostics-export.ts";
 import type { BackendConnection } from "../../platform/connection/backend.ts";
 
-const downloadExport = vi.fn(async (): Promise<
+const downloadExport = vi.fn(async (_blob: Blob, _filename: string): Promise<
   | { kind: "saved"; path: string }
   | { kind: "cancelled" }
 > => ({
@@ -18,7 +18,7 @@ const lycaonFetch = vi.fn();
 const invoke = vi.fn();
 
 vi.mock("../../platform/files/save-file.ts", () => ({
-  downloadExport: (...args: unknown[]) => downloadExport(...(args as [])),
+  downloadExport: (blob: Blob, filename: string) => downloadExport(blob, filename),
 }));
 vi.mock("../../api/http.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/http.ts")>()),
@@ -52,7 +52,8 @@ describe("saveDiagnosticsBundle", () => {
   });
 
   it("fetches the bundle and hands it to the save dialog — never uploads it", async () => {
-    const blob = new Blob(["zip"], { type: "application/zip" });
+    const expected = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x80]);
+    const blob = new Blob([expected], { type: "application/zip" });
     lycaonFetch.mockResolvedValue({ ok: true, blob: async () => blob });
 
     const result = await saveDiagnosticsBundle(connection, new Date("2026-07-25T00:00:00Z"));
@@ -62,8 +63,14 @@ describe("saveDiagnosticsBundle", () => {
       path: "/tmp/painted-wolf-code-diagnostics.zip",
     });
     // The only outbound call is to the local sidecar.
+    expect(lycaonFetch).toHaveBeenCalledTimes(1);
     expect(lycaonFetch).toHaveBeenCalledWith(connection, "/v1/diagnostics/export");
+    expect(invoke).not.toHaveBeenCalled();
     expect(downloadExport).toHaveBeenCalledTimes(1);
+    const [savedBlob, savedName] = downloadExport.mock.calls[0]!;
+    expect(savedName).toBe("painted-wolf-code-diagnostics-20260725-000000.zip");
+    expect(savedBlob).toBeInstanceOf(Blob);
+    expect(new Uint8Array(await savedBlob.arrayBuffer())).toEqual(expected);
   });
 
   it("surfaces cancel when the save dialog is dismissed", async () => {
@@ -107,11 +114,13 @@ describe("saveStartupDiagnosticsBundle", () => {
       kind: "saved",
       path: "/tmp/painted-wolf-code-diagnostics.zip",
     });
+    lycaonFetch.mockReset();
     invoke.mockReset();
   });
 
   it("uses the native pre-spawn collector and the usual save dialog", async () => {
-    invoke.mockResolvedValue([80, 75, 3, 4]);
+    const expected = [0x50, 0x4b, 0x03, 0x04, 0xff, 0x80];
+    invoke.mockResolvedValue(expected);
 
     const result = await saveStartupDiagnosticsBundle(
       new Date("2026-07-25T00:00:00Z"),
@@ -121,11 +130,15 @@ describe("saveStartupDiagnosticsBundle", () => {
       kind: "saved",
       path: "/tmp/painted-wolf-code-diagnostics.zip",
     });
+    expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("export_startup_diagnostics");
-    expect(downloadExport).toHaveBeenCalledWith(
-      expect.any(Blob),
-      "painted-wolf-code-diagnostics-20260725-000000.zip",
-    );
+    expect(lycaonFetch).not.toHaveBeenCalled();
+    expect(downloadExport).toHaveBeenCalledTimes(1);
+    const [savedBlob, savedName] = downloadExport.mock.calls[0]!;
+    expect(savedName).toBe("painted-wolf-code-diagnostics-20260725-000000.zip");
+    expect(savedBlob).toBeInstanceOf(Blob);
+    expect(savedBlob.type).toBe("application/zip");
+    expect(new Uint8Array(await savedBlob.arrayBuffer())).toEqual(Uint8Array.from(expected));
   });
 
   it("does not offer an empty native response as a report", async () => {

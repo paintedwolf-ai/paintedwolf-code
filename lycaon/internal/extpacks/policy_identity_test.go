@@ -25,14 +25,20 @@ func TestDoc9PolicyIdentityIgnoresFilenameAndIncludesNamespace(t *testing.T) {
 func TestDoc9PolicyDuplicatesCannotBeHiddenByOwnOrDisable(t *testing.T) {
 	for _, status := range []UnitStatus{UnitStatusOwned, UnitStatusDisabled, UnitStatusConflict} {
 		t.Run(string(status), func(t *testing.T) {
-			e := &EffectiveCatalog{Units: map[string]UnitEffective{"policy/SAME": {
-				Status: status, Contributions: []UnitContribution{
-					{Path: OnDisk("first.yaml"), Content: []byte("spec_version: '1.0'\nid: SAME\nmandatory: true\n")},
-					{Path: OnDisk("second.yaml"), Content: []byte("spec_version: '1.0'\nid: SAME\n")},
-				},
-			}}}
-			if err := e.ValidateOARPolicies(); err == nil {
-				t.Fatal("[OAR-DOC-22] duplicate accepted")
+			validate := func(secondNamespace string) error {
+				e := &EffectiveCatalog{Units: map[string]UnitEffective{"policy/SAME": {
+					Status: status, Contributions: []UnitContribution{
+						{Path: OnDisk("first.yaml"), Content: []byte("spec_version: '1.0'\nid: SAME\nnamespace: first.example\n")},
+						{Path: OnDisk("second.yaml"), Content: []byte("spec_version: '1.0'\nid: SAME\nnamespace: " + secondNamespace + "\n")},
+					},
+				}}}
+				return e.ValidateOARPolicies()
+			}
+			if err := validate("second.example"); err != nil {
+				t.Fatalf("[OAR-DOC-22] distinct namespaces refused: %v", err)
+			}
+			if err := validate("first.example"); err == nil || !strings.Contains(err.Error(), "OAR-DOC-22") {
+				t.Fatalf("[OAR-DOC-22] duplicate = %v, want its refusal", err)
 			}
 		})
 	}

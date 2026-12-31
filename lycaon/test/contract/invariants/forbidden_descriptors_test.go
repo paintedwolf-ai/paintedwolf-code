@@ -1,6 +1,7 @@
 package invariants_test
 
 import (
+	"go/build"
 	"path"
 	"runtime"
 	"strings"
@@ -22,8 +23,8 @@ func TestDescriptorAdmissionOrder(t *testing.T) {
 		{"scratch", "backingStore.open", "descriptors.TryAcquire", "OpenAnonymous", ""},
 		{"sourcecatalog", "newStructuralScanDirectoryCache", "descriptors.TryAcquire", "openStructuralScanCacheRootFile", ""},
 		{"sourcecatalog", "structuralScanDirectoryCache.remember", "descriptors.TryAcquire", "duplicateStructuralScanDirectoryFile", ""},
-		{"repochange", "admitFSEventStream", "descriptors.TryAcquire", "startFSEventStreamPaths", ""},
-		{"repochange", "fsnotifyMux.subscribe", "descriptors.TryAcquire", "newBackendStream", ""},
+		{"repochange", "admitFSEventStream", "descriptors.TryAcquire", "startFSEventStreamPaths", "fsevents"},
+		{"repochange", "fsnotifyMux.subscribe", "descriptors.TryAcquire", "newBackendStream", "fsnotify"},
 		{"session/store", "sqlTurns.SettleTurnWithHandoff", "acquireTurnStorage", "finishTurnSQL", ""},
 		{"session/store", "publishModelOutput", "acquireTurnStorage", "publish", ""},
 		{"db", "boundedConnector.Connect", "descriptors.TryAcquire", "connector.Connect(nil)", ""},
@@ -43,6 +44,11 @@ func TestDescriptorAdmissionOrder(t *testing.T) {
 		{"gitexec", "sessionAgentSocket", "descriptors.TryAcquire", "linuxbus.ConnectSession", "linux"},
 		{"descriptors", "Controller.Dial", "TryAcquire", "next", ""},
 	} {
+		// The native macOS watch needs cgo; every other build uses fsnotify.
+		native := runtime.GOOS == "darwin" && build.Default.CgoEnabled
+		if row.platform == "fsevents" && !native || row.platform == "fsnotify" && native {
+			continue
+		}
 		if (row.platform == "linux" || row.platform == "darwin") && runtime.GOOS != row.platform || row.platform == "unix" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 			continue
 		}

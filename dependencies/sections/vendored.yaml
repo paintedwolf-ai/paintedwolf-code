@@ -63,16 +63,18 @@ rows:
         from: json lycaon/vulndb-provenance.json covered_modules
     urgency: critical
     urgency_reason: |
-      The offline `./task lint:vuln` gate reads this snapshot, and nightly `./task
-      lint:vuln:fresh` checks the live database. `vendor-vulndb.py` prunes the snapshot to `go
-      list -m all` and always keeps the `stdlib` and `toolchain` pseudo-modules, which that list
-      never names; `--check` fails if either row is missing. Both runs cover standard-library
-      advisories; the offline gate sees those published up to the pin.
+      The offline `./task lint:vuln` gate reads this complete snapshot, and nightly `./task
+      lint:vuln:fresh` checks the live upstream database. `vendor-vulndb.py` mirrors all indexed
+      modules and referenced advisory entries (with `coverage: complete`), including the `stdlib`
+      and `toolchain` pseudo-modules; `--check` fails if either pseudo-module row is missing.
+      Both runs cover standard-library advisories; the offline gate sees those published up to
+      the pin.
     friction: low
     friction_reason: |
-      Re-materialize with `./task lint:vuln:vendor`. Because `lint:vuln:vendor:check` also
-      verifies the module set, every `go.mod` change needs a re-vendor.
-      `scripts/govulncheck-gate.py` enforces reviewed suppressions in
+      Refresh the pinned snapshot for newer upstream advisories with `./task lint:vuln:vendor`
+      and verify it offline with `./task lint:vuln:vendor:check`. Because the snapshot is
+      complete rather than pruned to `go.mod`, routine `go.mod` changes do not require a
+      re-vendor. `scripts/govulncheck-gate.py` enforces reviewed suppressions in
       `lycaon/govulncheck-allowlist.yaml`.
 
   - id: oar-spec

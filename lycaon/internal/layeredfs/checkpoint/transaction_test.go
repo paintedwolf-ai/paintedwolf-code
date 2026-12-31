@@ -520,6 +520,31 @@ func TestRecoverTransactionRejectsInvalidPriorRecords(t *testing.T) {
 	recPath := filepath.Join(t.TempDir(), "landing.json")
 	testutil.FailErr(t, "seed record", os.WriteFile(recPath, []byte(`{"ok":true}`), 0o600))
 
+	t.Run("valid_prior_record_restored", func(t *testing.T) {
+		validRec := filepath.Join(t.TempDir(), "landing.json")
+		testutil.FailErr(t, "seed valid record", os.WriteFile(validRec, []byte(`{"ok":true}`), 0o600))
+		txDir := filepath.Join(t.TempDir(), "tx-valid")
+		txn, err := BeginTransaction(TransactionConfig{Dir: txDir, ID: "tx-valid"})
+		testutil.FailErr(t, "begin", err)
+		testutil.FailErr(t, "join record", txn.JoinRecords(validRec))
+		journal := txn.journal
+		journal.Phase = transactionPhaseApplying
+		journal.Roots, err = identifyRoots(&promotionTargets{roots: map[string]string{"primary": primary}})
+		testutil.FailErr(t, "identify roots", err)
+		testutil.FailErr(t, "save applying journal", txn.saveJournal(journal))
+
+		// Overwrite the live record during the applying phase; recovery must restore the backed-up bytes.
+		testutil.FailErr(t, "overwrite record", os.WriteFile(validRec, []byte(`{"corrupted":true}`), 0o600))
+
+		_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: txDir, ID: "tx-valid"})
+		testutil.FailErr(t, "RecoverTransaction valid prior record", err)
+		got, err := os.ReadFile(validRec)
+		testutil.FailErr(t, "read restored record", err)
+		if string(got) != `{"ok":true}` {
+			t.Fatalf("restored record = %q, want %q", string(got), `{"ok":true}`)
+		}
+	})
+
 	for _, tc := range []struct {
 		name         string
 		priorRecords map[string]string
@@ -543,6 +568,47 @@ func TestRecoverTransactionRejectsInvalidPriorRecords(t *testing.T) {
 			_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: txDir, ID: "tx-" + tc.name})
 			if !errors.Is(err, ErrInvalidManifest) {
 				t.Fatalf("RecoverTransaction err = %v, want ErrInvalidManifest", err)
+			}
+		})
+	}
+}
+
+func TestVerifyLandedEntries(t *testing.T) {
+	for _, scenario := range []string{"regular", "implicit parent", "explicit parent", "hard link", "changed parent"} {
+		t.Run(scenario, func(t *testing.T) {
+			primary := t.TempDir()
+			tx, err := BeginTransaction(TransactionConfig{Dir: filepath.Join(t.TempDir(), "tx"), ID: "target"})
+			testutil.FailErr(t, "begin", err)
+			path := func(name string) layeredfs.QualifiedPath {
+				return layeredfs.QualifiedPath{RootID: "project", Rel: name}
+			}
+			first := path("parent/a")
+			var changes []PlannedChange
+			if scenario == "explicit parent" {
+				changes = append(changes, PlannedChange{Path: path("parent"), Action: ActionMkdir, Mode: 0750})
+			}
+			changes = append(changes, PlannedChange{Path: first, Action: ActionWriteRegular, MergedBytes: []byte("new"), Mode: 0644})
+			if scenario == "hard link" {
+				changes = append(changes, PlannedChange{Path: path("b"), Action: ActionHardLink, HardLinkSource: &first})
+			}
+			testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"project": primary}, changes, nil))
+			testutil.FailErr(t, "verify", FinishLanding(t.Context(), tx, nil))
+			folder := filepath.Join(primary, "parent")
+			switch scenario {
+			case "regular":
+				testutil.FailErr(t, "replace content", os.WriteFile(filepath.Join(folder, "a"), []byte("now"), 0644))
+			case "hard link":
+				link := filepath.Join(primary, "b")
+				testutil.FailErr(t, "unlink", os.Remove(link))
+				testutil.FailErr(t, "write independent copy", os.WriteFile(link, []byte("new"), 0644))
+			case "changed parent":
+				testutil.FailErr(t, "move parent", os.Rename(folder, folder+".saved"))
+				testutil.FailErr(t, "alias parent", os.Symlink("parent.saved", folder))
+			default:
+				testutil.FailErr(t, "change mode", os.Chmod(folder, 0700))
+			}
+			if err := FinishLanding(t.Context(), tx, nil); !errors.Is(err, ErrStalePreviewTargetChanged) {
+				t.Fatalf("postimage error %v", err)
 			}
 		})
 	}

@@ -12,7 +12,7 @@ import (
 
 func TestDiscoverFireworksServerlessModels(t *testing.T) {
 	const wantAuth = "fw_test_key"
-	var calls int
+	var seenTokens []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/accounts/fireworks/models" {
 			http.NotFound(w, r)
@@ -25,8 +25,10 @@ func TestDiscoverFireworksServerlessModels(t *testing.T) {
 		if got := r.URL.Query().Get("filter"); got != "supports_serverless=true" {
 			t.Fatalf("filter = %q", got)
 		}
-		calls++
-		if calls == 1 {
+		token := r.URL.Query().Get("pageToken")
+		seenTokens = append(seenTokens, token)
+		switch token {
+		case "":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"models": []map[string]any{
 					{
@@ -41,20 +43,22 @@ func TestDiscoverFireworksServerlessModels(t *testing.T) {
 				},
 				"nextPageToken": "page-2",
 			})
-			return
+		case "page-2":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"models": []map[string]any{
+					{
+						"name":               "accounts/fireworks/models/deepseek-v3p1",
+						"conversationConfig": map[string]string{"style": "default"},
+					},
+					{
+						// Rows without conversationConfig do not support chat completions.
+						"name": "accounts/fireworks/models/llama-v3p1-8b-base",
+					},
+				},
+			})
+		default:
+			http.Error(w, "unexpected pageToken "+token, http.StatusBadRequest)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"models": []map[string]any{
-				{
-					"name":               "accounts/fireworks/models/deepseek-v3p1",
-					"conversationConfig": map[string]string{"style": "default"},
-				},
-				{
-					// Rows without conversationConfig do not support chat completions.
-					"name": "accounts/fireworks/models/llama-v3p1-8b-base",
-				},
-			},
-		})
 	}))
 	defer srv.Close()
 
@@ -65,6 +69,9 @@ func TestDiscoverFireworksServerlessModels(t *testing.T) {
 		srv.Client(),
 	)
 	testutil.FailErr(t, "discover fireworks models", err)
+	if len(seenTokens) != 2 || seenTokens[0] != "" || seenTokens[1] != "page-2" {
+		t.Fatalf("requested pageTokens = %q, want [\"\" \"page-2\"]", seenTokens)
+	}
 	if len(ids) != 2 {
 		t.Fatalf("ids = %v, want 2 chat-capable models (drop embedding + no conversationConfig)", ids)
 	}

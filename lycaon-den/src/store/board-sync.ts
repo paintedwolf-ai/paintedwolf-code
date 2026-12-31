@@ -1,4 +1,5 @@
 import type { BoardEvent, BoardView } from "../api/types.ts";
+import { snapshot as storeSnapshot } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 import { boardMatchesCurrentSession } from "./session-coordination-actions.ts";
 
@@ -76,13 +77,35 @@ export function boardAtWorkflowEpoch(
 
 export function createStoreBoardCoalescer(
   actions: AppStoreActions,
-  state?: Pick<AppState, "boardEventEpoch" | "workflowEventEpoch" | "sessionViewEpoch" | "currentSession">,
+  state?: Pick<
+    AppState,
+    "boardEventEpoch" | "workflowEventEpoch" | "sessionViewEpoch" | "currentSession" | "activeWorkflowRun" | "workflowRuns"
+  >,
 ): BoardCoalescer {
   let workflowEpoch = 0;
+  let scheduledRunId: string | undefined;
   return createBoardCoalescer(
-    (snapshot) => actions.setBoard(
-      state ? boardAtWorkflowEpoch(snapshot, workflowEpoch, state.workflowEventEpoch) : snapshot,
-    ),
+    (snapshot) => {
+      if (!state) {
+        actions.setBoard(snapshot);
+        return;
+      }
+      const next = boardAtWorkflowEpoch(snapshot, workflowEpoch, state.workflowEventEpoch);
+      const boardRunId = next.active_workflow_run?.id;
+      const selected = state.activeWorkflowRun;
+      // While the board waited, a refetch that knew the board's run chose another one.
+      // Keep that choice and take the rest of the board.
+      const overtaken =
+        boardRunId !== undefined &&
+        selected?.id !== scheduledRunId &&
+        selected?.id !== boardRunId &&
+        (boardRunId === scheduledRunId || state.workflowRuns.some((run) => run.id === boardRunId));
+      actions.setBoard(
+        overtaken
+          ? { ...next, active_workflow_run: selected ? storeSnapshot(selected) : undefined }
+          : next,
+      );
+    },
     state
       ? {
           accepts: (snapshot) =>
@@ -91,6 +114,7 @@ export function createStoreBoardCoalescer(
             `${state.sessionViewEpoch}:${state.boardEventEpoch}`,
           onSchedule: (snapshot) => {
             workflowEpoch = state.workflowEventEpoch;
+            scheduledRunId = state.activeWorkflowRun?.id;
             actions.markBoardEventScheduled(snapshot);
           },
           onCancel: () => actions.cancelPendingBoardEvent(),

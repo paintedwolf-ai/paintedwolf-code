@@ -3,11 +3,13 @@ package command_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +49,10 @@ type pipelineCheckpointMgr struct {
 	writeRootRT *approvalstate.SandboxPathGrantRuntime
 	readPathRT  *approvalstate.SandboxPathGrantRuntime
 	decline     bool
+	// once answers for the shown action alone, without a grant for the chat.
+	once bool
+	// whileOpen runs between a card's request and its answer.
+	whileOpen func()
 }
 
 func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -68,6 +74,13 @@ func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.Ch
 
 func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
 	m.mu.Lock()
+	whileOpen := m.whileOpen
+	m.whileOpen = nil
+	m.mu.Unlock()
+	if whileOpen != nil {
+		whileOpen()
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.decline {
 		return &hitl.CheckpointResponse{
@@ -83,7 +96,7 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 	var chosen hitl.ApprovalOption
 	found := false
 	for _, opt := range plan.Options {
-		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
+		if !m.once && !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
 			chosen, found = opt, true
 			break
 		}
@@ -148,7 +161,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 
 	allowedTools := map[string]bool{
-		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
+		"command": true, "read": true, "write": true, "http_request": true,
 	}
 	for _, tool := range extraTools {
 		allowedTools[tool] = true
@@ -160,6 +173,20 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		return af.Runtime.Run(ctx, "command", args, tc)
 	}))
+	// A rule names the tool a program runs as, which it does only while the
+	// registry offers that tool.
+	for _, tool := range extraTools {
+		if _, exists := af.Runtime.Registry.Operation(tool); exists || tool == "command" {
+			continue
+		}
+		if toolcontract.IsCommandOperation(tool) {
+			testutil.FailErr(t, "register "+tool+" operation", af.Runtime.Registry.RegisterOperation(tool))
+			continue
+		}
+		testutil.FailErr(t, "register "+tool+" owner", af.Runtime.Registry.Register(tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return "", errors.New("structured tool is not exercised")
+		}))
+	}
 	exec := toolexecution.NewExecutor(
 		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate),
 		af.Runtime.Registry,
@@ -478,7 +505,7 @@ func TestLoweredToolPolicyRaisesOneCardPerCall(t *testing.T) {
 	}
 
 	for i, prog := range programs {
-		if prog.Tool == "command" {
+		if prog.Tool == "command" || sessionPrograms[prog.Command] {
 			continue
 		}
 		form := loweredPolicyForms[rng.Intn(len(loweredPolicyForms))]
@@ -506,6 +533,11 @@ func TestLoweredToolPolicyRaisesOneCardPerCall(t *testing.T) {
 	}
 }
 
+// sessionPrograms act on the session's processes. The program entry binds them
+// to its live jobs, so no stub can stand in for their owner, and each reviews
+// the processes it resolved.
+var sessionPrograms = map[string]bool{"ps": true, "pgrep": true, "lsof": true, "kill": true, "pkill": true}
+
 type loweredPolicyDraw struct {
 	index      int
 	seed       int64
@@ -519,17 +551,40 @@ type loweredPolicyDraw struct {
 }
 
 func (d loweredPolicyDraw) run(t *testing.T) {
+	// Allowed twin: verify the generated form actually reaches d.prog.Command / d.prog.Tool
+	// without any policy rule so a silent refusal or unregistered owner cannot mask policy tests.
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	allowAF, allowMgr := newPipelineApprovalFixtureWith(t, nil, d.identities)
+	allowReached := stubNativeOwners(allowAF, d.prog)
+	allowOperand := filepath.Join(allowAF.Dir, fmt.Sprintf("operand-%d", d.index))
+	testutil.FailErr(t, "seed allowed operand", os.WriteFile(allowOperand, []byte("ok\n"), 0o600))
+	commandInvocation := func(operand string) string {
+		if d.prog.Command == "fzf" {
+			return d.prog.Command + " -f ok"
+		}
+		return d.prog.Command + " " + operand
+	}
+	allowLine := fmt.Sprintf(d.form, commandInvocation(allowOperand))
+	_, allowErr := allowAF.Invoke(t, t.Context(), "command", map[string]any{"command": allowLine}, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		return allowAF.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+	})
+	if allowErr != nil || allowMgr.cardCount() != 0 || allowReached.count(d.prog.Tool) == 0 || allowReached.commandCount(d.prog.Command) == 0 {
+		t.Fatalf("allowed twin seed=%d program=%q tool=%s line=%q: err=%v cards=%d toolCount=%d cmdCount=%d",
+			d.seed, d.prog.Command, d.prog.Tool, allowLine, allowErr, allowMgr.cardCount(), allowReached.count(d.prog.Tool), allowReached.commandCount(d.prog.Command))
+	}
+
+	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
+	// The fixture denies the network; a declared direct connection needs a host
+	// that can grant one.
 	if d.directIP {
 		t.Setenv("LYCAON_SANDBOX_NETWORK", "")
-	} else {
-		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	}
-	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
-	reached := stubNativeOwners(af)
+	reached := stubNativeOwners(af, d.prog)
 	// Operands stay inside the project: a path reached only when a stage
 	// runs is decided by the frame that resolves it, on its own path card.
 	operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", d.index))
-	line := fmt.Sprintf(d.form, d.prog.Command+" "+operand)
+	testutil.FailErr(t, "seed policy operand", os.WriteFile(operand, []byte("ok\n"), 0o600))
+	line := fmt.Sprintf(d.form, commandInvocation(operand))
 	args := map[string]any{"command": line}
 	if d.directIP {
 		args["capability_request"] = map[string]any{"direct_ip": map[string]any{}}
@@ -543,23 +598,29 @@ func (d loweredPolicyDraw) run(t *testing.T) {
 	if cards > 1 {
 		t.Errorf("one-card violation %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
 	}
-	if d.effect == settings.ApprovalEffectDeny && reached.count(d.prog.Tool) > 0 && containsPattern(d.patterns, d.prog.Tool) {
-		t.Fatalf("%s: denied identity %s ran", draw, d.prog.Tool)
-	}
-	if d.effect == settings.ApprovalEffectDeny && containsPattern(d.patterns, "command") {
-		if invokeErr == nil || cards != 0 {
-			t.Fatalf("%s: denied entry: err=%v cards=%d, want refusal with no card", draw, invokeErr, cards)
+	if d.effect == settings.ApprovalEffectAsk {
+		// A program that changes files is asked about by its owner, on the
+		// changes it prepared. The stub has no owner behind it, so a card here
+		// comes from a declared capability or from a rule on the entry that
+		// also decides the form's echo or true stage.
+		wantCards := 1
+		otherStage := strings.Contains(d.form, "echo") || strings.Contains(d.form, "true")
+		if toolcontract.ChangesFiles(d.prog.Tool) && !d.directIP && !(otherStage && slices.Contains(d.patterns, "command")) {
+			wantCards = 0
+		}
+		if invokeErr != nil || cards != wantCards || reached.count(d.prog.Tool) == 0 || reached.commandCount(d.prog.Command) == 0 {
+			t.Fatalf("%s: ask policy: err=%v cards=%d toolCount=%d cmdCount=%d, want nil err, %d card, and executed native op",
+				draw, invokeErr, cards, reached.count(d.prog.Tool), reached.commandCount(d.prog.Command), wantCards)
 		}
 	}
-}
-
-func containsPattern(patterns []string, want string) bool {
-	for _, p := range patterns {
-		if p == want {
-			return true
+	if d.effect == settings.ApprovalEffectDeny {
+		if reached.count(d.prog.Tool) > 0 || reached.commandCount(d.prog.Command) > 0 {
+			t.Fatalf("%s: denied identity %s (%s) ran", draw, d.prog.Tool, d.prog.Command)
+		}
+		if reject := toolrejection.AsToolReject(invokeErr); reject == nil || cards != 0 {
+			t.Fatalf("%s: denied policy: err=%v reject=%+v cards=%d, want typed refusal with 0 cards", draw, invokeErr, reject, cards)
 		}
 	}
-	return false
 }
 
 func cardTitles(mgr *pipelineCheckpointMgr) string {
@@ -587,8 +648,9 @@ func cardTitles(mgr *pipelineCheckpointMgr) string {
 }
 
 type reachedNatives struct {
-	mu    sync.Mutex
-	tools map[string]int
+	mu       sync.Mutex
+	tools    map[string]int
+	commands map[string]int
 }
 
 func (r *reachedNatives) count(tool string) int {
@@ -597,17 +659,51 @@ func (r *reachedNatives) count(tool string) int {
 	return r.tools[tool]
 }
 
+func (r *reachedNatives) commandCount(cmd string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.commands[cmd]
+}
+
 // stubNativeOwners keeps every native owner's real binding and review and
 // replaces only its effect, so admission is exercised without side effects.
-func stubNativeOwners(af *askComposedFixture) *reachedNatives {
-	reached := &reachedNatives{tools: map[string]int{}}
+// For cataloged programs not registered by the ask fixture (e.g. head), it
+// installs a stub owner bound to prog.Tool so every catalog form reaches
+// native policy evaluation.
+func stubNativeOwners(af *askComposedFixture, prog commandprogramtest.NativeProgram) *reachedNatives {
+	reached := &reachedNatives{tools: map[string]int{}, commands: map[string]int{}}
 	inner := af.Runtime.Owners
 	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		owners, err := inner(tc, paths, mem, spill)
 		if err != nil {
 			return owners, err
 		}
+		// A subcommand is dispatched through its umbrella command's owner.
+		if _, exists := owners.Natives[prog.Command]; !exists {
+			cmdName := prog.Command
+			toolName := prog.Tool
+			ownerName, _, _ := strings.Cut(cmdName, " ")
+			mode := ""
+			if spec := catalogSpec(cmdName); len(spec.Effects) > 0 {
+				mode = spec.Effects[0].Mode
+			}
+			owners.Natives[ownerName] = command.NativeOperation{
+				Tool: toolName,
+				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+					return command.NativePrepared{
+						Tool:    toolName,
+						Command: cmdName,
+						Mode:    mode,
+						Review:  commandprogram.ArgvReview{Command: cmdName},
+						Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+						},
+					}, nil
+				},
+			}
+		}
 		for name, op := range owners.Natives {
+			cmdName := name
 			prepare := op.Prepare
 			if prepare == nil {
 				continue
@@ -621,9 +717,14 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 				if tool == "" {
 					tool = op.Tool
 				}
+				ran := cmdName
+				if prepared.Command != "" {
+					ran = prepared.Command
+				}
 				prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					reached.mu.Lock()
 					reached.tools[tool]++
+					reached.commands[ran]++
 					reached.mu.Unlock()
 					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
@@ -634,4 +735,129 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 		return owners, nil
 	}
 	return reached
+}
+
+// A card covers the stages it showed. One whose words only the run decides is
+// asked about when reached, once for the same action.
+func TestCardCoversOnlyTheStagesItShowed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		line  string
+		cards int
+	}{
+		"all known":           {"cat a.txt; cat 'b.txt'; eval 'cat a.txt'", 1},
+		"pattern":             {"cat a.txt; cat *.txt", 2},
+		"variable":            {"cat a.txt; F=b.txt; cat $F", 2},
+		"same action again":   {"for i in 1 2 3; do F=b.txt; cat $F; done", 1},
+		"variable shown once": {"cat b.txt; F=b.txt; cat $F", 1},
+		"built by eval":       {`cat a.txt; F=b.txt; eval "cat $F"`, 2},
+
+		// A stage belongs to the directory its text gives.
+		"written directory":         {"cat a.txt; cd sub; cat a.txt; cd ..; cat a.txt", 1},
+		"subshell directory":        {"(cd sub; cat a.txt); D=$(cd sub && pwd); cat a.txt | cat -n; cat a.txt", 1},
+		"pipeline sides":            {"cd sub | cat a.txt; cat a.txt | cd sub; cat a.txt", 1},
+		"background directory":      {"cd sub & wait; cat a.txt", 1},
+		"words from a directory":    {"for i in $(cd sub; pwd); do cat a.txt; done", 1},
+		"function not yet called":   {"f() { cd sub; }; cat a.txt", 1},
+		"back to the last one":      {"cd sub; cat a.txt; cd -; cat a.txt", 1},
+		"directory from a variable": {`cat a.txt; D=sub; cd "$D"; cat a.txt`, 2},
+		"directory after a loop":    {"for i in 1 2; do cat a.txt; cd sub; done; cat a.txt", 1},
+		"directory of a function":   {"f() { cat a.txt; }; f; cd sub; f", 2},
+		"written directory missing": {"cd none; cat a.txt", 2},
+
+		// One answer covers the program's further stages.
+		"loop over files":     {`for f in *.txt; do cat "$f"; done`, 1},
+		"loop and written":    {`cat a.txt; for f in *.txt; do cat "$f"; done; cat $f`, 2},
+		"loop, other program": {`sleep 60 & for f in *.txt; do cat "$f"; kill %${f:+1}; done; true`, 2},
+		"stops":               {"sleep 60 & sleep 61 & for j in 1 2; do kill %$j; done", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: "cat", Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: "kill", Effect: settings.ApprovalEffectAsk},
+			}, nil)
+			mgr.once = true
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/a.txt"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+tc.line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 {
+				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// reviewRemovals has rm put its removal through the review of file changes, as
+// the owner of a real removal does, and leaves the file.
+func reviewRemovals(af *askComposedFixture) {
+	inner := af.Runtime.Owners
+	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := inner(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		op := owners.Natives["rm"]
+		prepare := op.Prepare
+		op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := prepare(ctx, p, d, req)
+			prepared.Invoke = func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				path := filepath.Join(p.Directory(), req.Argv[len(req.Argv)-1].Value)
+				if err := tc.ReviewFileChanges(ctx, tools.FileChange{Path: path, Removes: true}); err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+				}
+				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+			}
+			return prepared, err
+		}
+		owners.Natives["rm"] = op
+		return owners, nil
+	}
+}
+
+// An answer about the whole command holds for the files its stages change. A
+// rule about the change itself asks for each change, wherever it happens.
+func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
+	ask := func(names ...string) (rules []settings.ApprovalRule) {
+		for _, name := range names {
+			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: name, Effect: settings.ApprovalEffectAsk})
+		}
+		return rules
+	}
+	for name, tc := range map[string]struct {
+		rules []settings.ApprovalRule
+		line  string
+		cards int
+	}{
+		"whole command":                {ask("command"), "cat a.txt; rm b.txt", 1},
+		"whole command and change":     {ask("command", "rm"), "cat a.txt; rm b.txt", 2},
+		"whole command and later read": {ask("command", "cat"), "cat a*; rm b.txt", 2},
+		"changes in two directories":   {ask("rm"), `rm b.txt; D=sub; cd "$D"; rm b.txt`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixtureWith(t, tc.rules, []string{"delete"})
+			mgr.once = true
+			reviewRemovals(af)
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+tc.line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 {
+				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
 }

@@ -13,9 +13,9 @@ import { createModalFocusTrap } from "../../../platform/interaction/modal-focus-
 import { DETECTIONS_COPY } from "../../../settings/security/approvals-settings-copy.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { InlineNotice } from "../../../notices/InlineNotice.tsx";
-import { noticeFromCaught, type AppNotice } from "../../../notices/notice-model.ts";
+import { noticeFromCaught, noticeFromInput, type AppNotice } from "../../../notices/notice-model.ts";
 import { APP_SCOPE } from "../../../notices/notice-scope.ts";
-import { createMountedGuard, reportSettingsWriteError } from "../settings-write-error.ts";
+import { createSettingsWriter } from "../settings-write-error.ts";
 import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 
 type Props = {
@@ -116,33 +116,36 @@ export function DetectionPackImportDialog(props: Props) {
   const showInactive = () =>
     inactiveRules().length > 0 || rejectedRules().length > 0;
 
-  const isMounted = createMountedGuard();
+  const writer = createSettingsWriter({
+    client: () => props.client,
+    formatError: (err) => catchNotice(err).message,
+    showInline: (message, err, phase) =>
+      setError(
+        phase === "write"
+          ? catchNotice(err)
+          : noticeFromInput({ severity: "error", title: message, message }, APP_SCOPE),
+      ),
+  });
   const confirm = async () => {
     const current = preview();
     if (!current || terminal()) return;
-    const c = props.client;
     setCommitting(true);
     setError(undefined);
-    try {
-      const result = await c.importDetectionPack({
-        path: normalizeImportPath(props.path),
-        dry_run: false,
-        replace: replace() || undefined,
-      });
-      props.onImported(result.pack);
-    } catch (err) {
-      const notice = catchNotice(err);
-      reportSettingsWriteError({
-        setting: "Detection pack import",
-        message: notice.message,
-        error: err,
-        isVisible: isMounted,
-        cancelled: props.client !== c,
-        showInline: () => setError(notice),
-      });
-    } finally {
-      if (isMounted()) setCommitting(false);
-    }
+    await writer.run({
+      setting: "Detection pack import",
+      write: ({ client: c }) =>
+        c.importDetectionPack({
+          path: normalizeImportPath(props.path),
+          dry_run: false,
+          replace: replace() || undefined,
+        }),
+      onSuccess: (result) => {
+        props.onImported(result.pack);
+      },
+      onFinally: () => {
+        if (writer.isMounted()) setCommitting(false);
+      },
+    });
   };
 
   return (

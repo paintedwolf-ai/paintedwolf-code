@@ -34,26 +34,28 @@ const effectLookupChunk = 500
 
 // A saved version can contain several authors on the same line. Character
 // identities retain that authorship independently of who published the file.
-func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error) {
+// It answers fallback and false when the text identities or the saved bytes
+// they describe are not available.
+func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, bool, error) {
 	state, err := s.versionTextState(ctx, versionID)
 	if err != nil || state == nil {
-		return fallback, err
+		return fallback, false, err
 	}
 	side, err := s.comparisonSide(ctx, projectID, versionID)
 	if err != nil || side.Availability != api.SourceContentAvailabilityAvailable {
-		return fallback, err
+		return fallback, false, err
 	}
 	contributions, err := s.DocumentContributions(ctx, state.DocumentID, state.Epoch, ContributionSelection{ThroughRevision: state.Revision, Inserted: state.Spans})
 	if err != nil {
-		return fallback, err
+		return fallback, false, err
 	}
 	labels, err := s.contributionLabels(ctx, contributions)
 	if err != nil {
-		return fallback, err
+		return fallback, false, err
 	}
 	effects, err := s.contributionEffects(ctx, contributions)
 	if err != nil {
-		return fallback, err
+		return fallback, false, err
 	}
 	type contributionRange struct {
 		start, end uint32
@@ -174,5 +176,5 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 			result.Intervals = append(result.Intervals, interval)
 		}
 	}
-	return result, nil
+	return result, true, nil
 }

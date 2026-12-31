@@ -67,8 +67,7 @@ func TestCommandResourceRefusalPreservesFactsAndEarlierEffects(t *testing.T) {
 			t.Fatal("cut has no native owner to observe")
 		}
 		bound.Natives["cut"] = command.NativeOperation{
-			Tool:        native.Tool,
-			ClosedForms: native.ClosedForms,
+			Tool: native.Tool,
 			Prepare: resourceRefusalObserver{prepare: native.Prepare, observe: func(reject *toolrejection.ToolReject) {
 				refusal = reject
 				observed++

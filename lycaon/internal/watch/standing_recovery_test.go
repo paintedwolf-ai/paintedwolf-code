@@ -102,15 +102,29 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 }
 
 func TestWH07ReopenMissingOrInterruptedSubmission(t *testing.T) {
-	for _, status := range []string{"missing", "orphan", "interrupted", "failed", "canceled", "lost_chat"} {
-		t.Run(status, func(t *testing.T) {
+	for _, tc := range []struct {
+		status        string
+		wantStatus    WatchRunStatus
+		wantOutcome   string
+		wantFailDelta int
+	}{
+		{status: "missing", wantStatus: RunFailed, wantOutcome: string(RunFailed), wantFailDelta: 1},
+		{status: "orphan", wantStatus: RunFailed, wantOutcome: string(RunFailed), wantFailDelta: 1},
+		{status: "failed", wantStatus: RunFailed, wantOutcome: string(RunFailed), wantFailDelta: 1},
+		{status: "interrupted", wantStatus: RunCanceled, wantOutcome: string(RunCanceled), wantFailDelta: 0},
+		{status: "canceled", wantStatus: RunCanceled, wantOutcome: string(RunCanceled), wantFailDelta: 0},
+		{status: "lost_chat", wantStatus: RunCanceled, wantOutcome: string(RunCanceled), wantFailDelta: 0},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
 			ctx := t.Context()
 			h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 			sw := claimWatch(t, h, "recovery")
+			before, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+			testutil.FailErr(t, "read standing watch before recovery", err)
 			run := manualClaim(t, h, sw)
-			if status != "missing" {
+			if tc.status != "missing" {
 				h.saveTurn(run)
-				switch status {
+				switch tc.status {
 				case "orphan":
 					_, err := h.db.ExecContext(ctx, "DELETE FROM turn_attempts WHERE turn_id=?", "turn-"+run.RunID)
 					testutil.FailErr(t, "lose attempt", err)
@@ -118,15 +132,24 @@ func TestWH07ReopenMissingOrInterruptedSubmission(t *testing.T) {
 					_, err := h.db.ExecContext(ctx, "DELETE FROM sessions WHERE id=?", run.SessionID)
 					testutil.FailErr(t, "delete chat", err)
 				default:
-					_, err := h.db.ExecContext(ctx, "UPDATE prompt_submissions SET status=? WHERE id=?", status, run.RunID)
+					_, err := h.db.ExecContext(ctx, "UPDATE prompt_submissions SET status=? WHERE id=?", tc.status, run.RunID)
 					testutil.FailErr(t, "interrupt", err)
 				}
 			}
 			reopenProgressStore(t, h)
 			got, err := getWatchRunByID(ctx, h.store, run.RunID)
 			testutil.FailErr(t, "inspect recovered run", err)
-			if got.EndedAt == nil || len(h.dispatched) != 1 || (got.Status != RunFailed && got.Status != RunCanceled) {
-				t.Fatalf("ambiguous run still occupies slot or replayed %+v", got)
+			if got.EndedAt == nil || len(h.dispatched) != 1 || got.Status != tc.wantStatus {
+				t.Fatalf("recovered run = %+v (dispatches=%d), want ended with status %s", got, len(h.dispatched), tc.wantStatus)
+			}
+			after, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+			testutil.FailErr(t, "read standing watch after recovery", err)
+			if after.LastOutcome != tc.wantOutcome {
+				t.Fatalf("watch last_outcome = %q, want %q", after.LastOutcome, tc.wantOutcome)
+			}
+			if gotDelta := after.ConsecutiveFailures - before.ConsecutiveFailures; gotDelta != tc.wantFailDelta {
+				t.Fatalf("consecutive_failures delta = %d (before=%d after=%d), want %d",
+					gotDelta, before.ConsecutiveFailures, after.ConsecutiveFailures, tc.wantFailDelta)
 			}
 		})
 	}

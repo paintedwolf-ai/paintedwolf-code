@@ -41,8 +41,14 @@ class TestTB09SidecarControls(unittest.TestCase):
                 self.assertFalse(tb09._withhold_model_observation({**turn, **override}, primary, secondary)["passed"])
 
     def test_unsupported_missing_and_unverified_slots_cannot_pass_the_cli_grade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(tb09, "collect_provenance", return_value={"product_source": {"verified": True}}), \
+                    patch.object(tb09, "_init_git_repo"), patch.object(tb09, "_create_application") as launch:
+                with self.assertRaises(ValueError):
+                    tb09.run_tb09_sidecar_slots(Path(tmp), slot_filter=["missing-slot"])
+                launch.assert_not_called()
         for slots, verified, total, blocked in (
-            (["missing-slot"], True, 0, 0), (["A10-sc-09", "A10-sc-13"], True, 2, 2),
+            (["A10-sc-09", "A10-sc-13"], True, 2, 2),
             (["A10-sc-09"], False, 1, 1),
         ):
             with self.subTest(slots=slots), tempfile.TemporaryDirectory() as tmp:

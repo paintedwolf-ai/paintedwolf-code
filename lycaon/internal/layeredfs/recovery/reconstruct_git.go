@@ -3,59 +3,12 @@ package recovery
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
-
-func materializedPathForRoot(view *adapter.PreparedView, qp layeredfs.QualifiedPath) string {
-	if view == nil || view.Facts.PreparationKind != adapter.PreparationMaterialized {
-		return ""
-	}
-	for _, r := range view.Roots {
-		if r.RootID == qp.RootID && r.WorkspacePath != "" {
-			return filepath.Join(r.WorkspacePath, filepath.FromSlash(qp.Rel))
-		}
-	}
-	return ""
-}
-
-func ensureParentDirsInCore(core *layeredfs.Core, qp layeredfs.QualifiedPath, matPath string) {
-	dir := filepath.ToSlash(filepath.Dir(qp.Rel))
-	if dir == "" || dir == "." {
-		return
-	}
-	parts := strings.Split(dir, "/")
-	cur := ""
-	for _, p := range parts {
-		if p == "" || p == "." {
-			continue
-		}
-		if cur == "" {
-			cur = p
-		} else {
-			cur = cur + "/" + p
-		}
-		_, _ = core.Mkdir(layeredfs.QualifiedPath{RootID: qp.RootID, Rel: cur}, 0o755)
-	}
-	if matPath != "" {
-		_ = os.MkdirAll(filepath.Dir(matPath), 0o755)
-	}
-}
-
-func mustRel(base, target string) string {
-	r, err := filepath.Rel(filepath.FromSlash(base), filepath.FromSlash(target))
-	if err != nil {
-		return filepath.FromSlash(target)
-	}
-	return r
-}
 
 func restorePrivateGitToView(
 	ctx context.Context,
@@ -118,7 +71,7 @@ func restoreRootGitRefs(ctx context.Context, c *Coordinator, viewID, headRef str
 			continue
 		}
 		if _, err := gitExec.Run(ctx, ".", "update-ref", ref, oid); err != nil {
-			return err
+			return fmt.Errorf("recovery: update-ref %s on %s: %w", ref, viewID, err)
 		}
 	}
 	headOID := refs[headRef]
@@ -127,14 +80,22 @@ func restoreRootGitRefs(ctx context.Context, c *Coordinator, viewID, headRef str
 	}
 	if headRef != "" {
 		if headOID != "" {
-			_, _ = gitExec.Run(ctx, ".", "update-ref", headRef, headOID)
+			if _, err := gitExec.Run(ctx, ".", "update-ref", headRef, headOID); err != nil {
+				return fmt.Errorf("recovery: update-ref %s on %s: %w", headRef, viewID, err)
+			}
 		}
-		_, _ = gitExec.Run(ctx, ".", "symbolic-ref", "HEAD", headRef)
+		if _, err := gitExec.Run(ctx, ".", "symbolic-ref", "HEAD", headRef); err != nil {
+			return fmt.Errorf("recovery: symbolic-ref HEAD %s on %s: %w", headRef, viewID, err)
+		}
 	} else if headOID != "" {
-		_, _ = gitExec.Run(ctx, ".", "update-ref", "--no-deref", "HEAD", headOID)
+		if _, err := gitExec.Run(ctx, ".", "update-ref", "--no-deref", "HEAD", headOID); err != nil {
+			return fmt.Errorf("recovery: update-ref HEAD on %s: %w", viewID, err)
+		}
 	}
 	if headOID != "" {
-		_, _ = gitExec.Run(ctx, ".", "read-tree", headOID)
+		if _, err := gitExec.Run(ctx, ".", "read-tree", headOID); err != nil {
+			return fmt.Errorf("recovery: read-tree %s on %s: %w", headOID, viewID, err)
+		}
 	}
 	return nil
 }

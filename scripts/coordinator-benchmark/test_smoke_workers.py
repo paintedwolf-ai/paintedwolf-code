@@ -35,15 +35,15 @@ class CompletionWakeTests(unittest.TestCase):
         application = Mock()
         application.wait_for.side_effect = [
             {'id': 'first', 'tools': ['request_tools']},
-            {'id': 'loaded', 'tools': ['command', 'verify']},
+            {'id': 'loaded', 'tools': ['command', 'page_open']},
         ]
-        calls = [{'name': 'command', 'args': {}}, {'name': 'verify', 'args': {}}]
+        calls = [{'name': 'command', 'args': {}}, {'name': 'page_open', 'args': {}}]
         with patch.object(smoke_workers, 'terminal', return_value={}):
             smoke_workers.respond(application, 'session', calls)
         loading = application.request.call_args_list[0].args[1]['tool_calls'][0]
         self.assertEqual(loading['name'], 'request_tools')
         validate(loading['args'])
-        self.assertEqual(loading['args']['need'], 'command, verify')
+        self.assertEqual(loading['args']['need'], 'command, page_open')
         suite = json.loads((root / 'lycaon/test/fixtures/eval/coordinator-benchmark.json').read_text())
         for case in suite['cases']:
             for step in case.get('prelude', []):

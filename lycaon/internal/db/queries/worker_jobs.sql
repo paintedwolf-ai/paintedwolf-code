@@ -419,6 +419,13 @@ ORDER BY created_at, id;
 -- name: SetWorkerJobChildSession :exec
 UPDATE worker_jobs SET child_session_id = ? WHERE id = ?;
 
+-- name: JobHasUnboundChat :one
+SELECT EXISTS (
+    SELECT 1 FROM worker_jobs j
+    JOIN sessions s ON s.id = sqlc.arg(chat_id) AND s.parent_session_id = j.parent_session_id
+    WHERE j.id = sqlc.arg(job_id) AND j.child_session_id IS NULL
+);
+
 -- SetWorkerJobWorkspace binds one sandbox and its matching baseline.
 -- A losing claim returns zero rows.
 -- name: SetWorkerJobWorkspace :execrows
@@ -608,6 +615,19 @@ SET merge_status = 'merged',
 WHERE id = sqlc.arg(id) AND merge_status = 'applying'
   AND merge_claim_token = sqlc.arg(claim_token);
 
+-- A rewind takes back the files of every landing its removed turns promoted.
+-- name: UndoLandedChangesFromSessionOrd :exec
+UPDATE landed_changes SET undone_at = sqlc.arg(undone_at)
+WHERE undone_at IS NULL AND worker_job_id IN (
+    SELECT o.job_id
+    FROM messages m
+    JOIN session_source_turns t ON t.opening_message_id = m.id
+    JOIN sessions s ON s.id = t.session_id
+    JOIN source_operations o ON o.project_id = s.project_id AND o.session_id = t.session_id AND o.turn = t.turn
+    WHERE m.session_id = sqlc.arg(session_id) AND m.ord >= sqlc.arg(ord)
+      AND o.cause = 'overlay_promote'
+);
+
 -- name: InsertLandedChange :exec
 INSERT INTO landed_changes (
     id, worker_job_id, canonical_path, delegation_id, workflow_run_id,
@@ -672,6 +692,7 @@ WHERE worker_job_id = sqlc.arg(worker_job_id) AND status = 'armed';
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
 WHERE delegation_id = sqlc.arg(delegation_id) AND canonical_path = sqlc.arg(canonical_path)
+  AND undone_at IS NULL
 ORDER BY rowid;
 
 -- name: ListLandedPathDeltasForSession :many
@@ -679,6 +700,7 @@ SELECT lc.changed_paths_json, lc.deleted_paths_json
 FROM landed_changes AS lc
 JOIN worker_jobs AS wj ON wj.id = lc.worker_job_id
 WHERE wj.parent_session_id = sqlc.arg(parent_session_id) AND lc.canonical_path = sqlc.arg(canonical_path)
+  AND lc.undone_at IS NULL
 ORDER BY lc.rowid;
 
 -- SetWorkerJobOverlay attaches the sealed overlay manifest to a completing
@@ -790,6 +812,7 @@ ORDER BY dependency.worker_job_id;
 -- its latest result that changed anything was rejected/orphaned, or when its
 -- latest round settled complete/open and its latest changed result is shelved.
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
+    upstream.id AS blocking_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
         WHEN origin.job_id IS NULL AND (
@@ -925,3 +948,12 @@ WHERE w.id = sqlc.arg(job_id) AND m.role = 'tool'
   AND json_extract(m.tool_result_json, '$.outcome') = 'completed'
   AND json_extract(m.tool_result_json, '$.worker_report.worker_id') = w.id
 ORDER BY m.ord DESC LIMIT 1;
+
+-- name: GetWorkerCompletionSubject :one
+SELECT CAST(COALESCE(j.parent_session_id, '') AS TEXT) AS parent_session_id,
+       CAST(COALESCE(j.child_session_id, '') AS TEXT) AS child_session_id,
+       CAST(COALESCE(j.leg_id, '') AS TEXT) AS leg_id,
+       CAST(COALESCE(j.delegation_id, '') AS TEXT) AS delegation_id,
+       CAST(COALESCE((SELECT r.ordinal FROM worker_rounds r WHERE r.job_id = j.id), 0) AS INTEGER) AS round
+FROM worker_jobs j
+WHERE j.id = ?;

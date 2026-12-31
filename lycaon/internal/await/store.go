@@ -139,6 +139,8 @@ type Lease struct {
 	Winner        Condition
 	LoopbackPorts []uint16
 	Reason        string
+	// ArmedAt is when a stored lease was armed.
+	ArmedAt time.Time
 }
 
 // ConditionProgramDone is the condition of a wait on a parked command.
@@ -388,21 +390,24 @@ func SettleLeaseIn(ctx context.Context, w Writer, leaseID, status string, winner
 }
 
 const leaseColumns = `id, session_id, root_session_id, project_id, project_dir, tool_call_id,
-	COALESCE(worker_job_id, ''), profile_id, status, deadline_at, until_complete, conditions_json, loopback_ports_json, reason`
+	COALESCE(worker_job_id, ''), profile_id, status, deadline_at, until_complete, conditions_json, loopback_ports_json, reason, created_at`
 
 type leaseRow interface{ Scan(dest ...any) error }
 
 func scanLease(row leaseRow) (Lease, error) {
 	var lease Lease
 	var deadline sql.NullString
-	var conditions, loopbackPorts string
+	var conditions, loopbackPorts, armedAt string
 	if err := row.Scan(&lease.ID, &lease.SessionID, &lease.RootSessionID, &lease.ProjectID, &lease.ProjectDir,
 		&lease.ToolCallID, &lease.WorkerJobID, &lease.ProfileID, &lease.Status, &deadline, &lease.UntilComplete,
-		&conditions, &loopbackPorts, &lease.Reason); err != nil {
+		&conditions, &loopbackPorts, &lease.Reason, &armedAt); err != nil {
 		return Lease{}, err
 	}
 	var err error
 	if lease.Deadline, err = parseWaitDeadline(deadline); err != nil {
+		return Lease{}, err
+	}
+	if lease.ArmedAt, err = time.Parse(time.RFC3339Nano, armedAt); err != nil {
 		return Lease{}, err
 	}
 	if err := json.Unmarshal([]byte(conditions), &lease.Conditions); err != nil {
@@ -446,6 +451,27 @@ func (s *Store) ForSession(ctx context.Context, sessionID string) (Lease, bool, 
 		return Lease{}, false, err
 	}
 	return lease, true, nil
+}
+
+// HasSettledWithDeadline reports whether sessionID already has a settled wait
+// lease recorded with deadline.
+func (s *Store) HasSettledWithDeadline(ctx context.Context, sessionID string, deadline time.Time) (bool, error) {
+	if s == nil || s.DB == nil {
+		return false, nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || deadline.IsZero() {
+		return false, nil
+	}
+	var count int
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT COUNT(1) FROM wait_leases WHERE session_id = ? AND status != 'armed' AND deadline_at = ?`,
+		sessionID, waitDeadlineValue(deadline.UTC()),
+	).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 // LatestResumeCandidate returns the latest completed or interrupted wait.

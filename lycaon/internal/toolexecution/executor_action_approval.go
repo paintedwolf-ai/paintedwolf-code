@@ -3,10 +3,10 @@ package toolexecution
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Approvals) awaitApproval(
@@ -100,26 +101,15 @@ func (e *Approvals) awaitApproval(
 	}
 	if op := tc.Invocation.NativeOperation; op != nil {
 		action.Invocation.NativeCommand = op.Command()
-		if e.stoppedJobs != nil && op.Command() == "kill" {
-			action.Presentation.Jobs = e.stoppedJobs(tc.Identity.SessionID, stopOperands(args))
-		}
+		action.Presentation.Jobs, _ = commandprogram.StopTargetLines(args)
+	}
+	if capture, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture); ok {
+		action.Presentation.Command = capture.command
+	}
+	if approvalResult != nil {
+		action.Presentation.FurtherStages = approvalResult.FurtherStages
 	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
-}
-
-// The binder supplies the same reviewed operands at preflight and execution.
-// A signal option or another stage's arguments do not name a stop target.
-func stopOperands(args map[string]any) []string {
-	operands, _ := args["operands"].([]any)
-	words := make([]string, 0, len(operands))
-	for _, operand := range operands {
-		word, ok := operand.(string)
-		if !ok || word == "" {
-			return nil
-		}
-		words = append(words, word)
-	}
-	return words
 }
 
 func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.ProposedAction, args map[string]any, tc tools.ToolContext, approvalResult *hitl.ApprovalResult) (map[string]any, error) {
@@ -183,18 +173,31 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
+		if permission != nil && approvalResult != nil {
+			// The card was about this stage's secret too.
+			approvalResult.FurtherStages = ""
+		}
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
+	}
+	return nil, e.declineErr(final)
+}
+
+// declineErr classifies unanswered and rejected reviews for tools and record writes.
+func (e *Approvals) declineErr(final *hitl.CheckpointResponse) error {
+	if final == nil {
+		return e.approvalRefusal(policycode.ApprovalDenied)
+	}
+	switch {
 	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
-		return nil, e.approvalRefusal(policycode.ApprovalDenied)
+		return e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == api.CheckpointStatusExpired:
-		return nil, e.approvalRefusal(policycode.ApprovalExpired)
+		return e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == api.CheckpointStatusCanceled:
-		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
+		return e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
-		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
+		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
 }

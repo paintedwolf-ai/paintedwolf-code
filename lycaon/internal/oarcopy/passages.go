@@ -51,17 +51,28 @@ var cachedPassages struct {
 	err        error
 }
 
-// LoadPassages reads the pack once per configuration source.
+// LoadPassages reads the pack once per immutable configuration source.
 func LoadPassages() (Passages, error) {
+	if !config.SourceImmutable() {
+		data, err := config.Read(config.PolicyPassages)
+		if err != nil {
+			return nil, err
+		}
+		return ParsePassages(data)
+	}
 	generation := config.SourceGeneration()
 	cachedPassages.Lock()
 	defer cachedPassages.Unlock()
 	if !cachedPassages.loaded || cachedPassages.generation != generation {
 		data, err := config.Read(config.PolicyPassages)
+		var value Passages
 		if err == nil {
-			cachedPassages.value, err = ParsePassages(data)
+			value, err = ParsePassages(data)
 		}
-		cachedPassages.err, cachedPassages.generation, cachedPassages.loaded = err, generation, true
+		if err != nil {
+			value = nil
+		}
+		cachedPassages.value, cachedPassages.err, cachedPassages.generation, cachedPassages.loaded = value, err, generation, true
 	}
 	return cachedPassages.value, cachedPassages.err
 }

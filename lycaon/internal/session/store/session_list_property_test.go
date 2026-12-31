@@ -1,7 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -304,8 +307,10 @@ func TestSessionSummaryTitlePagingAndSearchWithAccentedTitles(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{query: "É", want: []string{"s-e-upper"}},
+		{query: "É", want: []string{"s-e-lower", "s-e-upper"}},
+		{query: "é", want: []string{"s-e-lower", "s-e-upper"}},
 		{query: "Ö", want: []string{"s-o-upper"}},
+		{query: "ö", want: []string{"s-o-upper"}},
 		{query: "alpha", want: []string{"s-alpha"}},
 		{query: "BETA", want: []string{"s-beta"}},
 	} {
@@ -321,5 +326,96 @@ func TestSessionSummaryTitlePagingAndSearchWithAccentedTitles(t *testing.T) {
 		if !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("TitleQuery=%q got %v, want %v", tc.query, got, tc.want)
 		}
+	}
+}
+
+func TestSessionSummaryTitleFoldAcrossSingleRowPages(t *testing.T) {
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProject(t, database, testdbseed.DefaultProjectID)
+	sessions := NewSQL(database).Sessions
+	now := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	// Lowercasing alone puts final sigma before ordinary sigma, opposite
+	// the order of the IDs that must break the tie.
+	for id, title := range map[string]string{"a": "ΟΣ", "b": "ος", "c": "I", "d": "i", "e": "ı", "f": "İ"} {
+		seedSummarySession(t, database, api.Session{
+			ID: id, ProjectID: testdbseed.DefaultProjectID, Title: title,
+			Posture: api.SessionPostureBuild, Status: api.SessionStatusIdle,
+			CreatedAt: now, ActivityAt: now, UpdatedAt: now,
+		})
+	}
+	for _, tc := range []struct {
+		query string
+		ids   []string
+	}{
+		{"Ο", []string{"a", "b"}},
+		{"ΟΣ", []string{"a", "b"}},
+		{"ος", []string{"a", "b"}},
+		{"i", []string{"c", "d", "f"}},
+		{"İ", []string{"c", "d", "f"}},
+		{"ı", []string{"e"}},
+	} {
+		for _, order := range []api.SessionListOrder{api.SessionListOrderAsc, api.SessionListOrderDesc} {
+			t.Run(tc.query+"/"+string(order), func(t *testing.T) {
+				q := SummaryQuery{
+					ProjectID: testdbseed.DefaultProjectID, TitleQuery: tc.query,
+					Sort: api.SessionListSortTitle, Order: order, Limit: 1,
+				}
+				for i := range tc.ids {
+					index := i
+					if order == api.SessionListOrderDesc {
+						index = len(tc.ids) - 1 - i
+					}
+					page, err := sessions.ListProjectSummaries(t.Context(), q)
+					testutil.FailErr(t, "list one title", err)
+					if page.Total != len(tc.ids) || len(page.Sessions) != 1 || page.Sessions[0].ID != tc.ids[index] {
+						t.Fatalf("page %d: total=%d ids=%v, want total=%d id=%s", i, page.Total, summaryIDs(page.Sessions), len(tc.ids), tc.ids[index])
+					}
+					if (page.Next != nil) != (i+1 < len(tc.ids)) {
+						t.Fatalf("page %d: unexpected continuation %v", i, page.Next)
+					}
+					q.After = page.Next
+				}
+			})
+		}
+	}
+}
+
+func TestPlainSQLiteDriverExecutesSchemaAndWritesSessionsWithoutTitleFold(t *testing.T) {
+	app := testdbfixture.Open(t, "app.db")
+	var folded string
+	testutil.FailErr(t, "use app title function", app.QueryRowContext(t.Context(), `SELECT title_fold('É')`).Scan(&folded))
+
+	schemaBytes, err := os.ReadFile(filepath.Join("..", "..", "db", "schema.sql"))
+	testutil.FailErr(t, "read schema.sql", err)
+
+	plainDB, err := sql.Open("sqlite", "file:plain-schema-check?mode=memory&cache=private")
+	testutil.FailErr(t, "open plain sqlite", err)
+	defer func() { _ = plainDB.Close() }()
+	plainDB.SetMaxOpenConns(1)
+
+	_, err = plainDB.ExecContext(t.Context(), string(schemaBytes))
+	testutil.FailErr(t, "exec schema.sql on plain sqlite driver", err)
+
+	// Plain driver must NOT know the app-scoped title_fold function.
+	if err := plainDB.QueryRowContext(t.Context(), `SELECT title_fold('É')`).Scan(&folded); err == nil {
+		t.Fatalf("plain sqlite driver unexpectedly registered title_fold (returned %q)", folded)
+	}
+
+	// Plain driver must be able to insert and rename a session cleanly.
+	now := "2026-06-01T12:00:00Z"
+	_, err = plainDB.ExecContext(t.Context(), `INSERT INTO people(id, role, created_at) VALUES ('owner-1', 'owner', ?)`, now)
+	testutil.FailErr(t, "insert owner", err)
+	_, err = plainDB.ExecContext(t.Context(), `INSERT INTO projects(id, last_opened_at, created_at) VALUES ('proj-1', ?, ?)`, now, now)
+	testutil.FailErr(t, "insert project", err)
+	_, err = plainDB.ExecContext(t.Context(), `INSERT INTO sessions(id, project_id, owner_person_id, title, posture, status, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES ('sess-1', 'proj-1', 'owner-1', 'Éclair', 'build', 'idle', ?, ?, ?, 'sess-1', 'agent')`, now, now, now)
+	testutil.FailErr(t, "insert session on plain sqlite driver", err)
+	_, err = plainDB.ExecContext(t.Context(), `UPDATE sessions SET title = 'éclair renamed', updated_at = ? WHERE id = 'sess-1'`, now)
+	testutil.FailErr(t, "rename session on plain sqlite driver", err)
+
+	var gotTitle string
+	testutil.FailErr(t, "read renamed title", plainDB.QueryRowContext(t.Context(), `SELECT title FROM sessions WHERE id = 'sess-1'`).Scan(&gotTitle))
+	if gotTitle != "éclair renamed" {
+		t.Fatalf("renamed title = %q, want %q", gotTitle, "éclair renamed")
 	}
 }

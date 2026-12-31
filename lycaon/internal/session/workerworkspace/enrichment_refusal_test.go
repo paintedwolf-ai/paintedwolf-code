@@ -228,7 +228,7 @@ func (c *writeReservations) Reserve(_ context.Context, session string, paths []s
 	c.paths = append(c.paths, paths...)
 	return &call.ReservationResult{}, c.err
 }
-func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testing.T) {
+func TestWorkerWriteReservesThePathAsWrittenAndRefusesReadScopedMutation(t *testing.T) {
 	service := New(nil, nil, nil)
 	calls := &writeReservations{}
 	service.calls = calls
@@ -236,8 +236,8 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
-	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "folder/../item.txt"))
-	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || len(service.Touches.Paths("job")) != 0 {
+	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "./@item.txt"))
+	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"./@item.txt"}) || len(service.Touches.Paths("job")) != 0 {
 		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))
 	}
 	service.AfterWorkerWrite(t.Context(), ctx, tools.WorkerFileObservationFacts{RelPath: "item.txt"})
@@ -400,12 +400,13 @@ func TestWorkerEnrichBindsAuthoritativeRecordsTopology(t *testing.T) {
 		t.Fatalf("authoritative worker 2 bindings = id:%+v host:%+v", out2.Identity, out2.Host)
 	}
 
-	// Review assignment lookup error fails closed.
-	service.SetReviewAssignments(stubReviewAssignments{err: errors.New("db unavailable")})
-	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-1"},
-	}); err == nil {
-		t.Fatal("review assignment lookup error must fail closed")
+	// Review assignment lookup error fails closed with the underlying refusal.
+	lookupErr := errors.New("db unavailable")
+	service.SetReviewAssignments(stubReviewAssignments{err: lookupErr})
+	if _, err := service.Enrich(t.Context(), &api.Session{ID: "sess-rev-2", ParentSessionID: "sess-root"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "rev-job-2"},
+	}); !errors.Is(err, lookupErr) {
+		t.Fatalf("review assignment lookup error = %v, want %v", err, lookupErr)
 	}
 	if _, err := service.RecordTopology(workercontext.WithJob(t.Context(), "rev-job-1"), &api.Session{ID: "sess-rev-1", ParentSessionID: "sess-root"}); err == nil {
 		t.Fatal("a turn must not lose its review assignment lookup error")

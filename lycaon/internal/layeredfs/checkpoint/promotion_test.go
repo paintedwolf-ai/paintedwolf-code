@@ -162,6 +162,62 @@ func TestExactBaseScenariosAndThreeWayPromotion(t *testing.T) {
 	}
 }
 
+func TestPromotionInstallsCheckpointedRenameReplacement(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	trunk := filepath.Join(tmp, "trunk")
+	backing := filepath.Join(tmp, "backing")
+	storeDir := filepath.Join(tmp, "store")
+	for _, d := range []string{trunk, backing} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(d, 0o755))
+	}
+	testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(trunk, "src.txt"), []byte("replacement-body\n"), 0o644))
+	testutil.FailErr(t, "seed dst.txt", os.WriteFile(filepath.Join(trunk, "dst.txt"), []byte("old-target\n"), 0o644))
+
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID:     "view-rename-replace",
+		BackingDir: backing,
+		Roots:      []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunk, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "layeredfs.New", err)
+	defer func() { _ = core.ReleaseView() }()
+
+	qp := func(rel string) layeredfs.QualifiedPath { return layeredfs.QualifiedPath{RootID: "primary", Rel: rel} }
+	testutil.FailErr(t, "rename src->dst", core.Rename(qp("src.txt"), qp("dst.txt")))
+
+	store, err := NewStore(storeDir)
+	testutil.FailErr(t, "NewStore", err)
+	pub, err := NewPublisher(PublisherConfig{
+		Core: core, Store: store, WorkerID: "w-ren", TaskID: "t-ren", ProjectID: "p-ren", SourceGeneration: "gen-1",
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+	pubRes, err := pub.Publish(context.Background(), PublishRequest{CheckpointID: "chk-rename-replace"})
+	testutil.FailErr(t, "Publish", err)
+
+	promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: map[string]string{"primary": trunk}, PrimaryRoot: "primary"})
+	testutil.FailErr(t, "NewPromoter", err)
+	preview, err := promoter.Preview(context.Background(), PreviewRequest{
+		CheckpointID: pubRes.Manifest.CheckpointID, ExpectedWorkerID: "w-ren", ExpectedTaskID: "t-ren", ExpectedProjectID: "p-ren", ExpectedSourceGeneration: "gen-1",
+	})
+	testutil.FailErr(t, "Preview", err)
+	if len(preview.Conflicts) != 0 {
+		t.Fatalf("expected 0 conflicts, got %+v", preview.Conflicts)
+	}
+	rec, err := promoteAndCommit(t, promoter, ApplyRequest{TransactionID: "tx-rename-replace", Preview: preview})
+	testutil.FailErr(t, "Apply", err)
+	if rec.State != PromotionStateApplied {
+		t.Fatalf("unexpected apply record: %+v", rec)
+	}
+	if _, err := os.Stat(filepath.Join(trunk, "src.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected renamed src.txt removed from trunk, got err=%v", err)
+	}
+	gotDst, err := os.ReadFile(filepath.Join(trunk, "dst.txt"))
+	testutil.FailErr(t, "read dst.txt", err)
+	if string(gotDst) != "replacement-body\n" {
+		t.Fatalf("dst.txt = %q, want %q", string(gotDst), "replacement-body\n")
+	}
+}
+
 func TestAmbiguousCandidateBasesStaleTargetAndRetryIdempotency(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()

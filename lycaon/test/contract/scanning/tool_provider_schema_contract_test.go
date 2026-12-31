@@ -197,7 +197,7 @@ func TestCapabilityRequestNarrowingsHold(t *testing.T) {
 			t.Errorf("%s accepted a repeated loopback port", tool)
 		}
 	}
-	for _, tool := range []string{"command", "verify", "terminal_open"} {
+	for _, tool := range []string{"command", "terminal_open"} {
 		if err := tools.ValidateToolArgs(request(tool), map[string]any{}); err == nil {
 			t.Errorf("%s accepted an empty capability_request", tool)
 		}

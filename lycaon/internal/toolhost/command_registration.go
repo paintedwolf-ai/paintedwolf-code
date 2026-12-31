@@ -239,6 +239,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 
 	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req.ExecutionID = cmdReq.ExecutionID
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -562,14 +563,21 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 }
 
 // formTools are callable tools that run through their native command form.
-var formTools = []struct {
+var formTools = func() []struct {
 	name string
 	argv func(map[string]any) []string
-}{
-	{"summarize", toolreach.SummarizeArgv},
-	{"survey_repo", toolreach.SurveyRepoArgv},
-	{"code_rewrite", toolreach.CodeRewriteArgv},
-}
+} {
+	registered := toolreach.FormTools()
+	out := make([]struct {
+		name string
+		argv func(map[string]any) []string
+	}, len(registered))
+	for i, entry := range registered {
+		out[i].name = entry.Name
+		out[i].argv = entry.Argv
+	}
+	return out
+}()
 
 func registerCommandToolsWithPython(
 	reg *tools.DefaultRegistry,
@@ -577,7 +585,7 @@ func registerCommandToolsWithPython(
 	boundary *sandbox.Boundary,
 	pythonSvc *portablepython.Service,
 	commandTool **command.CommandTool,
-	verifyTool **native.VerifyTool,
+	checkObserver **native.CheckObserver,
 	commandOutputTool **command.CommandOutputTool,
 	pythonRunner **portablePythonRunner,
 ) error {
@@ -597,15 +605,13 @@ func registerCommandToolsWithPython(
 	}
 	pyHandler.programs = programs
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
-	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
+	*checkObserver = &native.CheckObserver{Inputs: native.ExecutionRevisions{Boundary: boundary}}
+	programs.CheckObserver = *checkObserver
 	*commandOutputTool = &command.CommandOutputTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
 	if err := reg.Register("python", pyHandler.Run); err != nil {
-		return err
-	}
-	if err := reg.Register("verify", (*verifyTool).Run); err != nil {
 		return err
 	}
 	return reg.Register("command_output", (*commandOutputTool).Run)

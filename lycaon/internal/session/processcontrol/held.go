@@ -14,8 +14,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// HandleHeldCallSettled wakes a wait subscribed to a held call that settled.
+// HandleHeldCallSettled stores a settled held call's report and wakes a wait
+// subscribed to it. A report the store cannot take yet is held and recorded later.
 func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
+	m.recordHeldCall(context.Background(), sessionID, handle)
+}
+
+func (m *Service) recordHeldCall(ctx context.Context, sessionID, handle string) {
 	if m == nil || m.Held == nil {
 		return
 	}
@@ -36,19 +41,25 @@ func (m *Service) HandleHeldCallSettled(sessionID, handle string) {
 		Outcome:      awaitstore.Outcome(status.Settled.Outcome),
 		Report:       digest,
 	}
-	m.recordOrHold(context.Background(), sessionID, fact, func(ctx context.Context) error {
+	published := false
+	m.recordOrHold(ctx, sessionID, fact, func(ctx context.Context) error {
 		if _, err := m.recordReport(ctx, sessionID, fact, status.SettledAt, publishedAt, false); err != nil {
 			return err
 		}
-		return m.announceHeldCall(ctx, sessionID, status.Tool, fact, publishedAt, env)
+		m.Held.MarkReported(sessionID, fact.Handle)
+		if !published {
+			published = true
+			observeHeldReport(ctx, sessionID, status.Tool, fact, publishedAt)
+		}
+		if _, err := m.watches.RecordProcessCompletion(ctx, sessionID, fact); err != nil || m.nudges == nil {
+			return err
+		}
+		_, err := m.nudges.EndProcessWait(ctx, sessionID, fact.Handle, env)
+		return err
 	})
 }
 
-// announceHeldCall tells the watches and waits on a held call that its report is stored.
-func (m *Service) announceHeldCall(ctx context.Context, sessionID, tool string, fact watch.ProcessCompletionFact, publishedAt time.Time, env anchor.Envelope) error {
-	if _, err := m.watches.RecordProcessCompletion(ctx, sessionID, fact); err != nil {
-		return err
-	}
+func observeHeldReport(ctx context.Context, sessionID, tool string, fact watch.ProcessCompletionFact, publishedAt time.Time) {
 	observeProcessReportDelivery(sessionID, fact.Handle, fact.OccurrenceID, "held:"+fact.Handle, publishedAt)
 	awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 		SessionID:  sessionID,
@@ -58,8 +69,6 @@ func (m *Service) announceHeldCall(ctx context.Context, sessionID, tool string, 
 		Outcome:    string(fact.Outcome),
 		RecordedAt: publishedAt,
 	})
-	m.nudgeProcessWait(ctx, sessionID, fact.Handle, anchor.ProcessFinished, env)
-	return nil
 }
 
 // HandleState answers for a background handle of either kind.

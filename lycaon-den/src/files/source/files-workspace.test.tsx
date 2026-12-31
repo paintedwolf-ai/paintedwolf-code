@@ -137,7 +137,10 @@ describe("mounted workspace root metadata", () => {
 
   it("resolves a chat that shares the project checkout without unsettling or re-listing anything", async () => {
     const [chat, setChat] = createSignal<string | undefined>("chat-a");
-    const getSourceWorkspace = vi.fn(async () => sourceWorkspace("workspace-shared", ROOTS, false));
+    let resolveSecondWorkspace!: (value: ReturnType<typeof sourceWorkspace>) => void;
+    const getSourceWorkspace = vi.fn<() => Promise<ReturnType<typeof sourceWorkspace>>>()
+      .mockResolvedValueOnce(sourceWorkspace("workspace-shared", ROOTS, false))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecondWorkspace = resolve; }));
     const browseProjectSource = vi.fn(async (_projectId: string, input: SourceBrowseTarget = {}, _sessionId?: string) => ({
       workspace_id: "workspace-shared", root_id: input.rootId ?? ROOTS[0]!.id, dir: input.dir ?? ".",
       watch_complete: true, entries: [{ name: "shared.txt", is_dir: false }],
@@ -160,7 +163,19 @@ describe("mounted workspace root metadata", () => {
 
     setChat("chat-b");
     await waitFor(() => expect(getSourceWorkspace).toHaveBeenCalledTimes(2));
+    flush();
+
+    // While the delayed workspace response for chat-b is still in flight, the tree stays settled and retained.
+    expect(workspace.workspaceSettled()).toBe(true);
+    expect(settled.slice(settled.indexOf(true))).not.toContain(false);
+    expect(workspace.filesRoots()).toBe(roots);
+    expect(browseProjectSource).toHaveBeenCalledTimes(listings);
+    expect(screen.getByTestId("directory").textContent).toBe('["shared.txt"]');
+
+    resolveSecondWorkspace(sourceWorkspace("workspace-shared", ROOTS, false));
     await Promise.resolve();
+    await Promise.resolve();
+    flush();
 
     expect(workspace.filesRoots()).toBe(roots);
     expect(workspace.filesSourceAddress()).toBeUndefined();

@@ -11,7 +11,6 @@ export type TranscriptDisclosureKey = string & {
 
 const SURFACES = [
   "tool",
-  "tool-network",
   "grounding-evidence",
   "activity-span",
   "activity-group-approvals",
@@ -68,7 +67,8 @@ export function parseTranscriptDisclosureKey(
   const text = value?.trim() ?? "";
   const separator = text.indexOf(":");
   if (separator <= 0 || separator === text.length - 1) return undefined;
-  return SURFACE_SET.has(text.slice(0, separator))
-    ? (text as TranscriptDisclosureKey)
-    : undefined;
+  const surface = text.slice(0, separator);
+  const subject = text.slice(separator + 1).trim();
+  if (!subject || !SURFACE_SET.has(surface)) return undefined;
+  return `${surface}:${subject}` as TranscriptDisclosureKey;
 }

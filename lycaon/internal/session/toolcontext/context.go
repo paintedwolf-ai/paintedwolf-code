@@ -3,6 +3,7 @@ package toolcontext
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -53,9 +54,11 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 		tctx.Source.ActiveRootID = sess.WorkspaceRootID
 		// Context rebuilds read the same turn ordinal the ledger records.
 		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			if turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sess.ID, 0); err == nil {
-				tctx.Identity.UserTurn = turnSource.Number
+			turnSource, err := m.transcriptStore.ReadSourceTurn(ctx, sess.ID, 0)
+			if err != nil {
+				return tools.ToolContext{}, fmt.Errorf("read the turn that owns this context's changes: %w", err)
 			}
+			tctx.Identity.UserTurn = turnSource.Number
 		}
 	}
 	if m != nil && m.loopbackProv != nil {
@@ -65,11 +68,9 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 		// The view precedes the roots it qualifies, so a change between them
 		// reads as later than this context.
 		tctx.Source.RootHistory = m.workspace.RootHistory().View(tctx.Identity.ProjectID)
-		roots, err := m.workspace.Roots(ctx, sess)
-		if err != nil {
+		if err := m.bindRoots(ctx, sess, &tctx); err != nil {
 			return tools.ToolContext{}, err
 		}
-		tctx.Source.Roots = roots
 		base, err := m.projects.Get(ctx, tctx.Identity.ProjectID)
 		if err != nil {
 			return tools.ToolContext{}, err
@@ -99,11 +100,6 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 		}
 
 	}
-	if len(tctx.Source.Roots) > 0 && tctx.Source.ActiveRootID == "" {
-		if r, err := projectroot.PrimaryRoot(tctx.Source.Roots); err == nil {
-			tctx.Source.ActiveRootID = r.ID
-		}
-	}
 	if m != nil && tctx.Identity.ProjectID != "" {
 		tctx.Host.HostDataDir = project.HostDataDir(m.dataDir, tctx.Identity.ProjectID)
 	}
@@ -112,6 +108,37 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 	}
 	return tctx, nil
 }
+
+// bindRoots gives the context the session's folders and the active one.
+func (m *Service) bindRoots(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
+	roots, err := m.workspace.Roots(ctx, sess)
+	if err != nil {
+		return err
+	}
+	tctx.Source.Roots, tctx.Source.ActiveRootID = roots, sess.WorkspaceRootID
+	if len(roots) > 0 && tctx.Source.ActiveRootID == "" {
+		if r, err := projectroot.PrimaryRoot(roots); err == nil {
+			tctx.Source.ActiveRootID = r.ID
+		}
+	}
+	return nil
+}
+
+// Current is a call's context with the folders that its project has now. A worker
+// keeps the folders of its own workspace. The mode needs no second look: a call
+// keeps the one it began in, and a started Agent chat never turns to Ask.
+func (m *Service) Current(ctx context.Context, tctx tools.ToolContext) (tools.ToolContext, error) {
+	sess, err := m.sessionStore.Get(ctx, tctx.Identity.SessionID)
+	if err != nil {
+		return tctx, err
+	}
+	if sess.IsWorkerChild() || m.projects == nil || sess.ProjectID == "" {
+		return tctx, nil
+	}
+	err = m.bindRoots(ctx, sess, &tctx)
+	return tctx, err
+}
+
 func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if m != nil {
 		limits, err := m.limits.Effective(ctx, sess)
@@ -144,6 +171,7 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		if err != nil && !errors.Is(err, workspace.ErrUnavailable) {
 			tctx.Host.DatabaseFault = err
 		}
+		tctx.Host.BindRecordReadersForReach = m.recordReadersForReach
 		tctx.Host.BindRecords = m.recordBinding(sess)
 	}
 	m.attachRepoSizeFact(ctx, &tctx)

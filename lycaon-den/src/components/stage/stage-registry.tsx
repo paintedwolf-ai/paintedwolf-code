@@ -58,6 +58,7 @@ export type StageRenderCallbacks = {
     rootId: string,
     path: string,
     title: string,
+    fileId?: string,
   ) => void | Promise<void>;
   fileTabWindowDrag?: FileTabWindowDrag;
   onFileTabMovedOut?: (bufferKey: string) => void | Promise<void>;

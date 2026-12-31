@@ -40,6 +40,9 @@ func TestProgramFilesRespectBothProfiles(t *testing.T) {
 			current = pair.live
 			root := f.Seed.Dir
 			contractcheck.FailErr(t, "prepare script", os.WriteFile(filepath.Join(root, "unit"), []byte("value=one\n"), 0o600))
+			destPath := filepath.Join(root, "destination")
+			contractcheck.FailErr(t, "prepare destination", os.WriteFile(destPath, []byte("original\n"), 0o600))
+			denied := pair.pinned.CommandScope == narrow.CommandScope || pair.live.CommandScope == narrow.CommandScope
 			for _, source := range []string{"source ./unit", "read value < unit", "echo updated > destination", "[[ -f unit ]]", "for name in un*; do value=$name; done", "external -- /usr/bin/printf admitted"} {
 				tc := gitProgramContext(root)
 				tc.Identity.Agent = open.ID
@@ -52,12 +55,34 @@ func TestProgramFilesRespectBothProfiles(t *testing.T) {
 				contractcheck.FailErr(t, source, err)
 				var out command.ProgramOutcome
 				contractcheck.FailErr(t, "command result", json.Unmarshal([]byte(raw), &out))
-				if pair.pinned.CommandScope == narrow.CommandScope || pair.live.CommandScope == narrow.CommandScope {
+				if denied {
 					if out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsNotAvailable.String() || out.Refusal.Details["records_reader"] != reader {
 						t.Errorf("%s: state=%s stop=%s refusal=%+v", source, out.State, out.StopCode, out.Refusal)
 					}
-				} else if out.State != "completed" || out.Status != 0 {
-					t.Errorf("unrestricted %s: state=%s stop=%s refusal=%+v", source, out.State, out.StopCode, out.Refusal)
+					if source == "echo updated > destination" {
+						got, readErr := os.ReadFile(destPath)
+						contractcheck.FailErr(t, "read destination after denied redirect", readErr)
+						if string(got) != "original\n" {
+							t.Errorf("denied redirect mutated destination: got %q, want %q", string(got), "original\n")
+						}
+					}
+					if source == "external -- /usr/bin/printf admitted" && out.Stdout != "" {
+						t.Errorf("denied external command launched unexpectedly: stdout=%q", out.Stdout)
+					}
+				} else {
+					if out.State != "completed" || out.Status != 0 {
+						t.Errorf("unrestricted %s: state=%s stop=%s refusal=%+v", source, out.State, out.StopCode, out.Refusal)
+					}
+					if source == "echo updated > destination" {
+						got, readErr := os.ReadFile(destPath)
+						contractcheck.FailErr(t, "read destination after allowed redirect", readErr)
+						if string(got) != "updated\n" {
+							t.Errorf("allowed redirect did not update destination: got %q, want %q", string(got), "updated\n")
+						}
+					}
+					if source == "external -- /usr/bin/printf admitted" && out.Stdout != "admitted" {
+						t.Errorf("allowed external command stdout = %q, want %q", out.Stdout, "admitted")
+					}
 				}
 			}
 		})

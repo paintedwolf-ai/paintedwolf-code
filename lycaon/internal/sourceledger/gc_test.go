@@ -158,23 +158,30 @@ func TestRunBlobGCRetriesADeferredSweep(t *testing.T) {
 			t.Fatalf("gc removed an object during a capture: exists=%v err=%v", exists, err)
 		}
 		releaseCapture()
+		retryDeadline := time.Now().Add(5 * time.Second)
 		for {
 			exists, err := store.Content.Exists(orphan)
 			testutil.FailErr(t, "stat orphan", err)
 			if !exists {
 				break
 			}
-			if t.Context().Err() != nil {
-				t.Fatal("gc never retried the sweep it deferred")
+			if time.Now().After(retryDeadline) || t.Context().Err() != nil {
+				cancel()
+				<-stopped
+				t.Fatal("gc did not retry deferred sweep promptly before normal sweep interval")
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
 		cancel()
+		stopTimer := time.NewTimer(5 * time.Second)
+		defer stopTimer.Stop()
 		select {
 		case err := <-stopped:
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("gc stopped with %v, want context.Canceled", err)
 			}
+		case <-stopTimer.C:
+			t.Fatal("gc did not stop promptly after context cancellation")
 		case <-t.Context().Done():
 			t.Fatal("gc did not stop with its context")
 		}

@@ -212,7 +212,10 @@ type ActionMutations struct {
 type ActionPresentation struct {
 	Command string
 	// Jobs are the command lines of the session's jobs the action stops.
-	Jobs             []string
+	Jobs []string
+	// FurtherStages names the program whose further stages in this call the
+	// answer covers too.
+	FurtherStages    string
 	PresentationTool string
 	EstimatedImpact  string
 }
@@ -257,4 +260,7 @@ type DecisionResult struct {
 	GrantIDs   []string
 	GrantScope ApprovalGrantScope
 	GrantTitle string
+	// PathRungs records the chosen path_rungs for a path_access plan so
+	// replayed approvals only succeed when the folder scope also matches.
+	PathRungs []int `json:",omitempty"`
 }

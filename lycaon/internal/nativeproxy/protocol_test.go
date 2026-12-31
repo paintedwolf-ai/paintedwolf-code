@@ -46,24 +46,60 @@ func TestPrivateResolutionBindsTargetAndKeepsProxyAuthentication(t *testing.T) {
 }
 
 func TestInvalidRequestsNeverResolveAndErrorsNeverExposeConfiguration(t *testing.T) {
-	for _, raw := range []string{
-		`{`, `{"format_version":2,"target":"https://example.com"}`,
-		`{"format_version":1,"target":"https://example.com","extra":true}`,
-		`{"format_version":1,"target":"https://example.com"} {}`,
-		strings.Repeat("x", maxRequestBytes+1),
-		`{"format_version":1,"target":"file:///etc/passwd"}`,
-		`{"format_version":1,"target":"https://user:password@example.com"}`,
-		`{"format_version":1,"target":"https://example.com/#fragment"}`,
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		wantCode string
+	}{
+		{"malformed json", `{`, "invalid_request"},
+		{"unsupported version", `{"format_version":2,"target":"https://example.com"}`, "invalid_request"},
+		{"unknown field", `{"format_version":1,"target":"https://example.com","extra":true}`, "invalid_request"},
+		{"trailing json", `{"format_version":1,"target":"https://example.com"} {}`, "invalid_request"},
+		{"oversized request", strings.Repeat("x", maxRequestBytes+1), "invalid_request"},
+		{"file scheme", `{"format_version":1,"target":"file:///etc/passwd"}`, "invalid_target"},
+		{"target userinfo", `{"format_version":1,"target":"https://user:password@example.com"}`, "invalid_target"},
+		{"target fragment", `{"format_version":1,"target":"https://example.com/#fragment"}`, "invalid_target"},
 	} {
-		result := exchange(t, raw, func(*url.URL) (*url.URL, error) { t.Fatal("invalid request resolved"); return nil, nil })
-		if result.ErrorCode == "" || result.ProxyURL != nil {
-			t.Fatalf("invalid response = %+v", result)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			result := exchange(t, tc.raw, func(*url.URL) (*url.URL, error) { t.Fatal("invalid request resolved"); return nil, nil })
+			if result.ErrorCode != tc.wantCode || result.ProxyURL != nil {
+				t.Fatalf("invalid response = %+v, want error_code=%q and nil proxy_url", result, tc.wantCode)
+			}
+		})
 	}
-	for _, err := range []error{errors.New("private password value"), &systemproxy.Unsupported{Source: systemproxy.SourceKIO, Mechanism: "proxy auto-configuration"}} {
-		result := exchange(t, `{"format_version":1,"target":"https://example.com"}`, func(*url.URL) (*url.URL, error) { return nil, err })
-		if result.ErrorCode == "" || result.ProxyURL != nil || strings.Contains(result.ErrorCode, "password") {
-			t.Fatalf("failure = %+v", result)
-		}
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantCode string
+	}{
+		{"generic resolution failure", errors.New("private password value"), "proxy_resolution_failed"},
+		{"automatic proxy unsupported", &systemproxy.Unsupported{Source: systemproxy.SourceKIO, Mechanism: "proxy auto-configuration"}, "automatic_proxy_unsupported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rawOutput bytes.Buffer
+			testutil.FailErr(t, "serve native proxy failure", serve(
+				strings.NewReader(`{"format_version":1,"target":"https://example.com"}`),
+				&rawOutput,
+				func(*url.URL) (*url.URL, error) { return nil, tc.err },
+			))
+			if strings.Contains(rawOutput.String(), "password") {
+				t.Fatalf("failure response leaked private detail: %s", rawOutput.String())
+			}
+			var result Response
+			testutil.FailErr(t, "decode failure response", json.Unmarshal(rawOutput.Bytes(), &result))
+			if result.FormatVersion != 1 || result.Target != "https://example.com" || result.ErrorCode != tc.wantCode || result.ProxyURL != nil {
+				t.Fatalf("failure = %+v, want format_version=1 target=https://example.com error_code=%q proxy_url=nil", result, tc.wantCode)
+			}
+		})
 	}
+
+	t.Run("oversized proxy endpoint", func(t *testing.T) {
+		huge := &url.URL{Scheme: "http", Host: "proxy.example:3128", Path: "/" + strings.Repeat("a", maxProxyBytes)}
+		result := exchange(t, `{"format_version":1,"target":"https://example.com"}`, func(*url.URL) (*url.URL, error) {
+			return huge, nil
+		})
+		if result.ErrorCode != "proxy_endpoint_too_large" || result.ProxyURL != nil {
+			t.Fatalf("oversized proxy response = %+v, want error_code=proxy_endpoint_too_large and nil proxy_url", result)
+		}
+	})
 }

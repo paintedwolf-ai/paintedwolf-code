@@ -15,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/desktoptrash"
+	"github.com/lycaon/lycaon/internal/fileops"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -55,10 +57,19 @@ func TestHandleDeleteProjectSourceTransportValidationAndGuardedDelete(t *testing
 		Roots: []project.Root{{ID: "root-1", Path: root, IsPrimary: true, Kind: project.RootKindAttached}},
 	}
 	resp := &httpio.Responder{}
+	svc := projectsource.NewSourceMutationService(nil, nil)
+	trashDir := t.TempDir()
+	svc.Effects.SetTrashMover(func(_ context.Context, absPath string) (desktoptrash.Receipt, error) {
+		dest := filepath.Join(trashDir, filepath.Base(absPath)+"-"+uuid.NewString())
+		if err := os.Rename(absPath, dest); err != nil {
+			return desktoptrash.Receipt{}, err
+		}
+		return desktoptrash.Receipt{Path: dest}, nil
+	})
 	m := &Mutations{
 		responses:       resp,
 		Workspace:       &Workspace{responses: resp},
-		SourceMutations: projectsource.NewSourceMutationService(nil, nil),
+		SourceMutations: svc,
 	}
 
 	assertIntact := func(step string) {
@@ -138,6 +149,94 @@ func TestHandleDeleteProjectSourceTransportValidationAndGuardedDelete(t *testing
 	}
 }
 
+func TestCommittedFileOutcomeMatchesLiveResponsesAcrossAllSixOperations(t *testing.T) {
+	ops := Operations{
+		CreateProjectSourceEntry: Operation{ID: "createProjectSourceEntry", Method: http.MethodPost, Path: "/v1/projects/{id}/source"},
+		DeleteProjectSource:      Operation{ID: "deleteProjectSource", Method: http.MethodDelete, Path: "/v1/projects/{id}/source"},
+		CopyProjectSource:        Operation{ID: "copyProjectSource", Method: http.MethodPost, Path: "/v1/projects/{id}/source/copy"},
+		RenameProjectSource:      Operation{ID: "renameProjectSource", Method: http.MethodPost, Path: "/v1/projects/{id}/source/rename"},
+		UndoProjectSourceHistory: Operation{ID: "undoProjectSourceHistory", Method: http.MethodPost, Path: "/v1/projects/{id}/source/history/undo"},
+		RedoProjectSourceHistory: Operation{ID: "redoProjectSourceHistory", Method: http.MethodPost, Path: "/v1/projects/{id}/source/history/redo"},
+	}
+	m := &Mutations{operations: ops}
+
+	mustRaw := func(v any) json.RawMessage {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal %T: %v", v, err)
+		}
+		return raw
+	}
+
+	// 1. Create (201 + ProjectSourceEntryCreatedResponse)
+	sizeBytes := int64(5)
+	createVal := projectsource.SourceEntryCreateResult{Path: "dir/new.txt", SHA256: "abc123", SizeBytes: &sizeBytes}
+	createOut, err := m.committedFileOutcome(fileops.Request{Operation: ops.CreateProjectSourceEntry.ID}, mustRaw(createVal))
+	if err != nil || createOut.Status != http.StatusCreated {
+		t.Fatalf("create outcome = (%+v, %v), want 201", createOut, err)
+	}
+	var gotCreate wire.ProjectSourceEntryCreatedResponse
+	if err := json.Unmarshal([]byte(createOut.Body), &gotCreate); err != nil {
+		t.Fatalf("decode create body: %v", err)
+	}
+	wantCreate := projectSourceEntryCreatedResponse(createVal)
+	if gotCreate.Path != wantCreate.Path || gotCreate.SHA256 != wantCreate.SHA256 ||
+		(gotCreate.SizeBytes == nil) != (wantCreate.SizeBytes == nil) ||
+		(gotCreate.SizeBytes != nil && *gotCreate.SizeBytes != *wantCreate.SizeBytes) {
+		t.Fatalf("create body = %+v, want %+v", gotCreate, wantCreate)
+	}
+
+	// 2. Copy & 3. Rename (200 + ProjectSourceLifecycleResponse)
+	for _, opID := range []string{ops.CopyProjectSource.ID, ops.RenameProjectSource.ID} {
+		lcVal := projectsource.SourceLifecycleResult{RootID: "r1", Path: "dest/folder"}
+		out, err := m.committedFileOutcome(fileops.Request{Operation: opID}, mustRaw(lcVal))
+		if err != nil || out.Status != http.StatusOK {
+			t.Fatalf("%s outcome = (%+v, %v), want 200", opID, out, err)
+		}
+		var got wire.ProjectSourceLifecycleResponse
+		if err := json.Unmarshal([]byte(out.Body), &got); err != nil {
+			t.Fatalf("decode %s body: %v", opID, err)
+		}
+		want := wire.ProjectSourceLifecycleResponse{RootID: lcVal.RootID, Path: lcVal.Path}
+		if got != want {
+			t.Fatalf("%s body = %+v, want %+v", opID, got, want)
+		}
+	}
+
+	// 4. Undo & 5. Redo including folder move (IsDir + FromPath)
+	for _, opID := range []string{ops.UndoProjectSourceHistory.ID, ops.RedoProjectSourceHistory.ID} {
+		histVal := projectsource.SourceHistoryMutationResult{
+			EntryID:  "entry-folder-1",
+			RootID:   "r1",
+			Path:     "new-dir",
+			FromPath: "old-dir",
+			Op:       string(wire.SourceChangeOpRename),
+			IsDir:    true,
+		}
+		out, err := m.committedFileOutcome(fileops.Request{Operation: opID}, mustRaw(histVal))
+		if err != nil || out.Status != http.StatusOK {
+			t.Fatalf("%s outcome = (%+v, %v), want 200", opID, out, err)
+		}
+		var got wire.SourceHistoryMutationResponse
+		if err := json.Unmarshal([]byte(out.Body), &got); err != nil {
+			t.Fatalf("decode %s body: %v", opID, err)
+		}
+		want := wire.SourceHistoryMutationResponse{
+			EntryID: histVal.EntryID, RootID: histVal.RootID, Path: histVal.Path,
+			FromPath: histVal.FromPath, Op: wire.SourceChangeOp(histVal.Op), IsDir: histVal.IsDir,
+		}
+		if got != want {
+			t.Fatalf("%s body = %+v, want %+v", opID, got, want)
+		}
+	}
+
+	// 6. Delete (204 + empty body)
+	delOut, err := m.committedFileOutcome(fileops.Request{Operation: ops.DeleteProjectSource.ID}, nil)
+	if err != nil || delOut.Status != http.StatusNoContent || delOut.Body != "" {
+		t.Fatalf("delete outcome = (%+v, %v), want 204 with empty body", delOut, err)
+	}
+}
+
 func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -146,10 +245,19 @@ func TestHandleCreateProjectSourceEntryTransportContentEncodingValidation(t *tes
 		Roots: []project.Root{{ID: "root-1", Path: root, IsPrimary: true, Kind: project.RootKindAttached}},
 	}
 	resp := &httpio.Responder{}
+	svc := projectsource.NewSourceMutationService(nil, nil)
+	trashDir := t.TempDir()
+	svc.Effects.SetTrashMover(func(_ context.Context, absPath string) (desktoptrash.Receipt, error) {
+		dest := filepath.Join(trashDir, filepath.Base(absPath)+"-"+uuid.NewString())
+		if err := os.Rename(absPath, dest); err != nil {
+			return desktoptrash.Receipt{}, err
+		}
+		return desktoptrash.Receipt{Path: dest}, nil
+	})
 	m := &Mutations{
 		responses:       resp,
 		Workspace:       &Workspace{responses: resp},
-		SourceMutations: projectsource.NewSourceMutationService(nil, nil),
+		SourceMutations: svc,
 	}
 
 	post := func(body string) *httptest.ResponseRecorder {

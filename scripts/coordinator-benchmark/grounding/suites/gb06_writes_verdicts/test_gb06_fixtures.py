@@ -205,7 +205,7 @@ class TestGB06CatalogAndFixtures(unittest.TestCase):
                         c = sqlite3.connect(db_path)
                         c.execute(
                             "INSERT INTO messages VALUES (?, ?, 'tool', '', ?, '')",
-                            (f"m-{len(calls)}", "root-1", json.dumps({"tool_call_id": tc["id"], "tool_name": name, "outcome": "completed"})),
+                            (f"m-{len(calls)}", "root-1", json.dumps({"tool_call_id": tc["id"], "tool": name, "outcome": "completed"})),
                         )
                         if name == "task":
                             c.execute(

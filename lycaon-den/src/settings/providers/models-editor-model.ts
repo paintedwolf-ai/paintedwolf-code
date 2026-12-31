@@ -132,7 +132,7 @@ export function providerEndpointIsLoopback(url: string | undefined): boolean {
       host === "localhost" ||
       host === "::1" ||
       host === "[::1]" ||
-      host.startsWith("127.")
+      /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(host)
     );
   } catch {
     return false;
@@ -322,10 +322,6 @@ export function parseModelRefKey(key: string): ModelRef | null {
 
 function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-export function cloneModelPolicy(policy: ModelPolicy): ModelPolicy {
-  return JSON.parse(JSON.stringify(policy)) as ModelPolicy;
 }
 
 export function policyHasModelAssignments(policy: ModelPolicy): boolean {
@@ -842,6 +838,22 @@ export function assignmentPatch(policy: ModelPolicy, stored?: ModelPolicy): Mode
     patch.agent_pool = nextPool;
   }
   return patch;
+}
+
+/**
+ * Puts the roles edited between `from` and `policy` on `onto`. A role that differs only by
+ * unfinished rows is no edit yet: the rows stay until the role is changed elsewhere.
+ */
+export function rebaseAssignments(policy: ModelPolicy, from: ModelPolicy, onto: ModelPolicy): ModelPolicy {
+  const mine = assignmentPatch(policy, from);
+  const theirs = assignmentPatch(onto, from);
+  const keeps = (role: "coordinator" | "lite" | "agent_pool") => role in mine || !(role in theirs);
+  return {
+    ...onto,
+    coordinator: keeps("coordinator") ? policy.coordinator : onto.coordinator,
+    lite: keeps("lite") ? policy.lite : onto.lite,
+    agent_pool: keeps("agent_pool") ? policy.agent_pool : onto.agent_pool,
+  };
 }
 
 /** Whether the cleaned assignment payload differs from stored settings. */

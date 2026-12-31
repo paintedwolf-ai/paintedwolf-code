@@ -2,12 +2,14 @@ package browser
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestCaptureHermeticGoogleFonts(t *testing.T) {
@@ -35,18 +37,26 @@ func TestCaptureHermeticGoogleFonts(t *testing.T) {
 		Caption:    "fonts",
 	})
 	testutil.FailErr(t, "cap.Capture failed", err)
-	fontRequests := 0
+	stylesheetRequests := 0
+	fontFileRequests := 0
 	for _, r := range out.Network {
-		if !strings.Contains(r.URL, "fonts.googleapis.com") && !strings.Contains(r.URL, "fonts.gstatic.com") && !strings.Contains(r.URL, "/fonts/") {
+		isCSS := strings.Contains(r.URL, "fonts.googleapis.com")
+		isFile := strings.Contains(r.URL, "fonts.gstatic.com") || strings.Contains(r.URL, "/fonts/")
+		if !isCSS && !isFile {
 			continue
 		}
-		fontRequests++
-		if r.failed() || r.ServedBy != networkServedByFont {
+		if r.failed() || r.ServedBy != networkServedByFont || r.Status != http.StatusOK {
 			t.Fatalf("font request %s was not answered by the bundled substitute: %+v", r.URL, r)
 		}
+		if isCSS {
+			stylesheetRequests++
+		}
+		if isFile {
+			fontFileRequests++
+		}
 	}
-	if fontRequests == 0 {
-		t.Fatalf("capture made no font requests: %+v", out.Network)
+	if stylesheetRequests == 0 || fontFileRequests == 0 {
+		t.Fatalf("expected both bundled stylesheet and font file requests, got css=%d files=%d network=%+v", stylesheetRequests, fontFileRequests, out.Network)
 	}
 
 	page, err := pool.NewPage(context.Background(), 400, 300)
@@ -58,16 +68,22 @@ func TestCaptureHermeticGoogleFonts(t *testing.T) {
 	if err := page.Navigate(StaticOrigin); err != nil {
 		testutil.FailErr(t, "page.Navigate failed", err)
 	}
-	_ = page.WaitLoad()
+	testutil.FailErr(t, "page.WaitLoad failed", page.WaitLoad())
 	res, err := page.Eval(`async () => {
 	  await document.fonts.ready;
 	  const inter = document.getElementById('p');
 	  const mono = document.getElementById('c');
+	  const loadedFaces = [...document.fonts]
+	    .filter((f) => f.status === 'loaded')
+	    .map((f) => f.family.replace(/^["']|["']$/g, ''));
 	  return {
 	    inter: getComputedStyle(inter).fontFamily,
 	    mono: getComputedStyle(mono).fontFamily,
 	    interLoaded: document.fonts.check('16px Inter'),
 	    monoLoaded: document.fonts.check('16px "JetBrains Mono"'),
+	    interFaceCount: loadedFaces.filter((name) => name === 'Inter').length,
+	    monoFaceCount: loadedFaces.filter((name) => name === 'JetBrains Mono').length,
+	    loadedFaces,
 	    sheets: [...document.styleSheets].map(s => s.href),
 	  };
 	}`)
@@ -83,5 +99,8 @@ func TestCaptureHermeticGoogleFonts(t *testing.T) {
 	}
 	if !val["interLoaded"].Bool() || !val["monoLoaded"].Bool() {
 		t.Fatalf("fonts not loaded: %v", res.Value)
+	}
+	if val["interFaceCount"].Int() == 0 || val["monoFaceCount"].Int() == 0 {
+		t.Fatalf("expected loaded FontFace entries for both Inter and JetBrains Mono, got %v", res.Value)
 	}
 }

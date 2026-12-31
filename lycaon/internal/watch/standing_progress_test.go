@@ -142,8 +142,12 @@ func TestStandingStalePageAndFractionalAlternatives(t *testing.T) {
 	if len(runs) != 2 || runs[0].RunKey == runs[1].RunKey || !runs[0].ScheduledFor.Equal(b) || !runs[1].ScheduledFor.Equal(a) {
 		t.Fatalf("fractional outcomes=%v", runs)
 	}
-	_, err = h.engine.Pause(ctx, h.ownerID, sw.ProjectID, sw.WatchID, sw.Revision)
-	testutil.FailErr(t, "invalidate page", err)
+	// Only the cursor moved: the watch is still enabled at the captured revision.
+	current := progressRegistration(t, h, sw)
+	if current.Lifecycle.State != StateEnabled || current.Lifecycle.Revision != sw.Revision ||
+		current.Cursors[standingLastEvalCursorKey] == reg.Cursors[standingLastEvalCursorKey] {
+		t.Fatalf("committed registration = %+v, want only the cursor moved", current)
+	}
 	var conflict *RevisionConflictError
 	if err := commitTimerPage(ctx, h.engine, sw, reg, page, b); !errors.As(err, &conflict) {
 		t.Fatalf("stale page: %v", err)

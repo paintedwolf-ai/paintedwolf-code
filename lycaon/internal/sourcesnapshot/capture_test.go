@@ -209,19 +209,26 @@ func TestChangesAfterASurveyAreAppliedAsADelta(t *testing.T) {
 	coverControlledRoots(t, root)
 	writeSource(t, root, "a.go", "package a\n")
 	surveys := surveyCount(t, store)
-	store.onSurvey = func(string) {
-		store.onSurvey = nil
-		surveys = surveyCount(t, store)
-		writeSource(t, root, "late.go", "package late\n")
-		notifyChange(root, "late.go")
+	// The capture asks for complete coverage once its survey has ended.
+	complete, late := store.watcher.complete, false
+	store.watcher.complete = func(path string) bool {
+		if !late && surveys() == 1 {
+			late = true
+			writeSource(t, root, "late.go", "package late\n")
+			notifyChange(root, "late.go")
+		}
+		return complete(path)
 	}
 	snapshot, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
 	testutil.FailErr(t, "publish", err)
 	if _, ok := entryPaths(t, store, snapshot)["late.go"]; !ok {
-		t.Fatal("a file written during the survey was not admitted")
+		t.Fatal("a file written after the survey was not admitted")
 	}
-	if got := surveys(); got != 0 {
-		t.Fatalf("surveys after the first = %d, want 0: the late write was applied as a delta", got)
+	if _, ok := entryPaths(t, store, snapshot)["a.go"]; !ok {
+		t.Fatal("initial surveyed file a.go was lost during delta patch")
+	}
+	if got := surveys(); got != 1 {
+		t.Fatalf("surveys = %d, want 1: the late write was applied as a delta", got)
 	}
 }
 

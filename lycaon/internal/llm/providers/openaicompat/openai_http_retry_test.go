@@ -163,6 +163,7 @@ func TestOpenAICompleteHTTPRetryExhaustedOverloaded(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	p := newFixtureProvider(t, "test", srv.URL, "key", nil).WithHTTPRetry(providerretry.ProviderHTTPRetry{
 		MaxRetries:  1,
 		MaxWaitMs:   50,
@@ -177,7 +178,10 @@ func TestOpenAICompleteHTTPRetryExhaustedOverloaded(t *testing.T) {
 		WindowMs:         20,
 		InitialBackoffMs: 10,
 		MaxBackoffMs:     20,
-	}).BindClockAndSleep(nil, nil, func(time.Duration) time.Duration { return 0 }))
+	}).BindClockAndSleep(func() time.Time { return now }, func(ctx context.Context, d time.Duration) error {
+		now = now.Add(d)
+		return ctx.Err()
+	}, func(time.Duration) time.Duration { return 0 }))
 	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
 		Model:    "m",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},

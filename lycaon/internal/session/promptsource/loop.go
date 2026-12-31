@@ -196,11 +196,12 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			OnStateNeedsRepair: m.onStateNeedsRepair,
 		},
 		LoopProcessDeps: loopwake.LoopProcessDeps{
-			ProcessRunning: m.Processes.HandlesRunning,
-			ProcessState:   m.Processes.HandleState,
-			ProcessSubject: m.Processes.HandleSubject,
-			ProcessReport:  m.Processes.Report,
-			ObserveProcess: m.Processes.Observe,
+			ProcessRunning:    m.Processes.HandlesRunning,
+			ProcessState:      m.Processes.HandleState,
+			ProcessSubject:    m.Processes.HandleSubject,
+			ProcessReport:     m.Processes.Report,
+			ProcessEndedSince: m.Processes.EndedSince,
+			ObserveProcess:    m.Processes.Observe,
 			DropPendingKicksForBatchSeq: func(sessionID string, batchSeq int) {
 				m.Runtime.Kicks().DropPendingKicksForBatchSeq(sessionID, batchSeq)
 			},

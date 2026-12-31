@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, untrack } from "solid-js";
+import { Show, createEffect, createMemo, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -16,27 +16,31 @@ import { loadSettingsPanel } from "../../settings/settings-actions.ts";
 import { needsOnboardingConfig, shouldShowOnboardingHardGate } from "../onboarding/onboarding-gate-model.ts";
 
 export function createShellOnboarding(appStore: AppStore, projects: ProjectsStore, settingsStore: SettingsStore) {
-  const [modelsChecked, setModelsChecked] = createSignal(false);
+  const connectedClient = () =>
+    appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null;
+
+  // A client that has answered once stays checked while later reads run or fail.
+  const checkedClient = createMemo<ReturnType<typeof connectedClient>>((previous) => {
+    const client = connectedClient();
+    if (!client || client === previous) return client;
+    return settingsStore.panelReady(client, "providers") &&
+      !settingsStore.panelError(client, "providers")
+      ? client
+      : null;
+  });
+  const modelsChecked = () => checkedClient() !== null;
+
   // Onboarding depends on provider policy.
   const observeProviders = () => createEffect(
-    () => appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
+    connectedClient,
     (client) => {
-      if (!client) {
-        setModelsChecked(false);
-        return;
-      }
-      let active = true;
+      if (!client) return;
       void untrack(() => loadSettingsPanel(
         settingsStore,
         client,
         projects.state.projects,
         "providers",
-      )).finally(() => {
-        if (active && !settingsStore.panelError(client, "providers")) {
-          setModelsChecked(true);
-        }
-      });
-      return () => { active = false; };
+      ));
     },
   );
 

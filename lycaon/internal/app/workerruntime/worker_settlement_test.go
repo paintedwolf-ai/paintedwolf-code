@@ -90,7 +90,7 @@ func TestCancelCapturesModeAfterPublication(t *testing.T) {
 			}
 			testutil.FailErr(t, "change mode", os.Chmod(path, 0o751))
 			if restart {
-				testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
+				testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil).Report())
 				testutil.FailErr(t, "restart", f.boot().RecoverWorkerViews(ctx))
 			}
 			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(ctx, task.ID, nil))
@@ -166,7 +166,7 @@ func checkDisposedWork(t *testing.T, status string, restart bool, edit string) {
 	}
 	testutil.FailErr(t, "late change", err)
 	if restart || edit == "missing-log" || edit == "unreadable" || edit == "mount-point" {
-		testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
+		testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil).Report())
 	}
 	switch edit {
 	case "missing-log":

@@ -3,7 +3,7 @@
 {% if direct_work_returns %}While workers hold the changes you read and direct. You work directly again when no worker is running and no result is waiting.{% else %}In this session you read and direct; workers make the changes.{% endif %}
 
 {% if has_workspace_roots %}
-{% if profile_has_verify or profile_command_external_exec or profile_can_request.verify or profile_can_request.command %}{% include "partials/coordinator-verify-before-close.md" %}{% endif %}
+{% if profile_command_external_exec or profile_can_request.command %}{% include "partials/coordinator-verify-before-close.md" %}{% endif %}
 
 {% if can_spawn_implementer %}Read implementer batch idle (scouts may still run) — **dispatch write workers** only; no final answer unless blocked. Mutation-capable profiles need **`scope.mode: write`** + paths (`TASK_SCOPE_WRITE_REQUIRED` / `TASK_SCOPE_PROFILE_READ_ONLY`). Read gaps → a read-only-profile{% if profile_has_task %} `task(…, scope.mode: read)`{% else %} worker with `scope.mode: read`{% endif %} — never mutation-capable+read or read-only+write.
 
@@ -21,7 +21,7 @@ Write workers run their own build/test/lint inside a private view with no remote
 - {% if profile_has_task %}`task()` with `scope.mode: write`; optional `scope.paths` guide the worker's focus{% else %}Dispatch write workers; optional focus paths guide each worker{% endif %} — may dispatch while read scouts still run.
 - One theme per write worker across concurrent workers.{% if profile_has_code_rewrite %} Before a repo-wide codemod, bound candidate paths with `command` search and inspect a `code_rewrite` preview with `dry_run` (or `code-rewrite --dry-run` in `command`); size the assignment from the preview, not one file.{% endif %}
 - After implementer batch: verifier or send **partial** workers back{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}; synthesis after follow-up settles.
-{% if profile_has_verify %}- Run **`verify()`** (the project's tests) when useful.
+{% if can_command_verify and verify_command %}- Run **`verify`** in `command` (the project's tests) when useful.
 {% endif %}{% if profile_has_task %}- Use `task` to pipeline `code-reviewer` with the next worker when useful.
 {% endif %}- Paths unknown →{% if profile_has_task %} use **`task`** for a bounded read worker,{% else %} a bounded read worker finds them,{% endif %}{% if profile_has_wait %} or **`wait(resume=true)`** when an existing worker is already finding them{% else %} or the worker already finding them reports{% endif %}.
 {% else %}

@@ -27,7 +27,11 @@ impl FixtureBus {
     }
 
     fn setting_changed(&mut self, namespace: &str, key: &str, value: SettingValue) -> Vec<Emission> {
-        self.state.apply_change(namespace, key, value)
+        self.snapshot
+            .entry(namespace.to_string())
+            .or_default()
+            .insert(key.to_string(), value);
+        self.state.replace_snapshot(self.snapshot.clone())
     }
 }
 
@@ -265,4 +269,45 @@ fn titlebar_click_actions_are_reported_and_followed() {
     assert!(matches!(&restored[..], [Emission::DecorationLayout(layout)] if layout.actions.double_click == TitlebarAction::ToggleMaximize));
     let cleared = bus.setting_changed(WM_PREFERENCES_NS, "action-middle-click-titlebar", SettingValue::Str("none".into()));
     assert_eq!(cleared, vec![Emission::DecorationLayout(DecorationLayout::default_layout())]);
+}
+
+#[test]
+fn replace_snapshot_clears_omitted_fields_to_defaults() {
+    use crate::windows::linux_decorations::DecorationLayout;
+
+    let mut bus = gnome_defaults()
+        .with(GNOME_INTERFACE_NS, "text-scaling-factor", SettingValue::F64(1.5))
+        .with(GNOME_A11Y_NS, "high-contrast", SettingValue::Bool(true))
+        .with(WM_PREFERENCES_NS, "button-layout", SettingValue::Str("appmenu:close".into()))
+        .with(
+            WM_PREFERENCES_NS,
+            "action-double-click-titlebar",
+            SettingValue::Str("minimize".into()),
+        );
+    bus.connect();
+    assert_eq!(bus.state.text_size_payload().text_scale, 1.5);
+    assert!(bus.state.appearance_payload().increase_contrast);
+    assert_eq!(bus.state.appearance_payload().accent.as_deref(), Some("#3584e4"));
+    assert_ne!(bus.state.decoration_layout(), DecorationLayout::default_layout());
+
+    // A later Ready snapshot that omits previously reported keys clears every
+    // omitted concern back to its default and emits updates for each.
+    let emissions = bus.state.replace_snapshot(SettingsSnapshot::new());
+    assert_eq!(emissions.len(), 3);
+    assert!(matches!(
+        &emissions[0],
+        Emission::TextSize(payload)
+            if payload.category == "default" && payload.text_scale == 1.0 && payload.revision == 2
+    ));
+    assert!(matches!(
+        &emissions[1],
+        Emission::Appearance(payload)
+            if !payload.increase_contrast && payload.accent.is_none() && payload.revision == 2
+    ));
+    assert_eq!(
+        emissions[2],
+        Emission::DecorationLayout(DecorationLayout::default_layout())
+    );
+    assert_eq!(bus.state.facts(), &DesktopSettingsFacts::default());
+    assert_eq!(bus.state.decoration_layout(), DecorationLayout::default_layout());
 }

@@ -11,6 +11,7 @@ import { FIND_BAR_ID } from "./command-bar-disclosure.ts";
 import { DenCheckboxControl } from "../components/primitives/DenCheckbox.tsx";
 import { ThemeIcon } from "../components/primitives/ThemeIcon.tsx";
 import {
+  applyFindHistoryQuery,
   closeFind,
   findController,
   findHistoryDown,
@@ -89,7 +90,7 @@ export function FindBar() {
       if (next == null) return;
       e.preventDefault();
       e.stopPropagation();
-      setFindQuery(next);
+      applyFindHistoryQuery(next);
       return;
     }
     if (e.key === "Enter") {
