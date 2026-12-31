@@ -277,7 +277,7 @@ type comparedLease struct {
 	base *lease
 }
 
-func (l comparedLease) Base(context.Context) (View, error) { return l.base, nil }
+func (l comparedLease) Base(context.Context, Reads) (View, error) { return l.base, nil }
 
 // A comparison knows how much it left out exactly when it left out nothing.
 func TestComparisonStatesWhatItOmits(t *testing.T) {

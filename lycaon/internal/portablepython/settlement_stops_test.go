@@ -891,7 +891,7 @@ func TestDamagedSettlementRecordOnlyBlocksItsOwnChat(t *testing.T) {
 	const damagedSession = "chat-damaged"
 	_, err := settlementtest.Database(t, chat.sessions).ExecContext(t.Context(),
 		`INSERT INTO python_settlements (execution_id, session_id, tool_call_id, outcome, record_json) VALUES (?, ?, '', 'decided', ?)`,
-		"damaged-record", damagedSession, "{not valid json",
+		"damaged-record", damagedSession, `{"roots":"not-an-array"}`,
 	)
 	testutil.FailErr(t, "insert damaged settlement", err)
 
