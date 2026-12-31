@@ -211,26 +211,35 @@ func policyRefusal(err error) (policycode.Code, map[string]any) {
 	return policycode.Code{}, nil
 }
 
-// Act states the task or worker_cancel call that a request stands for.
+// Act states the task or worker_cancel call that a request stands for. Changing
+// how far a worker runs ahead stands for neither.
 func (w *WorkerRows) Act(r recordrelations.WriteRequest) (recordcommits.Act, error) {
-	switch {
-	case r.Op == recordrelations.RequestInsert:
-		args, err := startArgs(r.Values)
+	switch r.Operation {
+	case insertWorkerRow:
+		args, err := startArgs(r)
 		if err != nil {
 			return recordcommits.Act{}, rowRefusal(r, err)
 		}
-		if ahead := r.Values["results_ahead"]; ahead != nil && slices.Contains(r.Columns, "results_ahead") {
-			args["results_ahead"] = ahead
-		}
 		return recordcommits.Act{Args: args}, nil
-	case r.Values["stop"] == stopRequested:
+	case stopWorkerRow:
+		reason, err := workerRowText(r, "stop_reason")
+		if err != nil {
+			return recordcommits.Act{}, rowRefusal(r, err)
+		}
 		args := map[string]any{"worker": r.Before["name"]}
 		if reason != "" {
 			args["reason"] = reason
 		}
 		return recordcommits.Act{Args: args}, nil
+	case setWorkerAhead:
+		return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
+	default:
+		return recordcommits.Act{}, unknownWorkerOperation(r)
 	}
-	return recordcommits.Act{Unjudged: "no tool changes how far a worker runs ahead"}, nil
+}
+
+func unknownWorkerOperation(r recordrelations.WriteRequest) error {
+	return &recordrelations.RequestInvalidError{Table: string(r.Relation), Reason: string(recordrelations.ReasonUnknownOperation)}
 }
 
 // Enter admits the commit against a stop of the session, and checks what the

@@ -184,8 +184,8 @@ type standsFor struct {
 	tool string
 }
 
-func (s standsFor) Act(recordrelations.WriteRequest) (string, map[string]any, error) {
-	return s.tool, map[string]any{}, nil
+func (s standsFor) Act(recordrelations.WriteRequest) (recordcommits.Act, error) {
+	return recordcommits.Act{Args: map[string]any{}}, nil
 }
 
 // A row that stands for a tool is applied by the rules that hold at its commit,
