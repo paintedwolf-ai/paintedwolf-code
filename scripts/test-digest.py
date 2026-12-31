@@ -13,7 +13,7 @@ from collections import defaultdict
 from verification_results import (
     GO_EXECUTED_ACTIONS,
     GO_TERMINAL_ACTIONS,
-    is_filtered_go_argv,
+    is_filtered_run,
     missing_required_children,
 )
 from verification_timings import seconds, write_slowest
@@ -322,8 +322,7 @@ def main(argv: list[str]) -> int:
         try:
             with open(args.manifest, encoding="utf-8") as fh:
                 manifest_data = json.load(fh)
-            if isinstance(manifest_data, dict):
-                filtered_run = is_filtered_go_argv(manifest_data.get("go_argv"))
+            filtered_run = is_filtered_run(manifest_data)
         except (OSError, ValueError):
             filtered_run = False
     events: list[dict] = []

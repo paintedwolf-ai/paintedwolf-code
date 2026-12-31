@@ -48,6 +48,11 @@ def is_filtered_go_argv(go_argv):
     return False
 
 
+def is_filtered_run(manifest):
+    """Whether a run manifest from test-run-manifest.py records a narrowed Go selection."""
+    return isinstance(manifest, dict) and is_filtered_go_argv(manifest.get("effective_go_argv"))
+
+
 def missing_required_children(events, required_by_package=None, *, filtered=False):
     if filtered:
         return {}
@@ -107,7 +112,7 @@ def package_results(raw, process_code, digest_code, *, required_by_package=None,
 def main():
     output, raw, process_code, digest_code, manifest = sys.argv[1:]
     invocation = json.loads(Path(manifest).read_text())
-    filtered = is_filtered_go_argv(invocation.get("go_argv") if isinstance(invocation, dict) else None)
+    filtered = is_filtered_run(invocation)
     result = package_results(
         Path(raw).read_text(errors="replace"), int(process_code), int(digest_code), filtered=filtered
     )

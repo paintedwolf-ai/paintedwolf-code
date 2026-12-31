@@ -564,6 +564,38 @@ class PlanningTests(unittest.TestCase):
         self.assertIn("blocker_working_file_changed", proc.stdout)
         self.assertNotIn("pkg/other", proc.stdout)
 
+        # A narrowed run is judged by the selection its own run manifest recorded.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            raw = work / "raw.json"
+            raw.write_text(wea_raw)
+            for label, selection, code in (("narrowed", ["-run", "^X$"], 0), ("full", [], 1)):
+                with self.subTest(label):
+                    run_manifest = work / f"{label}.json"
+                    (work / "runner.argv").write_bytes(b"run\0")
+                    (work / "go.argv").write_bytes(
+                        b"".join(item.encode() + b"\0" for item in ["-json", "./test/wea", *selection]))
+                    subprocess.run(
+                        [sys.executable, str(SCRIPT.parent / "test-run-manifest.py"), "create",
+                         "--output", str(run_manifest), "--id", label, "--name", "wea",
+                         "--source-commit", "a" * 40, "--source-ref", "refs/heads/main",
+                         "--source-root", str(work), "--runner-argv", str(work / "runner.argv"),
+                         "--go-argv", str(work / "go.argv")],
+                        check=True, capture_output=True, text=True)
+                    digest = subprocess.run(
+                        [sys.executable, str(digest_script), "--name", "wea", "--process-rc", "0",
+                         "--manifest", str(run_manifest)],
+                        input=wea_raw, text=True, capture_output=True)
+                    self.assertEqual(digest.returncode, code, digest.stdout + digest.stderr)
+                    evidence = work / f"{label}-results.json"
+                    subprocess.run(
+                        [sys.executable, str(SCRIPT.parent / "verification_results.py"), str(evidence), str(raw),
+                         "0", str(code), str(run_manifest)],
+                        check=True, capture_output=True, text=True)
+                    recorded = read_json(evidence)
+                    self.assertTrue(recorded["completed"])
+                    self.assertEqual("missing_required_children" in recorded, code == 1)
+
     def test_a_large_follower_does_not_expand_a_small_oldest_request_without_bound(self):
         stage = planning.expand(["test:digest"])[0]
         oldest = ({}, stage, ["a"])
