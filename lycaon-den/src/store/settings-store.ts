@@ -65,7 +65,7 @@ export type SettingsStoreActions = {
 };
 
 /** The setters that take the answer of a save. */
-export type SettingsAnswers = Pick<
+type SettingsAnswers = Pick<
   SettingsStoreActions,
   "setProviders" | "setModelPolicy" | "setApprovals" | "setLimits" | "setEffectiveLimits" | "setReview" | "setPricing"
 >;
