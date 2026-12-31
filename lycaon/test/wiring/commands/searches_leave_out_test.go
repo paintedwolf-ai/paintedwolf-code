@@ -76,23 +76,29 @@ var mustShow = []string{
 // reads nothing there, still answers for the files beside it, and says that it
 // left something out. It asks nothing.
 func TestSearchesFromAboveLeaveCoveredFilesOut(t *testing.T) {
-	searchesLeaveCoveredFilesOut(t, folderReads(t), mustShow)
+	searchesLeaveCoveredFilesOut(t, folderReads(t), folderCommands(mustShow...))
+}
+
+func folderCommands(programs ...string) []pathTemplate {
+	var out []pathTemplate
+	for _, program := range programs {
+		out = append(out, folderCommand(program))
+	}
+	return out
 }
 
 func TestPythonFromAboveLeavesCoveredFilesOut(t *testing.T) {
-	searchesLeaveCoveredFilesOut(t, nil, []string{
+	searchesLeaveCoveredFilesOut(t, nil, folderCommands(
 		`python3 -c "import os; print([(f, open(os.path.join(d, f)).read()) for d, _, fs in os.walk('{d}') for f in fs])"`,
 		`python3 -c "import glob; print(glob.glob('{d}/**/*.go', recursive=True))"`,
-	})
+	))
 }
 
 // searchesLeaveCoveredFilesOut makes every read twice, before a rule covers the
 // folder below and after. must are reads that show a file below without a rule.
-func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []string) {
+func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []pathTemplate) {
 	t.Helper()
-	for _, program := range must {
-		reads = append(reads, folderCommand(program))
-	}
+	reads = append(reads, must...)
 	template := newRefusalTemplate(t)
 	host := newProgramHost(t)
 	for _, effect := range []string{"ask", "deny"} {
@@ -134,9 +140,9 @@ func searchesLeaveCoveredFilesOut(t *testing.T, reads []pathTemplate, must []str
 					searches = append(searches, read)
 				}
 			}
-			for _, program := range must {
-				if !shown[program] {
-					t.Errorf("without a rule %q shows no file below the folder", program)
+			for _, read := range must {
+				if !shown[read.covers] {
+					t.Errorf("without a rule %q shows no file below the folder", read.covers)
 				}
 			}
 			write(filepath.Join(project.project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals),

@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -498,6 +499,8 @@ type ToolRequest struct {
 	Roots        []pythondocuments.HostRootConfig
 	Editor       pythondocuments.EditorBridge
 	MutationDoor pythondocuments.MutationDoor
+	// ReadRules may be nil: no rule holds a file.
+	ReadRules pythondocuments.ReadRules
 
 	// Admission & authority configuration.
 	AllowedEffects *pythonadmission.AllowedEffects
@@ -523,6 +526,7 @@ type ToolResponse struct {
 	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
 	Untrusted                bool                                     `json:"untrusted,omitempty"`
 	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
+	ReadRefused              *toolrejection.ToolReject                `json:"-"`
 	UnlistedValues           []shell.UnlistedValue                    `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
@@ -663,6 +667,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	limits := applyDefaultLimits(req.Limits)
 
 	store, rootSpecs := buildDocumentStore(req)
+	reads := &readGuard{rules: req.ReadRules}
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 		ExecutionID:    execID,
 		Store:          store,
@@ -671,6 +676,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		BlockedPaths:   req.TempLayout.BlockedPaths,
 		SharedTempPath: req.TempLayout.SharedTempDir,
 		Evidence:       memDoc,
+		ReadRules:      reads,
 		Now:            s.clock.Now,
 	})
 	defer overlay.Close()
@@ -697,6 +703,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
+	reads.latch = stopLatch
 
 	observer := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID:    execID,
@@ -717,6 +724,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
+			reads.serving = true
 			startedAt := s.clock.Now().UTC()
 			resp, err := s.executePreview(execCtx, req, execID, overlay, observer, stopLatch, memAdm, memDoc)
 			if err == nil {
@@ -837,6 +845,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Stdout:             stdoutBuf.String(),
 		Stderr:             stderrOut,
 		Stop:               res.Stop,
+		ReadRefused:        reads.refused,
 		Settlement:         res.Settlement,
 		SharedTempChanged:  tempHostFS.Changed(),
 		RuntimeDiagnostics: res.Diagnostics,

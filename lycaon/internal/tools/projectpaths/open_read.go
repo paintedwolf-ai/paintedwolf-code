@@ -15,7 +15,8 @@ import (
 
 // OpenRead opens a resolved file for the agent, through shared when a caller
 // holds its root. With BoundPath's openings it is the only way tools read a
-// file, so a person's path rules hold however a call came to the file.
+// file, so a person's path rules hold however a call came to the file. The
+// Portable Python runtime opens files itself and asks through ReviewRead.
 func (r Resolved) OpenRead(ctx context.Context, tc tools.ToolContext, shared *fseffect.ReadRoot) (*os.File, error) {
 	file, err := OpenSessionFile(ctx, tc, r, shared)
 	if err != nil {
@@ -25,6 +26,12 @@ func (r Resolved) OpenRead(ctx context.Context, tc tools.ToolContext, shared *fs
 		return nil, err
 	}
 	return file, nil
+}
+
+// ReviewRead asks about the file at reached, which a program opened as named,
+// before the program gets its content.
+func ReviewRead(ctx context.Context, tc tools.ToolContext, named, reached string) error {
+	return tc.ReviewFileReads(ctx, openedPaths(named, reached)...)
 }
 
 // OpenFolder opens a folder under root to list it. A name is not a file's

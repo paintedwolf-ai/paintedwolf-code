@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -187,6 +188,21 @@ type RootSpec struct {
 	Materialize func(ctx context.Context, relPath string) error
 }
 
+// hostPath is where relPath lies on the host, as guests spell it.
+func (r RootSpec) hostPath(relPath string) string {
+	return filepath.Join(filepath.FromSlash(r.GuestPath), filepath.FromSlash(relPath))
+}
+
+// ReadRules answers for one program which files on the host a person's rules
+// keep from it. Paths are absolute host paths.
+type ReadRules interface {
+	// Hides reports, and records, an entry that a listing leaves out.
+	Hides(path string) bool
+	// ReviewRead answers before the program gets the content of the file at
+	// reached, which it opened as named. It can wait for a person.
+	ReviewRead(ctx context.Context, named, reached string) error
+}
+
 // DocumentSnapshot is the host-captured representation of a workspace entry,
 // including unsaved editor bytes when present.
 type DocumentSnapshot struct {
@@ -209,10 +225,10 @@ type DocumentSnapshot struct {
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
 	// Unrecoverable accepts that what is replaced or removed cannot be restored.
-	Unrecoverable bool
-	OperationID   string
-	Target        pythonruntime.CanonicalTarget
-	BaseRevision  DocumentRevision
+	Unrecoverable       bool
+	OperationID         string
+	Target              pythonruntime.CanonicalTarget
+	BaseRevision        DocumentRevision
 	Bytes               []byte
 	Mode                fs.FileMode
 	Create              bool
@@ -237,12 +253,12 @@ type PublishDeleteRequest struct {
 // optionally carrying modified bytes if the entry was edited in the overlay.
 type PublishMoveRequest struct {
 	// Unrecoverable accepts that what is replaced or removed cannot be restored.
-	Unrecoverable      bool
-	OperationID        string
-	Source             pythonruntime.CanonicalTarget
-	SourceBaseRevision DocumentRevision
-	Target             pythonruntime.CanonicalTarget
-	TargetBaseRevision DocumentRevision
+	Unrecoverable       bool
+	OperationID         string
+	Source              pythonruntime.CanonicalTarget
+	SourceBaseRevision  DocumentRevision
+	Target              pythonruntime.CanonicalTarget
+	TargetBaseRevision  DocumentRevision
 	HasModifiedBytes    bool
 	Bytes               []byte
 	Mode                fs.FileMode

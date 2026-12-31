@@ -87,7 +87,9 @@ type OverlayConfig struct {
 	Roots       []RootSpec
 	CWD         string
 	Evidence    EvidenceSink
-	Now         func() time.Time
+	// ReadRules may be nil: no rule holds a file.
+	ReadRules ReadRules
+	Now       func() time.Time
 	// BlockedPaths lists guest paths blocked due to same-path collisions.
 	BlockedPaths []string
 	// SharedTempPath is the untracked shared temp directory (session scratch/.tmp)
@@ -105,6 +107,7 @@ type OverlayAdapter struct {
 	executionID string
 	store       DocumentStore
 	evidence    EvidenceSink
+	readRules   ReadRules
 	now         func() time.Time
 
 	defaultRoot    RootSpec
@@ -168,6 +171,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		executionID:    cfg.ExecutionID,
 		store:          cfg.Store,
 		evidence:       cfg.Evidence,
+		readRules:      cfg.ReadRules,
 		now:            now,
 		defaultRoot:    defaultRoot,
 		rootsByID:      rootsByID,

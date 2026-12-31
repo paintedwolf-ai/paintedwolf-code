@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -48,6 +49,7 @@ type PythonExecutionResponse struct {
 	Stderr                   string
 	StopCode                 policycode.Code
 	StopMsg                  string
+	ReadRefused              *toolrejection.ToolReject
 	Untrusted                bool
 	CopyRelations            []string
 	CopyTarget               string
@@ -230,9 +232,16 @@ func runManagedPython(
 		if resp.CopyTarget != "" {
 			facts["database_copy_target"] = resp.CopyTarget
 		}
+		if resp.ReadRefused != nil {
+			maps.Copy(facts, resp.ReadRefused.Data)
+		}
 		refused := refusedResult(resp.StopCode)
 		refused.EffectCertainty = resp.certainty()
 		reject := toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		if resp.ReadRefused != nil {
+			reject.ArgumentValidation = false
+			reject.FailureClass, reject.OwnerRef = resp.ReadRefused.FailureClass, resp.ReadRefused.OwnerRef
+		}
 		reject.BeforeEffect = refused.EffectCertainty == toolcontract.EffectNone
 		return refused, reject
 	}

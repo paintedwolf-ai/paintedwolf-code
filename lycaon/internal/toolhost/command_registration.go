@@ -307,6 +307,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.ControlledHeader = resp.Stop.ControlledHeader
 		out.StopCode = resp.Stop.Code
 		out.StopMsg = resp.Stop.Reason
+		out.ReadRefused = resp.ReadRefused
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
@@ -427,6 +428,7 @@ func buildPortablePythonRequest(
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
 		Policy:             buildPythonSessionPolicy(tc, readOnly, unresolvedProfile),
+		ReadRules:          newPythonReadRules(ctx, tc),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
 		TempLayout: portablepython.TempLayoutConfig{
