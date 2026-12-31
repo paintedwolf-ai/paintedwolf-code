@@ -40,11 +40,11 @@ type stubTranscriptForAnswers struct {
 	cards map[string]bool
 }
 
-func (s *stubTranscriptForAnswers) GetMessage(_ context.Context, sessionID, messageID string) (*api.Message, error) {
+func (s *stubTranscriptForAnswers) GetMessage(_ context.Context, sessionID, messageID string) (api.Message, error) {
 	if s.cards[sessionID+":"+messageID] {
-		return &api.Message{ID: messageID}, nil
+		return api.Message{ID: messageID}, nil
 	}
-	return nil, store.ErrMessageNotFound
+	return api.Message{}, store.ErrMessageNotFound
 }
 
 func TestUndeliveredAnswersLocksPerChat(t *testing.T) {
