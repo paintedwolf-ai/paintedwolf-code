@@ -92,14 +92,23 @@ func SecurityScannersToDTO(cfg SecurityScannersConfig, mergedFrom []string) wire
 }
 
 // ReviewSnapshotToDTO converts a single-snapshot review read into an API response
-// preserving effective review_paths while additively exposing owned, inherited,
-// and revision fields from the same snapshot.
-func ReviewSnapshotToDTO(scope wire.SettingsScope, snap ReviewSnapshot) wire.ReviewSettingsResponse {
+// preserving effective review_paths while exposing owned, inherited, revision,
+// and skip fields from the same snapshot.
+func ReviewSnapshotToDTO(scope wire.SettingsScope, snap ReviewSnapshot, skips []wire.ContentReviewSkip) wire.ReviewSettingsResponse {
+	inherited := make([]wire.InheritedContentReviewRule, 0, len(snap.Inherited))
+	for _, rule := range snap.Inherited {
+		inherited = append(inherited, wire.InheritedContentReviewRule{
+			Rule:   reviewRuleToDTO(rule.Rule),
+			Origin: string(rule.Origin),
+			File:   rule.File,
+		})
+	}
 	return wire.ReviewSettingsResponse{
 		Scope:                scope,
 		ReviewPaths:          reviewRulesToDTO(snap.Effective.ReviewPaths),
 		OwnedReviewPaths:     reviewRulesToDTO(snap.Owned.ReviewPaths),
-		InheritedReviewPaths: reviewRulesToDTO(snap.Inherited.ReviewPaths),
+		InheritedReviewPaths: inherited,
+		Skips:                append([]wire.ContentReviewSkip{}, skips...),
 		Revision:             snap.Revision,
 		MergedFrom:           snap.MergedFrom,
 		Rejected:             RejectedRows(snap.Rejected),
@@ -109,14 +118,13 @@ func ReviewSnapshotToDTO(scope wire.SettingsScope, snap ReviewSnapshot) wire.Rev
 func reviewRulesToDTO(in []ContentReviewRule) []wire.ContentReviewRule {
 	rules := make([]wire.ContentReviewRule, 0, len(in))
 	for _, r := range in {
-		rules = append(rules, wire.ContentReviewRule{
-			Tool:            r.Tool,
-			Path:            r.Path,
-			Reason:          r.Reason,
-			DisabledUntilAt: r.DisabledUntil,
-		})
+		rules = append(rules, reviewRuleToDTO(r))
 	}
 	return rules
+}
+
+func reviewRuleToDTO(r ContentReviewRule) wire.ContentReviewRule {
+	return wire.ContentReviewRule{Tool: r.Tool, Path: r.Path, Reason: r.Reason, DisabledUntilAt: r.DisabledUntil}
 }
 
 // ReviewFromDTO converts API request to internal review config.

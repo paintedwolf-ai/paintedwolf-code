@@ -12,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // Archive utilities read through the invocation's read authority, extract
@@ -66,6 +68,10 @@ func (inv *invocation) readBound(operand string, maximum int64, limit string) ([
 	if err != nil {
 		return nil, nil, err
 	}
+	return readOpened(bound, maximum, limit)
+}
+
+func readOpened(bound projectpaths.BoundPath, maximum int64, limit string) ([]byte, os.FileInfo, error) {
 	f, err := bound.Open()
 	if err != nil {
 		return nil, nil, err
@@ -88,7 +94,7 @@ func (inv *invocation) readBound(operand string, maximum int64, limit string) ([
 
 // publishCreated captures an output path and publishes created bytes there.
 func (inv *invocation) publishCreated(operand string, data []byte, sources []string, noReplace bool) (bool, error) {
-	bound, err := inv.bind(operand, true)
+	bound, err := bindWritePath(inv, operand)
 	if err != nil {
 		return false, err
 	}
@@ -112,8 +118,8 @@ func (inv *invocation) publishCreated(operand string, data []byte, sources []str
 func entrySources(entries []sourceEntry) []string {
 	var sources []string
 	for _, entry := range entries {
-		if !entry.dir {
-			sources = append(sources, entry.source)
+		if !entry.dir && entry.source.Resolved.Abs != "" {
+			sources = append(sources, entry.source.Resolved.Abs)
 		}
 	}
 	return sources
@@ -122,8 +128,8 @@ func entrySources(entries []sourceEntry) []string {
 // sourceEntry is one file or directory an archive is created from.
 type sourceEntry struct {
 	name string
-	// source is the absolute path of a file.
-	source string
+	// source is the file the data is read from.
+	source projectpaths.BoundPath
 	dir    bool
 	data   []byte
 	mode   os.FileMode
@@ -144,12 +150,14 @@ type collectRule struct {
 }
 
 // collect walks operands under base in sorted byte order. Links are refused,
-// never followed; an excluded link is left out before it is examined.
+// never followed; an excluded link is left out before it is examined. The files
+// are read once all of them are known, so a person is asked about them together.
 func (inv *invocation) collect(base string, operands []string, rule collectRule, budget *archiveBudget) ([]sourceEntry, error) {
 	var out []sourceEntry
+	var files []string
 	stored := map[string]string{}
-	var visit func(name string) error
-	visit = func(name string) error {
+	var visit func(name string, found bool) error
+	visit = func(name string, found bool) error {
 		if err := inv.ctx.Err(); err != nil {
 			return err
 		}
@@ -173,6 +181,9 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 		if (excluded && (rule.prune || !info.IsDir())) || bound.Resolved.Abs == rule.archive {
 			return nil
 		}
+		if found && !excluded && info.Mode()&os.ModeSymlink == 0 && bound.LeavesOut(false) {
+			return nil
+		}
 		if err := budget.entry(); err != nil {
 			return err
 		}
@@ -192,7 +203,7 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 			}
 			sort.Strings(names)
 			for _, child := range names {
-				if err := visit(filepath.Join(name, child)); err != nil {
+				if err := visit(filepath.Join(name, child), true); err != nil {
 					return err
 				}
 			}
@@ -206,20 +217,33 @@ func (inv *invocation) collect(base string, operands []string, rule collectRule,
 			stored[flat] = entryName
 			entryName = flat
 		}
-		data, _, err := inv.readBound(operand, budget.maxBytes-budget.bytes, budget.limitBytes)
-		if err != nil {
-			return err
-		}
-		if err := budget.add(int64(len(data))); err != nil {
-			return err
-		}
-		out = append(out, sourceEntry{name: entryName, source: bound.Resolved.Abs, data: data, mode: info.Mode().Perm()})
+		out = append(out, sourceEntry{name: entryName, source: bound, mode: info.Mode().Perm()})
+		files = append(files, bound.Resolved.Abs)
 		return nil
 	}
 	for _, operand := range operands {
-		if err := visit(operand); err != nil {
+		if err := visit(operand, false); err != nil {
 			return nil, err
 		}
+	}
+	if err := inv.tc.ReviewFileReads(inv.ctx, files...); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].dir {
+			continue
+		}
+		if err := native.SaveResolvedDrafts(inv.ctx, inv.tc, out[i].source.Resolved, false); err != nil {
+			return nil, err
+		}
+		data, _, err := readOpened(out[i].source, budget.maxBytes-budget.bytes, budget.limitBytes)
+		if err != nil {
+			return nil, err
+		}
+		if err := budget.add(int64(len(data))); err != nil {
+			return nil, err
+		}
+		out[i].data = data
 	}
 	return out, nil
 }

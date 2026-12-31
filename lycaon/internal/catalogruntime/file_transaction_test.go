@@ -26,7 +26,7 @@ func TestUpdateFileSerializesReadModifyWrite(t *testing.T) {
 			<-start
 			err := UpdateFile(context.Background(), FileUpdate{
 				LockRoot: dir,
-				Target:   target,
+				Target:   fseffect.PathLocation(target),
 				Mode:     0o600,
 				DirMode:  0o700,
 				Apply: func() error {
@@ -85,7 +85,7 @@ func TestUpdateFileRollsBackDurableAndRuntimeGeneration(t *testing.T) {
 	publishCalls := 0
 	err := UpdateFile(context.Background(), FileUpdate{
 		LockRoot: dir,
-		Target:   target,
+		Target:   fseffect.PathLocation(target),
 		Mode:     0o600,
 		DirMode:  0o700,
 		Apply: func() error {
@@ -129,7 +129,7 @@ func TestUpdateFileValidationFailureRepublishesPriorGeneration(t *testing.T) {
 	publishCalls := 0
 	err := UpdateFile(t.Context(), FileUpdate{
 		LockRoot: dir,
-		Target:   target,
+		Target:   fseffect.PathLocation(target),
 		Mode:     0o600,
 		DirMode:  0o700,
 		Apply: func() error {

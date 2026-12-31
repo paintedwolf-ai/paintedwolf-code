@@ -275,7 +275,7 @@ func (c savePublisher) publishMutation(ctx context.Context, p *project.Project, 
 	if err != nil {
 		return nil, err
 	}
-	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
+	req := projectsource.SourceWriteRequest{Path: m.Path, RootID: m.RootID, Content: m.Content, Encoding: m.Encoding, AllowEncodingChange: m.Origin == api.SourceChangeOriginAgent, BaseSHA256: m.ExpectedSHA256, OutsideParentIdentity: identity}
 	liveP = documentProject(liveP, m.RootID)
 	if m.Creates() {
 		return projectsource.ApplySourceWriteCreate(liveP, req)

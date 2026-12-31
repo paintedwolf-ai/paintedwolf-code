@@ -188,9 +188,10 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
-	reviewProgramPathRefusals(callCtx, r, e.run)
+	r.awaitPathRefusalReview(callCtx, e.run.tc, e.callTC.Effects.Out, e.run.tool, e.run.source)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	return ending.content()
 }
 
@@ -282,6 +283,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	e.observeRunningConfinement()
 	stateProgramFeedback(e)
+	e.run.tc.Effects.LeftOut.State(e.callTC.Effects.Out)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
 	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
 		result.ResultVersion = contract.ProgramResultVersion
@@ -349,7 +351,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
 		recordDetachedEffects(ctx, r.Effects, run)
-		reviewProgramPathRefusals(ctx, r, run)
+		r.reviewDetachedPathRefusals(ctx, run)
 	})
 }
 

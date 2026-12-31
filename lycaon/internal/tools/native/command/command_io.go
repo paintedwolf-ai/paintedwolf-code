@@ -34,6 +34,8 @@ func SetOutputCommitter(c OutputCommitter) {
 func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, plan commandsurface.Plan, args map[string]any, toolName string) (hostcmd.IOParams, error) {
 	var out hostcmd.IOParams
 	binding := plan.IO
+	// The pipeline opens these files itself, after they were asked about here.
+	var reads []string
 
 	if binding.Stdin != "" {
 		if len(binding.Stdin) > exec.DefaultMaxStdinBytes {
@@ -47,6 +49,7 @@ func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolC
 		if err != nil {
 			return out, err
 		}
+		reads = append(reads, resolved.Abs)
 		loc := resolved.EffectLocation()
 		out.Stdin = &exec.StdinSpec{From: &loc}
 		out.StdinFrom = resolved.DisplayPath
@@ -118,7 +121,11 @@ func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolC
 		if err != nil {
 			return out, err
 		}
+		reads = append(reads, resolved.Abs)
 		redirect.Bind(read.Written, resolved.EffectLocation())
+	}
+	if err := tctx.ReviewFileReads(ctx, reads...); err != nil {
+		return out, err
 	}
 	if redirect.Stdout != nil || redirect.Stderr != nil || len(redirect.Files) > 0 {
 		out.Redirect = redirect

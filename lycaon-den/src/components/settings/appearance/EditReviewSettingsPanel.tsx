@@ -1,15 +1,16 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import { LycaonApiError } from "../../../api/http.ts";
-import type { ContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
+import type { ContentReviewRule, InheritedContentReviewRule, ReviewSettingsResponse } from "../../../api/types.ts";
 import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
-import { reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
+import { createMountedGuard, reportSettingsWriteError, useSettingsErrorVisible } from "../settings-write-error.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
 import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
 import type { createProjectsStore } from "../../../store/projects-store.ts";
+import { revealTypedPathInFileManager } from "../../../platform/files/reveal-in-file-manager.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { SettingsEditorTitle, EditReviewIcon } from "../SettingsEditorTitle.tsx";
@@ -17,6 +18,11 @@ import { chromeProps } from "../../../styling/ui-chrome.ts";
 import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
+
+const EDIT_REVIEW_ORIGIN_COPY: Record<InheritedContentReviewRule["origin"], string> = {
+  bundled: "Built in",
+  global: "All projects",
+};
 
 type ProjectsStore = ReturnType<typeof createProjectsStore>;
 
@@ -39,7 +45,8 @@ function ownedRulesOf(review: ReviewSettingsResponse | undefined): ContentReview
 }
 
 export function EditReviewSettingsPanel(props: Props) {
-  const isErrorVisible = useSettingsErrorVisible();
+  const mounted = createMountedGuard();
+  const isErrorVisible = useSettingsErrorVisible(mounted);
   const [rules, setRulesSignal] = createSignal<ContentReviewRule[]>([]);
   const [staleReview, setStaleReviewSignal] = createSignal<ReviewSettingsResponse | undefined>(undefined);
   let currentStaleReview: ReviewSettingsResponse | undefined;
@@ -137,6 +144,18 @@ export function EditReviewSettingsPanel(props: Props) {
   ) => {
     props.settingsStore.actions.setError(undefined);
     const startClient = props.client;
+    const initialSkips = new Set((currentReview.skips ?? []).map((skip) => skip.id));
+    const applyReview = (response: ReviewSettingsResponse) => {
+      const current = props.settingsStore.state.review;
+      if (!current || initialSkips.size === 0) {
+        props.settingsStore.actions.setReview(response);
+        return;
+      }
+      // A concurrent DELETE can settle while an older PATCH or conflict reload is in flight.
+      const remaining = new Set(current.skips.map((skip) => skip.id));
+      const skips = response.skips.filter((skip) => !initialSkips.has(skip.id) || remaining.has(skip.id));
+      props.settingsStore.actions.setReview({ ...response, skips });
+    };
     inFlightSaves += 1;
     const saveId = ++saveSeq;
     inFlightSaveId = saveId;
@@ -159,7 +178,7 @@ export function EditReviewSettingsPanel(props: Props) {
         if (draftVersion === savedVersion) {
           lastSyncedVersion = savedVersion;
         }
-        props.settingsStore.actions.setReview(updated);
+        applyReview(updated);
       }
     } catch (err) {
       if (activeScopeKey() === saveScopeKey) {
@@ -173,7 +192,7 @@ export function EditReviewSettingsPanel(props: Props) {
                 draftBaseRevision = refreshed.revision;
                 lastSyncedVersion = savedVersion;
               }
-              props.settingsStore.actions.setReview(refreshed);
+              applyReview(refreshed);
             }
           } catch {
             // Keep conflict error visible even if reload fails.
@@ -379,6 +398,32 @@ export function EditReviewSettingsPanel(props: Props) {
     setRules((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const skips = createMemo(() =>
+    reviewMatchesActiveScope() ? (props.settingsStore.state.review?.skips ?? []) : [],
+  );
+
+  const removalScope = createMemo(() => ({
+    projectId: activeScope()?.projectId,
+    client: props.client,
+    store: props.settingsStore,
+  }));
+
+  const removeSkip = async (id: string) => {
+    const scope = removalScope();
+    if (!scope.projectId) return;
+    const current = () => mounted() && removalScope() === scope && reviewMatchesActiveScope();
+    try {
+      await scope.client.deleteReviewSkip(id, scope.projectId);
+      if (!current()) return;
+      const review = scope.store.state.review;
+      if (review?.skips.some((skip) => skip.id === id)) {
+        scope.store.actions.setReview({ ...review, skips: review.skips.filter((skip) => skip.id !== id) });
+      }
+    } catch (err) {
+      if (current()) scope.store.actions.setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <div class="den-settings-editor" data-testid="edit-review-settings">
       <SettingsEditorTitle icon={<EditReviewIcon />}>Edit review</SettingsEditorTitle>
@@ -457,12 +502,39 @@ export function EditReviewSettingsPanel(props: Props) {
           </p>
           <ul class="den-settings-rules den-settings-rules-pairs">
             <For each={inheritedRules()}>
-              {(rule) => (
+              {(inherited) => (
                 <li>
                   <div class="den-settings-rules-row">
-                    <span>{rule.tool || "any"}</span>
-                    <span>{rule.path}</span>
+                    <span>{inherited.rule.tool || "any"}</span>
+                    <span>{inherited.rule.path}</span>
+                    <Show when={inherited.file} keyed fallback={<span>{EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}</span>}>
+                      {(file) => (
+                        <DenButton variant="secondary" onClick={() => void revealTypedPathInFileManager(file)}>
+                          {EDIT_REVIEW_ORIGIN_COPY[inherited.origin]}
+                        </DenButton>
+                      )}
+                    </Show>
+                  </div>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
+
+      <Show when={skips().length > 0}>
+        <section class="den-settings-section" data-testid="edit-review-skips">
+          <h3 class="den-settings-subhead" {...chromeProps()}>Skipped files</h3>
+          <ul class="den-settings-rules den-settings-rules-pairs">
+            <For each={skips()}>
+              {(skip) => (
+                <li>
+                  <div class="den-settings-rules-row">
+                    <DenInput kind="rules" aria-label="Skipped file" disabled value={skip.path} />
                     <span />
+                    <DenButton variant="danger" onClick={() => void removeSkip(skip.id)}>
+                      Remove
+                    </DenButton>
                   </div>
                 </li>
               )}

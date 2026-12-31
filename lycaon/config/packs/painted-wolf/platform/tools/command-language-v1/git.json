@@ -303,7 +303,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -603,6 +603,28 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "list",
+          "when": [
+            {
+              "any_option": [
+                "--stat",
+                "--name-only",
+                "--name-status",
+                "--numstat",
+                "--shortstat",
+                "--quiet"
+              ],
+              "no_option": [
+                "-U",
+                "--unified"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -997,9 +1019,22 @@
       "effects": [
         {
           "requires": [
+            "list"
+          ],
+          "mode": "list"
+        },
+        {
+          "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-p"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1240,6 +1275,23 @@
             "read"
           ],
           "mode": "query"
+        },
+        {
+          "requires": [
+            "list"
+          ],
+          "mode": "list",
+          "when": [
+            {
+              "any_option": [
+                "--stat",
+                "--name-only",
+                "--name-status",
+                "-s"
+              ],
+              "no_operand_with": ":"
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -2115,7 +2167,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -3328,7 +3380,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4306,7 +4358,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4546,7 +4598,7 @@
       "effects": [
         {
           "requires": [
-            "read"
+            "list"
           ],
           "mode": "query"
         }
@@ -4739,9 +4791,22 @@
       "effects": [
         {
           "requires": [
+            "list"
+          ],
+          "mode": "list"
+        },
+        {
+          "requires": [
             "read"
           ],
-          "mode": "query"
+          "mode": "query",
+          "when": [
+            {
+              "any_option": [
+                "-p"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [

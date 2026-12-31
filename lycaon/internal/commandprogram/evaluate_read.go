@@ -79,7 +79,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		var record inputRecord
 		var readErr error
 		if timed && !IsNullInput(reader.input) {
-			record, readErr = f.readWithin(ctx, reader, duration, fields)
+			record, readErr = reader.readWithin(ctx, f.e.clock(), f.wait, duration, fields)
 		} else {
 			record, readErr = reader.read(ctx)
 		}

@@ -207,6 +207,10 @@ func (w *summaryWriter) scan(ctx context.Context, rel string) (TreeNode, error) 
 	if rel != "." && (sandbox.ShouldSkipDir(rel, n.Name) || (w.store.scope.Filter != nil && !w.store.scope.Filter(rel, n.IsDir))) {
 		return TreeNode{}, nil
 	}
+	if rel != "." && w.store.scope.Held != nil && w.store.scope.Held(rel) {
+		n.Boundary = true
+		return n, w.write(ctx, n)
+	}
 	if rel != "." && w.store.scope.PruneNestedVCS && n.IsVCSRoot {
 		n.Boundary = true
 		n.Pruned = 1

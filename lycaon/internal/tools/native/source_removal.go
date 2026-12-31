@@ -105,7 +105,7 @@ func reviewUnavailableRemoval(ctx context.Context, tc tools.ToolContext, target 
 	return reviewAgentMutation(ctx, tc, *mutation, target.Location, fseffect.Location{}, true)
 }
 
-func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
+func removeAgentTreeWithDrafts(ctx context.Context, tc tools.ToolContext, target mutationTarget, display string, summary deleteTreeSummary, memory *toolcontract.ProgramMemory, afterReview func() error) error {
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo, BeforeSize: summary.bytes, IsDir: true, Recursive: true, RemovalIdentity: summary.identity}
 	if summary.identity == "" {
 		return errMutationSnapshotMoved
@@ -121,6 +121,11 @@ func removeAgentTree(ctx context.Context, tc tools.ToolContext, target mutationT
 	reviewed, err := summary.review(ctx, tc, memory)
 	if err != nil {
 		return err
+	}
+	if afterReview != nil {
+		if err := afterReview(); err != nil {
+			return err
+		}
 	}
 	mutation.ReviewedFiles = reviewed
 	return discardAgentEntry(ctx, tc, target, mutation)

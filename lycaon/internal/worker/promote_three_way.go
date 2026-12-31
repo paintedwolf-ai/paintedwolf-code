@@ -16,11 +16,14 @@ import (
 )
 
 type promotePathVerdict struct {
-	unread     bool
-	conflict   PromoteConflict
-	isConflict bool
-	merged     string
-	encoding   string
+	unread       bool
+	conflict     PromoteConflict
+	isConflict   bool
+	merged       string
+	encoding     string
+	sourcePath   string
+	sourceSHA256 string
+	sourceSize   int64
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
 	// isDelete distinguishes tombstones from absent create intents.
@@ -30,7 +33,7 @@ type promotePathVerdict struct {
 }
 
 func unreadableMerge(rel string) promotePathVerdict {
-	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
+	return promotePathVerdict{unread: true, isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable, omitted: readyChoiceUnread}}
 }
 
 func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
@@ -92,6 +95,9 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 		return unreadableMerge(rel)
 	}
 	basePresent := baseExisted && !baseFile.Deleted
+	if exceedsPromoteTextLimit(baseFile.Size) || exceedsPromoteTextLimit(project.size) || live != nil && exceedsPromoteTextLimit(live.worker.size) {
+		return assessWholeFile(rel, baseFile, basePresent, project, live, branchBytes, branchPresent)
+	}
 
 	switch {
 	case !branchPresent && !project.exists:
@@ -177,6 +183,51 @@ func assessFileContent(ctx context.Context, rel string, baseline *workspacebasel
 	return verdict
 }
 
+// When one side has no inline body, decide whole-file changes by digest.
+// A missing body is never an empty file or a valid basis for a line merge.
+func assessWholeFile(rel string, base workspacebaseline.File, basePresent bool, project promotePrimarySnapshot, live *liveLanding, branchBytes []byte, present bool) promotePathVerdict {
+	worker := promotePrimarySnapshot{exists: present}
+	if live != nil {
+		worker = live.worker
+	} else if present {
+		worker.content, worker.size, worker.sha256 = branchBytes, int64(len(branchBytes)), contentSHA256(branchBytes)
+	}
+	unchanged := func(s promotePrimarySnapshot, modeKnown bool) bool {
+		if !s.exists || !basePresent {
+			return s.exists == basePresent
+		}
+		mode := os.FileMode(base.Mode)
+		return mode.IsRegular() && (!modeKnown || mode.Perm() == s.mode) && s.sha256 != "" && s.sha256 == base.SHA256
+	}
+	equal := project.exists == worker.exists && project.sha256 == worker.sha256
+	if equal && (live == nil || live.mode == project.mode) || unchanged(worker, live != nil) {
+		return promotePathVerdict{noop: true}
+	}
+	if equal || unchanged(project, true) {
+		if !worker.exists {
+			return promotePathVerdict{isDelete: true}
+		}
+		if live != nil {
+			return promotePathVerdict{sourcePath: live.workerPath, sourceSize: worker.size, sourceSHA256: worker.sha256}
+		}
+		if text, ok := openPromoteText(worker.content); ok {
+			return promotePathVerdict{merged: text.content, encoding: text.encoding}
+		}
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
+	}
+	conflict := PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonThreeWayUnresolved, baseUnknown: true, omitted: readyChoiceLarge}
+	if !worker.exists {
+		conflict.Reason = api.WorkerPromoteReasonBranchMissing
+	}
+	if text, ok := openPromoteText(project.content); ok {
+		conflict.Primary = text.content
+	}
+	if text, ok := openPromoteText(worker.content); ok {
+		conflict.Branch = text.content
+	}
+	return promotePathVerdict{isConflict: true, conflict: conflict}
+}
+
 func assessPromotePathWithContent(ctx context.Context, primary, branch, rel string, baseline *workspacebaseline.Reader) promotePathVerdict {
 	rel = filepath.ToSlash(rel)
 	if rel == "" {
@@ -255,6 +306,11 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			continue
 		}
 		if verdict.isConflict {
+			if verdict.conflict.omitted == readyChoiceUnread {
+				if _, _, err := preserveProjectResolution(promote.PromoteRoots, task, rel, false); err != nil {
+					verdict.conflict.omitted = readyChoiceUnavailable
+				}
+			}
 			out.Conflicts = append(out.Conflicts, verdict.conflict)
 			continue
 		}
@@ -263,6 +319,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, chat ChatRes
 			out.CleanPaths = append(out.CleanPaths, rel)
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
 				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
+				SourcePath: verdict.sourcePath, SourceSHA256: verdict.sourceSHA256, SourceSize: verdict.sourceSize,
 			})
 		}
 	}
@@ -292,7 +349,7 @@ func artifactConflict(rel string) PromoteConflict {
 	return PromoteConflict{
 		Path:    rel,
 		Reason:  api.WorkerPromoteReasonArtifact,
-		Summary: []string{"binary or opaque content — host proposes keep_ours, keep_theirs, or drop"},
+		omitted: readyChoiceOpaque,
 	}
 }
 
@@ -309,7 +366,7 @@ func encodingConflict(rel string, primary, branch promoteText) PromoteConflict {
 
 func promoteReadConflict(rel string, err error) promotePathVerdict {
 	if errors.Is(err, errNotRegular) {
-		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact}}
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: api.WorkerPromoteReasonArtifact, omitted: readyChoiceUnread}}
 	}
 	return unreadableMerge(rel)
 }

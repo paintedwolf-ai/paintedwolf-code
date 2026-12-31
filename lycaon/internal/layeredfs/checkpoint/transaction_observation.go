@@ -48,7 +48,7 @@ func (txn *Transaction) observeLanding() error {
 		}
 		before := target.Before
 		if before.Kind == layeredfs.EntryRegular {
-			before.body, err = txn.readOriginal(before.SHA256)
+			before.body, err = readOriginalBody(txn.originalsDir(), before.SHA256)
 			if err != nil {
 				return err
 			}

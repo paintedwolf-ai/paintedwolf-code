@@ -66,7 +66,7 @@ func (s *VerifyStore) readProject(projectDir string) (VerifyConfig, bool, *Proje
 	if projectDir == "" {
 		return VerifyConfig{}, false, nil
 	}
-	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
+	return readProjectFile(projectDir, settingsoverlay.BasenameVerify, decodeVerify)
 }
 
 // Get returns the effective verify config for scope (project overlays global).
@@ -132,6 +132,10 @@ func loadVerifyFile(path string) (VerifyConfig, error) {
 	if err != nil {
 		return VerifyConfig{}, err
 	}
+	return decodeVerify(data)
+}
+
+func decodeVerify(data []byte) (VerifyConfig, error) {
 	var cfg VerifyConfig
 	if err := decodeProjectFile(data, &cfg); err != nil {
 		return VerifyConfig{}, err

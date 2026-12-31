@@ -230,7 +230,7 @@
       "effects": [
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "review",
             "revision",
@@ -514,7 +514,7 @@
       "effects": [
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "review",
             "revision",
@@ -615,7 +615,7 @@
       "effects": [
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "review",
             "revision",
@@ -747,7 +747,7 @@
       "effects": [
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "review",
             "revision",
@@ -918,7 +918,7 @@
       "effects": [
         {
           "requires": [
-            "read",
+            "list",
             "write",
             "review",
             "revision",

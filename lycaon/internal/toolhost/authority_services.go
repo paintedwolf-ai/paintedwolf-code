@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,6 +46,15 @@ func (r *AuthorityServices) SetApprovalRuleSource(src settings.ApprovalRuleCatal
 	if r.gateBuilder != nil {
 		r.gateBuilder.WithApprovalRules(src)
 	}
+}
+
+// SetSensitiveLocations gives the approval gate the list of places and files
+// that ask. It runs before the gate is sealed.
+func (r *AuthorityServices) SetSensitiveLocations(list *sensitivepath.Catalog) {
+	if r == nil || r.gateBuilder == nil {
+		return
+	}
+	r.gateBuilder.WithSensitiveLocations(list)
 }
 
 func (r *AuthorityServices) SealApprovalGate() {

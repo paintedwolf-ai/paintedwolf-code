@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -73,7 +74,9 @@ type approvingWriteRootGate struct {
 	grants   []pathgrant.Path
 }
 
-func (*approvingWriteRootGate) ReviewPathRefusals(context.Context, command.PathRefusalReview) {}
+func (*approvingWriteRootGate) ReviewPathRefusals(context.Context, command.PathRefusalReview) []confine.AccessReview {
+	return nil
+}
 
 func (g *approvingWriteRootGate) Authorize(_ context.Context, in command.SandboxWriteRootAsk) (command.SandboxWriteRootResult, error) {
 	grant := pathgrant.Path{Path: pathgrant.Canonical(in.ProposedWriteRoot), Access: pathgrant.AccessWrite}

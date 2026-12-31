@@ -242,6 +242,17 @@ func HostRefusal(err error) error {
 	return nil
 }
 
+// WithCause attaches the underlying typed error to a copy of ToolReject for
+// errors.Is/As inspection without exposing it as rendered model prose.
+func (e *ToolReject) WithCause(err error) *ToolReject {
+	if e == nil {
+		return nil
+	}
+	copied := e.Clone()
+	copied.cause = err
+	return copied
+}
+
 func (e *ToolReject) Unwrap() error {
 	if e == nil {
 		return nil

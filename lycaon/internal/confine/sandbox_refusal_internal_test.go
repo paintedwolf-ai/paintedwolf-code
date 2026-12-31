@@ -222,6 +222,7 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"network-bind", "local:*:8080", RecoverLocalListen, "", "8080"},
 		{"network-bind", "/Users/p/.colima/_lima/_networks/user-v2/user-v2_fd.sock", RecoverHostExecution, "", ""},
 		{"signal", "", RecoverProcessControl, "", ""},
+		{"network-outbound", "/private/var/run/syslog", RecoverNone, "", ""},
 		{"iokit-open", "AppleVirtIOService", RecoverHostExecution, "", ""},
 		{"mach-lookup", "com.apple.system.powerd", RecoverHostExecution, "", ""},
 	} {

@@ -100,7 +100,7 @@ func computePathPromoteOrder(
 		siblings.unread = append(siblings.unread, id)
 		return tierAPathOrder(rel)
 	}
-	if sibling.isConflict || sibling.isDelete {
+	if sibling.isConflict || sibling.isDelete || sibling.sourcePath != "" || verdict.sourcePath != "" {
 		return tierAPathOrder(rel)
 	}
 	if sibling.noop {

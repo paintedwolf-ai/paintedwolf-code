@@ -53,7 +53,7 @@ func resolveRouteBodies(ctx context.Context, tctx tools.ToolContext, routes []br
 		if err != nil {
 			return invalid("body_path_outside_workspace")
 		}
-		body, err := resolved.ReadBounded(browser.MaxRouteBodyBytes)
+		body, err := resolved.ReadBounded(ctx, tctx, browser.MaxRouteBodyBytes)
 		var tooLarge *projectpaths.FileTooLargeError
 		switch {
 		case errors.As(err, &tooLarge):

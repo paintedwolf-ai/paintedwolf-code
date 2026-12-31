@@ -74,10 +74,6 @@ func newConformanceRunner(t *testing.T, posture gate.Posture, neverAsk bool) *co
 		Posture:  posture,
 		NeverAsk: &neverAsk,
 	}))
-	m, err := h.Workflows.Manager.Resolver.ForSession(t.Context(), "", "", "implement", "1.0.0")
-	testutil.FailErr(t, "resolve implement manifest", err)
-	m.Controls.ContentReview = nil
-	h.RegisterManifest(m)
 	return &conformanceRunner{h: h, seed: loadGitSeed(t), model: model}
 }
 

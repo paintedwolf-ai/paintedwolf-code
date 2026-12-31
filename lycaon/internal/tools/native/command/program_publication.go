@@ -126,7 +126,7 @@ func (p *programPublication) publishDocument(ctx context.Context, parent toolcon
 	defer child.release()
 	var saved tools.EditorDocumentApplied
 	effect := toolexecution.NativeEffect{Operation: bound, Arguments: arguments, Inspection: p.run.capture,
-		Stage: toolcontract.ExecutionStage{ExecutionID: invocationID.Identity.ExecutionID, OperationID: definition.Facts().Identity, Argv: []string{definition.Facts().Identity, publication.Path}},
+		Stage: toolcontract.ExecutionStage{ExecutionID: invocationID.Identity.ExecutionID, OperationID: definition.Facts().Identity, Argv: []string{definition.Facts().Identity, publication.Path}, Directory: p.run.tc.ActiveRootPath()},
 		PrepareReviewed: func(_ context.Context, values map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			if values["path"] != publication.Path || values["content"] != publication.Document.Text {
 				return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, FailureClass: "owner_error", OwnerRef: definition.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Facts().Identity, "path": publication.Path, "reviewed_inputs_changed": true}}

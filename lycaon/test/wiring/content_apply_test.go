@@ -19,8 +19,20 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func applyReviewedText(ctx context.Context, gate *toolhost.ContentApplyService, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
+	review, err := gate.PrepareReview(ctx, tool, resolved, tctx)
+	if err != nil {
+		return "", err
+	}
+	if review == nil {
+		return after, nil
+	}
+	return review.ApproveText(ctx, before, after, tctx)
+}
 
 func TestContentApplyDefaultOffParity(t *testing.T) {
 	h := BuildForTest(t)
@@ -33,7 +45,7 @@ func TestContentApplyDefaultOffParity(t *testing.T) {
 		Mgr:    h.Sessions.Checkpoints,
 		Review: review,
 	}
-	after, err := gate.GateApply(ctx, "write", "a.txt", nil, "hello", tools.ToolContext{
+	after, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "a.txt"}, nil, "hello", tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -66,7 +78,7 @@ func TestContentApplyEmittedWhenPolicyOn(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := gate.GateApply(ctx, "write", "review.txt", nil, "pending bytes", tools.ToolContext{
+		_, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "review.txt"}, nil, "pending bytes", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -111,7 +123,7 @@ func TestContentApplyAppliesWhenPathNotReviewed(t *testing.T) {
 		Mgr:    h.Sessions.Checkpoints,
 		Review: mustReviewStore(t, h.ConfigRoot),
 	}
-	after, err := gate.GateApply(ctx, "write", "docs/readme.md", nil, "instant", tools.ToolContext{
+	after, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "docs/readme.md"}, nil, "instant", tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 			ActiveRootID: "r1"},
 		Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -143,7 +155,7 @@ func TestContentApplyRejectStructuredError(t *testing.T) {
 	gate := &toolhost.ContentApplyService{Mgr: h.Sessions.Checkpoints, Review: review}
 	done := make(chan error, 1)
 	go func() {
-		_, err := gate.GateApply(ctx, "write", "x.txt", nil, "nope", tools.ToolContext{
+		_, err := applyReviewedText(ctx, gate, "write", projectpaths.Resolved{DisplayPath: "x.txt"}, nil, "nope", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -219,7 +231,7 @@ func TestContentApplyHoldsEveryContentMutatingTool(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				_, err := gate.GateApply(ctx, tool, "reviewed.txt", nil, "authored bytes", tools.ToolContext{
+				_, err := applyReviewedText(ctx, gate, tool, projectpaths.Resolved{DisplayPath: "reviewed.txt"}, nil, "authored bytes", tools.ToolContext{
 					Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 						ActiveRootID: "r1"},
 					Identity: tools.InvocationIdentity{SessionID: sess.ID,
@@ -283,7 +295,7 @@ func TestContentApplyPassesThroughNonAuthoringTools(t *testing.T) {
 			continue
 		}
 		probed++
-		after, err := gate.GateApply(ctx, tool, "reviewed.txt", nil, "bytes", tools.ToolContext{
+		after, err := applyReviewedText(ctx, gate, tool, projectpaths.Resolved{DisplayPath: "reviewed.txt"}, nil, "bytes", tools.ToolContext{
 			Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: projectDir, IsPrimary: true}},
 				ActiveRootID: "r1"},
 			Identity: tools.InvocationIdentity{SessionID: sess.ID,

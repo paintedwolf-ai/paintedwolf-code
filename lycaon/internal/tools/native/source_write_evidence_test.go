@@ -354,7 +354,7 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 			if operation == "move" {
 				_, err = renameAgentEntry(ctx, tc, testMutationTarget(src), testMutationTarget(dst), summary, memory)
 			} else {
-				err = removeAgentTree(ctx, tc, testMutationTarget(dst), "selected", summary, memory)
+				err = removeAgentTreeWithDrafts(ctx, tc, testMutationTarget(dst), "selected", summary, memory, nil)
 			}
 			if err == nil {
 				t.Error("accepted replacement tree")
@@ -369,6 +369,10 @@ func TestRemovalKeepsTreeReplacedAfterInspection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) (entryRename, error) {
+	return renameAgentEntryWithDrafts(ctx, tctx, from, to, summary, memory, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
 }
 
 func inspectedTree(t *testing.T, path string) deleteTreeSummary {

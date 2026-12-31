@@ -84,7 +84,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 			t.Logf("program=%s reached=%s child=%s local=%t status=%d", result.ProgramID, stage.OperationID, stage.ExecutionID, stage.SessionDatabase(), result.Status)
 			if stage.OperationID == "sqlite3" {
 				observed = true
-				if stage.CommandLine == "" || stage.SessionDatabase() != tc.local {
+				if len(stage.Argv) == 0 || stage.SessionDatabase() != tc.local {
 					t.Fatalf("%s invalid proof %+v", tc.script, stage)
 				}
 			} else if stage.SessionDatabase() {
@@ -103,7 +103,7 @@ func TestDatabaseReachAdmission(t *testing.T) {
 		t.Helper()
 		stages := gate.take()
 		for _, st := range stages {
-			if st.SessionDatabase() && st.CommandLine != "" {
+			if st.SessionDatabase() && len(st.Argv) > 0 {
 				t.Logf("DDL owner=%s child=%s local=%t", st.OperationID, st.ExecutionID, st.SessionDatabase())
 				return
 			}

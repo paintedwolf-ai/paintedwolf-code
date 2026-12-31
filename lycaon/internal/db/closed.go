@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ErrDatabaseClosed is database/sql's own error for use of a closed *sql.DB.
@@ -15,6 +18,18 @@ var ErrDatabaseClosed = closedDatabaseError()
 // IsDatabaseClosed reports an operation refused because its *sql.DB was closed.
 func IsDatabaseClosed(err error) bool {
 	return ErrDatabaseClosed != nil && errors.Is(err, ErrDatabaseClosed)
+}
+
+// IsTransientLock reports a temporary SQLite contention error (SQLITE_BUSY or
+// SQLITE_LOCKED) that can clear on a subsequent attempt without changing the
+// store or query.
+func IsTransientLock(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	code := se.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
 }
 
 func closedDatabaseError() error {

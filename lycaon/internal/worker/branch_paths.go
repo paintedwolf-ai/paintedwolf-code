@@ -10,10 +10,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -76,11 +76,20 @@ func (p *PromoteResult) ReadPairBytesAt(ctx context.Context, rootID, scopeRel st
 	if err != nil {
 		return nil, nil, false, err
 	}
+	if exceedsPromoteTextLimit(project.size) {
+		return nil, nil, false, textfile.ErrRawTooLarge
+	}
 	if !p.Live() {
 		body, present, err := p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
+		if exceedsPromoteTextLimit(int64(len(body))) {
+			return nil, nil, false, textfile.ErrRawTooLarge
+		}
 		return project.content, body, present, err
 	}
 	snapshot, err := observePromoteFile(p.BranchRoot, id.Branch)
+	if exceedsPromoteTextLimit(snapshot.size) {
+		return nil, nil, false, textfile.ErrRawTooLarge
+	}
 	return project.content, snapshot.content, snapshot.exists, err
 }
 
@@ -195,14 +204,8 @@ func (p PromoteRoots) writePrimaryBytesAt(task *api.WorkerTask, rootID, scopeRel
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(id.Primary), 0o750); err != nil {
-		return err
-	}
 	primaryRoot, err := p.primaryRootAt(task, id)
 	if err != nil {
-		return err
-	}
-	if err := syncPromoteDirectoryTree(primaryRoot, filepath.Dir(id.Primary)); err != nil {
 		return err
 	}
 	mode := os.FileMode(0o600)
@@ -242,39 +245,6 @@ func (p PromoteRoots) primaryRootAt(task *api.WorkerTask, id promoteIdentity) (s
 		return "", projectroot.ErrNoProjectRoots
 	}
 	return filepath.Abs(id.Root.Path)
-}
-
-func syncPromoteDirectoryTree(root, leaf string) error {
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return err
-	}
-	current, err := filepath.Abs(leaf)
-	if err != nil {
-		return err
-	}
-	rel, err := filepath.Rel(rootAbs, current)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return projectroot.ErrPathEscape
-	}
-	for {
-		dir, openErr := os.Open(current)
-		if openErr != nil {
-			return openErr
-		}
-		syncErr := fssync.File(dir)
-		closeErr := dir.Close()
-		if syncErr != nil {
-			return syncErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if current == rootAbs {
-			return nil
-		}
-		current = filepath.Dir(current)
-	}
 }
 
 func (p PromoteRoots) dropPrimary(task *api.WorkerTask, qualifiedPath string, verify func(fseffect.Target) error) error {

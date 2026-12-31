@@ -1227,6 +1227,12 @@
         ]
       }
     },
+    "ContentReviewSkipDuration": {
+      "values": [
+        "day",
+        "always"
+      ]
+    },
     "ContentTrustTier": {
       "values": [
         "trusted",

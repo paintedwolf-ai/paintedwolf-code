@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -18,8 +19,9 @@ import (
 // RedirectRootReview asks for write authority covering an output redirect subject.
 type RedirectRootReview func(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error)
 
-// RedirectReadReview asks for read access to an input redirect or sourced script.
-type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error)
+// RedirectReadReview asks for read access to an input redirect or sourced
+// script where the file needs an answer.
+type RedirectReadReview func(ctx context.Context, tc tools.ToolContext, read tools.RedirectRead) (tools.ToolContext, error)
 
 // bindOutput carries the reviewed location into both the binding and the revision capture.
 func (p *Publication) bindOutput(ctx context.Context, destination commandprogram.OutputDestination) (projectpaths.BoundPath, tools.ToolContext, error) {
@@ -71,8 +73,16 @@ func withExplicitRedirectTarget(tc tools.ToolContext, abs string) tools.ToolCont
 	return tc
 }
 
+// bindReviewedInput binds the file of a command's own redirect with the access
+// that command was admitted with.
+func (p *Publication) bindReviewedInput(ctx context.Context, files tools.InvocationFiles, path string) (projectpaths.BoundPath, tools.ToolContext, error) {
+	tc := p.Tools
+	tc.Files = files
+	return p.rebind(ctx, tc, path, false)
+}
+
 // bindInput carries reviewed read access into both the binding and the stream open.
-func (p *Publication) bindInput(ctx context.Context, operator, path string) (projectpaths.BoundPath, tools.ToolContext, error) {
+func (p *Publication) bindInput(ctx context.Context, operator, path, at string, use toolcontract.ReadUse) (projectpaths.BoundPath, tools.ToolContext, error) {
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, false)
 	if err != nil && filepath.IsAbs(path) {
@@ -86,11 +96,14 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 		if p.ReviewRead == nil || !p.reviewable(err, path, false) || subErr != nil {
 			return bound, tc, err
 		}
-		tc, err = p.ReviewRead(ctx, tc, operator, subject.Path)
+		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: subject.Path, At: at, Closed: true, Use: use})
 		if err != nil {
 			return bound, tc, err
 		}
 		return p.rebind(ctx, tc, subject.Path, false)
+	}
+	if err == nil && p.ReviewRead != nil && !bound.Null {
+		tc, err = p.ReviewRead(ctx, tc, tools.RedirectRead{Operator: operator, Path: bound.Resolved.Abs, At: at, Use: use})
 	}
 	return bound, tc, err
 }

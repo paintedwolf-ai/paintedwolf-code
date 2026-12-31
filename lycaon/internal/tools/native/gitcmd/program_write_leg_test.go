@@ -47,7 +47,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			return command.NativePrepared{Command: prepared.Command, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+			return command.NativePrepared{Command: prepared.Command, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 		}}}
 	}})
 	if workerBranch {

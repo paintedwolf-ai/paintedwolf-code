@@ -261,7 +261,7 @@ func validatePromoteSyntaxWith(
 	type fileKey struct{ root, path string }
 	seenUnhealthy := make(map[fileKey]struct{})
 	for _, plan := range plans {
-		if plan.noop || !plan.targetExists {
+		if plan.noop || !plan.targetExists || plan.targetSourcePath != "" {
 			continue
 		}
 		change := eval(ctx, plan.path, plan.target)

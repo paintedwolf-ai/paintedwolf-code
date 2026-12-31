@@ -24,7 +24,7 @@ func TestWalkSimpleCommandsInParsedPlans(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := parseProgram(t, tc.program)
 			var got []string
-			commandsurface.WalkSimpleCommands(plan.Statements, func(cmd commandsurface.SimpleCommand) {
+			commandsurface.WalkSimpleCommands(plan.Statements, func(_ commandsurface.Statement, cmd commandsurface.SimpleCommand) {
 				if len(cmd.Words) == 0 {
 					got = append(got, "=")
 					return
