@@ -534,8 +534,8 @@ class AdmissionTests(unittest.TestCase):
             root = Path(directory)
             (root / 'lycaon-den').mkdir()
             (root / 'packaging/nix').mkdir(parents=True)
-            lock_bytes = b'bun-lock-content\n'
-            expr_bytes = b'{ packages = {}; }\n'
+            lock_bytes = b'{ "packages": {}, }\n'
+            expr_bytes = b'{ fetchurl, ... }: { }\n'
             (root / 'lycaon-den/bun.lock').write_bytes(lock_bytes)
             (root / 'packaging/nix/bun.nix').write_bytes(expr_bytes)
             (root / 'flake.lock').write_text(json.dumps({'nodes': {'bun2nix': {'locked': {'rev': 'rev1'}}}}))
