@@ -414,30 +414,21 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 type commandIdentity struct{ tool, command string }
 
 // installedIdentities are those of the host's own commands that the installed
-// programs of an external launch are named like.
+// programs of an external launch may run as. Any other program has none: its
+// name is not a host tool's, whatever it spells.
 func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
 	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) {
 		return nil
 	}
 	var identities []commandIdentity
 	for _, stage := range invocation.BoundStages {
-		if len(stage.Argv) == 0 {
-			continue
+		for _, name := range commandprogram.InstalledCommands(stage.Argv) {
+			tool, err := commandprogram.StageTool(name)
+			if err != nil || tool == "" {
+				tool = name
+			}
+			identities = append(identities, commandIdentity{tool, name})
 		}
-		argv := make(commandprogram.Fields, len(stage.Argv))
-		for i, word := range stage.Argv {
-			argv[i].Value = word
-		}
-		argv[0].Value = filepath.Base(argv[0].Value)
-		name := argv[0].Value
-		if spec, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok {
-			name = spec.Name
-		}
-		tool, err := commandprogram.StageTool(name)
-		if err != nil || tool == "" {
-			tool = name
-		}
-		identities = append(identities, commandIdentity{tool, name})
 	}
 	return identities
 }
