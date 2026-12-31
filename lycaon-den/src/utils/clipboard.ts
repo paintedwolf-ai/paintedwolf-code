@@ -1,4 +1,4 @@
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal, onCleanup, untrack } from "solid-js";
 import { TAURI_PLATFORM } from "../../shared/shell-vocabulary.generated.ts";
 import { publishNotice } from "../notices/notice-store.ts";
 import { isTauriRuntime, tauriPlatform } from "../platform/runtime.ts";
@@ -50,7 +50,10 @@ export async function copyToClipboard(
  * clears any previous tick when a new copy starts, shows copied only after the
  * newest write succeeds, and reports failures through copyToClipboard.
  */
-export function createCopyFeedback(durationMs = 1400) {
+export function createCopyFeedback(
+  durationMs = 1400,
+  writer: (text: string, options?: CopyToClipboardOptions) => Promise<boolean> = copyToClipboard,
+) {
   const [copied, setCopied] = createSignal(false);
   let attempt = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,7 +62,7 @@ export function createCopyFeedback(durationMs = 1400) {
   const clear = () => {
     clearTimeout(timer);
     timer = undefined;
-    setCopied(false);
+    if (untrack(copied)) setCopied(false);
   };
 
   onCleanup(() => {
@@ -94,7 +97,7 @@ export function createCopyFeedback(durationMs = 1400) {
       return false;
     }
     if (disposed || seq !== attempt) return false;
-    return copyToClipboard(text, {
+    return writer(text, {
       ...options,
       onCopied: () => {
         if (disposed || seq !== attempt) return;
