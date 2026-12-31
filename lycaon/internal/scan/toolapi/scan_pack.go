@@ -95,7 +95,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 			Data: map[string]any{"pass_id": pass.ID},
 		}
 	}
-	rootIDs := passRootIDMap(scopedPass.RequiredRoots)
+	rootIDs := scanbase.RequiredRootIDs(scopedPass.RequiredRoots)
 	out := ScanPackToolResult{
 		PassID:  scopedPass.ID,
 		ScanIDs: make([]string, 0, len(scopedPass.Members)),
@@ -115,7 +115,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		if canon == "" {
 			canon = scopedPass.CanonicalPath
 		}
-		rootID := rootIDForPath(rootIDs, canon)
+		rootID := rootIDs.For(canon)
 		switch member.Phase {
 		case api.FullPassMemberWaitingForScanner, api.FullPassMemberWaitingForPass:
 			out.PerScan = append(out.PerScan, ScanPackPerScan{
@@ -313,7 +313,7 @@ func uncoveredPassRoots(roots []scanbase.RequiredRoot) []ScanPackUncoveredRoot {
 		}
 		cats := append([]api.ScanCategory(nil), root.MissingCategories...)
 		sort.Slice(cats, func(i, j int) bool { return cats[i] < cats[j] })
-		out = append(out, ScanPackUncoveredRoot{RootID: rootNameForRequiredRoot(root), MissingCategories: cats})
+		out = append(out, ScanPackUncoveredRoot{RootID: root.Name(), MissingCategories: cats})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
 	return out
@@ -439,7 +439,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			records = append(records, rec)
 		}
 	}
-	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	rootIDs, err := scanbase.ScanFolderRootIDs(ctx, v.FullPasses, records)
 	if err != nil {
 		return ScanPackToolResult{}, err
 	}
@@ -457,7 +457,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			perScan = append(perScan, ScanPackPerScan{ScanID: id, Status: api.CodeScanStatusPending})
 			continue
 		}
-		row, failed, recErr, err := perScanRowFromScan(rec, rootIDForPath(rootIDs, rec.CanonicalPath), options.full, loadedUnavailable[i])
+		row, failed, recErr, err := perScanRowFromScan(rec, rootIDs.For(rec.CanonicalPath), options.full, loadedUnavailable[i])
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}

@@ -341,7 +341,7 @@ func secretFinding(path string) api.SecurityFinding {
 // holds in the run; an unknown id is wrong once the run's scans are terminal.
 func TestCheckScanGroups(t *testing.T) {
 	finding := secretFinding("a_test.go")
-	group := scanfindings.FindingGroupID(finding)
+	group := scanfindings.FindingGroupID("", finding)
 	inv := fakeInventory{
 		run: []api.CodeScan{{ID: "scan-run", ScannerID: "lycaon-secrets", Status: api.CodeScanStatusComplete, Findings: []api.SecurityFinding{finding}}},
 		other: map[string]api.CodeScan{

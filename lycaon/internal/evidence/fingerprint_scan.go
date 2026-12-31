@@ -187,7 +187,6 @@ func collectScanArtifactPaths(obj map[string]any, enclosing string, add func(roo
 	collectScanFindingPaths(obj["resolved_findings"], rootID, add)
 	collectScanFindingPaths(obj["persisted_findings"], rootID, add)
 	collectScanFindingPaths(obj["new_findings_sample"], rootID, add)
-	// Group rows merge folders and name none.
 	collectScanFindingPaths(obj["groups"], rootID, add)
 	if perScan, ok := obj["per_scan"].([]any); ok {
 		for _, row := range perScan {

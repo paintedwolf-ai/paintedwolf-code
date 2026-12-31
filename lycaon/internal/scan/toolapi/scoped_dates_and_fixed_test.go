@@ -361,6 +361,23 @@ func TestScanGroupsAndFixedFindingsKeepFolderAndReportCounts(t *testing.T) {
 		}
 	})
 
+	t.Run("groups_keep_folders_apart_and_name_them", func(t *testing.T) {
+		out, err := views.runScanQuery(t.Context(), map[string]any{
+			"scan_ids": []string{"scan-a-1", "scan-a-2", "scan-b-1", "scan-b-2"},
+			"view":     "groups",
+		}, tctx, coord, nil)
+		testutil.FailErr(t, "groups across folders", err)
+		var resp ScanGroupsQueryResult
+		testutil.FailErr(t, "unmarshal groups", json.Unmarshal([]byte(out), &resp))
+		if len(resp.Groups) != 2 || resp.Groups[0].ID == resp.Groups[1].ID || resp.Groups[0].Count != 1 || resp.Groups[1].Count != 1 {
+			t.Fatalf("groups = %+v, want one group of one finding per folder", resp.Groups)
+		}
+		roots := map[string]bool{resp.Groups[0].RootID: true, resp.Groups[1].RootID: true}
+		if !roots["root-a"] || !roots["root-b"] {
+			t.Fatalf("group root_ids = %+v, want root-a and root-b", roots)
+		}
+	})
+
 	t.Run("groups_keep_original_report_count_and_path_filter", func(t *testing.T) {
 		out, err := views.runScanQuery(t.Context(), map[string]any{
 			"scan_ids": []string{"scan-grp-1", "scan-grp-2"},

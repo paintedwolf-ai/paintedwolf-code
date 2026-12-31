@@ -480,22 +480,25 @@ type stateGroup struct {
 // group with open findings counts only those. A group nobody needs to look at
 // anymore carries the disposition its findings were given.
 func groupsByState(scan api.CodeScan) []stateGroup {
-	var open, dismissed []api.SecurityFinding
-	for _, f := range scanfindings.InventoryFindings([]api.CodeScan{scan}) {
-		if scanfindings.Open(f) {
-			open = append(open, f)
-		} else {
-			dismissed = append(dismissed, f)
+	var open, dismissed scanfindings.FolderFindings
+	for _, folder := range scanfindings.InventoryFindings([]api.CodeScan{scan}) {
+		open.Folder, dismissed.Folder = folder.Folder, folder.Folder
+		for _, f := range folder.Findings {
+			if scanfindings.Open(f) {
+				open.Findings = append(open.Findings, f)
+			} else {
+				dismissed.Findings = append(dismissed.Findings, f)
+			}
 		}
 	}
 	var out []stateGroup
 	seen := map[string]bool{}
-	for _, g := range scanfindings.GroupFindings(open, 10) {
+	for _, g := range scanfindings.GroupFindings([]scanfindings.FolderFindings{open}, 10) {
 		seen[g.ID] = true
 		out = append(out, stateGroup{FindingGroup: g, state: "open"})
 	}
 	states := scanfindings.GroupDispositionStates(dismissed)
-	for _, g := range scanfindings.GroupFindings(dismissed, 10) {
+	for _, g := range scanfindings.GroupFindings([]scanfindings.FolderFindings{dismissed}, 10) {
 		if !seen[g.ID] {
 			out = append(out, stateGroup{FindingGroup: g, state: states[g.ID]})
 		}
