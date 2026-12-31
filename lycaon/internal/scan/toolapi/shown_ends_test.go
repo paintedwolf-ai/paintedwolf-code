@@ -33,7 +33,7 @@ func TestEveryScanToolNamesTheEndsItShows(t *testing.T) {
 	cadence := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", scantoolapi.RegisterScanTools(reg, coord,
-		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scanners, cadence, nil, nil, nil))
+		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses, ResolveScope: attachedPackScope}, scanners, cadence, nil, nil, nil))
 
 	packArgs := map[string]any{"categories": []any{"security"}, "paths": []any{"main.go"}}
 	run := func(tool string, args map[string]any) (string, *tools.ToolInvocationOut, error) {

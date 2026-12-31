@@ -219,7 +219,7 @@ func TestWorkerBranchClaimFailurePreservesInvocation(t *testing.T) {
 // A host read on a worker's behalf uses the branch the worker already has. It
 // neither claims one nor keeps a finished worker's authority.
 func TestObservingAWorkerNeverClaimsItsBranch(t *testing.T) {
-	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	jobs := &enrichmentJobs{task: &api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}}
 	service := New(nil, nil, nil)
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
@@ -229,10 +229,18 @@ func TestObservingAWorkerNeverClaimsItsBranch(t *testing.T) {
 		t.Fatalf("unclaimed branch: err=%v claims=%d", err, jobs.claims)
 	}
 	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
+	jobs.task.WorkspaceKind = api.WorkerWorkspaceKindProject
 	observed, err := service.Observe(t.Context(), child, input)
 	testutil.FailErr(t, "observe read worker", err)
 	enriched, err := service.Enrich(t.Context(), child, input)
 	testutil.FailErr(t, "enrich read worker", err)
+	for _, bound := range []*tools.ToolContext{&observed, &enriched} {
+		open, err := bound.Host.CoordinationOpen(t.Context())
+		if err != nil || !open {
+			t.Fatalf("coordination of a running worker: open=%t err=%v", open, err)
+		}
+		bound.Host.CoordinationOpen = nil
+	}
 	if !reflect.DeepEqual(observed, enriched) {
 		t.Fatalf("observed %+v, enriched %+v", observed, enriched)
 	}
