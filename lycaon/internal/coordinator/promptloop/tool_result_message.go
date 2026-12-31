@@ -28,6 +28,30 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// toolPresentation keeps host additions out of the tool body until delivery.
+type toolPresentation struct {
+	note   string
+	source string
+}
+
+func (run toolInvocation) presentation(origin api.MessageOrigin, tool string) toolPresentation {
+	view := toolPresentation{note: run.facts.HostNote}
+	if origin.IsExternallyAuthored() {
+		view.source = retrievalSourceLabel(tool, run.captures.retrievedFrom)
+	}
+	return view
+}
+
+func (view toolPresentation) frame(msg *api.Message) {
+	if msg == nil || view.source == "" || datamark.Framed(msg.Content) {
+		return
+	}
+	msg.Content = datamark.Frame(view.source, msg.Content, time.Now().UTC())
+	if msg.ToolResult != nil {
+		msg.ToolResult.Content = msg.Content
+	}
+}
+
 func (l *toolInvocations) composeToolResultMessage(
 	ctx context.Context,
 	sess *api.Session,
@@ -59,11 +83,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		}
 		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, rootSessionID, sessionID, call.Name, run.content, result, run.captures)
 	}
-	// Metadata can rewrite content, so provenance framing comes last.
 	content := run.content
-	if origin.IsExternallyAuthored() && !datamark.Framed(content) {
-		content = datamark.Frame(retrievalSourceLabel(call.Name, run.captures.retrievedFrom), content, time.Now().UTC())
-	}
 	if result != nil {
 		result.Content = content
 	}
@@ -191,25 +211,24 @@ func (l *toolInvocations) truncateToolResultForSession(
 	if clamp, ok := surveyreceipt.ClampSessionToolOutput(durableContent, maxBytes); ok {
 		code := policycode.ToolSurveyByteClamped.String()
 		msg := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, code, clamp.Vars)
-		combined := guidance.AppendOutputBanner(clamp.Output, code, msg)
 		banner := guidance.AppendOutputBanner("", code, msg)
-		if maxBytes > 0 && len(combined) > maxBytes {
-			if bodyBudget := maxBytes - len(banner) - 2; bodyBudget > 0 {
-				if reclamp, ok2 := surveyreceipt.ClampSessionToolOutput(durableContent, bodyBudget); ok2 {
-					clamp = reclamp
-					msg = guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, code, clamp.Vars)
-					combined = guidance.AppendOutputBanner(clamp.Output, code, msg)
-					banner = guidance.AppendOutputBanner("", code, msg)
-				}
-			}
-			if len(combined) > maxBytes {
-				combined, banner = fitTruncatedToolOutputWithBanner(clamp.Output, clamp.Output, code, msg, compactSpillFacts{}, maxBytes)
+		if budget := maxBytes - len(banner) - 2; maxBytes > 0 && budget > 0 && len(clamp.Output) > budget {
+			if smaller, ok := surveyreceipt.ClampSessionToolOutput(durableContent, budget); ok {
+				clamp = smaller
+				msg = guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, code, clamp.Vars)
 			}
 		}
+		body, note := fitTruncatedToolOutputWithBanner(clamp.Output, clamp.Output, code, msg, compactSpillFacts{}, maxBytes)
+		if body == "" {
+			return toolResultProjection{reject: &toolrejection.ToolReject{
+				Code: policycode.ToolResultTooLarge,
+				Data: tooloutput.TooLargeRejectData(len(durableContent), maxBytes, "structured_json_cannot_fit_cap"),
+			}}
+		}
 		return toolResultProjection{
-			content:      combined,
-			outputBanner: banner,
-			limit:        agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine},
+			content: body,
+			facts:   guidance.ToolResultFacts{HostNote: note},
+			limit:   agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine},
 		}.withCode(policycode.ToolSurveyByteClamped)
 	}
 	overlayPromote := tooloutput.IsOverlayPromoteTool(tool)
@@ -284,9 +303,9 @@ func (l *toolInvocations) truncateToolResultForSession(
 			}}
 		}
 		return toolResultProjection{
-			content:      fitted,
-			outputBanner: banner,
-			limit:        agentpresence.OutputLimit{Spilled: true},
+			content: fitted,
+			facts:   guidance.ToolResultFacts{HostNote: banner},
+			limit:   agentpresence.OutputLimit{Spilled: true},
 		}.withCode(policycode.OverlayPromoteSpill)
 	}
 	hintCode := policycode.ToolOutputTruncated
@@ -308,9 +327,9 @@ func (l *toolInvocations) truncateToolResultForSession(
 		}}
 	}
 	return toolResultProjection{
-		content:      fitted,
-		outputBanner: banner,
-		limit:        agentpresence.OutputLimit{Spilled: true},
+		content: fitted,
+		facts:   guidance.ToolResultFacts{HostNote: banner},
+		limit:   agentpresence.OutputLimit{Spilled: true},
 	}.withCode(hintCode)
 }
 
@@ -320,35 +339,23 @@ type compactSpillFacts struct {
 	commandReachable bool
 }
 
-// fitTruncatedToolOutputWithBanner enforces maxBytes on the final model-visible
-// UTF-8 payload including the very last byte of the truncation/recall notice
-// banner without splitting any multibyte UTF-8 rune. structuredSource is the
-// pre-truncation screened payload so FitWireJSON can fit valid structured JSON
-// cleanly even when preview was already byte-cut by WireSpillToolOutput.
-func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint string, facts compactSpillFacts, maxBytes int) (content, outputBanner string) {
+// Fit the preview beside a complete notice. A structured source can still
+// yield valid JSON when the spill preview ends inside a value.
+func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint string, facts compactSpillFacts, maxBytes int) (content, note string) {
 	banner := guidance.AppendOutputBanner("", code, hint)
-	if combined := guidance.AppendOutputBanner(preview, code, hint); maxBytes <= 0 || len(combined) <= maxBytes {
-		return combined, banner
-	}
-	if len(banner)+2 >= maxBytes {
-		compact := compactOutputBanner(code, facts)
-		if len(compact) <= maxBytes {
-			banner = compact
-		} else if len(banner) > maxBytes {
-			indicator := fitCompactTruncationIndicator(code, maxBytes)
-			return indicator, indicator
-		}
-	}
-	if len(banner) == maxBytes {
-		return banner, banner
-	}
-	suffix := ""
 	if banner != "" {
-		suffix = "\n\n" + banner
+		note = "\n\n" + banner
 	}
-	bodyBudget := maxBytes - len(suffix)
+	if maxBytes <= 0 || len(preview)+len(note) <= maxBytes {
+		return preview, note
+	}
+	if len(note) >= maxBytes {
+		banner = compactOutputBanner(code, facts)
+		note = "\n\n" + banner
+	}
+	bodyBudget := maxBytes - len(note)
 	if bodyBudget <= 0 {
-		return banner, banner
+		return "", ""
 	}
 	jsonCandidate := preview
 	if !tooloutput.IsStructuredToolJSON(jsonCandidate) && tooloutput.IsStructuredToolJSON(structuredSource) {
@@ -356,10 +363,10 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 	}
 	if tooloutput.IsStructuredToolJSON(jsonCandidate) {
 		if len(jsonCandidate) <= bodyBudget {
-			return jsonCandidate + suffix, banner
+			return jsonCandidate, note
 		}
 		if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, bodyBudget); ok && len(fitted) <= bodyBudget {
-			return fitted + suffix, banner
+			return fitted, note
 		}
 		// If the verbose banner leaves too little room for valid structured JSON,
 		// try progressively shorter structured spill banners while preserving both
@@ -374,40 +381,40 @@ func fitTruncatedToolOutputWithBanner(preview, structuredSource, code, hint stri
 			}
 			if len(jsonCandidate) <= budget && len(jsonCandidate)+2+len(candidateBanner) <= maxBytes {
 				if !requireDeclaredLocator || structuredJSONCarriesSpillLocator(jsonCandidate, facts) {
-					return jsonCandidate + "\n\n" + candidateBanner, true
+					return jsonCandidate, true
 				}
 			}
 			if fitted, ok := tooloutput.FitWireJSON(jsonCandidate, budget); ok && len(fitted)+2+len(candidateBanner) <= maxBytes {
 				if !requireDeclaredLocator || structuredJSONCarriesSpillLocator(fitted, facts) {
-					return fitted + "\n\n" + candidateBanner, true
+					return fitted, true
 				}
 			}
 			return "", false
 		}
 		compact := compactOutputBanner(code, facts)
 		if out, ok := tryStructuredBanner(compact, false); ok {
-			return out, compact
+			return out, "\n\n" + compact
 		}
 		if facts.commandReachable && strings.TrimSpace(facts.spillPath) != "" {
 			pathOnlyFacts := compactSpillFacts{spillPath: facts.spillPath, spillCapped: facts.spillCapped}
 			pathOnly := compactOutputBanner(code, pathOnlyFacts)
 			if out, ok := tryStructuredBanner(pathOnly, false); ok {
-				return out, pathOnly
+				return out, "\n\n" + pathOnly
 			}
 		}
 		if codeBanner := "Code: " + strings.TrimSpace(code); strings.TrimSpace(code) != "" {
 			if out, ok := tryStructuredBanner(codeBanner, true); ok {
-				return out, codeBanner
+				return out, "\n\n" + codeBanner
 			}
 		}
 		// Never byte-cut known structured JSON; signal caller to emit explicit refusal.
 		return "", ""
 	}
-	cut := runeclamp.FitMarkedBytes(preview, bodyBudget, runeclamp.TruncatedSuffix)
+	cut := runeclamp.CutBytes(preview, bodyBudget)
 	if strings.TrimSpace(cut) == "" {
-		return banner, banner
+		return "", ""
 	}
-	return cut + suffix, banner
+	return cut, note
 }
 
 // structuredJSONCarriesSpillLocator reports whether content's top-level tool

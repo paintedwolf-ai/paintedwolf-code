@@ -50,16 +50,19 @@ function createHistoryStream<T>(
     onChange?.([]);
   }
 
-  function receive(incoming: readonly T[], next = 0, requested?: number) {
-    if (requested !== undefined && !gaps().includes(requested)) return;
+  function receive(incoming: readonly T[], next = 0, source?: number | "replace") {
+    const requested = typeof source === "number" ? source : undefined;
+    const priorRows = source === "replace" ? [] : rows();
+    const priorGaps = source === "replace" ? [] : gaps();
+    if (requested !== undefined && !priorGaps.includes(requested)) return;
     // A page covers the rows below its request down to its oldest row.
     // Preserve gaps outside that span, including ones opened by a newer refresh.
-    const remaining = gaps().filter((cursor) => cursor > (requested ?? Infinity) || cursor <= next);
-    if (next > 0 && !remaining.includes(next) && !rows().some((row) => key(row) === next)) {
+    const remaining = priorGaps.filter((cursor) => cursor > (requested ?? Infinity) || cursor <= next);
+    if (next > 0 && !remaining.includes(next) && !priorRows.some((row) => key(row) === next)) {
       remaining.push(next);
     }
     setGaps(remaining.sort((a, b) => b - a));
-    const combined = merge(rows(), incoming);
+    const combined = merge(priorRows, incoming);
     setRows(combined);
     onChange?.(combined);
   }
@@ -185,10 +188,7 @@ export function WorkerHistorySection(props: {
         appliedRevision = revision;
         props.onBriefChange?.(page.brief);
         roundHistory.receive(page.rounds ?? [], page.before_round);
-        if (resetMessages) {
-          messageHistory.reset();
-        }
-        messageHistory.receive(page.messages ?? [], page.before);
+        messageHistory.receive(page.messages ?? [], page.before, resetMessages ? "replace" : undefined);
       })
       .catch(() => {
         if (!controller.signal.aborted && targetKey === appliedTarget) setLatestFailed(true);

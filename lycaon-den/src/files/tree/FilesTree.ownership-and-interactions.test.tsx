@@ -130,6 +130,7 @@ function workerDescriptor(): WorkerWorkspaceDescriptor {
   return {
     workspace_key: "ws-1",
     worker_record_id: "rec-1",
+    preparation: 1,
     binding_job_id: "job-1",
     label: "Audit worker",
     worker_name: "Audit worker",

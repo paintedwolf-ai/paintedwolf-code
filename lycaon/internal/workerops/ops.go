@@ -33,6 +33,7 @@ type Refusal struct {
 	ResultScoped bool
 	ResultOps    []workerstate.Operation
 	ResultFacts  workerstate.ResultFacts
+	Recovery     workerstate.RecoveryCause
 }
 
 func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, ops []workerstate.Operation, op workerstate.Operation) *Refusal {
@@ -47,7 +48,7 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 }
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
-	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
+	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID, Recovery: snap.Facts.Recovery}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
 		change := snap.RoundChange(round)
@@ -203,6 +204,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
 		return Receipt{}, err
 	}
+	op.Instruction = &workerrecords.InstructionRequest{
+		WorkerID: snap.Worker.ID, Body: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, AskMode: in.AskMode,
+	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
 	}
@@ -273,7 +277,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 			ExistingWorkerID: w.ID,
 			RoundSpec: workerrecords.RoundSpec{
 				StartedBy: api.WorkerRoundStartedByInstruction,
-				JobID:     jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
+				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 				ReviewSubject: reviewSubject(snap), Observed: &in.ExpectedRound, Accounts: answeredResult(snap),
 			},
 			InsertJob:   hooks.Insert,
@@ -326,13 +330,13 @@ func (s *Service) queued(ctx context.Context, w workerrecords.Worker, m workerre
 	s.askForReadyWaits(ctx)
 	return Receipt{
 		Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal,
-		JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
+		WorkerID: m.WorkerID, JobID: m.JobID, AgentType: m.AgentType, InstructionSeq: m.Seq,
 	}
 }
 
 // Replay preserves the instruction and profile, but reports the current worker state.
 func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, snap Snapshot) (Receipt, bool, error) {
-	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	kind, raw, ok, err := s.Reader.Records.Operation(ctx, actor, op)
 	if err != nil || !ok {
 		return Receipt{}, false, err
 	}
@@ -400,7 +404,7 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
-	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op.ID)
+	_, _, replayed, err := s.Reader.Records.Operation(ctx, actor, op)
 	if err != nil {
 		return workerrecords.Disposition{}, err
 	}
@@ -442,14 +446,13 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 }
 
 func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: reason})
+	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{
+		State:              workerrecords.ChangeShelved,
+		ShelveReason:       reason,
+		AccountOperationID: op.ID + ":account",
+	})
 	if err != nil {
 		return workerrecords.Disposition{}, err
-	}
-	if d.AccountedAt == "" {
-		if d, err = s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, resultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-			return workerrecords.Disposition{}, err
-		}
 	}
 	s.accounted(actor.SessionID, jobID)
 	return d, nil
@@ -544,8 +547,12 @@ func (s *Service) historyResultStates(ctx context.Context, actor workerrecords.A
 	if err != nil {
 		return nil, nil, err
 	}
+	allRounds, err := s.Reader.Records.Rounds(ctx, actor, snap.Worker.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	evalSnap := snap
-	evalSnap.Rounds = rounds
+	evalSnap.Rounds = allRounds
 	evalSnap.Dispositions = make(map[string]workerrecords.Disposition, len(dispositions))
 	for _, d := range dispositions {
 		evalSnap.Dispositions[d.ResultID] = d

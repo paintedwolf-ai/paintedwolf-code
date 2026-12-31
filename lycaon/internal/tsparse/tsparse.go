@@ -22,17 +22,15 @@ func ParseKey(operation string, lang *gotreesitter.Language) string {
 	return operation + "." + lang.Name
 }
 
-// Parse returns a complete tree, including syntax faults, or a Failure.
+// Parse returns a complete tree, including syntax faults, or a Failure. It
+// counts in the budget of ctx, or in one of its own.
 func Parse(ctx context.Context, lang *gotreesitter.Language, src []byte, purpose Purpose) (*gotreesitter.Tree, error) {
-	cfg, err := LoadConfig()
+	within, stop, err := WithBudget(ctx, lang, purpose)
 	if err != nil {
-		return nil, newFailure(lang, src, "configuration", 0, err)
+		return nil, newFailure(lang, src, "configuration", 0, errors.Unwrap(err))
 	}
-	timeout, err := cfg.timeout(purpose)
-	if err != nil {
-		return nil, newFailure(lang, src, "configuration", 0, err)
-	}
-	return ParseWithin(ctx, lang, src, timeout)
+	defer stop()
+	return ParseWithin(within, lang, src, budgetOf(within).limit)
 }
 
 // ParseWithin accepts an explicit positive timeout for bounded diagnostics.
@@ -41,7 +39,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	failure := newFailure(lang, src, "", timeout, nil)
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			failure.Reason = "panic"
+			failure.Reason = ReasonPanic
 			failure.Cause = fmt.Errorf("parser panic: %v", recovered)
 			err = failure
 		}
@@ -69,10 +67,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 		return nil, failure
 	}
 	p := gotreesitter.NewParser(lang)
-	// Grammar tables are shared initialization, outside the per-source budget.
-	lang.LexAsciiTable()
-	lang.KeywordLexAsciiTable()
-	lang.LexModeStarts()
+	loadTables(lang)
 	p.SetTimeoutMicros(uint64(max(1, timeout.Microseconds())))
 	var canceled uint32
 	p.SetCancellationFlag(&canceled)
@@ -81,7 +76,7 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	Parses.Inc(ParseKey(workcount.OperationOf(ctx), lang))
 	tree, err = p.Parse(src)
 	if err != nil {
-		failure.Reason, failure.Cause = "parser_error", err
+		failure.Reason, failure.Cause = ReasonParserError, err
 		var stopped *gotreesitter.ParseStoppedEarlyError
 		if errors.As(err, &stopped) {
 			failure.Reason = string(stopped.Reason)
@@ -108,15 +103,4 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 		return tree, failure
 	}
 	return tree, nil
-}
-
-func contextStop(ctx context.Context) (string, error) {
-	cause := context.Cause(ctx)
-	if !errors.Is(cause, ctx.Err()) {
-		cause = errors.Join(ctx.Err(), cause)
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		return ReasonDeadline, cause
-	}
-	return ReasonCanceled, cause
 }

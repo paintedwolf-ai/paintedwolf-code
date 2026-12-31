@@ -26,7 +26,7 @@ type Verification interface {
 	RecordSourceRunTerminal(context.Context, *api.Session, string, string, tools.SourceRunCapture, time.Time)
 }
 type ToolPolicy interface {
-	AfterTool(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
+	AfterToolMessage(context.Context, *api.Session, string, map[string]any, string, int, guidance.ToolResultFacts) string
 }
 type Guidance interface {
 	Emit(context.Context, string, anchor.ID, anchor.Envelope)

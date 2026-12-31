@@ -139,7 +139,7 @@ func (inv *invocation) diffSide(field commandprogram.Field, newFile bool) (diffS
 		absent.field = field
 		return absent, true, nil
 	}
-	reason, ok := ordinary(err)
+	reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err)
 	if !ok {
 		return side, false, err
 	}

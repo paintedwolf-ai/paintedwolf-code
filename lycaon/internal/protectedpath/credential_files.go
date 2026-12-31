@@ -80,7 +80,7 @@ func prepareCredentialCandidate(path string) (pathglob.Candidate, bool) {
 }
 
 func normalizeCredentialRel(path string) (string, bool) {
-	rel := filepath.ToSlash(strings.TrimSpace(path))
+	rel := filepath.ToSlash(path)
 	if strings.HasPrefix(rel, "@") {
 		// A root-qualified path ("@web/.env") names the same repo-relative file.
 		idx := strings.Index(rel, "/")

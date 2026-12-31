@@ -70,8 +70,8 @@ func TestBuildHTMLInlineScriptOutline(t *testing.T) {
 
 	out, err := fileoutline.Build(context.Background(), dir, "index.html")
 	testutil.FailErr(t, "Build", err)
-	if out.Source != "tree_sitter+regex" {
-		t.Fatalf("source = %q want tree_sitter+regex", out.Source)
+	if out.Source != "tree_sitter" {
+		t.Fatalf("source = %q want tree_sitter", out.Source)
 	}
 	byName := map[string]int{}
 	for _, sym := range out.Symbols {
@@ -222,5 +222,20 @@ func TestBuildCSSOutlineAndSyntaxHealth(t *testing.T) {
 		out.Symbols[2].Name != ".cell" || out.Symbols[2].Kind != "class" ||
 		out.Symbols[3].Name != ".cell:hover, .cell:not(.occupied)" {
 		t.Fatalf("unexpected CSS symbols: %+v", out.Symbols)
+	}
+}
+
+func TestPageUsesOneDiagnosticLimitAcrossEmbeddedScripts(t *testing.T) {
+	const broken = "<script>let = = lost(;</script>\n"
+	for _, count := range []int{1, 19, 20, 27} {
+		got := fileoutline.AnalyzeText(t.Context(), "page.html", []byte(strings.Repeat(broken, count)))
+		if got.Parses == nil || *got.Parses || len(got.Errors) != min(count, 20) {
+			t.Fatalf("%d broken scripts, parses=%v diagnostics=%v", count, got.Parses, got.Errors)
+		}
+		for i, diagnostic := range got.Errors {
+			if diagnostic.Row != i+1 || diagnostic.Col <= len("<script>") {
+				t.Fatalf("page error %d at %d:%d", i, diagnostic.Row, diagnostic.Col)
+			}
+		}
 	}
 }

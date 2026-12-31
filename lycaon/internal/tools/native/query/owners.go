@@ -29,6 +29,8 @@ type Owners struct {
 	Pins      PinRecorder
 	// Write is the shared write door jq-edit publishes through.
 	Write *native.WriteTool
+	// Clock supplies elapsed-budget timestamps and timers; nil uses wall time.
+	Clock commandprogram.Clock
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
@@ -146,7 +148,7 @@ func (o *Owners) Prepare(ctx context.Context, program Program, request commandpr
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, projectpaths.RefuseArgv(err, spec)
+		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
 	mode := queryMode(spec, bound)
 	review := bound.Review(o.ops[command])

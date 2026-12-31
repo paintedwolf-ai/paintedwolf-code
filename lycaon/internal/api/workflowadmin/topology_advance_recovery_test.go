@@ -44,15 +44,18 @@ func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, un
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	r.order = append(r.order, unit.WorkID)
-	r.mu.Unlock()
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
-	return r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
+	settled, err := r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
 		Status:  "complete",
 		Summary: "output:" + unit.WorkID,
 	})
+	if err == nil {
+		r.mu.Lock()
+		r.order = append(r.order, unit.WorkID)
+		r.mu.Unlock()
+	}
+	return settled, err
 }
 
 func (r *recordingTopologyWorkers) dispatched() []string {
@@ -102,8 +105,9 @@ func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, err
 
 type topologyAdvanceFixture struct {
 	*routesFixture
-	sess *wire.Session
-	rec  *recordingTopologyWorkers
+	sess  *wire.Session
+	rec   *recordingTopologyWorkers
+	queue worker.WorkerQueue
 }
 
 func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvanceFixture {
@@ -156,7 +160,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		},
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
-	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec, queue: queue}
 }
 
 func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
@@ -928,12 +932,12 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) wire.WakeReason {
+		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) (wire.WakeReason, error) {
 			closeReached.Do(func() { close(wakeReached) })
 			<-gate
-			reason := actionable(checkCtx, in)
+			reason, err := actionable(checkCtx, in)
 			closeDelivered.Do(func() { close(delivered) })
-			return reason
+			return reason, err
 		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()

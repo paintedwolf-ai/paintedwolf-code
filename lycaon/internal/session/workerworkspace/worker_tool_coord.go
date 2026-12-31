@@ -53,7 +53,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+		return tctx, fmt.Errorf("read worker task: %w", err)
 	}
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
@@ -97,7 +97,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tctx.Identity.ParentSessionID = parentID
 	if tctx.Identity.RootSessionID == "" && m.store != nil {
-		tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.store, sess.ID)
+		tctx.Identity.RootSessionID = sessiontree.Root(sess)
 	}
 	if tctx.Identity.RootSessionID == "" {
 		tctx.Identity.RootSessionID = parentID

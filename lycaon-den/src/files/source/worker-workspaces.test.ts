@@ -13,6 +13,7 @@ function makeDescriptor(roots: WorkerWorkspaceRoot[]): WorkerWorkspaceDescriptor
   return {
     workspace_key: "ws-1",
     label: "Worker A",
+    preparation: 1,
     binding_job_id: "job-1",
     worker_name: "worker-a",
     state: WORKER_WORKSPACE_STATE.READY,

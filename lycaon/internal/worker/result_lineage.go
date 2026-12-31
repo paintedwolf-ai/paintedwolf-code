@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/resultlineage"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,6 +27,20 @@ func (c ChatResults) landed(jobIDs ...string) ChatResults {
 	return c
 }
 
+func (b *BranchService) settledCheckpoints(ctx context.Context, projectID, sessionID string) (workspace.SettledCheckpoint, error) {
+	rows, err := b.store.queries.ListSessionWriteResults(ctx, db.ListSessionWriteResultsParams{SessionID: sessionID, ProjectID: projectID})
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row.CheckpointID != "" {
+			held[row.CheckpointID] = true
+		}
+	}
+	return func(checkpointID string) bool { return held[checkpointID] }, nil
+}
+
 // Lineage reads the chat's write results from their rounds, and from their own
 // branches where they run no round.
 func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error) {
@@ -35,6 +52,7 @@ func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string
 	for _, row := range rows {
 		held[row.CheckpointID] = row.CheckpointID != ""
 	}
+	storeDirs := map[string]string{}
 	results := make([]resultlineage.Result, 0, len(rows))
 	for _, row := range rows {
 		status := api.WorkerMergeStatus(row.MergeStatus)
@@ -45,11 +63,21 @@ func (b *BranchService) Lineage(ctx context.Context, projectID, sessionID string
 		result := resultlineage.Result{JobID: row.ID, WorkerID: row.WorkerID, CheckpointID: row.CheckpointID, Status: status}
 		open := status == "" || status.IsInFlight()
 		if row.CheckpointID == "" && row.WorkspaceRelpath != "" && (open || row.WorkerID == "" && status != api.WorkerMergeStatusMerged) {
-			b.readBranchResult(row, held, &result)
+			if dir := b.readBranchResult(row, held, &result); dir != "" && result.CheckpointID != "" {
+				storeDirs[result.CheckpointID] = dir
+			}
+		} else if row.CheckpointID != "" && row.WorkspaceRelpath != "" {
+			if root, err := b.store.jobs.BranchRoot(row.WorkspaceRelpath); err == nil {
+				if dir, _, err := workspace.ReadBranchCheckpoint(root); err == nil && dir != "" {
+					storeDirs[row.CheckpointID] = dir
+				}
+			}
 		}
 		results = append(results, result)
 	}
-	return resultlineage.New(results, b.readCheckpoint), nil
+	return resultlineage.New(results, func(checkpointID string) (resultlineage.Checkpoint, error) {
+		return b.readCheckpoint(checkpointID, storeDirs[checkpointID])
+	}), nil
 }
 
 // LandingUnsettled reports an unsettled landing that shares changes with a job's
@@ -76,37 +104,53 @@ func (b *BranchService) LandingUnsettled(ctx context.Context, jobID string) (boo
 }
 
 // readBranchResult fills in what only a job's branch records.
-func (b *BranchService) readBranchResult(row db.ListSessionWriteResultsRow, held map[string]bool, result *resultlineage.Result) {
+func (b *BranchService) readBranchResult(row db.ListSessionWriteResultsRow, held map[string]bool, result *resultlineage.Result) string {
 	root, err := b.store.jobs.BranchRoot(row.WorkspaceRelpath)
 	if err != nil {
 		result.Unread = err
-		return
+		return ""
 	}
+	var storeDir string
 	if result.Status != "" && row.WorkerID == "" && row.WorkspaceOverlayID == "" {
-		if _, id, err := workspace.ReadBranchCheckpoint(root); err == nil {
-			result.CheckpointID = id
+		if dir, id, err := workspace.ReadBranchCheckpoint(root); err == nil {
+			storeDir, result.CheckpointID = dir, id
 		} else {
 			result.Unread = err
-			return
+			return ""
 		}
 	}
 	if result.CheckpointID == "" {
 		result.StartsFrom, result.Unread = workspace.BranchStartsFrom(root, func(checkpointID string) bool { return held[checkpointID] })
 	}
+	return storeDir
 }
 
-func (b *BranchService) readCheckpoint(checkpointID string) (resultlineage.Checkpoint, error) {
+func (b *BranchService) readCheckpoint(checkpointID, storeDir string) (resultlineage.Checkpoint, error) {
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
-	if ws == nil {
+	if ws != nil {
+		coordinator, err := ws.CheckpointCoordinator()
+		if err == nil {
+			manifest, err := coordinator.CheckpointStore().LoadManifest(checkpointID)
+			if err == nil {
+				return resultlineage.Checkpoint{Parents: manifest.ParentCheckpoints, Publisher: manifest.WorkerID}, nil
+			}
+			if storeDir == "" || !errors.Is(err, os.ErrNotExist) {
+				return resultlineage.Checkpoint{}, err
+			}
+		} else if storeDir == "" {
+			return resultlineage.Checkpoint{}, err
+		}
+	}
+	if storeDir == "" {
 		return resultlineage.Checkpoint{}, errors.New("no checkpoint store")
 	}
-	coordinator, err := ws.CheckpointCoordinator()
+	store, err := checkpoint.NewStore(storeDir)
 	if err != nil {
 		return resultlineage.Checkpoint{}, err
 	}
-	manifest, err := coordinator.CheckpointStore().LoadManifest(checkpointID)
+	manifest, err := store.LoadManifest(checkpointID)
 	if err != nil {
 		return resultlineage.Checkpoint{}, err
 	}
@@ -170,6 +214,7 @@ func (s *MergeService) landableResults(ctx context.Context, task *api.WorkerTask
 }
 
 func (s *MergeService) rejectLineageUnreadable(ctx context.Context, task *api.WorkerTask, cause error) error {
+	_ = session.ObserveResult(task, cause)
 	overlayID := task.ID
 	if handles := overlayHandles(ctx, s.Names, []string{task.ID}); len(handles) > 0 {
 		overlayID = handles[0]
@@ -180,7 +225,9 @@ func (s *MergeService) rejectLineageUnreadable(ctx context.Context, task *api.Wo
 		"cause":      cause.Error(),
 	}
 	if task.WorkspaceRoot != "" {
-		data["path"] = task.WorkspaceRoot
+		if info, statErr := os.Stat(task.WorkspaceRoot); statErr == nil && info.IsDir() {
+			data["path"] = task.WorkspaceRoot
+		}
 	}
 	return s.reject(ctx, policycode.OverlayResultUnreadable, data)
 }

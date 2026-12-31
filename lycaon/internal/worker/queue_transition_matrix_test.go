@@ -35,6 +35,9 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"Complete": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 	},
+	"CompleteDelivered": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
+		return q.CompleteDelivered(ctx, task, api.WorkerResult{Status: "complete"})
+	},
 	"Retry": func(ctx context.Context, q worker.WorkerQueue, _ string, task *api.WorkerTask) (bool, error) {
 		return q.Retry(ctx, task, errors.New("retry error"))
 	},
@@ -77,6 +80,7 @@ var queueMethodsWithoutStatusWrites = map[string]string{
 	"PublishWorkerProgress": "progress snapshot only",
 	"RenewClaim":            "extends a running lease only",
 	"MarkOutcomeDelivered":  "delivery ledger only",
+	"MarkOutcomeDeliveredFor": "delivery ledger only",
 }
 
 func TestQueueStatusTransitionsCoverWorkerQueue(t *testing.T) {

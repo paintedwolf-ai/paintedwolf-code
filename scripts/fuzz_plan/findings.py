@@ -287,8 +287,8 @@ def _commit_and_push_with_retry(repo, remote, branch, apply_fn):
                 return None
             _git(
                 wt,
-                "-c", "user.name=Painted Wolf CI",
-                "-c", "user.email=ci@paintedwolf.local",
+                "-c", "user.name=github-actions[bot]",
+                "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
                 "commit", "-m", message,
             )
             new_commit = _git(wt, "rev-parse", "HEAD").stdout.strip()

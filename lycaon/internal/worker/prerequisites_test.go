@@ -354,11 +354,7 @@ func TestDependentReleasesWhenFinalCompleteRoundChangedNothing(t *testing.T) {
 	assertDependentState(t, q, queries, records, depID, false, "waiting", true)
 
 	// Landing Round 1 satisfies the producer's assignment even though Round 2 is aborted.
-	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
-		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
-	})
-	testutil.FailErr(t, "dispose r1 landed", err)
-	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	var eventState string
 	err = database.QueryRowContext(t.Context(), `SELECT json_extract(data_json,'$.dependencies[0].state') FROM event_outbox WHERE topic='worker' AND facet=? ORDER BY id DESC LIMIT 1`, depID).Scan(&eventState)
@@ -527,11 +523,7 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 	}
 
 	// Landing the shelved result clears the block and releases the dependent.
-	_, err = queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
-		JobID: r1ID, ChangeState: "landed", OperationID: "land-r1", ChangedAt: db.NullString(now),
-	})
-	testutil.FailErr(t, "land r1", err)
-	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatus(t.Context(), r1ID, api.WorkerMergeStatusMerged))
+	testutil.FailErr(t, "mark r1 merged", svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: r1ID, Status: api.WorkerMergeStatusMerged}}))
 
 	bp.Check(t.Context())
 	claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -809,11 +801,7 @@ func assertReadinessParityScenario(t *testing.T, sc readinessParityScenario) {
 		for idx, r := range sc.rounds {
 			if r.settled && r.checkpoint != "" && (r.changeDisp == "shelved" || r.changeDisp == "") {
 				jobID := fmt.Sprintf("p-job-%d", idx+1)
-				_, err := queries.DisposeWorkerResultsByJob(t.Context(), db.DisposeWorkerResultsByJobParams{
-					JobID: jobID, ChangeState: "landed", OperationID: "land-" + jobID, ChangedAt: db.NullString(now),
-				})
-				testutil.FailErr(t, "land shelved lineage "+jobID, err)
-				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatus(t.Context(), jobID, api.WorkerMergeStatusMerged))
+				testutil.FailErr(t, "mark merged "+jobID, svc.Promotions.SetMergeStatuses(t.Context(), []MergeStatusUpdate{{JobID: jobID, Status: api.WorkerMergeStatusMerged}}))
 			}
 		}
 		afterNext, afterErr := queries.NextPendingWorkerJob(t.Context(), db.NextPendingWorkerJobParams{ExecutionTarget: "local", ProjectID: ""})
@@ -937,15 +925,15 @@ func seedProducerWorker(t *testing.T, database *db.Store, sessionID, childSessio
 
 func seedRoundRow(t *testing.T, database *db.Store, workerID string, ordinal int, jobID, now string, settled bool, checkpointID string) {
 	t.Helper()
-	var settledAt any
+	var settledAt, checkpoint any
 	if settled {
-		settledAt = now
+		settledAt, checkpoint = now, checkpointID
 	}
 	_, err := database.ExecContext(t.Context(), `
 		INSERT INTO worker_rounds (
 			worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, checkpoint_id
 		) VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`,
-		workerID, ordinal, jobID, fmt.Sprintf("op-r-%d", ordinal), now, settledAt, checkpointID)
+		workerID, ordinal, jobID, fmt.Sprintf("op-r-%d", ordinal), now, settledAt, checkpoint)
 	testutil.FailErr(t, "insert worker round", err)
 }
 

@@ -27,6 +27,7 @@ export const MESSAGE_KIND_MODEL_HISTORY: Readonly<Record<MessageKind, "included"
   "worker_assignment": "included",
   "worker_continuation": "included",
   "worker_decision_answer": "included",
+  "person_decision": "included",
   "closeout_blocked": "excluded",
   "prompt_not_restored": "excluded",
 };
@@ -85,6 +86,7 @@ export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, Message
   "worker_assignment": "user",
   "worker_continuation": "hidden",
   "worker_decision_answer": "workflow_feedback",
+  "person_decision": "hidden",
   "closeout_blocked": "host_notice",
   "prompt_not_restored": "host_notice",
 };

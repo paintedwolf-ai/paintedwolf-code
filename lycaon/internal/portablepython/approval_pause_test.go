@@ -47,12 +47,12 @@ func (g *pythonPauseApprovalGate) Evaluate(_ context.Context, _ hitl.ProposedAct
 	}, nil
 }
 
-func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
-func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
-	return nil
+func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) ([]hitl.ApprovalGrantOffer, error) {
+	return nil, nil
 }
 
 func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)      { return false, nil }
@@ -137,6 +137,7 @@ func (w *testDynamicBranchWorkspace) ValidateMeta(_ context.Context) error {
 }
 
 func (w *testDynamicBranchWorkspace) EnsureParents(context.Context, string) error { return nil }
+func (*testDynamicBranchWorkspace) Watch(func()) func()                           { return func() {} }
 
 func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testing.T) {
 	svc := newRealPortablePythonService(t)

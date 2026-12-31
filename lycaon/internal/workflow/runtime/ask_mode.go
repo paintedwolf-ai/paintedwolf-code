@@ -12,7 +12,7 @@ import (
 func (m *SessionPolicy) activeRunForPolicy(ctx context.Context, id string) (*api.WorkflowRun, error) {
 	run, err := m.Runs.ActiveBySession(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, runstate.Unread("active workflow run", err)
 	}
 	return RunUnderMode(ctx, id, run, m.ResolveEffectiveMode)
 }
@@ -25,8 +25,11 @@ func RunUnderMode(ctx context.Context, sessionID string, run *api.WorkflowRun, r
 		return run, nil
 	}
 	mode, err := roundOrSessionMode(ctx, sessionID, resolve)
-	if err != nil || mode == api.SessionModeAsk {
-		return nil, err
+	if err != nil {
+		return nil, runstate.Unread("chat mode", err)
+	}
+	if mode == api.SessionModeAsk {
+		return nil, nil
 	}
 	return run, nil
 }

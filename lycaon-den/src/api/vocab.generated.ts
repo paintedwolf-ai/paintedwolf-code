@@ -448,6 +448,7 @@ export const AGENT_WORKER_DRAFT_STATE = {
 
 export const API_ERROR_CODE = {
   APPROVAL_CAPACITY_EXCEEDED: "approval_capacity_exceeded",
+  APPROVAL_SETUP_FAILED: "approval_setup_failed",
   SOURCE_VIEW_NOT_FOUND: "source_view_not_found",
   SOURCE_VIEW_REVISION_CHANGED: "source_view_revision_changed",
   SOURCE_VIEW_CAPACITY: "source_view_capacity",
@@ -751,6 +752,7 @@ export const API_ERROR_CODE = {
   WORKFLOW_NOT_FOUND: "workflow_not_found",
   WORKFLOW_NOT_RUNNABLE: "workflow_not_runnable",
   WORKFLOW_VERSION_UNAVAILABLE: "workflow_version_unavailable",
+  WORKFLOW_PHASE_MISSING: "workflow_phase_missing",
   WORKFLOW_RUN_NOT_FOUND: "workflow_run_not_found",
   REPORT_NOT_FOUND: "report_not_found",
   MANAGED_SECRET_REVOKED: "managed_secret_revoked",
@@ -2079,6 +2081,7 @@ export const MESSAGE_KIND = {
   WORKER_ASSIGNMENT: "worker_assignment",
   WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
+  PERSON_DECISION: "person_decision",
   CLOSEOUT_BLOCKED: "closeout_blocked",
   PROMPT_NOT_RESTORED: "prompt_not_restored",
 } as const satisfies Record<string, MessageKind>;
@@ -2187,6 +2190,7 @@ export const NOTICE_CODE = {
   USER_IMAGE_NOT_VISIBLE: "user_image_not_visible",
   WORKFLOW_ACTIVE: "workflow_active",
   WORKFLOW_NOT_RUNNABLE: "workflow_not_runnable",
+  WORKFLOW_PHASE_MISSING: "workflow_phase_missing",
   WORKFLOW_VERSION_UNAVAILABLE: "workflow_version_unavailable",
   WORKTREE_STALE: "worktree_stale",
 } as const satisfies Record<string, NoticeCode>;

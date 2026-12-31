@@ -473,11 +473,6 @@ func TestBoardAssessmentCandidatesUsesCanonicalPathIndex(t *testing.T) {
 			sql:  "EXPLAIN QUERY PLAN " + boardAssessmentCandidates,
 			args: []any{`["/repo/a"]`, "/repo/a"},
 		},
-		{
-			name: "comparison_candidates",
-			sql:  "EXPLAIN QUERY PLAN " + comparisonAssessmentCandidates,
-			args: []any{"/repo/a"},
-		},
 	}
 
 	for _, tc := range cases {

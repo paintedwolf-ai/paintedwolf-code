@@ -32,7 +32,7 @@ SELECT
                       -- codegen:WorkerMergeStatus.refused:end
                   ))
               ))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
+              OR (COALESCE(r.checkpoint_id, '') = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
                   (COALESCE(d.change_state, '') = 'shelved' AND COALESCE(rj.merge_status, '') NOT IN ('',
                       -- codegen:WorkerMergeStatus=aborted:start
                       'aborted'

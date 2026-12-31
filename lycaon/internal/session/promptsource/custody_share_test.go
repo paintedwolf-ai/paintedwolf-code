@@ -4,7 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -54,7 +54,8 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
-	if len(got) != 1 || got[0].UntrustedContent || !slices.Contains(got[0].CustodyPaths, "out/data.json") || !slices.Contains(got[0].ObservedURLs, "https://api.example.test/data") {
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "out/data.json", URLs: []string{"https://api.example.test/data"}}}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("chat custody = %+v", got)
 	}
 

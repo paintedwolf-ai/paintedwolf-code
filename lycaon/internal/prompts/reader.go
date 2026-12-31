@@ -45,9 +45,6 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
-	// RecordServices names the bound services that apply record writes. A
-	// relation whose service is not among them is read-only.
-	RecordServices []string
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -149,9 +146,9 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if len(requestable) > 0 {
 		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
 	}
+	mode := surfacecatalog.ExecutionMode(surfaceID)
 	recordReach := sandbox.ProfileReach(profile, nil,
 		recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker})
-	mode := surfacecatalog.ExecutionMode(surfaceID)
 	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, recordReach)
 	if err != nil {
 		return Reader{}, err
@@ -185,7 +182,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		facts:       facts,
 		factTools:   factTools,
 		schemas:     effectiveSchemas,
-		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, recordReach, effectiveSchemas, host, resolved),
+		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, host, resolved),
 	}, nil
 }
 
@@ -427,24 +424,12 @@ func (r Reader) CanReadRecordRelation(name recordrelations.Name) bool {
 	if !r.Valid() || !r.CanReachProgram("sqlite3") {
 		return false
 	}
-	return r.recordReach.CanRead(name)
-}
-
-// CanWriteRecordRelation reports whether r can run a statement of that form
-// which names columns on the record relation. Whose rows it may change is
-// decided when it runs.
-func (r Reader) CanWriteRecordRelation(name recordrelations.Name, form recordrelations.WriteFormKind, columns ...string) bool {
-	if !r.CanReadRecordRelation(name) {
+	rel, ok := recordrelations.Lookup(string(name))
+	if !ok {
 		return false
 	}
-	mode := recordrelations.WriteModeNormal
-	if r.host.SessionMode == string(api.SessionModeAsk) {
-		mode = recordrelations.WriteModeAsk
-	}
-	rel, _ := recordrelations.Lookup(string(name))
-	return r.recordReach.MayState(rel, form, columns, mode, func(service string) bool {
-		return slices.Contains(r.host.RecordServices, service)
-	})
+	allowed, _ := r.recordReach.CanReadObject(string(name), rel.Database == recordrelations.RootDatabase)
+	return allowed
 }
 
 // CanReachProgram reports whether r can execute name as a command program.
@@ -494,7 +479,6 @@ func computeReaderFingerprint(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-	recordReach recordrelations.Reach,
 	effectiveSchemas map[string]map[string]any,
 	host HostFacts,
 	turn TurnProjection,
@@ -508,9 +492,6 @@ func computeReaderFingerprint(
 		Offered                []string
 		Requestable            []string
 		DenyTools              []string
-		RecordKinds            map[recordrelations.Kind]bool
-		RecordWrites           map[string]bool
-		RecordServices         []string
 		WaitConditions         []string
 		ExplicitProjected      bool
 		ProjectedSchemasDigest map[string]string
@@ -536,9 +517,6 @@ func computeReaderFingerprint(
 		Offered:                offered,
 		Requestable:            requestable,
 		DenyTools:              normalizedSortedStrings(profile.DenyTools),
-		RecordKinds:            recordReach.Kinds,
-		RecordWrites:           recordReach.WriteOperations,
-		RecordServices:         normalizedSortedStrings(host.RecordServices),
 		WaitConditions:         normalizedSortedStrings(profile.WaitConditions),
 		ExplicitProjected:      turn.ProjectedSchemas != nil,
 		ProjectedSchemasDigest: projectedSchemasDigest(offered, effectiveSchemas),

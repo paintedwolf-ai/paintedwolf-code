@@ -321,7 +321,7 @@ func TestReviewedStopTransitionPreservesRuntimeOnRejection(t *testing.T) {
 			if current.Status != want || mgr.Chats.Gate.MayDrain(token) == accepted {
 				t.Fatalf("status=%s drain=%v accepted=%v", current.Status, mgr.Chats.Gate.MayDrain(token), accepted)
 			}
-			if mgr.Chats.Gate.InProgress(ctx, sess.ID) {
+			if stopping, err := mgr.Chats.Gate.InProgress(ctx, sess.ID); err != nil || stopping {
 				t.Fatal("stop barrier retained after transition")
 			}
 			testutil.FailErr(t, "admit next turn", mgr.Chats.Gate.WithSessionTreeAdmission(ctx, sess.ID, func() error { return nil }))

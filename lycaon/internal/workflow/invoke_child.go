@@ -269,12 +269,13 @@ func (m *Children) invokeChild(
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
-	terminalSink := false
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok {
-		terminalSink = runstate.CompleteTerminalPhaseEntry(childRun, def, now)
-		if terminalSink {
-			childRun.UpdatedAt = now
-		}
+	def, err := childManifest.CurrentPhase(childRun)
+	if err != nil {
+		return nil, err
+	}
+	terminalSink := runstate.CompleteTerminalPhaseEntry(childRun, def, now)
+	if terminalSink {
+		childRun.UpdatedAt = now
 	}
 	projectDir := sess.WorkspacePath
 	parent.Status = api.WorkflowRunStatusPausedOnChild
@@ -328,7 +329,11 @@ func (m *Children) finishChildStart(
 	phaseEnterDef *workflowdef.PhaseDef,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
+	if !terminalSink {
+		def, err := childManifest.CurrentPhase(childRun)
+		if err != nil {
+			return nil, err
+		}
 		childEntryID := runstate.PhaseWakeFromVars(vars, childRun).EntryID
 		if childEntryID <= 0 {
 			childEntryID = 1

@@ -2,6 +2,7 @@ package workerrecords
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/lycaon/lycaon/internal/db"
 )
@@ -12,14 +13,17 @@ func (s *Store) RoundHistory(ctx context.Context, actor Actor, workerID string) 
 	if err := actor.check(); err != nil {
 		return nil, nil, err
 	}
-	tx, owned, err := db.PinReadSnapshot(ctx, s.handle)
-	if err != nil {
-		return nil, nil, err
-	}
-	if owned {
-		defer func() { _ = tx.Rollback() }()
-	}
-	q := s.q.WithTx(tx)
+	var rounds []Round
+	var messages []Message
+	err := db.InReadSnapshot(ctx, s.handle, func(tx *sql.Tx) error {
+		var err error
+		rounds, messages, err = readRoundHistory(ctx, s.q.WithTx(tx), actor, workerID)
+		return err
+	})
+	return rounds, messages, err
+}
+
+func readRoundHistory(ctx context.Context, q *db.Queries, actor Actor, workerID string) ([]Round, []Message, error) {
 	w, _, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return nil, nil, err

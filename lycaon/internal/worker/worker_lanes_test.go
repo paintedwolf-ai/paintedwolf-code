@@ -94,12 +94,13 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(t.Context(), first.ID))
 	if _, err := os.Stat(filepath.Join(first.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
 
 	enqueue("job-2")
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
 	unbound, found, err := records.RoundByJob(t.Context(), "job-2")
 	if err != nil || !found {
@@ -428,6 +429,7 @@ func (f laneRounds) complete(t *testing.T, task *api.WorkerTask) {
 	if err != nil || !ok || got.Status != api.WorkerStatusComplete {
 		t.Fatalf("poller completion for %s: %+v, %v", task.ID, got, err)
 	}
+	testutil.FailErr(t, "deliver "+task.ID, q.MarkOutcomeDelivered(t.Context(), task.ID))
 }
 
 func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
@@ -445,13 +447,14 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		if !won || err != nil {
 			t.Fatalf("settle %s: %v %v", task.ID, won, err)
 		}
+		testutil.FailErr(t, "deliver "+task.ID, q.MarkOutcomeDelivered(ctx, task.ID))
 	}
 	if mode == "inherited" {
 		writeThroughClaimedView(t, selector, r1, "first.txt", "previous\n")
 	}
 	finish(r1, mode == "failed-first")
 	r2 := f.claim(t, "job-r2", func() {
-		_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start clean round", err)
@@ -489,6 +492,8 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		}
 		testutil.FailErr(t, "restore access", os.Remove(parent))
 		testutil.FailErr(t, "return folder", os.Rename(parent+".away", parent))
+		n, err = q.Branches.ReleaseDisposedBranches(ctx)
+		testutil.FailErr(t, "resume removal", err)
 	} else {
 		testutil.FailErr(t, "release holders", err)
 	}
@@ -500,10 +505,6 @@ func (f laneRounds) release(t *testing.T, mode string, r1 *api.WorkerTask) {
 		if held != want {
 			t.Errorf("%s held=%v want %v", task.ID, held, want)
 		}
-	}
-	if mode == "offline" {
-		n, err = q.Branches.ReleaseDisposedBranches(ctx)
-		testutil.FailErr(t, "resume removal", err)
 	}
 	wantRemoved := mode == "offline" || mode == "clean" || mode == "inherited"
 	if (n == 1) != wantRemoved {
@@ -523,6 +524,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete r1: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver r1", q.MarkOutcomeDelivered(t.Context(), r1.ID))
 	_, cp1, ok := workspace.BranchCheckpoint(r1.WorkspaceRoot)
 	if !ok || cp1 == "" {
 		t.Fatal("round 1 did not publish a checkpoint")
@@ -556,7 +558,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	}
 	testutil.FailErr(t, "surviving edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "before.txt"), []byte("before binding\n"), 0o644))
 	r2 := f.claim(t, "job-r2", func() {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r2"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
 		})
 		testutil.FailErr(t, "start r2", err)
@@ -579,6 +581,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	if err != nil || !won {
 		t.Fatalf("complete r2: won=%v err=%v", won, err)
 	}
+	testutil.FailErr(t, "deliver r2", q.MarkOutcomeDelivered(t.Context(), r2.ID))
 	_, cp2, ok := workspace.BranchCheckpoint(r2.WorkspaceRoot)
 	if !ok || cp2 == "" || cp2 == cp1 {
 		t.Fatalf("round 2 checkpoint = %q (cp1=%q, ok=%v)", cp2, cp1, ok)
@@ -602,7 +605,7 @@ func (f laneRounds) publish(t *testing.T, mode string, r1 *api.WorkerTask) {
 	_, err = svc.RejectOverlay(t.Context(), "coord", r1.ID, "start afresh")
 	testutil.FailErr(t, "reject both rounds", err)
 	r3 := f.claim(t, "job-r3", func() {
-		_, err := records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-r3"}, f.workerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "start-r3"}, f.workerID, workerrecords.RoundSpec{
 			JobID: "job-r3", ExecutionTarget: "local", Instruction: "round 3",
 		})
 		testutil.FailErr(t, "start r3", err)
@@ -754,7 +757,7 @@ func (f laneRounds) readTwice(t *testing.T, r1 *api.WorkerTask, name, head strin
 	}
 	f.complete(t, first)
 	next := f.claimAs(t, name+"-read-2", child, agent, scope, func() {
-		_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: name + "-again"}, reader.WorkerID, workerrecords.RoundStart{
+		_, err := records.AdmitRound(ctx, coord, workerrecords.Op{ID: name + "-again"}, reader.WorkerID, workerrecords.RoundSpec{
 			JobID: name + "-read-2", ExecutionTarget: "local", ReviewSubject: subject, Instruction: "review again",
 		})
 		testutil.FailErr(t, "continue review", err)
@@ -867,7 +870,7 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 		name := fmt.Sprintf("publication-%d", i)
 		if i > 0 {
 			writer = f.claim(t, name, func() {
-				_, err := f.records.StartRound(ctx, f.coord, workerrecords.Op{ID: name}, f.workerID, workerrecords.RoundStart{
+				_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: name}, f.workerID, workerrecords.RoundSpec{
 					JobID: name, ExecutionTarget: "local", Instruction: name,
 				})
 				testutil.FailErr(t, "start publication", err)

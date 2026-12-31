@@ -16,6 +16,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -90,6 +91,14 @@ type SQLRecorder struct {
 	queries  *db.Queries
 	// roots lists a session's project roots for displaying recorded paths.
 	roots func(ctx context.Context, sessionID string) ([]projectroot.RootRef, string)
+}
+
+// OutputSpace describes the space a session's outputs share.
+func (r *SQLRecorder) OutputSpace(sessionID string, limits outputspace.Limits) *outputspace.Space {
+	if r == nil {
+		return outputspace.New(nil, sessionID, limits)
+	}
+	return outputspace.New(r.database, sessionID, limits)
 }
 
 // SetRoots names how a session's recorded host paths are displayed.

@@ -27,8 +27,8 @@ type wakeCounter struct {
 	closureArm atomic.Int32
 }
 
-func (w *wakeCounter) TaskByID(string) (workeroutcomes.SummaryInput, bool) {
-	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true
+func (w *wakeCounter) TaskByID(context.Context, string) (workeroutcomes.SummaryInput, bool, error) {
+	return workeroutcomes.SummaryInput{ParentSessionID: "parent-1", LegID: w.legID}, true, nil
 }
 func (*wakeCounter) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, r api.WorkerResult) (string, error) {
 	return r.Status, nil

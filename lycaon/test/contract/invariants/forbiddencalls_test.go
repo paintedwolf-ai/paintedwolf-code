@@ -1067,7 +1067,7 @@ func (r Reader) duplicateBuilder() workerstate.ResultFacts {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-facts-built-in-one-place"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/workerops/facts.go", 16, "internal/workerops/facts.go:duplicateBuilder")
+	invariantstest.ExpectSite(t, res.Violations, "internal/workerops/facts.go", 16, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workerops/facts.go:duplicateBuilder"})
 }
 
 func TestWorkerResultFilesBuiltInOnePlaceInvariant(t *testing.T) {
@@ -1099,5 +1099,5 @@ func (s *MergeService) duplicateBuilder() overlayplan.ResultFiles {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-files-built-in-one-place"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_paths.go", 16, "internal/worker/promote_paths.go:duplicateBuilder")
+	invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_paths.go", 16, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/worker/promote_paths.go:duplicateBuilder"})
 }

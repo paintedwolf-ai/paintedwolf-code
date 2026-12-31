@@ -198,9 +198,6 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		}
 		sticky["request_tools"] = true
 	}
-	// Preserve explicit empty slices ([]Kind{}) distinctly from omitted (nil).
-	records := slices.Clone(raw.Records)
-	recordWriteOps := slices.Clone(raw.RecordWriteOperations)
 	return ToolProfile{
 		ID:                    raw.ID,
 		Description:           raw.Description,
@@ -215,10 +212,10 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WatchConditions:       watchConditions,
 		CommandEffects:        effects,
 		MergeReconcileWrites:  raw.MergeReconcileWrites,
-		Records:               records,
-		RecordWriteOperations: recordWriteOps,
+		Records:               slices.Clone(raw.Records),
+		RecordWriteOperations: slices.Clone(raw.RecordWriteOperations),
 		CommandScope:          raw.CommandScope,
-		RootRelations:         append([]string(nil), raw.RootRelations...),
+		RootRelations:         slices.Clone(raw.RootRelations),
 	}, nil
 }
 

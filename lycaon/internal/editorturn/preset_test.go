@@ -104,6 +104,14 @@ func TestPresetWritePinsLiteralPathsAndEnforcement(t *testing.T) {
 			denySibling:  []string{"pages/axb/peer.ts"},
 		},
 		{
+			name:         "literal edges and metacharacters",
+			target:       " pages/[id].ts ",
+			allowExact:   []string{" pages/[id].ts "},
+			denyExact:    []string{"pages/[id].ts ", " pages/[id].ts", " pages/i.ts "},
+			allowSibling: []string{" pages/[id].ts ", " pages/peer.ts"},
+			denySibling:  []string{"pages/peer.ts", " pages/sub/peer.ts"},
+		},
+		{
 			name:         "folder with trailing space",
 			target:       "pkg /main.go",
 			allowExact:   []string{"pkg /main.go"},
@@ -149,8 +157,8 @@ func TestPresetWritePinsLiteralPathsAndEnforcement(t *testing.T) {
 		})
 	}
 
-	// Unsupported names (leading/trailing whitespace or backslash) fail closed without dropping the pin.
-	for _, unsupported := range []string{" pages/index.ts", "pages/index.ts ", `pages\index.ts`, "pages//index.ts"} {
+	// Unsupported names fail closed without dropping the pin.
+	for _, unsupported := range []string{`pages\index.ts`, "pages//index.ts"} {
 		pins := edit.WritePins(unsupported)
 		if len(pins) == 0 {
 			t.Fatalf("WritePins(%q) returned empty slice; must fail closed rather than drop pin", unsupported)

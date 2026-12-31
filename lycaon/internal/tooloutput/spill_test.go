@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
@@ -46,7 +45,7 @@ func TestWireSpillToolOutputCutsPreviewFromTheSpilledBody(t *testing.T) {
 	if strings.Contains(out.Preview, "raw-secret") {
 		t.Fatalf("preview = %q want screened bytes only", out.Preview)
 	}
-	head := strings.TrimSuffix(out.Preview, runeclamp.TruncatedSuffix)
+	head := out.Preview
 	if !strings.HasPrefix(durable, head) {
 		t.Fatalf("preview %q is not a cut of the spilled body %q", out.Preview, durable)
 	}

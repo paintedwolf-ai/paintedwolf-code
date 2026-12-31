@@ -18,7 +18,7 @@ import (
 
 // TestRoundChangeParityAcrossAllReaders verifies that Snapshot.RoundChange (Read and ReadBounded),
 // workerroster EarlierUnresolvedCount, workerroster ResultFacts/ResultNotice, and coordinationrecords
-// WorkerRounds all derive the same change answer from RoundChange and propagate job read errors.
+// WorkerRounds distinguish a pending decision from recorded evidence of changes.
 func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 	cases := []struct {
 		name              string
@@ -37,11 +37,11 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 		},
 		{
 			name: "no_checkpoint_pending_write", writeScope: true, mergeStatus: api.WorkerMergeStatusPending,
-			wantChange: workerstate.ResultChangeOpen, wantNoticeDisp: "pending", wantChangedRow: 1, wantUnresolvedCnt: 1,
+			wantChange: workerstate.ResultChangeOpen, wantNoticeDisp: "pending", wantChangedRow: 0, wantUnresolvedCnt: 1,
 		},
 		{
 			name: "no_checkpoint_applying_write", writeScope: true, mergeStatus: api.WorkerMergeStatusApplying,
-			wantChange: workerstate.ResultChangeOpen, wantNoticeDisp: "pending", wantChangedRow: 1, wantUnresolvedCnt: 1,
+			wantChange: workerstate.ResultChangeOpen, wantNoticeDisp: "pending", wantChangedRow: 0, wantUnresolvedCnt: 1,
 		},
 		{
 			name: "checkpoint_merged_job", checkpoint: "cp-1", writeScope: true, mergeStatus: api.WorkerMergeStatusMerged,
@@ -119,7 +119,7 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			testutil.FailErr(t, "AdmitRound job-2", err)
 
 			// 1. workerops.Reader.Read and ReadBounded must agree on Snapshot.RoundChange.
-			reader := workerops.NewReader(records, services.Tasks, nil, nil)
+			reader := workerops.NewReader(records, services.Tasks, nil, nil, nil)
 			w, err := records.Worker(ctx, coord, created.WorkerID)
 			testutil.FailErr(t, "Worker", err)
 			fullSnap, err := reader.Read(ctx, coord, w)
@@ -167,10 +167,10 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 			testutil.FailErr(t, "coordinationrecords WorkerRounds", err)
 			foundR1 := false
 			for _, row := range rows {
-				if row.Round == 1 {
+				if row.Round != nil && *row.Round == 1 {
 					foundR1 = true
-					if row.Changed != tc.wantChangedRow {
-						t.Fatalf("coordinationrecords WorkerRounds.Changed = %d, want %d", row.Changed, tc.wantChangedRow)
+					if row.Changed == nil || *row.Changed != tc.wantChangedRow {
+						t.Fatalf("coordinationrecords WorkerRounds.Changed = %v, want %d", row.Changed, tc.wantChangedRow)
 					}
 				}
 			}
@@ -212,7 +212,7 @@ func TestRoundChangeReadersPropagateDamagedJobErrors(t *testing.T) {
 	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = 'unheard-of' WHERE id = 'job-1'`)
 	testutil.FailErr(t, "damage job-1", err)
 
-	reader := workerops.NewReader(records, services.Tasks, nil, nil)
+	reader := workerops.NewReader(records, services.Tasks, nil, nil, nil)
 	w, err := records.Worker(ctx, coord, created.WorkerID)
 	testutil.FailErr(t, "Worker", err)
 	if _, err := reader.ReadBounded(ctx, coord, w, 10); err == nil {
@@ -231,7 +231,9 @@ func TestRoundChangeReadersPropagateDamagedJobErrors(t *testing.T) {
 		tasks:       services.Tasks,
 		records:     records,
 	}
-	if _, _, _, err := workerSrc.WorkerRounds(ctx, created.WorkerID); err == nil {
-		t.Fatal("coordinationrecords WorkerRounds succeeded on damaged job")
+	rounds, _, err := workerSrc.WorkerRounds(ctx, created.WorkerID)
+	testutil.FailErr(t, "read sealed history independently of live merge status", err)
+	if len(rounds) != 1 || rounds[0].Changed() == nil || !*rounds[0].Changed() {
+		t.Fatalf("stored evidence lost after merge status damage: %+v", rounds)
 	}
 }

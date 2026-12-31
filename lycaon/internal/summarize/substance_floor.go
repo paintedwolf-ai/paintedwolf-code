@@ -69,6 +69,6 @@ func ensureFloorIdentity(pack *ContextPack, d DefinitionItem) {
 		Path: d.RelPath, Kind: StructureKindFile, LineCount: d.LineCount,
 		ParseHealth: health, ContentHash: d.ContentHash, Language: d.Language,
 		OutlineSource: d.OutlineSource, Parses: d.Parses, Errors: d.Errors,
-		ErrorKind: d.ErrorKind, ImportPath: d.ImportPath,
+		ErrorKind: d.ErrorKind, FaultLine: d.FaultLine, ReadInPieces: d.ReadInPieces, ImportPath: d.ImportPath,
 	})
 }

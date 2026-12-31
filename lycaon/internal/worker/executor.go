@@ -171,7 +171,11 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		}
 		var touchPaths []string
 		if e.TouchPaths != nil {
-			touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
+			paths, err := e.TouchPaths.PhaseTouchPaths(ctx, parentID)
+			if err != nil {
+				return api.WorkerResult{}, fmt.Errorf("worker task phase paths: %w", err)
+			}
+			touchPaths = paths
 		}
 		builtPrompt, err := taskbrief.BuildPrompt(ctx, e.Injects, preambleReader, parentID, run.ProjectDir, touchPaths, task.Scope, prompt)
 		if err != nil {

@@ -99,7 +99,8 @@ func TestAgentPolicyOffersATaskLeaseAndNoQuiet(t *testing.T) {
 			action := agentPolicyWrite(t, project, "AGENTS.md")
 			result, err := approvalGate.Evaluate(t.Context(), action)
 			testutil.FailErr(t, "evaluate", err)
-			offers := approvalGate.GrantOffers(action, result)
+			offers, offerErr := approvalGate.GrantOffers(action, result)
+			testutil.FailErr(t, "build approval offers", offerErr)
 			task := slices.IndexFunc(offers, func(o hitl.ApprovalGrantOffer) bool {
 				return o.Rung == hitl.ApprovalRungChat && !o.Disabled
 			})
@@ -145,7 +146,9 @@ func TestAgentPolicyLeaseCoversItsSubject(t *testing.T) {
 			result, err := approvalGate.Evaluate(t.Context(), first)
 			testutil.FailErr(t, "evaluate first", err)
 			var lease *hitl.ApprovalGrantOffer
-			for _, offer := range approvalGate.GrantOffers(first, result) {
+			offers, offerErr := approvalGate.GrantOffers(first, result)
+			testutil.FailErr(t, "build approval offers", offerErr)
+			for _, offer := range offers {
 				if offer.Rung == hitl.ApprovalRungChat && !offer.Disabled {
 					lease = &offer
 				}

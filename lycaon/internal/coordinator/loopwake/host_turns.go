@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -179,6 +180,10 @@ func (l *HostTurns) runWakeTurn(ctx context.Context, sessionID string, pending *
 			pending.receiptID = unbegun.ReceiptID
 		}
 		return false, unbegun
+	}
+	var unreadErr *noticeerr.UnreadError
+	if errors.As(err, &unreadErr) && !errors.Is(err, context.Canceled) {
+		return false, err
 	}
 	if err == nil && pending.ticket.Open() && l.hostTurnBlocked(ctx, sessionID) {
 		l.Nudges.enqueuePending(sessionID, *pending)

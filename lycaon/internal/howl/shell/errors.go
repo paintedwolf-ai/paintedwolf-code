@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -170,6 +171,14 @@ func decidedKind(err error) ErrorKind {
 }
 
 func causeKind(err error) ErrorKind {
+	var filling *relation.Filling
+	if errors.As(err, &filling) {
+		return Filling
+	}
+	var large *relation.TooLarge
+	if errors.As(err, &large) {
+		return BudgetExceeded
+	}
 	if errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) || errors.Is(err, graph.ErrLimit) {
 		return BudgetExceeded
 	}

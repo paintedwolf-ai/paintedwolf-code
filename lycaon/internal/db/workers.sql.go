@@ -3078,7 +3078,23 @@ func (q *Queries) SetWorkerTextCopied(ctx context.Context, arg SetWorkerTextCopi
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = ?1,
-    checkpoint_id = CAST(?2 AS TEXT),
+    checkpoint_id = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN NULL
+        ELSE CAST(?2 AS TEXT)
+    END,
+    legacy_folder_holders = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN (
+            SELECT COUNT(*) FROM worker_jobs other
+            WHERE other.workspace_relpath = NULLIF((SELECT workspace_relpath FROM worker_jobs WHERE id = worker_rounds.job_id), '')
+        )
+        ELSE NULL
+    END,
     next_round = ?3,
     next_refused = ?4
 WHERE job_id = ?5 AND settled_at IS NULL

@@ -46,6 +46,7 @@ type pendingLoopWake struct {
 	settlementContinuation bool
 	workflowRelease        bool
 	recoverOwedOnRetry     bool
+	retryEpisode           uint64
 	budgeted               bool              // the wake has used its place in the workflow's budget
 	receiptID              string            // the stored receipt that owes this wake's turn
 	unbegun                int               // how often this wake's turn did not begin

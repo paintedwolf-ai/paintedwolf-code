@@ -203,10 +203,8 @@ func publishAndLandKindParent(t *testing.T, fx *recoveryFixture, parentCore *lay
 	_, err = txn.ApplyCheckpoint(ctx, promoter, checkpoint.ApplyRequest{TransactionID: "tx-" + parentCP, Preview: prevParent})
 	testutil.FailErr(t, "apply parent", err)
 	testutil.FailErr(t, "commit parent", txn.Commit())
-	testutil.FailErr(t, "record landing", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
-		CheckpointID:  parentCP,
-		TransactionID: "tx-" + parentCP,
-		WorkerID:      "worker-parent",
-		ProjectID:     "proj-kind",
-	}))
+	rec, landed, err := fx.cpStore.LoadPromotionRecord("tx-" + parentCP)
+	if err != nil || !landed || rec.State != checkpoint.PromotionStateApplied {
+		t.Fatalf("parent promotion: record=%+v landed=%v err=%v", rec, landed, err)
+	}
 }

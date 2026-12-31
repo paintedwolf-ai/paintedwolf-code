@@ -179,7 +179,7 @@ func seedSettledRounds(t *testing.T, f *fixture, workerID, childID string, settl
 				JobID: jobID, StartedBy: api.WorkerRoundStartedByInstruction, ExecutionTarget: "local", Instruction: fmt.Sprintf("round %d goal", i),
 			})
 			testutil.FailErr(t, "start round", err)
-			_, err = f.store.Messages.RecordOutcomes(t.Context(), child, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}}, fmt.Sprintf("resp-%03d", i))
+			_, err = f.store.Messages.RecordReads(t.Context(), child, []workerrecords.MessageRef{{WorkerID: workerID, Seq: start.InstructionSeq}}, workerrecords.ReadSourcePresented, fmt.Sprintf("resp-%03d", i))
 			testutil.FailErr(t, "read round opening", err)
 		}
 		f.insertResult(t, resID, jobID)
@@ -236,7 +236,7 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	if len(page1.Messages) != 1 || !page1.More {
 		t.Fatalf("page1 len=%d more=%v", len(page1.Messages), page1.More)
 	}
-	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}}, "resp-1")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page1.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "record page 1", err)
 
 	page2, err := f.store.Messages.ListOutstanding(t.Context(), f.coord, wB.WorkerID, workerrecords.OutstandingOptions{Limit: 10, MaxBytes: 12000})
@@ -244,7 +244,7 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 	if len(page2.Messages) != 1 || page2.More {
 		t.Fatalf("page2 len=%d more=%v", len(page2.Messages), page2.More)
 	}
-	_, err = f.store.Messages.RecordOutcomes(t.Context(), f.coord, workerrecords.MessageOutcomes{Presented: []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}}, "resp-2")
+	_, err = f.store.Messages.RecordReads(t.Context(), f.coord, []workerrecords.MessageRef{{WorkerID: wB.WorkerID, Seq: page2.Messages[0].Seq}}, workerrecords.ReadSourcePresented, "resp-2")
 	testutil.FailErr(t, "record page 2", err)
 
 	pendingAfter, err := f.store.Messages.PendingCoordinatorMessageWorkers(t.Context(), f.coord)
@@ -290,33 +290,35 @@ func TestPendingCoordinatorMessageWorkersOrdersByOldestUnreadAndBoundsBytes(t *t
 
 func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testing.T) {
 	f := newFixture(t)
-	child := f.childActor(t, "child-cap")
-	w := f.createWorker(t, "create-cap", workerrecords.WorkerSpec{
-		Name:           "cap-runner",
-		ChildSessionID: "child-cap",
-		Charter:        api.WorkerTaskCharter{Goal: "Stay within instruction byte budget"},
-	})
-	f.insertJob(t, "job-cap", coordSession, "child-cap", "running")
-	firstBody := strings.Repeat("A", 9000)
-	secondBody := strings.Repeat("B", 9000)
-	seedMsg := func(id, workerID string, seq int, body string) {
+	// Normal writes enforce the smaller per-message limit. Seed oversized
+	// persisted openings directly to exercise the reader's independent bound.
+	open := func(name string, bodies ...string) workerrecords.Actor {
 		t.Helper()
-		_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_messages (
-			id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, artifact_ref, needs_reply, operation_id, created_at
-		) VALUES (?, ?, ?, 'coordinator', ?, 'worker', 1, ?, '', 0, ?, ?)`,
-			id, workerID, seq, f.coord.SessionID, body, "op-"+id, stamp())
-		testutil.FailErr(t, "seed oversized instruction "+id, err)
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_round_openings (worker_id, round, seq) VALUES (?, 1, ?)`, workerID, seq)
-		testutil.FailErr(t, "seed round opening "+id, err)
+		childID, jobID := "child-"+name, "job-"+name
+		actor := f.childActor(t, childID)
+		w := f.createWorker(t, "create-"+name, workerrecords.WorkerSpec{
+			Name: name, ChildSessionID: childID, Charter: api.WorkerTaskCharter{Goal: "Read oversized openings"},
+		})
+		f.insertJob(t, jobID, coordSession, childID, "running")
+		_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-"+name), w.WorkerID, workerrecords.RoundSpec{
+			JobID: jobID, ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "start round", err)
+		for i, body := range bodies {
+			id := fmt.Sprintf("%s-%d", name, i+1)
+			_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_messages
+				(id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal, body, operation_id, created_at)
+				VALUES (?, ?, ?, 'coordinator', ?, 'worker', 1, ?, ?, ?)`, id, w.WorkerID, i+1, coordSession, body, id, stamp())
+			testutil.FailErr(t, "insert stored instruction", err)
+			_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_round_openings(worker_id, round, seq) VALUES (?, 1, ?)`, w.WorkerID, i+1)
+			testutil.FailErr(t, "bind stored instruction", err)
+		}
+		_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET next_message_seq = ? WHERE id = ?`, len(bodies)+1, w.WorkerID)
+		testutil.FailErr(t, "advance sequence", err)
+		return actor
 	}
-	_, err := f.store.AdmitRound(t.Context(), f.coord, op("start-cap"), w.WorkerID, workerrecords.RoundSpec{
-		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-cap", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "start cap round", err)
-	seedMsg("msg-cap-1", w.WorkerID, 1, firstBody)
-	seedMsg("msg-cap-2", w.WorkerID, 2, secondBody)
-
+	secondBody := strings.Repeat("B", 9000)
+	child := open("cap", strings.Repeat("A", 9000), secondBody)
 	frame, ok, err := f.store.RoundFrame(t.Context(), child)
 	testutil.FailErr(t, "read capped round frame", err)
 	if !ok {
@@ -335,7 +337,7 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	if frame.Instructions[1].Body != secondBody {
 		t.Fatalf("newest instruction was not kept whole: len=%d", len(frame.Instructions[1].Body))
 	}
-	if !strings.HasPrefix(frame.Instructions[0].Body, "AAAA") || !strings.Contains(frame.Instructions[0].Body, "bytes omitted") {
+	if !strings.HasPrefix(frame.Instructions[0].Body, "AAAA") || len(frame.Instructions[0].Body) >= 9000 {
 		t.Fatalf("first instruction was not cut with omitted-byte notice: %q", frame.Instructions[0].Body[max(0, len(frame.Instructions[0].Body)-60):])
 	}
 	if !utf8.ValidString(frame.Instructions[0].Body) {
@@ -346,20 +348,7 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	}
 
 	// Single 20,000-byte instruction must be cut (not dropped) and stay within 16 KiB.
-	childSingle := f.childActor(t, "child-single")
-	wSingle := f.createWorker(t, "create-single", workerrecords.WorkerSpec{
-		Name:           "single-runner",
-		ChildSessionID: "child-single",
-		Charter:        api.WorkerTaskCharter{Goal: "Cut single oversized instruction"},
-	})
-	f.insertJob(t, "job-single", coordSession, "child-single", "running")
-	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-single"), wSingle.WorkerID, workerrecords.RoundSpec{
-		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-single", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "start single oversized round", err)
-	seedMsg("msg-single-1", wSingle.WorkerID, 1, strings.Repeat("Z", 20000))
-
+	childSingle := open("single", strings.Repeat("Z", 20000))
 	singleFrame, ok, err := f.store.RoundFrame(t.Context(), childSingle)
 	testutil.FailErr(t, "read single oversized round frame", err)
 	if !ok {
@@ -371,26 +360,12 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	if got := len(singleFrame.Instructions[0].Body) + len(singleFrame.Instructions[0].ArtifactRef); got > workerrecords.MaxFrameInstructionBytes {
 		t.Fatalf("single oversized instruction bytes = %d, exceeds limit %d", got, workerrecords.MaxFrameInstructionBytes)
 	}
-	if !strings.Contains(singleFrame.Instructions[0].Body, "bytes omitted") {
-		t.Fatalf("single oversized instruction missing omitted-byte notice")
+	if !strings.HasPrefix(singleFrame.Instructions[0].Body, "ZZZZ") {
+		t.Fatalf("single oversized instruction lost its prefix")
 	}
 
 	// Multi-byte UTF-8 characters at the cut boundary must stay valid UTF-8.
-	childUTF8 := f.childActor(t, "child-utf8")
-	wUTF8 := f.createWorker(t, "create-utf8", workerrecords.WorkerSpec{
-		Name:           "utf8-runner",
-		ChildSessionID: "child-utf8",
-		Charter:        api.WorkerTaskCharter{Goal: "Preserve UTF-8 rune boundaries"},
-	})
-	f.insertJob(t, "job-utf8", coordSession, "child-utf8", "running")
-	// Prefix 1 ASCII byte so 4-byte runes straddle the 16 KiB cut boundary.
-	utf8Body := "x" + strings.Repeat("🔥", 5000)
-	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-utf8"), wUTF8.WorkerID, workerrecords.RoundSpec{
-		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-utf8", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "start utf8 round", err)
-	seedMsg("msg-utf8-1", wUTF8.WorkerID, 1, utf8Body)
+	childUTF8 := open("utf8", "x"+strings.Repeat("🔥", 5000))
 	utf8Frame, ok, err := f.store.RoundFrame(t.Context(), childUTF8)
 	testutil.FailErr(t, "read utf8 round frame", err)
 	if !ok || len(utf8Frame.Instructions) != 1 {
@@ -403,28 +378,13 @@ func TestRoundFrameInstructionsRespectSixteenKiBLimitAndRecordOmissions(t *testi
 	if !utf8.ValidString(cutUTF8) {
 		t.Fatal("utf8 cut split a multi-byte character")
 	}
-	if !strings.Contains(cutUTF8, "bytes omitted") {
-		t.Fatal("utf8 cut missing omitted-byte notice")
+	if !strings.HasPrefix(cutUTF8, "x🔥") {
+		t.Fatal("utf8 cut lost its prefix")
 	}
 
 	// When newest + first fill the budget, middle instructions are omitted and counted.
-	childMid := f.childActor(t, "child-mid")
-	wMid := f.createWorker(t, "create-mid", workerrecords.WorkerSpec{
-		Name:           "mid-runner",
-		ChildSessionID: "child-mid",
-		Charter:        api.WorkerTaskCharter{Goal: "Count omitted middle instructions"},
-	})
-	f.insertJob(t, "job-mid", coordSession, "child-mid", "running")
-	_, err = f.store.AdmitRound(t.Context(), f.coord, op("start-mid"), wMid.WorkerID, workerrecords.RoundSpec{
-		StartedBy: api.WorkerRoundStartedByInstruction,
-		JobID:     "job-mid", ExecutionTarget: "local",
-	})
-	testutil.FailErr(t, "start mid round", err)
-	seedMsg("msg-mid-1", wMid.WorkerID, 1, strings.Repeat("F", 9000))
-	seedMsg("msg-mid-2", wMid.WorkerID, 2, strings.Repeat("M", 5000))
 	newestMid := strings.Repeat("N", 9000)
-	seedMsg("msg-mid-3", wMid.WorkerID, 3, newestMid)
-
+	childMid := open("mid", strings.Repeat("F", 9000), strings.Repeat("M", 5000), newestMid)
 	midFrame, ok, err := f.store.RoundFrame(t.Context(), childMid)
 	testutil.FailErr(t, "read mid round frame", err)
 	if !ok {
