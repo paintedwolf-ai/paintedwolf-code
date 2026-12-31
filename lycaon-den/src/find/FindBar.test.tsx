@@ -10,6 +10,7 @@ import { FIND_BAR_ID } from "./command-bar-disclosure.ts";
 import {
   closeFind,
   findController,
+  findEverywhereSeed,
   openFind,
   registerFindableView,
   resetFindControllerForTests,
@@ -286,13 +287,42 @@ describe("FindBar", () => {
   });
 
   it("Find everywhere carries only the query", async () => {
-    render(() => <FindBarStubHost corpus="needle" />);
-    await screen.findByTestId("find-bar");
-    setFindQuery("needle");
-    flush();
+    const dispatched: Array<{
+      seed: string;
+      findOpenAtDispatch: boolean;
+      caseSensitiveAtDispatch: boolean;
+    }> = [];
+    const unregister = registerCommandHandler("find.everywhere", () => {
+      dispatched.push({
+        seed: findEverywhereSeed(),
+        findOpenAtDispatch: findController.isOpen(),
+        caseSensitiveAtDispatch: findController.caseSensitive(),
+      });
+    });
+    try {
+      render(() => <FindBarStubHost corpus="needle" />);
+      await screen.findByTestId("find-bar");
+      setFindQuery("  needle  ");
+      fireEvent.click(screen.getByTestId("find-bar-case"));
+      flush();
 
-    const button = screen.getByTestId("find-bar-everywhere");
-    expect(button.getAttribute("data-tip")).not.toContain("Match case");
+      const button = screen.getByTestId("find-bar-everywhere");
+      expect(button.getAttribute("data-tip")).not.toContain("Match case");
+
+      fireEvent.click(button);
+      flush();
+
+      expect(dispatched).toEqual([
+        {
+          seed: "needle",
+          findOpenAtDispatch: false,
+          caseSensitiveAtDispatch: true,
+        },
+      ]);
+      expect(screen.queryByTestId("find-bar")).toBeNull();
+    } finally {
+      unregister();
+    }
   });
 
   it("offers no replace disclosure where the view cannot be written", async () => {
