@@ -215,7 +215,7 @@ func vocabField(pkg *invariants.TypedPackage, reg *Registry, expr ast.Expr) (*ty
 }
 
 func fieldVocab(reg *Registry, field *types.Var) (*VocabType, bool) {
-	named, ok := field.Type().(*types.Named)
+	named, ok := types.Unalias(field.Type()).(*types.Named)
 	if !ok {
 		return nil, false
 	}
