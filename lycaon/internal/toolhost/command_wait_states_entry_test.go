@@ -376,6 +376,9 @@ func TestCommandEntryExternalTimeoutParksAndReapsTheChild(t *testing.T) {
 	if outcome.Status != 124 || outcome.State != "completed" {
 		t.Fatalf("external timeout %+v", outcome)
 	}
+	if active := f.Background.ActiveJobs(f.Session); len(active) != 0 {
+		t.Fatalf("parked timeout settled with %d active background jobs still running", len(active))
+	}
 }
 
 func TestCommandEntryAwaitedBackgroundFramesKeepTheExactJobIdentity(t *testing.T) {

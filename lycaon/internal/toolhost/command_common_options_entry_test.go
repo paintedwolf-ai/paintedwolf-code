@@ -55,18 +55,32 @@ func TestCommandTarExtractsXZIntoScratchWithItsGuards(t *testing.T) {
 	env := newPipeSemanticsEnv(t)
 	testutil.FailErr(t, "write release", os.WriteFile(filepath.Join(env.Dir, "release.tar.xz"), xzTar(t, map[string]string{"release/": "", "release/bin/tool": "#!/bin/sh\n"}), 0o644))
 	testutil.FailErr(t, "write crafted", os.WriteFile(filepath.Join(env.Dir, "crafted.tar.xz"), xzTar(t, map[string]string{"../escape": "x"}), 0o644))
-	out, err := env.Call(t, t.Context(), `mkdir -p @scratch/x && tar -xJf release.tar.xz -C @scratch/x && cat @scratch/x/release/bin/tool`)
+	out, err := env.Call(t, t.Context(), `mkdir -p "$scratch/x" && tar -xJf release.tar.xz -C "$scratch/x" && cat "$scratch/x/release/bin/tool"`)
 	testutil.FailErr(t, "extract release", err)
 	if result := decodePipeOutcome(t, out); result.Refusal != nil || result.Status != 0 || result.Stdout != "#!/bin/sh\n" {
 		t.Fatalf("tar -xJf %+v", result)
 	}
-	out, err = env.Call(t, t.Context(), `mkdir -p @scratch/y && tar -xJf crafted.tar.xz -C @scratch/y`)
+	extracted, err := os.ReadFile(filepath.Join(env.scratchDir, "x", "release", "bin", "tool"))
+	testutil.FailErr(t, "read extracted file in scratch", err)
+	if string(extracted) != "#!/bin/sh\n" {
+		t.Fatalf("extracted scratch file = %q, want #!/bin/sh\\n", string(extracted))
+	}
+	if _, err := os.Stat(filepath.Join(env.Dir, "@scratch")); !os.IsNotExist(err) {
+		t.Fatalf("project dir unexpectedly received literal @scratch tree: %v", err)
+	}
+	out, err = env.Call(t, t.Context(), `mkdir -p "$scratch/y" && tar -xJf crafted.tar.xz -C "$scratch/y"`)
 	testutil.FailErr(t, "extract crafted", err)
 	result := decodePipeOutcome(t, out)
 	if result.Refusal == nil || result.Refusal.Code != "EXTRACT_ZIP_SLIP" {
 		t.Fatalf("traversal member %+v", result)
 	}
-	if _, err := os.Stat(filepath.Join(env.scratchDir, "escape")); !os.IsNotExist(err) {
-		t.Fatalf("traversal member was written: %v", err)
+	for _, escapePath := range []string{
+		filepath.Join(env.scratchDir, "escape"),
+		filepath.Join(env.Dir, "escape"),
+		filepath.Join(env.Dir, "@scratch", "escape"),
+	} {
+		if _, err := os.Stat(escapePath); !os.IsNotExist(err) {
+			t.Fatalf("traversal member was written at %s: %v", escapePath, err)
+		}
 	}
 }

@@ -159,7 +159,14 @@ func TestAskModeStopsSettleAsTypedOutcomes(t *testing.T) {
 					testutil.FailErr(t, "set producer rules", store.PutGlobal(settings.ApprovalConfig{Rules: rules}))
 					for _, consumer := range earlyExits {
 						source := shape(producer, consumer)
-						stopped(source, run(source))
+						out := run(source)
+						stopped(source, out)
+						if out.StopCode == policycode.CommandDatabaseOperandProtected.String() {
+							t.Errorf("%s (%s): stopped by unrelated database rule instead of producer rule: %+v", source, effect, out)
+						}
+						if out.StopCode != policycode.ApprovalDenied.String() && out.Refusal.Code != policycode.ApprovalDenied.String() && !strings.Contains(out.StopCode, "DENIED") && !strings.Contains(out.StopCode, "APPROVAL") {
+							t.Errorf("%s (%s): stop code %q / refusal %q does not match producer approval rule", source, effect, out.StopCode, out.Refusal.Code)
+						}
 						counts[string(effect)]++
 					}
 					testutil.FailErr(t, "clear producer rules", store.PutGlobal(settings.ApprovalConfig{}))
