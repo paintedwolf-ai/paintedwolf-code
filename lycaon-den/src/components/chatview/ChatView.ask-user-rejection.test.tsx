@@ -176,7 +176,7 @@ describe("ChatView mounted composer AskUserDock rejection flows", () => {
     await waitFor(() => expect(screen.queryByTestId("ask-user-dock")).toBeNull());
     expect(composer().value).toBe("keep this draft visible");
     const notice = screen.getByTestId("composer-ask-notice");
-    expect(notice.textContent).toMatch(/already answered/i);
+    expect(notice.textContent).toMatch(/no longer open/i);
     expect(notice.textContent).toMatch(/draft was kept/i);
   });
 
