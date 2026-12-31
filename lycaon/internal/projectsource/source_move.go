@@ -221,15 +221,16 @@ func restoreSourcePublicationMode(plan *sourceMutationPlan) error {
 	if plan.PublicationMode == 0 {
 		return nil
 	}
-	entry := filepath.Join(plan.StageAbs, "entry")
-	target := plan.ToAbs
+	entry := plan.ToAbs
 	if plan.Kind == "restore" || plan.Kind == "create" {
-		target = plan.AbsPath
+		entry = plan.AbsPath
 	}
-	if sourceMutationPathExists(target) {
-		entry = target
-	} else if !sourceMutationPathExists(entry) {
-		return nil
+	// Another writer may hold the name; its folder keeps its own mode.
+	if requireSourceIdentity(entry, plan.DestinationIdentity) != nil {
+		entry = filepath.Join(plan.StageAbs, "entry")
+		if !sourceMutationPathExists(entry) {
+			return nil
+		}
 	}
 	rel, err := sourceRelativePath(plan.RootPath, entry)
 	if err != nil {
