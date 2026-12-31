@@ -47,4 +47,5 @@ var families = []invariants.Family{
 	vendorpin.Family,
 	densource.Family,
 	classification.Family,
+	publicationFamily,
 }

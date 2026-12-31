@@ -44,20 +44,34 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 		return nil, nil
 	}
 	var scans []api.CodeScan
+	workerScan := make(map[string]bool)
+	latestWorker := false
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		w, err := workerSourceTx(ctx, qtx, latest.ID)
+		if err != nil {
+			return err
+		}
+		if w != nil {
+			latestWorker = true
+			return nil
+		}
 		rows, err := qtx.ListScansByCanonicalPath(ctx, latest.CanonicalPath)
 		if err != nil {
 			return err
 		}
 		scans = codeScansFromRows(rows)
 		for index := range scans {
-			if err := hydrateScanFacts(ctx, qtx, &scans[index]); err != nil {
+			w, err := hydrateScanFacts(ctx, qtx, &scans[index])
+			if err != nil {
 				return err
+			}
+			if w != nil {
+				workerScan[scans[index].ID] = true
 			}
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil || latestWorker {
 		return nil, err
 	}
 	seenLatest := false
@@ -67,7 +81,7 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 			seenLatest = candidate.ID == latest.ID
 			continue
 		}
-		if !CompatibleBaseline(*candidate, latest) {
+		if workerScan[candidate.ID] || !CompatibleBaseline(*candidate, latest) {
 			continue
 		}
 		if visible != nil {

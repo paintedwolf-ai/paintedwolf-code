@@ -205,7 +205,10 @@ func TestStrictAsksOnMCPUntilLeased(t *testing.T) {
 		t.Fatalf("MCP tool must ask at Strict: %+v", res)
 	}
 
-	offers := gate.GrantOffers(action, res)
+	offers, offerErr := gate.GrantOffers(action, res)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	var chatOffer *hitl.ApprovalGrantOffer
 	for i := range offers {
 		if offers[i].Scope == hitl.ApprovalGrantScopeChat {

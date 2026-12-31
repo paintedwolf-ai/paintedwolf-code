@@ -99,8 +99,8 @@ func TestMultiRootGitFactsReachEachRecipient(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, secondary := t.TempDir(), t.TempDir()
 			for _, dir := range []string{primary, secondary} {
-				if root, ok := gitrepo.Discover(dir); ok {
-					t.Fatalf("fixture root %s is already inside repository %s", dir, root.Root)
+				if gitrepo.MayHold(dir) {
+					t.Fatalf("fixture root %s is already inside a repository", dir)
 				}
 			}
 			if tc.primaryGit {
@@ -187,7 +187,9 @@ func TestWorkerPartialLoadingOffersOnlyTheLoadedTool(t *testing.T) {
 		}
 		offered := offeredNames(req)
 		var out []string
-		for _, meta := range h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID) {
+		listed, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID)
+		testutil.FailErr(t, "list tools", err)
+		for _, meta := range listed {
 			if meta.Deferred && !slices.Contains(offered, meta.Name) {
 				out = append(out, meta.Name)
 			}

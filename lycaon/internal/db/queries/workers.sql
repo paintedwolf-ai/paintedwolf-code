@@ -154,7 +154,23 @@ WHERE r.worker_id = ? ORDER BY r.ordinal;
 -- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = sqlc.arg(settled_at),
-    checkpoint_id = CAST(sqlc.arg(checkpoint_id) AS TEXT),
+    checkpoint_id = CASE
+        WHEN CAST(sqlc.arg(checkpoint_id) AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN NULL
+        ELSE CAST(sqlc.arg(checkpoint_id) AS TEXT)
+    END,
+    legacy_folder_holders = CASE
+        WHEN CAST(sqlc.arg(checkpoint_id) AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN (
+            SELECT COUNT(*) FROM worker_jobs other
+            WHERE other.workspace_relpath = NULLIF((SELECT workspace_relpath FROM worker_jobs WHERE id = worker_rounds.job_id), '')
+        )
+        ELSE NULL
+    END,
     next_round = sqlc.narg(next_round),
     next_refused = sqlc.arg(next_refused)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
@@ -243,13 +259,6 @@ SELECT id, worker_id, seq, sender_role, sender_id, recipient_role, round_ordinal
 FROM worker_messages
 WHERE worker_id = sqlc.arg(worker_id) AND seq < sqlc.arg(before_seq)
 ORDER BY seq DESC LIMIT sqlc.arg(page_limit);
-
--- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
-
--- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?;
 
 -- name: GetWorkerResultDisposition :one
 SELECT result_id, worker_id, accounted_operation_id, accounted_at, change_state,

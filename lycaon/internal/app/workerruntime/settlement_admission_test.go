@@ -178,7 +178,7 @@ func TestCompleteJobThroughRealCheckSettlementAdmission(t *testing.T) {
 			testutil.FailErr(t, "insert child session", err)
 
 			repos := sessionstore.NewSQL(database)
-			spendSvc := spendguard.New(repos.Sessions, fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
+			spendSvc := spendguard.New(fixedSpendLimits{ceilingUSD: tc.ceilingUSD}, fixedSpendCosts{spentUSD: tc.spentUSD})
 			rt := New(database, nil, worker.WorkersConfig{})
 			rt.SetDependencies(Dependencies{
 				Storage: persistence.Runtime{

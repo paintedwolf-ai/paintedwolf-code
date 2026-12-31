@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/checkpointerrors"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -130,7 +131,19 @@ func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
 	err = s.refuseUnreadableResult(ctx, jobID, err)
-	return out, err
+	return out, translateCheckpointError(ctx, s, jobID, err)
+}
+
+func translateCheckpointError(ctx context.Context, s *MergeService, overlayID string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var formatter *guidance.StaticRejectFormatter
+	var refs JobNamer
+	if s != nil {
+		formatter, refs = s.Reject, s.Names
+	}
+	return checkpointerrors.Translate(err, withResultRef(ctx, refs, map[string]any{"job_id": overlayID}), formatter)
 }
 
 // refuseUnreadableResult says what is left of a result whose saved copy is gone.
@@ -250,21 +263,6 @@ func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID strin
 	return mergePaths, scopeOfPaths(changed, mergePaths), nil
 }
 
-func (s *MergeService) overlayMessages(ctx context.Context, task *api.WorkerTask) []api.Message {
-	if s == nil || task == nil || s.Reports.Messages == nil {
-		return nil
-	}
-	childID := strings.TrimSpace(task.ChildSessionID)
-	if childID == "" {
-		return nil
-	}
-	msgs, err := s.Reports.Messages(ctx, childID)
-	if err != nil {
-		return nil
-	}
-	return msgs
-}
-
 func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry, checkpointID string) {
 	if s == nil || out == nil || task == nil {
 		return
@@ -335,13 +333,6 @@ func (s *MergeService) hostDataDirFor(task *api.WorkerTask) string {
 	return strings.TrimSpace(task.WorkspacePath)
 }
 
-func (s *MergeService) reports() ChangeReportDeps {
-	if s == nil {
-		return ChangeReportDeps{}
-	}
-	return s.Reports
-}
-
 func (s *MergeService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
@@ -349,34 +340,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 		formatter, refs = s.Reject, s.Names
 	}
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
-}
-
-func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-	for _, p := range paths {
-		add(p)
-	}
-	if len(out) > 0 {
-		return out
-	}
-	if changed, err := session.InspectOverlayChanges(ctx, &task, roots, checkpointID); err == nil {
-		for _, p := range changed {
-			add(p)
-		}
-	}
-	return out
 }
 
 func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

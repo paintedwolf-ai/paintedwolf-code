@@ -312,19 +312,6 @@ func (q *Queries) DeletePlannedRunWorkerProducerDependencies(ctx context.Context
 	return err
 }
 
-const deleteRoundlessWorker = `-- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id)
-`
-
-func (q *Queries) DeleteRoundlessWorker(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteRoundlessWorker, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
 const deleteRoundlessWorkerProducerDependencies = `-- name: DeleteRoundlessWorkerProducerDependencies :exec
 DELETE FROM worker_dependencies
 WHERE worker_id = ?1
@@ -334,15 +321,6 @@ WHERE worker_id = ?1
 
 func (q *Queries) DeleteRoundlessWorkerProducerDependencies(ctx context.Context, workerID string) error {
 	_, err := q.db.ExecContext(ctx, deleteRoundlessWorkerProducerDependencies, workerID)
-	return err
-}
-
-const deleteWorkerOperation = `-- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?
-`
-
-func (q *Queries) DeleteWorkerOperation(ctx context.Context, operationID string) error {
-	_, err := q.db.ExecContext(ctx, deleteWorkerOperation, operationID)
 	return err
 }
 
@@ -2993,7 +2971,23 @@ func (q *Queries) SetWorkerResultsAhead(ctx context.Context, arg SetWorkerResult
 const settleWorkerRoundByJob = `-- name: SettleWorkerRoundByJob :execrows
 UPDATE worker_rounds
 SET settled_at = ?1,
-    checkpoint_id = CAST(?2 AS TEXT),
+    checkpoint_id = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN NULL
+        ELSE CAST(?2 AS TEXT)
+    END,
+    legacy_folder_holders = CASE
+        WHEN CAST(?2 AS TEXT) = '' AND EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_baseline_id, '') != ''
+        ) THEN (
+            SELECT COUNT(*) FROM worker_jobs other
+            WHERE other.workspace_relpath = NULLIF((SELECT workspace_relpath FROM worker_jobs WHERE id = worker_rounds.job_id), '')
+        )
+        ELSE NULL
+    END,
     next_round = ?3,
     next_refused = ?4
 WHERE job_id = ?5 AND settled_at IS NULL

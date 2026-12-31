@@ -18,7 +18,7 @@ func FindEvidenceSurvey(args map[string]any, content string) bool {
 		return false
 	}
 	var wire findWireResponse
-	if err := json.Unmarshal([]byte(stripToolHostSuffix(content)), &wire); err != nil {
+	if err := json.Unmarshal([]byte(content), &wire); err != nil {
 		return ActiveBinding().IsSurveyKind("find")
 	}
 	if len(wire.Results) > 0 {

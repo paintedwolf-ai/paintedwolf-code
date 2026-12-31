@@ -98,13 +98,6 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 		ID: "pass-part", CanonicalPath: canonicalPath, Scanners: []string{"opengrep", "gitleaks"},
 		Trigger: api.ScanTriggerManual, RequestedAt: t0.Add(time.Minute), RequiredRoots: reqRoots, StartOrder: 2,
 	}))
-	for _, link := range []struct{ passID, scanID string }{
-		{"pass-base", "scan-base"},
-		{"pass-part", "scan-part"},
-		{"pass-part", "scan-zero"},
-	} {
-		testutil.FailErr(t, "bind "+link.scanID, sqlStore.FullPasses.BindFullPassScan(ctx, link.passID, link.scanID))
-	}
 }
 
 func pruneAppScopeTestScan(t *testing.T, ctx context.Context, store *db.Store, projID, scanID string, at time.Time) {
@@ -310,7 +303,6 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 			ID: passID, CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
 			Trigger: api.ScanTriggerManual, RequestedAt: at, RequiredRoots: reqRoots, StartOrder: order,
 		}))
-		testutil.FailErr(t, "bind "+scanID, sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
 	}
 
 	ordinary := api.SecurityFinding{

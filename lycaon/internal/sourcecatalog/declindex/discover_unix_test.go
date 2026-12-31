@@ -41,7 +41,7 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 
 		mgr := NewManager(Host{})
 		files, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
-			context.Background(), osRoot, opener, nil, "sub", Scope{}, nil, nil, nil, mgr.stampOf, false,
+			context.Background(), osRoot, opener, "sub", mgr.admission(Query{}), mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
@@ -79,7 +79,7 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 
 		mgr := NewManager(Host{})
 		files, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
-			context.Background(), osRoot, opener, nil, "sub/a.go", Scope{}, nil, nil, nil, mgr.stampOf, false,
+			context.Background(), osRoot, opener, "sub/a.go", mgr.admission(Query{}), mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {
@@ -116,7 +116,7 @@ func TestDiscoverFilesFromRootFIFOReplacesFolderReturnsIncompleteWithoutBlocking
 
 		mgr := NewManager(Host{})
 		_, discErrs, incomplete, reasons, _, _, err := discoverFilesFromRoot(
-			context.Background(), osRoot, opener, nil, ".", Scope{}, nil, nil, nil, mgr.stampOf, false,
+			context.Background(), osRoot, opener, ".", mgr.admission(Query{}), mgr.stampOf, false,
 		)
 		testutil.FailErr(t, "discoverFilesFromRoot", err)
 		if !replaced {

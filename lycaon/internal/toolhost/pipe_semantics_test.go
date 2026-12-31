@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -36,19 +38,29 @@ type pipeSemanticsEnv struct {
 
 func newPipeSemanticsEnv(t *testing.T) *pipeSemanticsEnv {
 	t.Helper()
+	return newPipeSemanticsEnvWithClock(t, programtest.NewManualClock())
+}
+
+func newPipeSemanticsEnvWithClock(t *testing.T, clock commandprogram.Clock) *pipeSemanticsEnv {
+	t.Helper()
 	f := programtest.New(t, programtest.Options{})
 	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive", "jq_edit"} {
 		testutil.FailErr(t, "register "+name, f.Runtime.Registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			return "", errors.New("structured tool is not exercised")
 		}))
 	}
-	owners, err := pipeSemanticsOwnerTools(f).compose(f.Recorder)
+	// Program time stands still by default, so the outcome of heavy work never
+	// depends on runner speed: the production foreground budget, park window,
+	// and query elapsed limit apply on this clock, and no timer fires unless a
+	// test advances it.
+	f.Runtime.Clock = clock
+	cat := sourcecatalog.NewIn(t.TempDir())
+	t.Cleanup(func() { testutil.FailErr(t, "drain pipe semantics catalog", cat.Drain(context.Background())) })
+	ownerTools := pipeSemanticsOwnerTools(f)
+	ownerTools.catalog = cat
+	owners, err := ownerTools.compose(f.Recorder)
 	testutil.FailErr(t, "compose program owners", err)
 	f.Runtime.Owners = owners
-	// Program time stands still, so the outcome of heavy work never depends on
-	// runner speed: the production foreground budget and park window apply,
-	// but no timer fires unless a test advances this clock.
-	f.Runtime.Clock = programtest.NewManualClock()
 	scratchDir := t.TempDir()
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionScratchDir = scratchDir
@@ -73,6 +85,7 @@ func pipeSemanticsOwnerTools(f *programtest.Fixture) programOwnerTools {
 		},
 		git:      &git.Manager{},
 		registry: f.Runtime.Registry,
+		clock:    f.Runtime.Clock,
 	}
 }
 

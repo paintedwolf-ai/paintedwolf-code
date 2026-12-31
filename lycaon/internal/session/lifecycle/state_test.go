@@ -32,8 +32,9 @@ func TestCancellationSourcePreservesAttributionAndJoinedFailures(t *testing.T) {
 }
 
 func TestStopAdmissionIsLinearizedPerSessionTree(t *testing.T) {
-	mgr := &State{}
+	mgr := New(nil)
 	first, second := "first", "second"
+	mgr.Know(first, first)
 
 	admitted := make(chan struct{})
 	release := make(chan struct{})
@@ -89,13 +90,15 @@ func (s treeSessions) Get(_ context.Context, id string) (*api.Session, error) {
 
 func TestChildAdmissionAndTurnTokensShareTheirRootStop(t *testing.T) {
 	gate := New(treeSessions{
-		"root": {ID: "root"}, "child": {ID: "child", ParentSessionID: "root"},
-		"grandchild": {ID: "grandchild", ParentSessionID: "child"}, "other": {ID: "other"},
+		"root": {ID: "root"}, "child": {ID: "child", ParentSessionID: "root", RootSessionID: "root"},
+		"grandchild": {ID: "grandchild", ParentSessionID: "child", RootSessionID: "root"}, "other": {ID: "other"},
 	})
 	token, err := gate.Capture(t.Context(), "grandchild")
 	testutil.FailErr(t, "capture child turn", err)
 	flight, leader := gate.Begin("root")
-	if !leader || !gate.InProgress(t.Context(), "grandchild") || gate.MayDrain(token) {
+	stopping, err := gate.InProgress(t.Context(), "grandchild")
+	testutil.FailErr(t, "ask for the stop", err)
+	if !leader || !stopping || gate.MayDrain(token) {
 		t.Fatal("root stop did not invalidate its child turn")
 	}
 	if err := gate.WithSessionTreeAdmission(t.Context(), "child", func() error { t.Fatal("child admitted during root stop"); return nil }); !errors.Is(err, ErrStopping) {

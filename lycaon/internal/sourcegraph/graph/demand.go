@@ -32,7 +32,14 @@ func closure(tables []string) demand {
 func (d demand) calls() bool {
 	return d["edges"] || d["refs"] || d["calls"] || d["unresolved_calls"] || d["call_candidates"] || d["arguments"]
 }
-func (d demand) bindings() bool { return d.calls() || d["parameters"] || d["returns"] || d["imports"] }
+func (d demand) bindings() bool {
+	return d.calls() || d["parameters"] || d["returns"] || d["imports"] || d["exports"]
+}
+
+// syntax reports whether any relation needs source files parsed.
+func (d demand) syntax() bool {
+	return slices.ContainsFunc(syntactic, func(rel string) bool { return d[rel] })
+}
 
 func (a *analysis) emit(name string, row ...any) {
 	if !a.request[name] {
@@ -41,21 +48,20 @@ func (a *analysis) emit(name string, row ...any) {
 	a.rows.add(name, row...)
 }
 
+func (d demand) jsonPointers(u *unit) bool {
+	return u.file.Lang == "json" && (d["nodes"] || d["edges"])
+}
+
 // Budget the requested projection, independent of the retained CST charge.
 // A calls-only query never reserves output for all nodes or all edges.
 func (d demand) estimate(u *unit) int64 {
 	n := int64(len(u.nodes))
 	projected := int64(4096) + n*112 + int64(len(u.decls))*512
-	if d[packageRelation] {
-		if _, ok := packageProviders[u.file.Lang]; ok {
-			projected += n*640 + u.file.Size*4
-		}
-	}
 	if d["nodes"] {
 		projected += n * 320
-		if u.file.Lang == "json" {
-			projected += int64(pointerQuota(u))
-		}
+	}
+	if d.jsonPointers(u) {
+		projected += int64(pointerQuota(u))
 	}
 	if d["edges"] {
 		projected += n * 560
@@ -68,7 +74,7 @@ func (d demand) estimate(u *unit) int64 {
 				projected += 1536
 			case assignment(node.Kind):
 				projected += 256
-			case provider.function(node.Kind) || provider.container(node.Kind):
+			case provider.function(node.Kind) || holds(u.file.Lang, node.Kind):
 				projected += 512
 			}
 		}
