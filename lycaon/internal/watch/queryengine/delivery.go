@@ -61,7 +61,11 @@ func (d *deliveries) offerOne(ctx context.Context, sub *Subscription, env Delive
 	if withdrawn {
 		return d.withdraw(ctx, env)
 	}
-	prepared, offer, err := d.prepare(ctx, sub, env)
+	prepared, end, offer, err := d.prepare(ctx, sub, env)
+	if end != nil {
+		// The reader learns of the end after the fire that came before it.
+		defer d.offer(ctx, sub, *end)
+	}
 	if errors.Is(err, ErrAuthorityRevoked) {
 		prepared, offer, err = d.withholdRevoked(ctx, sub, env, statementEnd(err))
 	}
@@ -78,35 +82,36 @@ func (d *deliveries) offerOne(ctx context.Context, sub *Subscription, env Delive
 
 // prepare rechecks authority and visibility before a fire is offered
 // and loads its rows. It returns false when an evaluation under the narrower
-// visibility replaces the fire.
-func (d *deliveries) prepare(ctx context.Context, sub *Subscription, env DeliveryEnvelope) (DeliveryEnvelope, bool, error) {
+// visibility replaces the fire, and the notice of an end that it stored.
+func (d *deliveries) prepare(ctx context.Context, sub *Subscription, env DeliveryEnvelope) (prepared DeliveryEnvelope, end *DeliveryEnvelope, offer bool, err error) {
 	if env.Reason == DeliveryTerminal {
-		return env, true, nil
+		return env, end, true, nil
 	}
 	route, err := d.authority.route(ctx, sub)
 	if err != nil {
-		return env, false, err
+		return env, end, false, err
 	}
 	if _, err := d.authority.readmit(ctx, route, sub.Request); err != nil {
 		if !errors.Is(err, errInvalidStatement) {
-			return env, false, err
+			return env, end, false, err
 		}
-		if err := d.endAndOffer(ctx, sub, TerminalSQLError); err != nil {
-			return env, false, err
+		if end, err = d.storeEnd(ctx, sub, TerminalSQLError); err != nil {
+			return env, end, false, err
 		}
 	}
 	if env.Reason != DeliveryBasisChanged {
 		if env.VisibilityFingerprint == "" || route.VisibilityFingerprint == "" {
-			return env, false, ErrAuthorityRevoked
+			return env, end, false, ErrAuthorityRevoked
 		}
 		if route.VisibilityFingerprint != env.VisibilityFingerprint {
-			return d.withholdNarrowed(ctx, sub, env, route)
+			env, offer, err := d.withholdNarrowed(ctx, sub, env, route)
+			return env, end, offer, err
 		}
 	}
 	if err := loadRetainedRows(ctx, d.retained, &env); err != nil {
-		return env, false, err
+		return env, end, false, err
 	}
-	return env, true, nil
+	return env, end, true, nil
 }
 
 // withholdNarrowed keeps back a fire captured under another visibility. A live

@@ -30,12 +30,15 @@ type fireFixture struct {
 	arbiter *SQLDeliveryArbiter
 	// down makes the arbiter refuse, as a host that stops before it offers.
 	down bool
+	// offered holds the reasons of the fires offered since the last start.
+	offered []DeliveryReason
 }
 
 func (f *fireFixture) Present(ctx context.Context, id string, env DeliveryEnvelope) error {
 	if f.down {
 		return errors.New("host stopped")
 	}
+	f.offered = append(f.offered, env.Reason)
 	return f.arbiter.Present(ctx, id, env)
 }
 
@@ -73,6 +76,7 @@ func newFireFixture(t *testing.T) *fireFixture {
 // start replaces the engine and the arbiter, as a restarted host does.
 func (f *fireFixture) start(t *testing.T) {
 	t.Helper()
+	f.offered = nil
 	database := f.sessions.DB()
 	retained := NewSQLRetainedBodyStore(database, watch.RealClock{}, unscreened)
 	position := func() PositionVector {
@@ -200,6 +204,51 @@ func TestAReservedFireBelongsToOneWait(t *testing.T) {
 	}
 }
 
+// A fire that cannot be given yet keeps its place before the later ones.
+func TestAFireThatCannotBeGivenYetHoldsUpTheLaterOnes(t *testing.T) {
+	for _, tc := range []struct {
+		name, hinder, clear string
+		want                error
+	}{
+		{"captured under another visibility", `visibility_fingerprint = 'other'`, `visibility_fingerprint = 'wide'`, ErrVisibilityChanged},
+		{"not offered", `offered_at = NULL`, `offered_at = created_at`, nil},
+		{"looked at", "", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFireFixture(t)
+			f.fire(t, "f1", true)
+			f.fire(t, "f2", true)
+			var first DeliveryEnvelope
+			testutil.FailErr(t, "read first fire", f.sessions.DB().QueryRowContext(t.Context(),
+				`SELECT presentation_id, handle, session_id FROM watch_query_deliveries ORDER BY id LIMIT 1`).Scan(&first.PresentationID, &first.Handle, &first.RecipientSessionID))
+			change := func(set string) {
+				t.Helper()
+				_, err := f.sessions.DB().ExecContext(t.Context(), `UPDATE watch_query_deliveries SET `+set+` WHERE presentation_id = ?`, first.PresentationID)
+				testutil.FailErr(t, "change first fire", err)
+			}
+			free := func() { change(tc.clear) }
+			if tc.hinder == "" {
+				release, ok := f.arbiter.Hold(t.Context(), first)
+				if !ok {
+					t.Fatal("the first fire is held already")
+				}
+				free = release
+			} else {
+				change(tc.hinder)
+			}
+			if fire, ok, err := f.arbiter.Reserve(t.Context(), "w_watch", f.route); ok || !errors.Is(err, tc.want) {
+				t.Fatalf("reserved %+v, %v", fire.Envelope, err)
+			}
+			free()
+			for _, want := range []string{"f1", "f2"} {
+				if _, id := f.reserve(t, "wide"); id != want {
+					t.Fatalf("reserved %q, want %q", id, want)
+				}
+			}
+		})
+	}
+}
+
 // A narrower reader is refused without using the fire up.
 func TestAFireOutlivesARefusedReader(t *testing.T) {
 	f := newFireFixture(t)
@@ -304,6 +353,9 @@ func TestAStoredQuestionEndsTheSameWayWhereverItsReaderFindsTheChange(t *testing
 				switch first {
 				case "delivery":
 					f.engine.deliveries.retry(ctx, "watch")
+					if tc.want == TerminalSQLError && !slices.Equal(f.offered, []DeliveryReason{DeliverySatisfied, DeliveryTerminal}) {
+						t.Fatalf("offered %v, want the end after the fire", f.offered)
+					}
 				case "restart":
 					f.start(t)
 				case "evaluation":

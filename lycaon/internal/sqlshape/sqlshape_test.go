@@ -431,6 +431,21 @@ func TestALimitOverFullSQLNeedsATotalOrder(t *testing.T) {
 	}
 }
 
+// The ORDER BY that ends a compound orders all of its rows, not those of the last
+// SELECT.
+func TestTheLimitOfACompoundNeedsATotalOrder(t *testing.T) {
+	for order, total := range map[string]bool{"ORDER BY state": false, "ORDER BY state, id": true, "": false} {
+		_, ref := Analyze(
+			AnalyzeRequest{SQL: "SELECT id, state FROM scan_findings WHERE severity = 'high' UNION ALL SELECT id, state FROM scan_findings WHERE line_no > 4 " + order + " LIMIT 5", Mode: ModeChange, On: []Transition{TransitionAdded}},
+			testCatalog(),
+			AuthorizerFacts{Compiled: true, Reads: []AuthorizerRead{{Schema: "main", Relation: "scan_findings", Column: "id"}, {Schema: "main", Relation: "scan_findings", Column: "state"}}},
+		)
+		if (ref == nil) != total || ref != nil && ref.Reason != RefusalUnstableOrder {
+			t.Errorf("%q gives %+v, want total=%t", order, ref, total)
+		}
+	}
+}
+
 // A call that depends on the order of rows gives another answer when SQLite reads
 // them in another order, and a watch would tell of a change that did not happen.
 func TestFullSQLRefusesResultsThatDependOnTheRowOrder(t *testing.T) {

@@ -36,8 +36,7 @@ type serializedSubFields struct {
 // starts again with the host, so a stored one would outrank every later read.
 func countsWithinOneBoot(analysis *sqlshape.Analysis, key StoreKey) bool {
 	return analysis != nil && slices.ContainsFunc(analysis.RevisionInputs, func(input sqlshape.RevisionInput) bool {
-		return input.Contract == sqlshape.ContractObserved &&
-			key == StoreKey{Database: input.Database, Store: input.Store, Table: input.Table}
+		return input.Contract == sqlshape.ContractObserved && key == KeyOf(input)
 	})
 }
 

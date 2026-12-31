@@ -137,8 +137,18 @@ func (w *walk) named(rel string) error {
 			return w.ctx.Err()
 		}
 		if st.Mode&fs.ModeSymlink == 0 {
-			if exists, err := w.follow(part); err != nil || !exists {
+			exists, err := w.follow(part)
+			if err != nil {
 				return err
+			}
+			if !exists {
+				// It went away since, so its folder tells when it comes back.
+				if _, err := w.follow(parent); err != nil {
+					return err
+				}
+				if exists, err = w.follow(part); err != nil || !exists {
+					return err
+				}
 			}
 		}
 		if part == rel {

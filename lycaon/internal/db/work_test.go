@@ -284,6 +284,64 @@ func TestStoreRecoversAfterStatementErrors(t *testing.T) {
 	}
 }
 
+const watchedStoreTables = `
+CREATE TABLE watch_table_revisions (
+    table_name TEXT PRIMARY KEY CHECK (table_name != ''),
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+    updated_at TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TABLE watch_wake_work (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    store TEXT NOT NULL CHECK (store != ''),
+    table_name TEXT NOT NULL CHECK (table_name != ''),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    created_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE parents (id TEXT PRIMARY KEY);
+CREATE TABLE worker_jobs (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED,
+    status TEXT NOT NULL
+);
+CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`
+
+// SQLite calls no hook for the end of a transaction that wrote nothing, and the
+// next write on its connection is still one of its own.
+func TestAWriteAfterATransactionWithoutWritesIsKept(t *testing.T) {
+	for name, end := range map[string]func(*sql.Tx) error{"commit": (*sql.Tx).Commit, "rollback": (*sql.Tx).Rollback} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			hints := 0
+			database, err := openCountedWithRevisions("file:"+filepath.Join(t.TempDir(), "store.db"), nil, &WatchRevisionConfig{
+				StoreName: "main", WatchedTables: map[string]bool{"worker_jobs": true},
+				OnWakeHint: func([]WakeHintEntry) { hints++ },
+			})
+			testutil.FailErr(t, "open store", err)
+			t.Cleanup(func() { _ = database.Close() })
+			database.SetMaxOpenConns(1)
+			_, err = database.ExecContext(ctx, watchedStoreTables)
+			testutil.FailErr(t, "create tables", err)
+
+			tally := &WorkTally{}
+			tx, err := database.BeginTx(WithWorkTally(ctx, tally), &sql.TxOptions{ReadOnly: true})
+			testutil.FailErr(t, "begin", err)
+			var jobs int
+			testutil.FailErr(t, "read", tx.QueryRowContext(ctx, `SELECT count(*) FROM worker_jobs`).Scan(&jobs))
+			testutil.FailErr(t, name, end(tx))
+
+			_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs (id, status) VALUES ('job', 'pending')`)
+			testutil.FailErr(t, "write after the transaction", err)
+			testutil.FailErr(t, "read again", database.QueryRowContext(ctx, `SELECT count(*) FROM worker_jobs`).Scan(&jobs))
+			if jobs != 1 || hints != 1 {
+				t.Fatalf("%d jobs and %d hints, want 1 of each", jobs, hints)
+			}
+			if work := tally.Work(); work.Transactions != 0 || work.RowsChanged != 0 {
+				t.Fatalf("the ended transaction was charged %+v", work)
+			}
+		})
+	}
+}
+
 // Every way to write a watched table advances its revision once, in the
 // transaction that writes, and a write that is not kept advances nothing.
 func TestTransactionalWatchRevisionsAcrossAllWritePaths(t *testing.T) {
@@ -307,26 +365,7 @@ func TestTransactionalWatchRevisionsAcrossAllWritePaths(t *testing.T) {
 	database.SetMaxOpenConns(1)
 
 	ctx := t.Context()
-	_, err = database.ExecContext(ctx, `
-CREATE TABLE watch_table_revisions (
-    table_name TEXT PRIMARY KEY CHECK (table_name != ''),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    updated_at TEXT NOT NULL
-) STRICT, WITHOUT ROWID;
-CREATE TABLE watch_wake_work (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    store TEXT NOT NULL CHECK (store != ''),
-    table_name TEXT NOT NULL CHECK (table_name != ''),
-    revision INTEGER NOT NULL CHECK (revision >= 1),
-    created_at TEXT NOT NULL
-) STRICT;
-CREATE TABLE parents (id TEXT PRIMARY KEY);
-CREATE TABLE worker_jobs (
-    id TEXT PRIMARY KEY,
-    parent_id TEXT REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED,
-    status TEXT NOT NULL
-);
-CREATE TABLE unwatched_table (id TEXT PRIMARY KEY);`)
+	_, err = database.ExecContext(ctx, watchedStoreTables)
 	testutil.FailErr(t, "create tables", err)
 
 	// 1. Rolled-back explicit transaction discards revision, wake work, and hint.

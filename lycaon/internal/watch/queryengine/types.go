@@ -42,6 +42,11 @@ type StoreKey struct {
 	Table    string `json:"table,omitempty"`
 }
 
+// KeyOf returns the entry in a position vector of what an input reads.
+func KeyOf(input sqlshape.RevisionInput) StoreKey {
+	return StoreKey{Root: input.Root, Database: input.Database, Store: input.Store, Table: input.Table}
+}
+
 // PositionVector holds the revision of every store/table in a read set.
 type PositionVector struct {
 	Entries map[StoreKey]int64 `json:"entries"`

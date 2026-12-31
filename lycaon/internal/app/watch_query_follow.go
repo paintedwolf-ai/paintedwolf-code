@@ -30,7 +30,7 @@ func (f *followedPaths) begin(ctx context.Context, sub *queryengine.Subscription
 	var parts []observedStore
 	for _, input := range sub.Analysis.RevisionInputs {
 		if input.Store == namedFilesStore {
-			parts = append(parts, observedPart(storeKeyOf(input), sub.Route))
+			parts = append(parts, observedPart(queryengine.KeyOf(input), sub.Route))
 		}
 	}
 	if len(parts) == 0 {
@@ -73,8 +73,4 @@ func (f *followedPaths) release(live func(watchID string) bool) {
 			delete(f.sets, id)
 		}
 	}
-}
-
-func storeKeyOf(input sqlshape.RevisionInput) queryengine.StoreKey {
-	return queryengine.StoreKey{Database: input.Database, Root: input.Root, Store: input.Store, Table: input.Table}
 }
