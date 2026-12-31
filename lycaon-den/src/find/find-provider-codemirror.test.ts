@@ -112,12 +112,13 @@ describe("find-provider-codemirror", () => {
   });
 
   it("refuses replace-all when matching reaches the shared cap", () => {
-    const view = mountDoc(Array(FIND_MATCH_COUNT_CAP + 1).fill("x").join(" "));
+    const initial = Array(FIND_MATCH_COUNT_CAP + 1).fill("x").join(" ");
+    const view = mountDoc(initial);
     const provider = createCodeMirrorFindProvider({ getView: () => view });
     provider.setQuery("x", { caseSensitive: false });
 
     expect(provider.replaceAll("y")).toEqual({ replaced: 0, capped: true });
-    expect(view.state.doc.toString()).toContain("x");
+    expect(view.state.doc.toString()).toBe(initial);
     view.destroy();
   });
 
