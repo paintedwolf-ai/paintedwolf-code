@@ -148,9 +148,12 @@ func TestClosingLastOutsideTabReleasesInSeparateTransactions(t *testing.T) {
 	// Seed 300 unreferenced outside files (> outsideFileReleaseBatch=256) so
 	// batched release requires multiple separate transactions.
 	const now = "2026-12-06T00:00:00Z"
+	var rootDirID string
+	err = f.store.db.QueryRowContext(ctx, `SELECT id FROM source_directories WHERE project_id = ? AND root_id = ? AND parent_id IS NULL`, p.ID, rootID).Scan(&rootDirID)
+	testutil.FailErr(t, "query outside root dir", err)
 	_, err = f.store.db.ExecContext(ctx, `
 		INSERT OR IGNORE INTO source_directories (id, project_id, root_id, parent_id, name, present, ordinal, observed_ts)
-		VALUES ('extra-outside-dir', ?, ?, NULL, 'extra-outside-dir', 1, 0, ?)`, p.ID, rootID, now)
+		VALUES ('extra-outside-dir', ?, ?, ?, 'extra-outside-dir', 1, 0, ?)`, p.ID, rootID, rootDirID, now)
 	testutil.FailErr(t, "insert outside dir", err)
 	seedTx, err := f.store.db.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin seed tx", err)

@@ -67,14 +67,14 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 
 	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       metaSvc,
-		ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
-		ProjectChat:      func(context.Context, *api.Session) bool { return projectBelongs },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return projectBelongs, nil },
 	})
 
 	loop := NewPromptLoop(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy:           policyEngine,
-			ProjectRootCount: func(context.Context, *api.Session) int { return rootCount },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return rootCount, nil },
 			LiveResources: func(context.Context, string) toolcontract.ResourcePresence {
 				return toolcontract.ResourcePresence{Watches: activeWatches > 0}
 			},
@@ -96,7 +96,8 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 			waitAddressableOnBase := basePlan.Addressable("wait")
 
 			listCtx := toolpolicy.WithCoordinatorSurface(t.Context(), surfaceID)
-			all := policyEngine.ListForPrompt(listCtx, sess, prompts.CoordinatorProfileID)
+			all, err := policyEngine.ListForPrompt(listCtx, sess, prompts.CoordinatorProfileID)
+			testutil.FailErr(t, "list tools", err)
 			compiled := loop.Context.compileRuntimeToolPlanForSurface(listCtx, newOfferSelection(), basePlan, surfaceID, api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, basePlan.Immediate("request_tools"), sess)
 			compiled = filterToolPlanForRootCount(compiled, rootCount)
 			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, surfaceID, all, nil, nil, nil)
@@ -149,7 +150,8 @@ func TestCoordinatorSurfacesWatchPlacementAndPromotionMatrix(t *testing.T) {
 	sess := &api.Session{ID: "sess-draft", ProjectID: "draft-proj", Posture: api.SessionPostureBuild}
 	basePlan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 	testutil.FailErr(t, "CompileToolPlan rootless", err)
-	all := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
+	all, err := policyEngine.ListForPrompt(toolpolicy.WithCoordinatorSurface(t.Context(), "implement_investigate"), sess, prompts.CoordinatorProfileID)
+	testutil.FailErr(t, "list tools", err)
 	compiled := filterToolPlanForRootCount(loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), basePlan, "implement_investigate", api.CoordinatorRunContext{}, all, nil, tools.MCPToolPlan{}, true, sess), 0)
 	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), compiled, "implement_investigate", all, nil, nil, nil)
 
@@ -191,8 +193,8 @@ func TestWorkerProfilesWatchPruningAndIneligibleProfile(t *testing.T) {
 	var activeWatches bool
 	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		ToolLister:       metaSvc,
-		ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
-		ProjectChat:      func(context.Context, *api.Session) bool { return true },
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
+		ProjectChat:      func(context.Context, *api.Session) (bool, error) { return true, nil },
 	})
 	loop := NewPromptLoop(PromptLoopDeps{
 		Context: ContextDeps{

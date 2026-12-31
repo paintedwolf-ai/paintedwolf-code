@@ -19,14 +19,14 @@ type comparisonFixture struct {
 	incomplete bool
 }
 
-func (c comparisonFixture) Files(ctx context.Context) ([]graph.File, error) {
-	files, err := c.leased.Files(ctx)
+func (c comparisonFixture) Files(ctx context.Context, reads graph.Reads) ([]graph.File, error) {
+	files, err := c.leased.Files(ctx, reads)
 	if c.incomplete {
 		return files, graph.ErrInventoryPartial
 	}
 	return files, err
 }
-func (h historyFixture) Base(context.Context) (graph.View, error) {
+func (h historyFixture) Base(_ context.Context, _ graph.Reads) (graph.View, error) {
 	h.command.baseReads++
 	if h.command.base == nil {
 		return nil, errors.New("no authorized comparison")
@@ -48,8 +48,8 @@ func TestRevisionEvidenceThroughCommand(t *testing.T) {
 	if got := c.query(t, delta, 0); got != "" || c.parses.Load() != 1 {
 		t.Fatalf("identity: %q, parses %d", got, c.parses.Load())
 	}
-	if got := c.query(t, "SELECT count(*),sum(before_id=after_id) FROM definition_pairs;", 0); got != "2|0\n" {
-		t.Fatalf("cross-generation identity: %q", got)
+	if got := c.query(t, "SELECT count(*),sum(before_id=after_id) FROM definition_pairs;", 0); got != "2|2\n" {
+		t.Fatalf("unchanged file lost identity: %q", got)
 	}
 	w["shop.py"] = "def helper(): return 8\ndef run(): return helper() + helper()\n"
 	const affected = "SELECT x.name,n.kind,n.line,n.col,v.role FROM changes x JOIN changed_values v USING(change_id) JOIN nodes n ON n.id=v.value_id;"
@@ -219,8 +219,10 @@ func TestRepeatedNamesNeedExactUnchangedInput(t *testing.T) {
 	if got := c.query(t, delta, 0); got != "modified|other.helper\n" {
 		t.Fatalf("identical overloads became changes: %q", got)
 	}
-	if got := c.query(t, "SELECT count(DISTINCT before_id),count(DISTINCT after_id),sum(before_id=after_id) FROM definition_pairs;", 0); got != "3|3|0\n" {
-		t.Fatalf("missing pairs or reused identity %q", got)
+	const identities = `SELECT d.path,count(DISTINCT p.before_id),count(DISTINCT p.after_id),sum(p.before_id=p.after_id)
+FROM definition_pairs p JOIN definitions d ON d.id=p.after_id GROUP BY d.path ORDER BY d.path;`
+	if got := c.query(t, identities, 0); got != "other.py|1|1|0\nversions.py|2|2|2\n" {
+		t.Fatalf("only the unchanged overloads should keep their identity: %q", got)
 	}
 	w["other.py"] = c.base["other.py"]
 	if got := c.query(t, delta, 0); got != "" {
@@ -229,5 +231,49 @@ func TestRepeatedNamesNeedExactUnchangedInput(t *testing.T) {
 	w["versions.py"] = "def handle(): return 2\ndef handle(): return 1\n"
 	if got := c.query(t, "SELECT count(*),sum(before_id IS NULL),sum(after_id IS NULL) FROM changes WHERE kind='uncertain';", 3); got != "4|2|2\n" {
 		t.Fatalf("guessed overload mapping: %q", got)
+	}
+}
+
+// Callers of callers are reached through the live calls, and through the
+// calls of the compared version when the changed function is gone.
+func TestIndirectCallersOfAChangedFunction(t *testing.T) {
+	t.Parallel()
+	const src = `def helper(): return 7
+def middle(n): return helper() + (top(n - 1) if n else 0)
+def top(n): return middle(n)
+def aside(): return 1
+`
+	w := workspace{"shop.py": strings.Replace(src, "7", "8", 1)}
+	c := managed(t, w)
+	c.base = workspace{"shop.py": src}
+	const live = `WITH RECURSIVE reach(id) AS (
+  SELECT after_id FROM changes WHERE kind='modified'
+  UNION
+  SELECT c.caller_id FROM calls c JOIN reach r ON c.callee_id=r.id)
+ SELECT d.qualified_name FROM reach r JOIN definitions d USING(id) ORDER BY 1;`
+	if got := c.query(t, live, 0); got != "shop.helper\nshop.middle\nshop.top\n" {
+		t.Errorf("live callers %q", got)
+	}
+	w["shop.py"] = strings.Replace(src, "def helper(): return 7\n", "", 1)
+	const former = `WITH RECURSIVE reach(id) AS (
+  SELECT before_id FROM changes WHERE kind='removed'
+  UNION
+  SELECT c.caller_id FROM base_calls c JOIN reach r ON c.callee_id=r.id)
+ SELECT d.qualified_name FROM reach r JOIN definition_pairs p ON p.before_id=r.id JOIN definitions d ON d.id=p.after_id ORDER BY 1;`
+	if got := c.query(t, former, 0); got != "shop.middle\nshop.top\n" {
+		t.Errorf("callers of the removed function %q", got)
+	}
+}
+
+func TestChangedValueReachesWhatItsWriteAffects(t *testing.T) {
+	t.Parallel()
+	const src = "def save(box):\n    box.total = 1\n    count = 5\n"
+	c := managed(t, workspace{"shop.py": strings.Replace(src, "1", "2", 1)})
+	c.base = workspace{"shop.py": src}
+	const observed = `SELECT x.role,n.line,n.col,d.certainty FROM changed_values x
+ JOIN dependencies d ON d.producer_id=x.value_id AND d.kind='effect'
+ JOIN nodes n ON n.id=d.consumer_id;`
+	if got := c.query(t, observed, 3); got != "write|2|5|possible\n" {
+		t.Errorf("the changed write affects %q", got)
 	}
 }

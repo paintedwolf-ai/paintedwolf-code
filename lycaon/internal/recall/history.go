@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/lycaon/lycaon/internal/db"
 )
 
 const historyBodyRunes = 4096
@@ -87,13 +85,7 @@ func (s *Service) history(ctx context.Context, req Request) (*Result, error) {
 	}
 	coordinates := *req.History
 	h := &coordinates
-	var tx *sql.Tx
-	var err error
-	if reader, ok := s.db.(db.ReadHandle); ok {
-		tx, err = reader.BeginReadTx(ctx)
-	} else {
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	}
+	tx, err := s.db.BeginReadTx(ctx)
 	if err != nil {
 		return nil, err
 	}

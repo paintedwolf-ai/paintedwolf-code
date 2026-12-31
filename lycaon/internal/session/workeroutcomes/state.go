@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -42,7 +43,7 @@ type VerificationFacts interface {
 	SourceVerifyCommand(context.Context, string) string
 }
 type WorkspacePath interface {
-	SettingsPath(context.Context, *api.Session) string
+	SettingsPath(context.Context, *api.Session) (string, error)
 }
 
 type StateSessions interface {
@@ -127,7 +128,7 @@ func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, hi
 func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, history []api.Message) AffordanceScope {
 	var scope AffordanceScope
 	if m.progress != nil {
-		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		rootID := sessiontree.Root(sess)
 		if strings.TrimSpace(rootID) == "" {
 			rootID = sess.ID
 		}
@@ -291,7 +292,6 @@ func ParentSessionWorkerCycleIdle(
 type SessionReading struct {
 	State       surface.ImplementSessionState
 	Parent      ParentReading
-	ParentErr   error
 	Progress    progress.Snapshot
 	ProgressErr error
 }
@@ -374,20 +374,15 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session) SessionReading {
 	state := surface.ImplementSessionState{}
 	reading := ParentReading{Known: true}
-	var readErr error
 	if m.workerEnabled || m.workers != nil || m.workerFacts.Records != nil {
-		reading, readErr = m.ReadParent(ctx, sess)
-		if readErr != nil || !reading.Known {
-			state.WorkerReadUnknown = true
+		if reading, state.WorkersUnread = m.ReadParent(ctx, sess); state.WorkersUnread != nil {
 			kind := ReadUnknownNone
-			if uerr, ok := IsReadUnknown(readErr); ok {
+			if uerr, ok := IsReadUnknown(state.WorkersUnread); ok {
 				kind = uerr.Kind
-			} else if reading.Unknown != nil {
-				kind = reading.Unknown.Kind
 			}
 			workerCycleLog.Warn("parent worker reading failed",
-				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", readErr)
-			return SessionReading{State: state, Parent: reading, ParentErr: readErr}
+				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", state.WorkersUnread)
+			return SessionReading{State: state, Parent: reading}
 		}
 		state.WorkerGeneration = reading.Generation
 		work := reading.Work()
@@ -418,7 +413,7 @@ func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session) S
 			state.WorkersDelivered = n
 		}
 	}
-	return SessionReading{State: state, Parent: reading, ParentErr: readErr}
+	return SessionReading{State: state, Parent: reading}
 }
 
 // ShouldNudge decides whether a terminal job wakes coordination.
@@ -517,7 +512,10 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	}
 	state := m.readWorkerSessionState(ctx, sess).State
 	if m.workflows != nil {
-		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
+		vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
+		if err != nil {
+			state.WorkflowUnread = err
+		} else {
 			b := batch.Read(vars)
 			state.BatchPhase = b.Phase
 			state.BatchSeq = b.Seq
@@ -538,16 +536,18 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	if m == nil || sess == nil {
 		reading, err := m.ReadParent(ctx, sess)
 		return SessionReading{
-			State:     surface.ImplementSessionState{WorkerReadUnknown: err != nil || !reading.Known},
-			Parent:    reading,
-			ParentErr: err,
+			State:  surface.ImplementSessionState{WorkersUnread: err},
+			Parent: reading,
 		}
 	}
 	workerReading := m.readWorkerSessionState(ctx, sess)
 	state := workerReading.State
-	reading, readErr := workerReading.Parent, workerReading.ParentErr
+	reading := workerReading.Parent
 	if m.workflows != nil {
-		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
+		vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID)
+		if err != nil {
+			state.WorkflowUnread = err
+		} else {
 			b := batch.Read(vars)
 			state.BatchPhase = b.Phase
 			state.BatchSeq = b.Seq
@@ -557,7 +557,7 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	var progressSnapshot progress.Snapshot
 	var progressErr error
 	if m.progress != nil {
-		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		rootID := sessiontree.Root(sess)
 		snapshot, err := m.progress.Snapshot(ctx, rootID)
 		if err != nil {
 			progressErr = err
@@ -584,7 +584,12 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			state.WrapupGatesLoaded = true
 			state.VerifyUnverified = verifyUnverified
 			if m.verification != nil && m.workspace != nil {
-				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))
+				dir, err := m.workspace.SettingsPath(ctx, sess)
+				if err != nil {
+					state.WrapupGatesLoaded = false
+					return SessionReading{State: state, Parent: reading, Progress: progressSnapshot, ProgressErr: errors.Join(progressErr, err)}
+				}
+				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, dir))
 			}
 			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, reading, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
 			state.OpenRepairSinceUserIntent = OpenRepair(reading, verifyRepair)
@@ -595,7 +600,6 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 	return SessionReading{
 		State:       state,
 		Parent:      reading,
-		ParentErr:   readErr,
 		Progress:    progressSnapshot,
 		ProgressErr: progressErr,
 	}

@@ -65,8 +65,8 @@ func (s *softStopSequenceLLM) Stream(ctx context.Context, req modelcall.Completi
 
 type softStopToolPolicy struct{}
 
-func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}
+func (softStopToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "read"}, {Name: "task"}}, nil
 }
 
 func (softStopToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -389,7 +389,9 @@ func TestContextOverflow400TriggersCompactionAndOneRetry(t *testing.T) {
 	if observedWindow != 32768 {
 		t.Fatalf("observedWindow=%d; want 32768", observedWindow)
 	}
-	if cfg, ok := loop.Model.effectiveCompactionConfig(t.Context(), sess); !ok || cfg.ModelContextWindow != staticCompactionConfig(t.Context(), sess).ModelContextWindow {
+	want, err := staticCompactionConfig(t.Context(), sess)
+	testutil.FailErr(t, "read initial context window", err)
+	if cfg, ok := loop.Model.effectiveCompactionConfig(t.Context(), sess); !ok || cfg.ModelContextWindow != want.ModelContextWindow {
 		t.Fatal("one response changed the session's configured compaction window")
 	}
 	if len(observedPrompts) != 2 || observedPrompts[0] != 33442 || observedPrompts[1] != 4096 {

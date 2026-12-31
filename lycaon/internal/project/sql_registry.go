@@ -25,9 +25,7 @@ type SQLRegistry struct {
 	rootsChangedObserver RootsChangedObserver
 	folders              folderLocks
 	databases            databaseNames
-	retiredMu            sync.Mutex // guards rootHistory and retiredVars
-	rootHistory          *projectroot.History
-	retiredVars          map[string]map[string]struct{}
+	retired              retiredVariableSet
 	// promotionOutcomes maps a project ID to its PromotionOutcome.
 	promotionOutcomes sync.Map
 	// leftoverDraftFn overrides leftoverDraft inspection in tests.
@@ -41,30 +39,28 @@ func (r *SQLRegistry) inspectLeftoverDraft(ctx context.Context, p *Project) (str
 	return leftoverDraft(ctx, p)
 }
 
-// SetRootHistory binds the engine's in-memory root history so new attaches and
-// renames never reuse a folder variable name retired in this engine run.
-func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
-	if r == nil {
-		return
-	}
-	r.retiredMu.Lock()
-	r.rootHistory = history
-	r.retiredMu.Unlock()
+// retiredVariableSet tracks folder variable names retired by committed
+// registry mutations alongside the engine's in-memory root history.
+type retiredVariableSet struct {
+	mu      sync.Mutex
+	history *projectroot.History
+	vars    map[string]map[string]struct{}
 }
 
-// retiredVariables returns the union of variables retired by committed
-// registry mutations and any recorded in rootHistory for projectID.
-func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
-	if r == nil {
-		return nil
-	}
-	r.retiredMu.Lock()
-	defer r.retiredMu.Unlock()
+func (s *retiredVariableSet) setHistory(history *projectroot.History) {
+	s.mu.Lock()
+	s.history = history
+	s.mu.Unlock()
+}
+
+func (s *retiredVariableSet) forProject(projectID string) map[string]struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var out map[string]struct{}
-	if r.rootHistory != nil {
-		out = r.rootHistory.RetiredVariables(projectID)
+	if s.history != nil {
+		out = s.history.RetiredVariables(projectID)
 	}
-	if local := r.retiredVars[projectID]; len(local) > 0 {
+	if local := s.vars[projectID]; len(local) > 0 {
 		if out == nil {
 			out = make(map[string]struct{}, len(local))
 		}
@@ -75,24 +71,30 @@ func (r *SQLRegistry) retiredVariables(projectID string) map[string]struct{} {
 	return out
 }
 
-// recordRetiredVariable records name as retired for projectID after a
-// root detach, rename, or promotion transaction has committed.
-// Caller must hold the project's folder lock.
-func (r *SQLRegistry) recordRetiredVariable(projectID, name string) {
-	if r == nil || projectID == "" || name == "" {
+func (s *retiredVariableSet) record(projectID, name string) {
+	if projectID == "" || name == "" {
 		return
 	}
-	r.retiredMu.Lock()
-	defer r.retiredMu.Unlock()
-	if r.retiredVars == nil {
-		r.retiredVars = map[string]map[string]struct{}{}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.vars == nil {
+		s.vars = map[string]map[string]struct{}{}
 	}
-	set := r.retiredVars[projectID]
+	set := s.vars[projectID]
 	if set == nil {
 		set = map[string]struct{}{}
-		r.retiredVars[projectID] = set
+		s.vars[projectID] = set
 	}
 	set[name] = struct{}{}
+}
+
+// SetRootHistory binds the engine's in-memory root history so new attaches and
+// renames never reuse a folder variable name retired in this engine run.
+func (r *SQLRegistry) SetRootHistory(history *projectroot.History) {
+	if r == nil {
+		return
+	}
+	r.retired.setHistory(history)
 }
 
 func NewSQLRegistry(database db.Handle) *SQLRegistry {

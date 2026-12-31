@@ -59,7 +59,10 @@ func (m *Capture) SealPromptCheckpoint(ctx context.Context, sessionID, anchorMes
 	if store == nil {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return err
+	}
 	return m.Capture.Open(ctx, store, rootID, anchorMessageID)
 }
 
@@ -75,7 +78,11 @@ func (m *Capture) RecordPrimaryMutation(ctx context.Context, sessionID, projectR
 	if sessionID == "" || relPath == "" {
 		return
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "cannot identify the chat for a rewind checkpoint", "session_id", sessionID, "error", err)
+		return
+	}
 	store, err := m.ForSession(ctx, sessionID)
 	if err != nil || store == nil {
 		return
@@ -113,7 +120,11 @@ func (m *Capture) RecordBlueprintBinding(ctx context.Context, sessionID, path st
 	if sessionID == "" || path == "" {
 		return
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		slog.ErrorContext(ctx, "cannot identify the chat for a rewind checkpoint", "session_id", sessionID, "error", err)
+		return
+	}
 	store, err := m.ForSession(ctx, sessionID)
 	if err != nil || store == nil {
 		return

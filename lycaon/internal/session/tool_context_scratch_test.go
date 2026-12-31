@@ -310,7 +310,11 @@ func TestToolContextUserTurnTracksSessionCurrentTurn(t *testing.T) {
 		if tctx.Source.SourceWorkspaceKind != api.SourceWorkspaceKindProject {
 			t.Fatalf("%s: workspace kind = %q, want project", step, tctx.Source.SourceWorkspaceKind)
 		}
-		if tctx.Host.MaxToolSpillBytes != mgr.Limits.Effective(ctx, sess).MaxToolSpillBytes {
+		resolvedLimits, lookupErr := mgr.Limits.Effective(ctx, sess)
+		if lookupErr != nil {
+			t.Fatal(lookupErr)
+		}
+		if tctx.Host.MaxToolSpillBytes != resolvedLimits.MaxToolSpillBytes {
 			t.Fatal("tool recovery reads must use the session's spill retention bound")
 		}
 		hydrated, err := sessions.Sessions.Get(ctx, sess.ID)

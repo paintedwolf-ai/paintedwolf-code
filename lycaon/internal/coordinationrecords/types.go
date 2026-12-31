@@ -265,7 +265,7 @@ func (d Deps) topology() recordrelations.Topology {
 	}
 }
 
-func strPtr(s string) *string {
+func strPtr[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}

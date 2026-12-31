@@ -46,7 +46,9 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 			// skills_read follows the profile's skill catalog, which the explore
 			// leg test checks against the offered request; compare the rest.
 			var schema []string
-			for _, name := range wiring.SortedToolNamesFromMeta(policy.ListForPrompt(t.Context(), child, prof.ToolProfile)) {
+			listed, err := policy.ListForPrompt(t.Context(), child, prof.ToolProfile)
+			testutil.FailErr(t, "list tools", err)
+			for _, name := range wiring.SortedToolNamesFromMeta(listed) {
 				if name != "skills_read" {
 					schema = append(schema, name)
 				}
@@ -88,7 +90,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 
 // implementerLegToolsWant is the isolated implementation profile.
 var implementerLegToolsWant = []string{
-	"capture_page", "code_rewrite", "summarize", "survey_repo", "command", "command_output", "command_stop", "complete_leg", "fetch_url", "handoff_release", "handoff_release_all", "handoff_reserve", "held_result", "held_stop", "measure_page", "message_coordinator", "pack_board", "page_act", "page_close", "page_open", "page_snapshot", "python", "read_findings", "read_review", "recall", "record_finding", "render_view", "request_decision", "request_tools", "restore_version", "scan_compare", "scan_list", "scan_pack", "scan_query", "scan_summary", "secret_generate", "secret_list", "secret_revoke", "skills_read", "source_history", "terminal_close", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot", "verify", "view_image", "view_video", "wait", "watch", "watch_control", "web_search",
+	"capture_page", "code_rewrite", "summarize", "survey_repo", "command", "command_output", "complete_leg", "fetch_url", "handoff_release", "handoff_release_all", "handoff_reserve", "held_result", "held_stop", "measure_page", "message_coordinator", "pack_board", "page_act", "page_close", "page_open", "page_snapshot", "python", "read_findings", "read_review", "recall", "record_finding", "render_view", "request_decision", "request_tools", "restore_version", "scan_compare", "scan_list", "scan_pack", "scan_query", "scan_summary", "secret_generate", "secret_list", "secret_revoke", "skills_read", "source_history", "terminal_close", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot", "verify", "view_image", "view_video", "wait", "watch", "watch_control", "web_search",
 }
 
 func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
@@ -112,7 +114,9 @@ func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
 	})
 	testutil.FailErr(t, "SpawnChild", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
-	schema := wiring.SortedToolNamesFromMeta(policy.ListForPrompt(ctx, child, fixture.ProfileID))
+	listed, err := policy.ListForPrompt(ctx, child, fixture.ProfileID)
+	testutil.FailErr(t, "list tools", err)
+	schema := wiring.SortedToolNamesFromMeta(listed)
 	want := append([]string(nil), fixture.WantLegTools...)
 	sort.Strings(want)
 	if !slices.Equal(schema, want) {

@@ -76,7 +76,9 @@ func TestRunExecutesRegisteredTool(t *testing.T) {
 	var appended []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			Tools:  reg,
 			Policy: &recordingToolPolicy{},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
@@ -138,10 +140,10 @@ func TestPromptLoop_ToolMessageContainsSpecProgress(t *testing.T) {
 	var appended []api.Message
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
 				lim := settings.DefaultSessionLimits()
 				lim.MaxIterations = 2
-				return lim
+				return lim, nil
 			},
 			Tools:  reg,
 			Policy: &recordingToolPolicy{},

@@ -88,7 +88,10 @@ type OperationResult struct {
 	After         RepositoryState `json:"after"`
 	AfterObserved bool            `json:"after_observed"`
 	Paths         []string        `json:"reviewed_paths"`
-	Diagnostics   string          `json:"diagnostics,omitempty"`
+	// Changed are the reviewed work-tree files that differ from before, even when
+	// the operation failed.
+	Changed     []ChangedFile `json:"-"`
+	Diagnostics string        `json:"diagnostics,omitempty"`
 	// Stash is what a stash operation did once it was attempted.
 	Stash           StashResult `json:"-"`
 	RehearsalFailed bool        `json:"-"`
@@ -105,6 +108,14 @@ func (r OperationResult) Observation() string {
 	default:
 		return ""
 	}
+}
+
+// ChangedFile is a work-tree file after an operation. Reviewed says that it holds
+// exactly the content the operation was reviewed with, and Removed that there is
+// no file.
+type ChangedFile struct {
+	Path              string
+	Reviewed, Removed bool
 }
 
 // Effect reports what is known about whether this operation changed repository state.
@@ -137,6 +148,9 @@ func (r OperationResult) Effect() toolcontract.EffectCertainty {
 	}
 	if effect, known := r.stashEffect(); known {
 		return effect
+	}
+	if len(r.Changed) > 0 {
+		return toolcontract.EffectUnknown
 	}
 	return toolcontract.EffectNone
 }
@@ -277,6 +291,9 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result
 	if runErr != nil {
 		result.Diagnostics = runErr.Error() + "\n" + result.Diagnostics
 	}
+	var filesErr error
+	result.Changed, filesErr = observeFiles(repo.Root, p.files)
+	result.AfterObserved = false
 	result.After, err = readRepositoryState(effect, repo.Root)
 	notifyRepoChange(effect, repo.Root, repochange.HeadMoved)
 	if err != nil {
@@ -289,9 +306,12 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo, result
 			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
-		if err := p.verifyFiles(effect, repo.Root); err != nil {
+		if filesErr == nil {
+			filesErr = p.verifyIndex(effect, repo.Root)
+		}
+		if filesErr != nil {
 			result.Status = OperationFailed
-			result.Diagnostics += "\n" + err.Error()
+			result.Diagnostics += "\n" + filesErr.Error()
 		}
 	}
 	if p.request.EndBisect && result.Status.Succeeded() {

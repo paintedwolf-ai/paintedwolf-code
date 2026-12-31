@@ -158,7 +158,7 @@ func (r *IndexReader) Coverage(ctx context.Context) (IndexCoverage, error) {
 	err := r.tx.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM nodes WHERE refused<>'' AND refused<>?),
 		(SELECT count(*) FROM faults)`, string(sandbox.BoundaryLazy)).Scan(&coverage.BoundedDirectories, &coverage.FailedDirectories)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	return coverage, err
 }
 
@@ -209,6 +209,14 @@ func (w *metadataWork) next(ctx context.Context, path string) error {
 	w.release = release
 	w.remaining = metadataWorkBatch - 1
 	return nil
+}
+
+// yieldMetadata ends the current batch early, so the broker decides who goes next.
+func yieldMetadata(ctx context.Context) error {
+	if w, ok := ctx.Value(metadataWorkKey{}).(*metadataWork); ok {
+		w.remaining = 0
+	}
+	return nextMetadataEntry(ctx, "")
 }
 
 // nextMetadataEntry goes before each read of path's metadata.

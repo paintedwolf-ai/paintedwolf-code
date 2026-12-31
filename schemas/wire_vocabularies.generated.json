@@ -393,6 +393,7 @@
         "workflow_not_found",
         "workflow_not_runnable",
         "workflow_version_unavailable",
+        "workflow_phase_missing",
         "workflow_run_not_found",
         "report_not_found",
         "managed_secret_revoked",
@@ -934,6 +935,14 @@
         ]
       }
     },
+    "CapabilityGrantState": {
+      "values": [
+        "granted",
+        "requestable",
+        "denied",
+        "unsupported"
+      ]
+    },
     "CaptureQuality": {
       "values": [
         "exact",
@@ -1358,6 +1367,7 @@
         "source_changed",
         "interrupted",
         "budget_exceeded",
+        "filling",
         "already_published",
         "records_read_only",
         "records_filter_required",
@@ -1404,7 +1414,8 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling"
         ],
         "undecided": [
           "recovery",
@@ -1412,7 +1423,8 @@
           "busy",
           "source_changed",
           "interrupted",
-          "budget_exceeded"
+          "budget_exceeded",
+          "filling"
         ]
       }
     },
@@ -1780,6 +1792,14 @@
         "checkstyle"
       ]
     },
+    "GitRefKind": {
+      "values": [
+        "head",
+        "branch",
+        "remote",
+        "tag"
+      ]
+    },
     "GraphEdgeKind": {
       "values": [
         "value",
@@ -1885,6 +1905,13 @@
       "values": [
         "host_lookup_failed",
         "host_invariant_failed"
+      ]
+    },
+    "HostResourceStatus": {
+      "values": [
+        "available",
+        "unavailable",
+        "unknown"
       ]
     },
     "IndexWarmingSkipKind": {
@@ -2375,7 +2402,6 @@
         "host_secret_redaction_notice",
         "user_continuation",
         "worker_assignment",
-        "worker_continuation",
         "worker_decision_answer",
         "person_decision",
         "closeout_blocked",
@@ -2419,6 +2445,15 @@
           "retrieval"
         ]
       }
+    },
+    "MessagePartKind": {
+      "values": [
+        "text",
+        "tool_result",
+        "handle",
+        "content",
+        "tool_call"
+      ]
     },
     "MessageRole": {
       "values": [
@@ -2550,9 +2585,19 @@
       "values": [
         "preparing",
         "staged",
-        "committed"
+        "committed",
+        "abandoned"
       ],
       "groups": {
+        "unfinished": [
+          "preparing",
+          "staged",
+          "committed"
+        ],
+        "unwritten": [
+          "preparing",
+          "abandoned"
+        ],
         "written": [
           "staged",
           "committed"
@@ -2674,15 +2719,6 @@
         ]
       }
     },
-    "ResultChange": {
-      "values": [
-        "none",
-        "open",
-        "landed",
-        "rejected",
-        "shelved"
-      ]
-    },
     "ReviewedArgumentsRepresentation": {
       "values": [
         "",
@@ -2746,6 +2782,13 @@
           "secret"
         ]
       }
+    },
+    "ScanComparisonChangeKind": {
+      "values": [
+        "new",
+        "resolved",
+        "persisted"
+      ]
     },
     "ScanCoverageStatus": {
       "values": [
@@ -3486,6 +3529,35 @@
         ]
       }
     },
+    "UnresolvedCallReason": {
+      "values": [
+        "dynamic_receiver",
+        "dynamic_dispatch",
+        "shadowed_binding",
+        "unresolved_target",
+        "lexical_binding",
+        "conflicting_binding",
+        "wildcard_import",
+        "import_binding",
+        "ambiguous_import",
+        "ambiguous_module",
+        "origin_left_out",
+        "parse_recovery",
+        "conflicting_export",
+        "reexport_limit",
+        "unproven_submodule",
+        "incomplete_package",
+        "static_member",
+        "template_scope",
+        "constructor_call",
+        "undeclared_macro",
+        "undeclared_event",
+        "unknown_callable",
+        "ambiguous_target",
+        "candidate_overflow",
+        "candidate_budget"
+      ]
+    },
     "VerificationCoverage": {
       "values": [
         "declared_objective",
@@ -3791,10 +3863,6 @@
         "aborted"
       ],
       "groups": {
-        "available": [
-          "merged",
-          "aborted"
-        ],
         "in_flight": [
           "pending",
           "applying",
@@ -3807,8 +3875,22 @@
         "unclaimed": [
           "pending",
           "rebasing"
+        ],
+        "unlanded": [
+          "orphaned",
+          "rejected",
+          "aborted"
         ]
       }
+    },
+    "WorkerPathKind": {
+      "values": [
+        "scope",
+        "file",
+        "read",
+        "touched",
+        "reported"
+      ]
     },
     "WorkerRosterWorkspaceState": {
       "values": [
@@ -3821,14 +3903,17 @@
         "unreadable"
       ]
     },
-    "WorkerRoundNextRefused": {
+    "WorkerState": {
       "values": [
-        "spend_limit",
-        "workflow_stopped",
-        "approval_withdrawn",
-        "results_waiting",
-        "result_unsealed",
-        "write_overlap"
+        "planned",
+        "waiting",
+        "working",
+        "asking",
+        "delivered",
+        "idle",
+        "failed",
+        "recovering",
+        "closed"
       ]
     },
     "WorkerStatus": {
@@ -3902,6 +3987,13 @@
           "failed",
           "canceled",
           "open"
+        ],
+        "reactable": [
+          "complete",
+          "partial",
+          "failed",
+          "open",
+          "needs_decision"
         ],
         "resumable": [
           "held",

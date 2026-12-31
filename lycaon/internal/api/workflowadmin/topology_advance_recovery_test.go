@@ -44,15 +44,18 @@ func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, un
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	r.order = append(r.order, unit.WorkID)
-	r.mu.Unlock()
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
-	return r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
+	settled, err := r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
 		Status:  "complete",
 		Summary: "output:" + unit.WorkID,
 	})
+	if err == nil {
+		r.mu.Lock()
+		r.order = append(r.order, unit.WorkID)
+		r.mu.Unlock()
+	}
+	return settled, err
 }
 
 func (r *recordingTopologyWorkers) dispatched() []string {
@@ -102,8 +105,20 @@ func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, err
 
 type topologyAdvanceFixture struct {
 	*routesFixture
-	sess *wire.Session
-	rec  *recordingTopologyWorkers
+	sess  *wire.Session
+	rec   *recordingTopologyWorkers
+	queue worker.WorkerQueue
+}
+
+// waitPastTriage waits until the run has left hunt and triage. The host can
+// advance expand within milliseconds, so a poll may never see that phase. The
+// run then stays in approve, which waits for a person.
+func (f *topologyAdvanceFixture) waitPastTriage(t *testing.T, what, runID string) {
+	t.Helper()
+	testutil.WaitFor(t, what, func() bool {
+		cur, err := f.handler.RunControl.Workflows.Store.Runs.Get(t.Context(), runID)
+		return err == nil && cur != nil && (cur.CurrentPhase == "expand" || cur.CurrentPhase == "approve")
+	})
 }
 
 func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvanceFixture {
@@ -156,7 +171,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		},
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
-	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec, queue: queue}
 }
 
 func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {
@@ -179,7 +194,9 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -279,10 +296,7 @@ func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testin
 	}
 
 	// Wait for triage pipeline (started by PhaseEnterHook on advance) to finish and move to expand.
-	testutil.WaitFor(t, "triage pipeline completes and advances run to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage pipeline completes and advances run to expand", run.ID)
 
 	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "get final scaffold vars", err)
@@ -333,7 +347,9 @@ func TestNonAdvanceTopologyFailureUnparksWithoutAdvanceHeldNudge(t *testing.T) {
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -429,7 +445,9 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -469,10 +487,7 @@ func TestCommittedAdvanceWithFailingEntryHookStartsNextPhaseWithoutAdvanceHeldNu
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
-	testutil.WaitFor(t, "triage pipeline runs after post-commit hook error and advances to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
+	f.waitPastTriage(t, "triage pipeline runs after post-commit hook error and advances to expand", run.ID)
 
 	mu.Lock()
 	gotNudged, gotPrompted := nudged, prompted
@@ -540,7 +555,9 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -715,7 +732,9 @@ func runNonPipelineEntryFailureScenario(t *testing.T, failKind string) {
 
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -817,7 +836,9 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 	)
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},
@@ -916,7 +937,9 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	})
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
-		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		Limits: func(context.Context, *wire.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
 			return s != nil && !s.IsWorkerChild()
 		},

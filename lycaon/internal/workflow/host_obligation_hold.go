@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,10 +57,7 @@ func (m *Obligations) sessionHolds(ctx context.Context, sessionID string) ([]Hos
 // HostObligationHeld reports whether a host observer holds the current phase.
 func (m *Obligations) HostObligationHeld(ctx context.Context, sessionID string) (bool, error) {
 	holds, err := m.sessionHolds(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	return len(holds) > 0, nil
+	return len(holds) > 0, runstate.Unread("host obligations of phase", err)
 }
 
 // HostObligationHoldKinds names the holding kinds for park reasons and copy.

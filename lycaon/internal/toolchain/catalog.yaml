@@ -42,7 +42,7 @@ version_patterns:
 
 toolchains:
   - id: bun
-    languages: [javascript, typescript]
+    languages: [javascript, typescript, tsx]
     cache_environment:
       BUN_INSTALL_CACHE_DIR: bun
     opt_out_environment:
@@ -50,18 +50,18 @@ toolchains:
     version_probe: {executable: bun, args: [--version], pattern: semver}
 
   - id: node
-    languages: [javascript, typescript]
+    languages: [javascript, typescript, tsx]
     version_probe: {executable: node, args: [--version], pattern: semver}
 
   # pnpm reads npm's update-notifier setting, declared on npm.
   - id: pnpm
-    languages: [javascript, typescript]
+    languages: [javascript, typescript, tsx]
     cache_environment:
       npm_config_store_dir: pnpm/store
     version_probe: {executable: pnpm, args: [--version], pattern: semver}
 
   - id: yarn
-    languages: [javascript, typescript]
+    languages: [javascript, typescript, tsx]
     cache_environment:
       YARN_CACHE_FOLDER: yarn
     opt_out_environment:
@@ -69,7 +69,7 @@ toolchains:
     version_probe: {executable: yarn, args: [--version], pattern: semver}
 
   - id: deno
-    languages: [javascript, typescript]
+    languages: [javascript, typescript, tsx]
     opt_out_environment:
       DENO_NO_UPDATE_CHECK: "1"
     version_probe: {executable: deno, args: [--version], pattern: semver}
@@ -140,7 +140,7 @@ toolchains:
     version_probe: {executable: gradle, args: [--version], pattern: gradle_release}
 
   - id: npm
-    languages: [javascript, typescript]
+    languages: [javascript, typescript, tsx]
     cache_environment:
       npm_config_cache: npm
     opt_out_environment:

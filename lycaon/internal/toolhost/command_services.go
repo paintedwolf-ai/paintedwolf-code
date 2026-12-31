@@ -37,7 +37,6 @@ type CommandServices struct {
 	commandTool       *command.CommandTool
 	verifyTool        *native.VerifyTool
 	commandOutputTool *command.CommandOutputTool
-	commandStopTool   *command.CommandStopTool
 	pythonRunner      *portablePythonRunner
 	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
@@ -123,14 +122,11 @@ func (r *CommandServices) SetBackgroundRegistry(reg *bgprocess.Registry) {
 	if r.commandOutputTool != nil {
 		r.commandOutputTool.Registry = reg
 	}
-	if r.commandStopTool != nil {
-		r.commandStopTool.Registry = reg
-	}
 	if programs := r.programs(); programs != nil {
 		programs.Supervisor.Background = reg
-	}
-	if r.reviews != nil {
-		r.reviews.SetBackgroundCommandResolver(r.backgroundCommandLine)
+		if r.reviews != nil {
+			r.reviews.SetStoppedJobsResolver(programs.Supervisor.NamedJobs)
+		}
 	}
 }
 
@@ -225,17 +221,6 @@ func (r *CommandServices) SetVerifyDeclaredCommand(resolve command.DeclaredVerif
 	}
 }
 
-func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string {
-	if r == nil || r.bgRegistry == nil {
-		return ""
-	}
-	command, err := r.bgRegistry.CommandLine(sessionID, handle)
-	if err != nil {
-		return ""
-	}
-	return command
-}
-
 // ProgramServices are the host owners the command program entry composes.
 type ProgramServices struct {
 	Recorder       *invocation.SQLRecorder
@@ -284,6 +269,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.Clock = services.Clock
+	r.owners.clock = services.Clock
 	r.owners.startSSH = services.GitStartSSH
 	if programs.Executor != nil {
 		programs.Executor.Metadata.SetCommandExternalHidden(services.ExternalHidden)
@@ -376,16 +362,14 @@ func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID s
 }
 
 // SetVerificationProgress connects verification receipts to the root progress document.
-func (r *CommandServices) SetVerificationProgress(store progress.Store, root func(context.Context, string) string) {
+func (r *CommandServices) SetVerificationProgress(store progress.Store) {
 	if r == nil {
 		return
 	}
 	if r.verifyTool != nil {
 		r.verifyTool.Progress = store
-		r.verifyTool.RootSession = root
 	}
 	if programs := r.programs(); programs != nil {
 		programs.ProgressStore = store
-		programs.RootSession = root
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
@@ -32,6 +33,34 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
+// heldReviewAssignments lists the review assignments of one worker job.
+func (m *Service) heldReviewAssignments(ctx context.Context, jobID string) (map[string]bool, error) {
+	if m.reviewAssignments == nil {
+		return nil, nil
+	}
+	binding, err := m.reviewAssignments.ReviewBinding(ctx, jobID)
+	if err != nil {
+		return nil, fmt.Errorf("review assignment lookup: %w", err)
+	}
+	if binding == nil || strings.TrimSpace(binding.ID) == "" {
+		return nil, nil
+	}
+	return map[string]bool{strings.TrimSpace(binding.ID): true}, nil
+}
+
+// RecordTopology is what decides which record relations a session can have rows
+// of before any call runs: whether it is a worker, and the reviews it holds.
+func (m *Service) RecordTopology(ctx context.Context, sess *api.Session) (recordrelations.Topology, error) {
+	top := recordrelations.Topology{SessionID: sess.ID, IsWorker: sess.IsWorkerChild()}
+	jobID := workercontext.Job(ctx)
+	if !top.IsWorker || jobID == "" {
+		return top, nil
+	}
+	var err error
+	top.ReviewAssignments, err = m.heldReviewAssignments(ctx, jobID)
+	return top, err
+}
+
 // Enrich binds child-session worker state.
 func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if !sess.IsWorkerChild() {
@@ -53,7 +82,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("%w: %w", ErrTaskUnavailable, err)
+		return tctx, fmt.Errorf("read worker task: %w", err)
 	}
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
@@ -82,25 +111,14 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Identity.WorkerLegID = strings.TrimSpace(task.LegID)
 	// SandboxID is left empty until an actual isolation-owner binding supplies it;
 	// task.RunnerID selects an execution runner and does not establish distinct sandbox ownership.
-	if m.reviewAssignments != nil {
-		binding, err := m.reviewAssignments.ReviewBinding(ctx, task.ID)
-		if err != nil {
-			return tctx, fmt.Errorf("review assignment lookup: %w", err)
-		}
-		if binding != nil {
-			if aid := strings.TrimSpace(binding.ID); aid != "" {
-				tctx.Host.ReviewAssignments = map[string]bool{aid: true}
-			}
-		}
+	if tctx.Host.ReviewAssignments, err = m.heldReviewAssignments(ctx, task.ID); err != nil {
+		return tctx, err
 	}
 	// Ordinary read rounds use the project. A reviewer reads the sealed subject.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tctx.Identity.ParentSessionID = parentID
-	if tctx.Identity.RootSessionID == "" && m.store != nil {
-		tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.store, sess.ID)
-	}
 	if tctx.Identity.RootSessionID == "" {
-		tctx.Identity.RootSessionID = parentID
+		tctx.Identity.RootSessionID = sessiontree.Root(sess)
 	}
 	tctx.Identity.HandoffSessionID = parentID
 	tctx.Identity.HandoffAgentID = task.ID

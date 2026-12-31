@@ -3,6 +3,7 @@ package projectpaths
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -226,7 +227,22 @@ func BuildPythonLayout(tc tools.ToolContext, readOnly bool) PythonLayout {
 			}
 		}
 	}
+	if !hasProjectFolder(tc) {
+		for i := range layout.Usable {
+			if layout.Usable[i].Kind == PythonMountScratch {
+				layout.DefaultEntry = &layout.Usable[i]
+				break
+			}
+		}
+	}
 	return layout
+}
+
+// hasProjectFolder reports whether the session has a project folder. Without
+// one, Python starts in the session scratch folder. A project folder that
+// cannot be used is never replaced by it.
+func hasProjectFolder(tc tools.ToolContext) bool {
+	return slices.ContainsFunc(tc.Source.Roots, func(root projectroot.RootRef) bool { return !root.Outside })
 }
 
 // FolderEnv returns the direct Python folder environment bindings: every usable

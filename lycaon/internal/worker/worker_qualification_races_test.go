@@ -171,7 +171,7 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 				return workerstate.NoRecovery, err
 			},
 		},
-		Agents:     prompts.AgentMutationCapable,
+		Agents:           prompts.AgentMutationCapable,
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 	}
 

@@ -287,6 +287,6 @@ func (r *tarRun) create() error {
 	if err != nil {
 		return err
 	}
-	_, err = inv.publishCreated(r.archive, data, false)
+	_, err = inv.publishCreated(r.archive, data, entrySources(entries), false)
 	return err
 }

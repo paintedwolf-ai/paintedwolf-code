@@ -40,7 +40,7 @@ func TestDiffOutlineRecordedPatchUnderContention(t *testing.T) {
 		t.Run(string(rune('a'+n)), func(t *testing.T) {
 			t.Parallel()
 			// Distinct content avoids coalescing away the concurrent parsing work.
-			out := analyzeText(t.Context(), "changes.diff", []byte(strings.Repeat(string(data), n+1)))
+			out := analyzeText(t.Context(), "changes.diff", []byte(strings.Repeat(string(data), n+1)), nil)
 			if len(out.Symbols) != 4*(n+1) || out.DefinitionError() != nil {
 				t.Fatalf("outline: symbols=%d, error=%v", len(out.Symbols), out.DefinitionError())
 			}

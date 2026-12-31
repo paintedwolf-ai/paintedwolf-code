@@ -62,7 +62,6 @@ var (
 	recoverableTools = []string{
 		"capture_page",
 		"command",
-		"command_stop",
 		"fetch_url",
 		"instruct_worker",
 		"measure_page",

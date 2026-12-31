@@ -110,6 +110,7 @@ func (b *serveBuilder) wireServer() error {
 		MCP: b.server.MCP, WebResearch: b.boards.WebRuntime, WebDiscoverer: b.boards.WebDiscoverer, WebIndex: b.storage.WebIndex}, Harness: api.HarnessDependencies{ManualLLM: b.providers.Manual, HarnessWorkers: b.worker.harnessWorkers}}
 	if commands := b.execution.Host.Commands; commands.PortablePython() != nil {
 		deps.Core.PythonEvidence = commands
+		b.sessions.Manager.Chats.SetSettlements(commands.PortablePython())
 	}
 	if b.security.Authority != nil {
 		deps.Approvals.Authority.AuthzRecorder = b.security.Authority.Recorder
@@ -428,7 +429,7 @@ func (b *serveBuilder) wireOrchestrator() error {
 	orchDeps := orchestration.OrchestratorDeps{
 		Workers:   b.workerRuntime.Topology,
 		Agents:    b.agents.Registry,
-		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases},
+		Workflows: &orchestration.WorkflowRunLifecycle{Runs: b.workflows.Store.Runs, Starts: b.workflows.Manager.Starts, Controls: b.workflows.Manager.Controls, Policy: b.workflows.Manager.Policy, Topology: b.workflows.Manager.Phases, UnreadWaits: b.workflows.Manager.UnreadWaits},
 		Catalog:   extpacks.CatalogForConsumers,
 	}
 	if b.startup.cfg.TestOrchestrator != nil {

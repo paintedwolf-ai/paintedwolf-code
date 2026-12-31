@@ -28,7 +28,6 @@ type ToolDeps struct {
 	Builder            *SnapshotBuilder
 	PlanWorkers        PlanWorkersFunc
 	Findings           func() findings.Store
-	RootSession        func(context.Context, string) string
 	ActiveReservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 	ChangedSummary     ChangedSummaryLookup
 }

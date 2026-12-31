@@ -167,13 +167,6 @@ tools:
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Output from a command"
     noun: command
-  command_stop:
-    label: "Stop command"
-    title_keys: []
-    running_label: "Stopping process…"
-    activity: {headline: "running commands", salience: primary, role: command}
-    title_fallback: "Command process"
-    noun: command
   complete_leg:
     label: "Complete leg"
     title_keys: [brief]

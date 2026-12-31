@@ -27,7 +27,7 @@ import (
 )
 
 // ObserveConfine publishes post-invoke boundary facts.
-func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
+func ObserveConfine(gc *oar.GuardContext, handle string, obs confine.Observation) {
 	if gc == nil || !obs.Applied {
 		return
 	}
@@ -42,6 +42,9 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	observeSandboxRefusals(gc, obs.Refusals)
 	gc.Execution.GHCredentialStoreRefused = len(gc.Refusals.RefusedCredentialStorePaths) > 0 && hasFailedExecutableStage(obs.FailedStages, "gh")
 	data := map[string]any{"tool": gc.Invocation.Tool}
+	if obs.Running && handle != "" {
+		data["live_command_handles"] = []string{handle}
+	}
 	if dest := obs.Destination; dest != "" {
 		data["destination"] = dest
 	}
@@ -353,7 +356,11 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if source == nil {
 		return
 	}
-	hit, ok := source.MintedCredentialRule(hitl.ProposedAction{Scope: hitl.ActionScope{ProjectDir: m.workspace.SettingsPath(ctx, sess),
+	projectDir, err := m.workspace.SettingsPath(ctx, sess)
+	if err != nil {
+		return
+	}
+	hit, ok := source.MintedCredentialRule(hitl.ProposedAction{Scope: hitl.ActionScope{ProjectDir: projectDir,
 		SessionID: sess.ID}, Invocation: hitl.ActionInvocation{Tool: tool,
 		Args: args},
 	})
@@ -364,7 +371,7 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 	if len(values) == 0 {
 		return
 	}
-	m.rememberSecrets(sessiontree.RootID(ctx, m.sessionStore, sess.ID), values)
+	m.rememberSecrets(sessiontree.Root(sess), values)
 }
 
 // ObserveEditorConfigMismatch publishes a tool-stated mismatch and its details
@@ -413,6 +420,17 @@ func ObserveWorkerStartedInNewChat(gc *oar.GuardContext, raised guidance.ToolRes
 	gc.PutRejectData(policycode.WorkerStartedInNewChat.String(), raised.FeedbackFor(policycode.WorkerStartedInNewChat).Details)
 }
 
+// ObserveLostVersion publishes the version file a program could not
+// open because its bytes are not kept.
+func ObserveLostVersion(gc *oar.GuardContext, lost *guidance.LostVersion) {
+	if gc == nil || lost == nil {
+		return
+	}
+	gc.PutRejectData(policycode.VersionFileNotRetained.String(), map[string]any{
+		"path": lost.Path, "version_path": lost.VersionPath, "version_not_retained": true,
+	})
+}
+
 // ObserveDatabaseLimitedFiles publishes the files a program's database
 // statements left out at the resource limit to post-tool policy.
 func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
@@ -422,6 +440,68 @@ func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResul
 	gc.PutRejectData(policycode.CommandDatabaseLimitedFiles.String(), raised.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details)
 }
 
+// UnlistedValueObservations returns every distinct (relation, column)
+// observation recorded for RECORDS_VALUE_UNKNOWN in raise order, keeping each
+// observation's relation, column, and allowed values grouped together.
+func UnlistedValueObservations(raised guidance.ToolResultFacts) []map[string]any {
+	items := raised.FeedbackAll(policycode.RecordsValueUnknown)
+	if len(items) == 0 {
+		return nil
+	}
+	type columnKey struct{ relation, column string }
+	seen := make(map[columnKey]bool, len(items))
+	var out []map[string]any
+	for _, item := range items {
+		if len(item.Details) == 0 {
+			continue
+		}
+		rel, _ := item.Details["database_relation"].(string)
+		col, _ := item.Details["database_column"].(string)
+		key := columnKey{relation: rel, column: col}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, item.Details)
+	}
+	return out
+}
+
+// ObserveUnlistedValue publishes the closed column whose compared value left a
+// records query without rows to post-tool policy.
+func ObserveUnlistedValue(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
+	if gc == nil {
+		return
+	}
+	observations := UnlistedValueObservations(raised)
+	if len(observations) == 0 {
+		return
+	}
+	gc.PutRejectData(policycode.RecordsValueUnknown.String(), observations[0])
+}
+
+// WebPageObservations returns every distinct host observation recorded for
+// HTTP_REQUEST_WEB_PAGE in raise order.
+func WebPageObservations(raised guidance.ToolResultFacts) []map[string]any {
+	items := raised.FeedbackAll(policycode.HttpRequestWebPage)
+	if len(items) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(items))
+	var out []map[string]any
+	for _, item := range items {
+		host, _ := item.Details["host"].(string)
+		if host != "" && seen[host] {
+			continue
+		}
+		if host != "" {
+			seen[host] = true
+		}
+		out = append(out, item.Details)
+	}
+	return out
+}
+
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and
 // its details to post-tool policy.
 func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
@@ -429,7 +509,11 @@ func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultF
 		return
 	}
 	gc.Invocation.HTTPRequestWebPage = true
-	gc.PutRejectData(policycode.HttpRequestWebPage.String(), raised.FeedbackFor(policycode.HttpRequestWebPage).Details)
+	observations := WebPageObservations(raised)
+	if len(observations) == 0 {
+		return
+	}
+	gc.PutRejectData(policycode.HttpRequestWebPage.String(), observations[0])
 }
 
 // ObserveHTTPRequestLoopbackOtherSession publishes loopback listener attribution

@@ -51,7 +51,7 @@ func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
 	}
 	return BranchOrigin{
 		Chain: slices.Clone(meta.ParentCheckpointIDs),
-		Lost:  meta.LastPublishedCheckpointID == "" && !present,
+		Lost:  !present || !meta.folderState().finished(),
 	}, nil
 }
 

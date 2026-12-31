@@ -9,8 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -41,10 +41,10 @@ func (s *stubWindowEditorDocs) RememberAgentRead(_ string, _ string, doc tools.E
 func TestCommitProgramWindowsReadBasis(t *testing.T) {
 	rootDir := t.TempDir()
 	docText := "alpha\nbeta\ngamma\n"
-	lines := toolkit.SplitLines(docText)
+	lines := textfile.SplitLines(docText)
 	fullBody := hostmarker.FormatNumberedLines(lines, 1)
 	partialBody := hostmarker.FormatNumberedLines(lines[1:], 2)
-	staleBody := hostmarker.FormatNumberedLines(toolkit.SplitLines("alpha\nold\ngamma\n"), 1)
+	staleBody := hostmarker.FormatNumberedLines(textfile.SplitLines("alpha\nold\ngamma\n"), 1)
 
 	makeCase := func(w tools.ProgramWindow, delivered string) (*stubWindowEditorDocs, *stubWindowSourceObserver) {
 		docs := &stubWindowEditorDocs{

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // Scope must be supplied by the caller, never command text. Actor identifies
@@ -55,7 +56,10 @@ type Registry interface {
 
 // RecordsName is the reserved entry that holds session records. It is not a
 // root: it has no backing storage and every frame includes it.
-const RecordsName = "records.db"
+const RecordsName = recordrelations.RecordsName
+
+// PreviewPrefix is the reserved filename prefix for preview databases.
+const PreviewPrefix = "preview-"
 
 // Entry is an authorized name at one map generation. Key alone confers no access.
 type Entry struct {
@@ -132,6 +136,10 @@ func (f *Frame) Epoch() int64      { return f.epoch }
 
 // Entries lists root entries only. The records entry is reached by name.
 func (f *Frame) Entries() []Entry { return append([]Entry(nil), f.entries...) }
+
+// databases lists every database of the frame, the records entry first.
+func (f *Frame) databases() []Entry { return append([]Entry{f.records}, f.entries...) }
+
 func (f *Frame) Lookup(name string) (Entry, error) {
 	if strings.EqualFold(f.records.Name, name) {
 		return f.records, nil
@@ -190,7 +198,7 @@ func (f *Frame) authorize(ctx context.Context, inv Inventory, keys []string) err
 		current[r.ID] = r
 	}
 	selected := make(map[string]Entry, len(f.entries)+1)
-	for _, e := range append([]Entry{f.records}, f.entries...) {
+	for _, e := range f.databases() {
 		selected[e.Key] = e
 	}
 	for _, k := range keys {

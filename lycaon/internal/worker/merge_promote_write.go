@@ -245,13 +245,17 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	in.out.Rebased = rebased
 	in.facts.stageDocuments(ctx)
 	in.claim.stop()
-	commitCtx, cancel := promoteCleanupContext(ctx)
-	err = s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, PromotionCommit{
+	commit := PromotionCommit{
 		Plan: plan, Recorder: s.SourceLedger, Documents: in.facts.documentWriter(),
 		Records: in.facts.records, Changes: in.facts.changes, ChildStatuses: statuses,
 		Carried: in.carried,
-	})
+	}
+	commitCtx, cancel := promoteCleanupContext(ctx)
+	err = s.Store.CommitPromotion(commitCtx, in.jobID, in.claim.token, commit)
 	cancel()
+	if err != nil {
+		err = confirmPromotion(ctx, s.Queue, s.Store, in, commit, err)
+	}
 	if err != nil {
 		return fmt.Errorf("commit merged overlay: %w", err)
 	}

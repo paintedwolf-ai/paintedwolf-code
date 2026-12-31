@@ -28,7 +28,9 @@ func TestRuntimeRunPromptDelegatesToLoop(t *testing.T) {
 		LoopDeps: func() promptloop.PromptLoopDeps {
 			return promptloop.PromptLoopDeps{
 				Context: promptloop.ContextDeps{
-					Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+					Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+						return settings.DefaultSessionLimits(), nil
+					},
 					ResolveEffectiveMode: store.ResolveEffectiveMode,
 					BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 						return history, nil
@@ -112,7 +114,9 @@ func TestRuntimeBetweenTurnAskToAgentUpgradeEmitsAgentEnabledOnce(t *testing.T) 
 		LoopDeps: func() promptloop.PromptLoopDeps {
 			return promptloop.PromptLoopDeps{
 				Context: promptloop.ContextDeps{
-					Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+					Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+						return settings.DefaultSessionLimits(), nil
+					},
 					ResolveEffectiveMode: st.ResolveEffectiveMode,
 					BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 						return history, nil

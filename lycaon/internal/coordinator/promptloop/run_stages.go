@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -57,6 +58,7 @@ type promptLoopTurnState struct {
 	machine                     inject.Machine
 	turnImplState               surface.ImplementSessionState
 	turnImplStateLoaded         bool
+	limits                      settings.SessionLimits
 
 	turnStreamState
 	turnBatchState
@@ -485,7 +487,7 @@ func workersIdleForSynthesis(l *promptContext, ctx context.Context, sess *api.Se
 		return true
 	}
 	state := l.Deps.ImplementSessionState(ctx, sess)
-	return !state.WorkerReadUnknown && state.WorkersInFlight == 0
+	return state.WorkersUnread == nil && state.WorkersInFlight == 0
 }
 
 func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(

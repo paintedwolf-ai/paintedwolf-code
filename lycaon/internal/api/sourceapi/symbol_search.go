@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +30,7 @@ type SymbolLegBudget func(ctx context.Context, budget search.SearchBudget) (cont
 
 // SymbolExecutor is search federation's symbol leg. In each project, content
 // discovery nominates files, their cached outlines confirm declarations, and
-// names rank by how they match, the pipeline Go to definition shares.
+// names rank by how they match.
 type SymbolExecutor struct {
 	registry      project.Registry
 	progress      symbolProgressCache
@@ -188,33 +189,19 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		})
 	}
 	result, err := symbolsearch.Run(ctx, p, symbolsearch.Request{
-		Query:               leg.Name,
-		RootIDs:             target.rootIDs,
-		Limit:               leg.Cap,
-		CaseSensitive:       leg.Flags.CaseSensitive,
-		Exact:               leg.Flags.WholeWord,
-		ExcludeDirs:         leg.ExcludeDirs,
-		Admits:              admits,
-		Wall:                allocation.Discovery,
-		AbbreviationWall:    allocation.Abbreviation,
-		OutlineWall:         outlineLeft,
-		Progress:            &entry.state,
-		IndexedDeclarations: indexedLookup,
-		VerifyIndexedRevision: func(rootPath, relPath, revisionKey string) bool {
-			if rootPath == "" || relPath == "" || revisionKey == "" {
-				return false
-			}
-			r, err := os.OpenRoot(rootPath)
-			if err != nil {
-				return false
-			}
-			defer func() { _ = r.Close() }()
-			info, err := declindex.LstatInRoot(r, filepath.FromSlash(relPath))
-			if err != nil || !info.Mode().IsRegular() {
-				return false
-			}
-			return sourcecatalog.FileRevisionKey(info) == revisionKey
-		},
+		Query:                 leg.Name,
+		RootIDs:               target.rootIDs,
+		Limit:                 leg.Cap,
+		CaseSensitive:         leg.Flags.CaseSensitive,
+		Exact:                 leg.Flags.WholeWord,
+		ExcludeDirs:           leg.ExcludeDirs,
+		Admits:                admits,
+		Wall:                  allocation.Discovery,
+		AbbreviationWall:      allocation.Abbreviation,
+		OutlineWall:           outlineLeft,
+		Progress:              &entry.state,
+		IndexedDeclarations:   indexedLookup,
+		VerifyIndexedRevision: indexedRevisionCurrent,
 	}, entry.discovery)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -223,14 +210,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
 	}
-	if len(pendingWarm) > 0 {
-		if trees := sourcecatalog.Process().Trees; trees != nil {
-			ext := projectsource.DefaultDeclarationExtractor()
-			for _, catRoot := range pendingWarm {
-				trees.WarmDeclarations(ctx, p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
-			}
-		}
-	}
+	warmDeclarations(ctx, p.ID, pendingWarm)
 	if hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
 		entry.reset("", nil)
 		gaps := make([]projectsource.DeclarationGap, 0, len(result.Coverage.Gaps))
@@ -245,9 +225,10 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if e.beforeRetain != nil {
 		e.beforeRetain()
 	}
-	if !result.Incomplete() {
-		// Completed searches do not retain disposable resume state; subsequent
-		// requests re-validate live file bytes instead of replaying stale hits.
+	if !result.Incomplete() || entry.state.Complete() {
+		// A finished search leaves nothing to resume, even when files are missing
+		// from its answer. The next request searches again, so that it reads live
+		// bytes and can use the declaration index.
 		entry.reset("", nil)
 	}
 	if !entry.retained {
@@ -280,6 +261,30 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		}, len(out.hits)))
 	}
 	return out
+}
+
+// indexedRevisionCurrent reports whether an indexed file is still the one on disk.
+func indexedRevisionCurrent(rootPath, relPath, revisionKey string) bool {
+	if rootPath == "" || relPath == "" || revisionKey == "" {
+		return false
+	}
+	r, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = r.Close() }()
+	info, err := r.Lstat(filepath.FromSlash(relPath))
+	if err != nil {
+		return false
+	}
+	return sourcecatalog.FileRevisionKey(info) == revisionKey
+}
+
+func warmDeclarations(ctx context.Context, projectID string, roots []sourcecatalog.Root) {
+	extractor := projectsource.DefaultDeclarationExtractor()
+	for _, root := range roots {
+		sourcecatalog.Process().Trees.WarmDeclarations(ctx, projectID, root, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, extractor)
+	}
 }
 
 func hasDeclarationGap(gaps []projectsource.DeclarationGap, reason projectsource.DeclarationGapReason) bool {
@@ -356,12 +361,13 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 		}
 	}
-	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) ([]symbolsearch.IndexedDeclaration, bool, error) {
+	return func(ctx context.Context, roots []projectsource.DeclarationSearchRoot, query string, exact, caseSensitive bool) (symbolsearch.IndexedDeclarations, bool, error) {
+		var found symbolsearch.IndexedDeclarations
 		trees := sourcecatalog.Process().Trees
 		if trees == nil {
-			return nil, false, nil
+			return found, false, nil
 		}
-		var out []symbolsearch.IndexedDeclaration
+		skipped := map[projectsource.DeclarationFileKey]string{}
 		for _, root := range roots {
 			catRoot := sourcecatalog.Root{ID: root.ID, Path: root.Path}
 			q := sourcecatalog.DeclarationQuery{
@@ -381,16 +387,23 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 			}
 			res, err := trees.EnumerateDeclarations(ctx, q)
 			if err != nil {
-				return nil, false, err
+				return found, false, err
 			}
-			if res.Incomplete {
-				if onColdRoot != nil && res.ScanCouldHelp() {
+			if res.Unscanned {
+				// Scanning again helps neither a running scan nor an unproven folder.
+				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming) && !slices.Contains(res.IncompleteReasons, declindex.ReasonUnproven) {
 					onColdRoot(catRoot)
 				}
-				return nil, false, nil
+				return found, false, nil
+			}
+			if res.Retry && onColdRoot != nil {
+				onColdRoot(catRoot)
+			}
+			for _, file := range res.Errors {
+				skipped[projectsource.DeclarationFileKey{RootID: root.ID, Path: file.Path}] = file.Error
 			}
 			for _, row := range res.Rows {
-				out = append(out, symbolsearch.IndexedDeclaration{
+				found.Rows = append(found.Rows, symbolsearch.IndexedDeclaration{
 					RootID:      root.ID,
 					Path:        row.Path,
 					Line:        row.Line,
@@ -400,6 +413,9 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				})
 			}
 		}
-		return out, true, nil
+		if len(skipped) > 0 {
+			found.Coverage.Gaps = []projectsource.DeclarationGap{projectsource.SkippedFilesGap(skipped)}
+		}
+		return found, true, nil
 	}
 }

@@ -255,13 +255,15 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 	var transcript []api.Message
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			Tools:  reg,
 			Policy: policyEngine,
 			ResolveEffectiveMode: func(context.Context, string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: sess.ID, Mode: api.SessionModeAgent, Started: true}, nil
 			},
-			HostFacts: func(_ context.Context, _ *api.Session) (prompts.HostFacts, error) {
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				profiles, err := sandbox.LoadToolProfiles()
 				if err != nil {
 					return prompts.HostFacts{}, err
@@ -271,7 +273,7 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			LoadedTools:      loadingSvc.LoadedTools,
 			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 				WebSearchEnabled: func() bool { return true },

@@ -46,7 +46,7 @@ func TestApprovalPostureResolvesForEachRecipient(t *testing.T) {
 			if resolved != posture {
 				t.Fatalf("session %s resolved approval %q under project approval %q", sess.ID, resolved, posture)
 			}
-			host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess)
+			host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess, "")
 			testutil.FailErr(t, "host facts", err)
 			if host.ReviewsConfinedWrites != resolved.ReviewsConfinedWrites() {
 				t.Errorf("session %s under %q: host facts review confined writes %t, resolved posture %t",
@@ -117,7 +117,7 @@ func TestMultiRootGitFactsReachEachRecipient(t *testing.T) {
 			child, err := h.Sessions.Manager.Workers.SpawnChild(ctx, parent.ID, api.SpawnChildRequest{AgentType: orchestration.ProfileImplementer, Prompt: "survey"})
 			testutil.FailErr(t, "spawn worker session", err)
 			for _, sess := range []*api.Session{parent, child} {
-				host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess)
+				host, err := h.Sessions.Manager.ReaderFacts.HostFacts(ctx, sess, "")
 				testutil.FailErr(t, "host facts", err)
 				if host.RootCount != 2 || host.HasGit != tc.primaryGit || host.HasAnyGitRoot != (tc.primaryGit || tc.secondGit) {
 					t.Errorf("%s: roots=%d has_git=%t has_any_git_root=%t, want roots=2 has_git=%t has_any_git_root=%t",
@@ -187,7 +187,9 @@ func TestWorkerPartialLoadingOffersOnlyTheLoadedTool(t *testing.T) {
 		}
 		offered := offeredNames(req)
 		var out []string
-		for _, meta := range h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID) {
+		listed, err := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID)
+		testutil.FailErr(t, "list tools", err)
+		for _, meta := range listed {
 			if meta.Deferred && !slices.Contains(offered, meta.Name) {
 				out = append(out, meta.Name)
 			}

@@ -181,5 +181,5 @@ func (s *indexStore) observationFresh(observation DirectoryObservation) bool {
 	if epoch.BootID != observation.Epoch.BootID {
 		return false
 	}
-	return repochange.DirWatched(s.root.Path, observation.Path)
+	return s.root.dirWatched(observation.Path)
 }

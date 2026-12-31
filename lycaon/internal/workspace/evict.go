@@ -233,5 +233,5 @@ func (b *Binding) discardFailedCopy(ctx context.Context, stateRoot string, proje
 	if err := WriteJobMeta(dir, meta); err != nil {
 		return err
 	}
-	return removeReleasedTree(ctx, stateRoot, project, b.Root, nil, nil)
+	return removeReleasedTree(ctx, stateRoot, project, b.Root, nil, nil, false)
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -159,7 +160,7 @@ func installDatabaseRecoveryPlane(t *testing.T, f *databaseFixture, catalog *ext
 func runDatabaseRecovery(t *testing.T, ctx context.Context, f *databaseFixture, catalog *extpacks.EffectiveCatalog) {
 	t.Helper()
 	observations := installDatabaseRecoveryPlane(t, f, catalog)
-	reach := promptstest.StockToolReach(t, "command").WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
+	reach := promptstest.StockToolReach(t, "command").WithProgramTable(promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
 	for _, tc := range []struct {
 		script  string
 		kind    shell.ErrorKind

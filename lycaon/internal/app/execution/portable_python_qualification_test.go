@@ -124,7 +124,7 @@ func TestPortablePythonFinalQualification(t *testing.T) {
 		checkInstalledNetworkAndStreaming(t, ctx)
 	})
 
-	// 3. PY05 Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
+	// 3. Files/Den/Session Reopen Binding & Cross-Session/Worker Isolation
 	// exercised through a fresh composed execution.Build runtime (never opening
 	// FileReceiptStore or BlobRetainedStreamPort manually in the test).
 	t.Run("Files/Den/session reopen and cross-session/worker isolation", func(t *testing.T) {
@@ -190,7 +190,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		t.Fatalf("blocked_via_cmd.txt must not exist under worker_readonly via command tool, statErr=%v", statErr)
 	}
 
-	tc := workspaceTC("preview-python", "implement", "", wsDir)
+	tc := workspaceTC(fixture.Session, "implement", "", wsDir)
 	tc.Host.SessionScratchDir = scratchDir
 	if _, err := rt.Host.Registry.Run(ctx, "python", map[string]any{"code": "pass", "module": "os"}, tc); err == nil || !strings.Contains(err.Error(), "TOOL_ARGS_INVALID") {
 		t.Fatalf("direct tool accepted conflicting modes: %v", err)
@@ -316,7 +316,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "create admitted alias with unadmitted missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with admitted missing target", os.Symlink("admitted-missing.txt", filepath.Join(fixture.Dir, "admitted-dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with outside-root target", os.Symlink(outsideTarget, filepath.Join(fixture.Dir, "outside-alias.txt")))
-	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC("parity-writer", "implement", "", fixture.Dir))
+	allowed := runInstalledPython(t, t.Context(), rt, map[string]any{"code": `open("writable.txt", "w").write("allowed")`}, workspaceTC(fixture.Session, "implement", "", fixture.Dir))
 	if !allowed.CleanCompletion {
 		t.Fatalf("allowed write did not finish: %+v", allowed)
 	}
@@ -435,9 +435,11 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	}
 
 	// Execute a denied protected write in the same session.
+	denyTC := workspaceTC("sess-reopen-a", "implement", "", wsDir)
+	denyTC.Identity.ToolCallID = "call-sess-reopen-a-deny"
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
-	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	}, denyTC)
 	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}

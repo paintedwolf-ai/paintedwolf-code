@@ -196,8 +196,8 @@ type i7PolicyStub struct {
 	metas []tools.ToolMeta
 }
 
-func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (i7PolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -338,8 +338,8 @@ func newI7Fixture(
 		Policy:                i7PolicyStub{metas: i7PolicyToolMetas()},
 		ImplementSessionState: stateSrc.ForSession,
 		LoadedTools:           func(string) map[string]bool { return map[string]bool{"command": true} },
-		ProjectRootCount:      func(context.Context, *api.Session) int { return 1 },
-		HostFacts:             func(context.Context, *api.Session) (prompts.HostFacts, error) { return hostFacts, nil },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return 1, nil },
+		HostFacts:             func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return hostFacts, nil },
 		ContextSurfaceDeps: ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return true },
 			CoordinatorFrame: frameSrc,

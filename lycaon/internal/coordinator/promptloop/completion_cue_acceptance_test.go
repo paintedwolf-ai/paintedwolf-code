@@ -76,8 +76,8 @@ type completionCueToolPolicy struct {
 	tools []tools.ToolMeta
 }
 
-func (p completionCueToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.tools
+func (p completionCueToolPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.tools, nil
 }
 
 func (completionCueToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -129,8 +129,7 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	}
 
 	reg := toolstest.NewRegistry()
-	scopeKey := func(_ context.Context, id string) string { return id }
-	progressHandler := reporting.ProgressHandler(prog, scopeKey, nil)
+	progressHandler := reporting.ProgressHandler(prog, nil)
 	_ = reg.Register("update_progress", progressHandler)
 	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		return "file content", nil

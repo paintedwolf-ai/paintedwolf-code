@@ -176,7 +176,7 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register progress", native.RegisterUpdateProgressTool(reg, mgr.RewindRuntime.Progress, func(_ context.Context, id string) string { return id }, nil))
+	testutil.FailErr(t, "register progress", native.RegisterUpdateProgressTool(reg, mgr.RewindRuntime.Progress, nil))
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -250,7 +250,6 @@ func TestManagerPromptToolProfileUsesWorkflowManifest(t *testing.T) {
 	mgr.Profiles.SetAgentRegistry(loadAgentsForTest(t))
 	mgr.SetWorkflowDomains(workflowDomainFixture(stubWorkflowManifest{
 		manifest: workflowfacts.ActiveWorkflowManifest{CoordinatorProfile: "worker_readonly"},
-		ok:       true,
 	}))
 	sess := &api.Session{ID: "s1", Posture: api.SessionPostureSpec, AgentType: orchestration.ProfileCoordinator}
 	got, err := mgr.Profiles.PromptToolProfile(context.Background(), sess)
@@ -291,7 +290,6 @@ postures:
 
 type stubWorkflowManifest struct {
 	manifest workflowfacts.ActiveWorkflowManifest
-	ok       bool
 }
 
 func (s stubWorkflowManifest) AssertSessionRunnable(context.Context, string) error  { return nil }
@@ -304,8 +302,8 @@ func (s stubWorkflowManifest) ActiveCloseoutGateState(context.Context, string) (
 	return workflowfacts.WorkflowCloseoutGateState{}, nil
 }
 
-func (s stubWorkflowManifest) ActivePhaseHasReviewLoop(context.Context, string) bool {
-	return false
+func (s stubWorkflowManifest) ActivePhaseHasReviewLoop(context.Context, string) (bool, error) {
+	return false, nil
 }
 func (s stubWorkflowManifest) ReportPhase(context.Context, string) (workflowfacts.ReportPhase, error) {
 	return workflowfacts.ReportPhase{}, nil
@@ -313,18 +311,19 @@ func (s stubWorkflowManifest) ReportPhase(context.Context, string) (workflowfact
 func (s stubWorkflowManifest) PendingObligations(context.Context, string) (workflowfacts.PendingObligations, error) {
 	return workflowfacts.PendingObligations{}, nil
 }
-func (s stubWorkflowManifest) AllowedAgents(context.Context, string) []string { return nil }
 func (s stubWorkflowManifest) ResolvedRequest(context.Context, string) (workflowfacts.ResolvedWorkflowRequest, error) {
 	return workflowfacts.ResolvedWorkflowRequest{}, nil
 }
 
-func (s stubWorkflowManifest) ActiveManifest(context.Context, string) (workflowfacts.ActiveWorkflowManifest, bool) {
-	return s.manifest, s.ok
+func (s stubWorkflowManifest) ActiveManifest(context.Context, string) (workflowfacts.ActiveWorkflowManifest, error) {
+	return s.manifest, nil
 }
-func (s stubWorkflowManifest) ParallelTaskMaxWorkers(context.Context, string) int      { return 0 }
-func (s stubWorkflowManifest) ParallelTaskMaxReadWorkers(context.Context, string) int  { return 0 }
-func (s stubWorkflowManifest) ParallelTaskMaxWriteWorkers(context.Context, string) int { return 0 }
-func (s stubWorkflowManifest) PhaseTouchPaths(context.Context, string) []string        { return nil }
+func (s stubWorkflowManifest) ParallelTaskLimits(context.Context, string) (workflowfacts.ParallelTaskLimits, error) {
+	return workflowfacts.ParallelTaskLimits{}, nil
+}
+func (s stubWorkflowManifest) PhaseTouchPaths(context.Context, string) ([]string, error) {
+	return nil, nil
+}
 func (s stubWorkflowManifest) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {
 	return nil, nil
 }

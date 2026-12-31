@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A round without messages and a message between rounds each have their own row.
@@ -23,9 +24,31 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 		return nil, nil, err
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
+	filterOverlay, _ := req.Equal["overlay_id"].(string)
+	filterResult, _ := req.Equal["result_handle"].(string)
 	var out []recordrelations.WorkerRoundsRow
+	excludedByID := false
 	for _, w := range recs {
-		if (filterID != "" && w.ID != filterID) || (d.IsWorker && w.ID != workerID) {
+		if filterID != "" && w.ID != filterID {
+			continue
+		}
+		if d.IsWorker && w.ID != workerID {
+			if filterOverlay == "" && filterResult == "" {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID) {
+					excludedByID = true
+				}
+				continue
+			}
+			rounds, _, err := d.Workers.WorkerRounds(ctx, w.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, r := range rounds {
+				if recordrelations.MatchesRequestedWorkerRecordID(recordrelations.WorkerRounds, req, w.ID, r.ResultID, r.ResultID) {
+					excludedByID = true
+					break
+				}
+			}
 			continue
 		}
 		rounds, messages, err := d.Workers.WorkerRounds(ctx, w.ID)
@@ -40,7 +63,7 @@ func (d Deps) readWorkerRounds(ctx context.Context, req recordrelations.Request)
 	slices.SortFunc(out, func(a, b recordrelations.WorkerRoundsRow) int {
 		return cmp.Or(cmp.Compare(a.WorkerId, b.WorkerId), compareOrdinal(a.Round, b.Round), compareOrdinal(a.Seq, b.Seq))
 	})
-	return out, nil, nil
+	return out, recordrelations.WithheldWorkerRecord(recordrelations.WorkerRounds, req, excludedByID), nil
 }
 
 func compareOrdinal(a, b *int64) int {
@@ -57,7 +80,7 @@ func compareOrdinal(a, b *int64) int {
 }
 
 func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.Worker, rounds []workerrecords.Round, messages []workerrecords.Message) ([]recordrelations.WorkerRoundsRow, error) {
-	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(w.ScopeMode)}
+	base := recordrelations.WorkerRoundsRow{WorkerId: w.ID, AgentType: strPtr(w.AgentType), ScopeMode: strPtr(api.TaskScopeMode(w.ScopeMode))}
 	byRound := make(map[int64][]workerrecords.Message)
 	for _, m := range messages {
 		if m.RoundOrdinal == 0 {

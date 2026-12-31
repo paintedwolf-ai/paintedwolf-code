@@ -36,7 +36,7 @@ import (
 
 type stubSettlementGate struct{}
 
-func (stubSettlementGate) InProgress(context.Context, string) bool { return false }
+func (stubSettlementGate) InProgress(context.Context, string) (bool, error) { return false, nil }
 
 func TestLoopBuildSettlesASessionWhoseStateNeedsRepair(t *testing.T) {
 	noticeCfg, err := usernotice.LoadNoticeDir(filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "host", "user-notices"))
@@ -105,7 +105,7 @@ func TestLoopBuildSettlesASessionWhoseStateNeedsRepair(t *testing.T) {
 
 type activeTurnGate struct{ active bool }
 
-func (g activeTurnGate) InProgress(context.Context, string) bool { return g.active }
+func (g activeTurnGate) InProgress(context.Context, string) (bool, error) { return g.active, nil }
 
 func TestSettleBlockedDoesNotResetActiveNewerTurnToIdle(t *testing.T) {
 	for _, guardMode := range []string{"prompt_mutex", "gate_in_progress", "prompt_execution_active"} {
@@ -258,8 +258,10 @@ func TestFreshLoopRecoveryRetriesTransientLatestTurnStatus(t *testing.T) {
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		GetSession: st.Sessions.Get,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
@@ -301,8 +303,10 @@ func TestFreshLoopRecoveryRetriesTransientBatchLookupThenRefusesClosed(t *testin
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		GetSession: st.Sessions.Get,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		WorkflowSource:       &loopwake.WorkflowDomains{Runs: wf, Approvals: noOpApprovals{}, Obligations: noOpObligations{}},
@@ -365,8 +369,10 @@ func TestFreshLoopRecoverySettlesASessionWhoseTurnsNeedRepair(t *testing.T) {
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	var prompts atomic.Int32
 	fresh.SetDeps(loopwake.LoopDeps{
-		GetSession:           st.Sessions.Get,
-		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		GetSession: st.Sessions.Get,
+		Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+			return settings.DefaultSessionLimits(), nil
+		},
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		ParentWorkerReading:  unaccountedRecoveryReading,
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {

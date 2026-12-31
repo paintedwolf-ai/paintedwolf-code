@@ -67,10 +67,9 @@ func SurfaceAdmitsProductWrites(surfaceID string) bool {
 type ImplementSessionState struct {
 	// PendingOverlayIDs lists write-worker jobs awaiting integration.
 	PendingOverlayIDs []string
-	// WorkerReadUnknown is true when the parent worker reading failed or
-	// required dependencies were unavailable; consumers must never treat this
-	// as established idle.
-	WorkerReadUnknown bool
+	// WorkersUnread is why the worker facts are not known; they are then no
+	// evidence of an idle coordinator.
+	WorkersUnread error
 	// WorkerGeneration carries the observed durable monotonic parent generation.
 	WorkerGeneration int64
 	// HasWakeablePendingOverlay is true when a worker with no round running or
@@ -85,6 +84,8 @@ type ImplementSessionState struct {
 	// BatchPhase and BatchSeq mirror the host batch state.
 	BatchPhase string
 	BatchSeq   int
+	// WorkflowUnread is why BatchPhase, BatchSeq and PendingUserInput are not known.
+	WorkflowUnread error
 	// PendingUserInput blocks dispatch while human input is pending.
 	PendingUserInput bool
 	// WrapupGatesLoaded confirms the synthesis gates were computed.

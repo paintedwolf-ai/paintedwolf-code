@@ -19,8 +19,8 @@ import (
 
 type nudgeSpendLimits struct{}
 
-func (nudgeSpendLimits) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}
+func (nudgeSpendLimits) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: 1}, nil
 }
 
 type nudgeSpendCosts struct {
@@ -48,7 +48,7 @@ func TestNudgesClassifiesActualSpendCeilingAndRetainsRunway(t *testing.T) {
 	testutil.FailErr(t, "create spend session", err)
 	costs := &nudgeSpendCosts{t: t, session: session.ID, nanoUSD: 900_000_000}
 	deps := (&Nudges{
-		Spend:  spendguard.New(sessionStore.Sessions, nudgeSpendLimits{}, costs),
+		Spend:  spendguard.New(nudgeSpendLimits{}, costs),
 		Nudges: &turnnudges.Service{},
 	}).Build()
 	check, err := deps.CheckSpendCeiling(t.Context(), session.ID, session)

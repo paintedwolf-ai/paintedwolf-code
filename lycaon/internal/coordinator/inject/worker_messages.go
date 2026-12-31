@@ -47,8 +47,11 @@ type WorkerMessagesBlock struct {
 // RenderWorkerMessagesBlock renders a page for the coordinator or for a
 // worker. An undeclared recipient renders nothing.
 func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool) (WorkerMessagesBlock, error) {
-	if renderer == nil || len(lines) == 0 || !recipient.Valid() {
+	if len(lines) == 0 || !recipient.Valid() {
 		return WorkerMessagesBlock{}, nil
+	}
+	if renderer == nil {
+		return WorkerMessagesBlock{}, fmt.Errorf("worker messages inject renderer not configured")
 	}
 	needsReply := false
 	for _, line := range lines {
@@ -61,7 +64,7 @@ func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRend
 		return WorkerMessagesBlock{}, fmt.Errorf("render worker messages: %w", err)
 	}
 	if strings.TrimSpace(header) == "" {
-		return WorkerMessagesBlock{}, nil
+		return WorkerMessagesBlock{}, fmt.Errorf("worker messages header rendered empty")
 	}
 	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == RecipientCoordinator)}, nil
 }

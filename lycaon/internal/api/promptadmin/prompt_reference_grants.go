@@ -3,7 +3,6 @@ package promptadmin
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,10 +15,7 @@ import (
 
 // Each submission owns its grants so a refused admission can revoke only its own access.
 func (s *Submission) grantPromptReferences(ctx context.Context, sessionID, operationID string, parts []wire.MessageContentPart) ([]string, error) {
-	root := sessiontree.RootID(ctx, s.SessionQueries, sessionID)
-	if root == "" {
-		root = strings.TrimSpace(sessionID)
-	}
+	var root string
 	var installed []string
 	for _, part := range parts {
 		if part.ReferenceKind != wire.MessageReferenceKindExternalFile && part.ReferenceKind != wire.MessageReferenceKindExternalFolder {
@@ -32,8 +28,15 @@ func (s *Submission) grantPromptReferences(ctx context.Context, sessionID, opera
 			s.revokePromptGrants(ctx, installed)
 			return nil, fmt.Errorf("external reference authority is unavailable")
 		}
+		if root == "" {
+			var err error
+			root, err = sessiontree.RootOf(ctx, s.SessionQueries, sessionID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		canonical := pathgrant.Canonical(part.Path)
-		if root == "" || canonical == "" {
+		if canonical == "" {
 			s.revokePromptGrants(ctx, installed)
 			return nil, fmt.Errorf("external reference path authority is incomplete")
 		}

@@ -563,6 +563,9 @@ const (
 	// ApiErrorCodeSourceAlreadyExists in-app file create refused because a file or
 	// folder already occupies that path
 	ApiErrorCodeSourceAlreadyExists ApiErrorCode = "source_already_exists"
+	// ApiErrorCodeSourceHasUnsavedText rename refused because a document at the
+	// destination has no file and holds unsaved text; details.path names it
+	ApiErrorCodeSourceHasUnsavedText ApiErrorCode = "source_has_unsaved_text"
 	// ApiErrorCodeSourceCrossRoot rename or copy refused because the path lives
 	// under a different attached root
 	ApiErrorCodeSourceCrossRoot ApiErrorCode = "source_cross_root"
@@ -861,6 +864,9 @@ const (
 	// ApiErrorCodeWorkflowVersionUnavailable the run's pinned workflow version is
 	// no longer in the catalog, live or sealed
 	ApiErrorCodeWorkflowVersionUnavailable ApiErrorCode = "workflow_version_unavailable"
+	// ApiErrorCodeWorkflowPhaseMissing the run is in a phase its workflow does not
+	// have
+	ApiErrorCodeWorkflowPhaseMissing ApiErrorCode = "workflow_phase_missing"
 	// ApiErrorCodeWorkflowRunNotFound workflow run id not found
 	ApiErrorCodeWorkflowRunNotFound ApiErrorCode = "workflow_run_not_found"
 	// ApiErrorCodeReportNotFound workflow run report PDF unavailable (not
@@ -1266,6 +1272,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeEditorRootDetached,
 	ApiErrorCodeSourcePresentationEffectChanged,
 	ApiErrorCodeSourceAlreadyExists,
+	ApiErrorCodeSourceHasUnsavedText,
 	ApiErrorCodeSourceCrossRoot,
 	ApiErrorCodeSourceNotEmpty,
 	ApiErrorCodeSourceInventoryPending,
@@ -1377,6 +1384,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeWorkflowNotFound,
 	ApiErrorCodeWorkflowNotRunnable,
 	ApiErrorCodeWorkflowVersionUnavailable,
+	ApiErrorCodeWorkflowPhaseMissing,
 	ApiErrorCodeWorkflowRunNotFound,
 	ApiErrorCodeReportNotFound,
 	ApiErrorCodeManagedSecretRevoked,
@@ -1543,7 +1551,7 @@ func ApiErrorCodeFeedbackClosedValues() []ApiErrorCode {
 // file changed or disappeared since the caller read it.
 func (v ApiErrorCode) IsFileChanged() bool {
 	switch v {
-	case ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound:
+	case ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceHasUnsavedText, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound:
 		return true
 	}
 	return false
@@ -1551,7 +1559,7 @@ func (v ApiErrorCode) IsFileChanged() bool {
 
 // ApiErrorCodeFileChangedValues returns the file_changed group in vocab order.
 func ApiErrorCodeFileChangedValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound}
+	return []ApiErrorCode{ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceHasUnsavedText, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound}
 }
 
 // IsHomePromptRefresh reports whether the value is in the home_prompt_refresh
@@ -2160,6 +2168,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeEditorRootDetached,
 		ApiErrorCodeSourcePresentationEffectChanged,
 		ApiErrorCodeSourceAlreadyExists,
+		ApiErrorCodeSourceHasUnsavedText,
 		ApiErrorCodeSourceNotEmpty,
 		ApiErrorCodeSourceInventoryPending,
 		ApiErrorCodeWorkerWorkspaceReplaced,
@@ -2191,6 +2200,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeWorkflowReplacementTargetRequired,
 		ApiErrorCodeWorkflowNotRunnable,
 		ApiErrorCodeWorkflowVersionUnavailable,
+		ApiErrorCodeWorkflowPhaseMissing,
 		ApiErrorCodeManagedSecretRevoked,
 		ApiErrorCodeManagedSecretAgentUseExpired,
 		ApiErrorCodePresenceNotRequired,

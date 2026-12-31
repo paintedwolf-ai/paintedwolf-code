@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -14,11 +15,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// settleUnattemptedCalls records calls skipped after a cycle boundary.
+// settleUnattemptedCalls records calls skipped after a cycle boundary, or held
+// because the workflow of the session was unread.
 func (l *toolBatch) settleUnattemptedCalls(
 	ctx context.Context, sess *api.Session, sessionID, assistantID string,
 	history []api.Message, calls []api.ToolCall, turnTools []string,
-	lastToolTS *time.Time, st *promptLoopTurnState,
+	lastToolTS *time.Time, st *promptLoopTurnState, unread bool,
 ) ([]api.Message, []string, error) {
 	settled := make(map[string]bool)
 	for _, msg := range history {
@@ -30,7 +32,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name, "workflow_unread": unread})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,
@@ -64,13 +66,12 @@ func attachRejectReceipt(out singleToolOutcome, receipt *api.InvocationReceipt) 
 	return out
 }
 
-func (l *toolBatch) settleToolResult(
+func (l *toolBatch) invocationSettlement(
 	ctx context.Context,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	toolMsg api.Message,
 	run toolInvocation,
-) (toolInvocation, error) {
+) (toolInvocation, invocation.Settlement) {
 	status := api.InvocationStatusCompleted
 	evidenceKind := string(run.contract.Evidence())
 	if run.hostAnswered {
@@ -95,7 +96,6 @@ func (l *toolBatch) settleToolResult(
 			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
 		}
 	}
-	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
 	if tc.Name == toolcontract.ToolCompleteLeg {
 		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
@@ -103,15 +103,35 @@ func (l *toolBatch) settleToolResult(
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
-	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	return run, invocation.Settlement{
+		Status:           status,
+		Invoked:          run.invoked,
+		EvidenceKind:     evidenceKind,
+		Failure:          run.failure,
+		Isolation:        invocationIsolationOf(run),
+		SourceRevision:   run.sourceRevision,
+		SourceRootDigest: run.sourceRootDigest,
+		SourceVerdict:    sourceVerdictOf(run.captures.sourceRun),
+	}
 }
 
-func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
-	if l.Context.Deps.Limits == nil {
-		return 0, 0
+func (l *toolBatch) settleToolResult(
+	ctx context.Context,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	toolMsg api.Message,
+	run toolInvocation,
+) (toolInvocation, error) {
+	run, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
+	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
+	return l.Tools.settleInvocation(ctx, run, settled.Status, settled.EvidenceKind, toolMsg.ID, ownerRef)
+}
+
+func turnResultLimits(st *promptLoopTurnState) settings.SessionLimits {
+	if st != nil {
+		return st.limits
 	}
-	limits := l.Context.Deps.Limits(ctx, sess)
-	return limits.MaxToolResultBytes, limits.MaxToolSpillBytes
+	return settings.SessionLimits{}
 }
 
 func (l *toolBatch) preflightToolCall(

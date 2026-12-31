@@ -497,6 +497,7 @@ type EditorDocuments struct {
 	HeldAgentVersionID   string `json:"held_agent_version_id"`
 	Absent               int64  `json:"absent"`
 	OutsideParentBinding string `json:"outside_parent_binding"`
+	EntryIdentity        string `json:"entry_identity"`
 }
 
 type EditorMutations struct {
@@ -576,17 +577,6 @@ type EditorReplicas struct {
 	Incarnation string         `json:"incarnation"`
 	ReplicaID   int64          `json:"replica_id"`
 	CreatedAt   string         `json:"created_at"`
-}
-
-type EditorRetargets struct {
-	BranchID          string `json:"branch_id"`
-	ID                string `json:"id"`
-	ProjectID         string `json:"project_id"`
-	RootID            string `json:"root_id"`
-	SourceOperationID string `json:"source_operation_id"`
-	FromPath          string `json:"from_path"`
-	ToPath            string `json:"to_path"`
-	CreatedAt         string `json:"created_at"`
 }
 
 type EditorSavePins struct {
@@ -906,6 +896,8 @@ type InvocationProgramOutputs struct {
 	InlineDigest      string         `json:"inline_digest"`
 	InlineBody        []byte         `json:"inline_body"`
 	BlobID            sql.NullString `json:"blob_id"`
+	State             string         `json:"state"`
+	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
 type InvocationProgramProgress struct {
@@ -925,6 +917,22 @@ type InvocationProgramProgress struct {
 	SettledAt               sql.NullString `json:"settled_at"`
 }
 
+type InvocationProgramPublicationFallbacks struct {
+	WriteID        string         `json:"write_id"`
+	ProgramID      sql.NullString `json:"program_id"`
+	PortionIndex   int64          `json:"portion_index"`
+	SessionID      string         `json:"session_id"`
+	ChatSessionID  string         `json:"chat_session_id"`
+	FallbackJson   string         `json:"fallback_json"`
+	FallbackDigest string         `json:"fallback_digest"`
+}
+
+type InvocationProgramPublicationPages struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
+}
+
 type InvocationProgramPublications struct {
 	ProgramID           string `json:"program_id"`
 	SessionID           string `json:"session_id"`
@@ -935,6 +943,7 @@ type InvocationProgramPublications struct {
 	ChatSessionID       string `json:"chat_session_id"`
 	SharedCustodyStart  int64  `json:"shared_custody_start"`
 	Materialized        int64  `json:"materialized"`
+	DamagedError        string `json:"damaged_error"`
 }
 
 type InvocationProgramRevisionPinSegments struct {
@@ -1472,6 +1481,27 @@ type PythonReceipts struct {
 	Revision    string `json:"revision"`
 	StartedAt   string `json:"started_at"`
 	CompletedAt string `json:"completed_at"`
+}
+
+type PythonSettlementSteps struct {
+	ID             int64          `json:"id"`
+	ExecutionID    string         `json:"execution_id"`
+	Position       int64          `json:"position"`
+	ChangeJson     string         `json:"change_json"`
+	Content        []byte         `json:"content"`
+	OperationsJson string         `json:"operations_json"`
+	ExpectedJson   string         `json:"expected_json"`
+	PublishedJson  sql.NullString `json:"published_json"`
+	FailureJson    sql.NullString `json:"failure_json"`
+	Finished       int64          `json:"finished"`
+}
+
+type PythonSettlements struct {
+	ExecutionID string `json:"execution_id"`
+	SessionID   string `json:"session_id"`
+	ToolCallID  string `json:"tool_call_id"`
+	Outcome     string `json:"outcome"`
+	RecordJson  string `json:"record_json"`
 }
 
 type RecoveryStorage struct {

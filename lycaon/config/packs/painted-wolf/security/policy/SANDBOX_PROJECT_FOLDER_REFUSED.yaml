@@ -46,7 +46,6 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       process_running: true
-      can_command_stop: true
       can_command_output: true
       made_project_folders: [/work/project/.agents]
       refused_project_folders: [/work/project/.paintedwolf]

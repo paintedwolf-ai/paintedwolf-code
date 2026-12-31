@@ -23,7 +23,7 @@ func HostWakeActionableFromHistory(
 	history []api.Message,
 	state surface.ImplementSessionState,
 ) bool {
-	if state.WorkerReadUnknown || state.BatchPhase == batch.PhaseClosed {
+	if state.WorkersUnread != nil || state.BatchPhase == batch.PhaseClosed {
 		return false
 	}
 	if hasWorkerWakeObligation(state) {
@@ -151,7 +151,7 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 				state = deps.ImplementSessionState(ctx, sess)
 			}
 		}
-		if state.WorkerReadUnknown {
+		if state.WorkersUnread != nil {
 			return api.WakeReasonLookupFailed, nil
 		}
 		if !HostWakeActionableFromHistory(msgs, state) {

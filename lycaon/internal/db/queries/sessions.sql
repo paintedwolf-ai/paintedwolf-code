@@ -702,10 +702,11 @@ WHERE status IN (
     -- codegen:PromptSubmissionStatus.pending:end
 ) AND origin != 'user';
 
--- name: ListQueuedUserPromptSubmissionIDs :many
-SELECT id FROM prompt_submissions
-WHERE status = 'queued' AND origin = 'user'
-ORDER BY session_id, admission_seq;
+-- name: ListQueuedUserPrompts :many
+SELECT p.id, p.session_id, s.root_session_id FROM prompt_submissions p
+JOIN sessions s ON s.id = p.session_id
+WHERE p.status = 'queued' AND p.origin = 'user'
+ORDER BY p.session_id, p.admission_seq;
 
 -- name: PrepareRewindOperation :execrows
 INSERT INTO rewind_operations(
@@ -862,3 +863,17 @@ SELECT EXISTS(
         )
       )
 ) AS active;
+
+-- A rewind leaves gaps in immutable ordinals. Read only the indexed ordinals
+-- preceding the bounded tail and return one row per surviving run.
+-- name: ListEarlierMessageSpans :many
+WITH numbered AS (
+    SELECT ord, ord - ROW_NUMBER() OVER (ORDER BY ord) AS run_id
+    FROM messages
+    WHERE session_id = sqlc.arg(session_id) AND ord > 0 AND ord < sqlc.arg(before_ord)
+)
+SELECT CAST(MIN(ord) AS INTEGER) AS first_ord,
+       CAST(MAX(ord) AS INTEGER) AS last_ord
+FROM numbered
+GROUP BY run_id
+ORDER BY first_ord;

@@ -288,8 +288,8 @@ func findingShape(finding api.SecurityFinding) string {
 	return strings.Join([]string{strings.TrimSpace(finding.RuleID), file, strings.TrimSpace(finding.Message)}, "\x00")
 }
 
-func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, baseDelta *findingDelta) {
-	if job == nil || job.WorkerSource != nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" {
+func (r *Runner) recordFindingHistoryWithBase(ctx context.Context, job *api.CodeScan, worker *scanbase.WorkerSource, baseDelta *findingDelta) {
+	if job == nil || job.Status != api.CodeScanStatusComplete || strings.TrimSpace(job.ScannerID) == "" || worker != nil {
 		return
 	}
 	if err := r.ignores.InvalidateIgnoreDigest(ctx, job.CanonicalPath); err != nil {

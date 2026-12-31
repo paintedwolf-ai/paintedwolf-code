@@ -353,7 +353,7 @@ func (m *Manager) createBranchSkeleton(
 		return nil, err
 	}
 	if purpose == rebuildWorker {
-		if err := removeReleasedTree(ctx, m.stateRoot, project, branchRoot, m, nil); err != nil {
+		if err := removeReleasedTree(ctx, m.stateRoot, project, branchRoot, m, nil, false); err != nil {
 			return nil, err
 		}
 		if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {

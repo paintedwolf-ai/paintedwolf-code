@@ -37,7 +37,7 @@ func newDecisionCall(t *testing.T) *decisionCall {
 	insertSession(t, sqlDB, sessionID)
 	mgr.Authority.SetApprovalAuthorityInstaller(noopApprovalInstaller{})
 	return &decisionCall{
-		db: sqlDB,
+		db:  sqlDB,
 		ctx: testdbseed.OwnerCaller(t, t.Context(), sqlDB), mgr: mgr,
 		repos: sessionstore.NewSQL(sqlDB), sessionID: sessionID, sent: map[string][32]byte{},
 	}

@@ -87,7 +87,7 @@ func checkObservationRows(t *testing.T, reach recordrelations.Reach, worker bool
 		row("chat", "worker", "visible"), row("other", "worker", "visible"),
 		row("chat", "worker", "hidden"), row("chat", "", "hidden"), row("chat", "", "visible"),
 	}
-	got, _ := reach.FilterReadRows(recordrelations.Observations, rows, "")
+	got, _ := reach.FilterReadRows(recordrelations.Observations, rows, recordrelations.Request{}, "")
 	want := []recordrelations.ReadRow{rows[1], rows[6]}
 	if worker {
 		want = []recordrelations.ReadRow{rows[2], rows[6]}

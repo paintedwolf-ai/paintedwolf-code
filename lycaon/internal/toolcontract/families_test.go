@@ -83,7 +83,7 @@ func TestAppendImpliedAddsWaitForLiveCommand(t *testing.T) {
 	for _, name := range got {
 		found[name] = true
 	}
-	for _, name := range []string{"command_output", "command_stop", "wait"} {
+	for _, name := range []string{"command_output", "wait"} {
 		if !found[name] {
 			t.Fatalf("implied command controls missing %s: %v", name, got)
 		}
@@ -94,8 +94,8 @@ func TestAppendImpliedAddsWaitForLiveCommand(t *testing.T) {
 }
 
 func TestIsCatalogDistinguishesStockFromOpenWorld(t *testing.T) {
-	if !toolcontract.IsCatalog("command_stop") {
-		t.Fatal("command_stop must be catalog")
+	if !toolcontract.IsCatalog("command_output") {
+		t.Fatal("command_output must be catalog")
 	}
 	if toolcontract.IsCatalog("mcp_github_create_pr") {
 		t.Fatal("MCP names must not be catalog")

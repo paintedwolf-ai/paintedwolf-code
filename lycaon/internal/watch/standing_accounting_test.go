@@ -24,8 +24,8 @@ func (watchTestPricer) NoCharge(string, string) bool { return false }
 
 type watchSessionLimits struct{ limit float64 }
 
-func (l *watchSessionLimits) Effective(context.Context, *api.Session) settings.SessionLimits {
-	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.limit}
+func (l *watchSessionLimits) Effective(context.Context, *api.Session) (settings.SessionLimits, error) {
+	return settings.SessionLimits{SpendCeilingEnabled: true, SessionSpendCeilingUSD: l.limit}, nil
 }
 
 func TestWH07IndependentRunSpendAndDurableWorkerReceipts(t *testing.T) {
@@ -34,7 +34,7 @@ func TestWH07IndependentRunSpendAndDurableWorkerReceipts(t *testing.T) {
 	sw := claimWatch(t, h, "guarded")
 	tracker := cost.NewSQLTracker(h.db, watchTestPricer{})
 	limits := &watchSessionLimits{10}
-	guard := spendguard.New(nil, limits, tracker)
+	guard := spendguard.New(limits, tracker)
 	guard.SetRunSpendLookup(h.engine.ActiveRunSpend)
 	root := &api.Session{ID: "chat-1"}
 	call := func(id string, usd int64) cost.UsageEvent {
@@ -160,7 +160,7 @@ func TestWH07UnknownOutcomeThenSettlementWithoutDoubleCounting(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	sw := claimWatch(t, h, "unknown-settle")
 	tracker := cost.NewSQLTracker(h.db, watchTestPricer{})
-	guard := spendguard.New(nil, &watchSessionLimits{10}, tracker)
+	guard := spendguard.New(&watchSessionLimits{10}, tracker)
 	guard.SetRunSpendLookup(h.engine.ActiveRunSpend)
 	root := &api.Session{ID: "chat-1"}
 	run := manualClaim(t, h, sw)

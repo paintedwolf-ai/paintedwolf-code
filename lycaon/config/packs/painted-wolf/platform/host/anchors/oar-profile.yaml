@@ -632,10 +632,40 @@ host_facts:
    type: (string) -> int
  - name: paintedwolf.tool_arg_bool
    type: (string) -> bool
+ - name: paintedwolf.changes_conflicted
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_failed
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_replaced
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_saved
+   type: int
+   diagnostic: true
+ - name: paintedwolf.changes_unmerged
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unresolved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_unsaved
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.changes_waiting
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_commits
    type: int
    diagnostic: true
  - name: paintedwolf.database_copy
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_conflict
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_discarded
    type: bool
    diagnostic: true
  - name: paintedwolf.database_discovery
@@ -649,6 +679,9 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.database_limit_seconds
    type: int
+   diagnostic: true
+ - name: paintedwolf.database_objects
+   type: list<string>
    diagnostic: true
  - name: paintedwolf.database_partial
    type: bool
@@ -680,6 +713,12 @@ host_facts:
  - name: paintedwolf.database_relation
    type: string
    diagnostic: true
+ - name: paintedwolf.database_column
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_allowed_values
+   type: list<string>
+   diagnostic: true
  - name: paintedwolf.database_resolve
    type: bool
    diagnostic: true
@@ -710,6 +749,12 @@ host_facts:
  - name: paintedwolf.database_lost_temporary
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_shape_nullable_key
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.database_shape_without_rowid
+   type: bool
+   diagnostic: true
  - name: paintedwolf.database_resume
    type: string
  - name: paintedwolf.database_resume_line
@@ -736,6 +781,27 @@ host_facts:
  - name: paintedwolf.database_limited_prefix
    type: bool
    diagnostic: true
+ - name: paintedwolf.database_limit_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.database_limit_filters
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.database_calls_needed
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_calls_limit
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_read
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_files_total
+   type: int
+   diagnostic: true
+ - name: paintedwolf.database_narrower_path
+   type: string
+   diagnostic: true
  - name: paintedwolf.version_not_retained
    type: bool
    diagnostic: true
@@ -759,6 +825,12 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.records_kind
    type: string
+   diagnostic: true
+ - name: paintedwolf.records_only_coordinator
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.records_only_reviewer
+   type: bool
    diagnostic: true
  - name: paintedwolf.records_read
    type: list<string>
@@ -791,6 +863,15 @@ host_facts:
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_reason
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_relation
+   type: string
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_columns
+   type: list<string>
+   diagnostic: true
+ - name: paintedwolf.citation_uncredited_database
    type: string
    diagnostic: true
  - name: paintedwolf.citation_uncredited_query
@@ -1622,8 +1703,6 @@ host_facts:
  - name: paintedwolf.can_terminal_close
    type: bool
  - name: paintedwolf.can_terminal_read
-   type: bool
- - name: paintedwolf.can_command_stop
    type: bool
  - name: paintedwolf.can_command_output
    type: bool
@@ -2465,6 +2544,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.failure_source_unchanged
    type: bool
+   diagnostic: true
+ - name: paintedwolf.output_released
+   type: bool
+   observation: True when the unreadable output was removed to make room for newer output.
    diagnostic: true
  - name: paintedwolf.source_revision
    type: string

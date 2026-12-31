@@ -10,6 +10,7 @@ import (
 
 	"github.com/sony/gobreaker"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -93,13 +94,14 @@ func (r *ToolCalls) ListTools(ctx context.Context, scope CallScope, providerID s
 
 // CallTool invokes one MCP tool on behalf of scope.
 func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any) (string, error) {
-	return r.callTool(ctx, scope, providerID, toolName, args, nil)
+	out, _, err := r.callTool(ctx, scope, providerID, toolName, args, nil)
+	return out, err
 }
 
-func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any, capture *tools.ToolInvocationOut) (string, error) {
+func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, toolName string, args map[string]any, capture *tools.ToolInvocationOut) (string, *evidence.MCPContent, error) {
 	entry, err := r.Catalog.resolveRunnable(ctx, scope, providerID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// Consume the host-only redaction receipt before calling the provider.
 	contest, _ := args["unredact"].(string)
@@ -115,7 +117,7 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 	}
 	screenedArgs, receipt, err := r.screenCallToolArgs(ctx, entry, toolName, args, contest)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	args = screenedArgs
 	// The RPC deadline leaves the shared process running.
@@ -124,7 +126,7 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 	// Pin the approved definition immediately before invocation.
 	if !scope.AskMode {
 		if err := r.Tools.acceptToolDefinition(providerID, toolName); err != nil {
-			return "", mcpDefinitionUnavailable(providerID, toolName)
+			return "", nil, mcpDefinitionUnavailable(providerID, toolName)
 		}
 	}
 
@@ -132,7 +134,7 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 	if scope.AskMode {
 		verified, err = r.verifyAskDefinition(ctx, scope, entry, toolName)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	br := r.breakerFor(providerID)
@@ -143,11 +145,11 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 			var err error
 			sess, err = r.Connections.ensureSession(ctx, scope, entry)
 			if err != nil {
-				return "", err
+				return evidence.ToolOutput{}, err
 			}
 		}
 		if err := secretcap.ResolutionFrom(ctx).HandOff(ctx, mcpOutboundArgument); err != nil {
-			return "", toolrejection.HeldHandOffReject("mcp", err)
+			return evidence.ToolOutput{}, toolrejection.HeldHandOffReject("mcp", err)
 		}
 		res, err := sess.CallTool(ctx, toolName, args)
 		if err != nil {
@@ -159,20 +161,20 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 					sess, err = r.Connections.ensureSession(ctx, scope, entry)
 				}
 				if err != nil {
-					return "", err
+					return evidence.ToolOutput{}, err
 				}
 				res, err = sess.CallTool(ctx, toolName, args)
 			}
 			if err != nil {
 				r.Connections.evictDeadSession(scope, providerID, sess, err)
 				uncertain = toolrejection.AsToolReject(err) == nil && !errors.Is(err, errCallNotExecuted)
-				return "", err
+				return evidence.ToolOutput{}, err
 			}
 		}
 		if res.IsError {
-			text := ExtractToolResultText(res)
+			text := RenderToolResult(res).Body
 			code, serverCode := declaredMCPRejectCode(res.StructuredContent)
-			return "", &toolrejection.ToolReject{
+			return evidence.ToolOutput{}, &toolrejection.ToolReject{
 				Code:          code,
 				MCPServerID:   providerID,
 				MCPServerCode: serverCode,
@@ -184,11 +186,11 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 				},
 			}
 		}
-		return ExtractToolResultText(res), nil
+		return RenderToolResult(res), nil
 	})
 	if err != nil {
 		if uncertain {
-			return "", toolrejection.Restate(err, &toolrejection.ToolReject{
+			return "", nil, toolrejection.Restate(err, &toolrejection.ToolReject{
 				Code:        policycode.McpTransportUnavailable,
 				MCPServerID: providerID,
 				Data: map[string]any{
@@ -196,18 +198,21 @@ func (r *ToolCalls) callTool(ctx context.Context, scope CallScope, providerID, t
 				},
 			})
 		}
-		return "", breakerReject(providerID, toolName, err)
+		return "", nil, breakerReject(providerID, toolName, err)
 	}
-	text, _ := raw.(string)
-	out, err := shapeMCPOutput(providerID, toolName, text)
+	outcome, _ := raw.(evidence.ToolOutput)
+	out, err := shapeMCPOutput(providerID, toolName, outcome.Body)
 	if err == nil {
 		// Invisible codepoints are stripped; trust marking comes from message provenance.
 		out = textguard.StripInvisibleFormatRunesUntilStable(out)
 	}
+	if out != outcome.Body {
+		outcome.MCP = nil
+	}
 	if err == nil && capture != nil && receipt.token != "" {
 		capture.Facts.Redaction = &guidance.RedactionReceipt{Token: receipt.token, Count: receipt.count}
 	}
-	return out, err
+	return out, outcome.MCP, err
 }
 
 // breakerReject converts breaker refusal into a structured reject.
