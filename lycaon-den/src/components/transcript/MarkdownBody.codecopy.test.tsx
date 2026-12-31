@@ -1,3 +1,4 @@
+import { createSignal, flush } from "solid-js";
 import { cleanup, render, waitFor } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownBody } from "./MarkdownBody.tsx";
@@ -46,15 +47,24 @@ describe("code block copy", () => {
     expect(container.querySelectorAll("[data-testid=code-block-copy]").length).toBe(0);
   });
 
-  it("does not stack duplicate buttons when the source updates", async () => {
-    const { container } = render(() => (
-      <MarkdownBody source={"```go\nfmt.Println(1)\n```\n"} />
-    ));
+  it("does not stack duplicate buttons and copies updated source when the source updates", async () => {
+    const [source, setSource] = createSignal("```go\nfmt.Println(1)\n```\n");
+    const { container } = render(() => <MarkdownBody source={source()} />);
     await waitFor(() =>
       expect(container.querySelectorAll("[data-testid=code-block-copy]").length).toBe(1),
     );
-    await waitFor(() =>
-      expect(container.querySelectorAll("[data-testid=code-block-copy]").length).toBe(1),
-    );
+    setSource("```go\nfmt.Println(2)\n```\n");
+    flush();
+    await waitFor(() => {
+      expect(container.textContent).toContain("fmt.Println(2)");
+      expect(container.querySelectorAll("[data-testid=code-block-copy]").length).toBe(1);
+    });
+    const button = container.querySelector(
+      "[data-testid=code-block-copy]",
+    ) as HTMLButtonElement;
+    button.click();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText.mock.calls[0]?.[0]).toContain("fmt.Println(2)");
+    expect(writeText.mock.calls[0]?.[0]).not.toContain("fmt.Println(1)");
   });
 });

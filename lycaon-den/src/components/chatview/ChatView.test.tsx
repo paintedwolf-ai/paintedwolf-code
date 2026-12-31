@@ -333,6 +333,27 @@ describe("ChatView composer", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("keeps typed composer text when rejecting the pending tool approval fails", async () => {
+    const resolveCheckpoint = vi.fn(async () => {
+      throw new Error("checkpoint resolve failed");
+    });
+    const { appStore, onSend, composer } = mountChat({ client: { resolveCheckpoint } });
+    appStore.actions.setPendingCheckpoints(SESSION, appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch, [{
+      checkpointId: "cp-fail",
+      sessionId: SESSION,
+      kind: "tool_approval",
+      status: "pending",
+      tool_approval: toolApprovalFixture({ tool: "request_tools", title: "Approve request_tools", command: "mkdir" }),
+    }]);
+    await sendDraft(composer(), "Keep this guidance on failure");
+    expect(resolveCheckpoint).toHaveBeenCalledWith(SESSION, "cp-fail", expect.objectContaining({
+      action: "reject",
+      guidance: "Keep this guidance on failure",
+    }));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(composer().value).toBe("Keep this guidance on failure");
+  });
+
   it("returns focus to the composer when the approval card it resolved leaves", async () => {
     if (!("inert" in HTMLElement.prototype)) {
       // Browsers reflect Solid's `inert` property to the attribute; jsdom does not.
