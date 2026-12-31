@@ -24,62 +24,60 @@ func (q *Queries) DeleteAgentCallReservations(ctx context.Context, arg DeleteAge
 	return err
 }
 
-const deleteCallReservation = `-- name: DeleteCallReservation :execrows
-DELETE FROM call_reservations WHERE session_id = ? AND agent = ? AND path = ?
+const deleteCallReservation = `-- name: DeleteCallReservation :exec
+DELETE FROM call_reservations WHERE session_id = ? AND agent = ? AND root_id = ? AND path = ?
 `
 
 type DeleteCallReservationParams struct {
 	SessionID sql.NullString `json:"session_id"`
 	Agent     string         `json:"agent"`
+	RootID    string         `json:"root_id"`
 	Path      string         `json:"path"`
 }
 
-func (q *Queries) DeleteCallReservation(ctx context.Context, arg DeleteCallReservationParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, deleteCallReservation, arg.SessionID, arg.Agent, arg.Path)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+func (q *Queries) DeleteCallReservation(ctx context.Context, arg DeleteCallReservationParams) error {
+	_, err := q.db.ExecContext(ctx, deleteCallReservation,
+		arg.SessionID,
+		arg.Agent,
+		arg.RootID,
+		arg.Path,
+	)
+	return err
 }
 
 const getCallReservationHolder = `-- name: GetCallReservationHolder :one
 SELECT r.agent
 FROM call_reservations r
-JOIN sessions sess ON sess.id = r.session_id
-WHERE r.path = ?1 AND r.agent != ?2
+WHERE r.root_id = ?1 AND r.path = ?2 AND r.agent != ?3
   -- A worker's earlier rounds hold for the worker, never against it.
   AND r.agent NOT IN (SELECT mine.job_id FROM worker_rounds mine
     JOIN worker_rounds own ON own.worker_id = mine.worker_id
-    WHERE own.job_id = ?2)
-  AND COALESCE(
-    (SELECT pr.path FROM project_roots pr WHERE pr.id = sess.workspace_root_id),
-    (SELECT pr.path FROM project_roots pr WHERE pr.project_id = sess.project_id AND pr.is_primary = 1 LIMIT 1),
-    (SELECT pr.path FROM project_roots pr WHERE pr.project_id = sess.project_id AND pr.kind != 'outside' ORDER BY pr.added_at LIMIT 1)
-  ) = ?3
+    WHERE own.job_id = ?3)
 LIMIT 1
 `
 
 type GetCallReservationHolderParams struct {
+	RootID      string `json:"root_id"`
 	Path        string `json:"path"`
 	ExceptAgent string `json:"except_agent"`
-	ProjectDir  string `json:"project_dir"`
 }
 
 func (q *Queries) GetCallReservationHolder(ctx context.Context, arg GetCallReservationHolderParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getCallReservationHolder, arg.Path, arg.ExceptAgent, arg.ProjectDir)
+	row := q.db.QueryRowContext(ctx, getCallReservationHolder, arg.RootID, arg.Path, arg.ExceptAgent)
 	var agent string
 	err := row.Scan(&agent)
 	return agent, err
 }
 
-const insertCallReservation = `-- name: InsertCallReservation :execrows
+const insertCallReservation = `-- name: InsertCallReservation :exec
 
-INSERT INTO call_reservations (path, agent, session_id, created_at)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(path, agent) DO NOTHING
+INSERT INTO call_reservations (root_id, path, agent, session_id, created_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(root_id, path, agent) DO NOTHING
 `
 
 type InsertCallReservationParams struct {
+	RootID    string         `json:"root_id"`
 	Path      string         `json:"path"`
 	Agent     string         `json:"agent"`
 	SessionID sql.NullString `json:"session_id"`
@@ -87,26 +85,28 @@ type InsertCallReservationParams struct {
 }
 
 // Path reservations held by agents for the duration of a call.
-func (q *Queries) InsertCallReservation(ctx context.Context, arg InsertCallReservationParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertCallReservation,
+func (q *Queries) InsertCallReservation(ctx context.Context, arg InsertCallReservationParams) error {
+	_, err := q.db.ExecContext(ctx, insertCallReservation,
+		arg.RootID,
 		arg.Path,
 		arg.Agent,
 		arg.SessionID,
 		arg.CreatedAt,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+	return err
 }
 
 const listActiveCallReservations = `-- name: ListActiveCallReservations :many
-SELECT path, agent FROM call_reservations WHERE session_id = ? ORDER BY path
+SELECT r.root_id, r.path, r.agent, w.workspace_root_id
+FROM call_reservations r LEFT JOIN worker_jobs w ON w.id = r.agent
+WHERE r.session_id = ? ORDER BY r.path, r.root_id, r.agent
 `
 
 type ListActiveCallReservationsRow struct {
-	Path  string `json:"path"`
-	Agent string `json:"agent"`
+	RootID          string         `json:"root_id"`
+	Path            string         `json:"path"`
+	Agent           string         `json:"agent"`
+	WorkspaceRootID sql.NullString `json:"workspace_root_id"`
 }
 
 func (q *Queries) ListActiveCallReservations(ctx context.Context, sessionID sql.NullString) ([]ListActiveCallReservationsRow, error) {
@@ -118,7 +118,12 @@ func (q *Queries) ListActiveCallReservations(ctx context.Context, sessionID sql.
 	var items []ListActiveCallReservationsRow
 	for rows.Next() {
 		var i ListActiveCallReservationsRow
-		if err := rows.Scan(&i.Path, &i.Agent); err != nil {
+		if err := rows.Scan(
+			&i.RootID,
+			&i.Path,
+			&i.Agent,
+			&i.WorkspaceRootID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
