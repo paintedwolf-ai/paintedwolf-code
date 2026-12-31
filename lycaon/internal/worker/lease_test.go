@@ -493,3 +493,34 @@ func TestUnreadableReportCannotExposeOlderAcceptance(t *testing.T) {
 		t.Fatalf("recovered acceptance = %+v", result)
 	}
 }
+
+// A tool call that returned nothing is stored without a structured result. It bears no report, so
+// it neither damages the job nor hides the report accepted before it.
+func TestAMessageWithoutAReportLeavesTheAcceptedOne(t *testing.T) {
+	ctx := t.Context()
+	empty, err := db.MarshalJSON((*api.ToolResult)(nil))
+	testutil.FailErr(t, "encode an absent result", err)
+	for name, stored := range map[string]any{
+		"no_result": empty, "blank": "", "null": "null", "null_report": `{"tool":"read","outcome":"completed","worker_report":null}`,
+	} {
+		for _, reported := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/reported=%v", name, reported), func(t *testing.T) {
+				q := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent", "child")
+				id := enqueueCancellationWorker(t, q)
+				testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, id, "child"))
+				acceptReport(t, q, id, "child")
+				testdbseed.InsertSessionEntry(t, q.store.db, "later-entry", "child", 2)
+				_, err := q.store.db.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, worker_job_id, tool_result_json, seq, ord, ts)
+					SELECT 'later', 'later-entry', session_id, role, '', origin, authority, trust_tier, worker_job_id, ?, 2, 2, ts FROM messages WHERE id='report'`, stored)
+				testutil.FailErr(t, "insert later message", err)
+				if !reported {
+					_, err = q.store.db.ExecContext(ctx, `UPDATE messages SET tool_result_json=? WHERE id='report'`, stored)
+					testutil.FailErr(t, "replace the report", err)
+				}
+				if _, accepted, err := q.reads.AttemptsSpent(ctx, id); err != nil || accepted != reported {
+					t.Fatalf("accepted=%v err=%v", accepted, err)
+				}
+			})
+		}
+	}
+}
