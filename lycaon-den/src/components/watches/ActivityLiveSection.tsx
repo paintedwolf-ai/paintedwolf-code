@@ -7,7 +7,7 @@ import type {
   WatchRun,
 } from "../../api/types.ts";
 import { sessionTitle } from "../../chat/session/session-title.ts";
-import type { ProjectBackgroundChatGroup } from "../../project/project-background-store.ts";
+import type { ProjectBackgroundChatGroup } from "../../project/project-background-view.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { useNow } from "../../time/now.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
