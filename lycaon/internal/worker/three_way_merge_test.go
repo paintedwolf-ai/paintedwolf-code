@@ -64,12 +64,12 @@ func TestBranchDeltaLineOperationsAndSizeBounds(t *testing.T) {
 	})
 
 	t.Run("single long utf8 line clamped on whole character boundary", func(t *testing.T) {
-		longLine := strings.Repeat("é", 3000) + "\n"
+		longLine := "x" + strings.Repeat("é", 3000) + "\n"
 		got := worker.BranchDelta("", longLine)
 		if !utf8.ValidString(got) {
 			t.Fatalf("clamped delta is not valid UTF-8")
 		}
-		if !strings.HasPrefix(got, "+ é") || !strings.HasSuffix(got, "\n…") {
+		if !strings.HasPrefix(got, "+ xé") || !strings.HasSuffix(got, "\n…") {
 			t.Fatalf("long line delta missing prefix/ellipsis: len=%d suffix=%q", len(got), got[max(0, len(got)-16):])
 		}
 		if len(got) > 4096+len("\n…") {

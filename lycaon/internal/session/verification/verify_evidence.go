@@ -151,24 +151,36 @@ func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) st
 }
 
 func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
-	if m == nil || sess == nil {
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
 		return ""
+	}
+	return root
+}
+
+func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (string, error) {
+	if m == nil || sess == nil {
+		return "", nil
 	}
 	if m.workerQueue != nil && sess.IsWorkerChild() {
 		if task, ok := m.workerQueue.Get(workercontext.Job(ctx)); ok && task != nil {
 			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-				return root
+				return root, nil
 			}
 		}
 	}
 	var root string
 	if m.workspace != nil {
-		root, _ = m.workspace.ActivePath(ctx, sess)
+		var err error
+		root, err = m.workspace.ActivePath(ctx, sess)
+		if err != nil {
+			return "", err
+		}
 	}
 	if strings.TrimSpace(root) == "" {
 		root = sess.WorkspacePath
 	}
-	return strings.TrimSpace(root)
+	return strings.TrimSpace(root), nil
 }
 
 // EvidenceRootFor returns the host data dir when the session has a project_id.
@@ -418,7 +430,11 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 		}
 		// Settle once, only when there is an eligible check to compare.
 		if attempts == 0 {
-			currentRevision, currentRootDigest = m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+			evidenceRoot, rootErr := m.sourceEvidenceRoot(ctx, sess)
+			if rootErr != nil {
+				return false, false, false, false, "", fmt.Errorf("resolve verification workspace root: %w", rootErr)
+			}
+			currentRevision, currentRootDigest = m.SettledRevision(ctx, evidenceRoot)
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)

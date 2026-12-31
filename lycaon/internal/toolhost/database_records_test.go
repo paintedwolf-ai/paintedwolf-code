@@ -959,14 +959,23 @@ func TestRecordsRecoveryTargetsFailedDatabaseAndWrongTypeArgument(t *testing.T) 
 		})
 	}
 
-	t.Run("unknown failed database offers no command", func(t *testing.T) {
-		var missingEntry workspace.Entry
-		tc := tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-			Host:     tools.InvocationHost{Databases: frame},
+	t.Run("recoveryEntryForError falls back to opened entry for plain error", func(t *testing.T) {
+		if target, known := recoveryEntryForError(frame, &alphaEntry, errors.New("plain error")); !known || target != &alphaEntry {
+			t.Fatalf("recoveryEntryForError(plain error) = (%+v, %v), want (&alphaEntry, true)", target, known)
 		}
-		if _, ok := projectpaths.DatabaseRecovery(tc, f.Boundary, &missingEntry, "source_diff")(t.Context(), f.Session, "fixture"); ok {
-			t.Fatal("expected DatabaseRecovery to return ok=false (no command) when failed database entry is unknown")
+	})
+
+	t.Run("refusal during prepare on unknown relation offers no filter recovery", func(t *testing.T) {
+		observed = nil
+		raw, err := f.Call(t, ctx, `sqlite3 -readonly `+alphaOp+` "SELECT * FROM unknown_relation_for_prepare_refusal"`)
+		testutil.FailErr(t, "prepare refusal call", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "prepare refusal decode", json.Unmarshal([]byte(raw), &out))
+		if out.Status == 0 {
+			t.Fatalf("expected non-zero status on unknown relation prepare refusal, got %+v", out)
+		}
+		if len(observed) != 0 {
+			t.Fatalf("unknown relation prepare refusal should not offer filter recovery, got %+v", observed)
 		}
 	})
 }

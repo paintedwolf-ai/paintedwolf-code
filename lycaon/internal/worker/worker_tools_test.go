@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -238,9 +239,16 @@ func TestWorkerHistoryReadsRoundsAndMessages(t *testing.T) {
 		Messages []map[string]any `json:"messages"`
 	}
 	testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &page))
-	if page.State != "working" || len(page.Rounds) != 2 || page.Rounds[0]["overlay_id"] != "result-job-1" ||
+	if page.State != "working" || len(page.Rounds) != 2 ||
+		page.Rounds[0]["round"] != float64(1) || page.Rounds[0]["overlay_id"] != "result-job-1" ||
+		page.Rounds[1]["round"] != float64(2) ||
 		len(page.Messages) != 1 || page.Messages[0]["text"] != "look at the encoder" || page.Messages[0]["from"] != "coordinator" {
 		t.Fatalf("history = %s", out)
+	}
+	if changed, ok := page.Rounds[0]["changed"]; ok && changed != nil {
+		if list, isList := changed.([]any); !isList || len(list) != 0 {
+			t.Fatalf("round 1 changed = %#v, want empty", changed)
+		}
 	}
 }
 
@@ -728,6 +736,34 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 		t.Fatalf("p2 = rounds:%d before_round:%d msgs:%d", len(p2.Rounds), p2.BeforeRound, len(p2.Messages))
 	}
 
+	seenRounds := make(map[int64]int)
+	for _, r := range append(append([]map[string]any(nil), p2.Rounds...), p1.Rounds...) {
+		ord, ok := r["round"].(float64)
+		if !ok {
+			t.Fatalf("round entry missing numeric round ordinal: %+v", r)
+		}
+		seenRounds[int64(ord)]++
+	}
+	if len(seenRounds) != 26 {
+		t.Fatalf("distinct paged rounds = %d, want 26 (%v)", len(seenRounds), seenRounds)
+	}
+	for ord := int64(1); ord <= 26; ord++ {
+		if seenRounds[ord] != 1 {
+			t.Fatalf("round %d appeared %d times across pages, want 1", ord, seenRounds[ord])
+		}
+	}
+	seenMsgs := make(map[int64]int)
+	for _, m := range append(append([]map[string]any(nil), p2.Messages...), p1.Messages...) {
+		seq, ok := m["seq"].(float64)
+		if !ok {
+			continue
+		}
+		seenMsgs[int64(seq)]++
+		if seenMsgs[int64(seq)] != 1 {
+			t.Fatalf("message seq %d duplicated across history pages", int64(seq))
+		}
+	}
+
 	if _, err := f.run(t, WorkerHistoryTool, "hist-bad", map[string]any{"worker": "surveyor", "before_round": float64(0)}); err == nil {
 		t.Fatal("expected rejection on non-positive before_round")
 	}
@@ -839,6 +875,29 @@ func TestInstructWorkerQueuedStatesWorkerCardFact(t *testing.T) {
 	}
 	if len(effects.CardFacts) != 1 || effects.CardFacts[0].Kind != api.ActionFactWorker || effects.CardFacts[0].State != "queued" || effects.CardFacts[0].Role != "repo-researcher" {
 		t.Fatalf("queued instruction card facts = %+v, want worker{role:repo-researcher, state:queued}", effects.CardFacts)
+	}
+}
+
+func TestInitialDispatchClassExcludesInstructWorker(t *testing.T) {
+	if !toolcontract.InvocationClassesOf("task").Task {
+		t.Fatal("task must belong to task_dispatch class")
+	}
+	if toolcontract.InvocationClassesOf(InstructWorkerTool).Task {
+		t.Fatal("instruct_worker must not belong to task_dispatch class")
+	}
+	f := newWorkerToolsFixture(t)
+	f.deliver(t, "job-1")
+	effects := &tools.ToolInvocationOut{}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-start-round2"},
+		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: f.observedRoster(t)},
+		Effects:  tools.InvocationEffects{Out: effects},
+	}
+	_, err := f.reg.Run(t.Context(), InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "second round"}, tctx)
+	testutil.FailErr(t, "instruct_worker round 2", err)
+	if effects.Dispatch == nil || effects.Dispatch.WorkerID == "" || effects.Dispatch.WorkerID == "job-1" || effects.Dispatch.ChildSessionID != "child" {
+		t.Fatalf("round 2 dispatch = %+v, want new job on same child session", effects.Dispatch)
 	}
 }
 
