@@ -82,7 +82,7 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	if err != nil {
 		return err
 	}
-	damaged, err := materializeProgramOutputs(ctx, r.Recorder, outputs, key.SessionID, key.ProgramID, dir)
+	damaged, err := r.materializeProgramOutputs(ctx, outputs, key.SessionID, key.ProgramID, dir)
 	if err != nil {
 		return err
 	}
@@ -93,12 +93,19 @@ func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evid
 	return r.Provenance.MarkProgramPublicationMaterialized(ctx, key.SessionID, key.ProgramID)
 }
 
-func materializeProgramOutputs(ctx context.Context, recorder *invocation.SQLRecorder, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
+func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs *invocation.ProgramOutputRetention, session, program, outputDir string) (string, error) {
 	var after string
 	var damaged []string
 	var transientErr error
+	recordErr := func(ref string, err error) {
+		if errors.Is(err, blobstore.ErrCorruptStream) {
+			damaged = append(damaged, fmt.Sprintf("%s: %v", ref, err))
+		} else {
+			transientErr = errors.Join(transientErr, err)
+		}
+	}
 	for {
-		files, err := recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
+		files, err := r.Recorder.ProgramOutputPublicationFiles(ctx, session, program, after)
 		if err != nil {
 			return "", err
 		}
@@ -112,24 +119,14 @@ func materializeProgramOutputs(ctx context.Context, recorder *invocation.SQLReco
 			after = file.ID
 			body, err := outputs.Open(ctx, session, program, file.Reference)
 			if err != nil {
-				if errors.Is(err, invocation.ErrOutputReleased) {
-					continue
+				if !errors.Is(err, invocation.ErrOutputReleased) {
+					recordErr(file.Reference, err)
 				}
-				if errors.Is(err, blobstore.ErrCorruptStream) {
-					damaged = append(damaged, fmt.Sprintf("%s: %v", file.Reference, err))
-					continue
-				}
-				transientErr = errors.Join(transientErr, err)
 				continue
 			}
 			output := scratch.CommandOutput{ProgramID: program, ExecutionID: file.ExecutionID, Stream: file.Stream}
-			publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
-			if err := errors.Join(publishErr, body.Reader.Close()); err != nil {
-				if errors.Is(err, blobstore.ErrCorruptStream) {
-					damaged = append(damaged, fmt.Sprintf("%s: %v", file.Reference, err))
-					continue
-				}
-				transientErr = errors.Join(transientErr, err)
+			if err := errors.Join(scratch.PublishCommandOutput(outputDir, output, body.Reader), body.Reader.Close()); err != nil {
+				recordErr(file.Reference, err)
 			}
 		}
 	}
