@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitargv"
@@ -90,10 +91,22 @@ type StashResult struct {
 	NotPutBack bool
 }
 
-// StoreCommands list the lost entries again.
+// Applied reports whether the changes reached the working tree before a
+// possible drop. A drop alone has the same final steps without applying.
+func (r StashResult) Applied(action string) bool {
+	switch r.Step {
+	case StashUntouched, StashPartlyApplied:
+		return false
+	case StashApplied, StashStillListed, StashDropUnknown, StashDropped:
+		return OperationRequest{Kind: "stash", Action: action}.appliesStash()
+	}
+	return false
+}
+
+// StoreCommands restores older entries first because each store prepends.
 func (r StashResult) StoreCommands() []string {
 	commands := make([]string, 0, len(r.Lost))
-	for _, entry := range r.Lost {
+	for _, entry := range slices.Backward(r.Lost) {
 		command := "git stash store "
 		if entry.Subject != "" {
 			command += "-m " + QuoteWords([]string{entry.Subject}) + " "

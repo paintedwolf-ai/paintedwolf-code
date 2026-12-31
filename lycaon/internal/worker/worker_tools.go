@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -183,6 +185,9 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		prior, err := latestRoundJob(ctx, deps.Ops.Reader.Records, coordinatorActor(tctx), w, deps.Tasks.ReadTask)
 		if err != nil {
 			return api.WorkerTask{}, fmt.Errorf("read the worker's last round: %w", err)
+		}
+		if prior != nil && prior.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+			return api.WorkerTask{}, fmt.Errorf("%w: worker job %s scope is unreadable", db.ErrDamaged, prior.ID)
 		}
 		taskScope, files := roundFocus(api.TaskScope{Mode: api.TaskScopeMode(mode)}, nil, w, prior)
 		outcome, err := deps.Plan.CheckRoundAdmission(ctx, workerplan.RoundAdmissionRequest{
@@ -450,6 +455,12 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 		if refusal.View.Reason != workerstate.ReasonNone {
 			data["reason"] = string(refusal.View.Reason)
 		}
+		if refusal.View.State == workerstate.Waiting {
+			data["worker_run_paused"] = refusal.View.Reason == workerstate.ReasonRunPaused
+		}
+		if refusal.View.State == workerstate.Recovering {
+			data["worker_workspace_unreadable"] = refusal.Recovery == workerstate.RecordUnavailable
+		}
 		switch refusal.Op {
 		case workerstate.OpCancel:
 			return &toolrejection.ToolReject{Code: policycode.WorkerCancelNotRunning, Data: data}
@@ -466,7 +477,7 @@ func ToolRejectFromError(tool, worker, agent string, err error, handle ...string
 			return &toolrejection.ToolReject{Code: code, Data: data}
 		}
 	}
-	return err
+	return runstate.RefuseToolCall(tool, err)
 }
 
 func admittedOps(ops []workerstate.Operation) []string {

@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"fmt"
 	"github.com/lycaon/lycaon/config"
 	"os"
 	"path/filepath"
@@ -640,4 +641,63 @@ func hasDiag(diags []Diagnostic, code, unitID string) bool {
 		}
 	}
 	return false
+}
+
+func TestLoadEffectiveSkillsPackEnforcesSingleOpenTimeRule(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"skills/bigpack/SKILL.md": "---\nname: bigpack\ndescription: Large pack skill.\n---\nBody.\n",
+	}
+	for i := 0; i < skills.ResourceWalkMax+10; i++ {
+		files[fmt.Sprintf("skills/bigpack/assets/f%03d.md", i)] = fmt.Sprintf("body-%03d", i)
+	}
+	writeFixturePack(t, dir, "big-pack", Manifest{
+		ID: "test/big-pack", Name: "big-pack",
+		Compatibility: ManifestCompatibility{ExtensionAPI: "^1.0.0"},
+	}, files)
+
+	packRoot := filepath.Join(dir, "big-pack")
+	assetsDir := filepath.Join(packRoot, "skills", "bigpack", "assets")
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	testutil.FailErr(t, "write outside", os.WriteFile(outsideFile, []byte("secret"), 0o600))
+	testutil.FailErr(t, "write file symlink", os.Symlink(outsideFile, filepath.Join(assetsDir, "z_file_link.md")))
+	testutil.FailErr(t, "write dir symlink", os.Symlink(outsideDir, filepath.Join(assetsDir, "z_dir_link")))
+
+	pc, err := InventoryPack(Pack{ID: "test/big-pack", Root: OnDisk(packRoot)}, Manifest{
+		ID:            "test/big-pack",
+		Compatibility: ManifestCompatibility{ExtensionAPI: "^1.0.0"},
+	})
+	testutil.FailErr(t, "InventoryPack", err)
+	platform := mustStockPack(t, "painted-wolf/platform")
+	eff := Resolve(t.Context(), ResolveInput{
+		Packs:   []PackContent{platform, pc},
+		Desired: desiredWithExtensionPacks("test/big-pack"),
+	})
+	loaded, diags := LoadEffectiveSkills(eff)
+	var sk *skills.Skill
+	for i := range loaded {
+		if loaded[i].Name == "bigpack" {
+			sk = &loaded[i]
+			break
+		}
+	}
+	if sk == nil {
+		t.Fatalf("bigpack skill not loaded; diags=%v", diags)
+	}
+
+	beyondRel := fmt.Sprintf("assets/f%03d.md", skills.ResourceWalkMax+5)
+	body, err := sk.ReadResource(beyondRel)
+	if err != nil || string(body) != fmt.Sprintf("body-%03d", skills.ResourceWalkMax+5) {
+		t.Fatalf("ReadResource(%q) = %q, %v", beyondRel, body, err)
+	}
+	if _, err := sk.ReadResource("assets/z_file_link.md"); err == nil {
+		t.Fatal("pack skill ReadResource followed symlink file")
+	}
+	if _, err := sk.ReadResource("assets/z_dir_link/secret.txt"); err == nil {
+		t.Fatal("pack skill ReadResource traversed symlinked directory")
+	}
+	if _, err := sk.ReadResource("SKILL.md"); err == nil {
+		t.Fatal("pack skill ReadResource allowed SKILL.md")
+	}
 }

@@ -85,7 +85,6 @@ func captureFilmstrip(
 	ctx context.Context,
 	page *rod.Page,
 	req CaptureRequest,
-	target captureTarget,
 	width, height int,
 	held *HeldPage,
 	idle bool,
@@ -105,7 +104,7 @@ func captureFilmstrip(
 	if err := collect("initial"); err != nil {
 		return CaptureResult{}, err
 	}
-	actionResults, err := runCaptureActions(page, held.drive, req.Actions, idle, func(act CaptureAction, result json.RawMessage) error {
+	actionResults, err := held.runCaptureActions(page, req.Actions, idle, func(act CaptureAction, result json.RawMessage) error {
 		if onAction != nil {
 			onAction(act, result)
 		}
@@ -124,12 +123,9 @@ func captureFilmstrip(
 		})
 	}
 	last := frames[len(frames)-1]
-	finalURL := target.URL
-	if info, ierr := PageInfo(page); ierr == nil && info != nil {
-		finalURL = info.URL
-		if !SameOrigin(target.Origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return CaptureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": target.Origin, "navigation_url": finalURL, "navigation_origin": target.Origin})
-		}
+	finalURL, err := held.captureURL(page)
+	if err != nil {
+		return CaptureResult{}, err
 	}
 	textFrames := make([]CaptureFrame, len(frames))
 	var coverage *MaskCoverage
@@ -257,7 +253,7 @@ func scrollSelector(page *rod.Page, selector string) {
 
 func finalizeCapture(
 	ctx context.Context,
-	page *rod.Page, req CaptureRequest, origin, targetURL string, width, height int,
+	page *rod.Page, req CaptureRequest, held *HeldPage, width, height int,
 	evidence PageEvidence, actionResults []json.RawMessage,
 	projector *captureprojection.Projector, scope captureprojection.Scope,
 ) (CaptureResult, error) {
@@ -272,12 +268,9 @@ func finalizeCapture(
 	if err != nil {
 		return CaptureResult{}, fmt.Errorf("screen screenshot: %w", err)
 	}
-	finalURL := targetURL
-	if info, err := PageInfo(page); err == nil && info != nil {
-		finalURL = info.URL
-		if !SameOrigin(origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return CaptureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": origin, "navigation_url": finalURL, "navigation_origin": origin})
-		}
+	finalURL, err := held.captureURL(page)
+	if err != nil {
+		return CaptureResult{}, err
 	}
 	out := CaptureResult{
 		State: json.RawMessage(stateRaw), Snapshot: json.RawMessage(snapRaw),

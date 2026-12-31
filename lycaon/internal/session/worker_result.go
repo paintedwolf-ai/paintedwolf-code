@@ -63,7 +63,11 @@ func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []project
 	if published {
 		return CheckpointResult(task, roots, store, manifest), nil
 	}
-	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+	present, err := workspace.BranchTreePresent(task.WorkspaceRoot)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
 		return nil, errors.New("worker overlay unavailable")
 	}
 	r.evidence.StartCheckpointID = selected.start

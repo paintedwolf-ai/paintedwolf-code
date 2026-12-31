@@ -104,7 +104,7 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		testutil.FailErr(t, "open worker decision", err)
 		for _, status := range []api.CodeScanStatus{api.CodeScanStatusPending, api.CodeScanStatusComplete} {
 			id := key + "-" + string(status)
-			row := api.CodeScan{ID: id, SessionID: sess.ID, CanonicalPath: root, Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: status, CreatedAt: now, HeadSHA: id, Trigger: api.ScanTriggerManual}
+			row := api.CodeScan{ScanSource: api.ScanSource{HeadSHA: id}, ID: id, SessionID: sess.ID, CanonicalPath: root, Categories: []api.ScanCategory{api.ScanCategorySecurity}, Status: status, CreatedAt: now, Trigger: api.ScanTriggerManual}
 			if status == api.CodeScanStatusComplete {
 				row.CompletedAt = &now
 			}

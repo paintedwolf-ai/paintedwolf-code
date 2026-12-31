@@ -146,7 +146,10 @@ func TestTunnelCardLaddersExactThenFamily(t *testing.T) {
 	approvals := ladderGate(t)
 	action := tunnelEgressAction("git.example.com", 22, egressproxy.TransportSocksTCP)
 	result := &hitl.ApprovalResult{Decision: askDecision(api.GateAgentChosenOutbound)}
-	offers := approvals.GrantOffers(action, result)
+	offers, offerErr := approvals.GrantOffers(action, result)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	if len(offers) != 3 {
 		t.Fatalf("tunnel ladder = %d offers, want day, task, project: %+v", len(offers), offers)
 	}

@@ -353,6 +353,8 @@ func TestClaimRequiresReadablePrerequisiteAssignment(t *testing.T) {
 	testutil.FailErr(t, "admit producer", err)
 	_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',result_json='{"status":"complete"}' WHERE id='producer'`)
 	testutil.FailErr(t, "complete producer", err)
+	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET settled_at='2026-05-01T12:00:00Z', legacy_folder_holders=0 WHERE job_id='producer'`)
+	testutil.FailErr(t, "settle producer round", err)
 	insert("dependent", "")
 	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_prerequisites(worker_job_id,prerequisite_id) VALUES('dependent','producer')`)
 	testutil.FailErr(t, "bind dependent", err)
@@ -369,6 +371,8 @@ func TestClaimRequiresReadablePrerequisiteAssignment(t *testing.T) {
 		}
 	}
 	verify(true)
+	_, err = f.db.ExecContext(ctx, `DROP TRIGGER worker_rounds_settled_once`)
+	testutil.FailErr(t, "allow simulated corruption of settled round", err)
 	_, err = f.db.ExecContext(ctx, `UPDATE worker_rounds SET review_subject_json='{}' WHERE job_id='producer'`)
 	testutil.FailErr(t, "damage producer review", err)
 	if job, err := q.ClaimNext(ctx, req); job != nil || !errors.Is(err, workerrecords.ErrReviewSubjectUnreadable) {

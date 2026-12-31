@@ -90,7 +90,7 @@ func TestWorkerOutcomesAdvancePlannedWorkflow(t *testing.T) {
 				// Recreate acknowledged delivery with the production summary projector.
 				for _, original := range tasks {
 					task, _ := h.Workers.Tasks.Get(original.ID)
-					input, ok, err := h.Sessions.Manager.Workers.Results.ReadTask(ctx, task.ID)
+					input, ok, err := h.Sessions.Manager.Workers.Results.TaskByID(ctx, task.ID)
 					testutil.FailErr(t, "read worker identity", err)
 					if !ok {
 						t.Fatal("worker identity missing")

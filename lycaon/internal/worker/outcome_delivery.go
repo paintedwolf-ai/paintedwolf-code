@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -305,36 +304,6 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 	return result
 }
 
-type pendingOutcomeReader interface {
-	GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error)
-}
-
-type conditionalOutcomeMarker interface {
-	MarkOutcomeDeliveredFor(ctx context.Context, jobID string, kind OutcomeKind, outcomeID string) (bool, error)
-}
-
-// pendingOutcomeUnderLock re-reads the job's current undelivered outcome under
-// the parent outcome lock so delivery never acts on a stale listing snapshot.
-func pendingOutcomeUnderLock(ctx context.Context, tasks WorkerTasks, fallback api.WorkerTask) (PendingOutcome, bool, error) {
-	if reader, ok := tasks.(pendingOutcomeReader); ok && reader != nil {
-		return reader.GetPendingOutcome(ctx, fallback.ID)
-	}
-	pending, err := tasks.ListPendingOutcomes(ctx)
-	if err != nil {
-		return PendingOutcome{}, false, err
-	}
-	for i := range pending {
-		if pending[i].ID == fallback.ID {
-			kind := OutcomeKindResult
-			if pending[i].Status == api.WorkerStatusHeld && pending[i].HoldReason == string(workerstate.HeldForDecision) {
-				kind = OutcomeKindDecision
-			}
-			return PendingOutcome{Task: pending[i], Kind: kind}, true, nil
-		}
-	}
-	return PendingOutcome{}, false, nil
-}
-
 // deliver projects and acknowledges a committed outcome.
 func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
@@ -349,7 +318,7 @@ func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) erro
 	if d.recorder == nil {
 		return errors.New("outcome recorder required")
 	}
-	pending, ok, err := pendingOutcomeUnderLock(ctx, d.tasks, task)
+	pending, ok, err := d.tasks.GetPendingOutcome(ctx, task.ID)
 	if err != nil {
 		return fmt.Errorf("check outcome delivery for %s: %w", task.ID, err)
 	}
@@ -380,18 +349,12 @@ func (d *OutcomeDelivery) deliver(ctx context.Context, task api.WorkerTask) erro
 	default:
 		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", current.ID, current.Status)
 	}
-	if marker, ok := d.queue.(conditionalOutcomeMarker); ok && marker != nil && pending.ID != "" {
-		marked, err := marker.MarkOutcomeDeliveredFor(ctx, current.ID, pending.Kind, pending.ID)
-		if err != nil {
-			return fmt.Errorf("acknowledge outcome for %s: %w", current.ID, err)
-		}
-		if !marked {
-			return nil
-		}
-	} else {
-		if err := d.queue.MarkOutcomeDelivered(ctx, current.ID); err != nil {
-			return fmt.Errorf("acknowledge outcome for %s: %w", current.ID, err)
-		}
+	marked, err := d.queue.MarkOutcomeDeliveredFor(ctx, current.ID, pending.Kind, pending.ID)
+	if err != nil {
+		return fmt.Errorf("acknowledge outcome for %s: %w", current.ID, err)
+	}
+	if !marked {
+		return nil
 	}
 	d.recorder.OnOutcomeDelivered(ctx, current)
 	return nil

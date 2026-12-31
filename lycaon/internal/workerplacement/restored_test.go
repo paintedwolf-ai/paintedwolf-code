@@ -40,19 +40,18 @@ func TestRestoredBranchPrecedesADamagedRegistry(t *testing.T) {
 }
 
 func TestPlacedBranchCannotReplaceARedirectedStateTree(t *testing.T) {
-	for _, part := range []string{"key", "job"} {
+	for _, part := range []string{"k", "job"} {
 		t.Run(part, func(t *testing.T) {
 			state := t.TempDir()
-			folder := placedFolder(t, state)
-			testutil.FailErr(t, "record location", RecordBranch(t.Context(), state, folder.ID, "key", "job"))
+			placedFolder(t, state, "job")
 			target := t.TempDir()
-			link := filepath.Join(enginepaths.WorkerBranchesRootUnder(state), "key")
+			link := filepath.Join(enginepaths.WorkerBranchesRootUnder(state), "k")
 			if part == "job" {
 				link = filepath.Join(link, "job")
 			}
 			testutil.FailErr(t, "create base", os.MkdirAll(filepath.Dir(link), 0o700))
 			testutil.FailErr(t, "redirect branch", os.Symlink(target, link))
-			if root, placed, err := PhysicalBranchRoot(state, "key", "job"); err == nil || root != "" || placed {
+			if root, placed, err := PhysicalBranchRoot(state, "k", "job"); err == nil || root != "" || placed {
 				t.Fatalf("redirected tree resolved to %q, placed=%v, err=%v", root, placed, err)
 			}
 		})

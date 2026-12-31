@@ -29,12 +29,9 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, lan
 			if err != nil || !ok {
 				return workerstate.NoRecovery, err
 			}
-			recovery, err := lanes.Readiness(ctx, prep.PreparationRef)
-			if err != nil {
-				return workerstate.NoRecovery, err
-			}
-			if recovery {
-				return workerstate.RecoveryNeeded, nil
+			cause, err := lanes.RecoveryCause(ctx, prep.PreparationRef)
+			if err != nil || cause != workerstate.NoRecovery {
+				return cause, err
 			}
 			round, _, hasResult, err := records.LatestSettledResult(ctx, actor, workerID)
 			if err != nil || !hasResult {

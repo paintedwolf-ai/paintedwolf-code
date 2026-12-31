@@ -339,7 +339,10 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 		t.Fatalf("expected ask before chat grant: res=%+v err=%v", resBefore, err)
 	}
 
-	offers := ruleGate.GrantOffers(chatAction, resBefore)
+	offers, offerErr := ruleGate.GrantOffers(chatAction, resBefore)
+	if offerErr != nil {
+		t.Fatalf("build approval offers: %v", offerErr)
+	}
 	var chatOffer *hitl.ApprovalGrantOffer
 	for i := range offers {
 		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Scope == hitl.ApprovalGrantScopeChat {
@@ -793,7 +796,10 @@ func TestWEATB07_A04_UnrecordableDecisionFailsClosedAndH1CapacityLimit(t *testin
 			Invocation: hitl.ActionInvocation{Tool: "list_dir", Args: args, NativeInputs: nativeInputs, ActionID: "call-h1"},
 			Scope:      hitl.ActionScope{SessionID: "sess-h1", ProjectID: testdbseed.DefaultProjectID, ProjectDir: scratch},
 		}
-		offers := settings.GrantedPathOffers(action, target, decision, nil)
+		offers, offerErr := settings.GrantedPathOffers(action, target, decision, nil)
+		if offerErr != nil {
+			t.Fatalf("build approval offers: %v", offerErr)
+		}
 		resp, err := mgr.RequestCheckpoint(ownerCtx, hitl.CheckpointRequest{
 			SessionID:      "sess-h1",
 			Kind:           api.CheckpointKindToolApproval,

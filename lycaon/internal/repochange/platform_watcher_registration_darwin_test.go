@@ -18,7 +18,7 @@ import (
 func TestFSEventsRegistrationPreservesFullCallbackBuffer(t *testing.T) {
 	const root = "/project"
 	var queued int
-	stream, err := startFSEventStream(root, func(stream *fsevents.EventStream) error {
+	stream, err := startFSEventStreamPaths([]string{root}, func(stream *fsevents.EventStream) error {
 		if len(stream.Paths) != 1 || stream.Paths[0] != root || stream.Resume || stream.EventID != 0 {
 			t.Fatalf("unexpected live since-now registration config: paths=%v resume=%v eventID=%d", stream.Paths, stream.Resume, stream.EventID)
 		}
@@ -44,7 +44,7 @@ func TestFSEventsRegistrationPreservesFullCallbackBuffer(t *testing.T) {
 
 func TestFSEventsRegistrationReturnsStartFailure(t *testing.T) {
 	want := errors.New("native registration refused")
-	stream, err := startFSEventStream("/project", func(*fsevents.EventStream) error { return want })
+	stream, err := startFSEventStreamPaths([]string{"/project"}, func(*fsevents.EventStream) error { return want })
 	if stream != nil || !errors.Is(err, want) {
 		t.Fatalf("stream=%v error=%v, want registration failure", stream, err)
 	}

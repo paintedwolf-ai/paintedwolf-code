@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -110,5 +112,57 @@ func TestReleaseCachedParentsPreservesConcurrentCallerRef(t *testing.T) {
 	held.close()
 	if err := unix.Fstat(heldFD, &st); !errors.Is(err, unix.EBADF) {
 		t.Fatalf("caller fd after close fstat err = %v, want EBADF", err)
+	}
+}
+
+func TestReplacementVerifiesBytesWithoutDirectoryReadPermission(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "traversable")
+	testutil.FailErr(t, "mkdir parent", os.Mkdir(folder, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(folder, 0o755) })
+	// Some systems permit syncing the search descriptor itself. Check the
+	// filesystem directly, independently of replacement and its sync fallback.
+	fd, err := unix.Open(folder, metadataOpenFlags(true)|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	testutil.FailErr(t, "open for traversal", err)
+	syncErr := fssync.FD(fd)
+	testutil.FailErr(t, "close traversal descriptor", unix.Close(fd))
+	want := PublicationDurable
+	if errors.Is(syncErr, unix.EBADF) {
+		if _, err := os.ReadDir(folder); errors.Is(err, os.ErrPermission) {
+			want = PublicationReplaced
+		} else {
+			testutil.FailErr(t, "read directory", err)
+		}
+	} else {
+		testutil.FailErr(t, "sync traversal descriptor", syncErr)
+	}
+	t.Logf("directory sync with traversal descriptor = %v, expected publication %v", syncErr, want)
+	target := filepath.Join(folder, "written")
+	for _, corrupt := range []bool{false, true} {
+		result, err := replace(ReplaceRequest{
+			Location: Location{Root: root, Rel: "traversable/written"},
+			Source:   strings.NewReader("before"),
+			Mode:     0o600,
+		}, func(at stage) error {
+			if corrupt && at == stageRenamed {
+				return os.WriteFile(target, []byte("edited"), 0o600)
+			}
+			return nil
+		})
+		if corrupt {
+			if !errors.Is(err, ErrPostcondition) || result.Verified {
+				t.Fatalf("edited destination gave %+v, %v", result, err)
+			}
+		} else {
+			testutil.FailErr(t, "replace without listing", err)
+			got, readErr := os.ReadFile(target)
+			testutil.FailErr(t, "read published bytes", readErr)
+			if !result.Verified || string(got) != "before" {
+				t.Fatalf("replacement gave %+v and %q", result, got)
+			}
+		}
+		if result.Publication != want {
+			t.Fatalf("publication in search-only parent = %v, want %v", result.Publication, want)
+		}
 	}
 }

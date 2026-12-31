@@ -2776,7 +2776,8 @@ CREATE TABLE IF NOT EXISTS scan_run_facts (
     source_admission_mode TEXT NOT NULL DEFAULT '',
     coverage_status TEXT NOT NULL DEFAULT '',
     failure_code TEXT NOT NULL DEFAULT '',
-    finding_set_id TEXT NOT NULL DEFAULT ''
+    finding_set_id TEXT NOT NULL DEFAULT '',
+    worker_source_json TEXT NOT NULL DEFAULT '' CHECK (worker_source_json = '' OR json_type(worker_source_json) = 'object')
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_scan_run_facts_assessment
@@ -6058,7 +6059,7 @@ SELECT
                       -- codegen:WorkerMergeStatus.refused:end
                   ))
               ))
-              OR (r.checkpoint_id = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
+              OR (COALESCE(r.checkpoint_id, '') = '' AND json_extract(rj.scope_json, '$.mode') = 'write' AND (
                   (COALESCE(d.change_state, '') = 'shelved' AND COALESCE(rj.merge_status, '') NOT IN ('',
                       -- codegen:WorkerMergeStatus=aborted:start
                       'aborted'

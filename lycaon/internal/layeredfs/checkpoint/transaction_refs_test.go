@@ -131,3 +131,102 @@ func TestTransactionImportsAndRestoresRefsPerRoot(t *testing.T) {
 		t.Fatalf("rollback kept the second root's ref: %v", err)
 	}
 }
+
+func TestNextLandingAdvancesOnlyRecordedWorkerRefs(t *testing.T) {
+	for _, end := range []string{"commit", "restart", "external", "removed"} {
+		t.Run(end, func(t *testing.T) {
+			roots := map[string]string{"main": t.TempDir(), "other": t.TempDir()}
+			for _, dir := range roots {
+				testutil.FailErr(t, "repository", os.MkdirAll(filepath.Join(dir, ".git/objects"), 0750))
+			}
+			store, err := NewStore(t.TempDir())
+			testutil.FailErr(t, "store", err)
+			core, err := layeredfs.New(layeredfs.Config{ViewID: "refs", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{
+				{ID: "main", Label: "main", TrunkPath: roots["main"], IsPrimary: true},
+				{ID: "other", Label: "other", TrunkPath: roots["other"]},
+			}})
+			testutil.FailErr(t, "view", err)
+			defer func() { _ = core.ReleaseView() }()
+			promoter, err := NewPromoter(PromoterConfig{Store: store, TargetRoots: roots, PrimaryRoot: "main"})
+			testutil.FailErr(t, "promoter", err)
+			const workerRef = "refs/lycaon/workers/worker/heads/feature"
+			const source = "refs/heads/feature"
+			tips := make(map[string]string)
+			for _, id := range []string{"first", "second"} {
+				var parents []string
+				if id == "second" {
+					parents = []string{"first"}
+				}
+				publisher, err := NewPublisher(PublisherConfig{
+					Core: core, Store: store, WorkerID: "worker", TaskID: id, ProjectID: "project", ParentCheckpoints: parents,
+				})
+				testutil.FailErr(t, "publisher", err)
+				object := func(root string) string {
+					oid, err := gittest.WriteLooseObject(CheckpointGitObjectsDir(store.RootDir(), id, root), "blob", []byte(id+root))
+					testutil.FailErr(t, "object", err)
+					return oid
+				}
+				next := map[string]string{"main": object(""), "other": object("other")}
+				_, err = publisher.Publish(t.Context(), PublishRequest{CheckpointID: id, Trigger: TriggerWorkerCompletion, PrivateGit: PrivateGitSnapshot{
+					Refs:  map[string]string{source: next["main"]},
+					Roots: map[string]RootGitRefs{"other": {Refs: map[string]string{source: next["other"]}}},
+				}})
+				testutil.FailErr(t, "publish", err)
+				preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: id})
+				testutil.FailErr(t, "preview", err)
+				dir := filepath.Join(t.TempDir(), "tx")
+				txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: id})
+				testutil.FailErr(t, "begin", err)
+				if id == "second" && end == "external" {
+					tips["other"], err = gittest.WriteLooseObject(filepath.Join(roots["other"], ".git/objects"), "blob", []byte("external"))
+					testutil.FailErr(t, "outside object", err)
+					testutil.FailErr(t, "outside change", os.WriteFile(filepath.Join(roots["other"], ".git", workerRef), []byte(tips["other"]+"\n"), 0600))
+				}
+				if id == "second" && end == "removed" {
+					testutil.FailErr(t, "remove landed ref", os.Remove(filepath.Join(roots["other"], ".git", workerRef)))
+					delete(tips, "other")
+				}
+				_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview, ImportGitRefs: true})
+				switch {
+				case id == "second" && (end == "external" || end == "removed"):
+					if !errors.Is(err, ErrCheckpointRefConflict) {
+						t.Fatalf("outside change: %v", err)
+					}
+				case id == "second" && end == "restart":
+					testutil.FailErr(t, "advance", err)
+					bad := txn.journal
+					bad.Refs = append([]refUndo(nil), bad.Refs...)
+					bad.Refs[0].Before = tips["other"]
+					if !errors.Is(validateJournalRefs(bad), ErrInvalidManifest) {
+						t.Fatal("accepted the previous tip of a different root")
+					}
+					bad.Refs[0].Before = ""
+					if !errors.Is(validateJournalRefs(bad), ErrInvalidManifest) {
+						t.Fatal("accepted creation over a previously landed ref")
+					}
+					_, err = RecoverTransaction(t.Context(), TransactionConfig{Dir: dir})
+					testutil.FailErr(t, "recover", err)
+				default:
+					testutil.FailErr(t, "apply", err)
+					testutil.FailErr(t, "commit", txn.Commit())
+					tips = next
+				}
+				for root, path := range roots {
+					got, err := os.ReadFile(filepath.Join(path, ".git", workerRef))
+					if tips[root] == "" && errors.Is(err, os.ErrNotExist) {
+						err = nil
+					}
+					testutil.FailErr(t, "worker ref", err)
+					if strings.TrimSpace(string(got)) != tips[root] {
+						t.Fatalf("%s after %s = %q, want %s", root, id, got, tips[root])
+					}
+					if id == "second" && end != "commit" {
+						if _, err := os.Stat(filepath.Join(path, ".git/refs/lycaon/checkpoints/second/heads/feature")); !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("second checkpoint ref in %s: %v", root, err)
+						}
+					}
+				}
+			}
+		})
+	}
+}

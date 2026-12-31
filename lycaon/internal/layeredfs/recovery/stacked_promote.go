@@ -229,6 +229,9 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 		TransactionID: txID,
 		Preview:       plan.Preview,
 		ImportGitRefs: req.ImportGitRefs,
+		IndexDrops: func(rec *checkpoint.PromotionJournalRecord) error {
+			return c.indexFoldedDrops(req.Transaction, plan, rec)
+		},
 		FaultInjector: func(stage checkpoint.ApplyFaultStage) error {
 			if stage == checkpoint.ApplyFaultMidFileApply {
 				return injectFault(c, PhaseFilePromotion, "mid_file_apply")
