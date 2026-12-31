@@ -251,8 +251,12 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 }
 
 func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore.Condition, bool) {
+	workerHandles := in.WorkerHandles
+	if len(workerHandles) == 0 && len(in.Conditions) > 0 {
+		workerHandles = conditionTargets(in.Conditions, WaitTriggerNextWorkerDone).filter()
+	}
 	if anchor.AboutRunningWorker(in.Wake) {
-		return workerSubscription(triggers, in.WorkerHandles).notice(in)
+		return workerSubscription(triggers, workerHandles).notice(in)
 	}
 	set := waitTriggerSet(triggers)
 	switch in.Wake {
@@ -283,7 +287,7 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		} else if !proj.Known && !in.wholeSetUnknown() {
 			proj.Satisfied = in.CycleIdle
 		}
-		return workerSubscription(triggers, in.WorkerHandles).condition(proj, in.waitReports, &in)
+		return workerSubscription(triggers, workerHandles).condition(proj, in.waitReports, &in)
 	default:
 	}
 	return awaitstore.Condition{}, false
