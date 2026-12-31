@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 const readtagsVersion = "6.2.0"
@@ -442,7 +443,7 @@ func loadConcreteTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLed
 
 	bound, err := inv.paths.Bind(inv.ctx, tagPath, false)
 	if err != nil {
-		if msg, ok := ordinary(err); ok {
+		if msg, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, tagPath, err); ok {
 			inv.fail(false, "cannot open tag file: %s: %s", msg, tagPath)
 			return nil, errUsage
 		}
@@ -451,7 +452,7 @@ func loadConcreteTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLed
 
 	streamed, _, err := inv.openPinnedStream(bound)
 	if err != nil {
-		if msg, ok := ordinary(err); ok {
+		if msg, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, tagPath, err); ok {
 			inv.fail(false, "cannot open tag file: %s: %s", msg, tagPath)
 			return nil, errUsage
 		}

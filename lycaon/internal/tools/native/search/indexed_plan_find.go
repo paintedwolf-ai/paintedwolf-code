@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // findIndexPlan describes a classified read-only conjunction for find.
@@ -412,7 +413,7 @@ func (r *findRun) buildIndexedFindEntry(
 		bound, st, bindErr := r.inv.paths.BindEntry(r.inv.ctx, display)
 		r.walker.work.metadata++
 		if bindErr != nil {
-			if _, ok := ordinary(bindErr); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, display, bindErr); ok {
 				return entry{}, false, nil
 			}
 			return entry{}, false, bindErr
@@ -458,7 +459,7 @@ func (r *findRun) visitIndexedFindFrontier(
 	it.RecordFrontierVisit(1)
 	fe, err := r.walker.operand(frontDisp, false)
 	if err != nil {
-		if _, ok := ordinary(err); ok {
+		if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, frontDisp, err); ok {
 			return nil
 		}
 		return err
@@ -490,7 +491,7 @@ func (r *findRun) visitResume(e entry, catRel string, resumeAfter traversalCurso
 		var err error
 		e, err = r.walker.inspect(e)
 		if err != nil {
-			if _, ok := ordinary(err); ok {
+			if _, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err); ok {
 				return nil
 			}
 			return err
@@ -506,7 +507,7 @@ func (r *findRun) visitResume(e entry, catRel string, resumeAfter traversalCurso
 	r.walker.resumeAfter = prevResume
 	defer release()
 	if err != nil {
-		reason, ok := ordinary(err)
+		reason, ok := projectpaths.UtilityFailure(r.inv.tc.Effects.Out, e.display, err)
 		if !ok {
 			return err
 		}

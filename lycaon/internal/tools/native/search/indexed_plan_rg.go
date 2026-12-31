@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // rgCandidatePlanSpec holds the explicit pure inputs required to build a
@@ -411,7 +412,7 @@ func (t *indexedRgTraversal) evalCandidate(
 		cand,
 		t.walker.visitPhysical,
 		func(bindErr error) (bool, string, error) {
-			if _, ok := ordinary(bindErr); ok {
+			if _, ok := projectpaths.UtilityFailure(t.inv.tc.Effects.Out, cand.Path, bindErr); ok {
 				return true, "", nil
 			}
 			return false, "", bindErr
@@ -456,7 +457,7 @@ func (t *indexedRgTraversal) visitFrontier(
 	it.RecordFrontierVisit(1)
 	fe, err := t.walker.operand(frontDisp, t.follow)
 	if err != nil {
-		if _, ok := ordinary(err); ok {
+		if _, ok := projectpaths.UtilityFailure(t.inv.tc.Effects.Out, frontDisp, err); ok {
 			return nil
 		}
 		return err
@@ -507,7 +508,7 @@ func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool,
 	t.walker.resumeAfter = prevResume
 	defer release()
 	if err != nil {
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(t.inv.tc.Effects.Out, displayOr(dir.display), err); ok {
 			inv.fail(t.quietErrors, "%s: %s", displayOr(dir.display), reason)
 			return nil
 		}
