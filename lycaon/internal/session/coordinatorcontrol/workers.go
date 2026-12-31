@@ -131,17 +131,17 @@ func (m *Workers) addressed(ctx context.Context, facts kick.WorkerRoundNoticeFac
 }
 
 // PrerequisiteBlocked tells a coordinator that a waiting worker's
-// prerequisite can no longer be met, naming both workers and why. Like a round
-// notice, it is told only once it is recorded and not again after that.
-// blockingJobID is the producer's round that blocks, so a later round that
-// blocks for the same reason is told as well.
+// prerequisite can no longer be met, naming both workers and why. It is told
+// only once it is recorded. The notice waits in memory for the coordinator's
+// next turn, so after a restart a prerequisite that still blocks is told once
+// more, while its event is recorded once per blockingJobID, the producer's
+// round that blocks.
 func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJobID, producerJobID, blockingJobID, reason string) error {
 	parentID = strings.TrimSpace(parentID)
 	if m == nil || parentID == "" || strings.TrimSpace(consumerJobID) == "" {
 		return nil
 	}
-	fresh, err := m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, blockingJobID, reason)
-	if err != nil || !fresh {
+	if err := m.recordWorkerBlockedEvent(ctx, consumerJobID, producerJobID, blockingJobID, reason); err != nil {
 		return err
 	}
 	if m.OnWatchRunning != nil {
@@ -155,17 +155,17 @@ func (m *Workers) PrerequisiteBlocked(ctx context.Context, parentID, consumerJob
 	return nil
 }
 
-// recordWorkerBlockedEvent reports whether the block was not recorded before.
-func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, blockingJobID, reason string) (bool, error) {
+func (m *Workers) recordWorkerBlockedEvent(ctx context.Context, consumerJobID, producerJobID, blockingJobID, reason string) error {
 	consumer, producer := strings.TrimSpace(consumerJobID), strings.TrimSpace(producerJobID)
 	if producer == "" {
-		return true, nil
+		return nil
 	}
-	return m.recordEvent(ctx, questionledgers.EventInput{
+	_, err := m.recordEvent(ctx, questionledgers.EventInput{
 		Kind:           "worker_blocked",
 		TaskID:         consumer,
 		SourceRecordID: "prereq:" + consumer + ":" + producer + ":" + strings.TrimSpace(blockingJobID) + ":" + strings.TrimSpace(reason),
 	})
+	return err
 }
 
 // MessageNeedsReply wakes a coordinator for a running worker's message that
