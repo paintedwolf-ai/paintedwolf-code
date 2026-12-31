@@ -49,6 +49,15 @@ func TestWriteBoundaries(t *testing.T) {
 		}
 		tc.checkKey(t, forbiddencalls.Family, tc.file)
 	})
+	t.Run("structured-cloud-exemption-allows-only-its-rename", func(t *testing.T) {
+		t.Parallel()
+		tc := argumentCase{
+			"durable-writes-go-through-one-door", "cmd/codegen-detection-packs/structured_cloud.go",
+			"package main\nimport \"os\"\nfunc generateStructuredCloudPacksWithCatalog() { _ = os.Rename$ }\n",
+			"; _ = os.WriteFile(\"x\", nil, 0600)", "", 3, policyPackages("fseffect"),
+		}
+		tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":generateStructuredCloudPacksWithCatalog")
+	})
 	t.Run("run-vars-written-by-the-primitive", func(t *testing.T) {
 		t.Parallel()
 		tc := argumentCase{

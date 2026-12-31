@@ -16,7 +16,7 @@ func TestAPIErrorScannerIncludesNestedHandlers(t *testing.T) {
 		"lycaon/internal/api/httpio/response.go": `package httpio
 func respond(s *Responder) {
 	s.Error(nil, 400, "invalid_json", "diagnostic")
-	s.ErrorContext(nil, 400, wire.ApiErrorCodeRejected, nil, "diagnostic")
+	s.ErrorContext(nil, 400, "context_rejected", nil, "diagnostic")
 	s.ReasonError(nil, 400, "invalid_request", "diagnostic")
 	s.Fail(nil, "body_too_large", "diagnostic")
 	s.FailDetails(nil, "invalid_query", nil, "diagnostic")
@@ -38,7 +38,7 @@ func respond(s *Responder) {
 	if got == nil {
 		t.Fatal("errorCodeInventory did not run")
 	}
-	for _, code := range []string{"invalid_json", "rejected", "invalid_request", "body_too_large", "invalid_query"} {
+	for _, code := range []string{"invalid_json", "context_rejected", "invalid_request", "body_too_large", "invalid_query"} {
 		if _, ok := got.handlers[code]; !ok {
 			t.Errorf("nested responder emission missing: %s", code)
 		}
