@@ -7,7 +7,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/paintedwolf-ai/snib"
 )
+
+const recordRelationCatalog = "lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml"
 
 var recordWriteEffects = []invariants.Invariant{{
 	Name:  "record-write-services-stay-within-effect-class",
@@ -229,7 +232,8 @@ func CheckServiceEffectClass(
 ) {
 	rootFn, ok := resolveQualifiedFunc(prog, service)
 	if !ok {
-		r.Report(invariants.ID{Call: "check", Finding: "violation", Key: relName + ":" + service}, "record relation %s declares write service %q, which was not found in the type-checked program", relName, service)
+		site := snib.InputSite{File: recordRelationCatalog, Key: relName + ":" + service}
+		r.ReportInput(site, invariants.ID{Call: "check", Finding: "violation", Key: site.Key}, "record relation %s declares write service %q, which was not found in the type-checked program", relName, service)
 		return
 	}
 	module := r.Go().Module

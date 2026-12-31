@@ -99,7 +99,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "auditor", JobID: "job-1"},
-					State: workerstate.Working,
+					State: api.WorkerStateWorking,
 				}},
 			},
 		},
@@ -110,7 +110,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:    workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-					State:  workerstate.Working,
+					State:  api.WorkerStateWorking,
 					Reason: workerstate.ReasonParked,
 					Parked: true,
 				}},
@@ -128,7 +128,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-					State:             workerstate.Delivered,
+					State:             api.WorkerStateDelivered,
 					Unaccounted:       true,
 					UnaccountedJobs:   []string{"job-7"},
 					LatestResultJobID: "job-7",
@@ -147,7 +147,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w2", WorkerName: "impl", JobID: "job-2"},
-					State:           workerstate.Asking,
+					State:           api.WorkerStateAsking,
 					DecisionPending: true,
 				}},
 			},
@@ -159,7 +159,7 @@ func TestIneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:          workeroutcomes.WorkerRoundKey{WorkerID: "w3", WorkerName: "dep", JobID: "job-3"},
-					State:        workerstate.Waiting,
+					State:        api.WorkerStateWaiting,
 					Prerequisite: workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true},
 				}},
 			},
@@ -292,7 +292,7 @@ func TestIdleBoundaryRecheckCancelsObsoleteIdleOnLateWorkerResult(t *testing.T) 
 					Generation: gen,
 					Workers: []workeroutcomes.WorkerReading{{
 						Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-						State:             workerstate.Delivered,
+						State:             api.WorkerStateDelivered,
 						Unaccounted:       true,
 						UnaccountedJobs:   []string{"job-7"},
 						LatestResultJobID: "job-7",
@@ -451,7 +451,7 @@ func TestExplicitStopAndActiveSiblingPreserveIsolation(t *testing.T) {
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{{
 				Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w2", WorkerName: "sibling", JobID: "job-2"},
-				State: workerstate.Working,
+				State: api.WorkerStateWorking,
 			}},
 		}, nil)
 		h.loop.Waits.EnterSleep(t.Context(), h.sessionID, time.Now().UTC().Add(10*time.Minute),
@@ -637,7 +637,7 @@ func TestRestartRecoveryFromUnaccountedResult(t *testing.T) {
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{{
 				Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
-				State:             workerstate.Delivered,
+				State:             api.WorkerStateDelivered,
 				Unaccounted:       true,
 				UnaccountedJobs:   []string{"job-7"},
 				LatestResultJobID: "job-7",
@@ -690,7 +690,7 @@ func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 				Known: true,
 				Workers: []workeroutcomes.WorkerReading{{
 					Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-r1"},
-					State:             workerstate.Delivered,
+					State:             api.WorkerStateDelivered,
 					Unaccounted:       true,
 					UnaccountedJobs:   []string{"job-r1"},
 					LatestResultJobID: "job-r1",
@@ -745,7 +745,7 @@ func TestRestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) {
 					Known: true,
 					Workers: []workeroutcomes.WorkerReading{{
 						Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-s1"},
-						State:             workerstate.Delivered,
+						State:             api.WorkerStateDelivered,
 						Unaccounted:       true,
 						UnaccountedJobs:   []string{"job-s1"},
 						LatestResultJobID: "job-s1",

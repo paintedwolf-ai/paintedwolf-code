@@ -37,7 +37,7 @@ func (e *Approvals) awaitApproval(
 			NativeInputs:       tc.Invocation.NativeInputs,
 			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 			Tool:               tool,
-			EntryTool:          tc.Invocation.EntryTool,
+			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),

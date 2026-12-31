@@ -163,7 +163,6 @@ func (f *fakeEditorDocuments) SaveForAgentLaunch(ctx context.Context, projectID 
 			return nil
 		}
 		doc.Dirty, doc.BaseSHA256, doc.Revision = false, doc.SHA256, doc.Revision+1
-		save.Published = true
 		return nil
 	})
 	return save, err

@@ -42,7 +42,6 @@ func TestAskProgramEntryRejectsPrunedEnvelopeFields(t *testing.T) {
 		{field: "snapshot_capture", value: map[string]any{"caption": "snap"}},
 		{field: "socks_proxy", value: false},
 		{field: "terminal_capture", value: map[string]any{"winsize": map[string]any{"cols": 80, "rows": 24}}},
-		{field: "verification", value: false},
 	} {
 		t.Run(c.field, func(t *testing.T) {
 			args := map[string]any{"command": "pwd", c.field: c.value}

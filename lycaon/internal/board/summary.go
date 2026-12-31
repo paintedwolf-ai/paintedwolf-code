@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/packboard"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,9 +22,9 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 				linkedJobs[id] = struct{}{}
 			}
 			switch w.State {
-			case workerstate.Working, workerstate.Asking:
+			case api.WorkerStateWorking, api.WorkerStateAsking:
 				inFlight++
-			case workerstate.Planned, workerstate.Waiting, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Recovering, workerstate.Closed:
+			case api.WorkerStatePlanned, api.WorkerStateWaiting, api.WorkerStateDelivered, api.WorkerStateIdle, api.WorkerStateFailed, api.WorkerStateRecovering, api.WorkerStateClosed:
 			}
 		}
 		for _, t := range tasks {

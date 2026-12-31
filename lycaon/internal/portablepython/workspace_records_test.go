@@ -223,8 +223,8 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 	if resp.DocumentEvidence != nil && len(resp.DocumentEvidence.Publications()) != 0 {
 		t.Fatalf("unexpected document publications from read-only records query: %+v", resp.DocumentEvidence.Publications())
 	}
-	if resp.EvidenceSummary != nil && len(resp.EvidenceSummary.ReadGroups) != 0 {
-		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
+	if resp.DocumentEvidence != nil && len(resp.DocumentEvidence.Reads()) != 0 {
+		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.DocumentEvidence.Reads())
 	}
 
 	assertRefusedQueriesNeverStop(t, runCode)

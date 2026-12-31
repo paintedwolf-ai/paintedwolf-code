@@ -25,7 +25,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 		api.ToolCall{ID: "note", Name: "message_coordinator", Args: map[string]any{"text": "The migration is larger than the brief says."}})
 	f.start("long-runner", "implementer", "Run the long edit.", "long.go")
 	f.drain()
-	failed := f.wantState("long-runner", workerstate.Failed, workerstate.ReasonNoReport)
+	failed := f.wantState("long-runner", api.WorkerStateFailed, workerstate.ReasonNoReport)
 	round := f.result("long-runner", 1)
 	if round.CheckpointID == "" {
 		t.Fatalf("the failed round kept no checkpoint: %+v", round)
@@ -83,7 +83,7 @@ func TestFlowShelvedChangesWaitForALaterLanding(t *testing.T) {
 		t.Fatalf("disposition = %+v, want shelved, accounted, with its reason", shelved)
 	}
 	// Shelving resolves the changes: nothing is outstanding for closeout.
-	f.wantState("parser-fix", workerstate.Idle, workerstate.ReasonNone)
+	f.wantState("parser-fix", api.WorkerStateIdle, workerstate.ReasonNone)
 	f.wantPrimary("fix.go", "package fix\n")
 
 	var board api.BoardView
@@ -144,7 +144,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 	f.run("instruct_worker", map[string]any{"worker": "impl", "instructions": "Set Version to 2."})
 	f.drain()
 
-	review := f.wantState("reviewer", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	review := f.wantState("reviewer", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if round := f.result("reviewer", 1); round.CheckpointID != "" || len(review.Rounds) != 1 {
 		t.Fatalf("the reviewer's round changed files: %+v", round)
 	}
@@ -171,7 +171,7 @@ func TestFlowReviewerReadsTheSealedResult(t *testing.T) {
 		"brief": map[string]any{"goal": "Re-read the sealed handler.", "done_when": []any{"The sealed handler is inspected."}},
 	})
 	f.drain()
-	afterReview := f.wantState("reviewer-after-v2", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	afterReview := f.wantState("reviewer-after-v2", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	afterRes := toolResultByCallID(t, f, afterReview.Worker.ChildSessionID, readAfterV2.ID)
 	if afterRes.Outcome != api.ToolResultOutcomeCompleted {
 		t.Fatalf("reviewer-after-v2 read outcome = %s (codes %v), want completed", afterRes.Outcome, afterRes.Codes)
@@ -196,7 +196,7 @@ func TestFlowToolLessRoundFailsAndAnInstructionRecoversIt(t *testing.T) {
 	// No script: every response is prose.
 	f.start("silent", "path-explorer", "Read rec.go.")
 	f.drain()
-	failed := f.wantState("silent", workerstate.Failed, workerstate.ReasonNoReport)
+	failed := f.wantState("silent", api.WorkerStateFailed, workerstate.ReasonNoReport)
 	if len(failed.Rounds) != 1 || failed.Rounds[0].SettledAt == "" {
 		t.Fatalf("rounds = %+v, want one settled round", failed.Rounds)
 	}
@@ -204,7 +204,7 @@ func TestFlowToolLessRoundFailsAndAnInstructionRecoversIt(t *testing.T) {
 	f.scripts.Push("path-explorer", reads("rec.go"), delivers("complete", "Read rec.go."))
 	f.run("instruct_worker", map[string]any{"worker": "silent", "instructions": "Deliver your report."})
 	f.drain()
-	recovered := f.wantState("silent", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	recovered := f.wantState("silent", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if len(recovered.Rounds) != 2 || recovered.Worker.ChildSessionID != failed.Worker.ChildSessionID {
 		t.Fatalf("recovered worker has %d rounds in session %s, want a second round in %s",
 			len(recovered.Rounds), recovered.Worker.ChildSessionID, failed.Worker.ChildSessionID)
@@ -223,7 +223,7 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 	f.start("token", "path-explorer", "Survey the token refresh path.")
 	f.drain()
 	f.account("token refresh surveyed")
-	surveyor := f.wantState("token", workerstate.Idle, workerstate.ReasonNone)
+	surveyor := f.wantState("token", api.WorkerStateIdle, workerstate.ReasonNone)
 	if surveyor.Worker.AgentType != "path-explorer" || surveyor.Worker.ScopeMode != workerrecords.ScopeRead {
 		t.Fatalf("surveyor = %+v", surveyor.Worker)
 	}
@@ -236,7 +236,7 @@ func TestFlowSurveyorIsReusedAsImplementer(t *testing.T) {
 		"instructions": "Apply the fix you identified.",
 	})
 	f.drain()
-	implementer := f.wantState("token", workerstate.Delivered, workerstate.ReasonUnaccounted)
+	implementer := f.wantState("token", api.WorkerStateDelivered, workerstate.ReasonUnaccounted)
 	if implementer.Worker.ID != surveyor.Worker.ID || implementer.Worker.ChildSessionID != surveyor.Worker.ChildSessionID ||
 		implementer.Worker.AgentType != "implementer" || implementer.Worker.ScopeMode != workerrecords.ScopeWrite {
 		t.Fatalf("reused worker = %+v, want the surveyor's worker and session as a write implementer", implementer.Worker)
@@ -282,7 +282,7 @@ func TestFlowWaitingOutsideTheHostStartsNothingByItself(t *testing.T) {
 
 	f.run("wait", map[string]any{"timeout_ms": float64(1000), "reason": "External check."})
 	f.drain()
-	if waited := f.wantState("deployer", workerstate.Idle, workerstate.ReasonNone); len(waited.Rounds) != 1 {
+	if waited := f.wantState("deployer", api.WorkerStateIdle, workerstate.ReasonNone); len(waited.Rounds) != 1 {
 		t.Fatalf("the wait started a round: %d rounds", len(waited.Rounds))
 	}
 

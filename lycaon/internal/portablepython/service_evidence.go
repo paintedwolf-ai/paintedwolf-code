@@ -67,8 +67,8 @@ func (s *Service) PersistedAdmissionsForExecution(executionID string, scope pyth
 
 // finalizeResponse screens stdout/stderr/stop text for secrets, enforces the
 // inline output budget (retaining overflow in RetainedArtifactStore), records
-// execution/admission/document/publication evidence into pythonevidence, and
-// attaches a non-nil Den-ready EvidenceSummary to resp.
+// execution/admission/document/publication evidence into pythonevidence. The
+// evidence stays with the receipt: a program may read thousands of files.
 func (s *Service) finalizeResponse(
 	ctx context.Context,
 	req ToolRequest,
@@ -114,7 +114,6 @@ func (s *Service) finalizeResponse(
 	}
 	s.screenResponseOutput(ctx, req, resp, scope, parentOpID, scr, memDoc)
 
-	// Populate pythonevidence.ExecutionLedger and project EvidenceSummary.
 	submittedSource := req.Code
 	if submittedSource == "" {
 		submittedSource = req.SubmittedScript
@@ -216,9 +215,6 @@ func (s *Service) finalizeResponse(
 			resp.ReceiptID = receipt.ExecutionID
 		}
 	}
-
-	proj := pythonevidence.ProjectForDen(ledger, scope)
-	resp.EvidenceSummary = &proj
 }
 
 func logPersistErr(ctx context.Context, scr pythonevidence.SecretScreener, executionID, step string, err error) {

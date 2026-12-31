@@ -572,6 +572,8 @@ func (c *TreeStores) releaseStore(_ string, store projectionStore) {
 	c.finishStoreUse(store, true)
 }
 
+// reapStore rechecks the store limit after background work or an overlay that
+// kept a store open has ended.
 func (c *TreeStores) reapStore(_ string, store projectionStore) {
 	c.finishStoreUse(store, false)
 }

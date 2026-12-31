@@ -202,6 +202,40 @@ import (
 	}
 }
 
+// The checker leaves a value that came from C untyped, also where C is not
+// named; the functions beside it are still read.
+func TestRefusalsBesideValuesFromC(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")
+	const ownerFile = "lycaon/internal/owner/owner.go"
+	corpus := invariantstest.Fixture(t, map[string]string{
+		"lycaon/internal/toolrejection/tool_reject.go": refusalFixture,
+		ownerFile: `package owner
+
+// struct base { int denom; };
+import "C"
+
+import "github.com/lycaon/lycaon/internal/toolrejection"
+
+var base = func() C.struct_base { return C.struct_base{} }
+
+func scaled() bool {
+	b := base()
+	if b.denom == 0 {
+		return false
+	}
+	return true
+}
+
+func f(r *toolrejection.ToolReject) { r.Code = "x" }
+`,
+	})
+	defer corpus.Close()
+	result := invariants.Evaluate(corpus, rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, ownerFile, 18, result.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/owner.f"})
+}
+
 func TestRefusalsThroughReturnedFactsAndNestedLists(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, refusalwrites.Family, "refusals-are-changed-only-as-copies")

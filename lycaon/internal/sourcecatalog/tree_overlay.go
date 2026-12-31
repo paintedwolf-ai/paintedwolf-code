@@ -69,6 +69,7 @@ func newTreeOverlay(ctx context.Context, store *indexStore) (*TreeOverlay, error
 		store.mu.Lock()
 		store.overlays--
 		store.mu.Unlock()
+		store.stores.reapStore(store.treeKey, store)
 		release()
 	}}, nil
 }

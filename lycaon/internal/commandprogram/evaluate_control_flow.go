@@ -71,6 +71,13 @@ func (cf controlFlow) loopBody(ctx context.Context, body []commandsurface.Statem
 	return signal{}, false, nil
 }
 
+// round is the flow of one more evaluation of the loop's condition.
+func (cf controlFlow) round(loop *commandsurface.WhileLoop) controlFlow {
+	f := *cf.frame
+	f.round = &checkRound{loop: loop, parent: cf.frame.round}
+	return controlFlow{frame: &f}
+}
+
 // Loop status is the last body status, or 0 when the body never ran. Each test
 // evaluation and each item is one loop_iterations unit charged before it runs.
 // while runs the body after a zero condition status, until after a nonzero one.
@@ -84,7 +91,7 @@ func (cf controlFlow) whileLoop(ctx context.Context, s commandsurface.Statement,
 		if err := f.e.charge(f, s.SyntaxLocation, "loop_iterations", 1); err != nil {
 			return signal{}, err
 		}
-		ok, sig, err := cf.condition(ctx, c.Condition)
+		ok, sig, err := cf.round(&c).condition(ctx, c.Condition)
 		if err != nil || sig.kind != signalNext || f.state.control.Exited() {
 			return sig, err
 		}

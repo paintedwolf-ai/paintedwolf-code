@@ -93,11 +93,11 @@ export async function settleGitWrites(appStore: AppStore): Promise<void> {
  * Board events, scope pins, and newer status reads do not change which repositories exist,
  * so a superseded read still publishes its set unless a later-begun projection already has.
  */
-function applyGitRepoSet(appStore: AppStore, projection: GitRepoSetOrder, view: GitReposView): void {
+function applyGitRepoSet(appStore: AppStore, projectId: string, projection: GitRepoSetOrder, view: GitReposView): void {
   if (appStore.state.sessionViewEpoch !== projection.sessionViewEpoch) return;
   if ((gitRepoSetOrders.get(appStore) ?? 0) > projection.order) return;
   gitRepoSetOrders.set(appStore, projection.order);
-  appStore.actions.setGitRepos(view.repos, view.active_repo_id ?? "");
+  appStore.actions.setGitRepos(view.repos, view.active_repo_id ?? "", projectId);
 }
 
 export function unavailableStatus(rootIds: string[] = []): GitWorkspaceStatus {
@@ -126,7 +126,7 @@ export async function refreshGitRepos(
     return { repos: [], active_repo_id: "" };
   }
   const view = await client.listGitRepos(projectId, sessionId);
-  applyGitRepoSet(appStore, projection, view);
+  applyGitRepoSet(appStore, projectId, projection, view);
   return { repos: view.repos, active_repo_id: view.active_repo_id ?? "" };
 }
 
@@ -247,7 +247,7 @@ async function loadGitStatusRemote(
   let active = appStore.state.gitActiveRepoId ?? "";
   if (options?.refreshSet !== false) {
     const view = await client.listGitRepos(projectId, sessionId);
-    applyGitRepoSet(appStore, projection, view);
+    applyGitRepoSet(appStore, projectId, projection, view);
     // Mutation follow-up reads complete after navigation, without repainting it.
     if (!isCurrent() && !options?.projection) return undefined;
     repos = view.repos;
