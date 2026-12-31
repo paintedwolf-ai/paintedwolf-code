@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -106,16 +107,7 @@ func (m *Service) WorkerRequestReader(ctx context.Context, parentID, childSessio
 	if err != nil {
 		return prompts.Reader{}, err
 	}
-	child := &api.Session{
-		ProjectID:       parent.ProjectID,
-		ParentSessionID: parent.ID,
-		AgentType:       strings.TrimSpace(agentType),
-		Mode:            parent.Mode,
-		Posture:         parent.Posture,
-		WorkspacePath:   parent.WorkspacePath,
-		WorkspaceRootID: parent.WorkspaceRootID,
-	}
-	return m.requestReader(ctx, child, nil)
+	return m.requestReader(ctx, store.NewChild(parent, agentType), nil)
 }
 
 // NextRequestReader projects the next model request of sessionID.
