@@ -1243,7 +1243,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       currentDisabledSW = {
         ...currentDisabledSW,
         state: "paused",
-        state_reason: "manual",
+        state_reason: "person",
         revision: req.revision + 1,
       };
       return currentDisabledSW;
