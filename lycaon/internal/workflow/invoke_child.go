@@ -262,9 +262,6 @@ func (m *Children) invokeChild(
 	if err != nil {
 		return nil, err
 	}
-	if childManifest.Controls.ContentReview != nil {
-		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
-	}
 	if childManifest.Request != nil {
 		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
