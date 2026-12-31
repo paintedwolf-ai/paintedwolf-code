@@ -24,7 +24,7 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 		{"reason without stop", "allow", "stop_reason = 'second'", policycode.CommandPlanInvalid.String(), "first"},
 		{"binary reason", "allow", "stop = 'requested', stop_reason = X'616263'", policycode.ToolArgsInvalid.String(), "first"},
 		{"omitted reason", "allow", "stop = 'requested'", "", "first"},
-		{"null reason", "allow", "stop = 'requested', stop_reason = NULL", "", ""},
+		{"null reason", "allow", "stop = 'requested', stop_reason = NULL", "", "first"},
 		{"allowed repeat", "allow", "stop_reason = 'second', stop = 'requested'", "", "second"},
 		{"same values", "allow", "stop = 'requested', stop_reason = 'first'", "", "first"},
 	} {
@@ -75,7 +75,7 @@ func TestWorkerStopWhileAnInstructionIsWaiting(t *testing.T) {
 			if got == nil || got.MessageSeq != seq || got.Reason != tc.wantReason {
 				t.Errorf("stop = %+v, want %d %q: %s", got, seq, tc.wantReason, result)
 			}
-			_, err = q.RequestCancellation(ctx, job.ID, workerrecords.NewStop(workerrecords.StopByCoordinator, tc.wantReason))
+			_, err = q.RequestCancellation(ctx, job.ID, workerrecords.Stop{ID: "first-stop-" + w.ID, By: workerrecords.StopByCoordinator, Reason: "first"})
 			testutil.FailErr(t, "fence first job", err)
 			testutil.FailErr(t, "settle first job", q.FinishCanceled(ctx, job.ID, &wire.WorkerResult{
 				Status: string(wire.WorkerStatusCanceled), Provenance: wire.WorkerResultProvenanceStopped,

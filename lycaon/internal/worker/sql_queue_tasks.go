@@ -75,6 +75,9 @@ func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (Pendin
 
 // ListBySession returns tasks for a project scoped to a coordinator session.
 func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	if r == nil || r.store == nil {
+		return nil, nil
+	}
 	tasks, err := r.store.ListBySession(ctx, projectID, sessionID, status...)
 	r.branches.decorateWorkspacePreparations(tasks)
 	return tasks, err
