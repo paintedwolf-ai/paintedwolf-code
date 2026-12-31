@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -942,6 +943,7 @@ func testPersonStopBetweenHostCancelAndSettlementWins(t *testing.T) {
 
 	turnExec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 
@@ -982,6 +984,7 @@ func testPersonStopAfterSettlementBeforeRestartWins(t *testing.T) {
 	// Settle a turn with continuation_handoff=true.
 	turnExec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn", err)
 	testutil.FailErr(t, "settle with handoff", h.Store.Turns.SettleTurnWithHandoff(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused", ""))
@@ -1039,6 +1042,7 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 	lt := execution.NewLifetime(gate)
 	turn1, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn 1", err)
 
@@ -1087,6 +1091,7 @@ func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *te
 	// A later new turn in the same session is independent and can still hand off.
 	turn2, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin turn 2", err)
 	turn2Ctx, err := lt.Attach(ctx, sess.ID)
@@ -1662,6 +1667,7 @@ func TestBootDeliversAfterHostInterruptionAndFailsClosedOnAckFailure(t *testing.
 
 			exec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 				SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+				SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 			})
 			testutil.FailErr(t, "begin turn", err)
 			testutil.FailErr(t, "settle host-interrupted turn", h.Store.Turns.SettleTurnWithHandoff(
@@ -1760,6 +1766,7 @@ func TestBootRespectsPersonStopAndPriorFailure(t *testing.T) {
 				// Record a terminal stopped or failed turn without continuation handoff.
 				exec, err := h.Store.Turns.BeginTurn(ctx, store.TurnStart{
 					SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+					SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, h.Store.DB(), sess.ID, string(store.TurnOriginUser))},
 				})
 				testutil.FailErr(t, "begin turn", err)
 				testutil.FailErr(t, "settle turn", h.Store.Turns.SettleTurnWithHandoff(
