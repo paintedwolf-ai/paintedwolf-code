@@ -114,6 +114,49 @@ mappings:
 	}
 }
 
+func TestDeviceAlternationClassifiesOnlyCompleteIdentities(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	body := `version: 1
+mappings:
+  - id: device-subject-alternation
+    description: Provider-specific archive or mirror.
+    references: [https://example.test/provider-api]
+    approval_category: mcp
+    approval_subject_re: '(?i)^provider[.]archive|provider[.]mirror$'
+    action_effects: [export]
+  - id: device-tool-alternation
+    description: Provider-specific removal tools.
+    references: [https://example.test/provider-api]
+    approval_category: plugin
+    tool_re: '^plugin_drop|plugin_purge$'
+    action_effects: [delete]
+`
+	testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(body), 0o600))
+	catalog, err := LoadActionSemantics(dir)
+	testutil.FailErr(t, "LoadActionSemantics", err)
+	if len(catalog.Warnings) != 0 {
+		t.Fatalf("warnings=%v", catalog.Warnings)
+	}
+	for _, tc := range []struct {
+		tool, category, subject string
+		want                    int
+	}{
+		{"mcp_fixture", "mcp", "Provider.Archive", 1},
+		{"mcp_fixture", "mcp", "provider.mirror", 1},
+		{"mcp_fixture", "mcp", "provider.archive_status", 0},
+		{"mcp_fixture", "mcp", "other_provider.mirror", 0},
+		{"plugin_drop", "plugin", "", 1},
+		{"plugin_purge", "plugin", "", 1},
+		{"plugin_drop_preview", "plugin", "", 0},
+		{"other_plugin_purge", "plugin", "", 0},
+	} {
+		if facts := catalog.Resolve(tc.tool, tc.category, tc.subject, nil); len(facts.ActionEffects) != tc.want {
+			t.Errorf("%s %q effects=%v, want %d", tc.tool, tc.subject, facts.ActionEffects, tc.want)
+		}
+	}
+}
+
 func TestDeviceActionSemanticsAreAdditive(t *testing.T) {
 	t.Parallel()
 	body := `version: 1
