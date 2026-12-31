@@ -16,8 +16,6 @@ type QueuedWorkerScripts struct {
 	active           map[string][]api.ToolCall
 	step             map[string]int
 	coordinatorReply string
-	// DuringRound, when set, sees each request of a running worker's round.
-	DuringRound func(ctx context.Context, jobID string)
 }
 
 func NewQueuedWorkerScripts() *QueuedWorkerScripts {
@@ -65,9 +63,6 @@ func (q *QueuedWorkerScripts) Mock(h **Harness) *llmtest.KickDrivenMock {
 			task, ok := (*h).Workers.Tasks.Get(jobID) //nolint:contextcheck // Get reads the store with its own context.
 			if !ok || task == nil {
 				return modelcall.Completion{Content: "Done."}
-			}
-			if q.DuringRound != nil {
-				q.DuringRound(ctx, jobID)
 			}
 			q.mu.Lock()
 			defer q.mu.Unlock()
