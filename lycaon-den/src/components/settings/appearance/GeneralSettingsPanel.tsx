@@ -4,7 +4,7 @@ import { AppearanceSettings } from "./AppearanceSettings.tsx";
 import { TypographySettings } from "./TypographySettings.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { createSettingsWriter } from "../settings-write-error.ts";
-import { For, Show, createEffect, createSignal, untrack } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { LatestOperation } from "../../../shared/latest-operation.ts";
 import {
   diffCollapsedPref,
@@ -148,6 +148,7 @@ export function GeneralSettingsPanel(props: Props) {
   });
 
   const testNotificationOp = new LatestOperation();
+  onCleanup(() => testNotificationOp.invalidate());
 
   const runTestNotification = async () => {
     const token = testNotificationOp.begin();
