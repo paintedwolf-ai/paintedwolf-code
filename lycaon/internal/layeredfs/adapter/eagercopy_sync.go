@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fileclone"
@@ -45,6 +45,8 @@ type statCapture struct {
 	baseSeq  int
 	meter    contentMeter
 	stats    CaptureStats
+	// hiddenDirs remembers for which folders a parent checkpoint has something else, or nothing.
+	hiddenDirs map[layeredfs.QualifiedPath]bool
 	// opensUnreadable allows a readLease. An inspection leaves the tree's modes alone.
 	opensUnreadable bool
 	reading         *readLease
@@ -74,36 +76,110 @@ func newStatCapture(takenNS int64, records []statRecord, roots []PreparedRoot, p
 	}
 	s := &statCapture{
 		basesDir: basesDir, manifestNS: takenNS, parents: parents,
-		manifest:  make(map[layeredfs.QualifiedPath]statRecord, len(records)),
-		current:   make(map[layeredfs.QualifiedPath]statRecord, len(records)),
-		bases:     make(map[layeredfs.QualifiedPath]layeredfs.BaseCapture),
-		synced:    make(map[layeredfs.QualifiedPath]layeredfs.BaseCapture),
-		refreshed: make(map[layeredfs.QualifiedPath]struct{}),
-		pristine:  make(map[string]string, len(roots)),
+		manifest: make(map[layeredfs.QualifiedPath]statRecord, len(records)),
+		bases:    make(map[layeredfs.QualifiedPath]layeredfs.BaseCapture),
+		pristine: make(map[string]string, len(roots)),
 	}
 	for _, rec := range records {
-		qp := rec.qualified()
-		s.manifest[qp] = rec
-		pe, ok, err := s.parentEntry(qp)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			if pe.Kind == layeredfs.EntryAbsent {
-				continue
-			}
-			rec.Kind, rec.Mode, rec.Size = pe.Kind, uint32(pe.Mode), pe.Size
-			rec.MtimeNS, rec.LinkTarget, rec.Ino = pe.ModTime.UnixNano(), pe.LinkTarget, 0
-		}
-		s.current[qp] = rec
+		s.manifest[rec.qualified()] = rec
 	}
 	for _, r := range roots {
 		s.pristine[r.RootID] = r.PristinePath
-		if err := s.seedParentCurrent(r.RootID); err != nil {
-			return nil, err
-		}
+	}
+	if err := s.startFrom(nil); err != nil {
+		return nil, err
 	}
 	return s, nil
+}
+
+// startFrom makes the next capture compare with what the view holds now: the project, the parent
+// checkpoints over it, and over both the changes Core already has. What a capture would find again
+// is not applied twice, and a name below something that is no folder is not part of the view.
+func (s *statCapture) startFrom(changes []layeredfs.ChangeEntry) error {
+	s.current = make(map[layeredfs.QualifiedPath]statRecord, len(s.manifest))
+	s.synced = make(map[layeredfs.QualifiedPath]layeredfs.BaseCapture, len(changes))
+	s.refreshed = make(map[layeredfs.QualifiedPath]struct{})
+	// over holds what lies over the project. Without a disk stat such a record is always looked at.
+	over := make(map[layeredfs.QualifiedPath]statRecord)
+	put := func(qp layeredfs.QualifiedPath, held layeredfs.BaseCapture) {
+		over[qp] = statRecord{
+			Root: qp.RootID, Rel: qp.Rel, Kind: held.Kind, Mode: uint32(held.Mode), Size: held.Size,
+			MtimeNS: held.ModTime.UnixNano(), LinkTarget: held.LinkTarget,
+		}
+	}
+	fromParents := func(qp layeredfs.QualifiedPath) error {
+		pe, ok, err := s.parentEntry(qp)
+		if err == nil && ok {
+			put(qp, layeredfs.BaseCapture{Kind: pe.Kind, Mode: pe.Mode, Size: pe.Size, ModTime: pe.ModTime, LinkTarget: pe.LinkTarget})
+		}
+		return err
+	}
+	for _, parent := range s.parents {
+		for rootID := range s.pristine {
+			entries, err := parentEntriesForRoot(parent, rootID)
+			if err != nil {
+				return err
+			}
+			for rel := range entries {
+				if err := fromParents(layeredfs.QualifiedPath{RootID: rootID, Rel: rel}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if len(s.parents) > 0 {
+		for qp := range s.manifest {
+			if err := fromParents(qp); err != nil {
+				return err
+			}
+		}
+	}
+	for _, c := range changes {
+		// No capture walks the root folder itself or the repositories Core also holds.
+		if c.Path.Rel == "." || slices.Contains(strings.Split(c.Path.Rel, "/"), ".git") {
+			continue
+		}
+		held := layeredfs.BaseCapture{Path: c.Path, Kind: layeredfs.EntryAbsent}
+		if !c.Deleted {
+			held = layeredfs.BaseCapture{
+				Path: c.Path, Kind: c.Kind, Mode: c.Final.Mode, Size: c.Final.Size, ModTime: c.Final.ModTime,
+				SHA256: c.Final.SHA256, LinkTarget: c.Final.LinkTarget, Xattrs: cloneXattrMap(c.Final.Xattrs),
+			}
+		}
+		put(c.Path, held)
+		s.synced[c.Path] = held
+	}
+	outside := make(map[layeredfs.QualifiedPath]bool)
+	keep := func(qp layeredfs.QualifiedPath, rec statRecord) {
+		if rec.Kind != layeredfs.EntryAbsent && !belowNonFolder(over, outside, qp) {
+			s.current[qp] = rec
+		}
+	}
+	for qp, rec := range s.manifest {
+		if _, replaced := over[qp]; !replaced {
+			keep(qp, rec)
+		}
+	}
+	for qp, rec := range over {
+		keep(qp, rec)
+	}
+	return nil
+}
+
+// belowNonFolder reports whether over has something other than a folder above qp. known remembers
+// the answer for each folder.
+func belowNonFolder(over map[layeredfs.QualifiedPath]statRecord, known map[layeredfs.QualifiedPath]bool, qp layeredfs.QualifiedPath) bool {
+	dir := layeredfs.QualifiedPath{RootID: qp.RootID, Rel: path.Dir(qp.Rel)}
+	if dir.Rel == "." || len(over) == 0 {
+		return false
+	}
+	below, ok := known[dir]
+	if !ok {
+		rec, there := over[dir]
+		below = there && rec.Kind != layeredfs.EntryDirectory || belowNonFolder(over, known, dir)
+		known[dir] = below
+	}
+	return below
 }
 
 // statVisit is a walked entry whose stat no longer proves it unchanged.
@@ -470,11 +546,11 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 		}
 		visited[qp] = struct{}{}
 		rel := filepath.FromSlash(qp.Rel)
-		info, err := root.Lstat(rel)
+		info, err := lstatWithoutLinks(root, qp.Rel)
 		change := layeredfs.PathChange{Path: qp}
 		var differs bool
 		switch {
-		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR), err == nil && layeredfs.KindFromMode(info.Mode()).IsSpecial():
+		case errors.Is(err, fs.ErrNotExist), err == nil && layeredfs.KindFromMode(info.Mode()).IsSpecial():
 			change.Kind, err = s.effectiveBaseKind(qp)
 			change.Deleted = true
 			differs = change.Kind != layeredfs.EntryAbsent
@@ -515,6 +591,24 @@ func (s *statCapture) capturedDifferences(ctx context.Context, r PreparedRoot, v
 		}
 	}
 	return out, nil
+}
+
+// lstatWithoutLinks finds rel only where every folder above it is a real one. Below a link the same
+// name belongs to the link's target, not to the copy.
+func lstatWithoutLinks(root *os.Root, rel string) (fs.FileInfo, error) {
+	for i, r := range rel {
+		if r != '/' {
+			continue
+		}
+		info, err := root.Lstat(filepath.FromSlash(rel[:i]))
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fs.ErrNotExist
+		}
+	}
+	return root.Lstat(filepath.FromSlash(rel))
 }
 
 func sameCopyEntry(a, b layeredfs.BaseCapture) bool {

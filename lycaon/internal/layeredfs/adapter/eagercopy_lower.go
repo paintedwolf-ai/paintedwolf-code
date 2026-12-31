@@ -260,7 +260,12 @@ func overlayParentLayer(w *TreeWriter, rootID string, pl layeredfs.ParentLayer) 
 	return nil
 }
 
+// parentEntry is what the parent checkpoints have at qp. Below a folder they removed or replaced
+// that is nothing, whatever the project has gained there since.
 func (s *statCapture) parentEntry(qp layeredfs.QualifiedPath) (layeredfs.ParentEntry, bool, error) {
+	if hidden, err := s.hiddenByParents(path.Dir(qp.Rel), qp.RootID); err != nil || hidden {
+		return layeredfs.ParentEntry{Kind: layeredfs.EntryAbsent}, hidden, err
+	}
 	var synthetic layeredfs.ParentEntry
 	var hasSynthetic bool
 	for _, parent := range s.parents {
@@ -287,6 +292,25 @@ func (s *statCapture) parentEntry(qp layeredfs.QualifiedPath) (layeredfs.ParentE
 	return layeredfs.ParentEntry{}, false, nil
 }
 
+func (s *statCapture) hiddenByParents(dir, rootID string) (bool, error) {
+	if dir == "." || len(s.parents) == 0 {
+		return false, nil
+	}
+	qp := layeredfs.QualifiedPath{RootID: rootID, Rel: dir}
+	if hidden, ok := s.hiddenDirs[qp]; ok {
+		return hidden, nil
+	}
+	pe, ok, err := s.parentEntry(qp)
+	if err != nil {
+		return false, err
+	}
+	if s.hiddenDirs == nil {
+		s.hiddenDirs = make(map[layeredfs.QualifiedPath]bool)
+	}
+	s.hiddenDirs[qp] = ok && pe.Kind != layeredfs.EntryDirectory
+	return s.hiddenDirs[qp], nil
+}
+
 func (s *statCapture) effectiveBaseKind(qp layeredfs.QualifiedPath) (layeredfs.EntryKind, error) {
 	pe, ok, err := s.parentEntry(qp)
 	if err != nil || ok {
@@ -296,30 +320,4 @@ func (s *statCapture) effectiveBaseKind(qp layeredfs.QualifiedPath) (layeredfs.E
 		return rec.Kind, nil
 	}
 	return layeredfs.EntryAbsent, nil
-}
-
-func (s *statCapture) seedParentCurrent(rootID string) error {
-	for _, parent := range s.parents {
-		entries, err := parentEntriesForRoot(parent, rootID)
-		if err != nil {
-			return err
-		}
-		for rel := range entries {
-			qp := layeredfs.QualifiedPath{RootID: rootID, Rel: rel}
-			if _, seen := s.current[qp]; seen {
-				continue
-			}
-			resolved, ok, err := s.parentEntry(qp)
-			if err != nil {
-				return err
-			}
-			if ok && resolved.Kind != layeredfs.EntryAbsent && !resolved.Synthetic {
-				s.current[qp] = statRecord{
-					Root: rootID, Rel: rel, Kind: resolved.Kind, Mode: uint32(resolved.Mode),
-					Size: resolved.Size, MtimeNS: resolved.ModTime.UnixNano(), LinkTarget: resolved.LinkTarget,
-				}
-			}
-		}
-	}
-	return nil
 }
