@@ -75,7 +75,7 @@ func TestAssessPromotePaths3WayCleanIfFirstWhenSiblingWouldConflict(t *testing.T
 	}
 	testutil.FailErr(t, "grow sibling", os.WriteFile(filepath.Join(branchB, "shared.go"), []byte(strings.Repeat("x", workspacebaseline.MaxContentBytes+1)), 0o644))
 	for _, task := range []*api.WorkerTask{taskA, &taskB} {
-		got, err := worker.AssessPromotePaths3Way(t.Context(), svc, "sess-1", task, []string{"shared.go"})
+		got, err := worker.AssessPromotePaths3Way(t.Context(), svc, worker.ChatResults{SessionID: "sess-1"}, task, []string{"shared.go"})
 		testutil.FailErr(t, "assess large sibling", err)
 		if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderSequential || len(got.PathOrders[0].PromoteAfter) != 0 || len(got.PathOrders[0].BlockedBy) != 0 {
 			t.Fatalf("%s with large sibling got order %+v", task.ID, got.PathOrders)
