@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -68,7 +69,7 @@ type programEvaluation struct {
 	checks           *programChecks
 	failureAttempt   *commandFailureAttempt
 	// stages carries the program's external stages into its job if it continues.
-	stages           *stageTracker
+	stages           *programstages.Tracker
 	settleInvocation func(context.Context) error
 	release          func()
 	// callTC is the call's own tool context; evaluation writes its effects to
@@ -142,8 +143,8 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	defer budget.Close()
 	expired := budget.Expired()
 	e.waits = &programWaits{clock: e.ports.Clock, budget: budget}
-	e.stages = &stageTracker{}
-	e.ctx = withStageTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
+	e.stages = &programstages.Tracker{}
+	e.ctx = programstages.WithTracker(hitl.WithHumanWaitObserver(e.ctx, e.waits), e.stages)
 	//nolint:contextcheck // Detached evaluation outlives a parked call.
 	go func() {
 		ending.settlement, ending.err = r.finish(e)
@@ -279,7 +280,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		<-ending.done
 		settleParked(r, settleCtx, run, ending, parked)
 	}()
-	e.stages.onHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
+	e.stages.OnHeldRefusal(func() { r.promoteParked(settleCtx, e, ending, parked) })
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(settleCtx, run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
 		if receipt, err := r.Recorder.ActivitySummary(callCtx, run.tc.Identity.SessionID, programID); err == nil {

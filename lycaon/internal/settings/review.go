@@ -148,11 +148,13 @@ func (s *ReviewStore) ProjectRejected(projectDir string) []ProjectRejection {
 }
 
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
-	return s.PutScoped(llm.SettingsScopeGlobal, "", cfg, "")
+	_, err := s.PutScoped(llm.SettingsScopeGlobal, "", cfg, "")
+	return err
 }
 
 func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
-	return s.PutScoped(llm.SettingsScopeProject, projectDir, cfg, "")
+	_, err := s.PutScoped(llm.SettingsScopeProject, projectDir, cfg, "")
+	return err
 }
 
 // MatchesReviewPath reports whether a change by tool to path, in the folder

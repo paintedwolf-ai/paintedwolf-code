@@ -359,15 +359,14 @@ func newLargePromoteTask(t *testing.T, primary, branch, baselinePath string) *ap
 	t.Helper()
 	testbaseline.RecordBranch(t, "root", primary, branch)
 	return &api.WorkerTask{
-		ID:                    "job-large",
-		ParentSessionID:       "sess-large",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         primary,
-		WorkspaceRoot:         branch,
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"big.dat"}},
-		WorkspaceBaselinePath: baselinePath,
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-large",
+		ParentSessionID: "sess-large",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   primary,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, baselinePath),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"big.dat"}},
+		Status:          api.WorkerStatusComplete,
 	}
 }
 

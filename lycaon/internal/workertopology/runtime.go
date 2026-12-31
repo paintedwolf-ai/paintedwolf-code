@@ -288,7 +288,7 @@ func (r *Runtime) ListUnits(ctx context.Context, batchID string) ([]orchestratio
 		if snapshot[i].WorkerID == "" {
 			continue
 		}
-		w, err := r.Records.Worker(ctx, actor, snapshot[i].WorkerID)
+		w, err := r.Records.WorkerIdentity(ctx, actor, snapshot[i].WorkerID)
 		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 			return nil, fmt.Errorf("%w: unit %q in batch %q: %w", orchestration.ErrTopologyUnitNotFound, snapshot[i].ID, batchID, err)
 		}
@@ -375,6 +375,9 @@ func (r *Runtime) UpdateUnit(ctx context.Context, operationID, batchID string, u
 		}
 		if unit.JobID == "" && cur[idx].JobID != "" {
 			unit.JobID = cur[idx].JobID
+		}
+		if strings.TrimSpace(unit.Prompt) == "" {
+			unit.Prompt = cur[idx].Prompt
 		}
 		cur[idx] = unit
 	}

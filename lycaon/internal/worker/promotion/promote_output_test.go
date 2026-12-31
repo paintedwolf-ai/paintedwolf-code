@@ -39,15 +39,14 @@ func TestPreviewForSessionHunksOmitsFullBodies(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary-changed\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-hunks",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-hunks",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -86,16 +85,15 @@ func TestPreviewForSessionIncludesOverlayIntent(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-intent",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "base\n"}}),
-		Status:                api.WorkerStatusComplete,
-		Result:                &api.WorkerResult{Summary: "Add who/uname builtins"},
+		ID:              "job-intent",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "base\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
+		Result:          &api.WorkerResult{Summary: "Add who/uname builtins"},
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{
@@ -121,15 +119,14 @@ func TestPreviewForSessionFullIncludesBodies(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "d.go"), []byte("primary-changed\n"), 0o644))
 
 	task := &api.WorkerTask{
-		ID:                    "job-full",
-		ParentSessionID:       "parent-1",
-		ProjectID:             testdbseed.DefaultProjectID,
-		WorkspacePath:         dir,
-		WorkerFolders:         testbaseline.Folders(t, branch),
-		MergeStatus:           api.WorkerMergeStatusPending,
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}}),
-		Status:                api.WorkerStatusComplete,
+		ID:              "job-full",
+		ParentSessionID: "parent-1",
+		ProjectID:       testdbseed.DefaultProjectID,
+		WorkspacePath:   dir,
+		WorkerFolders:   testbaseline.BranchWithBaseline(t, branch, testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"d.go": {Content: "original\n"}})),
+		MergeStatus:     api.WorkerMergeStatusPending,
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"d.go"}},
+		Status:          api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
 	svc := &worker.MergeService{

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -266,6 +267,7 @@ func TestCommandSecretDenialPreservesDirectionAndObservableDestination(t *testin
 // about that stage alone, whatever rule asks about the stage as well.
 func TestASecretsCardCoversNoFurtherStage(t *testing.T) {
 	e := argvScreenExecutor(t)
+	e.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
 	fixture := testsecret.New(t, "p1", "root-1", "s1")
 	e.Secrets.secretMatcher.SetFingerprinter(fixture.Fingerprinter)
 	reference := fixture.Put(t, "service token", "value-for-the-service-9f27c1", secretcap.ScopeChat, secretcap.OriginGenerated).Reference

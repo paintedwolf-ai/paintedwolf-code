@@ -75,7 +75,7 @@ func TestReviewStoreLayeredSnapshotAndRevisionReconciliation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Snapshot stale: %v", err)
 	}
-	if err := store.PutScoped(
+	if _, err := store.PutScoped(
 		llm.SettingsScopeProject,
 		proj,
 		ReviewConfig{ReviewPaths: []ContentReviewRule{{Tool: "write", Path: "src/concurrent.ts"}}},
@@ -126,7 +126,7 @@ func TestReviewSettingsFollowDeviceChangesOutsideTheEditor(t *testing.T) {
 	if !snap.Effective.MatchesReviewPath("write", project, "external/file") || !store.Get(llm.SettingsScopeProject, project).MatchesReviewPath("write", project, "external/file") {
 		t.Fatal("edited device rule was not applied")
 	}
-	if err := store.PutScoped(llm.SettingsScopeGlobal, "", ReviewConfig{}, before.Revision); !errors.Is(err, ErrReviewRevisionConflict) {
+	if _, err := store.PutScoped(llm.SettingsScopeGlobal, "", ReviewConfig{}, before.Revision); !errors.Is(err, ErrReviewRevisionConflict) {
 		t.Fatalf("stale write returned %v", err)
 	}
 	if err := os.WriteFile(path, []byte("review_paths: ["), 0o600); err != nil {

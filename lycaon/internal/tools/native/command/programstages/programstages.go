@@ -1,4 +1,5 @@
-package command
+// Package programstages counts the external stages of a program toward the background job that carries it.
+package programstages
 
 import (
 	"context"
@@ -9,15 +10,15 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 )
 
-// stageSettler records a stage's final reports. Only its first call counts.
-type stageSettler func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation)
+// Settler records a stage's final reports. Only its first call counts.
+type Settler func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation)
 
-// stageTracker counts a program's external stages toward the background job
+// Tracker counts a program's external stages toward the background job
 // that carries it. Until a root program is continued as a job, its stages are
 // held here and handed to the job when it starts.
-type stageTracker struct {
+type Tracker struct {
 	mu      sync.Mutex
-	attach  func(bgprocess.ProgramStage) stageSettler
+	attach  func(bgprocess.ProgramStage) Settler
 	held    []*heldStage
 	history bgprocess.ProgramHistory
 	// refused runs once when a held stage reports a refusal.
@@ -26,24 +27,24 @@ type stageTracker struct {
 
 type heldStage struct {
 	stage  bgprocess.ProgramStage
-	settle stageSettler
+	settle Settler
 }
 
-type stageTrackerKey struct{}
+type trackerKey struct{}
 
-func withStageTracker(ctx context.Context, tracker *stageTracker) context.Context {
-	return context.WithValue(ctx, stageTrackerKey{}, tracker)
+// WithTracker counts every stage launched under the returned context.
+func WithTracker(ctx context.Context, tracker *Tracker) context.Context {
+	return context.WithValue(ctx, trackerKey{}, tracker)
 }
 
-// boundStageTracker routes every stage straight to a running job.
-func boundStageTracker(attach func(bgprocess.ProgramStage) stageSettler) *stageTracker {
-	return &stageTracker{attach: attach}
+// Bound routes every stage straight to a running job.
+func Bound(attach func(bgprocess.ProgramStage) Settler) *Tracker {
+	return &Tracker{attach: attach}
 }
 
-// attachProgramStage counts an external stage toward the program job that
-// owns ctx, if any.
-func attachProgramStage(ctx context.Context, stage bgprocess.ProgramStage) stageSettler {
-	t, _ := ctx.Value(stageTrackerKey{}).(*stageTracker)
+// Attach counts an external stage toward the tracker ctx carries, if any.
+func Attach(ctx context.Context, stage bgprocess.ProgramStage) Settler {
+	t, _ := ctx.Value(trackerKey{}).(*Tracker)
 	if t == nil {
 		return func(confine.SandboxRefusals, []confine.EgressHost, ...confine.GitTransportObservation) {}
 	}
@@ -68,10 +69,10 @@ func attachProgramStage(ctx context.Context, stage bgprocess.ProgramStage) stage
 	return t.settleHeld(held)
 }
 
-// onHeldRefusal runs fn once, on its own goroutine, when a stage held for a
+// OnHeldRefusal runs fn once, on its own goroutine, when a stage held for a
 // job that does not exist yet reports a refusal, including one
 // already reported.
-func (t *stageTracker) onHeldRefusal(fn func()) {
+func (t *Tracker) OnHeldRefusal(fn func()) {
 	t.mu.Lock()
 	if t.attach != nil {
 		t.mu.Unlock()
@@ -88,7 +89,7 @@ func (t *stageTracker) onHeldRefusal(fn func()) {
 	}
 }
 
-func (t *stageTracker) heldRefused() {
+func (t *Tracker) heldRefused() {
 	t.mu.Lock()
 	fn := t.refused
 	if t.attach != nil {
@@ -101,7 +102,7 @@ func (t *stageTracker) heldRefused() {
 	}
 }
 
-func (t *stageTracker) settleHeld(held *heldStage) stageSettler {
+func (t *Tracker) settleHeld(held *heldStage) Settler {
 	return func(refusals confine.SandboxRefusals, network []confine.EgressHost, transports ...confine.GitTransportObservation) {
 		t.mu.Lock()
 		if held.settle != nil {
@@ -122,12 +123,12 @@ func (t *stageTracker) settleHeld(held *heldStage) stageSettler {
 	}
 }
 
-// bind starts the program's job from what its stages gathered so far, then
+// Bind starts the program's job from what its stages gathered so far, then
 // hands running stages to it. Stages launching meanwhile wait on the lock and
 // attach to the job.
-func (t *stageTracker) bind(
+func (t *Tracker) Bind(
 	start func(bgprocess.ProgramHistory, confine.SandboxRefusals) (string, error),
-	attach func(handle string) func(bgprocess.ProgramStage) stageSettler,
+	attach func(handle string) func(bgprocess.ProgramStage) Settler,
 ) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

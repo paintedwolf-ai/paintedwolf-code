@@ -22,7 +22,7 @@ func namedFiles(argv commandprogram.BoundArgv, parsed *command, directory string
 	}
 	exists := func(path string) bool { _, err := os.Lstat(at(path)); return err == nil }
 	switch argv.Command {
-	case "git status", "git ls-files":
+	case "git status", "git ls-files", "git check-ignore":
 		before, after = nil, append(slices.Clone(before), after...)
 	case "git blame":
 		// Without --, Git takes FILE REV as well as REV FILE.

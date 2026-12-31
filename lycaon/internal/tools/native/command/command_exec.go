@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command/programstages"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -374,7 +375,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 	if bound.lease != nil {
 		stage.Lease = bound.lease
 	}
-	settleJob := attachProgramStage(ctx, stage)
+	settleJob := programstages.Attach(ctx, stage)
 	if bound.directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
@@ -393,7 +394,7 @@ func BindAgentLaunch(ctx context.Context, tctx tools.ToolContext, subject, comma
 // observeAgentLaunch settles a native owner's confined launch into the
 // command's confinement facts, as an external stage's are: what the kernel
 // refused, what the host's own services declined, and whether it failed.
-func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob stageSettler, commandLine string, outcome tools.AgentLaunchOutcome) {
+func observeAgentLaunch(ctx context.Context, tctx tools.ToolContext, bound commandForegroundConfine, boundary confine.Boundary, settleJob programstages.Settler, commandLine string, outcome tools.AgentLaunchOutcome) {
 	settleCtx := context.WithoutCancel(ctx)
 	refusals := bound.lease.SettledRefusals(settleCtx)
 	if outcome.SuppressSSHSpeculation {

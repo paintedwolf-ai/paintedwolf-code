@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -116,7 +117,19 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 	settledTask, err := s.jobs.FromRow(ctx, tx, settledRow)
 	if err != nil {
-		return settlementOutcome{}, err
+		if settledRow.Status == string(api.WorkerStatusCanceled) {
+			readable, damaged, readErr := jobstate.ReadableTask(settledTask, err)
+			if readErr != nil {
+				return settlementOutcome{}, readErr
+			}
+			if damaged {
+				settledTask = readable
+				err = nil
+			}
+		}
+		if err != nil {
+			return settlementOutcome{}, err
+		}
 	}
 	if checkpointID != "" {
 		if err := s.saveWorkspaceChangesTx(ctx, tx, settledTask.WorkspaceRoot); err != nil {
@@ -176,6 +189,10 @@ func (s *SQLStore) settleWorkerRoundTx(
 		UnhandledResults:        int(unhandled),
 	}
 
+	// The next round takes its scope and files from this job.
+	if settledTask.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
+		facts.Refusal = api.WorkerRoundNextRefusedInstructionsUnreadable
+	}
 	pre := workerstate.DecideSettlement(facts)
 	if pre.AdmitNext && s.settlementCheck != nil {
 		scope := settledTask.EffectiveScope()

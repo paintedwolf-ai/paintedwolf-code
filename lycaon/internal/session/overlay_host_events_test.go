@@ -26,6 +26,9 @@ type stubOverlayPromoter struct {
 func (s *stubOverlayPromoter) RejectOverlay(_ context.Context, _, _, _ string) (api.OverlayRejectOutcome, error) {
 	return s.rejectOut, s.rejectErr
 }
+
+func (s *stubOverlayPromoter) DiscardUnreadable(context.Context, string, string) error { return nil }
+
 func setupHostEventManager(t *testing.T, promoter projectcontrol.OverlayPromoter) (*Host, string) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))

@@ -134,6 +134,12 @@ components:
             Titles or identifiers of active or preparing chats that blocked an
             unforced removal.
           items: {type: string}
+        unreadable_workers:
+          type: array
+          description: >-
+            Workers with an ended job that cannot be read in full, so that its
+            changes can only be given up. The jobs are counted in overlays.
+          items: {type: string}
         background_processes:
           type: array
           description: >-

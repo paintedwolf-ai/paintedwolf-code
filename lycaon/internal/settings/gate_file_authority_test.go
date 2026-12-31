@@ -66,3 +66,38 @@ func TestDeclaredFileWritesFollowsDestinationArg(t *testing.T) {
 		t.Fatal("capture_page with download_dir reported write = false, want true")
 	}
 }
+
+// $web/.env is a file of an attached folder and ./$web/.env one of the folder
+// that carries that name. The card must tell them apart.
+func TestCardNamesTheFileAFolderAddressOpens(t *testing.T) {
+	project, web := t.TempDir(), t.TempDir()
+	g := &RuleApprovalGate{sources: emptySources()}
+	for written, want := range map[string]string{
+		"$web/.env":   filepath.Join(web, ".env"),
+		"@web/.env":   filepath.Join(web, ".env"),
+		"./$web/.env": "./$web/.env",
+	} {
+		resolved := want
+		if !filepath.IsAbs(want) {
+			resolved = filepath.Join(project, want)
+		}
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{
+				Tool: "write", Files: []string{written}, ResolvedFiles: []string{resolved},
+				NativePathTargets: []hitl.NativePathTarget{{Path: written, Write: true}},
+			},
+			Scope: hitl.ActionScope{ProjectDir: project},
+		}
+		targets := g.declaredFileTargets(action)
+		if len(targets) != 1 {
+			t.Fatalf("%s: targets %+v", written, targets)
+		}
+		shown := targets[0].Path
+		if targets[0].ResolvedPath != "" {
+			shown = targets[0].ResolvedPath
+		}
+		if shown != want {
+			t.Errorf("%s: the card names %q, want %q", written, shown, want)
+		}
+	}
+}

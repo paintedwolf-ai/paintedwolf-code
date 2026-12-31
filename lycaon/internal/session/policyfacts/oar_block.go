@@ -235,6 +235,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		}()
 	}
 	m.observeSocketResources(ctx, gc, sess.ProjectID)
+	m.observeApprovedSockets(gc, sess)
 	RegisterWorktreeFacts(ctx, gc, raised.IndexWatch)
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)

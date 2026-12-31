@@ -357,17 +357,15 @@ func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontra
 	return rejected
 }
 
-func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation) *toolrejection.ToolReject {
+// AdmittedForms words what a reader may use of each command: its whole grammar,
+// or its name with the modes that are admitted.
+func AdmittedForms(commands []toolcontract.CommandSpecification, admits func(toolcontract.CommandSpecification, toolcontract.EffectRequirement) bool) []string {
 	var forms []string
-	for _, command := range facts.Commands {
-		if s.selection.denied[facts.Identity][command.Name] {
-			continue
-		}
+	for _, command := range commands {
 		var modes []string
-		for _, mode := range command.Effects {
-			effects, err := mode.CommandEffects(nil)
-			if err == nil && s.allowed.Allows(effects) {
-				modes = append(modes, mode.Mode)
+		for _, effect := range command.Effects {
+			if admits(command, effect) {
+				modes = append(modes, effect.Mode)
 			}
 		}
 		if len(modes) == len(command.Effects) && len(modes) > 0 {
@@ -376,6 +374,14 @@ func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.O
 			forms = append(forms, command.Name+" ["+strings.Join(modes, ", ")+"]")
 		}
 	}
+	return forms
+}
+
+func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation) *toolrejection.ToolReject {
+	forms := AdmittedForms(facts.Commands, func(command toolcontract.CommandSpecification, effect toolcontract.EffectRequirement) bool {
+		effects, err := effect.CommandEffects(nil)
+		return err == nil && s.allowed.Allows(effects) && !s.selection.denied[facts.Identity][command.Name]
+	})
 	return &toolrejection.ToolReject{Code: code, FailureClass: api.FailureClassPolicyRejection, OwnerRef: facts.Contract.Owner, Data: map[string]any{
 		"tool": facts.Identity, "profile": s.profile, "expected_form": strings.Join(forms, "\n"),
 		"source_start_byte": invocation.Span.StartByte, "source_end_byte": invocation.Span.EndByte,

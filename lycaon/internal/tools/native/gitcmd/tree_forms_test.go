@@ -30,7 +30,7 @@ var formInvocations = map[string]struct {
 }{
 	"git status": {argv: []string{"git", "status", "--short"}, saves: true}, "git diff": {argv: []string{"git", "diff"}, saves: true},
 	"git blame": {argv: []string{"git", "blame", "a.txt"}, saves: true}, "git ls-files": {argv: []string{"git", "ls-files"}},
-	"git grep": {argv: []string{"git", "grep", "one"}, saves: true}, "git describe": {argv: []string{"git", "describe", "--tags"}},
+	"git check-ignore": {argv: []string{"git", "check-ignore", "a.txt"}, saves: true}, "git grep": {argv: []string{"git", "grep", "one"}, saves: true}, "git describe": {argv: []string{"git", "describe", "--tags"}},
 	"git log": {argv: []string{"git", "log", "--oneline"}}, "git show": {argv: []string{"git", "show", "--stat"}},
 	"git branch": {argv: []string{"git", "branch", "--list"}}, "git tag": {argv: []string{"git", "tag", "-l"}},
 	"git rev-parse": {argv: []string{"git", "rev-parse", "HEAD"}}, "git rev-list": {argv: []string{"git", "rev-list", "HEAD"}},

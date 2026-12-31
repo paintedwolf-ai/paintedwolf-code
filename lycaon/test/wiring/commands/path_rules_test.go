@@ -48,17 +48,18 @@ type coveredCall struct {
 // there, {e} that of an earlier version, {m} that of one only a merge holds, and {t} its
 // folder's, {w} that of an untracked file beside it, and {u} one that lies nowhere.
 var trackedCalls = map[string][]string{
-	"git status":    {"status -- '{r}'", "status '{r}'"},
-	"git diff":      {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
-	"git log":       {"log -p -- '{r}'", "log -p '{r}'"},
-	"git show":      {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}", "show file-tag", "show nested-file-tag"},
-	"git blame":     {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
-	"git ls-files":  {"ls-files -s '{r}'"},
-	"git grep":      {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
-	"git shortlog":  {"shortlog HEAD -- '{r}'"},
-	"git ls-tree":   {"ls-tree HEAD '{r}'", "ls-tree {t}"},
-	"git cat-file":  {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}", "cat-file -p {e}", "cat-file -p {m}", "cat-file -p {u}", "cat-file -p {t}"},
-	"git rev-parse": {"rev-parse 'HEAD:{r}'"},
+	"git status":       {"status -- '{r}'", "status '{r}'"},
+	"git diff":         {"diff HEAD -- '{r}'", "diff '{r}'", "diff HEAD:notes.txt 'HEAD:{r}'", "diff HEAD:notes.txt {o}"},
+	"git log":          {"log -p -- '{r}'", "log -p '{r}'"},
+	"git show":         {"show 'HEAD:{r}'", "show ':{r}'", "show HEAD -- '{r}'", "show {o}", "show {e}", "show {m}", "show {w}", "show {u}", "show file-tag", "show nested-file-tag"},
+	"git blame":        {"blame '{r}'", "blame HEAD -- '{r}'", "blame '{r}' HEAD"},
+	"git ls-files":     {"ls-files -s '{r}'"},
+	"git grep":         {"grep canary -- '{r}'", "grep canary HEAD -- '{r}'", "grep canary {t}"},
+	"git shortlog":     {"shortlog HEAD -- '{r}'"},
+	"git ls-tree":      {"ls-tree HEAD '{r}'", "ls-tree {t}"},
+	"git cat-file":     {"cat-file -p 'HEAD:{r}'", "cat-file -p {o}", "cat-file -p {e}", "cat-file -p {m}", "cat-file -p {u}", "cat-file -p {t}"},
+	"git rev-parse":    {"rev-parse 'HEAD:{r}'"},
+	"git check-ignore": {"check-ignore -v '{r}'"},
 }
 
 // changingCalls are the forms of every command that writes and names a file or
@@ -313,8 +314,8 @@ func TestPathCallsSucceedWithoutARule(t *testing.T) {
 		}
 		t.Run(call.covers, func(t *testing.T) {
 			s, _, _, cards := call.run(t, host, template, coveredPlaces[0], "", approveCard)
-			// diff answers 1 for files that differ.
-			differs := strings.HasPrefix(call.covers, "diff")
+			// diff answers 1 for files that differ, check-ignore for one that is not ignored.
+			differs := strings.HasPrefix(call.covers, "diff") || strings.HasPrefix(call.covers, "tracked check-ignore ")
 			// Destructive git restore/checkout and find -delete match stock
 			// detection-pack rules under balanced posture even without a path rule.
 			destructiveAsk := call.covers == "git_restore" ||

@@ -29,7 +29,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 			if gap := f.nativeGap(ctx, spec, argv, fields, nil); gap != nil {
 				return f.dispatch(ctx, s, fields, nil)
 			}
-			f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
+			f.hostRefusal(ctx, spec.Name, argv.Word, argv.Expected, argv.Code)
 			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, err)
 			refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
 			return refusal
@@ -52,7 +52,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		names = make([]string, len(operands))
 		for i, op := range operands {
 			if !VariableName(op.Value) {
-				f.hostRefusal("read", op.Value, "a valid variable name", policycode.CommandOperandInvalid)
+				f.hostRefusal(ctx, "read", op.Value, "a valid variable name", policycode.CommandOperandInvalid)
 				refusal := f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "a valid variable name", nil)
 				refusal.Command, refusal.Option, refusal.Form = "read", op.Value, spec.Argv
 				return refusal

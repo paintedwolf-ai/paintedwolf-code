@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 )
@@ -127,9 +128,10 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 				return confine.PathAtOrUnder(link, fspath.CanonicalPath(root))
 			})
 		}
-		if target.OutsideRoots {
-			// The card names the resolved spelling and, for reads, whether the
-			// target exists; both come from the host's own resolution and probe.
+		// The card names the resolved spelling where the written one leaves open
+		// which file it means and, for reads outside the roots, whether the target
+		// exists; both come from the host's own resolution and probe.
+		if target.OutsideRoots || projectroot.IsFolderAddress(path) {
 			if len(action.Invocation.ResolvedFiles) == len(declared) {
 				if strings.TrimSpace(action.Invocation.ResolvedFiles[i]) != "" {
 					target.ResolvedPath = action.Invocation.ResolvedFiles[i]
@@ -138,7 +140,7 @@ func (g *RuleApprovalGate) declaredFileTargets(action hitl.ProposedAction) []*ga
 			if link != "" {
 				target.ResolvedPath = link
 			}
-			if mode == gate.ModeRead {
+			if target.OutsideRoots && mode == gate.ModeRead {
 				probe := target.ResolvedPath
 				if probe == "" && filepath.IsAbs(path) {
 					probe = path

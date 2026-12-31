@@ -322,6 +322,9 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 		}
 		return scratchResolved, nil
 	}
+	if reject := staleVariableReject(tctx, modelPath); reject != nil {
+		return Resolved{}, reject
+	}
 	if op != sandbox.PathOpRead && tctx.Source.ReadOnly {
 		return Resolved{}, readOnlyWriteReject(modelPath)
 	}

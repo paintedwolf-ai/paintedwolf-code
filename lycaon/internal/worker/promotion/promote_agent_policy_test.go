@@ -44,7 +44,7 @@ func TestPromoteOverlayNeverLandsTheProjectOverlay(t *testing.T) {
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	task := &api.WorkerTask{
 		ID: "job-policy", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, overlay), WorkspaceBaselinePath: baseline,
+		WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, overlay, baseline),
 		MergeStatus: api.WorkerMergeStatusPending, AgentType: "implementer", Scope: &scope, Status: api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
@@ -84,7 +84,7 @@ func promotableInstructions(t *testing.T, diverged bool) (*worker.MergeService, 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	task := &api.WorkerTask{
 		ID: "job-review", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
+		WorkspacePath: primary, WorkerFolders: testbaseline.BranchWithBaseline(t, branch, baseline),
 		MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete, Scope: &scope,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)

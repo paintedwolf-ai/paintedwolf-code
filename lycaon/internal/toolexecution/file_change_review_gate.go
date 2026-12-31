@@ -34,17 +34,13 @@ func callAction(tool string, args map[string]any, tc tools.ToolContext, confReq 
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
 		},
-		Scope: hitl.ActionScope{
-			ProjectID:          tc.Identity.ProjectID,
-			ProjectDir:         tc.ActiveRootPath(),
-			Folders:            tools.ProjectFolders(tc),
-			SessionID:          tc.Identity.SessionID,
-			RootSessionID:      tc.ChatSessionID(),
-			SessionScratchRoot: tc.Host.SessionScratchDir,
-			SessionOutputRoot:  tc.Host.SessionOutputDir,
-			GrantedWriteRoots:  append([]string(nil), confReq.GrantedWriteRoots...),
+		Scope:   tc.ApprovalScope(confReq.GrantedWriteRoots...),
+		Sockets: callSockets(tc),
+		Egress:  callEgress(tc),
+		Execution: hitl.ActionExecution{
+			Contained:                       hitl.ContainedForRequest(confReq),
+			AuthorizedExecutionCapabilities: tc.AuthorizedExecutionCapabilities(args, confReq),
 		},
-		Execution: hitl.ActionExecution{Contained: hitl.ContainedForRequest(confReq)},
 	}
 }
 

@@ -378,6 +378,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				}
 			}
 		}
+		if request.Gap != nil {
+			d.offerNativeForms(ctx, request.Gap, reject)
+		}
 		reject = enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
 		return commandprogram.Produced(refusedResult(reject.Code), reject)
@@ -424,14 +427,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		result := refusedResult(policycode.CommandExternalHidden)
 		call := commandprogram.CallOutcome{Producer: result}
 		return commandprogram.Produced(result, d.settleAndNote(ctx, child, call.Settlement(false), reject, func(record bool) error {
-			return d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
+			return d.noteStatementStop(ctx, bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
 		}))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
 		call := commandprogram.CallOutcome{Producer: result}
 		return commandprogram.Produced(result, d.settleAndNote(ctx, child, call.Settlement(false), reject, func(record bool) error {
-			return d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
+			return d.noteStatementStop(ctx, bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject, record)
 		}))
 	}
 	effect := toolexecution.NativeEffect{
@@ -462,10 +465,11 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
+	runErr = d.nameLaunchRefusal(ctx, request, runErr)
 	call := launched.Outcome().Checked(runErr)
 	settlement := call.Settlement(launched.OwnerInvoked || marker.OwnerStartRecorded)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, launched, tracker, runErr, record)
+		return d.noteStatementStop(ctx, bound, launched, tracker, runErr, record)
 	})
 }
 
@@ -689,7 +693,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	settlement := call.Settlement(native.OwnerInvoked || marker.OwnerStartRecorded)
 	settlement.Conflict = revisionConflict(runErr)
 	return call, d.settleAndNote(ctx, child, settlement, runErr, func(record bool) error {
-		return d.noteStatementStop(bound, native, tracker, runErr, record)
+		return d.noteStatementStop(ctx, bound, native, tracker, runErr, record)
 	})
 }
 
