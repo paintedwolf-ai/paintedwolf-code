@@ -31,6 +31,9 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -211,15 +214,42 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Stale: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(_ *testing.T, w databaseWorld) {
 		w.reg.Roots[0].Authority = "two"
 	}},
-	// More unread files than one statement reads inline stops a whole-inventory
-	// question with filling while the background reader catches up.
+	// More unread files than one statement reads inline waits on the background
+	// reader and stops with filling when the statement deadline expires first.
 	shell.Filling: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls'`, before: func(t *testing.T, w databaseWorld) {
 		for i := range 135 {
 			name := fmt.Sprintf("fill_%03d.go", i)
 			body := fmt.Sprintf("package src\nfunc Fill%03d() {}\n", i)
 			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name), []byte(body), 0600))
 		}
+		held := &heldFillExtractor{reached: make(chan struct{}), resume: make(chan struct{})}
+		release := sync.OnceFunc(func() { close(held.resume) })
+		t.Cleanup(release)
+		sourcecatalog.Process().Trees.FillFacts(t.Context(), sourcecatalog.DeclarationQuery{
+			ProjectID: testdbseed.DefaultProjectID,
+			Root:      sourcecatalog.Root{ID: "r1", Path: w.f.Dir},
+			Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
+			Extractor: held,
+		}, declindex.FactQuery{})
+		testutil.AwaitClosed(t, "background fill running", held.reached)
 	}},
+}
+
+type heldFillExtractor struct {
+	once    sync.Once
+	reached chan struct{}
+	resume  chan struct{}
+}
+
+func (*heldFillExtractor) ParserVersion() string                         { return "held-fill" }
+func (*heldFillExtractor) Provides(context.Context, string, []byte) bool { return true }
+func (e *heldFillExtractor) ExtractDeclarations(ctx context.Context, _ string, _ []byte) declindex.DeclarationExtraction {
+	e.once.Do(func() { close(e.reached) })
+	select {
+	case <-e.resume:
+	case <-ctx.Done():
+	}
+	return declindex.DeclarationExtraction{Supported: true}
 }
 
 // Each reason a stop can give comes out of a real program, and the policy it
