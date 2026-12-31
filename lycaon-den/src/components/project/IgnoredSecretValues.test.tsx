@@ -19,23 +19,49 @@ const rule = {
   status: "protected",
 };
 
-const project = { roots: [{ id: "root", label: "App", path: "/project" }] };
+const project = {
+  roots: [
+    { id: "root", label: "App", path: "/project" },
+    { id: "root-docs", label: "Docs", path: "/project-docs" },
+  ],
+};
 
 describe("ignored public values", () => {
   it("shows file declarations and protected precedence", async () => {
+    const activeRule = {
+      ...rule,
+      id: "active-entry",
+      value: "active fixture",
+      reason: "Active example",
+      status: "active" as const,
+    };
     const client = stubClient({
       getProject: vi.fn(async () => project),
-      listProjectSecretIgnores: vi.fn(async () => ({ rules: [rule] })),
+      listProjectSecretIgnores: vi.fn(async () => ({ rules: [rule, activeRule] })),
     });
     render(() => <IgnoredSecretValues client={client} projectId="project" />);
-    const row = assertNamedControl(await screen.findByTestId("ignored-value-fixture"), "button");
-    flush(() => fireEvent.click(row));
+    const protectedRow = assertNamedControl(await screen.findByTestId("ignored-value-fixture"), "button");
+    const activeRow = assertNamedControl(screen.getByTestId("ignored-value-active-entry"), "button");
+    expect(protectedRow.textContent).toContain("Protected");
+    expect(activeRow.textContent).toContain("Active");
+    expect(protectedRow.textContent).not.toContain("Active");
+
+    flush(() => fireEvent.click(protectedRow));
     expect((screen.getByTestId("ignored-value-input") as HTMLTextAreaElement).value).toBe("public fixture");
+    const protectedDetailHint = document.querySelector(".den-settings-detail > p.den-settings-hint")?.textContent?.trim() ?? "";
+    expect(protectedDetailHint.length).toBeGreaterThan(0);
+
+    flush(() => fireEvent.click(screen.getByRole("button", { name: "Back to ignored values" })));
+    flush(() => fireEvent.click(assertNamedControl(screen.getByTestId("ignored-value-active-entry"), "button")));
+    const activeDetailHint = document.querySelector(".den-settings-detail > p.den-settings-hint")?.textContent?.trim() ?? "";
+    expect(activeDetailHint.length).toBeGreaterThan(0);
+    expect(protectedDetailHint).not.toBe(activeDetailHint);
   });
 
   it("declares a value in the chosen folder and lists what the file now holds", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
     const createProjectSecretIgnore = vi.fn(async () => ({
-      rules: [{ ...rule, id: "added", value: "an-example", reason: "Vendor sample", status: "active" as const }],
+      rules: [{ ...rule, id: "added", root_id: "root-docs", value: "an-example", reason: "Vendor sample", status: "active" as const }],
     }));
     const client = stubClient({
       getProject: vi.fn(async () => project),
@@ -49,14 +75,17 @@ describe("ignored public values", () => {
     flush(() => fireEvent.click(add));
     flush(() => fireEvent.input(screen.getByTestId("add-value-input"), { target: { value: "an-example" } }));
     flush(() => fireEvent.input(screen.getByTestId("add-reason-input"), { target: { value: "  Vendor sample  " } }));
+    flush(() => fireEvent.click(screen.getByRole("button", { name: "Folder" })));
+    flush(() => fireEvent.click(screen.getByTestId("den-select-option-root-docs")));
     flush(() => fireEvent.click(assertNamedControl(screen.getByTestId("save-declaration"), "button")));
 
     await waitFor(() => expect(createProjectSecretIgnore).toHaveBeenCalledWith("project", {
-      root_id: "root",
+      root_id: "root-docs",
       entry: { id: expect.any(String), value: "an-example", reason: "Vendor sample", expires_on: undefined },
     }));
     expect(createProjectSecretIgnore).toHaveBeenCalledTimes(1);
-    expect(await screen.findByTestId("ignored-value-added")).toBeTruthy();
+    const addedRow = await screen.findByTestId("ignored-value-added");
+    expect(addedRow.textContent).toContain("Docs");
   });
 
   it("withdraws a declaration once the removal is confirmed", async () => {
