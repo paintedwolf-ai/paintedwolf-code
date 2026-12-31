@@ -40,7 +40,7 @@ func extractObservedNotices(msgs []api.Message) map[string]observedNotice {
 		}
 		from, through, _ := coverageNoticeInterval(m)
 		digest, _ := fittedMessageDigest(m)
-		sid := "history:" + m.ID
+		sid := modelcall.MessageSourceID(modelcall.PromptSourceTierHistory, 0, m)
 		out[sid] = observedNotice{sourceID: sid, from: from, through: through, digest: digest}
 	}
 	return out
