@@ -9,8 +9,6 @@ type FormTool struct {
 }
 
 var formRegistry = []FormTool{
-	{Name: toolcontract.ToolSummarize, Argv: SummarizeArgv},
-	{Name: toolcontract.ToolSurveyRepo, Argv: SurveyRepoArgv},
 	{Name: toolcontract.ToolCodeRewrite, Argv: CodeRewriteArgv},
 }
 
@@ -52,21 +50,6 @@ func appendPaths(words []string, args map[string]any) []string {
 		}
 	}
 	return words
-}
-
-// SummarizeArgv maps the summarize tool's arguments onto its form.
-func SummarizeArgv(args map[string]any) []string {
-	words := appendPaths([]string{"summarize"}, args)
-	words = appendValue(words, "--content", stringArg(args, "content"))
-	words = appendValue(words, "--focus", stringArg(args, "task"))
-	words = appendValue(words, "--pattern", stringArg(args, "pattern"))
-	return appendValue(words, "--cursor", stringArg(args, "cursor"))
-}
-
-// SurveyRepoArgv maps the survey_repo tool's arguments onto its form.
-func SurveyRepoArgv(args map[string]any) []string {
-	words := appendValue([]string{"repo-map"}, "--path", stringArg(args, "path"))
-	return appendValue(words, "--bundle", stringArg(args, "bundle"))
 }
 
 // CodeRewriteArgv maps the code_rewrite tool's arguments onto its form.

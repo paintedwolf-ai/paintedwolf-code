@@ -36,7 +36,6 @@ func TestMultiRootOfClassifiesEachKind(t *testing.T) {
 		"read":          toolcontract.MultiRootPathConsume,
 		"git_status":    toolcontract.MultiRootPathConsume,
 		"grep":          toolcontract.MultiRootDiscovery,
-		"summarize":     toolcontract.MultiRootDiscovery,
 		"command":       toolcontract.MultiRootCommand,
 		"verify":        toolcontract.MultiRootCommand,
 		"terminal_open": toolcontract.MultiRootCommand,

@@ -92,27 +92,6 @@ func TestAdjacentSourceWindowsJoinOnRowBoundaries(t *testing.T) {
 	}
 }
 
-func TestBriefingFocusesDefinitionBeyondFileHead(t *testing.T) {
-	body := "package principal\n" + strings.Repeat("// unrelated context\n", 500) + "func Subsumes() bool {\n return true\n}\n"
-	candidate := StructureCandidate{RelPath: "principal.go", Kind: StructureKindFile, StartLine: 1, Head: "package principal\n", Symbols: []StructureSymbol{{Kind: "func", Name: "Subsumes", Line: 502}}}
-	candidate = FocusSource(context.Background(), noRerank, "How does Subsumes work?", candidate, body, 40)
-	pack, _, _ := assembleContextPack(context.Background(), noRerank, "How does Subsumes work?", []StructureCandidate{candidate}, DefaultCaps(), FitEdges{})
-	if candidate.StartLine != 502 || len(pack.Substance) == 0 || !strings.Contains(pack.Substance[0].Body, "return true") {
-		t.Fatalf("late definition source=%+v", pack.Substance)
-	}
-}
-
-func TestBriefingUsesObservedSourceWhenParserMissesMethod(t *testing.T) {
-	body := "OPAQUE_DECLARATIONS\n" + strings.Repeat("// preamble\n", 500) + "bool Principal::Subsumes(Principal* other) {\n return origin == other->origin;\n}\n"
-	broken := false
-	candidate := StructureCandidate{RelPath: "principal.cpp", Kind: StructureKindFile, Parses: &broken, StartLine: 1, Head: "OPAQUE_DECLARATIONS\n", Symbols: []StructureSymbol{{Kind: "function", Name: "if", Line: 503}}}
-	candidate = FocusSource(context.Background(), noRerank, "How does Principal::Subsumes work?", candidate, body, 40)
-	pack, _, _ := assembleContextPack(context.Background(), noRerank, "How does Principal::Subsumes work?", []StructureCandidate{candidate}, DefaultCaps(), FitEdges{})
-	if len(pack.Substance) == 0 || !strings.Contains(pack.Substance[0].Body, "origin == other->origin") || candidate.StartLine != 502 {
-		t.Fatalf("source fallback=%+v", pack.Substance)
-	}
-}
-
 func TestPatternFollowupsKeepAllSearchesWithinRequestedScopes(t *testing.T) {
 	req := Request{Paths: []string{"src/network", "tests/network"}, Pattern: "Route"}
 	for _, gathered := range []GatherResult{{MatchCount: 20}, {NextCursorPath: "next"}} {
@@ -125,26 +104,6 @@ func TestPatternFollowupsKeepAllSearchesWithinRequestedScopes(t *testing.T) {
 				t.Fatalf("search action widened the requested scope: %+v", action)
 			}
 		}
-	}
-}
-
-func TestSourceFocusPrefersQualifiedMethodOverQuestionWords(t *testing.T) {
-	body := "OPAQUE_MACROS\n" + strings.Repeat("// other source\n", 500) + "Result Document::Init(Principal* principal) {\n initializeLoaders();\n}\n// How does a document initialize?\nvoid Document::Initialize() {}\n"
-	broken := false
-	candidate := StructureCandidate{RelPath: "Document.cpp", Kind: StructureKindFile, Parses: &broken, StartLine: 1, Head: "OPAQUE_MACROS\n"}
-	candidate = FocusSource(context.Background(), noRerank, "How does Document::Init initialize a document?", candidate, body, 24)
-	if candidate.StartLine != 502 || !strings.Contains(candidate.Head, "initializeLoaders") {
-		t.Fatalf("qualified method source=%+v", candidate)
-	}
-}
-
-func TestSourceFocusUsesCodeIdentifiersForBroadQuestion(t *testing.T) {
-	body := "OPAQUE_MACROS\n" + strings.Repeat("// surrounding source\n", 40) + "bool BasePrincipal::GetIsContentPrincipal(bool* result) {\n *result = Kind() == eContentPrincipal;\n}\n// Read is used still for legacy principals\nvoid Read() {}\n"
-	broken := false
-	candidate := StructureCandidate{RelPath: "BasePrincipal.cpp", Kind: StructureKindFile, Parses: &broken, StartLine: 1, Head: "OPAQUE_MACROS\n"}
-	candidate = FocusSource(context.Background(), noRerank, "How are principal types organized and used for access checks?", candidate, body, 24)
-	if candidate.StartLine < 42 || candidate.StartLine > 43 {
-		t.Fatalf("broad question source=%+v", candidate)
 	}
 }
 

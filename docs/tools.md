@@ -12,7 +12,7 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 `command` is the single entry point for filesystem, search, structural edit, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research and `code_rewrite`.
 
 Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 
@@ -103,7 +103,6 @@ Programs and repository walks return handles after a bounded foreground wait.
 
 - **Command jobs.** A `running` program continues without replay. `command_output` reads retained output. `kill` targets only session jobs and their descendants.
 - **Room for output.** Stored output shares one row-counted limit (`internal/outputspace`). When room is needed, oldest results release files (rows and previews stay; reads report removal). Running programs count while leaving room for the next command.
-- **Held calls.** Only read-only `detach_after_budget` tools (`summarize`, `survey_repo`) can return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}`. Effects settle within their turn. `held_result` reads outcomes. `held_stop` or restart ends the call.
 - **Waits and watches.** `wait` parks without occupying a worker slot until a handle, worker, watch match, HTTP status, port or timeout settles it. Programs blocked solely on `sleep` or `wait` share this durable, idempotent lease. Restart interrupts them without replay. `watch` registers alternatives while work continues. Delivered matches earn citable `watch_match#N` receipts. A worker's subscriptions pass to its next round and retire when none follows; blocking waits and process handles end with the round. One-shot timers select the earliest alternative. Delays must end before expiry. Local timers use the first repeated minute or first valid minute after a gap. After sleep or restart, agent timers group missed ticks. Standing timers record each miss and consider only the newest instant for catch-up within one period or 24 hours, whichever is shorter.
 
 ### Interactive exec (PTY)

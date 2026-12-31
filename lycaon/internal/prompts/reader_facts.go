@@ -466,8 +466,6 @@ func publishProfileAndRunnerScalars(
 	pageControlTools := enabledToolFamilyMembers(offeredSet, "page")
 	retrievalTools := offeredRetrievalTools(offeredSet)
 	scanDrilldownTools := scanDrilldownToolsForCheck(offeredSet)
-	surveyRepoContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "survey_repo", "repo-map")
-	summarizeContributors := toolOrCommandProgramContributors(offeredSet, reachHeld, "summarize", "summarize")
 	var codeRewriteContributors []string
 	if command.mutation {
 		codeRewriteContributors = toolOrCommandProgramContributors(offeredSet, reachHeld, "code_rewrite", "code-rewrite")
@@ -499,8 +497,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileHasPageControls, deps.bool("profile_has_page_controls", len(pageControlTools) > 0, pageControlTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasRetrieval, deps.bool("profile_has_retrieval", len(retrievalTools) > 0, retrievalTools...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasScanDrilldown, deps.bool("profile_has_scan_drilldown", len(scanDrilldownTools) > 0, scanDrilldownTools...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasSummarize, deps.bool("profile_has_summarize", len(summarizeContributors) > 0, summarizeContributors...)),
-		PublishReaderScalar(buildPub, ReaderFactProfileHasSurveyRepo, deps.bool("profile_has_survey_repo", len(surveyRepoContributors) > 0, surveyRepoContributors...)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasTerminalCapture, deps.bool("profile_has_terminal_capture", command.externalExec, "command")),
 		PublishReaderScalar(buildPub, ReaderFactProfileProducesVisual, producesVisual),
 		PublishReaderScalar(buildPub, ReaderFactProgramLocalListen, anyToolInClass(localListenTools, toolcontract.ClassProgramExecution)),

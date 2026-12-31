@@ -4,8 +4,6 @@ command_effects: [read_only, mutation, external_exec, network_egress]
 command_tokens: [session-owned-process-control]
 tools:
   code_rewrite: sticky
-  survey_repo: sticky
-  summarize: sticky
   recall: sticky
   restore_version: sticky
   scan_pack: true

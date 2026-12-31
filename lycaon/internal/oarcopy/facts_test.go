@@ -45,7 +45,6 @@ func TestFactsFromDataDoesNotSynthesizeBooleanFlagsFromFreeReason(t *testing.T) 
 		reason   string
 		factName string
 	}{
-		{"bare_repo_scope", "paintedwolf.bare_repo_scope"},
 		{"unpaginated_survey", "paintedwolf.unpaginated_survey"},
 		{"opaque_overflow", "paintedwolf.opaque_overflow"},
 		{"reference_required", "paintedwolf.reference_required"},
@@ -194,27 +193,27 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		"paintedwolf.tool_is_task":    true,
 		"tool_payload_chunkable":      true,
 		"paintedwolf.tool_is_program": true,
-		"reason":                      "bare_repo_scope",
+		"reason":                      "unpaginated_survey",
 	})
-	if diag["paintedwolf.bare_repo_scope"] == true {
+	if diag["paintedwolf.unpaginated_survey"] == true {
 		t.Fatal("diagnostic text acquired the authority of a scope observation")
 	}
 	for _, tc := range []struct {
-		path string
-		want bool
+		output string
+		want   bool
 	}{
-		{".", true},
-		{"src", false},
+		{`{"matches":[{"line":1}]}`, true},
+		{"plain text", false},
 	} {
-		code, data := tooloutput.ClassifyEmitReject("summarize", map[string]any{"path": tc.path}, `{"pack":{"size":100}}`, 1)
+		code, data := tooloutput.ClassifyEmitReject("grep", nil, tc.output, 1)
 		if code.IsZero() {
-			t.Fatalf("no overflow for path %q", tc.path)
+			t.Fatalf("no overflow for output %q", tc.output)
 		}
-		for _, reason := range []string{"", "bare_repo_scope", "unrelated"} {
+		for _, reason := range []string{"", "opaque_overflow", "unrelated"} {
 			data["reason"] = reason
 			projected := DiagnosticFactsFromData(data)
-			if got := projected["paintedwolf.bare_repo_scope"]; got != tc.want {
-				t.Errorf("path %q with reason %q: bare repo scope = %v, want %v", tc.path, reason, got, tc.want)
+			if got := projected["paintedwolf.unpaginated_survey"]; got != tc.want {
+				t.Errorf("output %q with reason %q: unpaginated survey = %v, want %v", tc.output, reason, got, tc.want)
 			}
 		}
 	}

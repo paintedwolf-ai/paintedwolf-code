@@ -109,9 +109,21 @@ retired_tools:
   state_query:
     label: "Workflow state"
     activity: {headline: "managing workflow", salience: incidental, role: coordination}
+  summarize:
+    label: "Summarize"
+    title_keys: [task, path]
+    program_activity: form
+    activity: {headline: "summarizing source", salience: primary, role: investigation}
+    noun: path
   surface_note:
     label: "Surface note"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+  survey_repo:
+    label: "Map codebase"
+    title_keys: [bundle, path]
+    program_activity: form
+    activity: {headline: "mapping codebase", salience: primary, role: investigation}
+    noun: path
   workflow_user_feedback:
     label: "Workflow feedback"
     activity: {headline: "coordinating", salience: incidental, role: coordination}
@@ -541,22 +553,6 @@ tools:
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
     noun: phase
-  summarize:
-    label: "Summarize"
-    title_keys: [task, path]
-    running_label: "Summarizing…"
-    visibility: long_running
-    program_activity: form
-    activity: {headline: "summarizing source", salience: primary, role: investigation}
-    noun: path
-  survey_repo:
-    label: "Map codebase"
-    title_keys: [bundle, path]
-    running_label: "Surveying…"
-    visibility: long_running
-    program_activity: form
-    activity: {headline: "mapping codebase", salience: primary, role: investigation}
-    noun: path
   skills_read:
     label: "Load skill"
     kind: skill

@@ -173,23 +173,12 @@ func TestVersionFileProfileAcrossAllSurfaces(t *testing.T) {
 	assertRuleRefusal("installed/denied-path", err)
 
 	// 2c. The host's own tools open the path a records row returns, or say why not.
-	summarizer := &surveytools.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}
 	for _, tool := range []struct {
 		name, allowed, denied, want string
 		args                        map[string]any
 		run                         tools.ToolHandler
 	}{
 		{"source_history", "src/allowed/a.go", "src/secret.go", `"op":"create"`, map[string]any{"mode": "effects"}, (&surveytools.SourceHistoryTool{Boundary: boundary}).Run},
-		{"summarize", "src/allowed/a.go", "src/secret.go", "package allowed", map[string]any{"task": "explain"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			path, _ := args["path"].(string)
-			task, _ := args["task"].(string)
-			res, _, err := summarizer.Summarize(ctx, surveytools.SummarizeRequest{Path: path, Task: task}, tc)
-			if err != nil {
-				return "", err
-			}
-			raw, err := json.Marshal(res)
-			return string(raw), err
-		}},
 		{"view_image", "src/allowed/view.png", "src/view.png", `"width":3`, map[string]any{}, page.ViewImageHandler(page.ViewImageDeps{Boundary: boundary})},
 	} {
 		open := func(version, rel string) (string, error) {

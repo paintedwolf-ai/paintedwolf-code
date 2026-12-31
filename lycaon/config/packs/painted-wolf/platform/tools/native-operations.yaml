@@ -230,22 +230,6 @@ bounded_in_process:
   - git_stash
   - git_stash_list
 
-detach_after_budget:
-  - find
-  - grep
-  - wc
-  - list_dir
-  - diff
-  - git_status
-  - git_diff
-  - git_log
-  - git_show
-  - git_blame
-  - git_compare
-  - git_branches
-  - git_ref
-  - git_stash_list
-
 session_scope:
   git_checkout: addressed_session
   git_merge: addressed_session
@@ -412,8 +396,6 @@ command_activity:
   operations:
     command:
       - {when: always, group: "Running programs", headline_tier: 1, label: "Run process", phase: execute, process: true}
-    survey_repo:
-      - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
     git_commit:
       - {when: always, group: "Recording Git changes", headline_tier: 1, label: "Create commit", phase: mutate}
     git_status:
@@ -479,6 +461,22 @@ command_activity:
       - {when: otherwise, group: "Searching codebase", headline_tier: 1, label: "Find files", phase: inspect}
     process_list:
       - {when: otherwise, group: "Inspecting processes", label: "Check processes", phase: inspect}
+
+  # Stored executions of forms nothing can run any more keep the row they had.
+  retired:
+    operations:
+      survey_repo:
+        owner: survey
+        entries:
+          - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+    commands:
+      repo-map: &repo_map
+        - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
+      survey-repo: *repo_map
+      outline:
+        - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Outline symbols", phase: inspect}
+      summarize:
+        - {when: always, group: "Summarizing source", headline_tier: 2, label: "Summarize source", phase: inspect, subject: focus}
 
   # Presentations for executions no entry presents, keyed by the typed fact
   # selecting each: a background launch, an evaluator construct, a mutation, a

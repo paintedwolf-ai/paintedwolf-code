@@ -228,7 +228,7 @@ func TestVisibilityClassMembership(t *testing.T) {
 		want []string
 	}{
 		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
-		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "summarize", "survey_repo", "task", "verify", "wait"}},
+		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "task", "verify", "wait"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)
 		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
@@ -435,22 +435,20 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		successors := cfg.RetiredSuccessors(retirements)
 		for name, retirement := range retirements {
 			_, live := cfg.Tools[name]
+			_, declared := cfg.RetiredTools[name]
 			got, mapped := successors[name]
 			switch {
 			case live:
 				if mapped {
 					t.Errorf("live tool %q should keep its own entry, not map to %q", name, got)
 				}
-			case len(retirement.Successors) > 0:
-				if !mapped || got != retirement.Successors[0] {
-					t.Errorf("retired tool %q mapped to %q (ok=%v), want %q", name, got, mapped, retirement.Successors[0])
+			case !declared:
+				if !mapped || len(retirement.Successors) == 0 || got != retirement.Successors[0] {
+					t.Errorf("retired tool %q mapped to %q (ok=%v), want %v", name, got, mapped, retirement.Successors)
 				}
 			default:
 				if mapped {
-					t.Errorf("successor-less retired tool %q should not map in RetiredSuccessors, got %q", name, got)
-				}
-				if _, declared := cfg.RetiredTools[name]; !declared {
-					t.Errorf("successor-less retired tool %q missing from retired_tools", name)
+					t.Errorf("retired tool %q with its own entry should not map in RetiredSuccessors, got %q", name, got)
 				}
 			}
 		}

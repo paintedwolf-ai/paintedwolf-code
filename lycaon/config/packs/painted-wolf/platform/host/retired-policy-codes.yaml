@@ -38,6 +38,9 @@ retired_codes:
   GIT_OPERATION_FAILED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.git_operation_failed, version: 1}}
   GREP_DEADLINE_EXCEEDED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_deadline_exceeded, version: 1}}
   GREP_SCOPE_REQUIRED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_scope_required, version: 1}}
+  HELD_CALL_CAP_REACHED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  HELD_CALL_DUPLICATE_RUNNING: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  HELD_CALL_NOT_FOUND: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.http_request_response_path_denied, version: 1}}
   MOVE_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
@@ -45,15 +48,25 @@ retired_codes:
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
+  SOURCE_ANALYSIS_UNAVAILABLE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_analysis_unavailable, version: 1}}
   SPEC_POSTURE_BREAKING_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
   SPEC_POSTURE_REVIEW_DEPTH_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
   SPEC_POSTURE_SCOPE_REQUIRED: {ui_visibility: normal, successors: [SPEC_POSTURE_STUB_REQUIRED]}
+  SUMMARIZE_CONTENT_TOO_LARGE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SUMMARIZE_CURSOR_STALE: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SUMMARIZE_NO_INPUT: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SUMMARIZE_NO_MATERIAL: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SUMMARIZE_PATHS_MISSING: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SUMMARIZE_PATTERN_NEEDS_PATH: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   SURFACE_NOTE_ARTIFACT_UNKNOWN: {ui_visibility: benign, successors: [MID_TURN_NOTE_ARTIFACT_UNKNOWN]}
   SURFACE_NOTE_HANDLE_UNGROUND: {ui_visibility: benign, successors: [MID_TURN_NOTE_HANDLE_UNGROUND]}
   SURFACE_NOTE_INVALID_ARGS: {ui_visibility: benign, successors: [MID_TURN_NOTE_INVALID_SYNTAX]}
   SURFACE_NOTE_UNGROUNDED: {ui_visibility: benign, successors: [MID_TURN_NOTE_UNGROUNDED]}
   SURFACE_NOTE_URL_ONLY_UNGROUND: {ui_visibility: benign, successors: [MID_TURN_NOTE_URL_ONLY_UNGROUND]}
   SURFACE_NOTE_WORKER_SESSION: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.markdown_note, version: 1}}
+  SURVEY_BUNDLE_REQUIRED: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SURVEY_BUNDLE_UNKNOWN: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  SURVEY_GLOB_INVALID: {ui_visibility: benign, successors: [COMMAND_OPERAND_INVALID]}
   SURVEY_INVENTORY_WARMING: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.survey_inventory_warming, version: 1}}
   TASK_DECISION_PENDING: {ui_visibility: benign, successors: [INSTRUCT_WORKER_ASKING]}
   TASK_MAX_TOOL_LOOPS_INVALID: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}

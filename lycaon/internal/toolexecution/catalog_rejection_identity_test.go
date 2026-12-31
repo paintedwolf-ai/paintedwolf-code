@@ -24,7 +24,6 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		code policycode.Code
 	}{
 		{"read", policycode.ReadFileTooLarge},
-		{"summarize", policycode.ReadFileTooLarge},
 		{"diff", policycode.ReadFileTooLarge},
 		{"jq_edit", policycode.ReadFileTooLarge},
 		{"edit", policycode.EditFileTooLarge},

@@ -4,8 +4,6 @@ native:
     - code_rewrite
     - restore_version
   meta:
-    - summarize
-    - survey_repo
     - request_tools
     - verify
     - skills_read
@@ -64,8 +62,6 @@ multi_root:
     - terminal_open
   none:
     - command_output
-    - held_result
-    - held_stop
     - request_tools
     - complete_leg
     - recall
@@ -124,8 +120,6 @@ multi_root:
     - terminal_snapshot
     - terminal_close
   discovery:
-    - summarize
-    - survey_repo
 
 # These write tools require the worker's private branch before execution.
 # Codegen: ./task codegen:worker-branch-tools
@@ -260,9 +254,6 @@ families:
     - fetch_url
   command_job:
     - command_output
-  held_call:
-    - held_result
-    - held_stop
   terminal:
     - terminal_send
     - terminal_read
@@ -278,10 +269,6 @@ families:
 resource_implied:
   command_jobs:
     - command_output
-    - wait
-  held_calls:
-    - held_result
-    - held_stop
     - wait
   watches:
     - watch_control
@@ -323,15 +310,6 @@ grant_identity_neutral_args:
     - end_ms
     - count
     - crop
-
-# For a tool callable with no folder attached, the arguments a call may carry
-# and still read no project root. A rootless call that sets any other argument
-# needs an attached folder. Tools absent here need none for any call.
-# Codegen: ./task codegen:native-tool-contracts
-rootless_call_args:
-  summarize:
-    - content
-    - task
 
 # Bookkeeping calls that neither observe the tree nor act on it; a batch of
 # these leaves the coordinator's read-only survey streak unchanged.
@@ -380,7 +358,6 @@ tool_classes:
     - command_output
     - terminal_read
     - terminal_snapshot
-    - held_result
     - wait
   # Changes part of a file and keeps the rest, so the file's earlier custody
   # stays.
@@ -451,24 +428,6 @@ tool_classes:
   ends_worker_cycle:
     - complete_leg
     - request_decision
-  # Read-only repository survey tools tracked in usage analysis.
-  survey_tool:
-    - list_dir
-    - find
-    - grep
-    - read
-    - survey_repo
-  # Targeted file-inspection tools tracked in usage analysis.
-  targeted_inspection:
-    - grep
-    - read
-  # Tools admissible as follow-up next_action targets in summarize results.
-  next_action_target:
-    - read
-    - find
-    - list_dir
-    - summarize
-    - grep
   # Browser page tools that resolve static served-tree paths for approval review.
   static_page_target:
     - page_open
@@ -557,8 +516,6 @@ approval_reversibility:
   ask_user: reversible
   command: recoverable
   command_output: reversible
-  held_result: reversible
-  held_stop: reversible
   complete_leg: reversible
   capture_page: recoverable
   fetch_url: recoverable
@@ -623,8 +580,6 @@ approval_reversibility:
   workflow_persist: reversible
   workflow_transition: reversible
   code_rewrite: reversible
-  summarize: reversible
-  survey_repo: reversible
 
 # Subsystem owner for commit and recovery.
 owner:
@@ -632,8 +587,6 @@ owner:
   ask_user: checkpoints
   command: processes
   command_output: processes
-  held_result: held_calls
-  held_stop: held_calls
   complete_leg: workers
   capture_page: browser
   fanout_plan: blueprints
@@ -698,8 +651,6 @@ owner:
   workflow_persist: workflows
   workflow_transition: workflows
   code_rewrite: filesystem
-  summarize: summarization
-  survey_repo: survey
 
 # Sibling execution policy for each tool.
 batch_policy:
@@ -707,8 +658,6 @@ batch_policy:
   ask_user: serial
   command: serial
   command_output: serial
-  held_result: serial
-  held_stop: serial
   complete_leg: serial
   capture_page: serial
   fetch_url: same_tool
@@ -773,8 +722,6 @@ batch_policy:
   workflow_persist: serial
   workflow_transition: serial
   code_rewrite: serial
-  summarize: same_tool
-  survey_repo: shared
 
 # Boolean schema arguments that explicitly enable otherwise serial same-tool
 # calls in one assistant response. Omission preserves serial execution.
@@ -786,7 +733,6 @@ batch_opt_in_arg:
 batch_concurrency_limit:
   fetch_url: 4
   web_search: 4
-  summarize: 4
 
 # Presence of the named argument keeps that call serial even when opted in.
 batch_serial_when_arg: {}
@@ -796,7 +742,6 @@ turn_order:
   complete_leg: terminal
   request_decision: terminal
   wait: terminal
-  summarize: late
 
 # Durability shape for each tool operation.
 lifecycle:
@@ -804,8 +749,6 @@ lifecycle:
   ask_user: db_transaction
   command: effect_attempt
   command_output: ephemeral_control
-  held_result: ephemeral_control
-  held_stop: ephemeral_control
   complete_leg: db_transaction
   capture_page: effect_attempt
   fetch_url: effect_attempt
@@ -870,8 +813,6 @@ lifecycle:
   workflow_persist: effect_attempt
   workflow_transition: db_transaction
   code_rewrite: effect_attempt
-  summarize: read_only
-  survey_repo: read_only
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
@@ -882,8 +823,6 @@ ask_allowed:
   - complete_leg
   - fanout_plan
   - fetch_url
-  - held_result
-  - held_stop
   - instruct_worker
   - message_coordinator
   - pack_board
@@ -901,8 +840,6 @@ ask_allowed:
   - secret_list
   - skills_read
   - source_history
-  - summarize
-  - survey_repo
   - task
   - update_progress
   - wait
@@ -917,7 +854,3 @@ ask_allowed:
 
 chunkable_payload:
   - code_rewrite
-
-detach_after_budget:
-  - summarize
-  - survey_repo

@@ -2,22 +2,15 @@
 description: >-
   Choosing the first read when a request is about an unfamiliar area, a named
   file or package, a JSON or YAML config, or the findings of a completed scan;
-  the ladder from a repository map to a bounded read.
+  the ladder from a directory listing to a bounded read.
 slot: orientation
 order: 10
 hosts: [coordinator, worker]
 ---
 **Choose the next read from the question and existing evidence.**
 
-{% if profile_has_summarize %}
-- **Explain a named file or area** → `summarize` with `path` and the task argument.
-- **Explain an area found through search** → summarize its containing path.
-{% endif %}
 {% if profile_has_command %}
 - **Locate an unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks every attached folder), then scope the next read.
-{% endif %}
-{% if profile_has_survey_repo %}
-- **Cannot name a destination** → `survey_repo`, then inspect the relevant destination.
 {% endif %}
 {% if profile_has_command %}
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for a verbatim anchor.

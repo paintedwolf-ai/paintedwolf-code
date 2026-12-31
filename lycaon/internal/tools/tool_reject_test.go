@@ -125,13 +125,3 @@ func TestFormatDecisionRejectDelete(t *testing.T) {
 	}
 }
 
-func TestFormatDecisionRejectSummarizeNoInput(t *testing.T) {
-	t.Parallel()
-	err := toolrejection.FormatDecisionReject(policycode.SummarizeNoInput, nil, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
-	if err == nil {
-		t.Fatal("expected formatted error")
-	}
-	if !strings.Contains(err.Error(), "SUMMARIZE_NO_INPUT") {
-		t.Fatalf("msg = %q", err.Error())
-	}
-}

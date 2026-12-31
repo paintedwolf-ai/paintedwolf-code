@@ -4,13 +4,11 @@ import "testing"
 
 func TestToolProfileCapabilityVarsFollowCommandReach(t *testing.T) {
 	t.Parallel()
-	// Read-only command leg: dual-state read forms reachable, mutating
+	// Read-only command leg: command is reachable, mutating
 	// forms and replace-routine mutation commands not.
 	readonly := loadProfileCapabilityVars(t, "explore_readonly")
-	for _, key := range []string{"profile_has_summarize", "profile_has_survey_repo"} {
-		if readonly[key] != true {
-			t.Errorf("explore_readonly %s = %v, want true", key, readonly[key])
-		}
+	if readonly["profile_has_command"] != true {
+		t.Errorf("explore_readonly profile_has_command = %v, want true", readonly["profile_has_command"])
 	}
 	for _, key := range []string{"profile_has_code_rewrite", "profile_command_mutation"} {
 		if readonly[key] != false {

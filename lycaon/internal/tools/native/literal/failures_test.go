@@ -28,7 +28,6 @@ func TestMissingInputsReportGNUDiagnosticsAndContinue(t *testing.T) {
 		{argv: "base64 missing", stderr: "base64: missing: No such file or directory\n", status: 1},
 		{argv: "md5sum missing empty", stdout: "d41d8cd98f00b204e9800998ecf8427e  empty\n", stderr: "md5sum: missing: No such file or directory\n", status: 1},
 		{argv: "file missing", stderr: "file: missing: No such file or directory\n", status: 1},
-		{argv: "outline --path missing", stderr: "outline: missing: No such file or directory\n", status: 1},
 	} {
 		t.Run(c.argv, func(t *testing.T) {
 			h.exec("", strings.Fields(c.argv)...).expect(t, c.argv, c.stdout, c.stderr, c.status)
@@ -170,9 +169,6 @@ func TestUnsupportedAndInvalidFormsRefuse(t *testing.T) {
 		{"base64 -w x input", "COMMAND_OPERAND_INVALID"},
 		{"shasum -a 384 input", "COMMAND_OPERAND_INVALID"},
 		{"file", "COMMAND_OPERAND_INVALID"},
-		{"outline", "COMMAND_OPERAND_INVALID"},
-		{"outline --path input lines", "COMMAND_OPERAND_INVALID"},
-		{"repo-map --depth invalid", "COMMAND_OPERAND_INVALID"},
 	} {
 		t.Run(c.argv, func(t *testing.T) {
 			r := h.exec("", strings.Fields(c.argv)...)
@@ -197,13 +193,14 @@ func TestOperationBoundaryRejectsForeignCommands(t *testing.T) {
 	if _, err := h.owners.Prepare(mustPaths(t, h), request); err == nil {
 		t.Fatal("cat bound under the wc operation")
 	}
-	if _, ok := h.owners.Operation("grep"); ok {
-		t.Fatal("grep is not a literal command")
+	for _, retired := range []string{"grep", "outline", "summarize", "repo-map"} {
+		if _, ok := h.owners.Operation(retired); ok {
+			t.Fatalf("%s must not be a literal command", retired)
+		}
 	}
-	want := map[string]string{"cat": "read", "head": "read", "tail": "read", "nl": "read", "outline": "read", "file": "read", "xxd": "read", "hexdump": "read",
+	want := map[string]string{"cat": "read", "head": "read", "tail": "read", "nl": "read", "file": "read", "xxd": "read", "hexdump": "read",
 		"shasum": "read", "sha1sum": "read", "sha256sum": "read", "sha512sum": "read", "md5sum": "read", "base64": "read",
-		"od": "read", "strings": "read", "wc": "wc", "ls": "list_dir", "stat": "stat", "du": "stat", "df": "stat", "diff": "diff", "cmp": "diff",
-		"summarize": "summarize", "repo-map": "survey_repo"}
+		"od": "read", "strings": "read", "wc": "wc", "ls": "list_dir", "stat": "stat", "du": "stat", "df": "stat", "diff": "diff", "cmp": "diff"}
 	if got := h.owners.Commands(); len(got) != len(want) {
 		t.Fatalf("commands = %v", got)
 	}

@@ -3,8 +3,6 @@ description: Read-only exploration — command in read-only mode and metadata to
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:
-  survey_repo: sticky
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky

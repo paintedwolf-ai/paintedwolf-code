@@ -2,6 +2,7 @@ package invocation
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -40,7 +41,8 @@ var backgroundOperation = toolcontract.ProgramConstructOperation(toolcontract.Co
 
 // activityDeclarations are the activity entries the command language catalog
 // declares per command and native-operations.yaml per operation, with the
-// operations' owners and the declared fact presentations.
+// entries of retired forms, the operations' owners and the declared fact
+// presentations.
 type activityDeclarations struct {
 	commands   map[string][]nativemanifest.ActivityEntry
 	operations map[string][]nativemanifest.ActivityEntry
@@ -60,13 +62,23 @@ var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, err
 	if err := manifest.ValidateCommandActivity(manifest.KnownTool); err != nil {
 		return activityDeclarations{}, err
 	}
-	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity.Operations, owners: manifest.Owner, defaults: manifest.CommandActivity.Defaults}
+	retired := manifest.CommandActivity.Retired
+	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: maps.Clone(manifest.CommandActivity.Operations), owners: maps.Clone(manifest.Owner), defaults: manifest.CommandActivity.Defaults}
 	for _, spec := range catalog.Commands {
-		if len(spec.Activity) == 0 {
-			continue
-		}
 		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
-			out.commands[name] = spec.Activity
+			if _, history := retired.Commands[name]; history {
+				return activityDeclarations{}, fmt.Errorf("activity of live command %q is declared as retired", name)
+			}
+			if len(spec.Activity) > 0 {
+				out.commands[name] = spec.Activity
+			}
+		}
+	}
+	maps.Copy(out.commands, retired.Commands)
+	for operation, history := range retired.Operations {
+		out.operations[operation] = history.Entries
+		if history.Owner != "" {
+			out.owners[operation] = history.Owner
 		}
 	}
 	for operation := range out.operations {

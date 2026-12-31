@@ -981,9 +981,9 @@
       "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/list_dir.yaml",
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Implement comprehensive ls and retain Bialy-loadable survey_repo",
-      "behavior_change_or_retention": "Implement literal ls (-l, -a, -A, -1, -d, -R, -h, -F, -t, -S, -r) and tree (-L, -a, -d, -f, -I, -P, --gitignore, --noreport, -J) over the search walk; retain survey_repo (repo_map) as a Bialy-loadable domain tool and command built-in",
-      "existing_semantic_difference": "Targeted entries or unscoped repository map/orientation",
+      "selected_disposition": "Implement comprehensive ls",
+      "behavior_change_or_retention": "Implement literal ls (-l, -a, -A, -1, -d, -R, -h, -F, -t, -S, -r) and tree (-L, -a, -d, -f, -I, -P, --gitignore, --noreport, -J) over the search walk",
+      "existing_semantic_difference": "Targeted entries",
       "implementing_issues": [
         "P12",
         "P23",
@@ -1328,14 +1328,14 @@
       "tool": "read",
       "owner": "filesystem",
       "disposition": "replace-routine-schema",
-      "command": "cat/head/tail/nl/outline",
+      "command": "cat/head/tail/nl",
       "lifecycle": "read_only",
       "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
       "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/read.yaml",
       "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
       "cleanup": "Offered on no surface or profile. Command programs bind this operation contract; the name keeps its meaning in receipts and history.",
-      "selected_disposition": "Implement comprehensive cat/head/tail/nl and outline built-in",
-      "behavior_change_or_retention": "Implement cat, head (including legacy -N), tail (including legacy -N and +N), nl, file (-b, -i), xxd (-l, -s, -p, -g), hexdump -C (-n, -s), od (-A, -t, -N, -j, -v), strings (-n, -t, -e), checksums (shasum -a/-c, sha1sum, sha256sum, sha512sum, md5sum) and base64 (GNU -d/-w, BSD -D/-b) over shared-document snapshots and read-floor files without advancing conversational read bases; expose outline as a domain operation and command built-in; delivered exact command source windows carry revision/range evidence for later retained surgical edits",
+      "selected_disposition": "Implement comprehensive cat/head/tail/nl",
+      "behavior_change_or_retention": "Implement cat, head (including legacy -N), tail (including legacy -N and +N), nl, file (-b, -i), xxd (-l, -s, -p, -g), hexdump -C (-n, -s), od (-A, -t, -N, -j, -v), strings (-n, -t, -e), checksums (shasum -a/-c, sha1sum, sha256sum, sha512sum, md5sum) and base64 (GNU -d/-w, BSD -D/-b) over shared-document snapshots and read-floor files without advancing conversational read bases; delivered exact command source windows carry revision/range evidence for later retained surgical edits",
       "existing_semantic_difference": "Document snapshots; ranges/symbols/outlines; numbered lines and automatic digests",
       "implementing_issues": [
         "P07",
@@ -1351,7 +1351,6 @@
         "head",
         "tail",
         "nl",
-        "outline",
         "file",
         "xxd",
         "hexdump",
@@ -1907,58 +1906,6 @@
       ],
       "existing_rejection_code": "",
       "command_forms": []
-    },
-    {
-      "tool": "summarize",
-      "owner": "summarization",
-      "disposition": "tool-and-command-form",
-      "command": "summarize",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/summarize.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a callable tool that runs through its command form; both routes share one operation.",
-      "selected_disposition": "Tool and command form",
-      "behavior_change_or_retention": "Agents would not expect this in a shell, so it stays callable. The tool and the command form return the same result.",
-      "existing_semantic_difference": "Host-owned summarization state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "summarize"
-      ]
-    },
-    {
-      "tool": "survey_repo",
-      "owner": "survey",
-      "disposition": "tool-and-command-form",
-      "command": "repo-map/survey-repo",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/survey_repo.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a callable tool that runs through its command form; both routes share one operation.",
-      "selected_disposition": "Tool and command form",
-      "behavior_change_or_retention": "Agents would not expect this in a shell, so it stays callable. The tool and the command form return the same result.",
-      "existing_semantic_difference": "Host-owned survey state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "repo-map"
-      ]
     },
     {
       "tool": "task",

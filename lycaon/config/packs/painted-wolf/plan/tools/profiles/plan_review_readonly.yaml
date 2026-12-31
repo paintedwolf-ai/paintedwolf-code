@@ -3,7 +3,6 @@ description: Read-only plan review — command in read-only mode on plan paths
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky

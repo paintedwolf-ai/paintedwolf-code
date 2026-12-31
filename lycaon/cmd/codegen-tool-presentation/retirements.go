@@ -104,16 +104,15 @@ func decodeUniqueToolRetirements(raw json.RawMessage) (map[string]toolRetirement
 	return out, nil
 }
 
-// RetiredSuccessors maps each retired tool absent from live tools that declares
-// a successor tool to its first successor. Live tools that also appear in the
-// retirement catalog keep their own entries and are excluded.
+// RetiredSuccessors maps each retired tool to the successor that presents its
+// saved calls. A tool with an entry of its own, live or retired, is excluded.
 func (c Config) RetiredSuccessors(retirements map[string]toolRetirement) map[string]string {
 	out := map[string]string{}
 	for name, retirement := range retirements {
 		if _, live := c.Tools[name]; live {
 			continue
 		}
-		if len(retirement.Successors) == 0 {
+		if _, declared := c.RetiredTools[name]; declared || len(retirement.Successors) == 0 {
 			continue
 		}
 		out[name] = retirement.Successors[0]
@@ -121,6 +120,8 @@ func (c Config) RetiredSuccessors(retirements map[string]toolRetirement) map[str
 	return out
 }
 
+// validateRetirements lets a retired tool that a program tool replaced declare
+// its own entry, because "Run command" does not say what its saved calls did.
 func (c Config) validateRetirements(retirements map[string]toolRetirement) []string {
 	var problems []string
 	for _, name := range sortedKeys(retirements) {
@@ -134,7 +135,8 @@ func (c Config) validateRetirements(retirements map[string]toolRetirement) []str
 				problems = append(problems, fmt.Sprintf(
 					"retired tool %q: first successor %q has no tools entry", name, first))
 			}
-			if _, declared := c.RetiredTools[name]; declared {
+			_, declared := c.RetiredTools[name]
+			if declared && c.Tools[first].ProgramActivity != ProgramActivityForm {
 				problems = append(problems, fmt.Sprintf(
 					"retired_tools: %q has successor %q and must resolve through retirements, not declare its own entry", name, first))
 			}
@@ -156,11 +158,10 @@ func (c Config) validateRetirements(retirements map[string]toolRetirement) []str
 				"retired_tools: %q is not listed in schemas/agent-public-retirements.json", name))
 			continue
 		}
-		if len(retirement.Successors) > 0 {
+		if len(retirement.Successors) > 0 && c.Tools[retirement.Successors[0]].ProgramActivity != ProgramActivityForm {
 			continue
 		}
-		entry := c.RetiredTools[name]
-		problems = append(problems, validateBaseEntry("retired_tools "+name, entry)...)
+		problems = append(problems, validateBaseEntry("retired_tools "+name, c.RetiredTools[name])...)
 	}
 	return problems
 }
@@ -196,6 +197,10 @@ func validateBaseEntry(label string, entry Entry) []string {
 	if _, known := activityRoleTiers[entry.Activity.Role]; entry.Activity.Role != "" && !known {
 		problems = append(problems, fmt.Sprintf(
 			"%s: unknown activity.role %q", label, entry.Activity.Role))
+	}
+	if entry.ProgramActivity != "" && !validProgramActivity[entry.ProgramActivity] {
+		problems = append(problems, fmt.Sprintf(
+			"%s: unknown program_activity %q", label, entry.ProgramActivity))
 	}
 	return problems
 }

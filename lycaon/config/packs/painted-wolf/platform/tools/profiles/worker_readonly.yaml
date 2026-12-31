@@ -5,7 +5,6 @@ description: >
 command_effects: [read_only]
 command_tokens: [session-owned-process-control]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky

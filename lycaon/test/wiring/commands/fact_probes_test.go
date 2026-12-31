@@ -53,10 +53,6 @@ var programProbes = []programProbe{
 		effect: func(dir string, out command.ProgramOutcome) bool {
 			return strings.Contains(out.Stdout, "package rewritten") && fileIs(dir, "rewrite-probe.go", "package probe\n")
 		}},
-	{program: "repo-map", source: "repo-map", effect: stdoutHas("notes.txt")},
-	{program: "summarize", source: "summarize --path notes.txt", effect: func(_ string, out command.ProgramOutcome) bool {
-		return strings.TrimSpace(out.Stdout) != ""
-	}},
 	{program: "mkdir", source: "mkdir {w}/made", effect: func(dir string, _ command.ProgramOutcome) bool {
 		info, err := os.Stat(filepath.Join(dir, "made"))
 		return err == nil && info.IsDir()

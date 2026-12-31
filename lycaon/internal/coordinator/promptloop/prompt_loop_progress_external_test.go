@@ -75,11 +75,11 @@ func TestStreamProgressBuffersAllToolCalls(t *testing.T) {
 		return appendMessages(ctx, sessionID, msgs...)
 	}
 	deps.Model.LLM = &toolStreamingLLM{calls: []api.ToolCall{
-		{ID: "tc-sum", Name: "summarize", Args: map[string]any{"path": "pkg"}},
+		{ID: "tc-sum", Name: "command", Args: map[string]any{"path": "pkg"}},
 		{ID: "tc-read", Name: "read", Args: map[string]any{"path": "a.go"}},
 	}}
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	_ = reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		return "ok", nil
 	})
 	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {

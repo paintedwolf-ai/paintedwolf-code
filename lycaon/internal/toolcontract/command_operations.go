@@ -71,6 +71,12 @@ func ProgramResultTool(name string) bool {
 	return IsClass(name, ClassProgramExecution) || CommandFormTool(name)
 }
 
+// StoredProgramResultTool reports whether a stored result under name can carry
+// a command program receipt: retired tools that command replaced keep theirs.
+func StoredProgramResultTool(name string) bool {
+	return ProgramResultTool(name) || RetiredToCommand(name)
+}
+
 // RetiredCommandForms returns the native forms that replaced a retired tool, and
 // whether name is one. A retired tool may have no direct form.
 func RetiredCommandForms(name string) ([]string, bool) {

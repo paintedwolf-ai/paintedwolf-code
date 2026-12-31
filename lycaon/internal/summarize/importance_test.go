@@ -176,37 +176,3 @@ func TestSignalsMetrics(t *testing.T) {
 		t.Fatalf("doclink_boosts=%d, want ≥ 1 when doc-linked child wins fanout over equal-material sibling", stats.DoclinkBoosts)
 	}
 }
-
-func TestContentionBandChildren(t *testing.T) {
-	root, _ := equalMaterialSiblings()
-	band := ContentionBandChildren(root)
-	if len(band) != 2 {
-		t.Fatalf("contention band = %d children, want 2 equal-material siblings", len(band))
-	}
-	unequal := &SubtreeNode{
-		Path: "root", Kind: SubtreeKindDir,
-		Children: []*SubtreeNode{
-			{Path: "root/big", Kind: SubtreeKindDir, Material: Material{Defs: 10}},
-			{Path: "root/small", Kind: SubtreeKindDir, Material: Material{Defs: 2}},
-		},
-	}
-	if len(ContentionBandChildren(unequal)) != 0 {
-		t.Fatal("unequal material siblings should not form a contention band")
-	}
-}
-
-func TestAccrueDocLinksAndFanIn(t *testing.T) {
-	root, _ := equalMaterialSiblings()
-	imp := AccrueDocLinks(root, []string{"root/beta/b.go", "root/alpha/a.go", "outside/x.go"}, 10, nil)
-	if imp["root/beta"].DocLinks != 1 || imp["root/alpha"].DocLinks != 1 {
-		t.Fatalf("doc links: %+v", imp)
-	}
-	imp = AccrueFanIn(root, []string{"root/beta/b.go", "root/beta/b.go"}, 10, nil)
-	if imp["root/beta"].FanIn != 2 {
-		t.Fatalf("fan-in: %+v", imp)
-	}
-	imp = AccrueDocLinks(root, []string{"root/beta/b.go", "root/alpha/a.go"}, 1, nil)
-	if importanceScore(imp["root/beta"])+importanceScore(imp["root/alpha"]) != 1 {
-		t.Fatalf("cap=1 should accrue one link: %+v", imp)
-	}
-}

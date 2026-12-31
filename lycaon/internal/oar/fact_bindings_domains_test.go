@@ -182,7 +182,7 @@ requires_facts:
   - mcp_call_ok
 when: >-
   tool == "command"
-  && paintedwolf.operation == "survey_repo"
+  && paintedwolf.operation == "code_rewrite"
   && paintedwolf.batch_phase == "dispatch"
   && paintedwolf.scope_mode == "write"
   && paintedwolf.network_mode == "isolated"
@@ -244,7 +244,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		{
 			name:               "run-a-distinct-sibling-values",
 			tool:               "command",
-			nativeOp:           "survey_repo",
+			nativeOp:           "code_rewrite",
 			batchPhase:         batch.PhaseDispatch,
 			scopeMode:          string(api.TaskScopeModeWrite),
 			networkMode:        "isolated",
@@ -267,7 +267,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		},
 		{
 			name:               "run-b-swapped-sibling-values",
-			tool:               "summarize",
+			tool:               "verify",
 			nativeOp:           "",
 			batchPhase:         batch.PhaseIntegrate,
 			scopeMode:          string(api.TaskScopeModeRead),
@@ -328,10 +328,8 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 					act["paintedwolf.progress_open_items"],
 					act["paintedwolf.active_worker_count"], act["paintedwolf.settled_processes"])
 			}
-			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) ||
-				act["paintedwolf.receiving_tool_summarize"] != (tc.tool == "summarize") {
-				t.Fatalf("derived bool fields mismatched: one_open=%v summarize=%v",
-					act["paintedwolf.progress_has_one_open_item"], act["paintedwolf.receiving_tool_summarize"])
+			if act["paintedwolf.progress_has_one_open_item"] != (tc.progressOpen == 1) {
+				t.Fatalf("derived bool field mismatched: one_open=%v", act["paintedwolf.progress_has_one_open_item"])
 			}
 
 			res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gc)
@@ -340,8 +338,8 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			if fired != tc.wantFire {
 				t.Fatalf("fired = %v, want %v (trace=%+v)", fired, tc.wantFire, res.Trace)
 			}
-			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=survey_repo mcp=srv-alpha" {
-				t.Fatalf("copy[cause] = %q, want phase=dispatch op=survey_repo mcp=srv-alpha", res.Decision.Copy["cause"])
+			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=code_rewrite mcp=srv-alpha" {
+				t.Fatalf("copy[cause] = %q, want phase=dispatch op=code_rewrite mcp=srv-alpha", res.Decision.Copy["cause"])
 			}
 		})
 	}
@@ -354,7 +352,7 @@ func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
 	gcSwapped.Session.SessionID = "sess-swapped"
 	gcSwapped.ObserveCoordinatorSessionRole()
 	gcSwapped.Invocation.Tool = "command"
-	gcSwapped.Invocation.NativeOperation = "survey_repo"
+	gcSwapped.Invocation.NativeOperation = "code_rewrite"
 	gcSwapped.DeriveToolClassFacts()
 	gcSwapped.Workflow.BatchPhase = batch.PhaseDispatch
 	gcSwapped.Workers.ScopeMode = string(api.TaskScopeModeWrite)
@@ -399,7 +397,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"bare_repo_scope":       true,
+		"unpaginated_survey":       true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 
@@ -418,8 +416,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	if act["fire_count"] != int64(5) {
 		t.Fatalf("fire_count = %v, want 5", act["fire_count"])
 	}
-	if act["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("legitimate diagnostic flag bare_repo_scope = %v, want true", act["paintedwolf.bare_repo_scope"])
+	if act["paintedwolf.unpaginated_survey"] != true {
+		t.Fatalf("legitimate diagnostic flag unpaginated_survey = %v, want true", act["paintedwolf.unpaginated_survey"])
 	}
 	if _, exists := act["paintedwolf.undeclared_extra_key"]; exists {
 		t.Fatal("undeclared diagnostic key must not be published as an OAR fact")
@@ -792,7 +790,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture := NewGuardContext()
 	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
 	gcPresentWithFixture.FromScenario = true
-	gcPresentWithFixture.Invocation.NativeOperation = "survey_repo"
+	gcPresentWithFixture.Invocation.NativeOperation = "code_rewrite"
 	gcPresentWithFixture.fixtureInputs = map[string]any{
 		"paintedwolf.command_form": "spoofed_form",
 	}

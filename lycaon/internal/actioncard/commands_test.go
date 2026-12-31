@@ -240,8 +240,8 @@ func TestSliceSourceMergesAndDropsRepeats(t *testing.T) {
 // Form tools run as programs, so their activities show the program the host wrote.
 func TestFormToolActivityShowsTheHostsProgram(t *testing.T) {
 	activity := api.CommandActivity{ID: "a", State: "completed"}
-	result := api.ToolResult{Tool: "survey_repo", ToolArgs: map[string]any{"path": "src", "bundle": "api_routes"}}
-	if got := ForActivity(program(time.Now(), nil, activity), activity, result, nil).Ran.Text; got != "repo-map --path src --bundle api_routes" {
+	result := api.ToolResult{Tool: "code_rewrite", ToolArgs: map[string]any{"pattern": "a", "rewrite": "b", "path": "src"}}
+	if got := ForActivity(program(time.Now(), nil, activity), activity, result, nil).Ran.Text; got != "code-rewrite --pattern a --rewrite b --path src" {
 		t.Fatalf("form program %q", got)
 	}
 }

@@ -335,9 +335,6 @@ func (c Config) Validate(schemas *toolschema.Config, retirements map[string]tool
 			problems = append(problems, fmt.Sprintf("tool %q: unknown visibility %q", name, vis))
 		}
 		problems = append(problems, validateBaseEntry(fmt.Sprintf("tool %q", name), entry)...)
-		if entry.ProgramActivity != "" && !validProgramActivity[entry.ProgramActivity] {
-			problems = append(problems, fmt.Sprintf("tool %q: unknown program_activity %q", name, entry.ProgramActivity))
-		}
 		if entry.WatchRole != "" && !validWatchRole[entry.WatchRole] {
 			problems = append(problems, fmt.Sprintf("tool %q: unknown watch_role %q", name, entry.WatchRole))
 		}
@@ -555,9 +552,15 @@ func (c Config) ToolsWithKind(want Kind) []string {
 	return out
 }
 
-// TitleKeys returns ordered per-tool title keys.
+// TitleKeys returns ordered per-tool title keys. A retired tool that declares
+// none keeps the fallback keys.
 func (c Config) TitleKeys() map[string][]string {
 	out := map[string][]string{}
+	for name, entry := range c.RetiredTools {
+		if len(entry.TitleKeys) > 0 {
+			out[name] = append([]string{}, entry.TitleKeys...)
+		}
+	}
 	for name, entry := range c.Tools {
 		out[name] = append([]string{}, entry.TitleKeys...)
 	}
@@ -578,7 +581,7 @@ func (c Config) Kinds() map[string]Kind {
 // PathEntries is tool → the entry kind its path argument addresses.
 func (c Config) PathEntries() map[string]api.NavigationEntryKind {
 	out := map[string]api.NavigationEntryKind{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.PathEntry != "" {
 			out[name] = entry.PathEntry
 		}
@@ -600,7 +603,7 @@ func (c Config) ChatItems() map[string]ChatItem {
 // ProgramActivities is tool → program activity class for tools that declare one.
 func (c Config) ProgramActivities() map[string]ProgramActivity {
 	out := map[string]ProgramActivity{}
-	for name, entry := range c.Tools {
+	for name, entry := range c.allEntries() {
 		if entry.ProgramActivity != "" {
 			out[name] = entry.ProgramActivity
 		}

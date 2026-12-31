@@ -27,9 +27,6 @@ func AggregateProfiles(runs []Profile) Profile {
 	completion := sampleFloats(runs, func(p Profile) float64 { return float64(p.TokenSpend.CompletionTokens) })
 	cacheHit := sampleFloats(runs, func(p Profile) float64 { return p.Cache.HitRate })
 	workersComplete := sampleFloats(runs, func(p Profile) float64 { return float64(p.TaskSuccess.WorkersComplete) })
-	summarizeCalls := sampleFloats(runs, func(p Profile) float64 { return float64(p.Survey.SummarizeCalls) })
-	mixedSurveyBatches := sampleFloats(runs, func(p Profile) float64 { return float64(p.Survey.MixedSurveyBatches) })
-	repeatedSummarizeScopes := sampleFloats(runs, func(p Profile) float64 { return float64(p.Survey.RepeatedSummarizeScopes) })
 
 	base.Aggregates = &Aggregates{
 		Runs:                    len(runs),
@@ -39,9 +36,6 @@ func AggregateProfiles(runs []Profile) Profile {
 		CompletionTokens:        summarize(completion),
 		CacheHitRate:            summarize(cacheHit),
 		WorkersComplete:         summarize(workersComplete),
-		SummarizeCalls:          summarize(summarizeCalls),
-		MixedSurveyBatches:      summarize(mixedSurveyBatches),
-		RepeatedSummarizeScopes: summarize(repeatedSummarizeScopes),
 		SealedTerminalCalls: summarize(sampleFloats(runs, func(p Profile) float64 {
 			return float64(p.Visual.SealedTerminalCalls)
 		})),

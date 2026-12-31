@@ -7,14 +7,6 @@ func TestFormRegistryDisplaysEveryRegisteredFormCommand(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		"summarize": {
-			args: map[string]any{"path": "my dir/a.go", "task": "explain flow"},
-			want: "summarize --path 'my dir/a.go' --focus 'explain flow'",
-		},
-		"survey_repo": {
-			args: map[string]any{"path": "my dir", "bundle": "api_routes"},
-			want: "repo-map --path 'my dir' --bundle api_routes",
-		},
 		"code_rewrite": {
 			args: map[string]any{"pattern": "f($A)", "rewrite": "g($A)", "path": "my dir", "dry_run": true},
 			want: "code-rewrite --pattern 'f($A)' --rewrite 'g($A)' --path 'my dir' --dry-run",

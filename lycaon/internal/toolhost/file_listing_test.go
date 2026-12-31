@@ -327,18 +327,6 @@ func TestCommandsAnswerBeforeTheFirstCatalogGeneration(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "summarize",
-			cmd:  `summarize --path . --focus "inspect moving tree"`,
-			verify: func(t *testing.T, raw string) {
-				if strings.TrimSpace(raw) == "" {
-					t.Errorf("summarize cold output was empty")
-				}
-				if !strings.Contains(raw, "pkg_00") && !strings.Contains(raw, "file_000.txt") {
-					t.Errorf("summarize cold output missing expected tree entries: %q", raw)
-				}
-			},
-		},
 	}
 
 	for _, rt := range routes {
@@ -347,13 +335,8 @@ func TestCommandsAnswerBeforeTheFirstCatalogGeneration(t *testing.T) {
 			ownerTools := pipeSemanticsOwnerTools(env.Fixture)
 			ownerTools.catalog = cat
 			ownerTools.searchPlanMode = search.PlanModeAuto
-			ownerTools.summarize = &survey.SummarizeTool{
-				Boundary: env.Runtime.Boundary,
-				Caps:     summarize.DefaultCaps(),
-				Catalog:  cat,
-			}
 			owners, err := ownerTools.compose(env.Recorder)
-			testutil.FailErr(t, "compose owners with summarize", err)
+			testutil.FailErr(t, "compose owners", err)
 			env.Runtime.Owners = owners
 			seedColdRoutesTree(t, env.Dir)
 

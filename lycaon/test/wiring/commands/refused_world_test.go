@@ -746,8 +746,6 @@ func pathTemplates() []pathTemplate {
 		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},
 		{covers: "view_image", tool: "view_image", args: map[string]any{"path": "{f}"}},
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},
-		{covers: "summarize", tool: "summarize", args: map[string]any{"path": "{f}"}},
-		{covers: "survey_repo", tool: "survey_repo", args: map[string]any{"bundle": "layout_overview", "path": "{d}"}},
 	}
 }
 

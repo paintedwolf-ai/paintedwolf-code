@@ -50,16 +50,6 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 		}
 	}
 
-	// summarize SUMMARIZE_NO_MATERIAL receipt renders canonical paths.
-	_, _, summarizeErr := (&survey.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}).Summarize(ctx, survey.SummarizeRequest{Path: "@lycaon/primary-sentinel.txt", Pattern: `func handle[A-Z]`}, tctx)
-	var reject *toolrejection.ToolReject
-	if !errors.As(summarizeErr, &reject) || reject.Code != policycode.SummarizeNoMaterial {
-		t.Fatalf("summarize err = %v, want SUMMARIZE_NO_MATERIAL", summarizeErr)
-	}
-	if reject.Data["path"] != "@lycaon/primary-sentinel.txt" {
-		t.Fatalf("summarize receipt path = %v want @lycaon/primary-sentinel.txt", reject.Data["path"])
-	}
-
 	// CommandCwd returns canonical displays for every operand spelling.
 	cwdCases := []struct {
 		cwd         string

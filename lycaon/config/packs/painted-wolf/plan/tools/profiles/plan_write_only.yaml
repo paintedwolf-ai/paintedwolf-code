@@ -3,7 +3,6 @@ description: Plan markdown writes only under plan_write scope
 command_effects: [read_only, mutation]
 command_tokens: [session-owned-process-control]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky

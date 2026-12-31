@@ -40,13 +40,6 @@ func TestRollupRowsIdentifiedByFlag(t *testing.T) {
 			}
 
 			parent := &SubtreeNode{Path: "parent", Children: []*SubtreeNode{node, {Path: "z", Kind: SubtreeKindDir}}}
-			banded := false
-			for _, c := range ContentionBandChildren(parent) {
-				banded = banded || c == node
-			}
-			if banded == rollup {
-				t.Errorf("%s: in contention band = %v", name, banded)
-			}
 
 			pack := &ContextPack{}
 			real := &SubtreeNode{Path: "real", Kind: SubtreeKindDir}

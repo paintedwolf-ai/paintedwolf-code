@@ -100,8 +100,6 @@ var readerScalarBehavioralFamily = map[string]string{
 	"profile_has_page_controls":        "catalog_and_runner",
 	"profile_has_retrieval":            "catalog_and_runner",
 	"profile_has_scan_drilldown":       "catalog_and_runner",
-	"profile_has_summarize":            "catalog_and_runner",
-	"profile_has_survey_repo":          "catalog_and_runner",
 	"profile_has_terminal_capture":     "catalog_and_runner",
 	"profile_has_write_tools":          "catalog_and_runner",
 	"profile_mutation_capable":         "catalog_and_runner",

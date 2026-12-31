@@ -207,5 +207,4 @@ func registerSingleProgramReachFacts(
 	oar.RegisterRecoveryProvider(gc, oar.KeyCommandGrepReachable, func(*oar.GuardContext) bool {
 		return callableAdmitted && request.ProgramInvocation(ctx, "grep", "-n", "PATTERN", "FILE")
 	})
-	oar.RegisterRecoveryProvider(gc, oar.KeyCommandRepoMapReachable, func(*oar.GuardContext) bool { return callableAdmitted && request.ProgramInvocation(ctx, "repo-map") })
 }

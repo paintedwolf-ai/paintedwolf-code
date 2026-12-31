@@ -46,15 +46,15 @@ func bindNativeOperation(t *testing.T, operation string) toolcontract.BoundOpera
 // diagnostic data.
 func TestCommandFormFollowsCanonicalNativeOperation(t *testing.T) {
 	gc := NewGuardContext()
-	gc.ObserveToolCall("command", map[string]any{"command": "repo-map --bundle ssot_drift"})
-	testutil.FailErr(t, "observe survey_repo", gc.ObserveNativeOperation(bindNativeOperation(t, "survey_repo")))
+	gc.ObserveToolCall("command", map[string]any{"command": "code-rewrite --path a.go"})
+	testutil.FailErr(t, "observe code_rewrite", gc.ObserveNativeOperation(bindNativeOperation(t, "code_rewrite")))
 	facts := mustActivation(t, gc)
-	if facts["paintedwolf.command_form"] != "repo-map" {
+	if facts["paintedwolf.command_form"] != "code-rewrite" {
 		t.Fatalf("command_form = %#v", facts["paintedwolf.command_form"])
 	}
 
 	toolLeg := NewGuardContext()
-	toolLeg.ObserveToolCall("survey_repo", map[string]any{"bundle": "ssot_drift"})
+	toolLeg.ObserveToolCall("code_rewrite", map[string]any{"path": "a.go"})
 	toolFacts := mustActivation(t, toolLeg)
 	if _, present := toolFacts["paintedwolf.command_form"]; present {
 		t.Fatal("tool leg invented a command form")
@@ -70,7 +70,7 @@ func TestCommandFormFollowsCanonicalNativeOperation(t *testing.T) {
 
 	spoof := NewGuardContext()
 	spoof.ObserveToolCall("command", map[string]any{"command": "fixture"})
-	spoof.PutRejectData("FIXTURE", map[string]any{"native_operation": "survey_repo"})
+	spoof.PutRejectData("FIXTURE", map[string]any{"native_operation": "code_rewrite"})
 	spoofFacts := mustActivation(t, spoof)
 	if _, present := spoofFacts["paintedwolf.command_form"]; present {
 		t.Fatal("diagnostic data invented a command form")

@@ -241,7 +241,6 @@ type SourceFacts struct {
 	WorktreeConflictPaths     []string
 	EditorConfigMismatch      bool
 	GitNoRepositoryOnWriteLeg bool
-	SourceAnalysisUnavailable bool
 	SyntaxCheckOverridden     bool
 	ReproducedSourceLines     int64
 	ReproducedSourceFileLines int64

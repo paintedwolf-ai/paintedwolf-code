@@ -300,6 +300,18 @@
     "paintedwolf.max_pairs": {
       "version": 1,
       "summary": "Host fact of type int; no observation was declared."
+    },
+    "paintedwolf.parse_failure_count": {
+      "version": 1,
+      "summary": "Host fact of type string; the number of files a retired source survey could not analyze. Command results state partial source analysis themselves."
+    },
+    "paintedwolf.parse_paths": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; the files a retired source survey could not analyze. Command results state partial source analysis themselves."
+    },
+    "paintedwolf.source_analysis_unavailable": {
+      "version": 1,
+      "summary": "Part of a retired source survey had no analysis. Replay retains the original code, content and feedback."
     }
   },
   "vocabularies": {
@@ -671,6 +683,45 @@
       "paintedwolf.max_pairs": {
         "content_contract": "paintedwolf.max_pairs",
         "version": 1
+      },
+      "paintedwolf.receiving_tool_summarize": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_source_limited": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_count": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bundle": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bare_repo_scope": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.grep_nested_repeat": [
+        "paintedwolf.limit_id"
+      ],
+      "paintedwolf.missing_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.sample_identifiers": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.parse_failure_count": {
+        "content_contract": "paintedwolf.parse_failure_count",
+        "version": 1
+      },
+      "paintedwolf.parse_paths": {
+        "content_contract": "paintedwolf.parse_paths",
+        "version": 1
+      },
+      "paintedwolf.source_analysis_unavailable": {
+        "content_contract": "paintedwolf.source_analysis_unavailable",
+        "version": 1
       }
     },
     "tools": {
@@ -855,7 +906,19 @@
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
         "version": 1
-      }
+      },
+      "summarize": [
+        "command"
+      ],
+      "survey_repo": [
+        "command"
+      ],
+      "held_result": [
+        "command"
+      ],
+      "held_stop": [
+        "command"
+      ]
     },
     "workflow_terms": {
       "delegation_active": [
