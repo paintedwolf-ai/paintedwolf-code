@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/blueprintfile"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
@@ -65,9 +66,13 @@ func TestLaunchFromBlueprintCopiesFile(t *testing.T) {
 	}
 	copied, err := blueprintMgr.Get(ctx, run.ProjectID, seed.Path)
 	testutil.FailErr(t, "read copied draft", err)
-	wantCopied := blueprint.ResetToDraftFrontmatter(source.Content)
-	if copied.Status != api.BlueprintStatusDraft || copied.Content != wantCopied {
-		t.Fatalf("copied draft = (status %q, content %q), want (draft, %q)", copied.Status, copied.Content, wantCopied)
+	copiedMeta, copiedBody := blueprintfile.SplitMarkdownFrontmatter(copied.Content)
+	sourceMeta, sourceBody := blueprintfile.SplitMarkdownFrontmatter(source.Content)
+	if copied.Status != api.BlueprintStatusDraft || copiedBody != sourceBody {
+		t.Fatalf("copied draft = (status %q, body %q), want (draft, %q)", copied.Status, copiedBody, sourceBody)
+	}
+	if copiedMeta["id"] == nil || copiedMeta["id"] == sourceMeta["id"] {
+		t.Fatalf("copied draft id = %v, want one of its own beside source id %v", copiedMeta["id"], sourceMeta["id"])
 	}
 }
 

@@ -344,11 +344,11 @@ func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing
 	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
 	testutil.FailErr(t, "startRun", err)
 
-	// Open request sequence 1.
+	// The start carried request sequence 1; an empty submit opens sequence 2.
 	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
-	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+	testutil.FailErr(t, "PrepareUserRequest seq 2", err)
 
-	// Between reading the pending sequence and locking Vars.Stamp, request 1 is answered and request 2 opens.
+	// Between reading the pending sequence and locking Vars.Stamp, request 2 is answered and request 3 opens.
 	origRuns := mgr.Feedback.Runs
 	advanced := false
 	mgr.Feedback.Runs = &interceptRunsRepo{
@@ -360,25 +360,25 @@ func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing
 			advanced = true
 			_, stampErr := mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 				vars = runstate.SetFeedbackResponse(vars, runstate.WorkflowRequestFeedbackID, "first answer")
-				vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "first answer", "answer", 1, true)
-				vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusPending, "", "", 2, true)
+				vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusResolved, "first answer", "answer", 2, true)
+				vars = runstate.SetRequestState(vars, manifest.Request, runstate.RequestStatusPending, "", "", 3, true)
 				vars = runstate.SetFeedbackPending(vars, runstate.WorkflowRequestFeedbackID, manifest.Request.Question)
 				return vars, true, nil
 			})
-			testutil.FailErr(t, "advance request to sequence 2", stampErr)
+			testutil.FailErr(t, "advance request to sequence 3", stampErr)
 		},
 	}
 
-	// An answer to request 1 must not be stored onto request 2.
-	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "stale answer for seq 1")
+	// An answer to request 2 must not be stored onto request 3.
+	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "stale answer for seq 2")
 	if !errors.Is(err, runstate.ErrFeedbackNotPending) {
 		t.Fatalf("ResolveUserFeedback for superseded request err = %v, want ErrFeedbackNotPending", err)
 	}
 	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after stale request answer", err)
 	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
-	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusPending {
-		t.Fatalf("request state after refused stale answer = %+v (ok=%v), want pending sequence 2", stateAfter, ok)
+	if !ok || stateAfter.Sequence != 3 || stateAfter.Status != runstate.RequestStatusPending {
+		t.Fatalf("request state after refused stale answer = %+v (ok=%v), want pending sequence 3", stateAfter, ok)
 	}
 }
 
@@ -393,9 +393,9 @@ func TestResolveWorkflowRequestAcceptsUnrelatedWriteBetweenReadAndLock(t *testin
 	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
 	testutil.FailErr(t, "startRun", err)
 
-	// Open request sequence 1.
+	// The start carried request sequence 1; an empty submit opens sequence 2.
 	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
-	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+	testutil.FailErr(t, "PrepareUserRequest seq 2", err)
 
 	// Store an unrelated host var between reading the run and locking Vars.Stamp.
 	origRuns := mgr.Feedback.Runs
@@ -415,13 +415,13 @@ func TestResolveWorkflowRequestAcceptsUnrelatedWriteBetweenReadAndLock(t *testin
 	}
 
 	// Same request sequence is still pending, so the answer must succeed.
-	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "answer for seq 1")
+	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "answer for seq 2")
 	testutil.FailErr(t, "ResolveUserFeedback after unrelated write", err)
 	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after accepted answer", err)
 	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
-	if !ok || stateAfter.Sequence != 1 || stateAfter.Status != runstate.RequestStatusResolved || stateAfter.Text != "answer for seq 1" {
-		t.Fatalf("request state after accepted answer = %+v (ok=%v), want resolved seq 1", stateAfter, ok)
+	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusResolved || stateAfter.Text != "answer for seq 2" {
+		t.Fatalf("request state after accepted answer = %+v (ok=%v), want resolved seq 2", stateAfter, ok)
 	}
 }
 
@@ -446,21 +446,21 @@ func TestResolveWorkflowRequestReturnsGetScaffoldVarsError(t *testing.T) {
 	testutil.FailErr(t, "startRun", err)
 
 	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
-	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+	testutil.FailErr(t, "PrepareUserRequest seq 2", err)
 
 	origRuns := mgr.Feedback.Runs
 	wantErr := errors.New("scaffold vars unavailable")
 	mgr.Feedback.Runs = &failingVarsRunsRepo{RunsRepository: origRuns, varsErr: wantErr}
 
-	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "answer for seq 1")
+	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "answer for seq 2")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("ResolveUserFeedback err = %v, want %v", err, wantErr)
 	}
 	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after error", err)
 	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
-	if !ok || stateAfter.Sequence != 1 || stateAfter.Status != runstate.RequestStatusPending {
-		t.Fatalf("request state after GetScaffoldVars error = %+v (ok=%v), want pending seq 1", stateAfter, ok)
+	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusPending {
+		t.Fatalf("request state after GetScaffoldVars error = %+v (ok=%v), want pending seq 2", stateAfter, ok)
 	}
 }
 
@@ -475,16 +475,16 @@ func TestTryResolveUserFeedbackRefusesStaleSequenceBetweenReadAndLock(t *testing
 	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
 	testutil.FailErr(t, "startRun", err)
 
-	// Open request sequence 1.
+	// The start carried request sequence 1; an empty submit opens sequence 2.
 	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
-	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+	testutil.FailErr(t, "PrepareUserRequest seq 2", err)
 
 	// Also verify ResolveWorkflowRequest refuses non-positive expectedSequence directly.
 	if _, err := mgr.Requests.ResolveWorkflowRequest(ctx, testutil.HostOwner().ID, "sess-1", run, manifest, "bad seq", 0); !errors.Is(err, runstate.ErrFeedbackNotPending) {
 		t.Fatalf("ResolveWorkflowRequest(seq=0) err = %v, want ErrFeedbackNotPending", err)
 	}
 
-	// Between TryResolveUserFeedback's vars read and Vars.Stamp lock, advance to sequence 2.
+	// Between TryResolveUserFeedback's vars read and Vars.Stamp lock, advance to sequence 3.
 	origRuns := mgr.Feedback.Runs
 	advanced := false
 	mgr.Feedback.Runs = &interceptRunsRepo{
@@ -494,21 +494,21 @@ func TestTryResolveUserFeedbackRefusesStaleSequenceBetweenReadAndLock(t *testing
 				return
 			}
 			advanced = true
-			_, resolveErr := mgr.Requests.ResolveWorkflowRequest(ctx, testutil.HostOwner().ID, "sess-1", run, manifest, "answer for seq 1", 1)
-			testutil.FailErr(t, "concurrent resolve seq 1", resolveErr)
+			_, resolveErr := mgr.Requests.ResolveWorkflowRequest(ctx, testutil.HostOwner().ID, "sess-1", run, manifest, "answer for seq 2", 2)
+			testutil.FailErr(t, "concurrent resolve seq 2", resolveErr)
 			_, _, _, prepErr := mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
-			testutil.FailErr(t, "concurrent open seq 2", prepErr)
+			testutil.FailErr(t, "concurrent open seq 3", prepErr)
 		},
 	}
 
-	err = mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "chat-msg-stale", testutil.HostOwner().ID, "stale chat reply for seq 1")
+	err = mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "chat-msg-stale", testutil.HostOwner().ID, "stale chat reply for seq 2")
 	if !errors.Is(err, runstate.ErrFeedbackNotPending) {
 		t.Fatalf("TryResolveUserFeedback stale sequence err = %v, want ErrFeedbackNotPending", err)
 	}
 	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after refused chat reply", err)
 	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
-	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusPending {
-		t.Fatalf("request state after refused chat reply = %+v (ok=%v), want pending seq 2", stateAfter, ok)
+	if !ok || stateAfter.Sequence != 3 || stateAfter.Status != runstate.RequestStatusPending {
+		t.Fatalf("request state after refused chat reply = %+v (ok=%v), want pending seq 3", stateAfter, ok)
 	}
 }
