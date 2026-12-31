@@ -10,9 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
-	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -20,15 +20,9 @@ import (
 // database, other programs work and a query says why it cannot. The next turn
 // after the repair names the databases again.
 func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "app")
-	testutil.FailErr(t, "create workspace dir", os.MkdirAll(dir, 0o755))
-	script := &wiring.CitableScriptLLM{}
-	h := wiring.BuildForTest(t, wiring.WithLLMClient(script))
-	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
-	testutil.FailErr(t, "create session", err)
-	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)
-	h.SeedProgress(t, t.Context(), sess.ID)
-	run := &secretSinkRun{h: h, session: sess.ID, dir: dir, script: script}
+	run, sess := newSecretSinkRun(t)
+	_, err := run.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", "app", project.AllocateRootVariable("app", nil, nil), sess.ProjectID)
+	testutil.FailErr(t, "name project root", err)
 	manager := run.h.Sessions.Manager
 	folder := filepath.Join(filepath.Dir(run.h.DatabasePath()), enginepaths.SessionDatabaseDirName)
 
