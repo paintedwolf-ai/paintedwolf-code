@@ -34,7 +34,6 @@ type gatedFullRequester struct {
 	armedInside     bool
 	insideObserved  chan struct{}
 	insideRelease   chan struct{}
-	guardReached    chan struct{}
 	beforeAdmitHook func(context.Context)
 	afterAdmitHook  func()
 	sawGuardOnEnter bool
@@ -55,8 +54,6 @@ func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string,
 	}
 	beforeObserved, beforeRelease := g.beforeObserved, g.beforeRelease
 	insideObserved, insideRelease := g.insideObserved, g.insideRelease
-	guardReached := g.guardReached
-	g.guardReached = nil
 	beforeAdmitHook := g.beforeAdmitHook
 	afterAdmitHook := g.afterAdmitHook
 	g.mu.Unlock()
@@ -64,13 +61,6 @@ func (g *gatedFullRequester) RequestFull(ctx context.Context, projectDir string,
 	if armedBefore {
 		close(beforeObserved)
 		<-beforeRelease
-	}
-	if guardReached != nil && bind.GuardAdmission != nil {
-		orig := bind.GuardAdmission
-		bind.GuardAdmission = func(admitCtx context.Context, admit func(context.Context) error) (bool, error) {
-			close(guardReached)
-			return orig(admitCtx, admit)
-		}
 	}
 	if armedInside && bind.GuardAdmission != nil {
 		orig := bind.GuardAdmission
@@ -569,21 +559,14 @@ func testObligationAdmissionCancelSerializesWithGuard(t *testing.T) {
 		t.Fatalf("EnsureOnEnter returned before entering admission guard: %v", err)
 	}
 
-	// Start Cancel while GuardAdmission holds the per-run lock inside RequestFull,
-	// and synchronize until Cancel has actually entered Controls before releasing.
-	cancelReached := make(chan struct{})
-	origCtrlRuns := wfMgr.Controls.Runs
-	wfMgr.Controls.Runs = &notifyGetRunReader{RunReader: origCtrlRuns, entered: cancelReached}
-	defer func() { wfMgr.Controls.Runs = origCtrlRuns }()
-
+	// Cancel waits for the session lock that GuardAdmission holds inside RequestFull.
 	cancelDone := make(chan error, 1)
 	go func() {
 		_, cErr := wfMgr.Controls.Cancel(ctx, run.ID, "")
 		cancelDone <- cErr
 	}()
 
-	testutil.AwaitClosed(t, "Cancel entered before session lock", cancelReached)
-	// Cancel cannot complete before GuardAdmission releases the per-run lock.
+	testutil.WaitForMutexWaiter(t, "Cancel waits for the admission", "(*Variables).LockSession(", func() bool { return len(cancelDone) > 0 })
 	select {
 	case err := <-cancelDone:
 		t.Fatalf("Cancel completed while GuardAdmission still held per-run lock (err=%v)", err)
@@ -637,16 +620,11 @@ func testObligationAdmissionSimultaneousEnsure(t *testing.T) {
 		t.Fatalf("first EnsureOnEnter returned before entering admission guard: %v", e)
 	}
 
-	secondReached := make(chan struct{})
-	origObRuns := wfMgr.Obligations.Runs
-	wfMgr.Obligations.Runs = &notifyGetRunsRepo{RunsRepository: origObRuns, entered: secondReached}
-	defer func() { wfMgr.Obligations.Runs = origObRuns }()
-
 	err2 := make(chan error, 1)
 	go func() {
 		err2 <- wfMgr.Obligations.EnsureOnEnter(ctx, run, entry2, f.workDir, def)
 	}()
-	testutil.AwaitClosed(t, "second EnsureOnEnter contended on admission", secondReached)
+	testutil.WaitForMutexWaiter(t, "second EnsureOnEnter waits for the first", "(*Variables).LockSession(", func() bool { return len(err2) > 0 })
 	select {
 	case e := <-err2:
 		t.Fatalf("second EnsureOnEnter completed while first still held admission lock (err=%v)", e)
@@ -923,7 +901,7 @@ func testChildRunSerializesWithParentTreeCancel(t *testing.T) {
 		_, cErr := wfMgr.Controls.Cancel(ctx, parent.ID, "parent canceled")
 		cancelDone <- cErr
 	}()
-
+	testutil.WaitForMutexWaiter(t, "parent Cancel waits for the child admission", "(*Variables).LockSession(", func() bool { return len(cancelDone) > 0 })
 	close(gated.insideRelease)
 	testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
 	testutil.FailErr(t, "parent Cancel", <-cancelDone)
@@ -950,7 +928,7 @@ func testChildRunSerializesWithParentTreeCancel(t *testing.T) {
 }
 
 func testChildRunRefusedWhenParentTreeCancelHoldsDB(t *testing.T) {
-	f, scanStore, gated, parent, child, def := setupParentChildObligationFixture(t, "child-tree-cancel-first")
+	f, scanStore, _, parent, child, def := setupParentChildObligationFixture(t, "child-tree-cancel-first")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 
@@ -989,20 +967,11 @@ func testChildRunRefusedWhenParentTreeCancelHoldsDB(t *testing.T) {
 		t.Fatalf("parent Cancel returned before entering DB write: %v", err)
 	}
 
-	guardReached := make(chan struct{})
-	gated.mu.Lock()
-	gated.guardReached = guardReached
-	gated.mu.Unlock()
-
 	admitDone := make(chan error, 1)
 	go func() {
 		admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, child, entry2, f.workDir, def)
 	}()
-	select {
-	case <-guardReached:
-	case err := <-admitDone:
-		t.Fatalf("child EnsureOnEnter returned before reaching GuardAdmission: %v", err)
-	}
+	testutil.WaitForMutexWaiter(t, "child admission waits for the held write", "(*Variables).LockSession(", func() bool { return len(admitDone) > 0 })
 
 	// Release the held tree cancel; child must wait for it and then be refused as stale.
 	close(dbRelease)
@@ -1085,7 +1054,7 @@ func testChildRunSerializesWithReplacementStart(t *testing.T) {
 		})
 		replaceDone <- rErr
 	}()
-
+	testutil.WaitForMutexWaiter(t, "replacement waits for the child admission", "(*Variables).LockSession(", func() bool { return len(replaceDone) > 0 })
 	close(gated.insideRelease)
 	testutil.FailErr(t, "child EnsureOnEnter", <-admitDone)
 	testutil.FailErr(t, "replacement StartHuman", <-replaceDone)
@@ -1112,7 +1081,7 @@ func testChildRunSerializesWithReplacementStart(t *testing.T) {
 }
 
 func testChildRunRefusedWhenReplacementHoldsDB(t *testing.T) {
-	f, scanStore, gated, parent, child, def := setupParentChildObligationFixture(t, "child-replace-cancel-first")
+	f, scanStore, _, parent, child, def := setupParentChildObligationFixture(t, "child-replace-cancel-first")
 	ctx := t.Context()
 	wfMgr := f.handler.RunControl.Workflows
 
@@ -1156,20 +1125,11 @@ func testChildRunRefusedWhenReplacementHoldsDB(t *testing.T) {
 		t.Fatalf("replacement StartHuman returned before entering ActivateStart: %v", err)
 	}
 
-	guardReached := make(chan struct{})
-	gated.mu.Lock()
-	gated.guardReached = guardReached
-	gated.mu.Unlock()
-
 	admitDone := make(chan error, 1)
 	go func() {
 		admitDone <- wfMgr.Obligations.EnsureOnEnter(ctx, child, entry2, f.workDir, def)
 	}()
-	select {
-	case <-guardReached:
-	case err := <-admitDone:
-		t.Fatalf("child EnsureOnEnter returned before reaching GuardAdmission: %v", err)
-	}
+	testutil.WaitForMutexWaiter(t, "child admission waits for the held write", "(*Variables).LockSession(", func() bool { return len(admitDone) > 0 })
 
 	// Release the held replacement start; child must wait for it and then be refused as stale.
 	close(dbRelease)
@@ -1224,29 +1184,6 @@ func testTransientGetScaffoldVarsErrorOnResumedEntry(t *testing.T) {
 	if len(passes) != 1 {
 		t.Fatalf("passes after retry = %d, want 1", len(passes))
 	}
-}
-
-type notifyGetRunReader struct {
-	workflowlifecycle.RunReader
-	once    sync.Once
-	entered chan struct{}
-}
-
-func (r *notifyGetRunReader) Get(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
-	r.once.Do(func() { close(r.entered) })
-	return r.RunReader.Get(ctx, runID)
-}
-
-type notifyGetRunsRepo struct {
-	runstate.RunsRepository
-	once    sync.Once
-	entered chan struct{}
-}
-
-func (r *notifyGetRunsRepo) Get(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
-	run, err := r.RunsRepository.Get(ctx, runID)
-	r.once.Do(func() { close(r.entered) })
-	return run, err
 }
 
 type notifyCleanupRunReader struct {

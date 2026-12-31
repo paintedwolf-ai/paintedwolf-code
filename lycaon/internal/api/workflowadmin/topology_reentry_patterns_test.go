@@ -126,12 +126,11 @@ func (h *hookTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID 
 }
 
 type hookRecordTopology struct {
-	inner             *workflowphases.Service
-	beforeRecord      func(ctx context.Context, runID string)
-	afterRecord       func(ctx context.Context, runID string)
-	mu                sync.Mutex
-	advanceEntryIDs   []int64
-	advanceFailedOnce bool
+	inner           *workflowphases.Service
+	beforeRecord    func(ctx context.Context, runID string)
+	afterRecord     func(ctx context.Context, runID string)
+	mu              sync.Mutex
+	advanceEntryIDs []int64
 }
 
 func (h *hookRecordTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
@@ -147,13 +146,11 @@ func (h *hookRecordTopology) RecordTopologyStages(ctx context.Context, runID str
 
 func (h *hookRecordTopology) TryAutoAdvanceWithEntry(ctx context.Context, runID string) (*wire.WorkflowRun, int64, error) {
 	run, entryID, err := h.inner.TryAutoAdvanceWithEntry(ctx, runID)
-	h.mu.Lock()
-	if err != nil {
-		h.advanceFailedOnce = true
-	} else if entryID != 0 {
+	if err == nil && entryID != 0 {
+		h.mu.Lock()
 		h.advanceEntryIDs = append(h.advanceEntryIDs, entryID)
+		h.mu.Unlock()
 	}
-	h.mu.Unlock()
 	return run, entryID, err
 }
 
@@ -352,12 +349,12 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 	if finalWake.EntryID <= 0 {
 		t.Fatalf("expected stamped phase_wake entry ID on final review phase, got %+v", finalWake)
 	}
-	topoHook.mu.Lock()
-	gotEntries := append([]int64(nil), topoHook.advanceEntryIDs...)
-	topoHook.mu.Unlock()
-	if !slices.Contains(gotEntries, finalWake.EntryID) {
-		t.Fatalf("TryAutoAdvanceWithEntry entry IDs = %v, want final review entry ID %d", gotEntries, finalWake.EntryID)
-	}
+	// The database shows the phase before the advance has returned its entry ID.
+	testutil.WaitFor(t, "advance returns the entry ID of the final review", func() bool {
+		topoHook.mu.Lock()
+		defer topoHook.mu.Unlock()
+		return slices.Contains(topoHook.advanceEntryIDs, finalWake.EntryID)
+	})
 	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
 }
 
