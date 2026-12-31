@@ -2,10 +2,12 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/tools"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // Host-resource resolution stamps ToolContext before the socket and direct-IP
@@ -28,19 +30,26 @@ func TestHostResourceResolutionStampsContextBeforeConnectionPreflight(t *testing
 	})
 
 	args := map[string]any{
+		"command":            "docker ps",
 		"capability_request": map[string]any{"host_resources": []any{"docker"}},
 	}
-	merged, resolution, err := executor.Network.expandHostResourceConnections(
-		context.Background(), "command", args, tools.ToolContext{},
+	_, merged, stamped, err := executor.ReviewProgramCallCapabilities(
+		context.Background(), "command", "implement", args, tools.ToolContext{},
 	)
 	if err != nil {
-		t.Fatalf("expandHostResourceConnections: %v", err)
+		t.Fatalf("ReviewProgramCallCapabilities: %v", err)
 	}
-	if resolution == nil {
-		t.Fatal("no resolution returned for a declared host resource")
+	if !slices.Equal(stamped.Host.HostResources, []string{"docker"}) {
+		t.Fatalf("HostResources = %v, want [docker]", stamped.Host.HostResources)
 	}
-	if len(resolution.PathExtra) != 1 {
-		t.Fatalf("PathExtra = %v, want the resolved install directory", resolution.PathExtra)
+	if !slices.Equal(stamped.Host.HostResourceFamilies, []string{"containers.local"}) {
+		t.Fatalf("HostResourceFamilies = %v, want [containers.local]", stamped.Host.HostResourceFamilies)
+	}
+	if !slices.Equal(stamped.Host.HostResourceAsk, []string{"docker"}) {
+		t.Fatalf("HostResourceAsk = %v, want [docker]", stamped.Host.HostResourceAsk)
+	}
+	if !slices.Equal(stamped.Host.HostResourcePathExtra, []string{"/Applications/Vendor.app/Contents/Resources/bin"}) {
+		t.Fatalf("HostResourcePathExtra = %v, want resolved install directory", stamped.Host.HostResourcePathExtra)
 	}
 	if _, ok := merged["capability_request"]; !ok {
 		t.Fatal("merged args lost capability_request before connection preflight reads it")
@@ -49,21 +58,36 @@ func TestHostResourceResolutionStampsContextBeforeConnectionPreflight(t *testing
 
 // Network approval does not satisfy an independent host-resource approval.
 func TestHostResourceAskSurvivesNetworkApproval(t *testing.T) {
+	executor := NewExecutor(nil, nil, "")
 	tc := tools.ToolContext{}
-	resolution := hostresources.ActionResolution{
+	resolution := &hostresources.ActionResolution{
 		States:   map[string]hostresources.State{"docker": {ID: "docker", Family: "containers.local"}},
 		Families: []string{"containers.local"},
 		Ask:      []string{"docker"},
 	}
-	tc.Host.HostResources = sortedHostResourceIDs(resolution.States)
-	tc.Host.HostResourceFamilies = append([]string(nil), resolution.Families...)
-	tc.Host.HostResourceAsk = append([]string(nil), resolution.Ask...)
+	applyHostResourceResolution(&tc, resolution)
 
-	// A socket approval landing on the same action changes the network axes only.
-	tc.Socket.SocketGrants = nil
-	tc.Direct.DirectIPAuthorized = true
+	// Applying approved socket and direct-IP preflight results updates only network axes.
+	executor.applySocketPreflight(&tc, &socketCapabilityPreflightResult{
+		SocketGrants: []confine.SocketGrant{{
+			ApprovedPath: "/var/run/docker.sock",
+			ResolvedPath: "/var/run/docker.sock",
+		}},
+		ApprovalSatisfied: true,
+	})
+	executor.applyDirectIPPreflight(&tc, &directIPCapabilityPreflightResult{
+		Requested:  true,
+		Authorized: true,
+		Declared:   []string{"https://registry.example.test"},
+	}, map[string]any{})
 
-	if len(tc.Host.HostResourceAsk) != 1 || tc.Host.HostResourceAsk[0] != "docker" {
-		t.Fatalf("HostResourceAsk = %v, want the resource ask untouched by a network approval", tc.Host.HostResourceAsk)
+	if !tc.Direct.DirectIPAuthorized || len(tc.Socket.SocketGrants) != 1 {
+		t.Fatalf("network preflight grants were not applied: direct=%v sockets=%v", tc.Direct.DirectIPAuthorized, tc.Socket.SocketGrants)
+	}
+	if !slices.Equal(tc.Host.HostResourceAsk, []string{"docker"}) {
+		t.Fatalf("HostResourceAsk = %v, want [docker] untouched by network approvals", tc.Host.HostResourceAsk)
+	}
+	if !slices.Equal(tc.Host.HostResources, []string{"docker"}) || !slices.Equal(tc.Host.HostResourceFamilies, []string{"containers.local"}) {
+		t.Fatalf("host resource axes mutated by network approvals: resources=%v families=%v", tc.Host.HostResources, tc.Host.HostResourceFamilies)
 	}
 }
