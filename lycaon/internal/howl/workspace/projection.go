@@ -60,7 +60,7 @@ func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
 		var keys []string
 		for _, entry := range entries {
 			err := f.authorize(ctx, inv, []string{entry.Key})
-			if entry.root.Frozen || errors.Is(err, ErrFolderUnread) {
+			if entry.root.Frozen && errors.Is(err, ErrMoving) || errors.Is(err, ErrFolderUnread) {
 				continue
 			}
 			if err != nil {
