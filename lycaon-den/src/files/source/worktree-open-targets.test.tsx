@@ -16,7 +16,12 @@ import { GitStrip } from "../../components/GitStrip.tsx";
 import { loaded } from "../../store/load-state.ts";
 import { gitWorkspaceStatus } from "../../test/git-status-fixture.ts";
 import { pickNavigatedWorktree, pickRepoWorktree, repoWorktreeChoice } from "../../components/git/git-worktree-inspection.ts";
-import { loadWorktreeInventory, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
+import {
+  createWorktreeChoiceScope,
+  loadWorktreeInventory,
+  resetWorktreeInventoryForTests,
+  worktreeInventoryView,
+} from "../../components/git/worktree-inventory.ts";
 import { SourcePathLink } from "../../components/source/SourcePathLink.tsx";
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
@@ -598,6 +603,105 @@ describe("worktree and revision open targets", () => {
     ));
     fireEvent.click(screen.getByTestId("source-path-link"));
     expect(await screen.findByTestId("navigation-chooser")).toBeTruthy();
+  });
+
+  it("loads worktree inventory on cold start when navigating to an ambiguous live path", async () => {
+    const appStore = createAppStore();
+    expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)).toBeUndefined();
+
+    const listGitRepos = vi.fn(async () => ({
+      repos: [{ repo_id: REPO_ID, label: "repo", available: true, root_ids: [ROOT_ID] }],
+    }));
+    const listGitWorktrees = vi.fn(async () => worktreesFixture());
+    const client = stubClient({
+      listGitRepos,
+      listGitWorktrees,
+      browseProjectSource: vi.fn(async (_pid, input: { rootId: string; dir: string }, _sid, worktreeId?: string | readonly string[]) => ({
+        workspace_id: `ws-${String(worktreeId ?? "primary")}`,
+        root_id: input.rootId,
+        dir: input.dir,
+        watch_complete: true,
+        entries: [{ name: "shared.ts", is_dir: false }],
+      })),
+    });
+    setLycaonClientForTest(client);
+
+    const scope = createWorktreeChoiceScope({
+      appStore,
+      client: () => client,
+      activeProjectId: () => undefined,
+      loadRepos: async (c, pid) => (await c.listGitRepos(pid)).repos,
+    });
+    try {
+      // Inventory remains cold until navigation triggers the first load.
+      expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)).toBeUndefined();
+
+      registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
+      registerOpenFilesSurfaceSink((req) => {
+        applyOpenFilesSurfaceRequest(req, ROOTS);
+      });
+      const openedRequests: unknown[] = [];
+      registerOpenSourceSink((req) => {
+        openedRequests.push(req);
+        if (req.selectCheckout && req.worktreeId) {
+          void pickNavigatedWorktree(appStore, req.projectId, req.worktreeId);
+        }
+      });
+
+      const legacyPart = {
+        id: "legacy-cold-1",
+        toolCallId: "legacy-cold-1",
+        tool: "edit",
+        kind: "write",
+        status: "completed",
+        args: { path: "src/shared.ts" },
+      } as unknown as ToolPartView;
+
+      render(() => (
+        <ActionLinks
+          projectId={PROJECT_ID}
+          sessionId="sess-1"
+          rootRefs={ROOTS}
+          part={legacyPart}
+          action={{
+            label: "Edited src/shared.ts",
+            status: "done",
+            ran: { text: "src/shared.ts", noun: "path" },
+            facts: [],
+            row: [],
+            links: [],
+            opener: { kind: "file", path: "src/shared.ts" },
+          }}
+        />
+      ));
+
+      fireEvent.click(screen.getByRole("button", { name: "Open in Files" }));
+      const chooser = await screen.findByTestId("navigation-chooser");
+      const workerChoice = [...chooser.querySelectorAll("button.den-context-menu__item")].find((btn) =>
+        btn.textContent?.includes("feat/worker"),
+      );
+      if (!workerChoice) throw new Error("expected worker checkout choice");
+      fireEvent.click(workerChoice);
+
+      await waitFor(() => {
+        expect(worktreeInventoryView(PROJECT_ID, "", REPO_ID)?.repo_id).toBe(REPO_ID);
+        expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WORKER_WT);
+      });
+      expect(listGitRepos).toHaveBeenCalledWith(PROJECT_ID);
+      expect(listGitWorktrees).toHaveBeenCalledWith(PROJECT_ID, REPO_ID, undefined);
+      expect(openedRequests).toContainEqual(
+        expect.objectContaining({
+          projectId: PROJECT_ID,
+          rootId: ROOT_ID,
+          path: "src/shared.ts",
+          repoId: REPO_ID,
+          worktreeId: WORKER_WT,
+          selectCheckout: true,
+        }),
+      );
+    } finally {
+      scope.dispose();
+    }
   });
 
   it("resolves live, git-blob, effect, version, and ambiguous activity and diff open targets", () => {
