@@ -81,7 +81,7 @@ func ResolveWrite(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolConte
 
 // ResolveWriteRootRelative resolves relPath relative to the call's HostWriteRoot
 // by resolving its parent folder with all write-scope checks, appending the
-// final path name without following it, deriving ScopeRel the same way, and
+// final path name without following it, naming the entry in that same root, and
 // running the optional profile-scope check on that exact path. When
 // allowBlockedParent is true and direct resolution fails, it locates the
 // blocking regular-file (non-symlink, non-directory) ancestor first, checks and
@@ -111,18 +111,29 @@ func ResolveWriteRootRelative(
 	if class, denied := repositoryMetadataClass(cleanRel); denied {
 		return Resolved{}, gitInternalsWriteReject(relPath, class)
 	}
+	branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot) != ""
+	root := projectroot.RootRef{ID: projectroot.WorkerBranchRootID, Path: writeRoot, IsPrimary: true}
+	if !branch {
+		active, err := projectroot.ActiveRoot(tctx.Source.Roots, tctx.Source.ActiveRootID)
+		if err != nil {
+			return Resolved{}, err
+		}
+		root = active
+	}
 	resolveEntry := func(entryRel string) (Resolved, error) {
 		parentRel := filepath.ToSlash(filepath.Dir(entryRel))
 		parentAbs := writeRoot
 		if parentRel != "." {
 			parentAbs = filepath.Join(writeRoot, filepath.FromSlash(parentRel))
 		}
-		parentResolved, err := resolveMutationScope(ctx, b, tctx, parentAbs)
-		if err != nil {
+		if _, err := resolveMutationScope(ctx, b, tctx, parentAbs); err != nil {
 			return Resolved{}, err
 		}
-		child := appendUnfollowedChild(tctx, writeRoot, parentResolved, entryRel)
-		if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" && len(tctx.Source.Roots) > 1 && projectroot.IsRootScopedBranchRel(child.ScopeRel) {
+		child := unfollowedEntry(tctx, writeRoot, root, entryRel)
+		if reject := currentRootReject(tctx, root, child.Abs); reject != nil {
+			return Resolved{}, reject
+		}
+		if branch && len(tctx.Source.Roots) > 1 && projectroot.IsRootScopedBranchRel(child.ScopeRel) {
 			if _, ok := projectroot.RootForBranchRel(tctx.Source.Roots, child.ScopeRel); !ok {
 				return Resolved{}, rootResolveErr(tctx, fmt.Errorf("%w: branch location %q does not match an attached root", projectroot.ErrUnknownRootLabel, relPath), relPath)
 			}
@@ -136,7 +147,7 @@ func ResolveWriteRootRelative(
 		if class, denied := repositoryMetadataClass(child.ScopeRel); denied {
 			return Resolved{}, gitInternalsWriteReject(child.DisplayPath, class)
 		}
-		if err := checkResolvedLink(ctx, tctx, child); err != nil {
+		if err := checkUnfollowedEntry(ctx, tctx, child); err != nil {
 			return Resolved{}, err
 		}
 		if check != nil {
@@ -157,30 +168,29 @@ func ResolveWriteRootRelative(
 		if lerr != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
 			continue
 		}
-		ancestorResolved, ancestorErr := resolveEntry(ancestor)
-		if ancestorErr != nil {
+		if _, ancestorErr := resolveEntry(ancestor); ancestorErr != nil {
 			return Resolved{}, ancestorErr
 		}
-		return appendUnfollowedChild(tctx, writeRoot, ancestorResolved, cleanRel), nil
+		return unfollowedEntry(tctx, writeRoot, root, cleanRel), nil
 	}
 	return Resolved{}, err
 }
 
-func appendUnfollowedChild(tctx tools.ToolContext, writeRoot string, parent Resolved, writtenRel string) Resolved {
-	cleanRel := filepath.ToSlash(filepath.Clean(writtenRel))
+// unfollowedEntry names writtenRel in the call's own folder. Its root, path,
+// scope and display all name that place, also when the entry lies in another
+// attached folder that this one contains.
+func unfollowedEntry(tctx tools.ToolContext, writeRoot string, root projectroot.RootRef, writtenRel string) Resolved {
+	scopeRel := filepath.ToSlash(filepath.Clean(writtenRel))
 	baseRoot := writeRoot
 	if canonical := fspath.CanonicalPath(writeRoot); canonical != "" {
 		baseRoot = filepath.FromSlash(canonical)
 	}
-	abs := filepath.Join(baseRoot, filepath.FromSlash(cleanRel))
-	scopeRel := cleanRel
-	display := QualifyAbs(tctx, parent.Root, abs)
-	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
-		display = projectroot.BranchDisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, scopeRel)
+	return Resolved{
+		Abs:         filepath.Join(baseRoot, filepath.FromSlash(scopeRel)),
+		DisplayPath: QualifyAbs(tctx, root, filepath.Join(root.Path, filepath.FromSlash(scopeRel))),
+		ScopeRel:    scopeRel,
+		Root:        root,
 	}
-	child := parent
-	child.Abs, child.DisplayPath, child.ScopeRel = abs, display, scopeRel
-	return child
 }
 
 // ResolveReview resolves a path inside the attached roots that the caller may
