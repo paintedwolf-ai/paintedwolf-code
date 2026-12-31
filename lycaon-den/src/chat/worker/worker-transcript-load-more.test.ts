@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { Message } from "../../api/types.ts";
+import type { Message, WorkerTask } from "../../api/types.ts";
 import { flushScrollportFrameForTests } from "../../platform/scrolling/scrollport-frame.ts";
+import { createAppStore } from "../../store/app-state.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import {
   applyTranscriptPage,
   emptyTranscriptWindow,
@@ -10,6 +12,8 @@ import {
   type TranscriptWindow,
 } from "../transcript/layout/transcript-window.ts";
 import {
+  ensureWorkerTranscriptRevealAnchorLoaded,
+  loadWorkerTranscriptPage,
   watchWorkerTranscriptLoadMore,
   workerTranscriptEdgeInReach,
 } from "./worker-transcript-load-more.ts";
@@ -128,6 +132,47 @@ describe("worker transcript edge in reach", () => {
       raf.mockRestore();
       caf.mockRestore();
     }
+  });
+});
+
+describe("ensureWorkerTranscriptRevealAnchorLoaded", () => {
+  const worker = { child_session_id: "child-1" } as WorkerTask;
+  const session = rows(1, 400);
+
+  function pagedWorker() {
+    const listSessionMessages = vi.fn(async (_id: string, opts?: { beforeMessageId?: string; from?: "oldest" }) => {
+      const end = opts?.from ? 100 : session.findIndex((row) => row.id === opts?.beforeMessageId);
+      const start = Math.max(0, end - 100);
+      return {
+        messages: session.slice(start, end),
+        ...(start > 0 ? { before_cursor: "older" } : {}),
+        ...(end < session.length ? { after_cursor: "newer" } : {}),
+        watermark: 0,
+      };
+    });
+    const appStore = createAppStore();
+    appStore.actions.installWorkerTranscriptTail("child-1", {
+      messages: session.slice(300), before_cursor: "older", watermark: 0, turn_clocks: {}, turn_loads: {},
+    });
+    return { appStore, client: stubClient({ listSessionMessages }) };
+  }
+
+  it("keeps reading back when scrolling applied the same page first", async () => {
+    const { appStore, client } = pagedWorker();
+    const scrolled = loadWorkerTranscriptPage(client, appStore, worker, "older");
+    const found = ensureWorkerTranscriptRevealAnchorLoaded(client, appStore, worker, { chicklet: "message", anchorId: "m50" });
+    expect(await scrolled).toBe(true);
+    expect(await found).toBe(true);
+    expect(appStore.state.workerTranscripts["child-1"]?.rows.some((row) => row.id === "m50")).toBe(true);
+  });
+
+  it("reaches rows between the first page and the tail", async () => {
+    const { appStore, client } = pagedWorker();
+    expect(await loadWorkerTranscriptPage(client, appStore, worker, "start")).toBe(true);
+    expect(await ensureWorkerTranscriptRevealAnchorLoaded(client, appStore, worker, { chicklet: "message", anchorId: "m150" })).toBe(true);
+    const window = appStore.state.workerTranscripts["child-1"]?.window;
+    expect(window?.hasTailGap).toBe(false);
+    expect(await ensureWorkerTranscriptRevealAnchorLoaded(client, appStore, worker, { chicklet: "message", anchorId: "gone" })).toBe(false);
   });
 });
 

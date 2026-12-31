@@ -16,7 +16,7 @@ import {
 } from "../transcript/layout/transcript-window.ts";
 import { workerTranscriptKey } from "./worker-transcript.ts";
 
-/** Fetch one page at an edge of the worker's child session; false when the window did not change. */
+/** Fetch one page at an edge of the worker's child session; false when that edge did not move. */
 export async function loadWorkerTranscriptPage(
   client: LycaonClient,
   appStore: AppStore,
@@ -31,7 +31,11 @@ export async function loadWorkerTranscriptPage(
     limit: DEFAULT_TRANSCRIPT_PAGE_LIMIT,
     ...transcriptPageQuery(request),
   });
-  return appStore.actions.loadWorkerTranscriptPage(sessionId, request, page);
+  if (appStore.actions.loadWorkerTranscriptPage(sessionId, request, page)) return true;
+  // Another load, such as the reader's scrolling, may have moved this edge meanwhile.
+  const window = appStore.state.workerTranscripts[sessionId]?.window;
+  const next = window && transcriptPageRequest(window, edge);
+  return next !== undefined && transcriptPageRequestKey(next) !== transcriptPageRequestKey(request);
 }
 
 /** Loads older worker transcript pages until an anchor is resident or history is exhausted. */
@@ -49,6 +53,11 @@ export async function ensureWorkerTranscriptRevealAnchorLoaded(
     return revealAnchorResident(contiguousWindowRows(entry.window), anchor);
   };
   if (resident()) return true;
+  // Only rows without a gap before the tail are shown, so read back from the tail.
+  if (appStore.state.workerTranscripts[sessionId]?.window.hasTailGap) {
+    appStore.actions.resetOlderWorkerTranscriptPages(sessionId);
+    if (resident()) return true;
+  }
   while (await loadWorkerTranscriptPage(client, appStore, worker, "older")) {
     if (resident()) return true;
   }

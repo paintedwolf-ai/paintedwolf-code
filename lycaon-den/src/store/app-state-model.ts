@@ -203,6 +203,8 @@ export type AppStoreActions = {
     request: TranscriptPageRequest,
     page: SessionTranscriptPage,
   ) => boolean;
+  /** Drop a worker child session's older pages, so its history reads back from the live tail. */
+  resetOlderWorkerTranscriptPages: (childSessionId: string) => void;
   /** Keep a worker child session's transcript resident while a reader shows it. */
   retainWorkerTranscript: (childSessionId: string) => () => void;
   setCurrentSession: (session?: Session) => void;
