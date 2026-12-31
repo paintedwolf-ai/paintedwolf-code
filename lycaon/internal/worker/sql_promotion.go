@@ -39,23 +39,8 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 					return err
 				}
 			}
-			existingMerge := api.WorkerMergeStatus(strings.TrimSpace(db.StringFromNull(worker.MergeStatus)))
-			var n int64
-			if update.Status == api.WorkerMergeStatusOrphaned && existingMerge == "" {
-				// Not-yet-delivered stacked children have no merge_status yet; orphan them directly.
-				n, err = q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{
-					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
-				})
-			} else {
-				n, err = q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{
-					MergeStatus: db.NullString(string(update.Status)), ID: jobID,
-				})
-			}
-			if err != nil {
+			if err := setWorkerMergeStatus(ctx, q, jobID, worker.MergeStatus, update.Status); err != nil {
 				return err
-			}
-			if n != 1 {
-				return fmt.Errorf("worker %s not found for merge status update", jobID)
 			}
 			if err := disposeWorkerRound(ctx, q, jobID, update.Status, ""); err != nil {
 				return err
@@ -73,6 +58,25 @@ func (s *SQLStore) SetMergeStatuses(ctx context.Context, updates []MergeStatusUp
 		}
 		return nil
 	})
+}
+
+// setWorkerMergeStatus replaces a live status. Only a result that was not yet
+// delivered has none, and it can only be orphaned.
+func setWorkerMergeStatus(ctx context.Context, q *db.Queries, jobID string, stored sql.NullString, status api.WorkerMergeStatus) error {
+	var n int64
+	var err error
+	if status == api.WorkerMergeStatusOrphaned && strings.TrimSpace(db.StringFromNull(stored)) == "" {
+		n, err = q.SetWorkerJobMergeStatus(ctx, db.SetWorkerJobMergeStatusParams{MergeStatus: db.NullString(string(status)), ID: jobID})
+	} else {
+		n, err = q.SetLiveWorkerJobMergeStatus(ctx, db.SetLiveWorkerJobMergeStatusParams{MergeStatus: db.NullString(string(status)), ID: jobID})
+	}
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("worker %s not found for merge status update", jobID)
+	}
+	return nil
 }
 
 // WorkerBusy reports whether the job's worker has a later round that has not settled.
