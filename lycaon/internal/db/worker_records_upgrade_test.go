@@ -416,16 +416,16 @@ func TestUpgradeFailedStackedJobHasResultAndClearsQuestionAndReceiptOn102Store(t
 	exec("insert base result", `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-388-base', 'job-388-base', 'complete', ?)`, t1)
 
 	// Asking job whose base is missing, with an open question and an earlier outcome receipt.
-	exec("insert bad asking job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, scope_json, created_at)
-		VALUES ('job-388-missing-base', ?, 'sess-388', 'child-388-bad', 'implementer', 'held', 'p', 'ask bad', '{"mode":"write","base_overlay_id":"missing-base-id"}', ?)`, project, t2)
+	exec("insert bad asking job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, scope_json, result_json, created_at)
+		VALUES ('job-388-missing-base', ?, 'sess-388', 'child-388-bad', 'implementer', 'held', 'p', 'ask bad', '{"mode":"write","base_overlay_id":"missing-base-id"}', '{"status":"needs_decision"}', ?)`, project, t2)
 	exec("insert bad decision", `INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
 		VALUES ('child-388-bad', 'job-388-missing-base', '{"question":"proceed?"}', ?)`, t2)
 	exec("insert bad delivery", `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)
 		VALUES ('job-388-missing-base', ?)`, t2)
 
 	// Second asking job with a valid base, open question, and receipt.
-	exec("insert good asking job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, scope_json, created_at)
-		VALUES ('job-388-good-base', ?, 'sess-388', 'child-388-good', 'implementer', 'held', 'p', 'ask good', '{"mode":"write","base_overlay_id":"job-388-base"}', ?)`, project, t2)
+	exec("insert good asking job", `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, scope_json, result_json, created_at)
+		VALUES ('job-388-good-base', ?, 'sess-388', 'child-388-good', 'implementer', 'held', 'p', 'ask good', '{"mode":"write","base_overlay_id":"job-388-base"}', '{"status":"needs_decision"}', ?)`, project, t2)
 	exec("insert good decision", `INSERT INTO worker_decisions (child_session_id, job_id, decision_json, created_at)
 		VALUES ('child-388-good', 'job-388-good-base', '{"question":"continue?"}', ?)`, t2)
 	exec("insert good delivery", `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)

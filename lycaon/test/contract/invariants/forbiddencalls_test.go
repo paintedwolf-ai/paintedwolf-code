@@ -1056,6 +1056,7 @@ func TestWorkerReadsNoRegisteredProjectRootsInvariant(t *testing.T) {
 			"func SubstituteWorktreeRoots(any, any) []any { return nil }\n",
 		"lycaon/internal/worker/workspace_roots.go": "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\nfunc TaskRootRefs() { _ = project.RootRefsFrom(nil) }\n",
 		"lycaon/internal/worker/workspace_claim.go": "package worker\nfunc claim() { TaskRootRefs() }\n",
+		"lycaon/internal/worker/chat_folders.go":    "package worker\nimport \"github.com/lycaon/lycaon/internal/project\"\ntype ChatFolders struct{}\nfunc (ChatFolders) describe() { _ = project.RootRefsFrom(nil) }\nfunc (ChatFolders) current() { _ = project.RootRefsFrom(nil) }\n",
 	}
 	t.Run("clean", func(t *testing.T) {
 		t.Parallel()
@@ -1110,11 +1111,13 @@ func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
 	t.Parallel()
 	rule := invariantstest.Rule(t, forbiddencalls.Family, "lane-base-from-worker-dependencies")
 	base := map[string]string{
-		"lycaon/internal/workerlane/facts.go":      "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
-		"lycaon/internal/worker/worker_lanes.go":   "package worker\nfunc assign() {}\n",
-		"lycaon/internal/worker/promote_output.go": "package worker\nfunc childOverlaysOf() {}\n",
-		"lycaon/internal/worker/task_worker.go":    "package worker\ntype scope struct{ BaseOverlayID string }\nfunc resolveTaskBaseResultID(s scope) string { return s.BaseOverlayID }\nfunc checkTaskBaseFolders(s scope) string { return s.BaseOverlayID }\n",
-		"lycaon/internal/worker/session_page.go":   "package worker\ntype scope struct{ BaseOverlayID string }\nfunc validatePrerequisites(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/workerlane/facts.go":               "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
+		"lycaon/internal/worker/worker_lanes.go":            "package worker\nfunc assign() {}\n",
+		"lycaon/internal/worker/promote_output.go":          "package worker\nfunc childOverlaysOf() {}\n",
+		"lycaon/internal/worker/task_worker.go":             "package worker\ntype scope struct{ BaseOverlayID string }\nfunc resolveTaskBaseResultID(s scope) string { return s.BaseOverlayID }\nfunc checkTaskBaseFolders(s scope) string { return s.BaseOverlayID }\nfunc roundFocus(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/worker/settlement_continuation.go": "package worker\nfunc buildContinuationTask(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/worker/stacked_parent.go":          "package worker\ntype BranchService struct{}\nfunc (*BranchService) stackedParentCheckpoint(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/worker/session_page.go":            "package worker\ntype scope struct{ BaseOverlayID string }\nfunc validatePrerequisites(s scope) string { return s.BaseOverlayID }\n",
 	}
 	t.Run("clean with exempt start reader", func(t *testing.T) {
 		t.Parallel()
