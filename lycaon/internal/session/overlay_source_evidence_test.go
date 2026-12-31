@@ -549,6 +549,9 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		t.Fatalf("expected no trunk.changed notice for unobserved/dirty-upper paths, got err=%v notice=%+v", err, assembled.TrunkNotice)
 	}
 
+	// This check begins before the change below and ends after it.
+	overlapping := mgr.Workers.Workspaces.SnapshotVerificationStart(workerCtx, tctx)
+
 	// 3. Lower source change on observed pkg/dep.py via real repochange.Notify invalidates GateState &
 	// the source proof and queues trunk.changed.
 	testutil.FailErr(t, "WriteFile dep v2", os.WriteFile(filepath.Join(primary, "pkg", "dep.py"), []byte("dep = 2\n"), 0o644))
@@ -571,8 +574,12 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		t.Fatalf("worker on unrelated root became stale: %+v", freshness)
 	}
 
-	// A second passing process still saw a stale lower dependency.
-	recordCheck("stale-rerun")
+	// A passing process that began before the change may have seen the old dependency.
+	mgr.Verification.RecordSourceRunEvidence(workerCtx, child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+		CheckID: "overlapping", IsCheck: true, Command: "selected-check", Cwd: ".",
+		Verdict: api.SourceVerdictPassed, SourceRevision: rev, SourceRootDigest: rootDigest,
+		VerificationStart: overlapping,
+	})
 	assertObservedChangeInvalidatesProof(t, workerCtx, mgr, task, childHistory, curRev, depPath)
 	assertTrunkNoticeDeliveredOnce(t, workerCtx, mgr, child)
 
