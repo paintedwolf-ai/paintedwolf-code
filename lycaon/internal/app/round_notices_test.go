@@ -87,7 +87,9 @@ func (h *roundHost) Stream(ctx context.Context, req modelcall.CompletionRequest)
 
 type listedTools []tools.ToolMeta
 
-func (l listedTools) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta { return l }
+func (l listedTools) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return l, nil
+}
 
 func (listedTools) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil
