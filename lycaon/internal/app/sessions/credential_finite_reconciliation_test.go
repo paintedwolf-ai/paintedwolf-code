@@ -125,8 +125,17 @@ func TestCredentialAdmissionSettlesWhileFilesKeepChanging(t *testing.T) {
 	for range 3 {
 		testutil.FailErr(t, "admit during changes", awaitCredentials(t.Context(), files))
 	}
+	if added.Load() == 0 {
+		t.Fatal("expected live churn writes during walk, got 0")
+	}
+	if _, err := os.Stat(filepath.Join(root, "churn-1.txt")); err != nil {
+		t.Fatalf("churn file missing on disk: %v", err)
+	}
 	if got := rootCounters(files, "proj-1", "r1"); got.Passes != 1 || got.TotalCandidateOpens != 3 {
 		t.Fatalf("unrelated changes caused %+v, want one pass and three files read", got)
+	}
+	if len(activeCredentialSecrets(files, "proj-1")) < 3 {
+		t.Fatalf("expected all 3 fixture secrets active after churn admission, got %v", activeCredentialSecrets(files, "proj-1"))
 	}
 }
 
@@ -370,23 +379,39 @@ func TestCredentialMultiRootRecheckAndRootReplacement(t *testing.T) {
 
 	// A rotation of root A during root B's scan must be read before Await returns.
 	repochangetest.Settle(t, rootA)
+	var sawRootA, rotated atomic.Bool
 	var rotatedOnce sync.Once
 	files.index.onScan = func(rootPath, _ string) {
-		if filepath.Clean(rootPath) == filepath.Clean(rootB) {
+		switch filepath.Clean(rootPath) {
+		case filepath.Clean(rootA):
+			sawRootA.Store(true)
+		case filepath.Clean(rootB):
 			rotatedOnce.Do(func() {
-				_ = os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v2-3333\n"), 0o600)
+				if err := os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v2-3333\n"), 0o600); err != nil {
+					t.Errorf("rotate root A .env: %v", err)
+				}
+				rotated.Store(true)
 			})
 		}
 	}
 	testutil.FailErr(t, "await both roots", awaitCredentials(t.Context(), files))
-	foundV2 := false
+	if !sawRootA.Load() {
+		t.Fatal("root A was not scanned before replacement")
+	}
+	if !rotated.Load() {
+		t.Fatal("root B scan did not trigger root A rotation")
+	}
+	var foundV2, foundB bool
 	for _, v := range files.harvest.FileValues("proj-1") {
 		if v.Secret() == "root-a-v2-3333" && !v.Retired {
 			foundV2 = true
 		}
+		if v.Secret() == "root-b-v1-2222" && !v.Retired {
+			foundB = true
+		}
 	}
-	if !foundV2 {
-		t.Fatal("Await did not recheck root A after waiting on root B")
+	if !foundV2 || !foundB {
+		t.Fatalf("Await did not recheck root A and retain root B: foundV2=%v foundB=%v", foundV2, foundB)
 	}
 }
 

@@ -187,9 +187,15 @@ type noSecretResolver struct{}
 
 func (noSecretResolver) SetSecretResolver(*secretcap.Service) {}
 
-type noResources struct{}
+type trackingResources struct {
+	onTrack func(func(context.Context) error)
+}
 
-func (noResources) Track(string, int, func(context.Context) error) {}
+func (r trackingResources) Track(_ string, _ int, fn func(context.Context) error) {
+	if r.onTrack != nil && fn != nil {
+		r.onTrack(fn)
+	}
+}
 
 // A stored secret is never recorded as something the model wrote, whichever
 // of the two services startup builds first.
@@ -205,12 +211,23 @@ func TestStoredSecretIsNotModelAuthoredInEitherStartupOrder(t *testing.T) {
 		secrets := security.New(t.Context(), database, repositories, nil, nil)
 		secrets.Fingerprinter, secrets.Harvest = fp, secretharvest.NewRuntime(fp)
 		runtime := &Runtime{Manager: &session.Host{ToolContext: &toolcontext.Service{}}}
+		var closers []func(context.Context) error
+		tracker := trackingResources{onTrack: func(fn func(context.Context) error) { closers = append(closers, fn) }}
+		t.Cleanup(func() {
+			for _, fn := range closers {
+				testutil.FailErr(t, "close tracked credential resource", fn(context.Background()))
+			}
+		})
 		steps := []func() error{
 			func() error { return secrets.BuildCapabilities(tools.NewDefaultRegistry(), noSecretResolver{}) },
 			func() error {
-				return runtime.wireCredentialFiles(t.Context(), CheckpointDependencies{
-					Database: database, Directory: t.TempDir(), Sessions: repositories, Security: secrets, Resources: noResources{},
+				err := runtime.wireCredentialFiles(t.Context(), CheckpointDependencies{
+					Database: database, Directory: t.TempDir(), Sessions: repositories, Security: secrets, Resources: tracker,
 				})
+				if !capabilitiesFirst && secrets.Capabilities() != nil {
+					t.Fatal("expected capabilities to still be nil when credential files wired first")
+				}
+				return err
 			},
 		}
 		if !capabilitiesFirst {

@@ -61,6 +61,7 @@ func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
 func TestCredentialIndexPrecedesAnyDelivery(t *testing.T) {
 	files := credentialFilesFixture(t, "managed-value-4411")
 	root := attachCredentialRoot(t, files)
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	testutil.FailErr(t, "record model authorship", files.Authored(t.Context(), tools.AuthoredCredentialValues{ProjectID: "proj-1", RootID: "r1", Path: ".env", RootSessionID: "chat", SessionID: "chat", ToolCallID: "authored", Values: []string{"model-authored-5533"}}))
 	body := "DB_PASSWORD=person-value-6622\nOTHER=managed-value-4411\nMODEL=model-authored-5533\n"
 	testutil.FailErr(t, "write credential fixture", os.WriteFile(filepath.Join(root, ".env"), []byte(body), 0600))
@@ -260,6 +261,7 @@ func TestCredentialIndexRejectsPreDeletionRootSnapshot(t *testing.T) {
 func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	path := filepath.Join(root, ".env")
 	testutil.FailErr(t, "write credential", os.WriteFile(path, []byte("TOKEN=initial-value-4411"), 0600))
 
@@ -280,21 +282,38 @@ func TestCredentialFilesCurrentAnswersWithoutWaiting(t *testing.T) {
 		t.Fatal("admitted settled project reported not current")
 	}
 
-	// While a refresh is blocked on the root access lock, Current returns false
-	// immediately without waiting.
+	// While an active refresh is blocked on the root access lock, Current
+	// returns false immediately without waiting for the refresh to finish.
 	release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
 	testutil.FailErr(t, "hold root access", err)
+	defer release()
 	testutil.FailErr(t, "update credential", os.WriteFile(path, []byte("TOKEN=updated-value-5522"), 0600))
 
+	refreshDone := make(chan error, 1)
+	go func() {
+		refreshDone <- awaitCredentials(t.Context(), files)
+	}()
+	testutil.WaitFor(t, "active refresh waiting on root access", func() bool {
+		files.index.mu.Lock()
+		defer files.index.mu.Unlock()
+		r := files.index.roots[credentialRootKey("proj-1", "r1")]
+		return r != nil && r.running
+	})
+
 	current, err = files.Current(t.Context(), "proj-1")
-	testutil.FailErr(t, "check while refresh blocked", err)
+	testutil.FailErr(t, "check while active refresh blocked", err)
 	if current {
-		t.Fatal("project with blocked refresh reported current")
+		t.Fatal("project with active blocked refresh reported current")
+	}
+	select {
+	case err := <-refreshDone:
+		t.Fatalf("refresh finished while root access lock was still held: %v", err)
+	default:
 	}
 
 	repochangetest.Settle(t, root)
 	release()
-	testutil.FailErr(t, "settle refresh", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "settle active refresh", testutil.Receive(t, "active refresh done", refreshDone))
 	current, err = files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "check after settle", err)
 	if !current {
