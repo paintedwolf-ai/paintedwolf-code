@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"math"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
