@@ -188,21 +188,23 @@ func runNl(inv *invocation) error {
 	blankPrefix := strings.Repeat(" ", int(width)+len(separator))
 	next := start
 	terminated := true
-	err = eachLine(in, func(f fragment) error {
-		terminated = f.terminated()
-		if f.starts {
-			blank := f.ends && len(f.data) == 1 && f.data[0] == '\n'
-			prefix := blankPrefix
-			if mode == "a" || !blank {
-				prefix = numberPrefix(next, int(width), separator)
-				inv.out.printedLine = next
-				next++
+	err = inv.copyLines(in, func() error {
+		return eachLine(in, func(f fragment) error {
+			terminated = f.terminated()
+			if f.starts {
+				blank := f.ends && len(f.data) == 1 && f.data[0] == '\n'
+				prefix := blankPrefix
+				if mode == "a" || !blank {
+					prefix = numberPrefix(next, int(width), separator)
+					inv.out.printedLine = next
+					next++
+				}
+				if err := inv.out.text(prefix); err != nil {
+					return err
+				}
 			}
-			if err := inv.out.text(prefix); err != nil {
-				return err
-			}
-		}
-		return inv.out.literal(in, f.data, f.offset)
+			return inv.out.literal(in, f.data, f.offset)
+		})
 	})
 	if err != nil || terminated {
 		return err
