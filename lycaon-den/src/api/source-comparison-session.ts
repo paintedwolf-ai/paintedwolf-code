@@ -144,7 +144,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
         if (frame.span.end <= frame.span.start) throw new Error("The source range did not advance.");
         frame = await copy.frame(frame.span.end, 200, signal);
       }
-    } finally { detach(); await copy.close(); }
+    } finally { detach(); await copy.close().catch(() => {}); }
   }
 
   private update(change: (intent: SourceComparisonIntent) => SourceComparisonIntent): Promise<SourceComparisonView> {

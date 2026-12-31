@@ -117,3 +117,54 @@ it("replaces a failed shared comparison session only on explicit retry", async (
   await session.close();
 });
 
+it("preserves copy result and primary error when forked copy cleanup fails", async () => {
+  const host = sourceReaderFixture();
+  const reader = host.prepare("before\n", "copied-after\n", "copy.ts");
+  const release = vi.fn(async () => { throw new Error("cleanup transport failure"); });
+  const client = stubClient({ ...host.methods, releaseSourceView: release });
+  const access = sourceReaderAccess(client, "project", reader);
+
+  await expect(access.content("after")).resolves.toBe("copied-after\n");
+  expect(release).toHaveBeenCalled();
+
+  const failingRows = vi.fn(async () => { throw new Error("primary frame failure"); });
+  const failingClient = stubClient({
+    ...host.methods,
+    getSourceViewRows: failingRows,
+    releaseSourceView: release,
+  });
+  const failingAccess = sourceReaderAccess(failingClient, "project", reader);
+  await expect(failingAccess.content("after")).rejects.toThrow("primary frame failure");
+});
+
+it("disposes idle readers with transparent recovery and evicts oldest beyond cache bound", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = sourceReaderFixture();
+    const first = host.prepare("before\n", "after\n", "idle.ts");
+    const open = vi.fn(host.createSourceView);
+    const release = vi.fn(host.methods.releaseSourceView);
+    const client = stubClient({ ...host.methods, createSourceView: open, releaseSourceView: release });
+
+    const access = sourceReaderAccess(client, "project", first.source);
+    await expect(access.summary()).resolves.toEqual(first.view.comparison?.summary);
+    expect(release).not.toHaveBeenCalled();
+
+    // Idle timeout closes the underlying master session, and a later read recovers transparently.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(release).toHaveBeenCalledTimes(1);
+
+    await expect(access.reference()).resolves.toMatchObject({ kind: "reference", source: first.source });
+    expect(open).toHaveBeenCalledTimes(2);
+
+    // Filling beyond MAX_READERS (128) evicts the oldest entry and closes its session.
+    const releasesBeforeEviction = release.mock.calls.length;
+    for (let i = 0; i < 128; i += 1) {
+      sourceReaderAccess(client, "project", { kind: "version", version_id: `ver-${i}` });
+    }
+    expect(release.mock.calls.length).toBe(releasesBeforeEviction + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
