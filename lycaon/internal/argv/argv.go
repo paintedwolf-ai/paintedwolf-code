@@ -76,8 +76,10 @@ func JoinCommandLine(env map[string]string, name string, args []string) string {
 
 // JoinAddressedCommandLine renders like JoinCommandLine and also round-trips
 // each argument's address marking, aligned with args: an argument that begins
-// with `@` and is not marked renders quoted, so a literal stays literal. A nil
-// addressed renders as JoinCommandLine does.
+// with `@` and is not marked renders quoted so a literal stays literal, while a
+// marked argument that needs quoting keeps its leading `@` bare and quotes only
+// the suffix so its address mark survives parsing. A nil addressed renders as
+// JoinCommandLine does.
 func JoinAddressedCommandLine(env map[string]string, name string, args []string, addressed []bool) string {
 	var parts []string
 	if len(env) > 0 {
@@ -97,8 +99,15 @@ func JoinAddressedCommandLine(env map[string]string, name string, args []string,
 		parts = append(parts, quoteCommandLineArg(name))
 	}
 	for i, arg := range args {
-		literalAddress := addressed != nil && strings.HasPrefix(arg, "@") && (i >= len(addressed) || !addressed[i])
-		if literalAddress {
+		if addressed != nil && strings.HasPrefix(arg, "@") {
+			if i < len(addressed) && addressed[i] {
+				if needsQuoting(arg) {
+					parts = append(parts, "@"+doubleQuote(arg[1:]))
+				} else {
+					parts = append(parts, arg)
+				}
+				continue
+			}
 			parts = append(parts, doubleQuote(arg))
 			continue
 		}
