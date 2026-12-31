@@ -160,6 +160,7 @@
       "options": [],
       "packages": [
         "./internal/llm/providers/nativegen",
+        "./internal/osrefusal",
         "./internal/sourcecatalog/declindex"
       ]
     },
@@ -2263,7 +2264,8 @@
       "changes": [
         "updater-native",
         "nativegen-macos",
-        "declindex-macos"
+        "declindex-macos",
+        "osrefusal-macos"
       ]
     }
   },
@@ -2626,6 +2628,11 @@
       },
       "command-scale": {
         "lane_arguments": true
+      },
+      "osrefusal-macos": {
+        "paths": [
+          "lycaon/internal/osrefusal/*"
+        ]
       },
       "declindex-macos": {
         "paths": [
