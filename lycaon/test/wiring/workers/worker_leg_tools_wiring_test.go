@@ -193,7 +193,7 @@ func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
 	fault := errors.New("task storage unavailable")
 	jobs := &promptJobs{err: fault}
 	m.Workers.Workspaces.SetTasks(jobs)
-	if _, err := m.ReaderFacts.Observe(ctx, child); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
+	if _, err := m.ReaderFacts.Observe(ctx, child, child.AgentType); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
 		t.Errorf("reader observations=%d err=%v", jobs.reads, err)
 	}
 	jobs.reads = 0
@@ -210,7 +210,7 @@ func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
 	}
 	jobs.err, jobs.reads = nil, 0
 	jobs.task = &api.WorkerTask{ID: id, ParentSessionID: parent.ID, ChildSessionID: child.ID, WorkspaceRoot: dir, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
-	obs, err := m.ReaderFacts.Observe(ctx, child)
+	obs, err := m.ReaderFacts.Observe(ctx, child, child.AgentType)
 	testutil.FailErr(t, "observe repaired task", err)
 	if jobs.reads != 1 || obs.BranchRoot != dir || !obs.OnWorkerBranch || !obs.PythonSource.OnBranch || obs.PythonSource.ReadOnly {
 		t.Fatalf("repaired observations=%d branch=%q source=%+v", jobs.reads, obs.BranchRoot, obs.PythonSource)
