@@ -32,11 +32,7 @@ func (r *SQLRecorder) VerificationBindings() *VerificationBindingStore {
 // declared progress verification objective.
 type ObjectiveToolName string
 
-const (
-	ObjectiveToolCommand ObjectiveToolName = "command"
-	// ObjectiveToolVerify is in rows stored while verify was a tool.
-	ObjectiveToolVerify ObjectiveToolName = "verify"
-)
+const ObjectiveToolCommand ObjectiveToolName = "command"
 
 //go:embed pending_program_objectives.sql
 var pendingProgramObjectivesSQL string
