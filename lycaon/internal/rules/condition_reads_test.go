@@ -140,6 +140,7 @@ func (r *scriptedReads) deps() conditions.RegistryDeps {
 		BlueprintContent: func(context.Context, string, string) (string, error) {
 			return readValue(r, vocabulary.ReadsBlueprint, "plan")
 		},
+		StripTitle: func(title string) string { return title },
 	}
 }
 

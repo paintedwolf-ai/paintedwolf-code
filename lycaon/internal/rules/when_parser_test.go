@@ -122,30 +122,30 @@ func TestMatchWhenUnknownConditionIsAnError(t *testing.T) {
 func TestEvaluateOrderedRulesRetainsReadErrorUnlessLaterRuleDenies(t *testing.T) {
 	readErr := errors.New("state store unavailable")
 	reg := conditions.NewRegistry()
-	testutil.FailErr(t, "register broken", reg.Register("broken_read", func(conditions.EvalContext) (bool, error) {
+	testutil.FailErr(t, "register broken", reg.Register("scan_stale", func(conditions.EvalContext) (bool, error) {
 		return false, readErr
 	}))
-	testutil.FailErr(t, "register unmatched", reg.Register("unmatched", func(conditions.EvalContext) (bool, error) {
+	testutil.FailErr(t, "register unmatched", reg.Register("tool_is_write", func(conditions.EvalContext) (bool, error) {
 		return false, nil
 	}))
-	testutil.FailErr(t, "register matched", reg.Register("matched", func(conditions.EvalContext) (bool, error) {
+	testutil.FailErr(t, "register matched", reg.Register("workflow_active", func(conditions.EvalContext) (bool, error) {
 		return true, nil
 	}))
 
 	// When no later rule denies, the remembered read error must surface instead of allowing.
 	outcome, err := evaluateOrderedRules(reg, []RuleEntry{
-		{When: map[string]any{"broken_read": true}},
-		{When: map[string]any{"unmatched": true}},
+		{When: map[string]any{"scan_stale": true}},
+		{When: map[string]any{"tool_is_write": true}},
 	}, EvalContext{})
 	if !errors.Is(err, readErr) || outcome != nil {
 		t.Fatalf("evaluateOrderedRules(error + unmatched) = (%+v, %v), want (nil, %v)", outcome, err, readErr)
 	}
 
 	// When a later rule denies, that denial wins over the earlier read error.
-	denyRule := RuleEntry{When: map[string]any{"matched": true}}
+	denyRule := RuleEntry{When: map[string]any{"workflow_active": true}}
 	denyRule.Then.Deny.Message = "blocked by later rule"
 	outcome, err = evaluateOrderedRules(reg, []RuleEntry{
-		{When: map[string]any{"broken_read": true}},
+		{When: map[string]any{"scan_stale": true}},
 		denyRule,
 	}, EvalContext{})
 	if err != nil || outcome == nil || outcome.Allowed || outcome.Message != "blocked by later rule" {
@@ -153,7 +153,7 @@ func TestEvaluateOrderedRulesRetainsReadErrorUnlessLaterRuleDenies(t *testing.T)
 	}
 
 	// Control: unmatched rules without any read error allow the call.
-	outcome, err = evaluateOrderedRules(reg, []RuleEntry{{When: map[string]any{"unmatched": true}}}, EvalContext{})
+	outcome, err = evaluateOrderedRules(reg, []RuleEntry{{When: map[string]any{"tool_is_write": true}}}, EvalContext{})
 	if err != nil || outcome == nil || !outcome.Allowed {
 		t.Fatalf("evaluateOrderedRules(unmatched) = (%+v, %v), want Allowed=true", outcome, err)
 	}
