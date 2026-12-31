@@ -155,6 +155,29 @@ func repositoryMetadataClass(path string) (string, bool) {
 	return "", false
 }
 
+// WriteRefusal is the refusal of a write into repository metadata or the
+// recovery store, which no answer lifts. Any other path has none.
+func WriteRefusal(tctx tools.ToolContext, modelPath string) error {
+	names := []string{modelPath}
+	if path, err := tools.ApprovalFilePath(tctx, modelPath); err == nil {
+		path = fspath.CanonicalPath(path)
+		for _, root := range WorkspaceRoots(tctx) {
+			if rel, err := filepath.Rel(fspath.CanonicalPath(root), path); err == nil && filepath.IsLocal(rel) {
+				names = append(names, rel)
+			}
+		}
+	}
+	for _, name := range names {
+		if class, denied := repositoryMetadataClass(name); denied {
+			return gitInternalsWriteReject(modelPath, class)
+		}
+		if settingsoverlay.HasRecoverySegment(name) {
+			return surveyPathEscapeReject(modelPath)
+		}
+	}
+	return nil
+}
+
 func gitInternalsWriteReject(path, class string) error {
 	return &toolrejection.ToolReject{
 		Code: policycode.GitInternalsWriteDenied,
