@@ -88,13 +88,13 @@ func TestManagerContentApplyRejectsSkipOnWorkflowReview(t *testing.T) {
 // A folding volume takes the composed and the decomposed form of a letter for
 // one name, as it does letter case.
 func TestSkippedFileIsTheOneTheVolumeOpens(t *testing.T) {
-	skip := ContentReviewTarget{RootID: "root", Path: "notes/Caf\u00e9.md"}
+	skip := hitl.ContentReviewTarget{RootID: "root", Path: "notes/Caf\u00e9.md"}
 	for path, want := range map[string]struct{ folding, exact bool }{
 		"notes/Caf\u00e9.md":  {true, true},
 		"notes/cafe\u0301.md": {true, false},
 		"notes/cafe.md":       {false, false},
 	} {
-		other := ContentReviewTarget{RootID: "root", Path: path}
+		other := hitl.ContentReviewTarget{RootID: "root", Path: path}
 		if skip.Same(other, true) != want.folding || skip.Same(other, false) != want.exact {
 			t.Errorf("%q is the skipped file: want %+v", path, want)
 		}

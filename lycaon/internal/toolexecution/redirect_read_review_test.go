@@ -159,8 +159,10 @@ type ruledReadGate struct {
 
 func (g ruledReadGate) ReadHolds(context.Context, hitl.ProposedAction) *hitl.ReadHolds {
 	return &hitl.ReadHolds{Ruled: true, Of: func(file hitl.FoundFile) (hitl.HeldRead, bool) {
-		held := g.covers(file.Places)
-		return hitl.HeldRead{Rule: "rule"}, held
+		if g.covers(file.Places) {
+			return hitl.HeldRead{Rule: "rule"}, true
+		}
+		return hitl.HeldRead{}, false
 	}}
 }
 

@@ -27,7 +27,7 @@ func TestSavedApprovalsAnswerAPathRuleForTheirOwnFiles(t *testing.T) {
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: tool, Args: map[string]any{"command": "cat listed"}, Files: files, ResolvedFiles: files, OnlyReads: true},
 			Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: project, SessionID: "chat", Folders: []projectroot.RootRef{{ID: "primary", Path: project, IsPrimary: true}}},
-			Execution: hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressDeny, Roots: []string{project}}},
+			Execution:  hitl.ActionExecution{Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressDeny, Roots: []string{project}}},
 		}
 		for _, file := range files {
 			action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: file})
