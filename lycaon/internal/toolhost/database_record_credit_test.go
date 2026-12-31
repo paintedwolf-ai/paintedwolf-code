@@ -235,8 +235,8 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 			if !strings.Contains(joined, "first line") || !strings.Contains(joined, "second line") {
 				t.Fatalf("reloaded multiline record body = %q, want both lines", joined)
 			}
-			if len(matched.LineRanges) == 0 || matched.LineRanges[0].End <= matched.LineRanges[0].Start {
-				t.Fatalf("reloaded multiline record line ranges = %+v, want multi-line span", matched.LineRanges)
+			if got := matched.SourceDelivery; got.StartLine != 1 || got.EndLine != len(matched.Body) {
+				t.Fatalf("reloaded multiline record spans lines %d to %d, want 1 to %d", got.StartLine, got.EndLine, len(matched.Body))
 			}
 		}
 	}

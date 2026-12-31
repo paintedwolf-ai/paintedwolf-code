@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
@@ -29,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 )
 
 type pipeSemanticsEnv struct {
@@ -168,14 +167,13 @@ func TestPipeSemanticsSecretScreeningPreservesExactBytesAcrossPipesAndRedirects(
 		if relErr != nil {
 			return relErr
 		}
-		rc, openErr := env.Runtime.Blobs.Open(blobstore.Blob{Rel: filepath.ToSlash(rel)})
-		if openErr != nil {
-			return openErr
-		}
-		decoded, readErr := io.ReadAll(rc)
-		_ = rc.Close()
+		decoded, readErr := os.ReadFile(path)
 		if readErr != nil {
 			return readErr
+		}
+		// Retained bodies are compressed; the store's own bookkeeping is not.
+		if body, zErr := zstdcodec.Decompress(decoded); zErr == nil {
+			decoded = body
 		}
 		if bytes.Contains(decoded, []byte(awsKey)) || bytes.Contains(decoded, []byte(ghToken)) {
 			t.Fatalf("retained blob %s leaked secret bytes: %q", rel, decoded)

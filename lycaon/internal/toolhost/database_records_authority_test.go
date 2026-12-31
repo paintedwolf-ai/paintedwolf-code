@@ -111,6 +111,11 @@ func TestRecordsCommandScopeRealDispatcher(t *testing.T) {
 	f.Configure = func(tc *tools.ToolContext) {
 		origConfigure(tc)
 		tc.Host.Databases = frame
+		tc.Host.RootRecordReaders = func(string, string) *recordrelations.Readers {
+			return &recordrelations.Readers{ScanRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
+				return nil, nil, nil
+			}}
+		}
 		tc.Files.ReadRoots = []string{installedSkillDir}
 		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "fake-skills-root", Label: "skills", Variable: "skills", Path: fakeSkillsDir})
 	}
