@@ -478,7 +478,7 @@ func TestAnOlderRoundIsJudgedByItsOwnLane(t *testing.T) {
 	if err := f.lanes.CheckResultWorkspace(t.Context(), "job-1", "result-1", folderB); !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
 		t.Fatalf("the first round in the second's folder = %v, want a mismatch", err)
 	}
-	source, _, err := f.records.CheckpointFolderSource(t.Context(), "cp-job-1")
+	source, _, err := workerrecords.JobsOf(f.records).CheckpointFolderSource(t.Context(), "cp-job-1")
 	testutil.FailErr(t, "read the checkpoint's folders", err)
 	if source.PreparationRef != first.PreparationRef {
 		t.Fatalf("checkpoint's lane = %q, want %q", source.PreparationRef, first.PreparationRef)

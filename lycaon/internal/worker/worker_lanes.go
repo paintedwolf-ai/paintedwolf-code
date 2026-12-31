@@ -24,7 +24,7 @@ type WorkerLanes struct {
 	// Checkpoints confirms a stacked worker's base result can still be
 	// reconstructed before its first lane is prepared from it.
 	Checkpoints workerlane.Checkpoints
-	Folders     FolderOrigins
+	Folders     ChatFolders
 	// lineage is set by the branch service the lanes are given to.
 	lineage func(ctx context.Context, projectID, sessionID string) (*resultlineage.Lineage, error)
 }

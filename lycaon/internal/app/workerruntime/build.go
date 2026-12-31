@@ -82,13 +82,14 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Queue.Branches.SetSettledChecks(deps.Sessions.Manager.Verification.SettledWorkerChecks)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)
 	r.Queue.Branches.SetProjectStore(deps.Storage.Projects)
-	r.Queue.Branches.SetSessionRootsResolver(func(ctx context.Context, sessionID string) ([]projectroot.RootRef, error) {
+	r.SessionRoots = func(ctx context.Context, sessionID string) ([]projectroot.RootRef, error) {
 		sess, err := deps.Storage.Sessions.Sessions.Get(ctx, sessionID)
 		if err != nil || sess == nil {
 			return nil, err
 		}
 		return deps.Sessions.Manager.Workspace.Roots(ctx, sess)
-	})
+	}
+	r.Queue.Branches.SetSessionRootsResolver(r.SessionRoots)
 
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,

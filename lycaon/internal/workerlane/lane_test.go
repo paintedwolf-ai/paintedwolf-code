@@ -450,8 +450,8 @@ func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) 
 	if b3.Action != workerlane.ActionRefresh || ws.created[len(ws.created)-1].parent != "" {
 		t.Fatalf("B3 = %+v created=%+v, want fresh trunk refresh", b3, ws.created)
 	}
-	if baseRes, err := records.BaseResultByJob(ctx, "job-b3"); err != nil || baseRes != "" {
-		t.Fatalf("BaseResultByJob(job-b3) after retry = (%q, %v), want empty", baseRes, err)
+	if baseRes := baseResultOf(t, records, actor, "job-b3"); baseRes != "" {
+		t.Fatalf("base of job-b3 after retry = %q, want empty", baseRes)
 	}
 	// Replay with the same op returns the same binding without ErrOperationConflict.
 	b3Replay, err := svc.Admit(ctx, workerlane.Request{
@@ -539,8 +539,8 @@ func TestResetToOwnUnlandedRoundPreservesOpenBaseDependency(t *testing.T) {
 	if !ok || prep.BaseResultID != "res-a1" {
 		t.Fatalf("LatestPreparation = %+v (ok=%v), want BaseResultID=res-a1", prep, ok)
 	}
-	if baseRes, err := records.BaseResultByJob(ctx, "job-b3"); err != nil || baseRes != "res-a1" {
-		t.Fatalf("BaseResultByJob(job-b3) = (%q, %v), want res-a1", baseRes, err)
+	if baseRes := baseResultOf(t, records, actor, "job-b3"); baseRes != "res-a1" {
+		t.Fatalf("base of job-b3 = %q, want res-a1", baseRes)
 	}
 }
 
@@ -706,7 +706,7 @@ func TestResultUnchangedProofAndContradictions(t *testing.T) {
 				_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET workspace_overlay_id = ? WHERE id = 'job-u'`, tc.overlayID)
 				testutil.FailErr(t, "attach overlay "+tc.overlayID, err)
 			}
-			got, err := records.ResultUnchanged(ctx, "job-u")
+			got, err := workerrecords.JobsOf(records).ResultUnchanged(ctx, "job-u")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("ResultUnchanged(%s) = (%v, nil), want contradiction error", tc.name, got)
@@ -737,4 +737,22 @@ func stackedResults(last string) *resultlineage.Lineage {
 	return resultlineage.New(results, func(id string) (resultlineage.Checkpoint, error) {
 		return resultlineage.Checkpoint{Parents: parents[id]}, nil
 	})
+}
+
+// baseResultOf names the result that the worker of a job builds on, if any.
+func baseResultOf(t *testing.T, records *workerrecords.Store, actor workerrecords.Actor, jobID string) string {
+	t.Helper()
+	round, ok, err := records.RoundByJob(t.Context(), jobID)
+	testutil.FailErr(t, "read the round of "+jobID, err)
+	if !ok {
+		return ""
+	}
+	dependencies, err := records.Dependencies(t.Context(), actor, round.WorkerID)
+	testutil.FailErr(t, "read the base of "+jobID, err)
+	for _, d := range dependencies {
+		if d.BaseResultID != "" {
+			return d.BaseResultID
+		}
+	}
+	return ""
 }

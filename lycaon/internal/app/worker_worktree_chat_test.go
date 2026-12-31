@@ -1517,8 +1517,8 @@ func testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane(t *testin
 	if _, _, promErr := f.runTool(t, "promote_overlay", "call-sl2-prom-base", map[string]any{"overlay_id": baseHandle}); promErr != nil {
 		t.Fatalf("promote base failed: %v", promErr)
 	}
-	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c2.ID); err != nil || baseRes != baseHandle {
-		t.Fatalf("BaseResultByJob(c2) before fresh lane = (%q, %v), want %q", baseRes, err, baseHandle)
+	if baseRes := f.baseResultOf(t, c2.ID); baseRes != baseHandle {
+		t.Fatalf("base of c2 before fresh lane = %q, want %q", baseRes, baseHandle)
 	}
 	if _, _, promErr := f.runTool(t, "promote_overlay", "call-sl2-prom-b2", map[string]any{"overlay_id": h2}); promErr != nil {
 		t.Fatalf("promote b2 failed: %v", promErr)
@@ -1528,8 +1528,8 @@ func testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane(t *testin
 	eff3, err := f.instructWorker(t, "stacked-r2-land", 2, "call-sl2-r3", "round 3 on fresh lane")
 	testutil.FailErr(t, "instruct stacked r3", err)
 	c3 := f.claimNextAndBranch(t, eff3.Dispatch.WorkerID)
-	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c3.ID); err != nil || baseRes != "" {
-		t.Fatalf("BaseResultByJob(c3) after fresh lane = (%q, %v), want empty", baseRes, err)
+	if baseRes := f.baseResultOf(t, c3.ID); baseRes != "" {
+		t.Fatalf("base of c3 after fresh lane = %q, want empty", baseRes)
 	}
 }
 
@@ -1618,8 +1618,8 @@ func testWorktreeChatStackedZeroEditAfterBaseRejectedRecreatesLane(t *testing.T)
 	if fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
 		t.Fatalf("round 2 lane still contains rejected base file base-only.txt")
 	}
-	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c2.ID); err != nil || baseRes != "" {
-		t.Fatalf("BaseResultByJob(c2) = (%q, %v), want empty after base dependency dropped", baseRes, err)
+	if baseRes := f.baseResultOf(t, c2.ID); baseRes != "" {
+		t.Fatalf("base of c2 = %q, want empty after base dependency dropped", baseRes)
 	}
 }
 
@@ -1751,4 +1751,24 @@ func testWorktreeChatCheckpointBelongsToItsFolders(t *testing.T) {
 	if rejUnknown.Data["root_status"] != "unavailable" || rejUnknown.Data["base_overlay_id"] != legacyHandle {
 		t.Errorf("unknown folder refusal = %+v", rejUnknown.Data)
 	}
+}
+
+// baseResultOf names the result that the worker of a job builds on, if any.
+func (f *worktreeChatWorkerFixture) baseResultOf(t *testing.T, jobID string) string {
+	t.Helper()
+	records := f.app.Workers.Records
+	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: f.sess.ID}
+	round, ok, err := records.RoundByJob(t.Context(), jobID)
+	testutil.FailErr(t, "read the round of "+jobID, err)
+	if !ok {
+		return ""
+	}
+	dependencies, err := records.Dependencies(t.Context(), actor, round.WorkerID)
+	testutil.FailErr(t, "read the base of "+jobID, err)
+	for _, d := range dependencies {
+		if d.BaseResultID != "" {
+			return d.BaseResultID
+		}
+	}
+	return ""
 }

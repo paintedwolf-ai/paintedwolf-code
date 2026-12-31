@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -238,15 +237,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Accounted:        b.sessions.Manager.Coordinator.ProgressClosure.Release,
 		ResumeReadyWaits: b.workerRuntime.Queue.ResumeReadyWaits,
 	}
-	lanes := &worker.WorkerLanes{
-		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
-		Records: b.boards.WorkerRecords,
-		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
-		Folders: worker.FolderOrigins{Projects: b.storage.Projects, DataDir: b.storage.Directory},
-	}
-	if b.workerRuntime.Recovery != nil {
-		lanes.Checkpoints = b.workerRuntime.Recovery
-	}
+	lanes := workerLanes(b)
 	b.workerRuntime.Queue.Branches.SetWorkerLanes(lanes)
 	taskDeps := taskToolDeps(b)
 	taskDeps.Lanes = lanes
@@ -277,13 +268,7 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		Reconcile: b.sessions.Manager.Promotion, Captures: b.sessions.Manager.Chats.Captures,
 		Coord:      b.sessions.Manager.Workers.Workspaces,
 		OnPromoted: b.workerRuntime.NotifyPromotedTask, Projects: b.storage.Projects, Scans: b.scanning.Triggers,
-		SessionRoots: func(ctx context.Context, sessionID string) ([]projectroot.RootRef, error) {
-			sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
-			if err != nil || sess == nil {
-				return nil, err
-			}
-			return b.sessions.Manager.Workspace.Roots(ctx, sess)
-		},
+		SessionRoots: b.workerRuntime.SessionRoots,
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.sessions.Manager.Coordinator.ProgressClosure.Release,
 	}
@@ -340,6 +325,20 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("agent skill surface: %w", err)
 	}
 	return nil
+}
+
+// workerLanes wires the folders that workers keep between their rounds.
+func workerLanes(b *serveBuilder) *worker.WorkerLanes {
+	lanes := &worker.WorkerLanes{
+		Lanes:   workerlane.New(b.workerRuntime.Workspace, b.boards.WorkerRecords),
+		Records: b.boards.WorkerRecords,
+		State:   workerlane.NewM14State(b.workerRuntime.Tasks),
+		Folders: worker.ChatFolders{Projects: b.storage.Projects, Sessions: b.workerRuntime.SessionRoots, DataDir: b.storage.Directory},
+	}
+	if b.workerRuntime.Recovery != nil {
+		lanes.Checkpoints = b.workerRuntime.Recovery
+	}
+	return lanes
 }
 
 // taskToolDeps wires the task tool to the queue, the workflow's planned legs,

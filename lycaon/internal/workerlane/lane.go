@@ -88,6 +88,7 @@ type SourceSnapshotter func(ctx context.Context, projectID string) (*workspaceba
 type Service struct {
 	workspaces  Workspaces
 	records     *workerrecords.Store
+	jobs        workerrecords.Jobs
 	snapshotter SourceSnapshotter
 	locks       sync.Map
 	// afterBranchCreated is an optional test hook invoked after workspace
@@ -100,7 +101,7 @@ func New(workspaces Workspaces, records *workerrecords.Store) *Service {
 	if workspaces == nil || (reflect.ValueOf(workspaces).Kind() == reflect.Pointer && reflect.ValueOf(workspaces).IsNil()) {
 		panic("workerlane: New requires workspaces")
 	}
-	return &Service{workspaces: workspaces, records: records}
+	return &Service{workspaces: workspaces, records: records, jobs: workerrecords.JobsOf(records)}
 }
 
 // SetSnapshotter installs the trunk source-snapshot provider invoked before
@@ -379,7 +380,7 @@ func (s *Service) CheckResultWorkspace(
 	if len(requested) == 0 || strings.TrimSpace(jobID) == "" {
 		return nil
 	}
-	src, ok, err := s.records.JobFolderSource(ctx, jobID)
+	src, ok, err := s.jobs.JobFolderSource(ctx, jobID)
 	if err != nil {
 		return err
 	}
@@ -406,7 +407,7 @@ func (s *Service) verifyCheckpointMatchesRoots(
 	checkpointID, fallbackResultID string,
 	requested []projectroot.RootRef,
 ) error {
-	src, ok, err := s.records.CheckpointFolderSource(ctx, checkpointID)
+	src, ok, err := s.jobs.CheckpointFolderSource(ctx, checkpointID)
 	if err != nil {
 		return err
 	}
@@ -432,7 +433,7 @@ func (s *Service) resolveSubjectCheckpointRoots(
 	ctx context.Context,
 	checkpointID string,
 ) ([]projectroot.RootRef, error) {
-	src, ok, err := s.records.CheckpointFolderSource(ctx, checkpointID)
+	src, ok, err := s.jobs.CheckpointFolderSource(ctx, checkpointID)
 	if err != nil {
 		return nil, err
 	}

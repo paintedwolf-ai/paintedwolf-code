@@ -256,7 +256,7 @@ func (s *Service) loadBaseState(ctx context.Context, actor workerrecords.Actor, 
 				return nil
 			}
 			if errors.Is(hErr, workerrecords.ErrSourceUnavailable) && r.Changed() == nil {
-				unchanged, err := s.records.ResultUnchanged(ctx, ref.JobID)
+				unchanged, err := s.jobs.ResultUnchanged(ctx, ref.JobID)
 				if err != nil {
 					hErr = err
 				} else if unchanged {
