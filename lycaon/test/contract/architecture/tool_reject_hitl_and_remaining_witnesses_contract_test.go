@@ -312,6 +312,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	uncreatableTarget := filepath.Join(blockerFile, "child.txt")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approval store", err)
+	testutil.FailErr(t, "set balanced posture", store.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
 	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	writeReg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register write", writeReg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -335,6 +336,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	writeTC := baseTC
 	writeTC.Invocation.Contract = writeContract
+	writeTC.Identity.ProjectID = "batch6-proj"
 	_, err = execCreationRefused.Invoke(ctx, "write", map[string]any{"path": uncreatableTarget, "content": "hi"}, writeTC)
 	witnesses.record(t,
 		"creation unavailable parent before approval",
