@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -215,7 +214,7 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 // fixture's present files, and gives the call a turn that owns it.
 func (f *checkFixture) declareObjective(t *testing.T, ledger *sourceledger.Store, checker string) string {
 	t.Helper()
-	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database.(db.ReadHandle)).Transcript.AppendMessages(t.Context(), f.Session,
+	testutil.FailErr(t, "store the turn", store.NewSQL(f.Database).Transcript.AppendMessages(t.Context(), f.Session,
 		api.Message{ID: "intent", Role: api.MessageRoleUser, Content: "Check it"},
 		api.Message{ID: "assistant", Role: api.MessageRoleAssistant, Content: "Checking"}))
 	revision, root := sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)

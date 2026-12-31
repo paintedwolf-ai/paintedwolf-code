@@ -75,7 +75,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 				if variant.required != "" {
 					cause = errors.Join(cause, &recordrelations.FilterRequiredError{Relation: recordrelations.Name(variant.relation), Column: variant.required})
 				}
-				if variant.kind == shell.RecordsNotAvailable {
+				if variant.kind == shell.RecordsNotAvailable && variant.refusal == nil {
 					_, unavailable := workerWithoutSandbox.CanReadObject(variant.relation, false)
 					if unavailable == nil {
 						return fmt.Errorf("%s: the worker may read this relation", variant.relation)
