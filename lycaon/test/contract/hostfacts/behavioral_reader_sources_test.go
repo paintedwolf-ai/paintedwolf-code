@@ -129,6 +129,8 @@ var readerScalarBehavioralFamily = map[string]string{
 	// Role-disjoint coordinator/worker scalars.
 	"read_globs":               "role_specific",
 	"write_globs":              "role_specific",
+	"read_scope_set":           "role_specific",
+	"write_scope_set":          "role_specific",
 	"lane_s_sync_tools":        "role_specific",
 	"visual_review_cadence":    "role_specific",
 	"requestable_capabilities": "role_specific",

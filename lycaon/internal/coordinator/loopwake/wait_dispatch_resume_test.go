@@ -224,12 +224,18 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 		t.Fatal("expected an active lease after advised wait")
 	}
 	triggers, _ := triggersFromConditions(lease.Conditions)
+	finished := workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{
+		idleWorkerReading(id, worker.Name, f.workerJobID, "complete"),
+		idleWorkerReading(id, workerA, "job-a", "complete"),
+	}}
 	matches := func(name, job string) bool {
 		return waitEventMatches(triggers, waitMatchInput{
 			Wake:            anchor.WorkerTaskFinished,
 			CompletingJobID: job,
 			Worker:          name,
 			Conditions:      lease.Conditions,
+			WholeSet:        finished.WholeSetWait(""),
+			hasGeneration:   true,
 		})
 	}
 	if !matches(worker.Name, f.workerJobID) || matches(workerA, "job-a") {

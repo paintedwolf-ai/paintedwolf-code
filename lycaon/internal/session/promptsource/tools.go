@@ -25,9 +25,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// CitationFolders names every attached folder of a session and its active one.
+type CitationFolders interface {
+	CitationRoots(ctx context.Context, sess *api.Session) (evidence.CitationRoots, error)
+}
+
 type Tools struct {
 	Results       *ToolResults
 	Catalog       *sessioncatalog.Service
+	Folders       CitationFolders
 	DataDir       string
 	Feedback      *policyfeedback.Service
 	Guards        *turnguards.Service
@@ -88,13 +94,13 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		if m == nil || sess == nil {
 			return "", output.Body, nil
 		}
-		projectDir, err := m.Workspace.ActivePath(ctx, sess)
+		roots, err := m.Folders.CitationRoots(ctx, sess)
 		if err != nil {
 			return "", output.Body, err
 		}
-		handle, patched, err := m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, projectDir, toolName, args, output, artifactID, check)
+		handle, patched, err := m.EvidenceStore.CommitEvidenceToolOutput(ctx, sessionID, roots.ProjectDir, toolName, args, output, artifactID, check)
 		if err == nil && handle != "" && artifactID == "" {
-			err = m.shareCustodyWithChat(ctx, sessionID, projectDir, toolName, args, output, evidence.Origin{SessionID: sessionID, Handle: handle})
+			err = m.shareCustodyWithChat(ctx, sessionID, roots, toolName, args, output, evidence.Origin{SessionID: sessionID, Handle: handle})
 		}
 		return handle, patched, err
 	}
@@ -127,7 +133,7 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 // worker's tool result placed on workspace paths, so the chat reading those
 // files later knows where their content came from. The chat did not read the
 // content itself, so this is custody, not ingestion. source names the result.
-func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, source evidence.Origin) error {
+func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID string, roots evidence.CitationRoots, toolName string, args map[string]any, output evidence.ToolOutput, source evidence.Origin) error {
 	chatID, err := sessiontree.RootOf(ctx, m.SessionStore, sessionID)
 	if err != nil {
 		return err
@@ -135,22 +141,32 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 	if chatID == "" || chatID == sessionID {
 		return nil
 	}
-	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: projectDir}, toolName, args, output)
+	rec := evidence.BuildEvidenceRecord(roots, toolName, args, output)
 	if !rec.Custody.External {
 		return nil
 	}
+	chat, err := m.SessionStore.Get(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	chatRoots, err := m.Folders.CitationRoots(ctx, chat)
+	if err != nil {
+		return err
+	}
+	// The chat may work in another attached folder than its worker.
+	evidence.StampDisplayKeys(chatRoots, &rec)
 	urls := evidence.ObservedURLsForRecord(rec)
 	if urls == nil {
 		urls = []string{}
 	}
 	var origins []evidence.FileOrigin
-	for _, path := range evidence.IndexedPathsForRecord(rec) {
+	for _, path := range evidence.DisplayPathsForRecord(rec) {
 		origins = append(origins, evidence.FileOrigin{Path: path, External: true, URLs: urls})
 	}
 	if len(origins) == 0 {
 		return nil
 	}
-	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
+	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: chatRoots.ProjectDir}, evidence.ProgramHTTPProvenance{
 		Origins: origins,
 		Origin:  source,
 	})
