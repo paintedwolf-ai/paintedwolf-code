@@ -247,6 +247,31 @@ func (r settledRun) ListCheckRuns(context.Context, string) ([]invocation.Program
 	return nil, []invocation.VerificationSettlement{invocation.VerificationSettlement(r)}, nil
 }
 
+// unreadRuns are check runs that cannot be read.
+type unreadRuns struct{ err error }
+
+func (r unreadRuns) ListCheckRuns(context.Context, string) ([]invocation.ProgramObjectiveBinding, []invocation.VerificationSettlement, error) {
+	return nil, nil, r.err
+}
+
+// Nothing ends while the runs of its checks cannot be read, and the refusal
+// carries why.
+func TestCloseoutNamesAnUnreadCheckRun(t *testing.T) {
+	failedRow, verifSvc := failedVerificationFixture(t)
+	verifSvc.SetRevisionSource(func(context.Context, string) (string, string) { return "rev-current", "digest-current" })
+	unread := errors.New("runs cannot be read")
+	verifSvc.SetSettlementReader(unreadRuns{unread})
+	svc, sess, _ := newEligibilityTestService(t, stubParentState{
+		reading: workeroutcomes.ParentReading{Known: true, Generation: 1},
+	}, progress.Snapshot{Rows: []progress.Row{failedRow}}.WithDocumentVersion(2))
+	svc.Verification = verifSvc
+	history := []api.Message{{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run full gate"}}
+	reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.CloseoutDraft{Synthesis: "Done."}, "implement_investigate", true, nil, false)
+	if !blocked || reject == nil || !strings.Contains(reject.Copy["message"]+reject.Error(), unread.Error()) {
+		t.Fatalf("closeout with unread runs: blocked=%v refusal=%v", blocked, reject)
+	}
+}
+
 func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification.Service) {
 	t.Helper()
 	failedRow := progress.Row{
