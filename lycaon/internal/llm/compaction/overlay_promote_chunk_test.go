@@ -62,7 +62,7 @@ func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 	raw, err := json.Marshal(in)
 	testutil.FailErr(t, "json.Marshal failed", err)
 	banners := "\n>>> overlay promote spill\nCode: OVERLAY_PROMOTE_SPILL"
-	out, ok := TrimOverlayPromoteChunk(string(raw) + banners)
+	out, ok := TrimOverlayPromoteChunkToBudget(string(raw)+banners, 0)
 	if !ok {
 		t.Fatal("expected compact")
 	}
@@ -110,7 +110,7 @@ func TestTrimOverlayPromoteChunkPreservesSiblingReadStatus(t *testing.T) {
 			}
 			raw, err := json.Marshal(in)
 			testutil.FailErr(t, "marshal overlay preview", err)
-			out, ok := TrimOverlayPromoteChunk(string(raw))
+			out, ok := TrimOverlayPromoteChunkToBudget(string(raw), 0)
 			if !ok || len(out) >= len(raw) {
 				t.Fatalf("expected shorter preview, got %d bytes from %d", len(out), len(raw))
 			}
