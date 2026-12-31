@@ -75,6 +75,17 @@ func TestOrderedTasksMayWriteTheSamePaths(t *testing.T) {
 	}
 }
 
+func TestInlineBacktickLineBeforeTasksBlockIsAccepted(t *testing.T) {
+	doc := &api.Blueprint{
+		Content: "```inline code```\n\n<!-- lycaon:tasks [{\"id\":\"a\",\"files\":[\"a.go\"]}] -->\n",
+	}
+	legs, err := workerplan.ParseBlueprintLegs(doc)
+	testutil.FailErr(t, "inline backticks before tasks block", err)
+	if len(legs) != 1 || legs[0].WorkID != "a" || !slices.Equal(legs[0].Files, []string{"a.go"}) {
+		t.Fatalf("legs = %+v, want single task a on a.go", legs)
+	}
+}
+
 func TestPathsOverlap(t *testing.T) {
 	for _, tc := range []struct {
 		a, b []string

@@ -378,7 +378,7 @@ func locateTasksMarker(content string) (start int, inFence bool, multiple bool) 
 				for n < len(trimmed) && trimmed[n] == ch {
 					n++
 				}
-				if n >= 3 {
+				if n >= 3 && (ch != '`' || !strings.ContainsRune(trimmed[n:], '`')) {
 					fenceChar, fenceLen = ch, n
 					offset = nextOffset
 					continue
