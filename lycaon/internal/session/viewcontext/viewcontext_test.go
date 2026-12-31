@@ -210,13 +210,31 @@ func TestRecordKeepsEveryViewAndTheEndOfOne(t *testing.T) {
 
 func TestRecordBoundsEachList(t *testing.T) {
 	var findings []api.ViewReportFinding
-	for i := range MaxItems + 3 {
+	// Include duplicate of "0" before filling beyond MaxItems to confirm distinctness + order.
+	findings = append(findings,
+		api.ViewReportFinding{Fingerprint: "0", RuleID: "r", Level: api.FindingLevelInfo},
+		api.ViewReportFinding{Fingerprint: "0", RuleID: "r", Level: api.FindingLevelInfo},
+	)
+	for i := 1; i < MaxItems+3; i++ {
 		findings = append(findings, api.ViewReportFinding{Fingerprint: fmt.Sprint(i), RuleID: "r", Level: api.FindingLevelInfo})
 	}
-	f := newFixture(report("w", api.ReplaceProjectViewRequest{Findings: findings}))
+	var reports []api.ProjectViewReport
+	reports = append(reports, report("w-findings", api.ReplaceProjectViewRequest{Findings: findings}))
+	// Include invalid root, duplicate, and >MaxItems distinct valid diffs.
+	reports = append(reports, report("w-diff-bad", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: "unknown-root", Path: "bad.go"}}))
+	reports = append(reports, report("w-diff-0a", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: primary, Path: "d0.go"}}))
+	reports = append(reports, report("w-diff-0b", api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: primary, Path: "d0.go"}}))
+	for i := 1; i < MaxItems+3; i++ {
+		reports = append(reports, report(fmt.Sprintf("w-diff-%d", i), api.ReplaceProjectViewRequest{Diff: &api.ViewReportPath{RootID: primary, Path: fmt.Sprintf("d%d.go", i)}}))
+	}
+	f := newFixture(reports...)
 	f.m.Record(t.Context(), coordinator(), scope, "u1", []api.Message{prompt("u1", "alex", nil)})
-	if got := f.store.patched["u1"].Findings; len(got) != MaxItems || got[0].Fingerprint != "0" {
-		t.Fatalf("findings = %d; want the first %d", len(got), MaxItems)
+	patched := f.store.patched["u1"]
+	if got := patched.Findings; len(got) != MaxItems || got[0].Fingerprint != "0" || got[MaxItems-1].Fingerprint != fmt.Sprint(MaxItems-1) {
+		t.Fatalf("findings = %+v; want first %d distinct entries", got, MaxItems)
+	}
+	if got := patched.Diffs; len(got) != MaxItems || got[0].Path != "d0.go" || got[MaxItems-1].Path != fmt.Sprintf("d%d.go", MaxItems-1) {
+		t.Fatalf("diffs = %+v; want first %d distinct valid entries", got, MaxItems)
 	}
 }
 
