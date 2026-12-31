@@ -186,12 +186,9 @@ func PromptSource(sess *api.Session, task *api.WorkerTask) (string, toolcontract
 	return root, toolcontract.PythonSource{Worker: true, OnBranch: root != "", ReadOnly: !task.EffectiveScope().IsWrite()}
 }
 
-// BeforeWorkerWrite checks scope and reserves the target for this worker.
-func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, target tools.WorkerWriteTarget) error {
-	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" {
-		return nil
-	}
-	if target.Path == "" {
+// BeforeWorkerWrite checks scope and reserves the targets for this worker.
+func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, targets ...tools.WorkerWriteTarget) error {
+	if m == nil || strings.TrimSpace(tctx.Identity.WorkerJobID) == "" || len(targets) == 0 {
 		return nil
 	}
 	if m.tasks != nil {
@@ -204,7 +201,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 				return &toolrejection.ToolReject{
 					Code: policycode.TaskScopeReadMutationDenied,
 					Data: map[string]any{
-						"path":       target.Path,
+						"path":       targets[0].Path,
 						"agent_type": strings.TrimSpace(task.AgentType),
 						"scope_mode": string(scope.Mode),
 					},
@@ -212,12 +209,18 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 			}
 		}
 	}
+	var shared []string
+	for _, target := range targets {
+		if target.RootID != "" {
+			shared = append(shared, target.Path)
+		}
+	}
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
-	if target.RootID == "" || sessionID == "" || agent == "" || m.calls == nil {
+	if len(shared) == 0 || sessionID == "" || agent == "" || m.calls == nil {
 		return nil
 	}
-	res, err := m.calls.Reserve(ctx, sessionID, []string{target.Path}, agent)
+	res, err := m.calls.Reserve(ctx, sessionID, shared, agent)
 	if err != nil {
 		return err
 	}

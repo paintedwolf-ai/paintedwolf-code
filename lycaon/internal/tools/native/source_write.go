@@ -141,9 +141,6 @@ func WriteFzfHistory(ctx context.Context, tctx tools.ToolContext, w fzfhost.Hist
 	if err := assertResolvedProfileWriteScope(ctx, w.Boundary, tctx, target, target.DisplayPath, w.Tool); err != nil {
 		return ProgramWriteScopeReject(ctx, w.Boundary, tctx, tctx.ProfileID(), w.Tool, err)
 	}
-	if err := beforeWorkerMutation(ctx, tctx, target.DisplayPath); err != nil {
-		return err
-	}
 	_, err := applyAgentStream(ctx, tctx, agentStreamRequest{
 		Target: resolvedMutationTarget(target),
 		Source: bytes.NewReader(w.Content),

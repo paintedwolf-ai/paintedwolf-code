@@ -9,26 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func skipWorkerMutationHooks(tctx tools.ToolContext) bool {
 	return strings.TrimSpace(tctx.Identity.WorkerJobID) == ""
-}
-
-func beforeWorkerMutation(ctx context.Context, tctx tools.ToolContext, path string) error {
-	if skipWorkerMutationHooks(tctx) || tctx.Source.WorkerCoord == nil {
-		return nil
-	}
-	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, path)
-	if err != nil {
-		return err
-	}
-	target := tools.WorkerWriteTarget{Path: resolved.DisplayPath}
-	if !resolved.External {
-		target.RootID = resolved.Root.ID
-	}
-	return tctx.Source.WorkerCoord.BeforeWorkerWrite(ctx, tctx, target)
 }
 
 type writeOutcome uint8
@@ -111,6 +95,9 @@ func observeCommittedWorkerWrite(ctx context.Context, tctx tools.ToolContext, ab
 		return
 	}
 	root, rel, ok := tctx.SourceLocation(absPath)
+	if !ok && tctx.InSessionScratch(absPath) {
+		return
+	}
 	if !ok || root.ID == "" || rel == "" || rel == "." {
 		beginWorkerEffect(tctx)(true)
 		return
