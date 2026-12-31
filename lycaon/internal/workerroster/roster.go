@@ -337,15 +337,6 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 			}
 		}
 	}
-	if snap.Facts.OpenChanges || snap.Facts.ShelvedChanges {
-		dispositions, err := s.Reader.Records.Dispositions(ctx, actor, w.ID)
-		if err != nil {
-			return Row{}, err
-		}
-		for _, d := range dispositions {
-			snap.Dispositions[d.ResultID] = d
-		}
-	}
 	if round, ok := snap.LatestResult(); ok {
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.Current(), round.FileResult, d.AccountedAt)
