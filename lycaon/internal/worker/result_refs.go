@@ -76,7 +76,7 @@ func (h resultHandles) named(ids []string) []string {
 	return results
 }
 
-func resolveOverlayOverlapHandles(ctx context.Context, namer ResultNamer, out *api.WorkerMergeResult) resultHandles {
+func resolveOverlayOverlapHandles(ctx context.Context, namer JobNamer, out *api.WorkerMergeResult) resultHandles {
 	if namer == nil {
 		if len(out.UnreadSiblingJobIDs) > 0 && out.SiblingsUnread == nil {
 			unread := idset.UnionSorted(nil, out.UnreadSiblingJobIDs)
