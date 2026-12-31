@@ -1,6 +1,7 @@
 package hitl_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -214,17 +215,84 @@ func TestApprovalPlanIdentityCoversEveryField(t *testing.T) {
 			Args: map[string]any{"command": "pwd"},
 		},
 	}
+	grant := hitl.ApprovalGrant{
+		ID:            "grant_chat_pwd",
+		Scope:         hitl.ApprovalGrantScopeChat,
+		ChatSessionID: "session-1",
+		Title:         hitl.TitleAllowForThisChat,
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryCommand,
+			Pattern:  "pwd",
+		},
+	}
 	presentation, reasons := approvalPlanPresentation()
 	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
 		Kind: hitl.ApprovalSubjectAction, Title: "Run command",
 		Targets: []hitl.ApprovalTarget{{Kind: "action", Label: "pwd"}},
 	}, presentation, reasons, []hitl.ApprovalOption{
 		hitl.CurrentActionOption(),
+		{
+			ID: "chat_pwd", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat,
+			Title: hitl.TitleAllowForThisChat, Coverage: "pwd", ExpiresWhen: hitl.ExpiresWhenChatDeleted,
+			ReaskWhen: "action changes", Rung: hitl.ApprovalRungChat, DecisionAction: hitl.ApprovalOptionApprove,
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
+		},
 	}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)
-	plan.Options[0].Coverage = "a wider action"
-	if err := plan.Validate(); err == nil {
-		t.Fatal("mutated plan unexpectedly retained a valid identity")
+
+	raw, err := json.Marshal(plan)
+	testutil.FailErr(t, "marshal approval plan", err)
+	reload := func(t *testing.T) hitl.ApprovalPlan {
+		t.Helper()
+		var loaded hitl.ApprovalPlan
+		testutil.FailErr(t, "unmarshal approval plan", json.Unmarshal(raw, &loaded))
+		return loaded
+	}
+
+	unchanged := reload(t)
+	testutil.FailErr(t, "Validate unchanged reloaded plan", unchanged.Validate())
+
+	cases := []struct {
+		name   string
+		mutate func(p *hitl.ApprovalPlan)
+	}{
+		{
+			name: "coverage",
+			mutate: func(p *hitl.ApprovalPlan) {
+				p.Options[0].Coverage = "a wider action"
+			},
+		},
+		{
+			name: "presentation_impact",
+			mutate: func(p *hitl.ApprovalPlan) {
+				p.Presentation.Impact = "Run a different reviewed action."
+			},
+		},
+		{
+			name: "authority_grant_pattern",
+			mutate: func(p *hitl.ApprovalPlan) {
+				for i := range p.Options {
+					if p.Options[i].ID == "chat_pwd" {
+						p.Options[i].Authority[0].Grant.Predicate.Pattern = "ls"
+						return
+					}
+				}
+				t.Fatal("chat_pwd option not found in reloaded plan")
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mutated := reload(t)
+			tc.mutate(&mutated)
+			err := mutated.Validate()
+			if err == nil {
+				t.Fatalf("mutated %s plan unexpectedly retained a valid identity", tc.name)
+			}
+			if !strings.Contains(err.Error(), "approval plan content does not match its identity") {
+				t.Fatalf("mutated %s error = %v, want identity mismatch", tc.name, err)
+			}
+		})
 	}
 }
 
