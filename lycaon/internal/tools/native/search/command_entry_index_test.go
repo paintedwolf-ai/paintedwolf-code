@@ -133,6 +133,7 @@ func TestProgramEntryGrepStopWithMissingAndMatchingFilePopulatesFeedback(t *test
 	f := programtest.New(t, programtest.Options{})
 	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, nil)
 	testutil.FailErr(t, "prepare search operations", err)
+	searches.SetRegexWorkSteps(1 << 20)
 	wireSearchOwners(f, searches)
 	testutil.FailErr(t, "write stopped.txt", os.WriteFile(filepath.Join(f.Dir, "stopped.txt"), []byte("ab\n"+strings.Repeat("a", 30)+"c\n"), 0o600))
 	testutil.FailErr(t, "write match.txt", os.WriteFile(filepath.Join(f.Dir, "match.txt"), []byte("ab\n"), 0o600))
@@ -155,7 +156,7 @@ func TestProgramEntryGrepStopWithMissingAndMatchingFilePopulatesFeedback(t *test
 	}
 	testutil.FailErr(t, "decode grep result", json.Unmarshal([]byte(raw), &result))
 	if result.Status != 2 || !strings.Contains(result.Stderr, "missing.txt") {
-		t.Fatalf("result = %+v, want status 2 with missing.txt on stderr", result)
+		t.Fatalf("result = %s, want status 2 with missing.txt on stderr", raw)
 	}
 
 	var found bool
