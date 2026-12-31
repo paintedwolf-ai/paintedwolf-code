@@ -199,8 +199,9 @@ func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
 		t.Fatalf("BuildSeatbeltProfile: %v", err)
 	}
 	denyIdx := strings.Index(full, "(deny file-write*")
-	fileIdx := strings.Index(full, "(literal \""+fileGrant.ResolvedPath+"\")")
-	dirIdx := strings.Index(full, "(subpath \""+dirGrant.ResolvedPath+"\")")
+	// A write grant also opens reading, which the profile states earlier.
+	fileIdx := strings.LastIndex(full, "(literal \""+fileGrant.ResolvedPath+"\")")
+	dirIdx := strings.LastIndex(full, "(subpath \""+dirGrant.ResolvedPath+"\")")
 	if denyIdx < 0 || fileIdx <= denyIdx || dirIdx <= denyIdx {
 		t.Fatalf("full profile must emit protected write grants after denies (deny=%d file=%d dir=%d):\n%s", denyIdx, fileIdx, dirIdx, full)
 	}
