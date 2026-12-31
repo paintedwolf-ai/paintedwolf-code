@@ -47,6 +47,7 @@ var workerBranchReferences = []invariants.Invariant{{
 		{Call: "check", Finding: "violation", Key: "internal/workspace/branch_release.go:removeReleasedTree:permitsCopyRemoval", Reason: "checks before using a saved receipt"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_git.go:cleanupFailedPrepare:RemoveAllForceWritable", Reason: "withdraws a failed preparation"},
 		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/eagercopy_release.go:(*eagerViewState).settleRelease:RemoveAllForceWritable", Reason: "clears private runtime files only"},
+		{Call: "check", Finding: "violation", Key: "internal/layeredfs/adapter/tree_writer.go:(*TreeWriter).remove:RemoveAllForceWritable", Reason: "replaces one entry inside the copied tree that is being rebuilt"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/overlay_copy.go:(*JobMeta).markSnapshotCompleteWithClaim:ParentCheckpointIDs", Reason: "records the preparation that created this folder"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/job_meta.go:hasLayeredV2Fields:ParentCheckpointIDs", Reason: "identifies the record format"},
 		{Call: "check", Finding: "violation", Key: "internal/workspace/stacked_parent.go:JobMeta.checkedParents:ParentCheckpointIDs", Reason: "checks the record against the retained preparation"},
