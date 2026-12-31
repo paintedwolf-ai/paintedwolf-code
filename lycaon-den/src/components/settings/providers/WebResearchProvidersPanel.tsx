@@ -291,6 +291,8 @@ export function WebResearchProvidersPanel(props: Props) {
         err instanceof Error ? err.message : WEB_RESEARCH_SETTINGS_COPY.clearError,
       showInline: (m) => patchCard(meta.id, { error: m }),
       onSuccess: () => {
+        // Status reads that began before the removal still report the key as saved.
+        lastPublishedStatusSequence = ++statusSequence;
         invalidateCredentialTests(meta.id);
       },
       reload: () => refreshStatus(),
