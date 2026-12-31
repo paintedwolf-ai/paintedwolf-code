@@ -157,10 +157,19 @@ func TestDispatchAndSettleCrossClaimAndContextCancel(t *testing.T) {
 		},
 	}
 
-	runCrossClaim := func(t *testing.T, cancelFirst bool, j1Err error) (error, error) {
+	type callResult struct {
+		unit *orchestration.TopologyUnit
+		err  error
+	}
+
+	runCrossClaim := func(t *testing.T, cancelFirst bool, j1Err error) (callResult, callResult) {
 		t.Helper()
 		ctx1, cancel1 := context.WithCancel(ctx)
 		defer cancel1()
+
+		j0Result := api.WorkerResult{Status: "complete", Summary: "result-j0"}
+		j1Result := api.WorkerResult{Status: "complete", Summary: "result-j1"}
+		j2Result := api.WorkerResult{Status: "complete", Summary: "result-j2"}
 
 		j0Entered := make(chan struct{})
 		releaseJ0 := make(chan struct{})
@@ -168,6 +177,7 @@ func TestDispatchAndSettleCrossClaimAndContextCancel(t *testing.T) {
 		releaseJ1 := make(chan struct{})
 		var mu sync.Mutex
 		claims := []*api.WorkerTask{tasks.byID["j0"], tasks.byID["j1"], tasks.byID["j2"]}
+		completedResults := map[string]api.WorkerResult{}
 		q := &stubQueue{
 			claimNext: func(context.Context, worker.ClaimRequest) (*api.WorkerTask, error) {
 				mu.Lock()
@@ -176,7 +186,10 @@ func TestDispatchAndSettleCrossClaimAndContextCancel(t *testing.T) {
 				claims = claims[1:]
 				return next, nil
 			},
-			complete: func(_ context.Context, task *api.WorkerTask, _ api.WorkerResult) (bool, error) {
+			complete: func(_ context.Context, task *api.WorkerTask, res api.WorkerResult) (bool, error) {
+				mu.Lock()
+				completedResults[task.ID] = res
+				mu.Unlock()
 				switch task.ID {
 				case "j0":
 					close(j0Entered)
@@ -197,54 +210,88 @@ func TestDispatchAndSettleCrossClaimAndContextCancel(t *testing.T) {
 		s := acquireQueueSettler(q)
 		defer releaseQueueSettler(q, s)
 		s.mu.Lock()
-		s.pending["j0"] = &pendingSettlement{result: api.WorkerResult{Status: "complete"}, done: make(chan error, 1)}
+		s.pending["j0"] = &pendingSettlement{result: j0Result, done: make(chan error, 1)}
 		s.mu.Unlock()
 
-		err1 := make(chan error, 1)
-		err2 := make(chan error, 1)
+		res1 := make(chan callResult, 1)
+		res2 := make(chan callResult, 1)
 		go func() {
-			_, err := DispatchAndSettle(ctx1, topo, q, tasks, "b1", "u1", api.WorkerResult{Status: "complete"})
-			err1 <- err
+			unit, err := DispatchAndSettle(ctx1, topo, q, tasks, "b1", "u1", j1Result)
+			res1 <- callResult{unit: unit, err: err}
 		}()
 		<-j0Entered
 
 		go func() {
-			_, err := DispatchAndSettle(ctx, topo, q, tasks, "b1", "u2", api.WorkerResult{Status: "complete"})
-			err2 <- err
+			unit, err := DispatchAndSettle(ctx, topo, q, tasks, "b1", "u2", j2Result)
+			res2 <- callResult{unit: unit, err: err}
 		}()
 		<-j1Entered
 		close(releaseJ0)
 
+		var r1, r2 callResult
 		if cancelFirst {
 			cancel1()
-			e1 := <-err1
+			r1 = <-res1
 			close(releaseJ1)
-			return e1, <-err2
+			r2 = <-res2
+		} else {
+			close(releaseJ1)
+			r1 = <-res1
+			r2 = <-res2
 		}
-		close(releaseJ1)
-		return <-err1, <-err2
+
+		mu.Lock()
+		defer mu.Unlock()
+		for jobID, want := range map[string]api.WorkerResult{
+			"j0": j0Result,
+			"j1": j1Result,
+			"j2": j2Result,
+		} {
+			if got, ok := completedResults[jobID]; !ok || got != want {
+				t.Fatalf("completedResults[%q] = %+v (present=%v), want %+v", jobID, got, ok, want)
+			}
+		}
+		return r1, r2
 	}
 
 	t.Run("peer_settles_claimed_entry_successfully", func(t *testing.T) {
-		e1, e2 := runCrossClaim(t, false, nil)
-		testutil.FailErr(t, "u1", e1)
-		testutil.FailErr(t, "u2", e2)
+		r1, r2 := runCrossClaim(t, false, nil)
+		testutil.FailErr(t, "u1", r1.err)
+		testutil.FailErr(t, "u2", r2.err)
+		if r1.unit == nil || r1.unit.ID != "u1" {
+			t.Fatalf("u1 unit = %+v, want ID u1", r1.unit)
+		}
+		if r2.unit == nil || r2.unit.ID != "u2" {
+			t.Fatalf("u2 unit = %+v, want ID u2", r2.unit)
+		}
 	})
 
 	t.Run("peer_settles_claimed_entry_and_delivers_error", func(t *testing.T) {
 		boom := errors.New("settle failed")
-		e1, e2 := runCrossClaim(t, false, boom)
-		if !errors.Is(e1, boom) {
-			t.Fatalf("u1 err = %v, want %v", e1, boom)
+		r1, r2 := runCrossClaim(t, false, boom)
+		if !errors.Is(r1.err, boom) {
+			t.Fatalf("u1 err = %v, want %v", r1.err, boom)
 		}
-		testutil.FailErr(t, "u2", e2)
+		if r1.unit != nil {
+			t.Fatalf("u1 unit = %+v, want nil on error", r1.unit)
+		}
+		testutil.FailErr(t, "u2", r2.err)
+		if r2.unit == nil || r2.unit.ID != "u2" {
+			t.Fatalf("u2 unit = %+v, want ID u2", r2.unit)
+		}
 	})
 
 	t.Run("peer_settles_claimed_entry_and_caller_cancels", func(t *testing.T) {
-		e1, e2 := runCrossClaim(t, true, nil)
-		if !errors.Is(e1, context.Canceled) {
-			t.Fatalf("u1 err = %v, want context.Canceled", e1)
+		r1, r2 := runCrossClaim(t, true, nil)
+		if !errors.Is(r1.err, context.Canceled) {
+			t.Fatalf("u1 err = %v, want context.Canceled", r1.err)
 		}
-		testutil.FailErr(t, "u2", e2)
+		if r1.unit != nil {
+			t.Fatalf("u1 unit = %+v, want nil on cancel", r1.unit)
+		}
+		testutil.FailErr(t, "u2", r2.err)
+		if r2.unit == nil || r2.unit.ID != "u2" {
+			t.Fatalf("u2 unit = %+v, want ID u2", r2.unit)
+		}
 	})
 }
