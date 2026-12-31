@@ -128,10 +128,10 @@ func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
 			testutil.FailErr(t, "end the run", err)
 		}}
 	}, worker.TaskToolDeps{
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
+		Workflow: receiptWorkflowBind(func(_ context.Context, _ tools.ToolContext, id string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run", "execute", id
 			return nil
-		},
+		}),
 	})
 	tctx := toolContext("parent-1", dir)
 	tctx.Identity.ToolCallID = "call"
@@ -348,4 +348,14 @@ func TestRefusedStartLeavesNothing(t *testing.T) {
 	if got := counts(); got != [2]int{1, 1} {
 		t.Fatalf("workers and jobs after the start = %v", got)
 	}
+}
+
+type receiptWorkflowBind func(ctx context.Context, tctx tools.ToolContext, id string, task *api.WorkerTask) error
+
+func (f receiptWorkflowBind) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, id string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, f(ctx, tctx, id, task)
+}
+
+func (receiptWorkflowBind) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return nil
 }

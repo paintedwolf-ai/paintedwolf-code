@@ -47,7 +47,7 @@ func (p *programHost) startsWorkers(t *testing.T, program string, request wire.C
 
 func (s *commandProgramSession) orientCoordinator(t *testing.T, request wire.CreateSessionRequest) {
 	t.Helper()
-	testutil.FailErr(t, "set agent type", s.h.Sessions.Manager.Chats.SetAgentType(t.Context(), s.session, orchestration.ProfileCoordinator))
+	s.h.SetAgentType(t, s.session, orchestration.ProfileCoordinator)
 	// An Ask session has no workflow to hold a plan or an orientation.
 	if request.Mode == nil {
 		s.h.SeedProgress(t, t.Context(), s.session)

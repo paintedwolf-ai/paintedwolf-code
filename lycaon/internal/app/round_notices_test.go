@@ -87,7 +87,9 @@ func (h *roundHost) Stream(ctx context.Context, req modelcall.CompletionRequest)
 
 type listedTools []tools.ToolMeta
 
-func (l listedTools) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta { return l }
+func (l listedTools) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return l, nil
+}
 
 func (listedTools) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil
@@ -152,8 +154,8 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
 		},
 		Nudges: deps,
-		Control: promptloop.ControlDeps{WorkerGracefulCancelPending: func(context.Context, *api.Session) (string, bool) {
-			return "interrupted", h.calls >= h.limit
+		Control: promptloop.ControlDeps{WorkerGracefulCancelPending: func(context.Context, *api.Session) (string, bool, error) {
+			return "interrupted", h.calls >= h.limit, nil
 		}},
 	})
 	return h
