@@ -88,3 +88,18 @@ x-paintedwolf-scenarios:
   - /Users/person/.ssh/known_hosts
   - '`capability_request.socket_paths`'
   - '{{paintedwolf-socket:/tmp/agent.sock}}'
+- id: running_job
+  vars:
+    tool: command
+    tool_args: {}
+    process_running: true
+    live_command_handles:
+    - command-1
+    refused_read_paths:
+    - /Users/person/.ssh/known_hosts
+    refused_read_grants:
+    - /Users/person/.ssh/known_hosts
+    ordinary_write_paths:
+    - /Users/person/.colima/default/colima.yaml
+    ordinary_write_grants:
+    - /Users/person/.colima/default

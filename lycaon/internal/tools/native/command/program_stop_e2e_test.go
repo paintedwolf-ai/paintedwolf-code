@@ -132,6 +132,7 @@ func TestProgramStopWinsAdmissionAndAllowsSubsequentCommand(t *testing.T) {
 					t.Fatalf("user stop ack = %+v", res)
 				}
 			} else {
+				f.Runtime.Evaluate = commandprogram.Evaluate
 				killJob(t, f, running.Handle)
 			}
 

@@ -217,7 +217,7 @@ func NarrowProfilesForPosture(
 	}
 	out := slices.Clone(profiles)
 	for i := range out {
-		out[i].CommandEffects &= allowed
+		out[i].CommandEffects = out[i].CommandEffects.RestrictClasses(allowed)
 	}
 	return out, nil
 }

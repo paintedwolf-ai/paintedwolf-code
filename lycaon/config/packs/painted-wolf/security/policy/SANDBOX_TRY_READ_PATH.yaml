@@ -51,3 +51,11 @@ x-paintedwolf-scenarios:
     expect_contains:
       - /Users/person/.ssh/known_hosts
       - Optional SSH client config and default key probes
+  - id: running_job
+    vars:
+      tool: command
+      tool_args: {}
+      process_running: true
+      live_command_handles: [command-1]
+      refused_read_paths: [/Users/person/.ssh/known_hosts]
+      refused_read_grants: [/Users/person/.ssh/known_hosts]

@@ -25,6 +25,7 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       process_running: true
+      live_command_handles: [command-1]
       can_command_output: true
       unsandboxed_refusals:
         - network-bind /Users/person/.colima/_lima/_networks/user-v2/user-v2_fd.sock (limactl)

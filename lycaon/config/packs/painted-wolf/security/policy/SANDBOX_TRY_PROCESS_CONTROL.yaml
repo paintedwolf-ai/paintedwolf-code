@@ -29,3 +29,11 @@ x-paintedwolf-scenarios:
       refused_signals:
         - signal (kill)
       tool_args: {}
+  - id: running_job
+    vars:
+      tool: command
+      tool_args: {}
+      process_running: true
+      live_command_handles: [command-1]
+      refused_signals:
+        - signal (kill)

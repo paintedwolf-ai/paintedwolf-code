@@ -32,3 +32,11 @@ x-paintedwolf-scenarios:
       refused_terminal_read_paths: [/state/store.db]
       refused_terminal_write_paths: []
       scratch_available: false
+  - id: running_job
+    vars:
+      tool: command
+      process_running: true
+      live_command_handles: [command-1]
+      refused_terminal_read_paths: [/state/store.db]
+      refused_terminal_write_paths: []
+      scratch_available: false

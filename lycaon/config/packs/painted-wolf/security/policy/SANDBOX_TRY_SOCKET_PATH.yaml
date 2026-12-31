@@ -68,3 +68,12 @@ x-paintedwolf-scenarios:
     expect_contains:
       - '`capability_request.socket_paths`'
       - binds `SSH_AUTH_SOCK` automatically for native `git`
+  - id: running_job
+    vars:
+      tool: command
+      tool_args: {}
+      process_running: true
+      live_command_handles: [command-1]
+      refused_socket_paths:
+        - /tmp/agent.sock
+      supports_socket_paths: true
