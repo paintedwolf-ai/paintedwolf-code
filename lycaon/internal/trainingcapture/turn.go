@@ -83,7 +83,7 @@ type Turn struct {
 	record   Record
 	records  []Record
 	wire     *modelcall.WireCapture
-	raw      *response
+	raw      *observedResponse
 	policy   Policy
 }
 
@@ -126,6 +126,19 @@ type Record struct {
 type response struct {
 	Content string         `json:"content"`
 	Calls   []api.ToolCall `json:"tool_calls"`
+}
+
+// observedCall snapshots one raw tool call at Observe time so later in-place
+// mutations to call.Args cannot hide host changes.
+type observedCall struct {
+	id      string
+	key     string
+	argless bool
+}
+
+type observedResponse struct {
+	content string
+	calls   []observedCall
 }
 
 // config is the opt-in collection: a private absolute directory, an epoch, and
@@ -202,8 +215,15 @@ func Observe(ctx context.Context, completion *modelcall.Completion, failed bool,
 		t.record.Reason = "unsupported_response"
 		return
 	}
-	raw := response{Content: completion.Content, Calls: append([]api.ToolCall{}, completion.ToolCalls...)}
-	t.raw = &raw
+	calls := make([]observedCall, len(completion.ToolCalls))
+	for i, call := range completion.ToolCalls {
+		calls[i] = observedCall{
+			id:      call.ID,
+			key:     callKey(call),
+			argless: len(call.Args) == 0 && !call.ArgsTruncated && !call.ArgsMalformed,
+		}
+	}
+	t.raw = &observedResponse{content: completion.Content, calls: calls}
 }
 
 // Settled records the training input and target once the host settled the
@@ -263,24 +283,40 @@ func Settled(ctx context.Context, output string, message api.Message) {
 
 // compareResponses separates host normalizations from changes to emitted text,
 // tool names, or arguments. Settled calls must appear, in order, among the raw
-// calls; presentation fields the host adds are not part of what a student emits.
-func compareResponses(raw, settled response) (normalized, modified []string) {
-	if raw.Content != settled.Content {
+// calls, and any dropped raw call must be either a duplicate of a settled call
+// or an argument-less call; presentation fields the host adds are not part of
+// what a student emits.
+func compareResponses(raw observedResponse, settled response) (normalized, modified []string) {
+	if raw.content != settled.Content {
 		modified = append(modified, "content")
+	}
+	settledKeys := make(map[string]bool, len(settled.Calls))
+	for _, call := range settled.Calls {
+		settledKeys[callKey(call)] = true
 	}
 	next, idsChanged := 0, false
 	for _, call := range settled.Calls {
 		key := callKey(call)
-		for next < len(raw.Calls) && callKey(raw.Calls[next]) != key {
+		for next < len(raw.calls) && raw.calls[next].key != key {
+			skipped := raw.calls[next]
+			if !skipped.argless && !settledKeys[skipped.key] {
+				return normalized, append(modified, "tool_calls")
+			}
 			next++
 		}
-		if next == len(raw.Calls) {
+		if next == len(raw.calls) {
 			return normalized, append(modified, "tool_calls")
 		}
-		idsChanged = idsChanged || raw.Calls[next].ID != call.ID
+		idsChanged = idsChanged || raw.calls[next].id != call.ID
 		next++
 	}
-	if len(settled.Calls) < len(raw.Calls) {
+	for ; next < len(raw.calls); next++ {
+		skipped := raw.calls[next]
+		if !skipped.argless && !settledKeys[skipped.key] {
+			return normalized, append(modified, "tool_calls")
+		}
+	}
+	if len(settled.Calls) < len(raw.calls) {
 		normalized = append(normalized, "dropped_calls")
 	}
 	if idsChanged {
