@@ -326,4 +326,49 @@ describe("CostSourcesPanel", () => {
     await waitFor(() => expect(store.state.pricing?.sources.find((s) => s.enabled)?.id).toBe("litellm"));
     expect(store.state.error).toBe("refresh failed in between");
   });
+
+  it("keeps a feed refresh failure when a later choice saves", async () => {
+    const client = mockClient({
+      refreshPricingSource: vi.fn().mockRejectedValue(new Error("feed unreachable")),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+    fireEvent.click(getByTestId("cost-source-refresh-models-dev"));
+    await waitFor(() => expect(store.state.error).toContain("feed unreachable"));
+
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.state.error).toContain("feed unreachable");
+  });
+
+  it.each(["saves", "fails"])("keeps the refreshed feed status when a choice made meanwhile %s", async (outcome) => {
+    let answerRefresh!: () => void;
+    let host = trackingOn;
+    const refreshed = { ...basePricing.available_sources[0]!, status: "ok" as const, model_count: 3 };
+    const client = mockClient({
+      refreshPricingSource: vi.fn(() => new Promise((resolve) => {
+        answerRefresh = () => {
+          host = { ...host, available_sources: [refreshed, host.available_sources[1]!] };
+          resolve(refreshed);
+        };
+      })),
+      updatePricingSettings: vi.fn(async (body: SettingsPricing) => {
+        if (outcome === "fails") throw new Error("save failed");
+        host = { ...host, ...body } as SettingsPricingResponse;
+        return structuredClone(host);
+      }),
+    });
+    const { getByTestId, store } = renderPanel(trackingOn, client);
+    fireEvent.click(getByTestId("cost-source-refresh-models-dev"));
+    await waitFor(() => expect(client.refreshPricingSource).toHaveBeenCalledTimes(1));
+    fireEvent.click(getByTestId("cost-source-select-litellm"));
+    answerRefresh();
+
+    await waitFor(() => expect(client.updatePricingSettings).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pricing = store.state.pricing;
+    expect(pricing?.available_sources.find((s) => s.id === "models-dev")?.status).toBe("ok");
+    expect(pricing?.sources.find((s) => s.enabled)?.id)
+      .toBe(outcome === "saves" ? "litellm" : "models-dev");
+  });
 });

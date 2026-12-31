@@ -50,7 +50,9 @@ type PricingSaveState = {
   saveOp: LatestOperation;
   pendingSaves: number;
   confirmed: SettingsPricingResponse | undefined;
+  /** Errors shown by a choice and by a feed refresh; each operation clears only its own. */
   lastError: string | undefined;
+  refreshError: string | undefined;
 };
 
 const pricingSaveStates = new WeakMap<SettingsStore, PricingSaveState>();
@@ -64,6 +66,7 @@ function pricingSaveStateFor(store: SettingsStore): PricingSaveState {
       pendingSaves: 0,
       confirmed: undefined,
       lastError: undefined,
+      refreshError: undefined,
     };
     pricingSaveStates.set(store, state);
   }
@@ -90,14 +93,14 @@ export function CostSourcesPanel(props: Props) {
 
   const pricing = () => props.settingsStore.state.pricing;
 
-  const clearOwnError = (saveState: PricingSaveState) => {
+  const clearOwnError = (saveState: PricingSaveState, owner: "lastError" | "refreshError") => {
     if (
-      saveState.lastError !== undefined &&
-      props.settingsStore.state.error === saveState.lastError
+      saveState[owner] !== undefined &&
+      props.settingsStore.state.error === saveState[owner]
     ) {
       props.settingsStore.actions.setError(undefined);
     }
-    saveState.lastError = undefined;
+    saveState[owner] = undefined;
   };
 
   const save = (next: SettingsPricing) => {
@@ -109,7 +112,7 @@ export function CostSourcesPanel(props: Props) {
     saveState.pendingSaves++;
     const token = saveState.saveOp.begin();
     setNeedsSource(false);
-    clearOwnError(saveState);
+    clearOwnError(saveState, "lastError");
     props.settingsStore.actions.setPricing(withPendingPricing(cur, next));
     saveState.saves = saveState.saves.then(async () => {
       await writer.run({
@@ -120,7 +123,7 @@ export function CostSourcesPanel(props: Props) {
           saveState.confirmed = structuredClone(updated);
           if (token.isCurrent()) {
             props.settingsStore.actions.setPricing(updated);
-            clearOwnError(saveState);
+            clearOwnError(saveState, "lastError");
           }
         },
         onError: () => {
@@ -158,25 +161,34 @@ export function CostSourcesPanel(props: Props) {
   };
 
   const onRefresh = async (id: string) => {
-    setRefreshingId(id);
-    props.settingsStore.actions.setError(undefined);
-    await writer.run({
-      setting: "Pricing source refresh",
-      write: ({ client: c }) => c.refreshPricingSource(id),
-      onSuccess: (meta) => {
-        const cur = pricing();
-        if (!cur) return;
-        props.settingsStore.actions.setPricing({
-          ...cur,
-          available_sources: cur.available_sources.map((s) =>
-            s.id === id ? meta : s,
-          ),
-        });
-      },
-      onFinally: () => {
-        setRefreshingId(undefined);
-      },
+    const saveState = pricingSaveStateFor(props.settingsStore);
+    const withMeta = (base: SettingsPricingResponse, meta: PricingSourceMeta) => ({
+      ...base,
+      available_sources: base.available_sources.map((s) => (s.id === id ? meta : s)),
     });
+    setRefreshingId(id);
+    clearOwnError(saveState, "refreshError");
+    // Refreshes and choices answer with the same source rows, so they run in one order.
+    saveState.saves = saveState.saves.then(async () => {
+      await writer.run({
+        setting: "Pricing source refresh",
+        write: ({ client: c }) => c.refreshPricingSource(id),
+        showInline: (m) => {
+          saveState.refreshError = m;
+          props.settingsStore.actions.setError(m);
+        },
+        onSuccess: (meta) => {
+          // A later choice that fails goes back to the confirmed state; keep the new row there too.
+          if (saveState.confirmed) saveState.confirmed = withMeta(saveState.confirmed, meta);
+          const cur = pricing();
+          if (cur) props.settingsStore.actions.setPricing(withMeta(snapshot(cur), meta));
+        },
+        onFinally: () => {
+          setRefreshingId((cur) => (cur === id ? undefined : cur));
+        },
+      });
+    });
+    await saveState.saves;
   };
 
   return (
