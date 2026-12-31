@@ -86,12 +86,13 @@ func TestDamagedCurrentFormatViewRejectedForCanonicalRebuild(t *testing.T) {
 
 type failOpeningMessageDBTX struct {
 	db.DBTX
-	closed db.DBTX
 }
 
 func (f failOpeningMessageDBTX) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	if strings.Contains(query, "FROM session_source_turns WHERE session_id = ? AND turn = ?") {
-		return f.closed.QueryRowContext(ctx, query, args...)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		ctx = cancelled
 	}
 	return f.DBTX.QueryRowContext(ctx, query, args...)
 }
@@ -106,12 +107,9 @@ func TestReadCurrentIntentRowTxPropagatesOpeningMessageQueryError(t *testing.T) 
 	testutil.FailErr(t, "append user message", st.Transcript.AppendMessages(t.Context(), sess.ID,
 		api.Message{ID: "msg-user-1", Role: api.MessageRoleUser, Content: "hello"}))
 
-	closed := testdbfixture.Open(t, "closed.db")
-	testutil.FailErr(t, "close db", closed.Close())
-
-	qtx := db.New(failOpeningMessageDBTX{DBTX: database, closed: closed})
+	qtx := db.New(failOpeningMessageDBTX{DBTX: database})
 	msg, err := readCurrentIntentRowTx(t.Context(), qtx, sess.ID, nil)
-	if !errors.Is(err, sql.ErrConnDone) || msg != nil {
-		t.Fatalf("readCurrentIntentRowTx = (%+v, %v), want (nil, sql.ErrConnDone)", msg, err)
+	if !errors.Is(err, context.Canceled) || msg != nil {
+		t.Fatalf("readCurrentIntentRowTx = (%+v, %v), want (nil, context.Canceled)", msg, err)
 	}
 }
