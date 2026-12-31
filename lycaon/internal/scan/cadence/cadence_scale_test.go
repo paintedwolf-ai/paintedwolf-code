@@ -4,10 +4,10 @@ package cadence
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,8 +49,9 @@ func TestCadenceDispatchRequeuesWhenCallerDeadlineExpires(t *testing.T) {
 		return coord.waited > 0
 	})
 	close(ctx.expired)
-	if err := <-done; !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("attach error = %v, want context.DeadlineExceeded", err)
+	// The dispatch report carries its causes as text.
+	if err := <-done; err == nil || !strings.Contains(err.Error(), context.DeadlineExceeded.Error()) {
+		t.Fatalf("attach error = %v, want %v", err, context.DeadlineExceeded)
 	}
 	canonical, err := scanbase.CanonicalPath(dir)
 	testutil.FailErr(t, "CanonicalPath", err)
