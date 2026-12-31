@@ -24,6 +24,7 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         rejected = replace(fixed, selector="fixture-false-reject")
         accepted = replace(fixed, selector="fixture-false-accept", is_fixed=False, expected_class="ungrounded",
                            base_seed="fixture-seed", instance_index=1, variation_or_mutation="fixture mutation")
+        skipped = replace(fixed, selector="fixture-unavailable", expected_class="unavailable", setup_commands=(), reply_text="")
         client = MagicMock()
         sidecar = MagicMock(store_db_path=self.root / "fixture-store.db")
         sidecar.__enter__.return_value = client
@@ -51,7 +52,7 @@ class GB04RunnerReceiptTests(unittest.TestCase):
         out = self.root / "sidecar"
         with (
             patch.object(sidecar_runner, "IsolatedSidecarProcess", return_value=sidecar),
-            patch.object(sidecar_runner, "build_sidecar_slot_plan", return_value=[fixed, rejected, accepted]),
+            patch.object(sidecar_runner, "build_sidecar_slot_plan", return_value=[skipped, fixed, rejected, accepted]),
             patch.object(sidecar_runner, "run_scripted_session", side_effect=settle),
         ):
             reply = sidecar_runner.run_gb04_sidecar(
@@ -59,11 +60,14 @@ class GB04RunnerReceiptTests(unittest.TestCase):
                 families=("R01",), poll_timeout=9, trace_friction=False,
             )
         self.assertEqual(submissions, ["one", "two", "three"])
-        self.assertEqual(reply["family_stats"], {"R01": {"total": 3, "passed": 1, "diverged": 2}})
-        self.assertEqual([slot["passed"] for slot in reply["slots"]], [True, False, False])
-        self.assertIn("d10_delta", reply["slots"][0])
-        self.assertNotIn("d10_delta", reply["slots"][2])
-        self.assertTrue(reply["slots"][1]["summary"]["refused"])
+        self.assertEqual(reply["family_stats"], {"R01": {"total": 4, "passed": 1, "diverged": 2, "unavailable": 1}})
+        self.assertEqual(reply["unavailable_slots"], ["fixture-unavailable"])
+        self.assertEqual(reply["observed_slot_count"], 3)
+        self.assertEqual(reply["slots"][0]["status"], "unavailable")
+        self.assertEqual([slot["passed"] for slot in reply["slots"]], [False, True, False, False])
+        self.assertIn("d10_delta", reply["slots"][1])
+        self.assertNotIn("d10_delta", reply["slots"][3])
+        self.assertTrue(reply["slots"][2]["summary"]["refused"])
         divergences = [json.loads(line) for line in (out / "gb04-sidecar-divergences.jsonl").read_text().splitlines()]
         self.assertEqual([(entry["selector"], entry["kind"]) for entry in divergences], [
             (rejected.selector, "false_reject"), (accepted.selector, "false_accept"),

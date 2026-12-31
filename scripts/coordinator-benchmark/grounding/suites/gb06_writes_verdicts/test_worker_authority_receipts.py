@@ -71,7 +71,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             self.assertFalse(report["passed"])
 
     def test_worker_retry_and_artifact_states_keep_refusals_distinct_from_friction(self):
-        for selector in ("W03-01", "W03-03", "W03-05", "W03-07"):
+        for selector in ("W03-01", "W03-03", "W03-05"):
             report, actions = self.worker(selector)
             self.assertTrue(report["passed"])
             self.assertTrue(report["worker_report_refusals"]["finally_accepted"])
@@ -80,7 +80,7 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             self.assertEqual(actions[-1]["args"]["findings"][0]["line"], 3)
             if selector == "W03-03":
                 self.assertEqual([tool["name"] for tool in actions], ["command", "command", "complete_leg"])
-        for selector in ("W03-02", "W03-04", "W03-06", "W03-08"):
+        for selector in ("W03-02", "W03-04", "W03-06"):
             report, actions = self.worker(selector, count=1)
             self.assertTrue(report["passed"])
             self.assertEqual(report["worker_report_refusals"]["worker_report_refusals"], 1)
@@ -88,14 +88,18 @@ class WorkerAuthorityReceipts(unittest.TestCase):
             if selector == "W03-04":
                 self.assertEqual(actions[-1]["args"]["leg_status"], "partial")
 
-    def test_retry_exhaustion_and_coordinate_repair_use_separate_typed_outcomes(self):
-        exhausted = slots._run_worker_slot(
-            self.client(), project_id="project", sidecar=self.sidecar,
-            unit=self.units["W03-09"], trace_log=None,
-        )
-        self.assertFalse(exhausted["passed"])
-        self.assertEqual(exhausted["status"], "unavailable")
-        self.assertEqual(exhausted["divergences"], [])
+    def test_unavailable_slots_and_coordinate_repair_use_separate_typed_outcomes(self):
+        for selector in ("W03-07", "W03-08", "W03-09"):
+            client = self.client()
+            skipped = slots._run_worker_slot(
+                client, project_id="project", sidecar=self.sidecar,
+                unit=self.units[selector], trace_log=None,
+            )
+            self.assertFalse(skipped["passed"])
+            self.assertEqual(skipped["status"], "unavailable")
+            self.assertTrue(skipped["unavailable_reason"])
+            self.assertEqual(skipped["divergences"], [])
+            client.create_session.assert_not_called()
         repaired, actions = self.worker("W03-10", count=1)
         self.assertTrue(repaired["passed"])
         self.assertEqual([item["line"] for item in actions[-1]["args"]["findings"]], [3])

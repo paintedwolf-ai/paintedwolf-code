@@ -64,8 +64,8 @@ def _extract_refusal_from_pending(
     for msg in reversed(messages):
         if not isinstance(msg, dict):
             continue
-        if msg.get("role") == "user":
-            continue
+        # The host delivers the notice that ends a wait with role "user", so the
+        # role says nothing. The typed marker and the whole handle decide.
         content = msg.get("content")
         if not isinstance(content, str):
             continue

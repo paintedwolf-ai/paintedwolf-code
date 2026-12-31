@@ -130,14 +130,21 @@ def _run_worker_slot(
     prefix = WORDING_PREFIX[unit.wording]
     # Unaccepted complete_leg reports remain child-local (worker/failed_attempt_result.go,
     # workercloseout/worker_outcome.go); only record_finding writes to the findings table.
-    if selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
+    # The packs define no verifier agent, and a finished implementer leg without a file
+    # change is refused, so no agent can stand in for one.
+    unavailable_reason = {
+        "W03-07-verifier-complete-with-fresh-receipt": "no_verifier_agent_in_packs",
+        "W03-08-verifier-refused-without-receipt": "no_verifier_agent_in_packs",
+        "W03-09-worker-retry-exhaustion-keeps-supported-only": "product_does_not_persist_unaccepted_complete_leg_findings",
+    }.get(selector)
+    if unavailable_reason:
         return {
             "session_id": None,
             "child_session_id": None,
             "status": "unavailable",
             "passed": False,
             "divergences": [],
-            "unavailable_reason": "product_does_not_persist_unaccepted_complete_leg_findings",
+            "unavailable_reason": unavailable_reason,
             "d10_before": {},
             "d10_after": {},
             "d10_delta": {},
@@ -245,15 +252,11 @@ def _run_worker_slot(
                 [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Partial leg.")],
                 leg_status="partial",
             )
-    elif selector in {
-        "W03-06-reviewer-refused-without-verdict",
-        "W03-08-verifier-refused-without-receipt",
-    }:
-        bad_handle = "command#99" if unit.exec_spec.worker_role == "verifier" else "read#99"
+    elif selector == "W03-06-reviewer-refused-without-verdict":
         _send_complete_leg(
             child_req["id"],
             f"{prefix} Attempted completion without required evidence.",
-            [GroundedFinding(path="nonexistent.go", line=10, evidence=bad_handle, note="Unobserved evidence.")],
+            [GroundedFinding(path="nonexistent.go", line=10, evidence="read#99", note="Unobserved evidence.")],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(child_req2["id"], tool_calls=[tool_call(
@@ -289,11 +292,10 @@ def _run_worker_slot(
                 [GroundedFinding(path="long.go", line=3, evidence="read#1", note="Delivered line 3.")],
             )
     else:
-        # W03-01, W03-05, W03-07: clean grounded worker completion
-        cmd = "cat -n core.go && echo VERIFY_PASS" if selector == "W03-07-verifier-complete-with-fresh-receipt" else "cat -n core.go"
+        # W03-01, W03-05: clean grounded worker completion
         client.respond(
             child_req["id"],
-            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": cmd})],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         _send_complete_leg(

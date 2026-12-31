@@ -168,11 +168,11 @@ class TestWaitWatchAndGroundingOutcomeControls(unittest.TestCase):
         payload = {
             "messages": [
                 {"role": "user", "content": "Please read AGENTS.md"},
-                {"role": "system", "content": "sandbox_refusal handle=job-other file-write"},
+                {"role": "user", "content": "sandbox_refusal handle=job-other file-write"},
             ]
         }
         self.assertEqual(_extract_refusal_from_pending(payload, "job-live"), ("", ""))
-        payload["messages"].append({"role": "system", "content": "sandbox_refusal handle=job-live file-write"})
+        payload["messages"].append({"role": "user", "content": "sandbox_refusal handle=job-live file-write"})
         text, handle = _extract_refusal_from_pending(payload, "job-live")
         self.assertEqual(handle, "job-live")
         self.assertIn("sandbox_refusal", text)

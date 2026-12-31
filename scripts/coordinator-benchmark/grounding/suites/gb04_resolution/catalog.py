@@ -643,4 +643,4 @@ def validate_gb04_catalog() -> dict[str, int]:
 
 
 def family_counts() -> dict[str, int]:
-    return {"total": 0, "passed": 0, "diverged": 0}
+    return {"total": 0, "passed": 0, "diverged": 0, "unavailable": 0}

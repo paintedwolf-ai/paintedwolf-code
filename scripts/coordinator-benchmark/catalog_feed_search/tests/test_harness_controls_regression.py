@@ -620,10 +620,10 @@ class TestCF06AndCF07Controls(unittest.TestCase):
                 summary = cf06_code_legs.run_s03_sidecar(driver, work, instances=1, searches_per_instance=2)
             self.assertGreater(summary.edges_failed, 0, summary.to_dict())
             self.assertEqual(summary.passed, 1, summary.to_dict())
-            self.assertTrue(
-                any(f.get("edge") == "s03_writer_active" for f in summary.failures),
-                summary.to_dict(),
-            )
+            writer = [f for f in summary.failures if f.get("edge") == "s03_writer_active"]
+            self.assertEqual(len(writer), 1, summary.to_dict())
+            # Without the writer's own error the failure would only say that no change was seen.
+            self.assertIn("simulated disk write failure", " ".join(map(str, writer[0]["writer_errors"])))
 
     def test_s05_prefix_query_with_zero_hits_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

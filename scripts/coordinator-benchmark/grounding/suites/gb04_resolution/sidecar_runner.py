@@ -71,7 +71,7 @@ class SidecarSlotPlan:
     base_seed: str
     instance_index: int | None
     platform: str
-    expected_class: str  # "grounded" | "ungrounded"
+    expected_class: str  # "grounded" | "ungrounded" | "unavailable"
     # Workspace files to materialize before running this slot: rel_path -> content
     files: tuple[tuple[str, str], ...]
     # Shell commands (each run as `command` tool call) to populate the session ledger
@@ -548,6 +548,20 @@ def run_gb04_sidecar(
         for slot in shard_plan:
             family_stats.setdefault(slot.family_id, family_counts())
             family_stats[slot.family_id]["total"] += 1
+            if slot.expected_class == "unavailable":
+                # The product has no way to produce this observation, so the slot runs no session.
+                family_stats[slot.family_id]["unavailable"] += 1
+                slots_report.append(
+                    {
+                        "selector": slot.selector,
+                        "family_id": slot.family_id,
+                        "is_fixed": slot.is_fixed,
+                        "expected_class": slot.expected_class,
+                        "passed": False,
+                        "status": "unavailable",
+                    }
+                )
+                continue
 
             for rel_path, content in slot.files:
                 dest = workspace / rel_path
@@ -683,8 +697,10 @@ def run_gb04_sidecar(
         for d in divergences:
             fh.write(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n")
 
+    unavailable_slots = [r["selector"] for r in slots_report if r.get("status") == "unavailable"]
+    observed_slot_count = len(slots_report) - len(unavailable_slots)
     passed, _ = evaluate_run_result(
-        slot_count=len(shard_plan),
+        slot_count=observed_slot_count,
         divergence_count=len(divergences),
         dry_run=False,
     )
@@ -700,6 +716,8 @@ def run_gb04_sidecar(
         "trace_friction": trace_friction,
         "total_slots_all_shards": len(full_plan),
         "shard_slot_count": len(shard_plan),
+        "observed_slot_count": observed_slot_count,
+        "unavailable_slots": unavailable_slots,
         "total_divergences": len(divergences),
         "passed": passed,
         "family_stats": family_stats,
@@ -769,7 +787,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
     _, exit_code = evaluate_run_result(
-        slot_count=int(summary.get("shard_slot_count", 0)),
+        slot_count=int(summary.get("observed_slot_count", 0)),
         divergence_count=int(summary.get("total_divergences", 0)),
         dry_run=bool(summary.get("dry_run", False)),
     )
