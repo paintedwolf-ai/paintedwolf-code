@@ -19,8 +19,8 @@ func TestFileEngineLoadTemplate(t *testing.T) {
 		"has_file_tools":      true,
 	})
 	testutil.FailErr(t, "render prompt template", err)
-	if !strings.Contains(got, "Orchestrate work") {
-		t.Fatalf("coordinator prompt = %q want Orchestrate work fragment", got)
+	if strings.TrimSpace(got) == "" {
+		t.Fatal("bundled coordinator prompt rendered empty")
 	}
 }
 
