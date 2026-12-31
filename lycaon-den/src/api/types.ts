@@ -14806,6 +14806,8 @@ export interface components {
             extensions: components["schemas"]["ProjectRemovalExtension"][];
             /** @description Active background commands running in this project that removing the project will terminate. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
+            /** @description Whether the running background commands could be read. When unknown, background_processes is absent and commands may still be running. */
+            background_processes_state?: components["schemas"]["ProjectRemovalCheckState"];
         };
         ProjectRemovalRequest: {
             /** Format: uuid */

@@ -62,6 +62,14 @@ describe("project removal controller",()=>{
     expect(f.review).not.toHaveBeenCalled();
     expect(f.client.createProjectRemoval).toHaveBeenCalledWith("p", expect.objectContaining({ remove_extensions: [] }));
   });
+  it("still reviews confirmed bulk deletion when running commands could not be read", async () => {
+    const f = setup();
+    f.client.assessProjectRemoval.mockResolvedValueOnce({ ...assessment, extensions: [], background_processes_state: "unknown" });
+    f.review.mockResolvedValueOnce(null);
+    await f.remove("p", { confirmed: true });
+    expect(f.review).toHaveBeenCalledOnce();
+    expect(f.client.createProjectRemoval).not.toHaveBeenCalled();
+  });
   it("still reviews confirmed bulk deletion when extensions are present", async () => {
     const f = setup();
     f.review.mockResolvedValueOnce(["acme/one"]);

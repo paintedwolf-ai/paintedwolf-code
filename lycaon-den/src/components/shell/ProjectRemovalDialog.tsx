@@ -97,7 +97,9 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
     <Show when={props.review.pending()} keyed>{(request) => {
       const backgroundProcesses = () =>
         request.backgroundProcesses ?? request.assessment?.background_processes ?? [];
-      const backgroundUnknown = () => !request.backgroundProcesses && !request.assessment;
+      const backgroundUnknown = () => request.assessment
+        ? request.assessment.background_processes_state === PROJECT_REMOVAL_CHECK_STATE.UNKNOWN
+        : !request.backgroundProcesses;
       return (
       <ResidentPortal mount={document.body}>
         <div class="den-dialog-backdrop">
