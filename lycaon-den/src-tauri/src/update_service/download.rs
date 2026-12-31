@@ -624,18 +624,27 @@ mod tests {
     #[tokio::test]
     async fn download_retries_mid_stream_truncation_and_writes_atomic_artifact() {
         let dir = crate::test_support::TempDir::new("download-truncated-retry");
+        std::fs::write(dir.join("artifact"), b"previous-artifact").unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_server = hits.clone();
         let payload = vec![0xab; 1024];
         let payload_server = payload.clone();
+        let artifact_path = dir.join("artifact");
         let server = tokio::spawn(async move {
             for attempt in 1..=2 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 hits_server.fetch_add(1, Ordering::SeqCst);
                 let mut req = [0u8; 1024];
                 let _ = socket.read(&mut req).await;
+                if attempt == 2 {
+                    assert_eq!(
+                        std::fs::read(&artifact_path).unwrap(),
+                        b"previous-artifact",
+                        "truncated attempt must not overwrite existing artifact"
+                    );
+                }
                 let header = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     payload_server.len()
@@ -703,20 +712,31 @@ mod tests {
 
     #[tokio::test]
     async fn download_fails_fast_on_404_size_cap_and_cancellation() {
-        // HTTP 404 fails fast on attempt 1.
+        // HTTP 404 fails fast on attempt 1; the server stays listening and would
+        // return 200 OK on a second hit so any erroneous retry is observed.
         let dir = crate::test_support::TempDir::new("download-404");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_server = hits.clone();
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            if let Ok((mut socket, _)) = listener.accept().await {
-                hits_server.fetch_add(1, Ordering::SeqCst);
-                let mut req = [0u8; 1024];
-                let _ = socket.read(&mut req).await;
-                let _ = socket
-                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    .await;
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    accepted = listener.accept() => {
+                        let Ok((mut socket, _)) = accepted else { break };
+                        let attempt = hits_server.fetch_add(1, Ordering::SeqCst) + 1;
+                        let mut req = [0u8; 1024];
+                        let _ = socket.read(&mut req).await;
+                        let resp: &[u8] = if attempt == 1 {
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        } else {
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nartifact-ok"
+                        };
+                        let _ = socket.write_all(resp).await;
+                    }
+                }
             }
         });
         let err = download_artifact_with_policy(
@@ -729,26 +749,38 @@ mod tests {
         )
         .await
         .unwrap_err();
+        let _ = stop_tx.send(());
+        server.await.unwrap();
         assert_eq!(err.code, Failure::DownloadFailed);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert!(!dir.join("artifact").exists());
         assert_eq!(partial_count(&dir), 0);
-        server.await.unwrap();
 
-        // Size cap exceeded fails fast on attempt 1 and cleans up .partial.
+        // Size cap exceeded fails fast on attempt 1 and cleans up .partial; the
+        // server stays listening and would return a small 200 OK on a second hit.
         let dir = crate::test_support::TempDir::new("download-size-cap");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_server = hits.clone();
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(async move {
-            if let Ok((mut socket, _)) = listener.accept().await {
-                hits_server.fetch_add(1, Ordering::SeqCst);
-                let mut req = [0u8; 1024];
-                let _ = socket.read(&mut req).await;
-                let _ = socket
-                    .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n20\r\n0123456789abcdef0123456789abcdef\r\n0\r\n\r\n")
-                    .await;
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    accepted = listener.accept() => {
+                        let Ok((mut socket, _)) = accepted else { break };
+                        let attempt = hits_server.fetch_add(1, Ordering::SeqCst) + 1;
+                        let mut req = [0u8; 1024];
+                        let _ = socket.read(&mut req).await;
+                        let resp: &[u8] = if attempt == 1 {
+                            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n20\r\n0123456789abcdef0123456789abcdef\r\n0\r\n\r\n"
+                        } else {
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nsmall"
+                        };
+                        let _ = socket.write_all(resp).await;
+                    }
+                }
             }
         });
         let err = download_artifact_with_policy(
@@ -761,11 +793,12 @@ mod tests {
         )
         .await
         .unwrap_err();
+        let _ = stop_tx.send(());
+        server.await.unwrap();
         assert_eq!(err.code, Failure::InvalidRelease);
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         assert!(!dir.join("artifact").exists());
         assert_eq!(partial_count(&dir), 0);
-        server.await.unwrap();
 
         // Cancellation fails fast on attempt 1 and cleans up .partial.
         let dir = crate::test_support::TempDir::new("download-cancelled");
