@@ -150,6 +150,7 @@ func TestRecordFindingAppendUsesDelegationKeyNotOverlay(t *testing.T) {
 	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store))
 	tctx := findingContext(overlay)
 	tctx.Identity.SessionID = "child-a"
+	tctx.Identity.RootSessionID = delegationDir
 	tctx.Identity.WorkerJobID = "job-a"
 	_, err := reg.Run(context.Background(), "record_finding", map[string]any{
 		"summary": "peer-visible note",
