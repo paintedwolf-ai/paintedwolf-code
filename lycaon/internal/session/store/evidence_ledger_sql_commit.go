@@ -328,13 +328,14 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	if err := supersedePathsForRecord(ctx, qtx, sessionID, handle, rec, live); err != nil {
 		return "", content, err
 	}
+	var insertedRecs []evidence.Record
+	var secretMarkers []evidence.Record
 	inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, rec)
 	if err != nil {
 		return "", content, err
 	}
 	if inserted {
-		bumpUntrusted(s, sessionID, rec)
-		bumpSecretExposure(s, sessionID, rec)
+		insertedRecs = append(insertedRecs, rec)
 	}
 
 	for _, hrec := range highlightRecs {
@@ -343,8 +344,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			return "", content, err
 		}
 		if hin {
-			bumpUntrusted(s, sessionID, hrec)
-			bumpSecretExposure(s, sessionID, hrec)
+			insertedRecs = append(insertedRecs, hrec)
 		}
 	}
 	if tool == toolcontract.ToolRead {
@@ -354,7 +354,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 				return "", content, err
 			}
 			if inserted {
-				bumpSecretExposure(s, sessionID, marker)
+				secretMarkers = append(secretMarkers, marker)
 			}
 		}
 	}
@@ -367,6 +367,13 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 
 	if err := tx.Commit(); err != nil {
 		return "", content, err
+	}
+	for _, r := range insertedRecs {
+		bumpUntrusted(s, sessionID, r)
+		bumpSecretExposure(s, sessionID, r)
+	}
+	for _, marker := range secretMarkers {
+		bumpSecretExposure(s, sessionID, marker)
 	}
 	if artifactID != "" {
 		s.artifacts.EvidenceHandleBound(ctx, artifactID, handle)

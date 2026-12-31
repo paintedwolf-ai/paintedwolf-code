@@ -105,6 +105,16 @@ func TestCommitVisualEvidenceRollsBackWhenArtifactMissing(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	sessions.SetArtifactRecords(visual.NewRecords(sqlDB, eventoutbox.New(sqlDB, nil), visual.ArtifactProjection{}))
 
+	// Warm both in-memory trust caches before the failing commit so a premature
+	// bump before tx.Commit would poison the cached state.
+	untrustedBefore, err := sessions.Evidence.SessionUntrustedContentResult(ctx, sess.ID)
+	testutil.FailErr(t, "warm untrusted cache", err)
+	secretBefore, err := sessions.Evidence.SessionSecretExposure(ctx, sess.ID)
+	testutil.FailErr(t, "warm secret cache", err)
+	if untrustedBefore || secretBefore {
+		t.Fatalf("clean session had trust marks before commit: untrusted=%v secret=%v", untrustedBefore, secretBefore)
+	}
+
 	_, _, err = sessions.Evidence.CommitVisualEvidenceToolResult(ctx, sess.ID, t.TempDir(), "fetch_url",
 		map[string]any{"url": "https://example.org/a.png"}, `{"url":"https://example.org/a.png"}`, "00000000-0000-4000-8000-000000000000")
 	if err == nil {
@@ -114,5 +124,15 @@ func TestCommitVisualEvidenceRollsBackWhenArtifactMissing(t *testing.T) {
 	testutil.FailErr(t, "load ledger", err)
 	if len(ledger.Handles) != 0 {
 		t.Fatalf("ledger kept %d handles after a failed binding", len(ledger.Handles))
+	}
+	untrustedAfter, err := sessions.Evidence.SessionUntrustedContentResult(ctx, sess.ID)
+	testutil.FailErr(t, "read untrusted cache after rollback", err)
+	if untrustedAfter {
+		t.Fatal("rolled-back visual commit raised in-memory untrusted content mark")
+	}
+	secretAfter, err := sessions.Evidence.SessionSecretExposure(ctx, sess.ID)
+	testutil.FailErr(t, "read secret cache after rollback", err)
+	if secretAfter {
+		t.Fatal("rolled-back visual commit raised in-memory secret exposure mark")
 	}
 }
