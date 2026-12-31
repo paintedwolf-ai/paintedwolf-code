@@ -3,10 +3,11 @@ package testfixture
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -137,7 +138,12 @@ func (f *SourceLedger) SessionAuthoredPaths(_ context.Context, _, _, rootID stri
 func WriteFile(t *testing.T, dir, name, content string) (abs, sha string) {
 	t.Helper()
 	abs = filepath.Join(dir, name)
-	testutil.FailErr(t, "write fixture", os.WriteFile(abs, []byte(content), 0o644))
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: dir, Rel: name},
+		Source:   strings.NewReader(content),
+		Mode:     0o644,
+	})
+	testutil.FailErr(t, "write fixture", err)
 	return abs, textfile.SHA256([]byte(content))
 }
 
