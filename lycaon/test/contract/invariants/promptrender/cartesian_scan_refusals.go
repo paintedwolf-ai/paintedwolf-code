@@ -63,10 +63,14 @@ func namesScanRelation(text string) bool {
 func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
 	reached := map[string]bool{}
 	var faults []error
+	recipients := make([]oarproducers.RefusalRecipient, len(cells))
+	for i, cell := range cells {
+		recipients[i] = cell.RefusalRecipient()
+	}
 	for _, refusal := range scanRefusals() {
 		for _, tool := range append([]string{"command"}, refusal.tools...) {
 			queried := tool == "command"
-			for _, cell := range cells {
+			for i, cell := range cells {
 				if cell.Reach.Status(tool) != toolreach.Callable {
 					continue
 				}
@@ -76,7 +80,8 @@ func runScanRefusals(ctx context.Context, s *Stock, h *oarproducers.Harness, cel
 					cause := &scan.DrilldownReject{Code: refusal.code, Data: refusal.data}
 					rejection = projectpaths.DatabaseStop(shell.RecordsCoded, &shell.StatementError{Index: 1, Err: cause}, shell.Result{Status: 1})
 				}
-				obs := h.ObserveRejectedTool(ctx, cell, tool, nil, rejection)
+				rejectionID := fmt.Sprintf("scan/%s/%s", refusal.code, tool)
+				obs := h.ObserveRejectedToolOnce(ctx, cell, recipients[i], rejectionID, tool, nil, rejection)
 				label := fmt.Sprintf("scan/%s/%s/%s", refusal.code, tool, cell.Label)
 				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != refusal.code.String() || obs.Historical == "" {
 					faults = append(faults, fmt.Errorf("%s: the refusal lost its text: %+v", label, obs))

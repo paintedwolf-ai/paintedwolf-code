@@ -50,6 +50,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 		return err
 	}
 	for _, cell := range cells {
+		recipient := cell.RefusalRecipient()
 		for _, variant := range stops {
 			tools := []string{"command"}
 			if cell.IsBoundary && variant.command != "" {
@@ -107,7 +108,8 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 						}
 					}
 					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
-					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
+					rejectionID := fmt.Sprintf("database/%s/%+v/%t/%t", tool, variant, committed, canSave)
+					obs := h.ObserveRejectedToolOnce(ctx, cell, recipient, rejectionID, tool, args, rejection)
 					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
 					want := 0
 					if discoverable && !variant.revoked && !variant.fallback && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", visibleDatabase, variant.command) {
