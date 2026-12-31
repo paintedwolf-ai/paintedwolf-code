@@ -71,7 +71,10 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	if err := ensureInterruptedRoundDir(c, dir); err != nil {
 		return nil, err
 	}
-	id, existing := interruptedRecordLocked(dir, rec)
+	id, existing, err := interruptedRecordLocked(dir, rec)
+	if err != nil {
+		return nil, fmt.Errorf("recovery: read interrupted records of %s: %w", rec.ViewID, err)
+	}
 	if existing != nil {
 		return existing, nil
 	}
@@ -122,18 +125,21 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 }
 
 // interruptedRecordLocked returns the record that a retried salvage of the round's view already
-// finished, or the id of the next one. A record that cannot be read stays where it is and does not
-// stop the work from being kept again.
-func interruptedRecordLocked(dir string, rec InterruptedWorkingRecord) (string, *InterruptedWorkingRecord) {
+// finished, or the id of the next one. A record that cannot be decoded stays where it is and does
+// not stop the work from being kept again.
+func interruptedRecordLocked(dir string, rec InterruptedWorkingRecord) (string, *InterruptedWorkingRecord, error) {
 	base := "intr-" + escapeInterruptedSegment(rec.WorkerID) + "-" + escapeInterruptedSegment(rec.ViewID)
 	id := base
 	for n := 2; ; n++ {
 		existing, ok, err := loadInterruptedRecordLocked(dir, id)
+		if err != nil && !errors.Is(err, ErrCorruptRecoveryMetadata) && !errors.Is(err, ErrUnsupportedFormatVersion) {
+			return "", nil, err
+		}
 		if err == nil && !ok {
-			return id, nil
+			return id, nil, nil
 		}
 		if err == nil && existing.ID == id && existing.QuarantineDir == filepath.Join(dir, id) && existing.WorkerID == rec.WorkerID && existing.RoundID == rec.RoundID && existing.ViewID == rec.ViewID {
-			return id, existing
+			return id, existing, nil
 		}
 		id = fmt.Sprintf("%s.%d", base, n)
 	}
