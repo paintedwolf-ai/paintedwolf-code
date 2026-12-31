@@ -275,13 +275,18 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 }
 
 // RoundRunning reports whether a job's round is still running, which keeps
-// its round notices actionable.
-func (m *Results) RoundRunning(jobID string) bool {
+// its round notices actionable. A failed read counts as running, so a notice is
+// dropped only when the job is known to have stopped.
+func (m *Results) RoundRunning(ctx context.Context, jobID string) bool {
 	jobID = strings.TrimSpace(jobID)
 	if m == nil || m.tasks == nil || jobID == "" {
 		return true
 	}
-	task, ok := m.tasks.Get(jobID)
+	task, ok, err := m.tasks.ReadTask(ctx, jobID)
+	if err != nil {
+		slog.WarnContext(ctx, "read worker for round notice", "job_id", jobID, "error", err)
+		return true
+	}
 	if !ok || task == nil {
 		return false
 	}

@@ -151,3 +151,30 @@ func TestSummariesAppendDecisionIdentityBindsToOriginatingAttempt(t *testing.T) 
 		t.Fatal("expected error when needs_decision SummaryInput omits originating Attempt")
 	}
 }
+
+func (s stubTaskLookup) Get(string) (*api.WorkerTask, bool) {
+	return s.task, s.task != nil && s.err == nil
+}
+
+func TestRoundRunningDropsNoticesOnlyForStoppedRounds(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		tasks stubTaskLookup
+		want  bool
+	}{
+		{"running", stubTaskLookup{task: &api.WorkerTask{Status: api.WorkerStatusRunning}}, true},
+		{"finished", stubTaskLookup{task: &api.WorkerTask{Status: api.WorkerStatusComplete}}, false},
+		{"no such job", stubTaskLookup{}, false},
+		{"read failed", stubTaskLookup{err: errors.New("database is locked")}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			results := NewResults(ResultPorts{Tasks: tc.tasks})
+			if got := results.RoundRunning(t.Context(), "job-1"); got != tc.want {
+				t.Fatalf("RoundRunning = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
