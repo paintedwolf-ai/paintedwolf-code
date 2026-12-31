@@ -19,6 +19,8 @@ QUALIFICATION = "qualification.yml"
 # Go's system and architecture on each runner image, and the name GitHub gives the system there.
 RUNNERS = {"macos": ("darwin", "arm64", "macOS"), "ubuntu-24.04-arm": ("linux", "arm64", "Linux"),
            "ubuntu": ("linux", "amd64", "Linux"), "windows": ("windows", "amd64", "Windows")}
+# GitHub gives every step this variable; no workflow file states it.
+PROVIDED = {"GITHUB_ACTIONS": "true"}
 # A shell expansion, or an element a list literal computes; regex anchors stay literal.
 DYNAMIC = re.compile(r"\$[{(A-Za-z_]")
 # The bundled-scanner wrapper exports its variables inside the stage, after the scheduler's environment filter.
@@ -270,7 +272,7 @@ def lane_environments(workflows):
             known = environments.setdefault(row["lane"], [])
             if values.runs(job) is False or values.runs(takers[0]) is False:
                 continue
-            assigned = {}
+            assigned = dict(PROVIDED)
             for source in (document, job, takers[0]):
                 assigned.update(values.environment(source))
             environment = execution_environment(assigned)
@@ -351,7 +353,7 @@ def workflow_runs(workflows, module, taskfile):
                 if "./task " not in str(step.get("run", "")) or values.runs(step) is False:
                     continue
                 for assignments, names, cli in task_invocations(str(step.get("run", ""))):
-                    environment = {}
+                    environment = dict(PROVIDED)
                     for source in (document, job, step, {"env": assignments}):
                         environment.update(values.environment(source))
                     environment = execution_environment(environment)

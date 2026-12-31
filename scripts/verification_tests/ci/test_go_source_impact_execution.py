@@ -207,6 +207,10 @@ class QueueScopeTests(unittest.TestCase):
                          ["./internal/confine"])
         self.assertEqual(impact.buildable([], ["integration"]), [])
 
+    def test_a_vendored_module_package_is_buildable_under_its_import_path(self):
+        self.assertEqual(impact.buildable(["github.com/itchyny/gojq", "./internal/confine"], []),
+                         ["github.com/itchyny/gojq", "./internal/confine"])
+
     def test_changed_packages_are_the_edited_go_source_without_the_database_or_deleted_packages(self):
         scope = {"paths": ["lycaon/internal/confine/seatbelt_darwin.go", "lycaon/internal/confine/testdata/x.json",
                            "lycaon/internal/archlint/analyzers/testdata/src/copies/copies.go",
