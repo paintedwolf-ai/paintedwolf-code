@@ -301,8 +301,16 @@ describe("ScannersSettingsPanel", () => {
     );
   });
 
-  it("swaps an already-added tool without adding it twice", async () => {
-    const client = mockClient();
+  it("swaps an already-added tool without adding it twice, and shows the saved choice", async () => {
+    const swapped = {
+      ...catalog,
+      scanners: catalog.scanners.map((s) =>
+        s.id === "trivy_sca" ? { ...s, enabled: true } : s.id === "lycaon-sca" ? { ...s, enabled: false } : s),
+    };
+    const client = mockClient({
+      listScanners: vi.fn().mockResolvedValueOnce(catalog).mockResolvedValue(swapped),
+      replaceScannerSlot: vi.fn().mockResolvedValue(swapped),
+    });
     const { getByTestId } = render(() => (
       <ScannersSettingsPanel client={client as never} />
     ));
@@ -318,6 +326,7 @@ describe("ScannersSettingsPanel", () => {
       expect(client.replaceScannerSlot).toHaveBeenCalledWith("sca", "trivy_sca");
     });
     expect(client.createScanner).not.toHaveBeenCalled();
+    await waitFor(() => expect(getByTestId("scanners-selected-sca").textContent).toBe("Trivy — dependencies"));
   });
 
   it("cannot choose a tool that is not installed, and shows how to get it", async () => {
