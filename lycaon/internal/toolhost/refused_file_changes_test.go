@@ -200,6 +200,9 @@ func (a realEditorAdapterRefusal) ApplyAgentEdits(context.Context, string, []too
 func (a realEditorAdapterRefusal) DocumentRevisions(ctx context.Context, projectID string) (map[string]int64, error) {
 	return a.service.DocumentRevisions(ctx, projectID)
 }
+func (a realEditorAdapterRefusal) FirstTextSince(ctx context.Context, projectID, documentID string, since int64, toolCallID string) (int64, bool, error) {
+	return a.service.FirstTextSince(ctx, projectID, documentID, since, toolCallID)
+}
 func (a realEditorAdapterRefusal) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, recursive bool, fn func(tools.EditorDocumentState) error) error {
 	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, recursive, func(d editordoc.DocumentPathState) error {
 		return fn(tools.EditorDocumentState{
@@ -396,14 +399,20 @@ func refusalProducers() []refusalProducer {
 			name: "python_write",
 			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
 				roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: f.dir}}
-				bridge := toolhost.NewEditorDocumentsBridge(f.tc)
+				bridge := toolhost.NewEditorDocumentsBridge(f.t.Context(), f.tc, roots)
 				door := native.NewPythonMutationDoor(f.tc, roots)
 				store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 				base := pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("commit-v2\n"))}
 				if openDoc != nil {
 					capDraft, _, err := bridge.CaptureDraft(f.t.Context(), "r1", "", "protected.txt")
 					testutil.FailErr(f.t, "capture draft", err)
-					base = pythondocuments.RevisionFromEditorDraft("r1", "", capDraft)
+					base = pythondocuments.DocumentRevision{
+						RootID:     "r1",
+						DocumentID: capDraft.DocumentID,
+						Version:    capDraft.Revision,
+						DiskSHA256: capDraft.BaseSHA256,
+						Absent:     capDraft.Absent,
+					}
 				}
 				_, err := store.PublishWrite(f.t.Context(), pythondocuments.PublishWriteRequest{
 					Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "protected.txt"},
@@ -417,17 +426,23 @@ func refusalProducers() []refusalProducer {
 			name: "python_move",
 			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
 				roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: f.dir}}
-				bridge := toolhost.NewEditorDocumentsBridge(f.tc)
+				bridge := toolhost.NewEditorDocumentsBridge(f.t.Context(), f.tc, roots)
 				door := native.NewPythonMutationDoor(f.tc, roots)
 				store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
 				srcSHA := pythondocuments.SHA256Hex([]byte("source-bytes\n"))
-				srcBase := pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "disk:" + srcSHA, DiskSHA256: srcSHA}
+				srcBase := pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: srcSHA}
 				dstSHA := pythondocuments.SHA256Hex([]byte("commit-v2\n"))
-				dstBase := pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "disk:" + dstSHA, DiskSHA256: dstSHA}
+				dstBase := pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: dstSHA}
 				if openDoc != nil {
 					capDraft, _, err := bridge.CaptureDraft(f.t.Context(), "r1", "", "protected.txt")
 					testutil.FailErr(f.t, "capture draft", err)
-					dstBase = pythondocuments.RevisionFromEditorDraft("r1", "", capDraft)
+					dstBase = pythondocuments.DocumentRevision{
+						RootID:     "r1",
+						DocumentID: capDraft.DocumentID,
+						Version:    capDraft.Revision,
+						DiskSHA256: capDraft.BaseSHA256,
+						Absent:     capDraft.Absent,
+					}
 				}
 				_, err := store.PublishMove(f.t.Context(), pythondocuments.PublishMoveRequest{
 					Source:             pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "src.txt"},
