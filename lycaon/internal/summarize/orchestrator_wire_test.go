@@ -27,30 +27,75 @@ func TestInitialPackBudgetDisabledWithoutWireFit(t *testing.T) {
 }
 
 func TestInitialPackBudgetClampsToConfiguredInput(t *testing.T) {
-	caps := DefaultCaps()
-	caps.Pack.InputBudgetTokens = 800
-	caps.Pack.WireBudgetTokens = 2400
-	eng := NewEngine(fakeGather{GatherResult{Mode: ModeRepo}}, caps)
-	eng.WireFit = func(Result) int { return 0 }
-	eng.WireEnvelopeTokens = 100
-	if got := eng.initialPackBudget(); got != 800 {
-		t.Fatalf("initialPackBudget = %d want configured input 800", got)
+	for _, tc := range []struct {
+		name  string
+		input int
+	}{
+		{name: "above_floor", input: 800},
+		{name: "below_floor", input: 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps := DefaultCaps()
+			caps.Pack.InputBudgetTokens = tc.input
+			caps.Pack.WireBudgetTokens = 2400
+			eng := NewEngine(fakeGather{GatherResult{Mode: ModeRepo}}, caps)
+			eng.WireFit = func(Result) int { return 0 }
+			eng.WireEnvelopeTokens = 100
+			if got := eng.initialPackBudget(); got != tc.input {
+				t.Fatalf("initialPackBudget = %d want configured input %d", got, tc.input)
+			}
+		})
 	}
 }
 
 func TestRunUsesInitialPackBudgetWithWireEnvelope(t *testing.T) {
 	caps := DefaultCaps()
+	caps.Pack.WireBudgetTokens = 2000
 	structure := wireFitStructure(30)
-	eng := NewEngine(fakeGather{GatherResult{Mode: ModeRepo, Structure: structure}}, caps)
-	eng.WireFit = wireFitEstimator(caps, 600)
-	eng.WireEnvelopeTokens = 600
-	res, err := eng.Run(context.Background(), Request{Task: "explain handlers", Path: "pkg"})
-	if err != nil {
-		t.Fatalf("run: %v", err)
+
+	runWithEnvelope := func(envelope int) (Result, Result) {
+		eng := NewEngine(fakeGather{GatherResult{Mode: ModeRepo, Structure: structure}}, caps)
+		baseEst := wireFitEstimator(caps, 600)
+		var first Result
+		var calls int
+		eng.WireFit = func(r Result) int {
+			if calls == 0 {
+				first = r
+			}
+			calls++
+			return baseEst(r)
+		}
+		eng.WireEnvelopeTokens = envelope
+		res, err := eng.Run(context.Background(), Request{Task: "explain handlers", Path: "pkg"})
+		if err != nil {
+			t.Fatalf("run (envelope=%d): %v", envelope, err)
+		}
+		if calls == 0 {
+			t.Fatalf("WireFit was not called (envelope=%d)", envelope)
+		}
+		return first, res
 	}
-	if res.Orchestration.Curator.BudgetTokensSpent > caps.Pack.InputBudgetTokens {
+
+	firstWithoutReserve, _ := runWithEnvelope(0)
+	firstWithReserve, resWithReserve := runWithEnvelope(600)
+
+	wantInitialCap := caps.Pack.WireBudgetTokens - 600
+	if firstWithReserve.Orchestration.Curator.BudgetTokensSpent > wantInitialCap {
+		t.Fatalf("initial budget_tokens_spent with reserve = %d exceeds wire-envelope cap %d",
+			firstWithReserve.Orchestration.Curator.BudgetTokensSpent, wantInitialCap)
+	}
+	if firstWithReserve.Orchestration.Curator.BudgetTokensSpent >= firstWithoutReserve.Orchestration.Curator.BudgetTokensSpent {
+		t.Fatalf("initial budget_tokens_spent did not shrink with reserve: with=%d without=%d",
+			firstWithReserve.Orchestration.Curator.BudgetTokensSpent, firstWithoutReserve.Orchestration.Curator.BudgetTokensSpent)
+	}
+	estWith := caps.EstimatePackTokens(firstWithReserve.Pack)
+	estWithout := caps.EstimatePackTokens(firstWithoutReserve.Pack)
+	if estWith >= estWithout {
+		t.Fatalf("first WireFit pack tokens did not shrink with reserve: with=%d without=%d", estWith, estWithout)
+	}
+	if resWithReserve.Orchestration.Curator.BudgetTokensSpent > caps.Pack.InputBudgetTokens {
 		t.Fatalf("budget_tokens_spent = %d exceeds input cap %d",
-			res.Orchestration.Curator.BudgetTokensSpent, caps.Pack.InputBudgetTokens)
+			resWithReserve.Orchestration.Curator.BudgetTokensSpent, caps.Pack.InputBudgetTokens)
 	}
 }
 
