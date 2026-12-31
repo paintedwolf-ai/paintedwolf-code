@@ -99,7 +99,7 @@ def _refusal_texts(
                 if not isinstance(msg, Mapping):
                     continue
                 role = str(msg.get("role") or "")
-                if role in {"assistant", "tool"}:
+                if role == "assistant" or role == "tool":
                     continue
                 content = msg.get("content")
                 if content is not None:
