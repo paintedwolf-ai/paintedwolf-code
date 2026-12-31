@@ -132,7 +132,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             "effective_capabilities": 0,
         }
         def _env(payload: dict) -> str:
-            return json.dumps({"terminal_session": payload})
+            return f"[terminal_session#1]\n{json.dumps(payload)}"
 
         all_four_invocations = [
             {"tool": "terminal_open", "outcome": "completed", "tool_call_id": "terminal-fixture-open",
