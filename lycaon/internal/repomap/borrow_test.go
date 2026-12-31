@@ -18,6 +18,15 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
+func detectGrammar(ctx context.Context, filename string, src []byte, mode filekind.DepthMode) *grammars.LangEntry {
+	res := filekind.Detect(ctx, filekind.DetectReq{
+		Filename:   filename,
+		HeadSample: src,
+		Mode:       mode,
+	})
+	return res.Grammar
+}
+
 // blockedScope counts the parses of a new scope and holds every Go parse until
 // the returned channel is closed.
 func blockedScope(t *testing.T) (context.Context, chan struct{}, *tsparsetest.Counter) {

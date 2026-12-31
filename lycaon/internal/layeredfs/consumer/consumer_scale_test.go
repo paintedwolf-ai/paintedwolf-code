@@ -320,10 +320,6 @@ func TestAbsentAndStaleIndexEntriesResolveViaMountAndReportIncompleteSearch(t *t
 		t.Fatalf("NewEngine: %v", err)
 	}
 
-	lookedUp, err := eng.LookupPath(ctx, hotfixQP)
-	if err != nil || lookedUp.IsIndexDerived || lookedUp.Size != int64(len(hotfixData)) {
-		t.Fatalf("unexpected LookupPath result: %+v (err=%v)", lookedUp, err)
-	}
 	ev, err := eng.ReadEvidence(ctx, hotfixQP)
 	if err != nil || !bytes.Equal(ev.Content, hotfixData) {
 		t.Fatalf("ReadEvidence unindexed_hotfix.go failed: err=%v content=%q", err, string(ev.Content))

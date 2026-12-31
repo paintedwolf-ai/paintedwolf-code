@@ -63,9 +63,6 @@ func LookupBranchEngine(branchRoot string) (*Engine, bool) {
 	return matched, matched != nil
 }
 
-// HasIndex reports whether a SourceIndexProvider is attached to the Engine.
-func (e *Engine) HasIndex() bool { return e != nil && e.index != nil }
-
 // PrimaryRootID returns the primary root ID (or first root ID) configured on the Engine.
 func (e *Engine) PrimaryRootID() string {
 	for _, id := range e.rootOrder {

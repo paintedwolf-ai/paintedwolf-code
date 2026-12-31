@@ -9,7 +9,6 @@ import { activityCandidate } from "./activity-span-model.ts";
 import { isOutputReadTool } from "./command-activity-facts.ts";
 import { presentedToolName } from "./presented-tool-name.ts";
 import { isDiscoveryRequest } from "./structured/discovery.ts";
-import { toolSchemaNames } from "./tool-catalog-tools.ts";
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { classifyToolKind, type ToolPartView } from "./tool-part-model.ts";
 import {
@@ -19,7 +18,6 @@ import {
   TOOL_ACTIVITY_PRESENTATION,
   TOOL_CARD_KINDS,
   TOOL_CHAT_ITEMS,
-  TOOL_CHICKLET_TITLE_KEYS,
   TOOL_PROGRAM_ACTIVITY,
   TOOL_RETIREMENT_SUCCESSORS,
   WAIT_TOOLS,
@@ -68,7 +66,8 @@ const SALIENCE_WEIGHTS = {
   primary: 3,
   defining: 6,
 } as const;
-const LIVE_TOOLS = Object.keys(TOOL_CHICKLET_TITLE_KEYS).sort();
+const RETIRED_ENTRIES = PRESENTATION_YAML.retired_tools ?? {};
+const LIVE_TOOLS = Object.keys(PRESENTATION_YAML.tools).sort();
 
 function samplePart(tool: string): ToolPartView {
   return {
@@ -140,7 +139,7 @@ describe("presentation catalog enumeration", () => {
   it("matches every live and retired emitted activity weight to the authored YAML salience", () => {
     const authoredEntries = [
       ...Object.entries(PRESENTATION_YAML.tools),
-      ...Object.entries(PRESENTATION_YAML.retired_tools ?? {}),
+      ...Object.entries(RETIRED_ENTRIES),
     ];
     expect(authoredEntries.length).toBeGreaterThan(0);
 
@@ -176,7 +175,7 @@ describe("presentation catalog enumeration", () => {
         continue;
       }
 
-      if (Array.isArray(retirement) && retirement.length > 0 && TOOL_PROGRAM_ACTIVITY[retirement[0]!] !== "form") {
+      if (Array.isArray(retirement) && !Object.hasOwn(RETIRED_ENTRIES, name)) {
         successorBackedCount += 1;
         const firstSuccessor = retirement[0]!;
         expect(TOOL_RETIREMENT_SUCCESSORS[name], `${name} successor`).toBe(firstSuccessor);

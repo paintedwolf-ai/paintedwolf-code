@@ -48,17 +48,10 @@ const (
 	JQTimeout           = 5 * time.Second
 	JQMaxResults        = 2000
 	JQScanCap           = 20000
-	GrepMaxMatches      = 2000
-	GrepMaxPatternLen   = 512
-	GrepMaxContextLines = 5
 	MCPTimeout          = 60 * time.Second
 	MCPMaxOutputBytes   = 256 << 10
 	MCPZoomBytes        = 64 << 10
 )
-
-// SurveyCatalogJoin bounds how long a survey tool waits for the source catalog
-// before answering from its last complete generation.
-const SurveyCatalogJoin = 2 * time.Second
 
 // Confine derives process confinement for an MCP server.
 func Confine(roots []string) (*confine.Confinement, bool) {
