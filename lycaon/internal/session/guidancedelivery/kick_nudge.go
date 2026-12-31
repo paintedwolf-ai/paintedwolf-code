@@ -398,7 +398,10 @@ func (m *Service) closureState(ctx context.Context, sessionID string) (open int,
 	if m == nil || m.progress == nil {
 		return 0, false
 	}
-	root := sessiontree.RootID(ctx, m.sessionStore, sessionID)
+	root, err := sessiontree.RootOf(ctx, m.sessionStore, sessionID)
+	if err != nil {
+		return 0, false
+	}
 	if _, armed = m.closure.Baseline(root); !armed {
 		return 0, false
 	}

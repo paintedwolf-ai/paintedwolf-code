@@ -52,6 +52,7 @@ func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bo
 			RecordReaders: b.recordsReaders,
 			Reach:         b.reach,
 			Validate:      func(context.Context) error { return nil },
+			Authorize:     func(context.Context, string) error { return nil },
 			Close:         func() error { return nil },
 		}, nil
 	case "root.db":
@@ -67,6 +68,12 @@ func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bo
 			RecordReaders: b.rootReaders,
 			Reach:         b.reach,
 			Validate: func(context.Context) error {
+				if b.rootRemoved.Load() {
+					return workspace.ErrUnavailable
+				}
+				return nil
+			},
+			Authorize: func(context.Context, string) error {
 				if b.rootRemoved.Load() {
 					return workspace.ErrUnavailable
 				}
@@ -181,7 +188,7 @@ func TestWorkspaceRecordsDemoAttachAndTemp(t *testing.T) {
 					Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 					Broker:    broker,
 					Budget:    p,
-					Validate:  func(ctx context.Context) error { return ctx.Err() },
+					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
 					Refusal:   testGuestRefusal,
 				}
 			}},
@@ -326,7 +333,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Roots:     map[string]string{"src.db": "private"},
 			Broker:    p,
 			Budget:    p,
-			Validate: func(ctx context.Context) error {
+			Validate: func(ctx context.Context, _ ...string) error {
 				if revoked.Load() {
 					return workspace.ErrUnavailable
 				}
@@ -335,7 +342,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			Refusal: testGuestRefusal,
 		}, pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
+		t.Cleanup(func() { _ = d.end() })
 		return d, revoked
 	}
 
@@ -358,7 +365,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("%v Stat succeeded after revocation", body["action"])
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end() == nil {
 			t.Fatalf("%v close succeeded after revocation", body["action"])
 		}
 	}
@@ -367,13 +374,11 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 	{
 		d, revoked := newDev()
 		s := d.session
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
-			testutil.FailErr(t, "connect", err)
-		}
-		if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2)"}); err != nil {
-			testutil.FailErr(t, "execute", err)
-		}
-		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 1})
+		opened, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"})
+		testutil.FailErr(t, "connect", err)
+		rows, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: opened.Connection, SQL: "VALUES(1),(2)"})
+		testutil.FailErr(t, "execute", err)
+		f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": opened.Connection, "cursor": rows.Cursor, "count": 1})
 		if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
 			t.Fatalf("fetch seek errno=%v", errno)
 		}
@@ -383,7 +388,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("buffered fetch published %d bytes (errno=%v) after revocation", n, errno)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end() == nil {
 			t.Fatal("close succeeded after buffered fetch revocation")
 		}
 	}
@@ -407,7 +412,7 @@ func TestWorkspaceDevicePublicationRevocation(t *testing.T) {
 			t.Fatalf("revocation reply error = %q, want COMMAND_DATABASE_STATE_UNVERIFIED", rep.Error)
 		}
 		_ = f.Close()
-		if d.close() == nil {
+		if d.end() == nil {
 			t.Fatal("close succeeded after revocation")
 		}
 	}
@@ -484,7 +489,7 @@ except sqlite3.DatabaseError as e:
 				Roots:     map[string]string{"records.db": "records.db", "root.db": "root.db"},
 				Broker:    broker,
 				Budget:    p,
-				Validate: func(ctx context.Context) error {
+				Validate: func(ctx context.Context, _ ...string) error {
 					if broker.rootRemoved.Load() {
 						return workspace.ErrUnavailable
 					}
@@ -518,7 +523,7 @@ func shallowRecordsDatabase(p *deviceProbe) Databases {
 	}
 	return Databases{
 		Namespace: "db", Order: []string{"root.db"}, Roots: map[string]string{"root.db": "root.db"},
-		Broker: broker, Budget: p, Validate: context.Context.Err, Refusal: testGuestRefusal,
+		Broker: broker, Budget: p, Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() }, Refusal: testGuestRefusal,
 	}
 }
 
@@ -576,11 +581,15 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 		p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
 		s := newWorkspaceSession(t.Context(), shallowRecordsDatabase(p), pythonruntime.NewStopLatch(nil), p)
 		d := &workspaceDevice{session: s}
-		t.Cleanup(func() { _ = d.close() })
-		_, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/root.db"})
+		t.Cleanup(func() {
+			_ = d.end()
+			s.closeStages()
+			s.cancel()
+		})
+		connected, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/root.db"})
 		testutil.FailErr(t, "connect", err)
 		const sql = "SELECT 'first' UNION ALL SELECT sha FROM git_commits WHERE sha = 'missing'"
-		_, cursor, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: sql})
+		_, cursor, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: connected.Connection, SQL: sql})
 		testutil.FailErr(t, "execute", err)
 		if cursor.Incomplete() {
 			t.Fatal("reached shallow history before fetch")
@@ -592,7 +601,7 @@ func TestWorkspaceRecordsWarningAtEnd(t *testing.T) {
 			partial++
 		}
 		s.usage.Bytes = workspaceTotal - n
-		page := workspaceFetch(t, s, 2)
+		page := workspaceFetch(t, s, connected.Connection, 2)
 		if page.Done || len(page.Rows) != 1 || page.Incomplete != wantGap || cursor.Incomplete() != wantGap || s.usage.Partial != partial {
 			t.Fatalf("gap=%t: page=%+v cursor gap=%t usage=%+v", wantGap, page, cursor.Incomplete(), s.usage)
 		}

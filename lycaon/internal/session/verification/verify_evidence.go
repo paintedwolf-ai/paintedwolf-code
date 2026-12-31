@@ -376,7 +376,11 @@ func (m *Service) evaluateGateEvidence(ctx context.Context, sess *api.Session, h
 	}
 	declared := ""
 	if m.verifyConfig != nil {
-		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
+		projectDir, err := m.workspace.SettingsPath(ctx, sess)
+		if err != nil {
+			return false, false, false, false, "", err
+		}
+		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 	}
 	bound, currentTurnID := currentIntentBoundary(history)
 	var currentRevision, currentRootDigest string

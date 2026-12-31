@@ -53,7 +53,7 @@ func reviewGitFiles(ctx context.Context, tc tools.ToolContext, boundary *sandbox
 		if file.Before.Exists && file.After.Exists && file.Before.SHA256 == file.After.SHA256 && file.Before.Mode != file.After.Mode {
 			preview.PreviewNote = fmt.Sprintf("File mode changes from %s to %s.", file.Before.Mode, file.After.Mode)
 		}
-		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview})
+		changes = append(changes, tools.FileChange{Path: resolved.Abs, Preview: preview, Removes: op == api.SourceChangeOpDelete})
 	}
 	return tc.ReviewFileChanges(ctx, changes...)
 }

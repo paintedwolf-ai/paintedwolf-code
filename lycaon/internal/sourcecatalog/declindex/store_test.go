@@ -240,7 +240,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		rows: []DeclarationRow{{
 			Name: "NewGen", FoldKey: "newgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-2",
 		}},
-	}}, nil, false)
+	}}, nil, false, testScreen)
 	testutil.FailErr(t, "publish gen2", err)
 
 	_, published, err := applyUpdates(ctx, db, "test-v1", gen1, []fileUpdate{{
@@ -251,7 +251,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		rows: []DeclarationRow{{
 			Name: "OldGen", FoldKey: "oldgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-1",
 		}},
-	}}, nil, false)
+	}}, nil, false, testScreen)
 	testutil.FailErr(t, "publish gen1", err)
 	if len(published) != 0 {
 		t.Fatalf("older scan gen=%d should not have published over gen=%d, published=%v", gen1, gen2, published)
@@ -265,6 +265,8 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 }
 
 func everyFile(string) bool { return true }
+
+func testScreen(s string) string { return s }
 
 func TestAdmissionAsksTheCallerEveryTimeAndThePolicyOnce(t *testing.T) {
 	mgr := newTestManager(t)
@@ -326,7 +328,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 			}},
 		}
 	}
-	_, published, err := applyUpdates(ctx, db, "test-v1", gen, updates, nil, true)
+	_, published, err := applyUpdates(ctx, db, "test-v1", gen, updates, nil, true, testScreen)
 	testutil.FailErr(t, "applyUpdates fastInsert", err)
 	if len(published) != n {
 		t.Fatalf("published = %d, want %d", len(published), n)
@@ -392,12 +394,12 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	store1, db1 := makeStore()
 	g1 := store1.nextGeneration()
 	g2 := store1.nextGeneration()
-	_, pub1, err := applyUpdates(ctx, db1, "test-v1", g1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", g1)}, nil, true)
+	_, pub1, err := applyUpdates(ctx, db1, "test-v1", g1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", g1)}, nil, true, testScreen)
 	testutil.FailErr(t, "order1 gen1", err)
 	if len(pub1) != 1 {
 		t.Fatalf("order1 gen1 published = %d, want 1", len(pub1))
 	}
-	_, pub2, err := applyUpdates(ctx, db1, "test-v1", g2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", g2)}, nil, true)
+	_, pub2, err := applyUpdates(ctx, db1, "test-v1", g2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", g2)}, nil, true, testScreen)
 	testutil.FailErr(t, "order1 gen2 fastInsert fallback", err)
 	if len(pub2) != 1 {
 		t.Fatalf("order1 gen2 published = %d, want 1", len(pub2))
@@ -413,9 +415,9 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	store2, db2 := makeStore()
 	h1 := store2.nextGeneration()
 	h2 := store2.nextGeneration()
-	_, _, err = applyUpdates(ctx, db2, "test-v1", h2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", h2)}, nil, true)
+	_, _, err = applyUpdates(ctx, db2, "test-v1", h2, []fileUpdate{makeUpdate("a.go", "rev-2", "NewSym", h2)}, nil, true, testScreen)
 	testutil.FailErr(t, "order2 gen2", err)
-	_, pubOld, err := applyUpdates(ctx, db2, "test-v1", h1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", h1)}, nil, true)
+	_, pubOld, err := applyUpdates(ctx, db2, "test-v1", h1, []fileUpdate{makeUpdate("a.go", "rev-1", "OldSym", h1)}, nil, true, testScreen)
 	testutil.FailErr(t, "order2 gen1 rejected", err)
 	if len(pubOld) != 0 {
 		t.Fatalf("order2 older gen1 published = %v, want empty", pubOld)
@@ -430,7 +432,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	// scan of another parser must be rolled back whole.
 	store3, db3 := makeStore()
 	cGen := store3.nextGeneration()
-	_, _, otherErr := applyUpdates(ctx, db3, "other-parser", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "OtherSym", cGen)}, nil, true)
+	_, _, otherErr := applyUpdates(ctx, db3, "other-parser", cGen, []fileUpdate{makeUpdate("c.go", "rev-c", "OtherSym", cGen)}, nil, true, testScreen)
 	if otherErr == nil {
 		t.Fatal("a scan of another parser was published")
 	}
@@ -467,7 +469,7 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemoval(t *testing.T) {
 		rows: []DeclarationRow{{
 			Name: "Alpha", FoldKey: "alpha", Kind: "function", Path: "a.go", Line: 1, Ordinal: 0, RevisionKey: "rev-a",
 		}},
-	}}, nil, false)
+	}}, nil, false, testScreen)
 	testutil.FailErr(t, "publish a.go", err)
 
 	admittedSet := map[string]struct{}{"a.go": {}, "b.go": {}}
@@ -523,7 +525,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	for i := range batch1 {
 		batch1[i] = makeUpd(fmt.Sprintf("b1/f%03d.go", i), fmt.Sprintf("B1Sym%03d", i), g1)
 	}
-	_, pub1, err := applyUpdates(ctx, db, "v1", g1, batch1, nil, true)
+	_, pub1, err := applyUpdates(ctx, db, "v1", g1, batch1, nil, true, testScreen)
 	testutil.FailErr(t, "batch1", err)
 	if len(pub1) != 300 {
 		t.Fatalf("batch1 published = %d, want 300", len(pub1))
@@ -534,7 +536,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	_, _, err = applyUpdates(ctx, db, "v1", g2, []fileUpdate{
 		makeUpd("b2/f010.go", "NewerG2Sym", g2),
 		makeUpd("b2/f280.go", "NewerG2LaterSym", g2),
-	}, nil, true)
+	}, nil, true, testScreen)
 	testutil.FailErr(t, "g2 overlap", err)
 
 	// Batch 2 (g1, fastInsert=true) spans disjoint paths PLUS overlapping paths in
@@ -546,7 +548,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 		batch2[i] = makeUpd(fmt.Sprintf("b2/f%03d.go", i), fmt.Sprintf("B2OldSym%03d", i), g1)
 	}
 	batch2 = append(batch2, makeUpd("b2/f001.go", "B2DupSym001", g1))
-	_, pub2, err := applyUpdates(ctx, db, "v1", g1, batch2, nil, true)
+	_, pub2, err := applyUpdates(ctx, db, "v1", g1, batch2, nil, true, testScreen)
 	testutil.FailErr(t, "batch2 overlap", err)
 	published := make(map[string]bool, len(pub2))
 	for _, path := range pub2 {
@@ -880,7 +882,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	t.Cleanup(func() { _ = db.Close() })
 	_, _, err = ensureParserVersion(t.Context(), db, "v1")
 	testutil.FailErr(t, "ensureParserVersion", err)
-	_, _, err = applyUpdates(t.Context(), db, "v1", 1, verified2, nil, false)
+	_, _, err = applyUpdates(t.Context(), db, "v1", 1, verified2, nil, false, testScreen)
 	testutil.FailErr(t, "applyUpdates", err)
 	var validCount, staleCount int
 	testutil.FailErr(t, "count valid declarations", db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM decl_rows WHERE path = ? AND name = ?`, validRel, "ValidDecl").Scan(&validCount))
@@ -1187,5 +1189,39 @@ func TestEnumerateRescansWhenMaxFileBytesChanges(t *testing.T) {
 	testutil.FailErr(t, "larger limit enumerate", err)
 	if len(r2.Rows) != 1 || r2.Rows[0].Name != "LargeSym" {
 		t.Fatalf("larger limit rows = %+v, want [LargeSym] after re-reading under higher size limit", r2.Rows)
+	}
+}
+
+func TestDeclarationStoreFailsClosedWithoutSecretMatcher(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(root, "a.go"), []byte("DECL function Alpha\n"), 0o600))
+	loadErr := errors.New("secret rules unavailable")
+	mgr := NewManager(Host{
+		DirPath:          func() (string, error) { return filepath.Join(t.TempDir(), "declarations-v2"), nil },
+		SecretMatcherErr: loadErr,
+	})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+
+	if _, err := mgr.Enumerate(t.Context(), "p1|r1", Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Extractor: &testVersionedExtractor{version: "v1"},
+	}); !errors.Is(err, loadErr) {
+		t.Fatalf("Enumerate err = %v, want %v", err, loadErr)
+	}
+
+	db, err := openDB(t.Context(), filepath.Join(t.TempDir(), "decl.db"))
+	testutil.FailErr(t, "openDB", err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, _, err = ensureParserVersion(t.Context(), db, "v1")
+	testutil.FailErr(t, "ensureParserVersion", err)
+	if _, _, err := applyUpdates(t.Context(), db, "v1", 1, []fileUpdate{{
+		path:        "a.go",
+		revisionKey: "rev-1",
+		state:       DeclarationStateComplete,
+		writeGen:    1,
+	}}, nil, false, nil); !errors.Is(err, ErrSecretMatcherUnavailable) {
+		t.Fatalf("applyUpdates(nil screen) err = %v, want ErrSecretMatcherUnavailable", err)
 	}
 }

@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -39,7 +40,7 @@ type VerificationFacts interface {
 	SourceVerifyCommand(context.Context, string) string
 }
 type WorkspacePath interface {
-	SettingsPath(context.Context, *api.Session) string
+	SettingsPath(context.Context, *api.Session) (string, error)
 }
 
 type StateSessions interface {
@@ -598,7 +599,12 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			state.WrapupGatesLoaded = true
 			state.VerifyUnverified = verifyUnverified
 			if m.verification != nil && m.workspace != nil {
-				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, m.workspace.SettingsPath(ctx, sess)))
+				dir, err := m.workspace.SettingsPath(ctx, sess)
+				if err != nil {
+					state.WrapupGatesLoaded = false
+					return SessionReading{State: state, Parent: reading, Progress: progressSnapshot, ProgressErr: errors.Join(progressErr, err)}
+				}
+				state.VerifyCommand = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, dir))
 			}
 			state.BatchReadyForSynthesis = BatchReadyForSynthesis(state, msgs, progressSnapshot, verifyRequired, verifyPassed || verifyUnverified)
 			state.OpenRepairSinceUserIntent = OpenRepairSinceUserIntent(msgs, verifyRepair)

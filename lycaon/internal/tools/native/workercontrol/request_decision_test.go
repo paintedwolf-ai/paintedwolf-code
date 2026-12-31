@@ -75,7 +75,6 @@ func TestRequestDecisionRecords(t *testing.T) {
 	testutil.FailErr(t, "register with artifacts", native.RegisterRequestDecisionTool(cmpReg, workertools.RequestDecisionDeps{
 		Recorder:      cmpRec,
 		Artifacts:     cmpStore,
-		RootSessionID: func(context.Context, string) string { return "parent-1" },
 	}))
 	cmpOut, err := cmpReg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{
 		"question":     "Which layout?",
@@ -196,7 +195,6 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 			testutil.FailErr(t, "register decision", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{
 				Recorder:      rec,
 				Artifacts:     store,
-				RootSessionID: func(context.Context, string) string { return "parent" },
 			}))
 			args := map[string]any{"question": "Which design?", "options": []any{"first", "second"}}
 			for k, v := range tc.attachment {
@@ -223,7 +221,6 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 	testutil.FailErr(t, "register valid pair", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{
 		Recorder:      rec,
 		Artifacts:     store,
-		RootSessionID: func(context.Context, string) string { return "parent" },
 	}))
 	_, err := reg.Run(t.Context(), workertools.RequestDecisionTool, map[string]any{
 		"question":     "Which design?",

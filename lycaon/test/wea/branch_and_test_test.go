@@ -70,7 +70,7 @@ func TestBranchAndTestWorkflow(t *testing.T) {
 		for _, row := range rows {
 			wireRows = append(wireRows, map[string]any{"label": row.Label, "state": row.State})
 		}
-		owner := reporting.ProgressHandler(f.ProgressStore(), func(_ context.Context, id string) string { return id }, nil)
+		owner := reporting.ProgressHandler(f.ProgressStore(), nil)
 		raw, err := f.Invoke(t, ctx, "update_progress", map[string]any{"replace": wireRows}, owner)
 		testutil.FailErr(t, "publish progress", err)
 		var outcome struct{ Status string }

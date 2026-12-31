@@ -51,7 +51,7 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 	service.SetTasks(jobs)
 	service.SetBranches(jobs)
 	input := tools.ToolContext{Identity: tools.InvocationIdentity{RootSessionID: "retained-root"}}
-	child := &api.Session{ID: "child", ParentSessionID: " parent "}
+	child := &api.Session{ID: "child", ParentSessionID: " parent ", RootSessionID: "chat"}
 	out, err := service.Enrich(workercontext.WithJob(t.Context(), "read-job"), child, input)
 	testutil.FailErr(t, "enrich read worker", err)
 	if out.Identity.WorkerJobID != "read-job" || out.Identity.ParentSessionID != "parent" || out.Identity.HandoffSessionID != "parent" || out.Identity.HandoffAgentID != "read-job" || out.Identity.RootSessionID != "retained-root" || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindProject || !out.Source.ReadOnly || out.Source.WorkerCoord != service || jobs.claims != 0 {
@@ -60,8 +60,8 @@ func TestReadWorkerEnrichmentKeepsProjectSourcesAndContextIdentity(t *testing.T)
 	input.Identity.RootSessionID = ""
 	out, err = service.Enrich(workercontext.WithJob(t.Context(), "read-job"), child, input)
 	testutil.FailErr(t, "enrich without root repository", err)
-	if out.Identity.RootSessionID != "parent" {
-		t.Fatalf("fallback root=%q", out.Identity.RootSessionID)
+	if out.Identity.RootSessionID != "chat" {
+		t.Fatalf("stored chat=%q, want chat", out.Identity.RootSessionID)
 	}
 	_, err = service.Enrich(t.Context(), child, input)
 	if err == nil {

@@ -47,9 +47,10 @@ func canonPath(t *testing.T, p string) string {
 }
 
 func TestPromptAdmissionWithExternalReferencesGrantsAccessAndPerceivesImages(t *testing.T) {
-	handler, _, attachments, sess := newPromptAttachmentRecoveryFixture(t)
+	handler, sessions, attachments, sess := newPromptAttachmentRecoveryFixture(t)
 	gate, grantedRT := newPromptGate(t)
 	handler.Submission.Gate = gate
+	handler.Submission.SessionQueries = sessions.Sessions
 	handler.Submission.VisualStore = visual.NewMemoryStore()
 	handler.Submission.Caps = promptattach.Active()
 	handler.Submission.References = &References{Caps: promptattach.Active()}

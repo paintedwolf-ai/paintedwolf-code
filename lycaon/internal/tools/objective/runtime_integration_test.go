@@ -80,7 +80,6 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 			objID := added.AddedItemIDs[0]
 
 			f.Runtime.ProgressStore = store
-			f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
 			f.Runtime.SourceRuns = noopSourceRunRecorder{}
 			f.Runtime.SetDerivedWatches(jobHandoffs{})
 
@@ -214,7 +213,6 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 		t.Fatal("fixture source identity unavailable")
 	}
 	f.Runtime.ProgressStore = store
-	f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
 
 	for i, toolName := range []string{"command", "verify"} {
 		t.Run(toolName, func(t *testing.T) {

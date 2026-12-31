@@ -253,7 +253,7 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 		return nil
 	}
 	if blockMode && g.Sessions != nil {
-		g.Sessions.Runner.Closeouts.RecordGroundingFriction(ctx, sessionID)
+		_, _ = g.Sessions.Runner.Closeouts.RecordGroundingFriction(ctx, sessionID)
 	}
 	if !wasTripped {
 		verdict := grounding.GroundingVerdict{

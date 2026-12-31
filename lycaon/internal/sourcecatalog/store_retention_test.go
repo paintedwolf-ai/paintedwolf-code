@@ -85,6 +85,24 @@ func TestVacuumPreservesIdleStoreLastUse(t *testing.T) {
 	}
 }
 
+func TestReconcileTreeStoresRemovesRetiredDeclarationDirs(t *testing.T) {
+	catalog := treeTestCatalog(t)
+	retired := filepath.Join(catalog.Trees.treeDir, "declarations-v1")
+	current := filepath.Join(catalog.Trees.treeDir, declarationStoreDirName)
+	testutil.FailErr(t, "mkdir retired", os.MkdirAll(retired, 0o700))
+	testutil.FailErr(t, "write retired db", os.WriteFile(filepath.Join(retired, "stale.db-wal"), []byte("stale"), 0o600))
+	testutil.FailErr(t, "mkdir current", os.MkdirAll(current, 0o700))
+
+	_, err := catalog.Trees.reconcileTreeStores(t.Context(), nil, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	testutil.FailErr(t, "reconcile retired declaration dirs", err)
+	if _, err := os.Stat(retired); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired declarations-v1 dir still exists: %v", err)
+	}
+	if _, err := os.Stat(current); err != nil {
+		t.Fatalf("current declaration dir removed: %v", err)
+	}
+}
+
 func TestTreeEvictionDoesNotWaitForAnotherRoot(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	catalog := New()

@@ -55,7 +55,7 @@ func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			stop := pythonruntime.TerminalStop{OperationID: tc.id, Code: policycode.CommandEffectNotAllowed}
-			facts := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &stop, AdmissionEvidence: evidence}, tools.ToolContext{}).Data
+			facts := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &stop, AdmissionEvidence: evidence}, tools.ToolContext{}, nil).Data
 			operation, hasOperation := facts["stopped_operation"]
 			http, hasHTTP := facts["python_http_request"]
 			if tc.operation == "" {
@@ -309,7 +309,6 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			Surface:        sc.id,
 			ReadOnly:       req.ReadOnly,
 			AllowedEffects: req.AllowedEffects,
-			AllowedRoots:   []string{"root-main"},
 			Policy:         req.Policy,
 		})
 	}
@@ -332,7 +331,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("%s %s admission = %+v, want StopEffectNotAllowed", sc.id, op.Family, dec)
 		}
-		mapped := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: dec.Stop}, baseTC)
+		mapped := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: dec.Stop}, baseTC, nil)
 		if mapped.Code != policycode.CoordinatorOrchestrateWriteDenied {
 			t.Fatalf("%s %s mapped code = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", sc.id, op.Family, mapped.Code)
 		}
@@ -425,7 +424,7 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 		{"unrelated stop", pythonruntime.TerminalStop{Code: policycode.CommandRevisionConflict}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{})
+			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{}, nil)
 			if reject.Code.String() != tc.stop.Code.String() || reject.Data["python_guest"] != true {
 				t.Fatal("terminal refusal lost its code or Python provenance")
 			}
@@ -447,7 +446,7 @@ func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
 		ExecutionID: "worker-execution", Backend: pythonruntime.BackendNativeAOT, ExitCode: 1, AdmissionEvidence: evidence,
 		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: policycode.HttpRequestFailed, Reason: "response ended before completion"},
 	}
-	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{})
+	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{}, nil)
 	if !reflect.DeepEqual(got, pyhttpfixture.WorkerHTTPFailure()) {
 		t.Fatalf("worker render fixture differs from direct Python terminal observation: %+v", got)
 	}

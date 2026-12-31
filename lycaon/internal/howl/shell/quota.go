@@ -17,6 +17,10 @@ func Quota(bound hardening.Bound, most int64) error {
 	return errors.Join(ErrQuota, &hardening.Limit{Bound: bound, Max: most})
 }
 
+// ErrContended reports that other work holds what this needs. Trying again
+// can succeed without freeing any space.
+var ErrContended = errors.New("other work is using this database")
+
 // publish performs all page growth checks after recording the receipt. Read-
 // only bootstrap uses a private memory database, never a persistent callback.
 func (s *workspaceStore) publish(ctx context.Context, ids []string, commit func() error) error {

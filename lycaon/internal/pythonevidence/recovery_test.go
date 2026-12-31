@@ -30,7 +30,7 @@ func TestGroundedFindingRequiresNativeRangeAndRevalidatesOnRevisionBump(t *testi
 		RootID:    "root-1",
 		RelPath:   "internal/auth/check.go",
 	}
-	rev1 := pythondocuments.DocumentRevision{DocumentID: "doc-auth", DocumentRevision: "rev-1", DiskSHA256: "sha256:aaa"}
+	rev1 := pythondocuments.DocumentRevision{DocumentID: "doc-auth", Version: 1, DiskSHA256: "sha256:aaa"}
 
 	err := ledger.RecordDocumentRead(pythondocuments.DocumentReadRecord{
 		ExecutionID: "exec-gf-1", OperationID: "op-read-auth", Target: target, Revision: rev1, BytesDeliveredToGuest: 512,
@@ -71,10 +71,9 @@ func TestReachableSurfaceFromRequestDerivesFromFrozenToolReach(t *testing.T) {
 
 func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 	stopCtx := RecoveryStopContext{
-		InitiatingTool:        "command",
-		StoppedOperationID:    "op-cmd-1",
-		StoppedOperation:      "python3 script.py",
-		PriorCompletedEffects: 2,
+		InitiatingTool:     "command",
+		StoppedOperationID: "op-cmd-1",
+		StoppedOperation:   "python3 script.py",
 	}
 
 	// A writable surface offering direct Python names its call form, read from the tool schema.
@@ -94,7 +93,7 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 
 	// A completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
 	f3 := BuildOARRecoveryFacts(ReachableSurface{}, stopCtx)
-	if !f3.NoRecoveryRoute || f3.PriorEffects != 2 || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
+	if !f3.NoRecoveryRoute || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
 		t.Fatalf("expected NoRecoveryRoute with prior effects preserved, got %+v", f3)
 	}
 
@@ -107,11 +106,10 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		NativeReadOffered:      true,
 		ReadOnly:               true,
 	}, RecoveryStopContext{
-		PolicyCode:            policycode.CommandEffectNotAllowed,
-		InitiatingTool:        "command",
-		StoppedOperationID:    "op-write-1",
-		PriorCompletedEffects: 1,
-		Target:                "src/app.py",
+		PolicyCode:         policycode.CommandEffectNotAllowed,
+		InitiatingTool:     "command",
+		StoppedOperationID: "op-write-1",
+		Target:             "src/app.py",
 	})
 	if f4.AdmittedExternalRunner != nil || f4.ReachableDirectPython != nil || f4.ReachableNativeRead == nil {
 		t.Fatalf("read-only surface must only expose native read, got %+v", f4)

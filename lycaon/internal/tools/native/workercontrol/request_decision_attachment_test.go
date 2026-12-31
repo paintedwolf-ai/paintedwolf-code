@@ -58,7 +58,6 @@ func TestDecisionAttachmentComparisonKeepsBothIDs(t *testing.T) {
 		handler := DecisionHandler(RequestDecisionDeps{
 			Recorder:      rec,
 			Artifacts:     store,
-			RootSessionID: func(context.Context, string) string { return "parent-1" },
 		})
 		out, err := handler(t.Context(), map[string]any{
 			"question":     "Which design?",

@@ -13,13 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	storepkg "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 	"github.com/lycaon/lycaon/pkg/api"
-	storepkg "github.com/lycaon/lycaon/internal/session/store"
 )
 
 const storageBoundarySecret = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
@@ -485,8 +485,8 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 	buildTestLoop := func(maxBytes int, appended *[]api.Message) *PromptLoop {
 		return NewPromptLoopForTest(PromptLoopDeps{
 			Context: ContextDeps{
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}
+				Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}, nil
 				},
 			},
 			Projection: ProjectionDeps{
@@ -527,7 +527,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,
@@ -582,7 +582,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,

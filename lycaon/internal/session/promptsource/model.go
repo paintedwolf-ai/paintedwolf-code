@@ -92,7 +92,11 @@ func (m *Model) Vision(ctx context.Context, sess *api.Session) bool {
 	if sess.ID == "" && sess.IsWorkerChild() && sess.Model == "" {
 		return false
 	}
-	router := m.LLMService.Router.WithOverlayRoots(m.Workspace.SettingsRoots(ctx, sess))
+	overlayRoots, err := m.Workspace.SettingsRoots(ctx, sess)
+	if err != nil {
+		return false
+	}
+	router := m.LLMService.Router.WithOverlayRoots(overlayRoots)
 	sel, err := router.ResolveSession(ctx, sess)
 	if err != nil || sel == nil {
 		return false

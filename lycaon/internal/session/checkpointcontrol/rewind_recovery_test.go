@@ -54,7 +54,8 @@ func TestSweepCommittedRewindsReclaimsOrphanedAnchor(t *testing.T) {
 	testutil.FailErr(t, "record effect", ledger.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: project.Roots[0].ID, Path: "file.txt"}, ProjectID: project.ID, Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: sessionID, Turn: turn, Before: []byte("before"), After: []byte("after")}))
 
-	rootID := sessiontree.RootID(ctx, repository.Sessions, sessionID)
+	rootID, err := sessiontree.RootOf(ctx, repository.Sessions, sessionID)
+	testutil.FailErr(t, "read chat", err)
 	// The existence check below fails loudly if this checkpoint layout changes.
 	anchorDir := filepath.Join(enginepaths.ProjectCheckpointDir(enginepaths.SessionCheckpointsRootUnder(rewinds.captures.dataDir), filepath.Clean(dir)), "anchors", rootID, anchor.ID)
 	if _, err := os.Stat(anchorDir); err != nil {

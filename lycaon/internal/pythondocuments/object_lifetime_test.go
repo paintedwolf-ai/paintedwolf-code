@@ -42,7 +42,7 @@ func TestOverlayInterleavedReadFdsAndStaleUnlink(t *testing.T) {
 	wantMtAfterRename := stageInterleavedReadFdsAcrossRename(t, ctx, adapter, wantAt, wantMt)
 	cwPath, wantCwMt := stageContentThenFdTimeAndStaleUnlinks(t, ctx, sub, adapter, wantAt, wantMt)
 
-	if _, err := overlay.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, overlay); err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
 	renPath := filepath.Join(sub, "multi-renamed.txt")
@@ -299,7 +299,7 @@ func TestOverlayDirFdUtimensAndReadObjectLifetime(t *testing.T) {
 	}
 	_ = s2b.Close()
 
-	if _, err := overlay.Settle(ctx, true); err != nil {
+	if _, err := publishChanges(ctx, overlay); err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
 	for _, chk := range []struct {

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -59,7 +60,8 @@ func TestPromptRootRowsMarkActiveRootByIDForWorkerBranchPath(t *testing.T) {
 	sess.WorkspaceRootID = draftRef.ID
 	sess.WorkspacePath = filepath.Join(base, "worker-branches", "root-abc")
 
-	rows, count, activePath, omitted := svc.PromptRootRows(context.Background(), sess)
+	rows, count, activePath, omitted, err := svc.PromptRootRows(context.Background(), sess)
+	testutil.FailErr(t, "PromptRootRows", err)
 	if count != 2 || omitted != 0 {
 		t.Fatalf("count=%d omitted=%d", count, omitted)
 	}
@@ -80,7 +82,8 @@ func TestPromptRootRowsMarkActiveRootByIDForWorkerBranchPath(t *testing.T) {
 func TestPromptRootRowsEmptyWorkspaceRootIDFallsBackToPrimary(t *testing.T) {
 	svc, sess, _ := promptRootsService(t, 2)
 	refs := mustRootRefs(t, svc, sess)
-	rows, count, activePath, omitted := svc.PromptRootRows(context.Background(), sess)
+	rows, count, activePath, omitted, err := svc.PromptRootRows(context.Background(), sess)
+	testutil.FailErr(t, "PromptRootRows", err)
 	if count != 2 || omitted != 0 {
 		t.Fatalf("count=%d omitted=%d", count, omitted)
 	}
@@ -98,7 +101,8 @@ func TestPromptRootRowsCapsAndCountsOmitted(t *testing.T) {
 	refs := mustRootRefs(t, svc, sess)
 	sess.WorkspaceRootID = refs[1].ID
 
-	rows, count, _, omitted := svc.PromptRootRows(context.Background(), sess)
+	rows, count, _, omitted, err := svc.PromptRootRows(context.Background(), sess)
+	testutil.FailErr(t, "PromptRootRows", err)
 	if count != pongoplain.MaxCollectionItems+1 {
 		t.Fatalf("count=%d", count)
 	}

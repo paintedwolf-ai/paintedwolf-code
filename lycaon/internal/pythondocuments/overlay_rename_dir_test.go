@@ -47,7 +47,7 @@ func (d *dirAwareMutationDoor) RenamePath(ctx context.Context, req PublishMoveRe
 		return PublishResult{CommittedRevision: DocumentRevision{
 			RootID:           req.Target.RootID,
 			Branch:           req.Target.Branch,
-			DocumentRevision: "dir:moved",
+			BackingIdentity:  "dir:moved",
 		}}, nil
 	}
 	return d.testMutationDoor.RenamePath(ctx, req)

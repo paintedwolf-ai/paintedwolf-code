@@ -284,6 +284,7 @@ func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) {
 	if c == nil || c.Trees == nil {
 		return
 	}
+	c.Trees.secretMatcher.Store(matcher)
 	c.Trees.declManager().SetSecretMatcher(matcher)
 }
 
@@ -331,6 +332,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 			IsRootFenced:  c.isRootFenced,
 			AdmitStore:    c.admitDeclarationStore,
 			MaxOpenStores: defaultRootRecordLimit,
+			SecretMatcher: c.secretMatcher.Load(),
 			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
 				if c.broker == nil {
 					return ctx, func() {}, nil
@@ -619,14 +621,14 @@ func (c *TreeStores) ReadFacts(ctx context.Context, req DeclarationQuery, facts 
 }
 
 // FillFacts reads the files that req's stored facts lack in the background.
-func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery) {
+func (c *TreeStores) FillFacts(ctx context.Context, req DeclarationQuery, facts declindex.FactQuery) (*declindex.Fill, bool) {
 	cleaned, err := cleanRoots([]Root{req.Root})
 	if c == nil || err != nil {
-		return
+		return nil, false
 	}
 	root := cleaned[0]
-	facts.MaxUnread, req.backgroundWarm = 0, true
-	c.declManager().Warm(ctx, declarationTree(req.ProjectID, root), req.Extractor, func(runCtx context.Context) {
+	facts.MaxUnread, facts.WaitForFill, req.backgroundWarm = 0, false, true
+	return c.declManager().Warm(ctx, declarationTree(req.ProjectID, root), req.Extractor, func(runCtx context.Context) {
 		_, _ = c.ReadFacts(runCtx, req, facts, func(declindex.FactSnapshot) error { return nil })
 	})
 }

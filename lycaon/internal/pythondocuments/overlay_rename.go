@@ -217,9 +217,13 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		}
 		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
 			delete(a.readObjects, oldKey)
+			if snap.Text != nil {
+				_ = snap.Text.Close()
+			}
 			oldNode = ro
 		} else {
-			oldNode = newNodeFromSnapshot(snap, snapshotKind(snap), a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
+			oldNode = newNodeFromSnapshot(snap, snapshotKind(snap), a.now().UTC(), snap.Inode, snap.Text)
+			a.keepTextLocked(snap.Text)
 			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
 		}
 		a.overlay[oldKey] = oldNode

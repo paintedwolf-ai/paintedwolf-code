@@ -30,19 +30,28 @@ const (
 // Manager owns per-root declaration stores, default extractor registration, and
 // coordinated lifecycle/invalidation operations.
 type Manager struct {
-	host          Host
-	mu            sync.Mutex
-	stores        map[string]*Store
-	extractor     DeclarationExtractor
-	openDBCount   atomic.Int64
-	secretMatcher atomic.Pointer[secretmatch.Matcher]
-	beforeOpen    func(fsPath string) error
-	readMetaHook  func(context.Context, *sql.DB) (metaRecord, error)
+	host             Host
+	mu               sync.Mutex
+	stores           map[string]*Store
+	extractor        DeclarationExtractor
+	openDBCount      atomic.Int64
+	secretMatcher    atomic.Pointer[secretmatch.Matcher]
+	secretMatcherErr error
+	beforeOpen       func(fsPath string) error
+	readMetaHook     func(context.Context, *sql.DB) (metaRecord, error)
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
 func NewManager(host Host) *Manager {
-	return &Manager{host: host}
+	m := &Manager{host: host, secretMatcherErr: host.SecretMatcherErr}
+	matcher := host.SecretMatcher
+	if matcher == nil && host.SecretMatcherErr == nil {
+		matcher, m.secretMatcherErr = secretmatch.BuildMatcher()
+	}
+	if matcher != nil {
+		m.secretMatcher.Store(matcher)
+	}
+	return m
 }
 
 // SetExtractor installs the default extractor used when a Query omits Extractor.
@@ -293,9 +302,9 @@ func (m *Manager) Drain(ctx context.Context) error {
 	var pending []<-chan struct{}
 	for _, s := range m.stores {
 		s.mu.Lock()
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-			pending = append(pending, s.warmDone)
+		if s.fill != nil {
+			s.fill.cancel()
+			pending = append(pending, s.fill.done)
 		}
 		s.mu.Unlock()
 	}
@@ -392,9 +401,9 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		s.retire.unlink = unlinkFiles && !s.retire.unlinked
 		s.retire.err = nil
 		s.retire.done = make(chan struct{})
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-			pending = append(pending, s.warmDone)
+		if s.fill != nil {
+			s.fill.cancel()
+			pending = append(pending, s.fill.done)
 		}
 		s.mu.Unlock()
 		entries = append(entries, retiringEntry{key: key, store: s})
@@ -582,9 +591,7 @@ type Store struct {
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
 	verifiedPathSeq map[string]uint64
-	warming         bool
-	warmDone        chan struct{}
-	warmCancel      context.CancelFunc
+	fill            *Fill
 	coverageID      uint64
 	coverage        *coverageSnapshot
 	summaryMu       sync.Mutex
@@ -602,11 +609,10 @@ func (s *Store) IsRetired() bool {
 	return retired
 }
 
-func (s *Store) isWarming() bool {
+func (s *Store) currentFill() *Fill {
 	s.mu.Lock()
-	warming := s.warming
-	s.mu.Unlock()
-	return warming
+	defer s.mu.Unlock()
+	return s.fill
 }
 
 func (s *Store) nextGeneration() uint64 {

@@ -43,11 +43,11 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 	if sess != nil {
 		tctx.Identity.SessionID = sess.ID
 		tctx.Identity.ParentSessionID = sess.ParentSessionID
-		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			tctx.Identity.RootSessionID = sessiontree.Root(sess)
-		}
-		if tctx.Identity.RootSessionID == "" {
-			tctx.Identity.RootSessionID = sess.ID
+		if sess.ID != "" || sess.IsWorkerChild() {
+			tctx.Identity.RootSessionID, err = sessiontree.RequireRoot(sess)
+			if err != nil {
+				return tools.ToolContext{}, err
+			}
 		}
 		tctx.Identity.ProjectID = sess.ProjectID
 		tctx.Source.ActiveRootID = sess.WorkspaceRootID
@@ -116,8 +116,16 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 }
 func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, profileID string, machine inject.Machine, tctx tools.ToolContext) (tools.ToolContext, error) {
 	if m != nil {
-		tctx.Host.MaxToolSpillBytes = m.limits.Effective(ctx, sess).MaxToolSpillBytes
-		tctx.Host.ModelContextWindow = m.limits.Compaction(ctx, sess).ModelContextWindow
+		limits, err := m.limits.Effective(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.MaxToolSpillBytes = limits.MaxToolSpillBytes
+		cfg, err := m.limits.Compaction(ctx, sess)
+		if err != nil {
+			return tools.ToolContext{}, err
+		}
+		tctx.Host.ModelContextWindow = cfg.ModelContextWindow
 		tctx.Source.MutationRecorder = m.captures
 		tctx.Source.SourceLedger = m.SourceLedger
 		tctx.Source.OutsideReads = m.outsideReads

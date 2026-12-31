@@ -1,7 +1,6 @@
 package board
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -28,13 +27,13 @@ func TestFindingPagesAndDetailsAreRootScoped(t *testing.T) {
 	}
 	_, err := store.Append(t.Context(), "other", "peer", "unrelated", "other.go", "unrelated detail")
 	testutil.FailErr(t, "append unrelated finding", err)
-	deps := ToolDeps{Findings: func() findings.Store { return store }, RootSession: func(context.Context, string) string { return "root" }}
+	deps := ToolDeps{Findings: func() findings.Store { return store }}
 	after := int64(0)
 	var gotIDs []int64
 	var gotSummaries []string
 	for {
 		raw, err := readFindings(t.Context(), map[string]any{"findings_after": after}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "child"},
+			Identity: tools.InvocationIdentity{SessionID: "child", RootSessionID: "root"},
 		}, deps)
 		testutil.FailErr(t, "page findings", err)
 		if strings.Contains(raw, "large private detail") || strings.Contains(raw, "unrelated") {
@@ -65,14 +64,14 @@ func TestFindingPagesAndDetailsAreRootScoped(t *testing.T) {
 		t.Fatalf("paged finding summaries = %v, want %v", gotSummaries, wantSummaries)
 	}
 	raw, err := readFindings(t.Context(), map[string]any{"finding_id": int64(1)}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "child"},
+		Identity: tools.InvocationIdentity{SessionID: "child", RootSessionID: "root"},
 	}, deps)
 	testutil.FailErr(t, "read finding body", err)
 	if !strings.Contains(raw, "large private detail") {
 		t.Fatal("detail missing")
 	}
 	if _, err := readFindings(t.Context(), map[string]any{"finding_id": int64(20)}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "child"},
+		Identity: tools.InvocationIdentity{SessionID: "child", RootSessionID: "root"},
 	}, deps); err == nil {
 		t.Fatal("read another root's finding")
 	}
@@ -85,13 +84,12 @@ func TestReadFindingsToolRegistrationAndValidation(t *testing.T) {
 
 	reg := tools.NewDefaultRegistry()
 	deps := ToolDeps{
-		Builder:     &SnapshotBuilder{},
-		Findings:    func() findings.Store { return store },
-		RootSession: func(_ context.Context, s string) string { return s },
+		Builder:  &SnapshotBuilder{},
+		Findings: func() findings.Store { return store },
 	}
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, deps))
 
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root"}}
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root", RootSessionID: "root"}}
 	raw, err := reg.Run(t.Context(), "read_findings", map[string]any{"finding_id": float64(1)}, tctx)
 	testutil.FailErr(t, "run read_findings by id", err)
 	var item api.Finding

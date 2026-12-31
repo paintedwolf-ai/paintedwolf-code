@@ -303,7 +303,7 @@ func (p *settlePlan) publish(e *planEntry) {
 		m.op, m.source, m.target, m.stagedSource = pythonruntime.WorkspaceMove, &source, e.final, e.staged
 	case e.host != nil:
 		m.op, m.target = pythonruntime.WorkspaceWrite, e.final
-		if p.a.pins.pinnedBase(*e.host).Absent { // so far only in the editor
+		if base, _ := p.a.pins.pinnedBase(*e.host); base.Absent { // so far only in the editor
 			m.op = pythonruntime.WorkspaceCreate
 		}
 	case e.kind == nodeDir:
@@ -424,7 +424,10 @@ func (a *OverlayAdapter) pickFreeStagingTarget(ctx context.Context, dir pythonru
 // recordRemovalLocked notes that a file or folder the program found is gone
 // from its final result.
 func (a *OverlayAdapter) recordRemovalLocked(node *overlayNode, parentOpID string) {
-	if node.host == nil || a.pins.pinnedBase(*node.host).Absent {
+	if node.host == nil {
+		return
+	}
+	if base, _ := a.pins.pinnedBase(*node.host); base.Absent {
 		return
 	}
 	host := *node.host

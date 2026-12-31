@@ -177,7 +177,7 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register progress", native.RegisterUpdateProgressTool(reg, mgr.RewindRuntime.Progress, func(_ context.Context, id string) string { return id }, nil))
+	testutil.FailErr(t, "register progress", native.RegisterUpdateProgressTool(reg, mgr.RewindRuntime.Progress, nil))
 	exec := toolexecution.NewExecutor(nil, reg, "coordinator")
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}
 	for attempt := 0; attempt < 2; attempt++ {

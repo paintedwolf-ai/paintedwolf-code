@@ -405,7 +405,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {
 				finishPreparing()
-				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, "", tooSmall.ProviderID, tooSmall.Model, 0, tooSmall)
+				history, err = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, "", tooSmall.ProviderID, tooSmall.Model, 0, tooSmall)
+				if err != nil {
+					return nil, nil, err
+				}
 				return l.completeStreamWithOverflowRetry(
 					ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, true,
 				)
@@ -483,8 +486,11 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 			terminalErr = collectErr
 			if !retry && !overflowRecovered {
 				if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
+					history, err = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
+					if err != nil {
+						return nil, nil, err
+					}
 					suppressCallFailed = true
-					history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, surfaceID, callProvider, callModel, transcriptEstimate, tooSmall)
 					return l.completeStreamWithOverflowRetry(
 						ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, true,
 					)
@@ -758,7 +764,10 @@ func (l *modelTurn) collectPromptStream(
 	// The turn budget starts at send; pending approval time is excluded.
 	var budget *llm.CallBudget
 	if l.Context.Deps.Limits != nil {
-		lim := l.Context.Deps.Limits(ctx, sess)
+		lim, err := l.Context.Deps.Limits(ctx, sess)
+		if err != nil {
+			return result, err
+		}
 		budget = llm.NewCallBudget(lim.LLMTurnTimeout())
 		streamCtx = llm.WithCallBudget(ctx, budget)
 		stall = lim.LLMStreamStallTimeout()

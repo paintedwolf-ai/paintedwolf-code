@@ -74,7 +74,7 @@ func (r *programRun) custodyVersionsMatchLocked(ctx context.Context) (bool, erro
 		return false, nil
 	}
 	for _, id := range ids {
-		ver, err := r.custody.EvidenceVersion(ctx, id)
+		ver, err := r.custody.EvidenceVersion(ctx, id, r.writeID())
 		if err != nil {
 			return false, err
 		}
@@ -98,7 +98,7 @@ func (r *programRun) readStoredCustody(ctx context.Context, store programCustody
 		// Read the version before loading the ledger so a concurrent write
 		// during the load leaves an older version cached and triggers a
 		// refresh on the next check.
-		ver, err := store.EvidenceVersion(ctx, id)
+		ver, err := store.EvidenceVersion(ctx, id, r.writeID())
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -522,7 +522,61 @@ func (r *programRun) announceWrites(ctx context.Context, tracker *opProvenanceTr
 			}
 		}
 	}
-	return r.journalOrigins(ctx, origins)
+	pending := r.unannouncedOrigins(origins)
+	if len(pending) == 0 {
+		return nil
+	}
+	if err := r.journalOrigins(ctx, pending); err != nil {
+		return err
+	}
+	r.markAnnouncedOrigins(pending)
+	return nil
+}
+
+func (r *programRun) unannouncedOrigins(origins []evidence.FileOrigin) []evidence.FileOrigin {
+	if len(origins) == 0 {
+		return nil
+	}
+	r.provenance.announcedMu.Lock()
+	defer r.provenance.announcedMu.Unlock()
+	var pending []evidence.FileOrigin
+	for _, origin := range origins {
+		key := announcedOriginKey{path: origin.Path, folder: origin.Folder}
+		if prev, ok := r.provenance.announced[key]; ok && externalContentCovers(prev, origin.Content()) {
+			continue
+		}
+		pending = append(pending, origin)
+	}
+	return pending
+}
+
+func (r *programRun) markAnnouncedOrigins(origins []evidence.FileOrigin) {
+	r.provenance.announcedMu.Lock()
+	defer r.provenance.announcedMu.Unlock()
+	if r.provenance.announced == nil {
+		r.provenance.announced = make(map[announcedOriginKey]evidence.ExternalContent, len(origins))
+	}
+	for _, origin := range origins {
+		key := announcedOriginKey{path: origin.Path, folder: origin.Folder}
+		cur := r.provenance.announced[key]
+		cur.Add(origin.Content())
+		r.provenance.announced[key] = cur
+	}
+}
+
+func externalContentCovers(have, want evidence.ExternalContent) bool {
+	if !want.Held {
+		return true
+	}
+	if !have.Held {
+		return false
+	}
+	for _, u := range want.URLs {
+		if !slices.Contains(have.URLs, u) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *programRun) journalOrigins(ctx context.Context, origins []evidence.FileOrigin) error {

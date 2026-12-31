@@ -61,7 +61,7 @@ func (s *Source) newReach(ctx context.Context) (*reach, error) {
 	r := &reach{
 		a:         a,
 		inventory: sources(listed),
-		root:      fingerprint(s.id.RootID, s.id.Visibility, s.id.SnapshotID, s.version),
+		root:      s.rowRoot(),
 		ctx:       ctx,
 		source:    s,
 		near:      near,

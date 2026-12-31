@@ -65,13 +65,13 @@ func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 	testutil.FailErr(t, "apply mutation", err)
 	objID := added.AddedItemIDs[0]
 
-	rootFn := func(_ context.Context, s string) string { return s }
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
+	tc.Identity.RootSessionID = "sess-1"
 	tc.Identity.ToolCallID = "call-1"
 	tc.Turn.UserIntentID = "turn-1"
 
-	resolved, err := Resolve(t.Context(), store, rootFn, tc, "command", objID)
+	resolved, err := Resolve(t.Context(), store, tc, "command", objID)
 	testutil.FailErr(t, "resolve valid objective", err)
 	if resolved.Objective.ItemID != objID || resolved.Objective.Predicate.Checker != textfile.StringSHA256("tox -e full") {
 		t.Fatalf("unexpected resolved objective: %+v", resolved)
@@ -88,14 +88,15 @@ func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 
 	wrongTurn := tc
 	wrongTurn.Turn.UserIntentID = "turn-2"
-	if _, err := Resolve(t.Context(), store, rootFn, wrongTurn, "command", objID); toolrejection.AsToolReject(err) == nil || !toolrejection.AsToolReject(err).BeforeEffect {
+	if _, err := Resolve(t.Context(), store, wrongTurn, "command", objID); toolrejection.AsToolReject(err) == nil || !toolrejection.AsToolReject(err).BeforeEffect {
 		t.Fatalf("wrong turn should reject BeforeEffect, got %v", err)
 	}
-	wrongSess := func(context.Context, string) string { return "other-root" }
-	if _, err := Resolve(t.Context(), store, wrongSess, tc, "command", objID); toolrejection.AsToolReject(err) == nil || !toolrejection.AsToolReject(err).BeforeEffect {
+	wrongSess := tc
+	wrongSess.Identity.RootSessionID = "other-root"
+	if _, err := Resolve(t.Context(), store, wrongSess, "command", objID); toolrejection.AsToolReject(err) == nil || !toolrejection.AsToolReject(err).BeforeEffect {
 		t.Fatalf("wrong session should reject BeforeEffect, got %v", err)
 	}
-	if _, err := Resolve(t.Context(), store, rootFn, tc, "command", "p99"); toolrejection.AsToolReject(err) == nil || !toolrejection.AsToolReject(err).BeforeEffect {
+	if _, err := Resolve(t.Context(), store, tc, "command", "p99"); toolrejection.AsToolReject(err) == nil || !toolrejection.AsToolReject(err).BeforeEffect {
 		t.Fatalf("missing objective should reject BeforeEffect, got %v", err)
 	}
 }
@@ -138,6 +139,7 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
+	tc.Identity.RootSessionID = "sess-1"
 	tc.Identity.ToolCallID = "call-blocked-1"
 	tc.Turn.UserIntentID = "turn-1"
 
@@ -254,6 +256,7 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
+	tc.Identity.RootSessionID = "sess-1"
 	tc.Identity.ToolCallID = "call-secret-refused"
 	tc.Turn.UserIntentID = "turn-1"
 
@@ -649,6 +652,7 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 	}
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
+	tc.Identity.RootSessionID = "sess-1"
 	tc.Identity.ToolCallID = "call-flaky-1"
 	tc.Turn.UserIntentID = "turn-1"
 
@@ -779,6 +783,7 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
+	tc.Identity.RootSessionID = "sess-1"
 	tc.Identity.ToolCallID = "call-denied-1"
 	tc.Turn.UserIntentID = "turn-1"
 	tc.Effects.Out = &tools.ToolInvocationOut{}

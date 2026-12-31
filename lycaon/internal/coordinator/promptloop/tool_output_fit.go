@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -80,8 +81,8 @@ type toolOutputFraming struct {
 // model: a successful result past the spill cap that carries no truncation
 // receipt is refused, and every other result is fitted to the session wire,
 // whole, truncated with a receipt, or refused.
-func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool, framing toolOutputFraming) toolResultProjection {
-	maxBytes, maxSpillBytes := l.toolResultLimits(ctx, sess)
+func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool string, args map[string]any, content string, succeeded bool, framing toolOutputFraming, limits settings.SessionLimits) toolResultProjection {
+	maxBytes, maxSpillBytes := limits.MaxToolResultBytes, limits.MaxToolSpillBytes
 	if framing.maxBytesOverride > 0 {
 		maxBytes = framing.maxBytesOverride
 	}
@@ -142,10 +143,11 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 	assistantMessageID string,
 	toolOrigin api.MessageOrigin,
 	toolCtx tools.ToolContext,
+	limits settings.SessionLimits,
 	run *toolInvocation,
 ) (singleToolOutcome, bool) {
 	frameSource := run.presentation(toolOrigin, tc.Name).source
-	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
+	effectiveMaxBytes := limits.MaxToolResultBytes
 	if tooloutput.IsOverlayPromoteTool(tc.Name) {
 		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
 	}
@@ -168,7 +170,7 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 		row := stampDeliveryRow(probeMsg, view, sampleDeliveryHandle(sess, tc, candidate), probeMsg.Content, &state)
 		return toolWireProjectionBytes(appendDeliveryNote(row, view.note))
 	}
-	projected := l.fitMeasuredToolOutput(ctx, sess, tc, run, framing, effectiveMaxBytes, measureProjected)
+	projected := l.fitMeasuredToolOutput(ctx, sess, tc, run, framing, effectiveMaxBytes, limits, measureProjected)
 	if projected.reject != nil {
 		*run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, *run, projected.reject.Code, projected.reject.Data)
 	} else if run.facts.Resolution() != api.ToolResultOutcomeRejected {
@@ -184,13 +186,14 @@ func (l *toolBatch) fitMeasuredToolOutput(
 	run *toolInvocation,
 	framing toolOutputFraming,
 	effectiveMaxBytes int,
+	limits settings.SessionLimits,
 	measureProjected func(toolInvocation) int,
 ) toolResultProjection {
 	rawContent, rawFacts := run.content, run.facts
 	framing.wireHeaderBytes += len(rawFacts.HostNote)
 	const maxRefits = 3
 	for pass := 0; ; pass++ {
-		projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing)
+		projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, rawContent, run.succeeded(), framing, limits)
 		if projected.reject != nil {
 			return projected
 		}
@@ -222,8 +225,8 @@ func (l *toolBatch) fitMeasuredToolOutput(
 	}
 }
 
-func (l *toolBatch) deliveryLimit(ctx context.Context, sess *api.Session, toolName string) int {
-	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
+func deliveryLimit(limits settings.SessionLimits, toolName string) int {
+	effectiveMaxBytes := limits.MaxToolResultBytes
 	if tooloutput.IsOverlayPromoteTool(toolName) {
 		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
 	}

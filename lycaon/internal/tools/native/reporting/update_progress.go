@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -14,13 +13,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// ProgressScopeKey resolves the visible root session.
-type ProgressScopeKey func(ctx context.Context, sessionID string) string
-
 // ProgressHandler returns the row-DML update_progress handler.
-func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconciliation progress.TxReconciler) tools.ToolHandler {
+func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		root := strings.TrimSpace(scopeKey(ctx, tctx.Identity.SessionID))
+		root := tctx.ChatSessionID()
 		if root == "" {
 			return "", fmt.Errorf("session required")
 		}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -74,15 +75,11 @@ func (l *toolInvocations) composeToolResultMessage(
 		result.ToolCallID = call.ID
 		result.AssistantMessageID = strings.TrimSpace(assistantMessageID)
 		result.ToolArgs = jsonvalue.CloneMap(call.Args)
-		rootSessionID := ""
-		if l.Context.Deps.RootSessionID != nil {
-			rootSessionID = l.Context.Deps.RootSessionID(ctx, sessionID)
-		}
 		projectID := ""
 		if sess != nil {
 			projectID = sess.ProjectID
 		}
-		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, rootSessionID, sessionID, call.Name, run.content, result, run.captures)
+		run.content = applyToolResultSidecars(ctx, l.Deps.VisualStore, l.Deps.DesignateProjectCover, projectID, sessiontree.Root(sess), sessionID, call.Name, run.content, result, run.captures)
 	}
 	content := run.content
 	if result != nil {

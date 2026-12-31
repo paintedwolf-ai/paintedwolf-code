@@ -115,7 +115,8 @@ ORDER BY write_id LIMIT sqlc.arg(batch_size);
 -- name: HasPendingFileWrites :one
 SELECT EXISTS (
     SELECT 1 FROM invocation_program_publication_fallbacks
-    WHERE session_id = sqlc.arg(session_id) OR chat_session_id = sqlc.arg(session_id)
+    WHERE (session_id = sqlc.arg(session_id) OR chat_session_id = sqlc.arg(session_id))
+      AND write_id != sqlc.arg(exclude_write)
 );
 
 -- name: ListPendingFileWrites :many

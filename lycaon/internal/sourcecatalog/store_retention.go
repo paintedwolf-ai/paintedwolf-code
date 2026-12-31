@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -95,13 +96,44 @@ func (c *TreeStores) storedFiles(attached []string) ([]storedFile, error) {
 	return files, nil
 }
 
+// removeRetiredDeclarationDirs removes declaration store folders from earlier
+// format versions (for example declarations-v1) beside the current store dir.
+func (c *TreeStores) removeRetiredDeclarationDirs() error {
+	declarationDir, err := c.declarationDirPath()
+	if err != nil {
+		return err
+	}
+	parent, current := filepath.Dir(declarationDir), filepath.Base(declarationDir)
+	holds.filesystemCall()
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == current || !strings.HasPrefix(name, "declarations-v") {
+			continue
+		}
+		holds.filesystemCall()
+		if removeErr := os.RemoveAll(filepath.Join(parent, name)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			errs = append(errs, removeErr)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string, policy treeStorePolicy) (int, error) {
 	if c == nil || policy.retention <= 0 {
 		return 0, nil
 	}
+	retiredErr := c.removeRetiredDeclarationDirs()
 	entries, err := c.storedFiles(attached)
 	if err != nil || len(entries) == 0 {
-		return 0, err
+		return 0, errors.Join(retiredErr, err)
 	}
 	// Generations no store has open are claimed before their files are
 	// checkpointed or removed; a store opening one waits for this pass.
@@ -134,6 +166,9 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, attached []string,
 	cutoff := time.Now().Add(-policy.retention)
 	removed := 0
 	var errs []error
+	if retiredErr != nil {
+		errs = append(errs, retiredErr)
+	}
 	type generation struct {
 		file     string
 		lastUsed time.Time
@@ -722,6 +757,7 @@ type TreeStores struct {
 	sharedStructure sharedStructureCoordinator
 	diagnostic      diagnosticSlot
 	coverage        atomic.Pointer[func(CoverageChange)]
+	secretMatcher   atomic.Pointer[secretmatch.Matcher]
 	declOnce        sync.Once
 	decl            *declindex.Manager
 }

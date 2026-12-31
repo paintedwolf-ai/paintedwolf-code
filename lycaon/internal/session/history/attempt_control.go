@@ -40,11 +40,23 @@ func (c attemptController) capture(ctx context.Context, sess *api.Session, sc *c
 }
 
 func (c attemptController) key(ctx context.Context, sess *api.Session, sc *compaction.SimpleCompactor) (string, error) {
+	ctx, err := c.m.Workspace.WithOverlays(ctx, sess)
+	if err != nil {
+		return "", err
+	}
 	info := compaction.SessionInfo{}
 	if c.m.Workspace != nil {
-		info.SettingsRoots = c.m.Workspace.SettingsRoots(ctx, sess)
+		paths, err := c.m.Workspace.SettingsRoots(ctx, sess)
+		if err != nil {
+			return "", err
+		}
+		info.SettingsRoots = paths
 	}
-	revision, err := compaction.AttemptRevision(ctx, sc.WithConfig(c.m.compactionConfig(ctx, sess)), info)
+	cfg, err := c.m.compactionConfig(ctx, sess)
+	if err != nil {
+		return "", err
+	}
+	revision, err := compaction.AttemptRevision(ctx, sc.WithConfig(cfg), info)
 	if err != nil {
 		return "", err
 	}

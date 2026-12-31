@@ -142,7 +142,7 @@ func TestOriginReadersSeePendingAndCommittedFilesWithoutAWriter(t *testing.T) {
 			_, err := st.Evidence.CommitProgramHTTPProvenance(ctx, target, change)
 			testutil.FailErr(t, "publish file", err)
 		}
-		version, err := read.Evidence.EvidenceVersion(ctx, sess.ID)
+		version, err := read.Evidence.EvidenceVersion(ctx, sess.ID, "")
 		testutil.FailErr(t, "load version without a writer", err)
 		origins, err := read.Evidence.ExternalCustody(ctx, sess.ID, root, "")
 		testutil.FailErr(t, "load origins without a writer", err)

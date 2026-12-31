@@ -41,6 +41,11 @@ type Workers interface {
 	AbortAllWorkers(context.Context, string, string, string) error
 }
 
+// Settlements ends file changes that a program of a chat left unfinished.
+type Settlements interface {
+	StopSettlements(ctx context.Context, sessionIDs []string) error
+}
+
 // Service manages chat membership, ordering, and session tree deletion.
 type Service struct {
 	Gate       *lifecycle.State
@@ -57,6 +62,7 @@ type Service struct {
 	queue         *queue.Store
 	resources     *resourcelifecycle.Registry
 	workers       Workers
+	settlements   Settlements
 	scratch       *scratch.Folders
 	events        *events.Publisher
 	processes     *bgprocess.Registry
@@ -69,6 +75,7 @@ func New(sessionStore Sessions, prompt *promptstate.MutexRegistry, queue *queue.
 }
 
 func (m *Service) SetWorkers(workers Workers)                 { m.workers = workers }
+func (m *Service) SetSettlements(settlements Settlements)     { m.settlements = settlements }
 func (m *Service) SetScratch(scratch *scratch.Folders)        { m.scratch = scratch }
 func (m *Service) SetPublisher(events *events.Publisher)      { m.events = events }
 func (m *Service) SetProcesses(processes *bgprocess.Registry) { m.processes = processes }

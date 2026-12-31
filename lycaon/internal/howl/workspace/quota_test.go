@@ -119,9 +119,13 @@ func TestRetiredBytesAndJournalChurn(t *testing.T) {
 		testutil.FailErr(t, "acquire", err)
 		active = append(active, done)
 	}
-	if _, err := d.acquire(t.Context(), "overflow"); !errors.Is(err, shell.ErrQuota) {
-		t.Fatalf("journal limit %v", err)
+	if _, err := d.acquire(t.Context(), "overflow"); !errors.Is(err, ErrBusy) || errors.Is(err, shell.ErrQuota) || shell.Kind(err) != shell.Busy {
+		t.Fatalf("a writer waiting for others: %v", err)
 	}
+	active[0]()
+	waited, err := d.acquire(t.Context(), "overflow")
+	testutil.FailErr(t, "acquire after one finished", err)
+	active[0] = waited
 	for _, done := range active {
 		done()
 	}

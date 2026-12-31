@@ -37,7 +37,7 @@ type Evidence interface {
 	SessionUntrustedContentResult(ctx context.Context, sessionID string) (bool, error)
 }
 type Workspace interface {
-	SettingsRoots(context.Context, *api.Session) []string
+	SettingsRoots(context.Context, *api.Session) ([]string, error)
 }
 type Admission interface {
 	WithSessionTreeAdmission(context.Context, string, func() error) error
@@ -47,7 +47,7 @@ type Guidance interface {
 	EmitEager(context.Context, string, anchor.ID, map[string]string)
 }
 type Limits interface {
-	WorkerSummaryMaxChars(context.Context, *api.Session) int
+	WorkerSummaryMaxChars(context.Context, *api.Session) (int, error)
 }
 type Decisions interface {
 	Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -58,6 +59,7 @@ type promptLoopTurnState struct {
 	machine                     inject.Machine
 	turnImplState               surface.ImplementSessionState
 	turnImplStateLoaded         bool
+	limits                      settings.SessionLimits
 
 	turnStreamState
 	turnBatchState

@@ -24,13 +24,8 @@ func (m *Service) resolveOwningSessionMeta(
 	cache map[string]hydratedSessionMeta,
 ) hydratedSessionMeta {
 	ownerID := strings.TrimSpace(rootSessionID)
-	if ownerID == "" {
-		ownerID = strings.TrimSpace(sessionID)
-	}
-	if m != nil && (m.sessionStore != nil) && sessionID != "" {
-		if resolved := strings.TrimSpace(sessiontree.RootID(ctx, m.sessionStore, sessionID)); resolved != "" {
-			ownerID = resolved
-		}
+	if ownerID == "" && m != nil {
+		ownerID, _ = sessiontree.RootOf(ctx, m.sessionStore, sessionID)
 	}
 	if ownerID == "" {
 		return hydratedSessionMeta{}

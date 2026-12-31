@@ -14,7 +14,7 @@ import (
 
 type capacityRoots struct{}
 
-func (capacityRoots) SettingsRoots(context.Context, *wire.Session) []string { return nil }
+func (capacityRoots) SettingsRoots(context.Context, *wire.Session) ([]string, error) { return nil, nil }
 
 type capacityAdmission struct{}
 
