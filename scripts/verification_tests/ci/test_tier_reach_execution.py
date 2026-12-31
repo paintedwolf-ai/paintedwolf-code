@@ -385,10 +385,12 @@ class TierReachTests(unittest.TestCase):
         self.assertEqual(tier_runs.tier_workflows(workflows), ["ci.yml", "platform.yml"])
         mac = tier_runs.workflow_runs(workflows, MODULE, {})
         self.assertEqual({(r.goos, r.run) for r in mac}, {("darwin", "^TestB$")})
-        self.assertEqual(mac[0].environment, {"PW_CONFINE_REQUIRED": "1"}, "the scheduler drops undeclared names")
+        self.assertEqual(mac[0].environment, {"GITHUB_ACTIONS": "true", "PW_CONFINE_REQUIRED": "1"},
+                         "GitHub's own variable is known and the scheduler drops undeclared names")
         lanes = tier_runs.lane_runs(workflows, MODULE, {})
         self.assertTrue(lanes)
         self.assertTrue(all(r.environment["PW_X"] is None for r in lanes), "an expression's value is unknown")
+        self.assertEqual({r.environment["GITHUB_ACTIONS"] for r in lanes}, {"true"})
         all_lanes = {r.label.split(":")[0] for r in lanes}
         matrix_rows = [row for profile in sorted(hosted_plan.PROFILES) for row in hosted_plan.matrix(profile)["include"]]
         expected_staged = {

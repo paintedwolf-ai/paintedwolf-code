@@ -258,8 +258,14 @@ def buildable(packages, tags, goos=None):
                             env={**os.environ, "GOPROXY": "off", **({"GOOS": goos} if goos else {})})
     if result.returncode:
         raise ValueError(f"go list could not resolve the changed packages: {result.stderr.strip()}")
-    found = {"./" + Path(record["Dir"]).relative_to(ROOT / "lycaon").as_posix() for record in json_stream(result.stdout)
-             if record.get("GoFiles") or record.get("TestGoFiles") or record.get("XTestGoFiles")}
+    found = set()
+    for record in json_stream(result.stdout):
+        if record.get("GoFiles") or record.get("TestGoFiles") or record.get("XTestGoFiles"):
+            # A lane names a replaced module's package, whose directory is outside this module, by import path.
+            found.add(record["ImportPath"])
+            directory = Path(record["Dir"])
+            if directory.is_relative_to(ROOT / "lycaon"):
+                found.add("./" + directory.relative_to(ROOT / "lycaon").as_posix())
     return [package for package in packages if package in found]
 
 
