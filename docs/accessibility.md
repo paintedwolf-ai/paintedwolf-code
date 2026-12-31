@@ -70,4 +70,4 @@ Reduced motion follows `prefers-reduced-motion` on both platforms. It removes no
 
 ## Manual verification checklist
 
-Automated checks do not replace a screen reader on a device. The harness subset is [`e2e/a11y-macos.spec.ts`](../lycaon-den/e2e/a11y-macos.spec.ts), run through [`./task den:harness`](dev-tasks.md#den-harness-llm-drivable-stack); on device, verify live text rescaling at the largest size and minimum width, landmarks and one announcement per completed turn under VoiceOver or Orca, Speak selection on prose and code, reduced motion, and focus restore after dismissal.
+Automated checks do not replace a screen reader on a device. The harness subset is [`e2e/a11y-macos.spec.ts`](../lycaon-den/e2e/a11y-macos.spec.ts), run through [`./task den:harness:test`](dev-tasks.md#den-harness-llm-drivable-stack); on device, verify live text rescaling at the largest size and minimum width, landmarks and one announcement per completed turn under VoiceOver or Orca, Speak selection on prose and code, reduced motion, and focus restore after dismissal.
