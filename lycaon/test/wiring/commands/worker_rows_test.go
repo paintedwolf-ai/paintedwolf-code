@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -208,7 +209,7 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 		wire.GitWorktreeBindRequest{RepoID: repos.Repos[0].RepoID, Branch: "session/rows"}, http.StatusOK)
 }
 
-// startsWorkerLeg starts a worker child session linked to a running worker_jobs
+// startsWorkerLeg starts a worker child session linked to a claimed worker_jobs
 // row so worker-leg record operations (such as path_reservations) are authorized.
 func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string) *commandProgramSession {
 	t.Helper()
@@ -225,9 +226,11 @@ func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string
 	_, err = parent.h.DB.ExecContext(t.Context(), `
 		INSERT INTO worker_jobs (
 			id, project_id, workspace_path, leg_id, parent_session_id, child_session_id,
-			agent_type, status, prompt, brief, files_json, scope_json, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z')`,
-		jobID, parent.project, parent.dir, legID, parent.session, child.ID)
+			agent_type, status, prompt, brief, files_json, scope_json, created_at,
+			attempt, claimed_by, claim_token, lease_expires_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z',
+			1, 'fixture', 'fixture-claim', ?)`,
+		jobID, parent.project, parent.dir, legID, parent.session, child.ID, time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano))
 	testutil.FailErr(t, "insert worker_jobs row", err)
 	s := *parent
 	s.session = child.ID
