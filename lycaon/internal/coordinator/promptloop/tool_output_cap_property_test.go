@@ -301,7 +301,6 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 }
 
 func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
-	sess := &api.Session{ID: "frame-sess", ProjectID: "frame-proj"}
 	handle := "command#1"
 	jsonBody := `{"stdout":"UTF8_SENTINEL ` + strings.Repeat("abc", 120) + `","status":0}`
 	banner := "\n\nSpilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
@@ -370,7 +369,6 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 	}
 
 	// (c) Impossible cap (12 bytes < data header overhead): must propagate explicit error.
-	loopTiny, _ := newFramingBoundaryPromptLoop(t, 12)
 	msgTiny := api.Message{
 		ID:              "m-tiny",
 		Role:            api.MessageRoleTool,
@@ -392,7 +390,6 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 }
 
 func TestEnforceCommittedToolWireCapPreRejectedMetadata(t *testing.T) {
-	sess := &api.Session{ID: "frame-sess", ProjectID: "frame-proj"}
 	makePreRejected := func(id, rev string) api.Message {
 		body := "Refused oversized output: " + strings.Repeat("detail ", 40)
 		return api.Message{
@@ -601,7 +598,6 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 	const mark = runeclamp.TruncatedSuffix
 	const hint = "spill available"
 	prefix := strings.Repeat("a", 100)
-	sess := &api.Session{ID: "refit-sess", ProjectID: "refit-proj"}
 	for _, notice := range []struct{ name, code string }{
 		{"plain", ""},
 		{"notice", policycode.ToolOutputTruncated.String()},
@@ -656,7 +652,6 @@ func TestToolOutputRefitPreservesTruncation(t *testing.T) {
 // Only the notice the host appended survives the committed-wire trim; a tool's
 // own trailing paragraph is trimmed like the rest of its output, whatever it says.
 func TestEnforceCommittedToolWireCapKeepsOnlyHostBanner(t *testing.T) {
-	sess := &api.Session{ID: "banner-sess", ProjectID: "banner-proj"}
 	toolTail := "Code: TOOL_OUTPUT_TRUNCATED"
 	hostBanner := guidance.AppendOutputBanner("", "TOOL_OUTPUT_TRUNCATED", "Output truncated.")
 	body := strings.Repeat("line of tool output\n", 40)
@@ -747,7 +742,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 			}
 			result := enricher.Enrich(ctx, input)
 			run := toolInvocation{invoked: true, content: result.Body, facts: result.Facts}
-			if _, refused := loop.Batch.fitToolOutputToProjectedWire(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, tools.ToolContext{}, &run); refused {
+			if _, refused := loop.Batch.fitToolOutputToProjectedWire(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: limit}, &run); refused {
 				t.Fatal("deliverable tool result refused")
 			}
 			msg := loop.Tools.composeToolResultMessage(ctx, sess, sess.ID, call, "answer", api.MessageOriginTool, &run)
@@ -756,7 +751,7 @@ func TestEvidenceMatchesDeliveredToolBody(t *testing.T) {
 				saved = body
 				return "read#1", body, nil
 			}
-			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.presentation(msg.Origin, call.Name), nil))
+			testutil.FailErr(t, "commit", loop.Batch.enrichToolRow(ctx, sess.ID, sess, call.Name, call.Args, &msg, nil, true, run.presentation(msg.Origin, call.Name), &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: limit}}))
 			prefix := "[read#1]\n" + saved
 			notes, ok := strings.CutPrefix(msg.Content, prefix)
 			if !ok || notes != run.facts.HostNote || !strings.Contains(notes, pending) || !result.Facts.RenderedCode(policycode.RepoMapEmpty) ||

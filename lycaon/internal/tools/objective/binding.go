@@ -120,7 +120,7 @@ func Resolve(
 			"reason": "verification requires a scoped tool invocation",
 		})
 	}
-	root := strings.TrimSpace(tc.Identity.RootSessionID)
+	root := tc.ChatSessionID()
 	if root == "" || root != tc.Identity.SessionID {
 		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,

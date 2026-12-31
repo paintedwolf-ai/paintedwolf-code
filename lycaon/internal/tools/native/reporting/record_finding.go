@@ -23,7 +23,7 @@ type RecordFindingGates struct{ Grounding FindingGroundingGate }
 
 func FindingsHandler(gates RecordFindingGates, store findings.Store) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		rootSession := strings.TrimSpace(tctx.Identity.RootSessionID)
+		rootSession := tctx.ChatSessionID()
 		if rootSession == "" {
 			return "", fmt.Errorf("session required")
 		}

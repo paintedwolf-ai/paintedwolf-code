@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
@@ -36,7 +35,7 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 		}
 	}
 	store := deps.Findings()
-	root := strings.TrimSpace(tctx.Identity.RootSessionID)
+	root := tctx.ChatSessionID()
 	if root == "" {
 		return "", fmt.Errorf("findings session required")
 	}

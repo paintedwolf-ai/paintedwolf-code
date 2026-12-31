@@ -17,7 +17,7 @@ import (
 // ProgressHandler returns the row-DML update_progress handler.
 func ProgressHandler(store progress.Store, reconciliation progress.TxReconciler) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		root := strings.TrimSpace(tctx.Identity.RootSessionID)
+		root := tctx.ChatSessionID()
 		if root == "" {
 			return "", fmt.Errorf("session required")
 		}
