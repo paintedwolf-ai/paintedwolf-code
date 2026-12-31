@@ -38,7 +38,7 @@ func (m *Service) SetTitle(ctx context.Context, id, rawTitle string) (*wire.Sess
 }
 
 // MaxDisplayTitleRunes is the user-rename max for session titles (OpenAPI maxLength).
-const MaxDisplayTitleRunes = 80
+const MaxDisplayTitleRunes = wire.UpdateSessionRequestTitleMaxLength
 
 // ErrInvalidDisplayTitle is returned when a rename commit fails validation.
 var ErrInvalidDisplayTitle = errors.New("invalid session title")
