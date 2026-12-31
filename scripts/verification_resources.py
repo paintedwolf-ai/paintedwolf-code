@@ -137,7 +137,7 @@ def admission_identity(entry):
 
 def profile(stage, catalog):
     name = ("go:bundled" if stage.get("bundled") else "go") if stage["kind"] == "go" else stage["name"]
-    return catalog["resources"].get(name, EXCLUSIVE)
+    return catalog["resources"][name]
 
 
 def demand(spec, requested):
