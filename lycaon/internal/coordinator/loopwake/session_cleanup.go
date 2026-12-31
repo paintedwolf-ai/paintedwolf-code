@@ -50,6 +50,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 		l.Outcomes.Forget(sessionID)
 	}
 }
+
 // closeWinner drops the result that no turn of the session has had, and returns it.
 func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) *waitWinner {
 	trimmed := strings.TrimSpace(sessionID)
