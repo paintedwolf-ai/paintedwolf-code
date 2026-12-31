@@ -25,13 +25,11 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 		copy := *sess
 		sess = &copy
 	}
-	rows, snap, eval, err := m.projectSnapshot(ctx, sess, false)
+	rows, snap, _, err := m.projectSnapshotMode(ctx, sess, false, true)
 	if err != nil {
 		return nil, err
 	}
-	out := m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent, false)
-	m.continuity.commit(sess.ID, eval)
-	return out, nil
+	return m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent, true), nil
 }
 
 func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
@@ -44,10 +42,14 @@ func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) 
 }
 
 func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
+	return m.projectSnapshotMode(ctx, sess, refresh, false)
+}
+
+func (m *Service) projectSnapshotMode(ctx context.Context, sess *api.Session, refresh, preview bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, fmt.Errorf("session store and session are required")
 	}
-	if refresh && !m.cutoffs.hasSession(sess.ID) {
+	if !preview && refresh && !m.cutoffs.hasSession(sess.ID) {
 		if _, _, err := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryColdOpen); err != nil {
 			return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 		}
@@ -58,7 +60,7 @@ func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refres
 	if err != nil {
 		return nil, store.HistorySnapshot{}, continuityEvaluation{}, err
 	}
-	return m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, refresh)
+	return m.projectFromConsistentSnapshotMode(ctx, sess, snap, cfg, refresh, preview)
 }
 
 // Fit assembles prompt history and schedules durable compaction.
