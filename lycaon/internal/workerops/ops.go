@@ -611,9 +611,9 @@ type Stop struct {
 }
 
 // Stop stops a worker for worker_cancel. A working or asking worker's round
-// is stopped through cancel and keeps its work. A waiting worker's round is
-// cancelled, which settles it, and the worker is closed; a planned worker is
-// closed.
+// is stopped through cancel and keeps its work. A waiting or planned worker is
+// withdrawn: it closes with the settlement of the round that cancel ends, or
+// at once without one. Repeating an operation finishes what it asked for.
 func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, name, reason string, cancel func(ctx context.Context, jobID string) error) (Stop, error) {
 	snap, err := s.resolve(ctx, actor, name)
 	if err != nil {
@@ -623,46 +623,44 @@ func (s *Service) Stop(ctx context.Context, actor workerrecords.Actor, op worker
 	if snap, err = s.resolve(ctx, actor, name); err != nil {
 		return Stop{}, err
 	}
+	records := s.Reader.Records
+	prior, repeated, err := records.RecordedStop(ctx, actor, op)
+	if err != nil {
+		return Stop{}, err
+	}
+	withdraw := snap.View.Admits(workerstate.OpWithdraw)
+	if repeated {
+		withdraw = prior.Withdraw
+	} else if !withdraw && !snap.View.Admits(workerstate.OpCancel) {
+		return Stop{}, refusal(snap, workerstate.OpCancel)
+	}
+	request := records.RequestStop
+	if withdraw {
+		request = records.RequestWithdrawStop
+	}
 	out := Stop{Worker: snap.Worker.Name}
-	latest, hasRound := snap.Latest()
-	switch {
-	case snap.View.Admits(workerstate.OpCancel):
-		jobID, err := s.Reader.Records.RequestStop(ctx, actor, op, snap.Worker.ID, reason)
+	if out.JobID, err = request(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+		return Stop{}, err
+	}
+	if out.JobID != "" {
+		round, found, err := records.RoundByJob(ctx, out.JobID)
 		if err != nil {
 			return Stop{}, err
 		}
-		if jobID == "" {
-			return out, nil
-		}
-		out.JobID = jobID
-		return out, cancel(ctx, jobID)
-	case snap.View.Admits(workerstate.OpWithdraw):
-		if hasRound && latest.SettledAt == "" {
-			stopOp := op
-			if stopOp.ID != "" {
-				stopOp = workerrecords.Op{ID: op.ID + ":stop"}
-			}
-			jobID, err := s.Reader.Records.RequestStop(ctx, actor, stopOp, snap.Worker.ID, reason)
-			if err != nil {
+		if found && round.SettledAt == "" {
+			if err := cancel(ctx, out.JobID); err != nil {
 				return Stop{}, err
 			}
-			if jobID != "" {
-				out.JobID = jobID
-				if err := cancel(ctx, jobID); err != nil {
-					return Stop{}, err
-				}
-			}
 		}
-		if strings.TrimSpace(reason) == "" {
-			reason = "withdrawn"
-		}
-		if _, err := s.Reader.Records.Close(ctx, actor, op, snap.Worker.ID, reason); err != nil {
+	}
+	if withdraw {
+		current, err := records.Worker(ctx, actor, snap.Worker.ID)
+		if err != nil {
 			return Stop{}, err
 		}
-		out.Withdrawn = true
-		return out, nil
+		out.Withdrawn = current.ClosedAt != ""
 	}
-	return Stop{}, refusal(snap, workerstate.OpCancel)
+	return out, nil
 }
 
 // AdjustReceipt confirms an updated results_ahead bound on a worker.
