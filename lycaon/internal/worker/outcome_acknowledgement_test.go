@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -464,7 +465,7 @@ func (*midBatchDecisionAnswerRecorder) OnOutcomeDelivered(context.Context, api.W
 
 func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 	ctx := t.Context()
-	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent-1")
+	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "parent-1", "child-1")
 	first := seedTerminalWorkerTask(t, q, api.WorkerStatusComplete)
 
 	decisionID, err := q.Enqueue(ctx, api.WorkerTask{
@@ -481,6 +482,10 @@ func TestDeliverPendingOutcomesSkipsQuestionAnsweredMidBatch(t *testing.T) {
 	if claimed.ID != decisionID {
 		t.Fatalf("claimed %q, want %q", claimed.ID, decisionID)
 	}
+	testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, decisionID, "child-1"))
+	testutil.FailErr(t, "put decision", sessiondecisions.NewSQL(q.store.db).Put(ctx, api.WorkerDecisionRequest{
+		ChildSessionID: "child-1", WorkerID: decisionID, Question: "Which format?",
+	}))
 	won, err := q.Complete(ctx, claimed, api.WorkerResult{
 		Status:  string(api.WorkerSummaryStatusNeedsDecision),
 		Summary: "question pending",
