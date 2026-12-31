@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -447,7 +448,11 @@ func (r *applyRun) stage(sections []*applySection, expected map[string]trackedEn
 		}
 		return err
 	}
-	if !result.Status.Succeeded() {
+	// Writing a conflict's stages is what was asked, so the unmerged entries
+	// that Git then reports are the index this run intended.
+	conflictsStaged := result.Status == git.OperationConflicts && result.ExitCode == 0 &&
+		slices.ContainsFunc(entries, func(entry git.IndexEntry) bool { return entry.Stages != nil })
+	if !result.Status.Succeeded() && !conflictsStaged {
 		if worktreeWritten {
 			writeLine(r.stderr, worktreeWrittenIndexRefusedMessage(paths))
 		}
