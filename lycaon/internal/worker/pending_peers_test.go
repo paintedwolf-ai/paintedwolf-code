@@ -18,7 +18,7 @@ import (
 
 func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 	ctx := t.Context()
-	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers"} {
+	for _, variant := range []string{"shelve", "round", "carried", "shelved latest only", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers", "damaged peer"} {
 		t.Run(variant, func(t *testing.T) {
 			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
 			h := overlayNewDispositionHarness(t, files("base"))
@@ -96,6 +96,16 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				want := []string{b, c}
 				slices.Sort(want)
 				check("a", want...)
+				return
+			case "damaged peer":
+				_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))
+				_, err := h.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET created_at = 'unreadable' WHERE id = 'b'`)
+				testutil.FailErr(t, "damage the editor's job", err)
+				out, err := h.merge.PreviewForSession(ctx, h.parent, "a", "summary", nil)
+				testutil.FailErr(t, "preview beside a damaged peer", err)
+				if gap := out.UnknownOverlap; gap == nil || gap.ListUnread || !slices.Equal(gap.Workers, []string{"editor"}) || !slices.Equal(out.OverlapOverlayIDs, []string{c}) {
+					t.Fatalf("overlaps %v unknown %+v, want %s and only the editor unknown", out.OverlapOverlayIDs, gap, c)
+				}
 				return
 			case "shelve":
 				_, err := h.runTool(t, ShelveOverlayTool, "shelve", map[string]any{"overlay_id": b, "reason": "later"})
