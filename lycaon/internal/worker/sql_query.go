@@ -118,7 +118,7 @@ func readTaskForStop(ctx context.Context, tasks WorkerTasks, jobID string) (*job
 type workerListScope struct {
 	projectID, sessionID, workflowRunID, workspaceKey string
 	cancellationRequestedOnly                         bool
-	// readableOnly leaves out jobs that cannot be read instead of failing the list.
+	// readableOnly leaves out jobs whose stored values are damaged instead of failing the list.
 	readableOnly bool
 }
 
@@ -158,7 +158,7 @@ func (s *SQLStore) list(ctx context.Context, scope workerListScope, statuses ...
 		}
 		task, err := s.jobs.FromRow(ctx, s.db, r)
 		if err != nil {
-			if scope.readableOnly && ctx.Err() == nil {
+			if scope.readableOnly && db.IsDamaged(err) {
 				continue
 			}
 			return nil, err

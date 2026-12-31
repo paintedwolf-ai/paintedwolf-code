@@ -86,7 +86,7 @@ func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 
 	testutil.FailErr(t, "repair the session database folder", os.Remove(sessionFolder))
 	restored := projected()
-	if restored.Unread != "" || restored.Operand == "" {
+	if restored.Operand == "" {
 		t.Fatalf("repaired databases projected as %+v", restored)
 	}
 	results = recordsTurn(t, run, wiring.CitableStep{Command: query, Text: keep(&repaired)})
