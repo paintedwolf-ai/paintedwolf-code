@@ -233,7 +233,7 @@ func ReadWorkerDetails(ctx context.Context, rc ReaderContext, req recordrelation
 			Id:              r.JobID,
 			WorkerId:        r.WorkerID,
 			Worker:          r.WorkerName,
-			Round:           r.Round,
+			Round:           derefInt64(r.Round),
 			Brief:           optString(r.Brief),
 			ReviewOf:        optString(r.ReviewOf),
 			RootId:          optString(r.RootID),
@@ -302,4 +302,11 @@ func ReadScanDetails(ctx context.Context, rc ReaderContext, req recordrelations.
 		})
 	}
 	return out, rows.Err()
+}
+
+func derefInt64(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }

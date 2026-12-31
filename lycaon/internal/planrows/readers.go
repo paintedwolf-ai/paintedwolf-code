@@ -25,7 +25,7 @@ func read(ctx context.Context, source Source, sessionID string) (planState, erro
 
 // Bind adds the readers of one session's plan.
 func Bind(target *recordrelations.Readers, source Source, sessionID string) {
-	target.Plan = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanRow, []recordrelations.CoverageEntry, error) {
+	target.Plan = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanRow, []recordrelations.Incomplete, error) {
 		state, err := read(ctx, source, sessionID)
 		if err != nil {
 			return nil, nil, err
@@ -41,7 +41,7 @@ func Bind(target *recordrelations.Readers, source Source, sessionID string) {
 		}
 		return out, nil, nil
 	}
-	target.PlanChecks = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanChecksRow, []recordrelations.CoverageEntry, error) {
+	target.PlanChecks = func(ctx context.Context, _ recordrelations.Request) ([]recordrelations.PlanChecksRow, []recordrelations.Incomplete, error) {
 		state, err := read(ctx, source, sessionID)
 		if err != nil {
 			return nil, nil, err
@@ -55,7 +55,7 @@ func Bind(target *recordrelations.Readers, source Source, sessionID string) {
 		return out, nil, nil
 	}
 	// An acknowledgement is read back from tasks.accounted.
-	target.ResultAcknowledgements = func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, []recordrelations.CoverageEntry, error) {
+	target.ResultAcknowledgements = func(context.Context, recordrelations.Request) ([]recordrelations.ResultAcknowledgementsRow, []recordrelations.Incomplete, error) {
 		return nil, nil, nil
 	}
 }

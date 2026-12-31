@@ -313,7 +313,7 @@ func Expired(time.Duration) (<-chan time.Time, func()) {
 
 // Admit admits every commit and prepares its rows by these.
 func Admit(preparers map[string]recordcommits.Preparer) recordcommits.Admission {
-	return func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
+	return recordcommits.Admission{Admit: func(context.Context, []recordrelations.WriteRequest) (map[string]recordcommits.Preparer, error) {
 		return preparers, nil
 	}}
 }
