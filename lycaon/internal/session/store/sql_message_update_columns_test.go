@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -37,7 +38,6 @@ func TestUpdateMessageWritesTheDeclaredUpdatableColumns(t *testing.T) {
 	if len(after) != 1 {
 		t.Fatalf("messages after update = %d, want 1", len(after))
 	}
-	got := after[0]
 	for _, column := range messageJSONColumns {
 		var written bool
 		query := "SELECT " + column.name + "_json IS NOT NULL FROM messages WHERE session_id = ? AND id = ?"
@@ -45,17 +45,17 @@ func TestUpdateMessageWritesTheDeclaredUpdatableColumns(t *testing.T) {
 		if written != column.updatable {
 			t.Errorf("%s written = %v, declared updatable = %v", column.name, written, column.updatable)
 		}
-		gotVal := reflect.ValueOf(column.field(&got)).Elem().Interface()
+		// Compared as JSON: an absent list is stored as an empty one.
+		got, err := json.Marshal(column.field(&after[0]))
+		testutil.FailErr(t, "marshal stored "+column.name, err)
+		source := &stored[0]
 		if column.updatable {
-			wantVal := reflect.ValueOf(column.field(&replacement)).Elem().Interface()
-			if !reflect.DeepEqual(gotVal, wantVal) {
-				t.Errorf("%s round-tripped = %#v, want %#v", column.name, gotVal, wantVal)
-			}
-		} else {
-			origVal := reflect.ValueOf(column.field(&stored[0])).Elem().Interface()
-			if !reflect.DeepEqual(gotVal, origVal) {
-				t.Errorf("non-updatable %s changed to %#v, want %#v", column.name, gotVal, origVal)
-			}
+			source = &replacement
+		}
+		want, err := json.Marshal(column.field(source))
+		testutil.FailErr(t, "marshal expected "+column.name, err)
+		if string(got) != string(want) {
+			t.Errorf("%s after update (updatable = %v):\n got %s\nwant %s", column.name, column.updatable, got, want)
 		}
 	}
 }

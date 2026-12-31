@@ -516,7 +516,7 @@ echo '{{"probe_ms": 5.4}}'"#,
         let dir = scratch_dir("select-fastest-order");
         write_tiny_checkpoint(&dir);
         let prepared = Prepared::read(&dir).unwrap();
-        for (first, second) in [(5.04_f64, 5.01_f64), (5.01_f64, 5.04_f64)] {
+        for (first, second) in [(9.0_f64, 5.0_f64), (5.0_f64, 9.0_f64)] {
             let counter = dir.join(format!("call-{first}-{second}.txt"));
             let script = format!(
                 r#"if [ ! -f "{0}" ]; then
