@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -87,7 +86,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			about = strings.TrimSpace(rec.Charter.Goal)
 		}
 		var attentionRank *int64
-		if rank, ok := workerroster.AttentionRank(workerstate.State(strings.TrimSpace(string(bw.State)))); ok {
+		if rank, ok := workerroster.AttentionRank(bw.State); ok {
 			attentionRank = int64Ptr(int64(rank))
 		}
 		row := recordrelations.WorkersRow{
@@ -181,7 +180,7 @@ func (d Deps) readerRole() workerrecords.Role {
 
 // unreadBy reports whether m is outstanding for this invocation's reader.
 func (d Deps) unreadBy(m workerrecords.Message, state workerrecords.MessageState) bool {
-	return m.RecipientRole == d.readerRole() && state.Read == workerrecords.ReadStateUnread
+	return m.RecipientRole == d.readerRole() && state.Read == api.WorkerMessageReadStateUnread
 }
 
 func (d Deps) unreadForReader(ctx context.Context, workerID string) (int64, error) {

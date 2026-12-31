@@ -184,7 +184,15 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq I
 -- codegen:WorkerReplyState:start
 'waiting', 'answered', 'ended'
 -- codegen:WorkerReplyState:end
-)), unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
+)), unread INTEGER, read_at TEXT, read_state TEXT CHECK(read_state IN (
+-- codegen:WorkerMessageReadState:start
+'read', 'unread', 'blocked'
+-- codegen:WorkerMessageReadState:end
+)), opened_round INTEGER, started_by TEXT CHECK(started_by IN (
+-- codegen:WorkerRoundStartedBy:start
+'dispatch', 'instruction', 'continuation'
+-- codegen:WorkerRoundStartedBy:end
+)), next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
 -- codegen:WorkerRoundNextRefused:start
 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap', 'instructions_unreadable'
 -- codegen:WorkerRoundNextRefused:end

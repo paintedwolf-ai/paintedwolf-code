@@ -431,7 +431,7 @@ func (r Reader) resultFactsForRound(
 	rf := workerstate.ResultFacts{
 		Settled:    round.SettledAt != "",
 		Change:     change,
-		Reviewable: round.CheckpointID != "",
+		Reviewable: round.SealedCheckpoint() != "",
 		Accounted:  disp.AccountedAt != "",
 	}
 	for _, later := range rounds[idx+1:] {
@@ -496,7 +496,7 @@ func (r Reader) landingUnsettled(ctx context.Context, jobID string) (bool, error
 // record, job facts, and recorded disposition.
 func RoundChangeForJob(round workerrecords.Round, job api.WorkerTask, disp workerrecords.Disposition) workerstate.ResultChange {
 	return workerstate.RoundChange(workerstate.RoundChangeFacts{
-		HasCheckpoint: round.CheckpointID != "",
+		HasCheckpoint: round.SealedCheckpoint() != "",
 		ChangeState:   disp.ChangeState,
 		WriteScope:    job.EffectiveScope().IsWrite(),
 		MergeStatus:   api.WorkerMergeStatus(strings.TrimSpace(string(job.MergeStatus))),

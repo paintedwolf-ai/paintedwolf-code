@@ -100,7 +100,7 @@ func indexFieldFuncTargets(prog *invariants.Program) map[*types.Var][]callableTa
 				return
 			}
 		case *ast.FuncLit:
-			out[fieldVar] = append(out[fieldVar], callableTarget{lit: e, litPkg: pkg})
+			out[fieldVar] = append(out[fieldVar], callableTarget{lit: e, litPkg: pkg, env: capturedFuncs(pkg, e, locals)})
 			return
 		}
 		out[fieldVar] = append(out[fieldVar], callableTarget{unproved: true})
@@ -171,8 +171,25 @@ func withCopiedFields(direct map[*types.Var][]callableTarget, copies map[*types.
 	return out
 }
 
+// capturedFuncs binds the function variables that lit uses from outside itself.
+func capturedFuncs(pkg *invariants.TypedPackage, lit *ast.FuncLit, locals map[*types.Var][]callableTarget) map[*types.Var][]callableTarget {
+	env := map[*types.Var][]callableTarget{}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		name, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if v, ok := pkg.Info.Uses[name].(*types.Var); ok && (v.Pos() < lit.Pos() || v.Pos() >= lit.End()) && len(locals[v]) > 0 {
+			env[v] = locals[v]
+		}
+		return true
+	})
+	return env
+}
+
 // indexLocalFuncs collects the function literals and declared functions assigned
-// to variables. A variable that also takes anything else is unproved.
+// to variables. A parameter, or a variable that also takes anything else, is
+// unproved.
 func indexLocalFuncs(prog *invariants.Program) map[*types.Var][]callableTarget {
 	out := map[*types.Var][]callableTarget{}
 	record := func(pkg *invariants.TypedPackage, name *ast.Ident, value ast.Expr) {
@@ -215,9 +232,22 @@ func indexLocalFuncs(prog *invariants.Program) map[*types.Var][]callableTarget {
 							record(pkg, name, node.Values[i])
 						}
 					}
+				case *ast.FuncType:
+					for _, param := range node.Params.List {
+						for _, name := range param.Names {
+							record(pkg, name, nil)
+						}
+					}
 				}
 				return true
 			})
+		}
+	}
+	for _, targets := range out {
+		for i := range targets {
+			if targets[i].lit != nil {
+				targets[i].env = capturedFuncs(targets[i].litPkg, targets[i].lit, out)
+			}
 		}
 	}
 	return out

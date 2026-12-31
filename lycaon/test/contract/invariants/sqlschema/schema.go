@@ -54,6 +54,9 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 	for _, f := range r.GoFiles(invariants.Production, "internal", "pkg") {
 		for _, match := range statements.FindAllIndex(f.Bytes(), -1) {
 			pos := r.Go().Fset.File(f.Syntax().Pos()).Pos(match[0])
+			if inComment(f.Syntax(), pos) {
+				continue
+			}
 			r.ReportAt(pos, invariants.ID{Call: "check", Finding: "violation", Key: f.Site(pos)}, "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
@@ -63,6 +66,12 @@ func sessionDeleteHasOneWritePath(r *invariants.Run) {
 			r.ReportInput(invariants.TextSite(file, f.Text(), match[0], file), invariants.ID{Call: "check", Finding: "violation", Key: file}, "deletes sessions outside db.DeleteSessionTreeOnly")
 		}
 	}
+}
+
+func inComment(file *ast.File, pos token.Pos) bool {
+	return slices.ContainsFunc(file.Comments, func(group *ast.CommentGroup) bool {
+		return group.Pos() <= pos && pos < group.End()
+	})
 }
 
 // Events for durable entities are enqueued in Go, inside the transaction

@@ -4,21 +4,25 @@
 // in a given state allows.
 package workerstate
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // State is what the roster shows for a worker.
-type State string
+type State = api.WorkerState
 
 const (
-	Planned    State = "planned"
-	Waiting    State = "waiting"
-	Working    State = "working"
-	Asking     State = "asking"
-	Delivered  State = "delivered"
-	Idle       State = "idle"
-	Failed     State = "failed"
-	Recovering State = "recovering"
-	Closed     State = "closed"
+	Planned    = api.WorkerStatePlanned
+	Waiting    = api.WorkerStateWaiting
+	Working    = api.WorkerStateWorking
+	Asking     = api.WorkerStateAsking
+	Delivered  = api.WorkerStateDelivered
+	Idle       = api.WorkerStateIdle
+	Failed     = api.WorkerStateFailed
+	Recovering = api.WorkerStateRecovering
+	Closed     = api.WorkerStateClosed
 )
 
 // Reason qualifies a state. Working carries parked, approval and queued

@@ -239,10 +239,10 @@ func resolveOverlayDisposition(
 		var hasCheckpoint bool
 		if summary.LatestResult != nil && summary.LatestResult.JobID == latestJob.ID {
 			dispState = summary.LatestResultDisp.ChangeState
-			hasCheckpoint = summary.LatestResult.CheckpointID != ""
+			hasCheckpoint = summary.LatestResult.SealedCheckpoint() != ""
 		} else if summary.LatestChangedSettled != nil && summary.LatestChangedSettled.JobID == latestJob.ID {
 			dispState = summary.LatestChangedDisp.ChangeState
-			hasCheckpoint = summary.LatestChangedSettled.CheckpointID != ""
+			hasCheckpoint = summary.LatestChangedSettled.SealedCheckpoint() != ""
 		}
 		switch workerstate.RoundChange(workerstate.RoundChangeFacts{
 			HasCheckpoint: hasCheckpoint,

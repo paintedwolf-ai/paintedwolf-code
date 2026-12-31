@@ -41,29 +41,11 @@ const (
 	WorkerMessageSenderHost        WorkerMessageSenderRole = "host"
 )
 
-// WorkerMessageReadState describes whether a message's complete body reached its recipient's model.
-type WorkerMessageReadState string
-
-const (
-	WorkerMessageReadStateRead    WorkerMessageReadState = "read"
-	WorkerMessageReadStateUnread  WorkerMessageReadState = "unread"
-	WorkerMessageReadStateBlocked WorkerMessageReadState = "blocked"
-)
-
 // WorkerMessageBlockReason describes why a message could not be shown whole to its recipient.
 type WorkerMessageBlockReason string
 
 const (
 	WorkerMessageBlockReasonScreened WorkerMessageBlockReason = "screened"
-)
-
-// WorkerRoundStartedBy names what caused a worker round to start.
-type WorkerRoundStartedBy string
-
-const (
-	WorkerRoundStartedByDispatch     WorkerRoundStartedBy = "dispatch"
-	WorkerRoundStartedByInstruction  WorkerRoundStartedBy = "instruction"
-	WorkerRoundStartedByContinuation WorkerRoundStartedBy = "continuation"
 )
 
 // WorkerResultProvenance names the host-recorded origin of a worker result.
