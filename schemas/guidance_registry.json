@@ -2037,13 +2037,13 @@
       "summary": "The worker overlay was not promoted because validation of {{ paintedwolf.path }} did not succeed."
     },
     "OVERLAY_PROMOTE_TARGET_MISMATCH": {
-      "branch_instruction": "Check the destination before retrying.",
+      "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
     },
     "OVERLAY_PROMOTE_TARGET_UNAVAILABLE": {
-      "branch_instruction": "Restore access or shelve the result.",
+      "branch_instruction": "Do not make the changes again or land them another way unless the user asks for it.",
       "category": "recoverable",
       "emit": "guard:coordinator",
       "summary": "The result is still pending for folder{% if paintedwolf.root_label %} `{{ paintedwolf.root_label }}`{% endif %}{% if paintedwolf.path %} (`{{ paintedwolf.path }}`){% endif %}."
