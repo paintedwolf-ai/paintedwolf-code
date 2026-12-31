@@ -62,6 +62,8 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	testutil.FailErr(t, "load child A", err)
 	hostA, err := f.h.Sessions.Manager.ReaderFacts.HostFacts(f.ctx, childA, "implement")
 	testutil.FailErr(t, "host facts A", err)
+	// The question is what the worker was told while it ran. An ended worker opens no database.
+	hostA.RecordsUnreadable = false
 	readerA, err := prompts.NewReader(hostA, prompts.TurnProjection{ProfileID: "implement", Declared: true, Offered: []string{"command"}})
 	testutil.FailErr(t, "reader A", err)
 	if !readerA.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") ||
