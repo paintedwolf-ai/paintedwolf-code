@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -111,24 +112,12 @@ func changes(t *testing.T, c *Core) []string {
 
 func requireSameView(t *testing.T, label string, want, got *Core) {
 	t.Helper()
-	if w, g := tree(t, want), tree(t, got); !maps(w, g) {
+	if w, g := tree(t, want), tree(t, got); !maps.Equal(w, g) {
 		t.Fatalf("%s: resumed tree\n%v\nwant\n%v", label, g, w)
 	}
 	if w, g := changes(t, want), changes(t, got); !slices.Equal(w, g) {
 		t.Fatalf("%s: resumed changes\n%v\nwant\n%v", label, g, w)
 	}
-}
-
-func maps(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 // workerSteps creates, renames, renames over, deletes and changes metadata, with no barrier.
@@ -175,7 +164,7 @@ func TestResumeRestoresTheNamespaceAfterAnEngineExit(t *testing.T) {
 	if report.TruncatedBytes != 0 || report.Records == 0 {
 		t.Fatalf("report %+v", report)
 	}
-	if got := tree(t, resumed); !maps(got, want) {
+	if got := tree(t, resumed); !maps.Equal(got, want) {
 		t.Fatalf("resumed tree\n%v\nwant\n%v", got, want)
 	}
 	if got := changes(t, resumed); !slices.Equal(got, wantChanges) {
@@ -302,7 +291,7 @@ func TestResumeAppliesTheSnapshotAndTheRecordsAfterIt(t *testing.T) {
 	if !report.FromSnapshot || report.Records != 1 {
 		t.Fatalf("report %+v", report)
 	}
-	if got := tree(t, resumed); !maps(got, want) {
+	if got := tree(t, resumed); !maps.Equal(got, want) {
 		t.Fatalf("resumed tree\n%v\nwant\n%v", got, want)
 	}
 	if got := changes(t, resumed); !slices.Equal(got, wantChanges) {
