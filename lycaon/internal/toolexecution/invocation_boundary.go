@@ -473,8 +473,13 @@ func (b *Boundary) recordReview(act *policyAct) {
 	if b.pathGrantsSource != nil {
 		act.tc.Files.PathGrants = b.pathGrants(*act.tc)
 	}
+	b.recordApproval(act, reviewed)
+}
+
+// recordApproval counts a person's approval as given for the act as it stands.
+func (b *Boundary) recordApproval(act *policyAct, approval *hitl.ApprovalResult) {
 	eval := b.preInvokePolicyContext(act.tool, act.profileID, act.args, *act.tc, act.confine)
-	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), reviewed)
+	act.tc.RecordCurrentActionReview(act.args, act.confine, proposedActionFromPolicy(eval), approval)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

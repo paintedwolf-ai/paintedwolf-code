@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -380,23 +381,59 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 // the operation may have different effects.
 func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 	pattern = strings.TrimSpace(pattern)
-	tool := strings.TrimSpace(invocation.Tool)
-	names, err := toolcontract.OperationNames(tool)
-	if err != nil {
-		names = []string{tool}
+	identities := append([]commandIdentity{{strings.TrimSpace(invocation.Tool), invocation.NativeCommand}}, installedIdentities(invocation)...)
+	var names, bound []string
+	for _, identity := range identities {
+		operations, err := toolcontract.OperationNames(identity.tool)
+		if err != nil {
+			operations = []string{identity.tool}
+		}
+		names = append(append(names, operations...), identity.command)
+		bound = append(bound, identity.tool, identity.command)
 	}
-	names = append(names, invocation.NativeCommand, invocation.EntryTool)
-	for _, name := range names {
+	for _, name := range append(names, invocation.EntryTool) {
 		if name != "" && (pattern == name || matchGlob(pattern, name)) {
 			return name
 		}
 	}
-	for _, name := range []string{tool, invocation.NativeCommand, invocation.EntryTool} {
+	for _, name := range append(bound, invocation.EntryTool) {
 		if name != "" && matchToolClass(pattern, name) {
 			return name
 		}
 	}
 	return ""
+}
+
+// commandIdentity is the tool a command runs as and the command's own name.
+type commandIdentity struct{ tool, command string }
+
+// installedIdentities are those of the host's own commands that the installed
+// programs of an external launch are named like.
+func installedIdentities(invocation hitl.ActionInvocation) []commandIdentity {
+	if !toolcontract.IsExternalLaunchForm(invocation.NativeCommand) {
+		return nil
+	}
+	var identities []commandIdentity
+	for _, stage := range invocation.BoundStages {
+		if len(stage.Argv) == 0 {
+			continue
+		}
+		argv := make(commandprogram.Fields, len(stage.Argv))
+		for i, word := range stage.Argv {
+			argv[i].Value = word
+		}
+		argv[0].Value = filepath.Base(argv[0].Value)
+		name := argv[0].Value
+		if spec, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok {
+			name = spec.Name
+		}
+		tool, err := commandprogram.StageTool(name)
+		if err != nil || tool == "" {
+			tool = name
+		}
+		identities = append(identities, commandIdentity{tool, name})
+	}
+	return identities
 }
 
 // ToolClassWrite is the approval-rule pattern naming every tool that writes a
