@@ -1,6 +1,6 @@
 import { loaded } from "../store/load-state.ts";
-import { describe, expect, it } from "vitest";
-import { render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import {
   GitStrip,
 } from "./GitStrip.tsx";
@@ -24,6 +24,14 @@ const boundWorktree: GitWorktreeView = {
   state: "ready",
   dirty: false,
   ahead_of_base: 2,
+  behind_base: 0,
+};
+
+const unboundWorktree: GitWorktreeView = {
+  bound: false,
+  session_id: sessionId,
+  dirty: false,
+  ahead_of_base: 0,
   behind_base: 0,
 };
 
@@ -83,7 +91,62 @@ const beta = repo({
 });
 
 describe("git worktree surface contract", () => {
-  it("aggregate has no worktree control — present or disabled", async () => {
+  afterEach(cleanup);
+
+  it.each([
+    ["bound", boundWorktree],
+    ["unbound", unboundWorktree],
+  ] as const)(
+    "aggregate hides checkout trigger and worktree controls when session worktree is %s",
+    async (_label, worktreeView) => {
+      const onRefreshWorktree = vi.fn(async () => worktreeView);
+      render(() => (
+        <GitStrip
+          onInit={onInit}
+          onCommit={async () => true}
+          onStash={noop}
+          onDraftMessage={noDraft}
+          onListBranches={noBranches}
+          onCheckout={async () => {}}
+          onDiscard={noop}
+          onPush={noop}
+          onPull={noop}
+          onGroupCommit={noop}
+          onScopePin={onScopePin}
+          onSelectRepo={onSelectRepo}
+          status={loaded(dirty)}
+          repos={[alpha, beta]}
+          scopePin={{ kind: "all" }}
+          sessionId={sessionId}
+          onRefreshWorktree={onRefreshWorktree}
+          onBindWorktree={async () => boundWorktree}
+          onLandWorktree={async () => ({
+            landed: true,
+            base_branch: "main",
+            commits: 1,
+            reason: "",
+            conflicts: [],
+          })}
+          onUnbindWorktree={async () => {}}
+        />
+      ));
+      await waitFor(() => screen.getByTestId("git-repos"));
+      await Promise.resolve();
+      for (const id of [
+        "git-branch",
+        "git-branches",
+        "git-worktree",
+        "git-worktree-bind-open",
+        "git-worktree-land",
+        "git-worktree-unbind",
+      ]) {
+        expect(screen.queryByTestId(id)).toBeNull();
+      }
+    },
+  );
+
+  it("single repo with the same unbound session exposes the checkout menu and Create worktree after refresh", async () => {
+    const onRefreshWorktree = vi.fn(async () => unboundWorktree);
     render(() => (
       <GitStrip
         onInit={onInit}
@@ -100,9 +163,9 @@ describe("git worktree surface contract", () => {
         onSelectRepo={onSelectRepo}
         status={loaded(dirty)}
         repos={[alpha, beta]}
-        scopePin={{ kind: "all" }}
+        scopePin={{ kind: "repo", repoId: "ra" }}
         sessionId={sessionId}
-        onRefreshWorktree={async () => boundWorktree}
+        onRefreshWorktree={onRefreshWorktree}
         onBindWorktree={async () => boundWorktree}
         onLandWorktree={async () => ({
           landed: true,
@@ -114,15 +177,11 @@ describe("git worktree surface contract", () => {
         onUnbindWorktree={async () => {}}
       />
     ));
-    await waitFor(() => screen.getByTestId("git-repos"));
-    for (const id of [
-      "git-worktree",
-      "git-worktree-bind-open",
-      "git-worktree-land",
-      "git-worktree-unbind",
-    ]) {
-      expect(screen.queryByTestId(id)).toBeNull();
-    }
+    await waitFor(() => expect(onRefreshWorktree).toHaveBeenCalled());
+    const trigger = await waitFor(() => screen.getByTestId("git-branch"));
+    await waitFor(() => expect(trigger.getAttribute("aria-disabled")).toBeNull());
+    fireEvent.click(trigger);
+    await waitFor(() => screen.getByTestId("git-branches"));
+    expect(screen.getByTestId("git-worktree-bind-open")).toBeTruthy();
   });
-
 });
