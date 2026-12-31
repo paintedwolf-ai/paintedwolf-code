@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/app/server"
 	"github.com/lycaon/lycaon/internal/app/sessions"
-	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/app/workflows"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -372,14 +371,8 @@ func TestQuietRoundsReadsQueueProgressAndPendingApprovals(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 
-	quietBuilder := &serveBuilder{
-		storage:       persistence.Runtime{Database: store},
-		workerRuntime: app.Workers,
-		sessions:      app.Sessions,
-		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
-	}
-	quiet := quietBuilder.quietRounds()
-	blocked := quietBuilder.blockedPrerequisites()
+	quiet := quietRounds(store, app.Workers.Tasks, app.Sessions, worker.DefaultWorkersConfig())
+	blocked := blockedPrerequisites(store, app.Workers.Tasks, app.Sessions)
 	blockedList, err := blocked.List(t.Context())
 	testutil.FailErr(t, "list blocked prerequisites", err)
 	if len(blockedList) != 0 {
@@ -512,12 +505,7 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	services := worker.NewSQLServices(database, 0)
 	queue := services.Queue
-	b := &serveBuilder{
-		storage:       persistence.Runtime{Database: store},
-		workerRuntime: &workerruntime.Runtime{Queue: queue, Tasks: services.Tasks},
-		sessions:      &sessions.Runtime{Manager: session.NewHost(sessionstore.NewSQL(store), session.Models{Limits: settings.DefaultSessionLimits()}, nil)},
-		worker:        workerCoordination{cfg: worker.DefaultWorkersConfig()},
-	}
+	host := &sessions.Runtime{Manager: session.NewHost(sessionstore.NewSQL(store), session.Models{Limits: settings.DefaultSessionLimits()}, nil)}
 	job := wire.WorkerTask{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "path-explorer",
 		Prompt: "fixture", Brief: "fixture", Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead},
@@ -527,7 +515,7 @@ func TestAWorkerWhosePrerequisiteCannotBeReadCountsAsWaiting(t *testing.T) {
 	consumer := job
 	consumer.AfterWorkers = []string{producer}
 
-	waiting := b.quietRounds().Waiting
+	waiting := quietRounds(store, services.Tasks, host, worker.DefaultWorkersConfig()).Waiting
 	if !waiting(t.Context(), &consumer) {
 		t.Fatal("a worker whose producer has not finished is not waiting")
 	}

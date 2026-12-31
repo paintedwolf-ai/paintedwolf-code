@@ -584,9 +584,33 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			builtins[name] = builtin
 		}
 	}
+	active, err := offeredOperations(r.Registry, run, external, builtins, natives)
+	if err != nil {
+		return nil, nil, err
+	}
+	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
+		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
+		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
+	}, active)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	run.surface = surface
+	if tc.Source.AskMode {
+		run.surface = surface.ReadOnly()
+	}
+	complete = true
+	return dispatcher, releaseSurface, nil
+}
+
+// offeredOperations lists what the program may run, each once: its own shell and
+// file publication, the tools behind its commands and the catalog's commands. It
+// also records in run which command names are there and which tools are taken.
+func offeredOperations(registry *tools.DefaultRegistry, run *programRun, external toolcontract.OperationDefinition, builtins map[string]commandprogram.OperationDispatcher, natives map[string]NativeOperation) ([]toolcontract.OperationDefinition, error) {
 	active := make([]toolcontract.OperationDefinition, 0, len(natives)+len(run.catalog.Commands)+2)
 	active = append(active, external)
-	if write, ok := r.Registry.Operation(programPublicationTool); ok {
+	if write, ok := registry.Operation(programPublicationTool); ok {
 		active = append(active, offeredProgramDefinition(programPublicationTool, write.Operation, nil))
 	}
 	seen := make(map[string]bool, len(natives)+4)
@@ -597,7 +621,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			return nil
 		}
 		seen[tool] = true
-		if definition, ok := r.Registry.Operation(tool); ok {
+		if definition, ok := registry.Operation(tool); ok {
 			active = append(active, offeredProgramDefinition(tool, definition.Operation, secretSlots))
 		} else if spec, ok := run.catalogCommand(tool); ok {
 			definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
@@ -610,11 +634,11 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	for _, operation := range natives {
 		if err := addActiveTool(operation.Tool, operation.SecretSlots); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		for _, tool := range operation.Tools {
 			if err := addActiveTool(tool, operation.SecretSlots); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
@@ -633,7 +657,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	run.control.taken = seen
 	definitions, err := run.controlDefinitions()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	for _, spec := range run.catalog.Commands {
 		if spec.PathFrame != toolcontract.PathFrameReviewed {
@@ -641,7 +665,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 		definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		definitions[spec.Name] = definition
 	}
@@ -653,20 +677,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	for _, name := range hostCommands {
 		active = append(active, definitions[name])
 	}
-	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
-		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
-	}, active)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	run.surface = surface
-	if tc.Source.AskMode {
-		run.surface = surface.ReadOnly()
-	}
-	complete = true
-	return dispatcher, releaseSurface, nil
+	return active, nil
 }
 
 // parseProgram validates the entire unit; an excluded construct anywhere

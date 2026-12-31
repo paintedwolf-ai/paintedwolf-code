@@ -122,12 +122,12 @@ The `requirements` table describes what still needs to happen. For example, a pr
 
 `wait DATABASE "SELECT …"` holds a command until a question has an answer, and `subscribe` returns a handle that `wait HANDLE` reads. `lycaon/internal/watch/queryengine` runs both.
 
-- **No change is missed.** A write stores its revision and a wake row in its own transaction. A subscription is stored together with the revisions that its first look read. A look at the host's own records reads one state of them, so a write that goes on meanwhile shows as a later revision. A look at any other source is thrown away when that source changed, and stays owed until one holds. After a restart every subscription is evaluated once, so a file that changed while the host was down is found too. The wait of a command ends with the host, since nobody is left to read it.
-- **Nothing is told twice.** The new position and the fires are stored in one transaction, and the stored message that shows a fire closes it. A fire is shown whole or not at all: while the engine looks, a fire it may take back is held from every reader.
-- **What is not known is said.** When a source cannot be read in full, only rows that further records could not take away are told. A wait says before it blocks why it has no answer, and a watch that becomes incomplete says so once. `subscribe --change` may start without a first answer. The first look that has one is then what later changes are compared with, and a notice says from when on changes are told if anything moved meanwhile.
+- **No change is missed.** A write stores its revision and a wake row in its own transaction. A subscription is stored together with the revisions that its first look read. A look at the host's own records reads one state of them. A look at any other source is thrown away when that source changed meanwhile. After a restart every subscription is evaluated once. The wait of a command ends with the host, since nobody is left to read it.
+- **Nothing is told twice.** The new position and the fires are stored in one transaction, and the stored message that shows a fire closes it. A fire is shown whole or not at all.
+- **What is not known is said.** When a source cannot be read in full, only rows that further records could not take away are told. A wait without an answer says why before it blocks. `subscribe --change` compares later changes with the first look that has an answer, and says from when on it tells of changes.
 - **Rights are read at every evaluation.** When they change, unread fires are withdrawn and made again from what the reader may see now.
-- **Amounts are bounded, and the reader is told.** Rows that do not fit into a fire come in the next one or are counted. A session whose unread fires are full stops collecting and goes on from the same place once one is read.
-- **A subscription cannot keep itself alive.** `--deliver wake` counts against the session's limit of ambient wakes an hour, and a question about what its own delivery writes is refused.
+- **Amounts are bounded, and the reader is told.** A session whose unread fires are full stops collecting, and goes on from the same place once one is read.
+- **A subscription cannot keep itself alive.** `--deliver wake` counts against the session's hourly limit of ambient wakes, and a question about what its own delivery writes is refused.
 
 A question is refused when the host could not tell that its answer changed. The catalog states for each relation which writes change it.
 
