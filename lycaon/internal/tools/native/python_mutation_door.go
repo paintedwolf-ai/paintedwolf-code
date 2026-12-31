@@ -208,11 +208,39 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	if c := checkLocationRevision(root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
-	if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+	from := d.mutationTargetFor(root, req.Source.RelPath)
+	to := d.mutationTargetFor(root, req.Target.RelPath)
+	sameFile := false
+	caseOnlySameFile := false
+	srcInfo, srcErr := os.Lstat(from.Path)
+	dstInfo, dstErr := os.Lstat(to.Path)
+	if srcErr == nil && dstErr == nil && os.SameFile(srcInfo, dstInfo) {
+		sameFile = true
+	}
+	if strings.EqualFold(req.Source.RelPath, req.Target.RelPath) && req.Source.RelPath != req.Target.RelPath {
+		if sameFile || os.IsNotExist(dstErr) {
+			caseOnlySameFile = true
+		}
+	}
+	if !caseOnlySameFile {
+		if c := checkLocationRevision(root.Dir, req.Target, req.TargetBaseRevision); c != nil {
+			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		}
 	}
 
 	if req.HasModifiedBytes {
+		if sameFile || caseOnlySameFile {
+			if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
+				return pythondocuments.PublishResult{}, err
+			}
+			return d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
+				Target:       req.Target,
+				BaseRevision: req.SourceBaseRevision,
+				Bytes:        req.Bytes,
+				Mode:         req.Mode,
+				Create:       false,
+			})
+		}
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
 			Target:       req.Target,
 			BaseRevision: req.TargetBaseRevision,
@@ -239,8 +267,6 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	from := d.mutationTargetFor(root, req.Source.RelPath)
-	to := d.mutationTargetFor(root, req.Target.RelPath)
 	if err := renameAgentEntry(ctx, d.tctx, from, to, deleteTreeSummary{}, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}

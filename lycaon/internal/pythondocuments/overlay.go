@@ -44,6 +44,7 @@ type overlayNode struct {
 	unlinked           bool
 	openReadHandles    int
 	lazyHostTarget     *pythonruntime.CanonicalTarget
+	relocatedBaseRev   *DocumentRevision
 	originTarget       *pythonruntime.CanonicalTarget
 	movedNode          *overlayNode
 	replacedMove       *overlayNode
