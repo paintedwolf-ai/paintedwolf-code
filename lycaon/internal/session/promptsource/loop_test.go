@@ -311,6 +311,10 @@ func (l overlayTestLedger) ListPendingOverlaysForParent(_ context.Context, paren
 	return out, nil
 }
 
+func (l overlayTestLedger) ParentGeneration(context.Context, string) (int64, error) {
+	return 1, nil
+}
+
 func TestLoopHostWakeOverlayPromoteDueReflectsSessionAndOverlayState(t *testing.T) {
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
