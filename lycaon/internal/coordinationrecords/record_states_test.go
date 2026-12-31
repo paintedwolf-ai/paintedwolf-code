@@ -454,6 +454,10 @@ func (s secondReadFailingWorkers) WorkerRecords(context.Context, string) ([]work
 	return s.records, nil
 }
 
+func (s secondReadFailingWorkers) JobStop(context.Context, string) (*workerrecords.JobStop, error) {
+	return nil, nil
+}
+
 func (s secondReadFailingWorkers) WorkerRounds(context.Context, string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return nil, nil, s.roundsErr
 }
