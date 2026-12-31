@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
-	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
