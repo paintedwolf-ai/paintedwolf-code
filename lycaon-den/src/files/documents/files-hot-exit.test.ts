@@ -134,8 +134,7 @@ describe("Files hot exit", () => {
     }
 
     const persisted = getAppStateSnapshot().filesHotExit?.byProject[projectId];
-    expect(persisted).toEqual({
-      activeIndex: 0,
+    expect(persisted).toStrictEqual({
       buffers: [
         {
           documentId: "doc-hot-exit-a",
