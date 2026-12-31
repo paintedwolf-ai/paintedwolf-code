@@ -255,7 +255,7 @@ func TestFindingLedgerExportUsesSingleFixedTimeAcrossMidnightUTC(t *testing.T) {
 	}
 
 	req := api.FindingLedgerQueryRequest{Sort: api.FindingLedgerSortState, Order: "desc"}
-	// Control: demonstrate that changing the date between page 1 and page 2 repeats fp-003/fp-004 and misses fp-001/fp-002.
+	// Control: demonstrate, with a cursor that carries no day, that changing the date between page 1 and page 2 repeats fp-003/fp-004 and misses fp-001/fp-002.
 	filter1, err := newLedgerFilter(root, req)
 	testutil.FailErr(t, "filter1", err)
 	filter1.AsOfDate = now.Format(time.DateOnly)
@@ -266,7 +266,9 @@ func TestFindingLedgerExportUsesSingleFixedTimeAcrossMidnightUTC(t *testing.T) {
 	scope := pagecursor.Scope(root, filter1.FilterJson, string(order.key), "0")
 	p1, err := findingLedgerPageWithQueries(t.Context(), db.New(store.DB()), filter1, order, scope, "", 2, now)
 	testutil.FailErr(t, "page 1 before midnight", err)
-	p2Drifted, err := findingLedgerPageWithQueries(t.Context(), db.New(store.DB()), filter2, order, scope, p1.NextCursor, 2, afterMidnight)
+	unpinned, err := findingLedgerPages.Encode(scope, ledgerCursor{Offset: 2})
+	testutil.FailErr(t, "cursor without a day", err)
+	p2Drifted, err := findingLedgerPageWithQueries(t.Context(), db.New(store.DB()), filter2, order, scope, unpinned, 2, afterMidnight)
 	testutil.FailErr(t, "page 2 after midnight", err)
 	if p1.Entries[0].Finding.Fingerprints.Primary != "fp-003" || p2Drifted.Entries[0].Finding.Fingerprints.Primary != "fp-003" {
 		t.Fatalf("expected midnight date drift control to repeat fp-003 across pages; p1=%v p2=%v",

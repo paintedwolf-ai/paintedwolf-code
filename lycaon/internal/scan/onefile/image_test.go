@@ -97,7 +97,7 @@ func TestOnefileRefusesAmbiguousOrCorruptPayloads(t *testing.T) {
 		"short":               {valid[:8], ""},
 		"truncated trailer":   {valid[:len(valid)-1], ""},
 		"unknown compression": {bytes.Replace(valid, []byte("KAY"), []byte("KAX"), 1), ""},
-		"invalid ELF":         {append([]byte("bad!"), valid[4:]...), "ELF64"},
+		"invalid ELF":         {append([]byte("bad!"), valid[4:]...), "bad magic number"},
 		"unterminated name":   {rawPayload(t, []byte("missing terminator")), "name"},
 		"path escape":         {validMemberPayload(t, "../outside", []byte("body")), "name"},
 		"unknown flags":       {rawPayload(t, []byte("file\x00\xff")), "flag"},
