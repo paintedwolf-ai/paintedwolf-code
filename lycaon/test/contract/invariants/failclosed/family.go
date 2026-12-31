@@ -70,6 +70,15 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		Check: approvalCardsDeliverTheirAnswer,
 	},
 	{
+		Name:    "credential-places-have-one-list",
+		Claim:   "Go code takes the folders that hold credentials from the catalog, so no executor refuses them by a list of its own.",
+		Anchors: []invariants.Anchor{invariants.File(credentialFiles), invariants.Func("internal/protectedpath", "IsCredentialFile")},
+		Exempt: []invariants.Exemption{
+			{Call: "check", Finding: "violation", Key: "internal/portablepython/service.go:<package>", Reason: "names what a program is stopped at when no card would ask; a use that asks is never stopped by it"},
+		},
+		Check: credentialPlacesHaveOneList,
+	},
+	{
 		Name:    "checkpoint-registrations-end-from-stored-state",
 		Claim:   "Every production function clearing a pending checkpoint registration reads stored state via PollCheckpoint first.",
 		Anchors: []invariants.Anchor{invariants.Decl("internal/session/approvalstate", "AskGate.FinishCheckpoint")},

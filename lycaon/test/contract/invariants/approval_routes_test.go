@@ -100,6 +100,36 @@ func TestCheckpointRegistrationsEndFromStoredState(t *testing.T) {
 	}.run(t)
 }
 
+func TestCredentialPlacesHaveOneList(t *testing.T) {
+	t.Parallel()
+	const (
+		catalog  = "lycaon/config/packs/painted-wolf/security/host/credential-files.yaml"
+		reader   = "lycaon/internal/protectedpath/credential_files.go"
+		executor = "lycaon/internal/runner/run.go"
+	)
+	source := func(name string) string {
+		return "package protectedpath\n\nfunc " + name + "(path string) bool { return path != \"\" }\n"
+	}
+	list := func(places string) string {
+		return "package runner\n\nvar closed = []string{" + places + "}\n"
+	}
+	clean := map[string]string{
+		catalog: "files:\n  - \"**/.env\"\n  - \"**/.ssh/*\"\n  - \"**/.aws/**\"\nfolders:\n  - \"**/.gnupg\"\n",
+		reader:  source("IsCredentialFile"),
+		// One folder, and files in it, are a program's own business.
+		executor: list(`".ssh", ".ssh/known_hosts", ".env"`),
+	}
+	rule := invariantstest.Bare(invariantstest.Rule(t, failclosed.Family, "credential-places-have-one-list"))
+	approvalFailureModes{
+		rule:            rule,
+		clean:           clean,
+		seeded:          invariantstest.With(clean, map[string]string{executor: list(`".git/hooks", ".ssh", ".gnupg", ".aws"`)}),
+		renamed:         invariantstest.With(clean, map[string]string{reader: source("Holds")}),
+		empty:           invariantstest.With(clean, map[string]string{catalog: "files:\n  - \"**/.env\"\nfolders: []\n"}),
+		unreadableFiles: invariantstest.With(clean, map[string]string{"lycaon/internal/runner/broken.go": "package runner\n\nfunc broken( {\n"}),
+	}.run(t)
+}
+
 func TestRefusalRecoveryRequestsFailClosed(t *testing.T) {
 	t.Parallel()
 	const (
