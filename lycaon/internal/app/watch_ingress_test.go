@@ -245,8 +245,6 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		SET merge_status = 'pending', workspace_relpath = ?, scope_json = '{"mode":"write"}'
 		WHERE id = ?`, enginepaths.WorkerBranchesDirName+"/"+job, job)
 	testutil.FailErr(t, "publish worker outcome state", err)
-	_, err = built.DB.ExecContext(ctx, "UPDATE worker_rounds SET settled_at = '2026-05-01T10:05:00Z', legacy_folder_holders = 1 WHERE job_id = ?", job)
-	testutil.FailErr(t, "settle worker round", err)
 	_, err = built.DB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at)
 		SELECT 'watch-ingress-result', id, status, created_at FROM worker_jobs WHERE id = ?`, job)
 	testutil.FailErr(t, "record worker result", err)

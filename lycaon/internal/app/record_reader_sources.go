@@ -180,7 +180,14 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 			Cause:     err,
 		}
 	}
-	if plan == nil || len(plan.Entries) == 0 {
+	if plan == nil {
+		return nil, nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("session merge plan source unavailable"),
+		}
+	}
+	if len(plan.Entries) == 0 {
 		return nil, nil, nil
 	}
 	actor := workerrecords.Actor{
