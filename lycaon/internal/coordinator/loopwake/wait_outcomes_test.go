@@ -98,7 +98,10 @@ func waitKinds() map[loopwake.WaitTrigger]waitKind {
 			arm: onCondition(awaitstore.Condition{Kind: string(loopwake.WaitTriggerProcessDone), Handles: []string{"command-1"}}),
 			happens: func(t *testing.T, f *endingFixture) {
 				f.commandDone = true
-				f.loop.Nudges.NudgeProcessFinished(t.Context(), endingSession, "command-1", anchor.Envelope{Subject: "command-1", CommandCompletionDigest: endingResult})
+				f.loop.Subscriptions.RecordOrHold(t.Context(), watch.Happening{Key: "command-1", Session: endingSession, Record: func(ctx context.Context) error {
+					_, err := f.loop.Nudges.EndProcessWait(ctx, endingSession, "command-1", anchor.Envelope{Subject: "command-1", CommandCompletionDigest: endingResult})
+					return err
+				}})
 			},
 		},
 		loopwake.WaitTriggerWatchMatch: {arm: selectWatch, happens: func(t *testing.T, f *endingFixture) {
@@ -149,6 +152,28 @@ func (f *endingFixture) runWorkflow() {
 		}
 	}
 	f.start()
+}
+
+// A parked command whose deadline passes is stopped and its turn has the result,
+// also when the store could not say what the session waited on as the deadline was set.
+func TestAParkedCommandsDeadlineStopsItWhenItsWaitWasUnread(t *testing.T) {
+	for nth, name := range []string{"read", "unread"} {
+		t.Run(name, func(t *testing.T) {
+			f := newEndingFixture(t, false)
+			f.runWorkflow()
+			leaseID := f.park().LeaseID()
+			f.faults.During("FROM wait_leases WHERE session_id", nth, func() {
+				f.loop.Waits.EnterSleep(t.Context(), endingSession, time.Now(), "hold", []loopwake.WaitTrigger{loopwake.WaitTriggerTimer}, nil, loopwake.SleepMoverHost, loopwake.SleepHoldParkedProgram)
+			})
+			testutil.WaitFor(t, "the deadline to fire", func() bool { return f.visible.Load() == 0 })
+			f.join()
+			f.pass()
+			f.pass()
+			if status, _ := f.wait(leaseID); status != "interrupted" || f.stops != 1 || f.opened != 1 || f.chat[leaseID] != stoppedResult {
+				t.Fatalf("the wait is %s after %d stops and %d results, the chat has %v", status, f.stops, f.opened, f.chat)
+			}
+		})
+	}
 }
 
 func selectWatch(t *testing.T, f *endingFixture) string {

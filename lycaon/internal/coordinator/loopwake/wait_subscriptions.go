@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -25,6 +26,7 @@ type WaitSubscriptionsDeps struct {
 	ProcessRunning            func(sessionID string, handles []string) bool
 	ProcessState              func(sessionID, handle string) (known, running bool)
 	ProcessSubject            func(sessionID, handle string) string
+	ProcessEndedSince         func(ctx context.Context, sessionID string, since time.Time) (handle, report string, ended bool, err error)
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
 	WorkerName                func(ctx context.Context, jobID string) (string, error)
 	ObserveCompletion         func(ctx context.Context, sessionID, jobID string) (workeroutcomes.CompletionObservation, error)
@@ -130,7 +132,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		return false, false
 	}
 	for attempt := range maxGenerationCommitAttempts {
-		lease, active, err := store.ForSession(ctx, sessionID)
+		lease, active, err := l.sessionWait(ctx, sessionID)
 		if err != nil {
 			l.Nudges.holdUnread(ctx, sessionID, pending, err)
 			return true, true
