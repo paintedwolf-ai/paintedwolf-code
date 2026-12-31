@@ -215,9 +215,6 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 		}
 		if tc.name == "messages_multiline" {
 			sd := del[0].SourceDelivery
-			if sd.Source.EndLine <= sd.Source.StartLine {
-				t.Fatalf("multiline delivery span %d..%d lost second line", sd.Source.StartLine, sd.Source.EndLine)
-			}
 			reloaded, err := sessions.Evidence.LoadLedger(ctx, f.Session)
 			testutil.FailErr(t, "reload ledger for multiline record", err)
 			var matched *evidence.Record
@@ -231,9 +228,15 @@ func TestRecordDeliveryCreditAndCitationGrounding(t *testing.T) {
 			if matched == nil {
 				t.Fatalf("reloaded ledger missing delivery %s/%s", sd.Source.SourceID, sd.DeliveryID)
 			}
-			joined := strings.Join(matched.Lines, "\n")
+			if len(matched.Body) < 2 {
+				t.Fatalf("reloaded multiline record body = %q, want >= 2 lines", matched.Body)
+			}
+			joined := strings.Join(matched.Body, "\n")
 			if !strings.Contains(joined, "first line") || !strings.Contains(joined, "second line") {
-				t.Fatalf("reloaded multiline record lines = %q, want both lines", joined)
+				t.Fatalf("reloaded multiline record body = %q, want both lines", joined)
+			}
+			if len(matched.LineRanges) == 0 || matched.LineRanges[0].End <= matched.LineRanges[0].Start {
+				t.Fatalf("reloaded multiline record line ranges = %+v, want multi-line span", matched.LineRanges)
 			}
 		}
 	}
