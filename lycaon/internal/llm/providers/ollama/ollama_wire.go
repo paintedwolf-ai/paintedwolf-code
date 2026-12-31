@@ -285,7 +285,7 @@ func decodeOllamaStream(ctx context.Context, body io.Reader, providerID, model s
 						ProviderID: providerID, Model: model, FinishReason: resp.DoneReason,
 						PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, ContextTokens: contextTokens,
 					}
-					modelcall.RecordToolCalls(truncated, terminal.ToolCalls)
+					modelcall.RecordToolCalls(truncated, terminal.ToolCalls, nil)
 					terminal.Err = truncated
 				}
 				modelcall.SendChunk(ctx, ch, terminal)

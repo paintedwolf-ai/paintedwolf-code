@@ -125,9 +125,6 @@ func CollectToolCallsWithDiagnostics(acc map[int]*StreamTool, lengthCapped, done
 			ArgsMalformed: malformed,
 			ExtraContent:  CloneMetadata(slot.ExtraContent),
 		}
-		if truncated {
-			tc.SetTruncatedArgsBytes(len(raw))
-		}
 		if done && tc.ID != "" {
 			diags[tc.ID] = toolcontract.ToolCallArgsDiagnostic{
 				RawBytes:     len(raw),

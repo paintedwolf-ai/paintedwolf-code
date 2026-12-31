@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testtool"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -54,12 +55,13 @@ func (f *outputTruncatedFixtureLLM) Stream(ctx context.Context, req modelcall.Co
 	}
 	ch := make(chan modelcall.StreamChunk, 1)
 	ch <- modelcall.StreamChunk{
-		Content:      completion.Content,
-		ToolCalls:    completion.ToolCalls,
-		FinishReason: completion.FinishReason,
-		ProviderID:   completion.ProviderID,
-		Model:        completion.Model,
-		Done:         true,
+		Content:             completion.Content,
+		ToolCalls:           completion.ToolCalls,
+		ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
+		FinishReason:        completion.FinishReason,
+		ProviderID:          completion.ProviderID,
+		Model:               completion.Model,
+		Done:                true,
 	}
 	close(ch)
 	return ch, nil
@@ -88,7 +90,6 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 		Name:          "write",
 		ArgsTruncated: true,
 	}
-	tc.SetTruncatedArgsBytes(256)
 
 	client := &outputTruncatedFixtureLLM{
 		entry: modelinfo.Entry{
@@ -103,6 +104,9 @@ func TestCoordinatorTurnRecoversOnceFromLengthTruncatedToolCall(t *testing.T) {
 				Model:        "gpt-4o",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{tc},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+					tc.ID: {RawBytes: 256, ParseOutcome: "truncated"},
+				},
 			},
 			{
 				ProviderID:   "openai",
@@ -141,7 +145,6 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 		Name:          "write",
 		ArgsTruncated: true,
 	}
-	tc.SetTruncatedArgsBytes(512)
 
 	client := &outputTruncatedFixtureLLM{
 		entry: modelinfo.Entry{
@@ -156,12 +159,18 @@ func TestCoordinatorTurnSecondLengthTruncationRecordsTypedOutcomeWithoutFailedTu
 				Model:        "claude-sonnet-4-5",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{tc},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+					tc.ID: {RawBytes: 512, ParseOutcome: "truncated"},
+				},
 			},
 			{
 				ProviderID:   "anthropic",
 				Model:        "claude-sonnet-4-5",
 				FinishReason: "length",
 				ToolCalls:    []api.ToolCall{tc},
+				ToolArgsDiagnostics: map[string]toolcontract.ToolCallArgsDiagnostic{
+					tc.ID: {RawBytes: 512, ParseOutcome: "truncated"},
+				},
 			},
 		},
 	}

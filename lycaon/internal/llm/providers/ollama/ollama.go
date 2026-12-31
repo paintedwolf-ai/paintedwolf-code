@@ -444,7 +444,7 @@ func (p *Provider) outputTruncatedError(payload Request, reason string, usage mo
 		ContextTokens:    payload.Options.NumCtx,
 		MaxTokens:        payload.Options.NumPredict,
 	}
-	modelcall.RecordToolCalls(truncated, calls)
+	modelcall.RecordToolCalls(truncated, calls, nil)
 	return truncated
 }
 

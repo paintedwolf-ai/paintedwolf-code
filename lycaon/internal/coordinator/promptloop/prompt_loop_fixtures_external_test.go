@@ -131,7 +131,12 @@ func (s *sequentialLLMClient) Stream(ctx context.Context, req modelcall.Completi
 			if strings.TrimSpace(completion.Content) != "" {
 				ch <- modelcall.StreamChunk{Content: completion.Content}
 			}
-			ch <- modelcall.StreamChunk{ToolCalls: completion.ToolCalls, FinishReason: completion.FinishReason, Done: true}
+			ch <- modelcall.StreamChunk{
+				ToolCalls:           completion.ToolCalls,
+				ToolArgsDiagnostics: completion.ToolArgsDiagnostics,
+				FinishReason:        completion.FinishReason,
+				Done:                true,
+			}
 			return
 		}
 		ch <- modelcall.StreamChunk{Content: completion.Content, FinishReason: completion.FinishReason, Done: true}

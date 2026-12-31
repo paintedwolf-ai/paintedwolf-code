@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,10 +38,10 @@ func (s truncationShape) carriesCall() bool { return s != proseOnly }
 
 // cutReporter turns the calls a cut-off reply carried into what an adapter
 // streams: the calls it passes on and the fault it reports.
-type cutReporter func(provider string, calls []api.ToolCall) ([]api.ToolCall, error)
+type cutReporter func(provider string, calls []api.ToolCall, diags map[string]toolcontract.ToolCallArgsDiagnostic) ([]api.ToolCall, error)
 
-func sharedConstructorReport(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
-	return calls, modelcall.NewOutputTruncatedError(provider, "fixture", "length", modelcall.TokenUsage{}, 64, modelinfo.Entry{}, calls)
+func sharedConstructorReport(provider string, calls []api.ToolCall, diags map[string]toolcontract.ToolCallArgsDiagnostic) ([]api.ToolCall, error) {
+	return calls, modelcall.NewOutputTruncatedError(provider, "fixture", "length", modelcall.TokenUsage{}, 64, modelinfo.Entry{}, calls, diags)
 }
 
 // cutReporters says how each provider protocol reports a cut. Protocols whose
@@ -50,15 +51,15 @@ var cutReporters = map[providerkind.Protocol]cutReporter{
 	providerkind.ProtocolAnthropic:    sharedConstructorReport,
 	providerkind.ProtocolBedrock:      sharedConstructorReport,
 	providerkind.ProtocolGeminiNative: sharedConstructorReport,
-	providerkind.ProtocolOllama: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+	providerkind.ProtocolOllama: func(provider string, calls []api.ToolCall, diags map[string]toolcontract.ToolCallArgsDiagnostic) ([]api.ToolCall, error) {
 		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
-		modelcall.RecordToolCalls(fault, calls)
+		modelcall.RecordToolCalls(fault, calls, diags)
 		return calls, fault
 	},
 	// The native decoder keeps an unfinished batch to itself and reports it.
-	providerkind.ProtocolNativeGeneration: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
+	providerkind.ProtocolNativeGeneration: func(provider string, calls []api.ToolCall, diags map[string]toolcontract.ToolCallArgsDiagnostic) ([]api.ToolCall, error) {
 		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
-		modelcall.RecordToolCalls(fault, calls)
+		modelcall.RecordToolCalls(fault, calls, diags)
 		return nil, fault
 	},
 }
@@ -85,8 +86,10 @@ func (c *truncationClient) Stream(_ context.Context, req modelcall.CompletionReq
 	switch c.shape {
 	case cutMidArguments:
 		call := api.ToolCall{ID: "cut-" + c.provider, Name: "read", ArgsTruncated: true}
-		call.SetTruncatedArgsBytes(12)
 		terminal.ToolCalls = []api.ToolCall{call}
+		terminal.ToolArgsDiagnostics = map[string]toolcontract.ToolCallArgsDiagnostic{
+			call.ID: {RawBytes: 12, ParseOutcome: "truncated"},
+		}
 	case cutInHeader:
 		terminal.ToolCalls = []api.ToolCall{{ID: "header-" + c.provider, ArgsTruncated: true}}
 	case providerClosedCall:
@@ -99,7 +102,7 @@ func (c *truncationClient) Stream(_ context.Context, req modelcall.CompletionReq
 	case proseOnly:
 		ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", Content: "An unfinished sentence"}
 	}
-	terminal.ToolCalls, terminal.Err = c.report(c.provider, terminal.ToolCalls)
+	terminal.ToolCalls, terminal.Err = c.report(c.provider, terminal.ToolCalls, terminal.ToolArgsDiagnostics)
 	ch <- terminal
 	return ch, nil
 }
