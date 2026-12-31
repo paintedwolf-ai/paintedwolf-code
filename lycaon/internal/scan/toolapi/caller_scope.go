@@ -307,7 +307,7 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 	if len(records) == 0 {
 		return ""
 	}
-	cov := api.ScanCoverageComplete
+	partial, bounded := false, false
 	for _, rec := range records {
 		if rec == nil {
 			continue
@@ -317,12 +317,16 @@ func coverageOfScopedScans(records []*api.CodeScan, requiredRoots []scanbase.Req
 		case api.ScanCoverageUnavailable:
 			return api.ScanCoverageUnavailable
 		case api.ScanCoveragePartial, "":
-			cov = api.ScanCoveragePartial
+			partial = true
 		case api.ScanCoverageBounded:
-			if cov == api.ScanCoverageComplete {
-				cov = api.ScanCoverageBounded
-			}
+			bounded = true
 		}
 	}
-	return cov
+	switch {
+	case partial:
+		return api.ScanCoveragePartial
+	case bounded:
+		return api.ScanCoverageBounded
+	}
+	return api.ScanCoverageComplete
 }

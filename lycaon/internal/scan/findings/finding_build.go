@@ -32,14 +32,6 @@ func BuildSecurityFinding(opts FindingBuildOpts) api.SecurityFinding {
 		toolName = driverID
 	}
 	kind := opts.Kind
-	switch kind {
-	case api.FindingKindSAST, api.FindingKindSecret, api.FindingKindSCA,
-		api.FindingKindContainer, api.FindingKindIaC, api.FindingKindLicense,
-		api.FindingKindCustom:
-	case "":
-		kind = api.FindingKindCustom
-	default:
-	}
 	locs := opts.Locations
 	if len(locs) == 0 {
 		locs = []api.SecurityFindingLocation{{URI: ""}}
