@@ -77,22 +77,34 @@ func TestNewestCommitsAgreeWithTheWholeHistory(t *testing.T) {
 	// An hour later on the clock, and earlier in time.
 	times[58] = times[56].Add(30 * time.Minute).In(time.FixedZone("", 5*3600))
 	cfg := gitrelations.Config{RootDir: importHistory(t, times)}
-	_, whole := queryCommits(t, cfg, "SELECT subject, commit_time FROM git_commits ORDER BY commit_time DESC, sha")
+	res, whole := queryCommits(t, cfg, "SELECT subject, commit_time FROM git_commits ORDER BY commit_time DESC, sha")
+	if res.Status != 0 || len(res.Coverage) != 0 {
+		t.Fatalf("whole history: status %d, coverage %+v", res.Status, res.Coverage)
+	}
 	if !strings.HasPrefix(whole[0], "change 9|") {
 		t.Fatalf("newest commit = %q", whole[0])
 	}
 	for _, n := range []int{1, 2, 3, 5, 59, 60, 61} {
-		_, got := queryCommits(t, cfg, fmt.Sprintf("SELECT subject, commit_time FROM git_commits ORDER BY commit_time DESC, sha LIMIT %d", n))
+		res, got := queryCommits(t, cfg, fmt.Sprintf("SELECT subject, commit_time FROM git_commits ORDER BY commit_time DESC, sha LIMIT %d", n))
+		if res.Status != 0 || len(res.Coverage) != 0 {
+			t.Fatalf("newest %d: status %d, coverage %+v", n, res.Status, res.Coverage)
+		}
 		if want := whole[:min(n, len(whole))]; !slices.Equal(got, want) {
 			t.Fatalf("newest %d = %v, want %v", n, got, want)
 		}
 	}
-	_, got := queryCommits(t, cfg, "SELECT subject, commit_time FROM git_commits ORDER BY commit_time DESC, sha LIMIT 4 OFFSET 3")
+	res, got := queryCommits(t, cfg, "SELECT subject, commit_time FROM git_commits ORDER BY commit_time DESC, sha LIMIT 4 OFFSET 3")
+	if res.Status != 0 || len(res.Coverage) != 0 {
+		t.Fatalf("commits 4 to 7: status %d, coverage %+v", res.Status, res.Coverage)
+	}
 	if !slices.Equal(got, whole[3:7]) {
 		t.Fatalf("commits 4 to 7 = %v, want %v", got, whole[3:7])
 	}
 	// Each half of a compound statement is read for the whole statement's limit.
-	_, got = queryCommits(t, cfg, "SELECT subject, commit_time FROM git_commits WHERE parent_count = 9 UNION ALL SELECT subject, commit_time FROM git_commits ORDER BY 2 DESC LIMIT 2")
+	res, got = queryCommits(t, cfg, "SELECT subject, commit_time FROM git_commits WHERE parent_count = 9 UNION ALL SELECT subject, commit_time FROM git_commits ORDER BY 2 DESC LIMIT 2")
+	if res.Status != 0 || len(res.Coverage) != 0 {
+		t.Fatalf("compound newest 2: status %d, coverage %+v", res.Status, res.Coverage)
+	}
 	if !slices.Equal(got, whole[:2]) {
 		t.Fatalf("newest 2 of a compound = %v, want %v", got, whole[:2])
 	}
@@ -129,7 +141,10 @@ func (w writeCounter) Write(p []byte) (int, error) { *w.n += len(p); return len(
 // Whatever stops a read, the rows before it are whole commits.
 func TestCommitsBeforeALimitAreWhole(t *testing.T) {
 	repo := importHistory(t, hourly(40))
-	_, all := queryCommits(t, gitrelations.Config{RootDir: repo}, "SELECT sha, subject, commit_time FROM git_commits")
+	res, all := queryCommits(t, gitrelations.Config{RootDir: repo}, "SELECT sha, subject, commit_time FROM git_commits")
+	if res.Status != 0 || len(res.Coverage) != 0 {
+		t.Fatalf("all commits: status %d, coverage %+v", res.Status, res.Coverage)
+	}
 	for _, limit := range []int64{170, 512, 999, 1000, 1001, 4096} {
 		res, rows := queryCommits(t, gitrelations.Config{RootDir: repo, MaxOutputBytes: limit}, "SELECT sha, subject, commit_time FROM git_commits")
 		if res.Status != 3 || !onlyBudget(res.Coverage) || len(rows) >= len(all) || !slices.Equal(rows, all[:len(rows)]) {
@@ -189,5 +204,61 @@ func TestViewUnavailableReportsGapBeforeRepoAbsent(t *testing.T) {
 	testutil.FailErr(t, "Refs with ViewUnavailable", err)
 	if len(refs) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable || gaps[0].Subject != "r" {
 		t.Fatalf("Refs(ViewUnavailable on non-repo) = %v, gaps=%+v, want ReasonLedgerUnavailable gap", refs, gaps)
+	}
+}
+
+func TestCommitsExactFirstParentAndDistinctTimezoneOffsets(t *testing.T) {
+	repo := t.TempDir()
+	runGitFixture(t, repo, "init")
+
+	authorAt := time.Date(2026, 1, 10, 10, 0, 0, 0, time.FixedZone("", 5*3600+30*60))
+	commitAt := time.Date(2026, 1, 10, 11, 0, 0, 0, time.FixedZone("", -4*3600))
+	base := commitAt.Add(time.Hour).UTC()
+
+	var in bytes.Buffer
+	fmt.Fprintf(&in, "commit refs/heads/main\nmark :1\nauthor A <a@example.com> %d %s\ncommitter C <c@example.com> %d %s\ndata 4\nroot\n",
+		authorAt.Unix(), authorAt.Format("-0700"), commitAt.Unix(), commitAt.Format("-0700"))
+	fmt.Fprintf(&in, "commit refs/heads/side\nmark :2\ncommitter C <c@example.com> %d +0000\ndata 4\nside\nfrom :1\n", base.Unix())
+	fmt.Fprintf(&in, "commit refs/heads/main\nmark :3\ncommitter C <c@example.com> %d +0000\ndata 5\nmain2\nfrom :1\n", base.Add(time.Hour).Unix())
+	fmt.Fprintf(&in, "commit refs/heads/main\nmark :4\ncommitter C <c@example.com> %d +0000\ndata 5\nmerge\nfrom :3\nmerge :2\n", base.Add(2*time.Hour).Unix())
+	in.WriteString("done\n")
+
+	out, code, err := gitexec.Run(t.Context(), repo, []string{"fast-import", "--quiet", "--done"}, gitexec.Opts{
+		Profile: gitexec.ProfileHermetic, Input: in.Bytes(), Timeout: time.Minute,
+	})
+	testutil.FailErr(t, "fast-import", err)
+	if code != 0 {
+		t.Fatalf("fast-import exited %d: %s", code, out)
+	}
+
+	commits, gaps, err := gitrelations.NewReader(gitrelations.Config{RootID: "r", RootDir: repo}).Commits(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "Commits", err)
+	if len(gaps) != 0 || len(commits) != 4 {
+		t.Fatalf("commits=%d gaps=%+v, want 4 commits and no gaps", len(commits), gaps)
+	}
+	bySubject := make(map[string]recordrelations.GitCommitsRow, len(commits))
+	for _, c := range commits {
+		bySubject[c.Subject] = c
+	}
+
+	root := bySubject["root"]
+	wantAuthor := authorAt.UTC().Format(time.RFC3339)
+	wantCommit := commitAt.UTC().Format(time.RFC3339)
+	if root.ParentCount != 0 || root.FirstParent != nil {
+		t.Fatalf("root parents = (%d, %v), want (0, nil)", root.ParentCount, root.FirstParent)
+	}
+	if root.AuthorTime != wantAuthor || root.CommitTime != wantCommit || root.AuthorTime == root.CommitTime {
+		t.Fatalf("root times = (author=%q, commit=%q), want (%q, %q)", root.AuthorTime, root.CommitTime, wantAuthor, wantCommit)
+	}
+
+	main2 := bySubject["main2"]
+	if main2.ParentCount != 1 || main2.FirstParent == nil || *main2.FirstParent != root.Sha {
+		t.Fatalf("main2 first parent = %v, want %q", main2.FirstParent, root.Sha)
+	}
+
+	side := bySubject["side"]
+	merge := bySubject["merge"]
+	if merge.ParentCount != 2 || merge.FirstParent == nil || *merge.FirstParent != main2.Sha || *merge.FirstParent == side.Sha {
+		t.Fatalf("merge parents = (%d, %v), want (2, %q) distinct from side %q", merge.ParentCount, merge.FirstParent, main2.Sha, side.Sha)
 	}
 }
