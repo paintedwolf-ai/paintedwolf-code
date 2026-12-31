@@ -218,7 +218,7 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 		return svc.Begin(t.Context(), child, promptinput.Input{WorkerJobID: task.ID}, []api.Message{assignment}, nil, "", profile, assignment.ID)
 	}
 	unread := errors.New("worker workspace unavailable")
-	failRead := func(context.Context, *api.Session) (prompts.HostFacts, error) { return prompts.HostFacts{}, unread }
+	failRead := func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return prompts.HostFacts{}, unread }
 	svc.SetHostFacts(failRead)
 	if got, err := begin(); !errors.Is(err, unread) || got != nil || svc.Ledger.TurnMessageID(child.ID) != "prior" {
 		t.Fatalf("unread workspace returned %v, %v with turn %q", got, err, svc.Ledger.TurnMessageID(child.ID))
