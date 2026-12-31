@@ -21,6 +21,23 @@ GIT_CALLER_ENV_VARS: tuple[str, ...] = (
 )
 
 
+def fixture_git(
+    root: str | pathlib.Path,
+    *args: str,
+    name: str = "WEA Fixture",
+    email: str = "fixture@example.invalid",
+) -> str:
+    """Run Git in a fixture repository as the fixture's own author, without the caller's Git configuration."""
+    env = dict(os.environ)
+    for key in GIT_CALLER_ENV_VARS:
+        env.pop(key, None)
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    settings = (f"user.name={name}", f"user.email={email}", "commit.gpgsign=false", f"core.hooksPath={os.devnull}")
+    command = ["git", *(part for setting in settings for part in ("-c", setting)), *args]
+    return subprocess.run(command, cwd=str(root), env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+
 def init_git_fixture_repo(
     project_dir: str | pathlib.Path,
     *,
@@ -34,27 +51,5 @@ def init_git_fixture_repo(
     root.mkdir(parents=True, exist_ok=True)
     if skip_if_initialized and (root / ".git").exists():
         return
-    env = dict(os.environ)
-    for key in GIT_CALLER_ENV_VARS:
-        env.pop(key, None)
-    env["GIT_CONFIG_NOSYSTEM"] = "1"
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            f"user.name={name}",
-            "-c",
-            f"user.email={email}",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            f"core.hooksPath={os.devnull}",
-            "commit",
-            "-qm",
-            message,
-        ],
-    ):
-        subprocess.run(cmd, cwd=str(root), env=env, check=True)
+    for args in (("init", "-q"), ("add", "."), ("commit", "-qm", message)):
+        fixture_git(root, *args, name=name, email=email)
