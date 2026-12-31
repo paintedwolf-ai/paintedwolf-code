@@ -119,10 +119,27 @@ func (w *entryWriter) applyToCore(e checkpoint.ManifestEntry, content func() ([]
 	case layeredfs.EntryRegular:
 		err = w.writeRegular(e, content)
 	default:
-		err = nil
+		return nil
 	}
 	if err != nil {
 		return err
+	}
+	return w.writeAttributes(e)
+}
+
+// writeAttributes leaves an entry with exactly the recorded attributes, besides the system's own.
+func (w *entryWriter) writeAttributes(e checkpoint.ManifestEntry) error {
+	present, err := w.core.ListXattr(e.Path, true)
+	if err != nil {
+		return fmt.Errorf("recovery: list xattrs of %s: %w", e.Path.Rel, err)
+	}
+	for _, name := range present {
+		if _, keep := e.Final.Xattrs[name]; keep || layeredfs.SystemXattr(name) {
+			continue
+		}
+		if err := w.core.RemoveXattr(e.Path, name, true); err != nil {
+			return fmt.Errorf("recovery: remove xattr %s from %s: %w", name, e.Path.Rel, err)
+		}
 	}
 	for k, v := range e.Final.Xattrs {
 		if err := w.core.SetXattr(e.Path, k, v, true); err != nil {
@@ -151,9 +168,6 @@ func (w *entryWriter) removeFromCore(qp layeredfs.QualifiedPath) error {
 
 func (w *entryWriter) writeFolder(e checkpoint.ManifestEntry) error {
 	mode := e.Final.Mode.Perm()
-	if mode == 0 {
-		mode = 0o755
-	}
 	attr, err := w.core.Mkdir(e.Path, mode)
 	if errors.Is(err, fs.ErrExist) {
 		attr, err = w.core.Lstat(e.Path)
@@ -182,9 +196,6 @@ func (w *entryWriter) writeRegular(e checkpoint.ManifestEntry, content func() ([
 		return err
 	}
 	mode := e.Final.Mode.Perm()
-	if mode == 0 {
-		mode = 0o644
-	}
 	attr, err := w.core.WriteFile(e.Path, raw, mode)
 	if err != nil {
 		return fmt.Errorf("recovery: write %s: %w", e.Path.Rel, err)

@@ -45,6 +45,26 @@ type statCapture struct {
 	baseSeq  int
 	meter    contentMeter
 	stats    CaptureStats
+	// opensUnreadable allows a readLease. An inspection leaves the tree's modes alone.
+	opensUnreadable bool
+	reading         *readLease
+}
+
+// lendReads starts a readLease on one root. The returned function ends it.
+func (s *statCapture) lendReads(workDir string) (func() error, error) {
+	if !s.opensUnreadable {
+		return func() error { return nil }, nil
+	}
+	root, err := os.OpenRoot(workDir)
+	if err != nil {
+		return nil, err
+	}
+	s.reading = &readLease{root: root}
+	return func() error {
+		lease := s.reading
+		s.reading = nil
+		return lease.close()
+	}, nil
 }
 
 func newStatCapture(takenNS int64, records []statRecord, roots []PreparedRoot, parents []layeredfs.ParentLayer, backingDir string) (*statCapture, error) {
@@ -129,6 +149,11 @@ func (s *statCapture) walkRoot(ctx context.Context, rootID, workDir string) ([]s
 		if kind.IsSpecial() {
 			return nil
 		}
+		if info.IsDir() {
+			if err := s.reading.open(qp.Rel, info); err != nil {
+				return err
+			}
+		}
 		rec, tracked := s.current[qp]
 		if tracked && !entryKindMatchesMode(rec.Kind, info.Mode()) {
 			return s.noteVisit(&visits, qp, p, info)
@@ -175,22 +200,38 @@ func (s *statCapture) capture(ctx context.Context, view *PreparedView) error {
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
 	startedNS := time.Now().UnixNano()
 	for _, r := range view.Roots {
-		visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
-		if err != nil {
+		if err := s.captureRoot(ctx, view.Core, r, startedNS); err != nil {
 			return err
 		}
-		for _, rec := range gone {
-			if err := s.removeEntry(ctx, view.Core, rec); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+func (s *statCapture) captureRoot(ctx context.Context, core *layeredfs.Core, r PreparedRoot, startedNS int64) (err error) {
+	endReads, err := s.lendReads(r.WorkspacePath)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, endReads()) }()
+	visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
+	if err != nil {
+		return err
+	}
+	for _, rec := range gone {
+		if err := s.removeEntry(ctx, core, rec); err != nil {
+			return err
 		}
-		for _, v := range visits {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if err := s.applyVisit(ctx, view.Core, v, startedNS); err != nil {
-				return err
-			}
+	}
+	for _, v := range visits {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Every state is taken by now, so a file's other name cannot show the mode lent here.
+		if err := s.reading.open(v.qp.Rel, v.info); err != nil {
+			return err
+		}
+		if err := s.applyVisit(ctx, core, v, startedNS); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -340,43 +381,11 @@ func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) 
 	defer func() { s.stats.ContentBytesRead = s.meter.read.Load() - before }()
 	var out []layeredfs.PathChange
 	for _, r := range roots {
-		visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
+		changed, err := s.changedInRoot(ctx, r)
 		if err != nil {
 			return nil, err
 		}
-		visited := make(map[layeredfs.QualifiedPath]struct{}, len(visits))
-		for _, v := range visits {
-			visited[v.qp] = struct{}{}
-		}
-		for _, rec := range gone {
-			if _, replaced := visited[rec.qualified()]; replaced {
-				continue
-			}
-			if _, refreshed := s.refreshed[rec.qualified()]; refreshed {
-				continue
-			}
-			kind, err := s.effectiveBaseKind(rec.qualified())
-			if err != nil {
-				return nil, err
-			}
-			if kind != layeredfs.EntryAbsent {
-				out = append(out, layeredfs.PathChange{Path: rec.qualified(), Kind: kind, Deleted: true})
-			}
-		}
-		for _, v := range visits {
-			differs, err := s.differsFromBase(ctx, v)
-			if err != nil {
-				return nil, err
-			}
-			if differs {
-				out = append(out, layeredfs.PathChange{Path: v.qp, Kind: layeredfs.KindFromMode(v.info.Mode())})
-			}
-		}
-		captured, err := s.capturedDifferences(ctx, r, visited)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, captured...)
+		out = append(out, changed...)
 	}
 	for i, entry := range out {
 		if entry.Deleted {
@@ -392,6 +401,54 @@ func (s *statCapture) changedEntries(ctx context.Context, roots []PreparedRoot) 
 		return cmp.Or(cmp.Compare(a.Path.RootID, b.Path.RootID), cmp.Compare(a.Path.Rel, b.Path.Rel))
 	})
 	return slices.Compact(out), nil
+}
+
+func (s *statCapture) changedInRoot(ctx context.Context, r PreparedRoot) (out []layeredfs.PathChange, err error) {
+	endReads, err := s.lendReads(r.WorkspacePath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, endReads()) }()
+	visits, gone, err := s.walkRoot(ctx, r.RootID, r.WorkspacePath)
+	if err != nil {
+		return nil, err
+	}
+	visited := make(map[layeredfs.QualifiedPath]struct{}, len(visits))
+	for _, v := range visits {
+		visited[v.qp] = struct{}{}
+	}
+	for _, rec := range gone {
+		if _, replaced := visited[rec.qualified()]; replaced {
+			continue
+		}
+		if _, refreshed := s.refreshed[rec.qualified()]; refreshed {
+			continue
+		}
+		kind, err := s.effectiveBaseKind(rec.qualified())
+		if err != nil {
+			return nil, err
+		}
+		if kind != layeredfs.EntryAbsent {
+			out = append(out, layeredfs.PathChange{Path: rec.qualified(), Kind: kind, Deleted: true})
+		}
+	}
+	for _, v := range visits {
+		if err := s.reading.open(v.qp.Rel, v.info); err != nil {
+			return nil, err
+		}
+		differs, err := s.differsFromBase(ctx, v)
+		if err != nil {
+			return nil, err
+		}
+		if differs {
+			out = append(out, layeredfs.PathChange{Path: v.qp, Kind: layeredfs.KindFromMode(v.info.Mode())})
+		}
+	}
+	captured, err := s.capturedDifferences(ctx, r, visited)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, captured...), nil
 }
 
 // capturedDifferences answers for paths an earlier capture took in, whose stat now matches the
