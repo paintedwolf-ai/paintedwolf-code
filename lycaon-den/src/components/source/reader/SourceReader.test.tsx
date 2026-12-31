@@ -181,20 +181,45 @@ it("drops the held comparison when its replacement has nothing to show or fails"
   const thirdSelection = vi.spyOn(third.access, "selection");
   select(third.access);
   await waitFor(() => expect(screen.getByTestId("source-reader").textContent).toContain("third"));
-  const failing = fixture("old\n", "boom\n");
-  failing.rows.mockRejectedValue(new Error("replacement failed"));
-  const failingSelection = vi.spyOn(failing.access, "selection");
-  const failingContent = vi.spyOn(failing.access, "content");
-  select(failing.access);
-  await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
-  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
-  if (view) {
+
+  // Positive control: establish a real selection and confirm copy works on the painted comparison.
+  const view = EditorView.findFromDOM(document.querySelector(".cm-editor")!)!;
+  expect(view).toBeTruthy();
+  view.dispatch({ selection: { anchor: 0, head: 5 } });
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe("third");
+  const writeText = vi.fn(async (_text: string) => undefined);
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
     view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    await waitFor(() => expect(thirdSelection).toHaveBeenCalledOnce());
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    thirdSelection.mockClear();
+    writeText.mockClear();
+
+    const failing = fixture("old\n", "boom\n");
+    failing.rows.mockRejectedValue(new Error("replacement failed"));
+    const failingSelection = vi.spyOn(failing.access, "selection");
+    const failingContent = vi.spyOn(failing.access, "content");
+    select(failing.access);
+    await waitFor(() => expect(screen.getByTestId("source-reader").textContent).not.toContain("third"));
+
+    const afterView = EditorView.findFromDOM(document.querySelector(".cm-editor")!);
+    if (afterView) {
+      expect(afterView.state.doc.toString()).toBe("");
+      afterView.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
+      afterView.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    } else {
+      view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
+    }
     await Promise.resolve();
+    expect(thirdSelection).not.toHaveBeenCalled();
+    expect(failingSelection).not.toHaveBeenCalled();
+    expect(failingContent).not.toHaveBeenCalled();
+    expect(writeText).not.toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: originalClipboard });
   }
-  expect(thirdSelection).not.toHaveBeenCalled();
-  expect(failingSelection).not.toHaveBeenCalled();
-  expect(failingContent).not.toHaveBeenCalled();
 });
 
 it("expands only the chosen unchanged range through host intent", async () => {
