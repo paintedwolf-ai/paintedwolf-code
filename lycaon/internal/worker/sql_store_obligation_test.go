@@ -275,9 +275,11 @@ func seedWorkerReservation(t *testing.T, store *SQLStore, jobID, sessionID strin
 	testdbseed.InsertSession(t, store.db, sessionID, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "bind worker session", execWorkerSQL(t, store, `
 		UPDATE worker_jobs SET parent_session_id = ? WHERE id = ?`, sessionID, jobID))
+	rootID := testdbseed.InsertProjectRoot(t, store.db, testdbseed.DefaultProjectID, t.TempDir())
 	testutil.FailErr(t, "insert worker reservation", execWorkerSQL(t, store, `
 		INSERT INTO call_reservations(root_id, path, agent, session_id, created_at)
-		SELECT id, ?, ?, ?, ? FROM project_roots WHERE project_id=? AND is_primary=1`, "src/main.go", jobID, sessionID, timelayout.Format(time.Now().UTC()), testdbseed.DefaultProjectID))
+		VALUES (?, ?, ?, ?, ?)`, rootID, "src/main.go", jobID, sessionID, timelayout.Format(time.Now().UTC())))
+	assertReservationCount(t, store, sessionID, 1)
 }
 
 func assertReservationCount(t *testing.T, store *SQLStore, sessionID string, want int) {
