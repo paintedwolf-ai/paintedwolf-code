@@ -3,6 +3,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeDocumentTooLarge } from "../../api/vocab-groups.generated.ts";
 import type { EditorDocument, EditorReplicaFrame, RetainedReplica } from "../../api/types.ts";
 import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { updateDependencies } from "./document-causality.ts";
 import { decodeUpdate, encodeUpdate, type OutboxRecord, type PendingDocumentUpdate, type ReplicaCheckpoint } from "./document-outbox.ts";
 
 export const REMOTE = Symbol("accepted document update");
@@ -63,111 +64,136 @@ export function estimateReplicaBytes(params: {
   return 65536 + params.savedBaseLength * 2 + params.textLength * 12 + params.historyBytes + params.historyLines * 16 + params.checkpointBytes + pendingBytes;
 }
 
-type ClockRange = { start: number; end: number };
+type ProducedClock = { from: number; to: number };
+type UpdateFootprint = {
+  produced: Map<number, ProducedClock>;
+  required: Map<number, number>;
+};
+type ParsedFootprint =
+  | { ok: true; footprint: UpdateFootprint }
+  | { ok: false; error: unknown };
 
-function addClockRange(
-  spans: Map<number, ClockRange[]>,
-  client: number,
-  start: number,
-  len: number,
+function parseUpdateFootprint(encoded: string): ParsedFootprint {
+  if (!encoded) {
+    return { ok: true, footprint: { produced: new Map(), required: new Map() } };
+  }
+  try {
+    const bytes = decodeUpdate(encoded);
+    const meta = Y.parseUpdateMeta(bytes);
+    const produced = new Map<number, ProducedClock>();
+    for (const [client, from] of meta.from) {
+      const to = meta.to.get(client) ?? from;
+      if (to > from) produced.set(client, { from, to });
+    }
+    const required = updateDependencies(bytes);
+    return { ok: true, footprint: { produced, required } };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+function recordRefusedStarts(
+  footprint: UpdateFootprint,
+  refusedStarts: Map<number, number>,
 ): void {
-  if (len <= 0) return;
-  let list = spans.get(client);
-  if (!list) {
-    list = [];
-    spans.set(client, list);
-  }
-  list.push({ start, end: start + len });
-}
-
-function spansContain(
-  spans: ReadonlyMap<number, ClockRange[]>,
-  client: number,
-  clock: number,
-): boolean {
-  const list = spans.get(client);
-  if (!list) return false;
-  for (const range of list) {
-    if (clock >= range.start && clock < range.end) return true;
-  }
-  return false;
-}
-
-function spansOverlap(
-  spans: ReadonlyMap<number, ClockRange[]>,
-  client: number,
-  start: number,
-  len: number,
-): boolean {
-  if (len <= 0) return false;
-  const list = spans.get(client);
-  if (!list) return false;
-  const end = start + len;
-  for (const range of list) {
-    if (start < range.end && end > range.start) return true;
-  }
-  return false;
-}
-
-function collectUpdateSpans(encoded: string, spans: Map<number, ClockRange[]>): void {
-  if (!encoded) return;
-  try {
-    const decoded = Y.decodeUpdate(decodeUpdate(encoded));
-    for (const struct of decoded.structs) {
-      addClockRange(spans, struct.id.client, struct.id.clock, struct.length);
+  for (const [client, { from }] of footprint.produced) {
+    const existing = refusedStarts.get(client);
+    if (existing === undefined || from < existing) {
+      refusedStarts.set(client, from);
     }
-  } catch {
-    // Malformed update bytes cannot contribute causal spans.
   }
 }
 
-function updateTouchesSpans(
-  encoded: string,
-  spans: ReadonlyMap<number, ClockRange[]>,
+function dependsOnOrContainsRefused(
+  footprint: UpdateFootprint,
+  refusedStarts: ReadonlyMap<number, number>,
 ): boolean {
-  if (!encoded || spans.size === 0) return false;
-  try {
-    const decoded = Y.decodeUpdate(decodeUpdate(encoded));
-    for (const struct of decoded.structs) {
-      if (spansOverlap(spans, struct.id.client, struct.id.clock, struct.length)) {
-        return true;
-      }
-      if (struct instanceof Y.Item) {
-        if (struct.origin && spansContain(spans, struct.origin.client, struct.origin.clock)) {
-          return true;
-        }
-        if (struct.rightOrigin && spansContain(spans, struct.rightOrigin.client, struct.rightOrigin.clock)) {
-          return true;
-        }
-      }
-    }
-    for (const [client, items] of decoded.ds.clients) {
-      for (const item of items) {
-        if (spansOverlap(spans, client, item.clock, item.len)) return true;
-      }
-    }
-  } catch {
-    return false;
+  for (const [client, refusedFrom] of refusedStarts) {
+    if ((footprint.required.get(client) ?? 0) > refusedFrom) return true;
+    const produced = footprint.produced.get(client);
+    if (produced && produced.to > refusedFrom) return true;
   }
   return false;
 }
 
 /**
+ * Selects only the refused pending update and those that build on it
+ * (directly or transitively), leaving independent pending edits intact.
+ */
+export function selectRefusedPendingUpdates(
+  records: Iterable<PendingDocumentUpdate>,
+  refusedRoot: PendingDocumentUpdate,
+): { refused: PendingDocumentUpdate[]; unreadable: unknown[] } {
+  const candidates = [...records].filter((record) => !record.acknowledged);
+  const refusedIds = new Set<string>([refusedRoot.operationId]);
+  const refusedStarts = new Map<number, number>();
+  const unreadable: unknown[] = [];
+  const reportedUnreadable = new Set<string>();
+
+  const rootParsed = parseUpdateFootprint(refusedRoot.update);
+  if (rootParsed.ok) {
+    recordRefusedStarts(rootParsed.footprint, refusedStarts);
+  } else {
+    unreadable.push(rootParsed.error);
+  }
+
+  const footprints = new Map<string, UpdateFootprint>();
+  for (const record of candidates) {
+    if (record.operationId === refusedRoot.operationId) continue;
+    const parsed = parseUpdateFootprint(record.update);
+    if (parsed.ok) {
+      footprints.set(record.operationId, parsed.footprint);
+    } else if (!reportedUnreadable.has(record.operationId)) {
+      reportedUnreadable.add(record.operationId);
+      unreadable.push(parsed.error);
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const record of candidates) {
+      if (refusedIds.has(record.operationId)) continue;
+      const footprint = footprints.get(record.operationId);
+      if (!footprint) continue;
+      if (dependsOnOrContainsRefused(footprint, refusedStarts)) {
+        refusedIds.add(record.operationId);
+        recordRefusedStarts(footprint, refusedStarts);
+        changed = true;
+      }
+    }
+  }
+
+  const refused = candidates.filter((record) => refusedIds.has(record.operationId));
+  if (!refused.some((record) => record.operationId === refusedRoot.operationId)) {
+    refused.unshift(refusedRoot);
+  }
+  return { refused, unreadable };
+}
+
+/**
  * Selects only foreign outbox records that contain refused operations or
- * demonstrably build on them, leaving independent work of other windows intact.
+ * build on them via updateDependencies, leaving independent work intact.
+ * Unreadable updates count as not removable and are reported.
  */
 export function selectForeignOutboxRemovals(
   stored: OutboxRecord[],
   clientId: string,
   refusedRecords: ReadonlyMap<string, PendingDocumentUpdate>,
   activeRecords: ReadonlyMap<string, PendingDocumentUpdate>,
-): OutboxRecord[] {
-  if (refusedRecords.size === 0) return [];
+): { removals: OutboxRecord[]; unreadable: unknown[] } {
+  if (refusedRecords.size === 0) return { removals: [], unreadable: [] };
 
   const refusedOpIds = new Set<string>(refusedRecords.keys());
-  const refusedSpans = new Map<number, ClockRange[]>();
+  const refusedStarts = new Map<number, number>();
+  const unreadable: unknown[] = [];
   for (const record of refusedRecords.values()) {
-    collectUpdateSpans(record.update, refusedSpans);
+    const parsed = parseUpdateFootprint(record.update);
+    if (parsed.ok) {
+      recordRefusedStarts(parsed.footprint, refusedStarts);
+    } else {
+      unreadable.push(parsed.error);
+    }
   }
 
   const foreignUpdates = stored.filter(
@@ -178,20 +204,33 @@ export function selectForeignOutboxRemovals(
       !activeRecords.has(record.operationId),
   );
 
+  const updateFootprints = new Map<string, UpdateFootprint>();
+  const unreadableUpdateIds = new Set<string>();
+  for (const update of foreignUpdates) {
+    const parsed = parseUpdateFootprint(update.update);
+    if (parsed.ok) {
+      updateFootprints.set(update.operationId, parsed.footprint);
+    } else {
+      unreadableUpdateIds.add(update.operationId);
+      unreadable.push(parsed.error);
+    }
+  }
+
   const removedUpdateIds = new Set<string>();
   const removals: OutboxRecord[] = [];
   let changed = true;
   while (changed) {
     changed = false;
     for (const update of foreignUpdates) {
-      if (removedUpdateIds.has(update.operationId)) continue;
+      if (removedUpdateIds.has(update.operationId) || unreadableUpdateIds.has(update.operationId)) continue;
+      const footprint = updateFootprints.get(update.operationId);
       if (
         refusedOpIds.has(update.operationId) ||
-        updateTouchesSpans(update.update, refusedSpans)
+        (footprint && dependsOnOrContainsRefused(footprint, refusedStarts))
       ) {
         removedUpdateIds.add(update.operationId);
         refusedOpIds.add(update.operationId);
-        collectUpdateSpans(update.update, refusedSpans);
+        if (footprint) recordRefusedStarts(footprint, refusedStarts);
         removals.push(update);
         changed = true;
       }
@@ -203,11 +242,39 @@ export function selectForeignOutboxRemovals(
     const carriesRefusedOp = Boolean(
       record.pendingOperations?.some((opId) => refusedOpIds.has(opId)),
     );
-    if (carriesRefusedOp || updateTouchesSpans(record.state, refusedSpans)) {
+    const parsed = parseUpdateFootprint(record.state);
+    if (!parsed.ok) {
+      unreadable.push(parsed.error);
+      continue;
+    }
+    if (carriesRefusedOp || dependsOnOrContainsRefused(parsed.footprint, refusedStarts)) {
       removals.push(record);
     }
   }
-  return removals;
+  return { removals, unreadable };
+}
+
+/**
+ * Returns the subset of refusedRecords keys whose refused operations still
+ * have matching foreign records in storage.
+ */
+export function remainingRefusedRecordIds(
+  stored: OutboxRecord[],
+  clientId: string,
+  refusedRecords: ReadonlyMap<string, PendingDocumentUpdate>,
+  activeRecords: ReadonlyMap<string, PendingDocumentUpdate>,
+): Set<string> {
+  const stillPresent = new Set<string>();
+  for (const [opId, record] of refusedRecords) {
+    const { removals } = selectForeignOutboxRemovals(
+      stored,
+      clientId,
+      new Map([[opId, record]]),
+      activeRecords,
+    );
+    if (removals.length > 0) stillPresent.add(opId);
+  }
+  return stillPresent;
 }
 
 export function normalizeAcceptedDocument(
