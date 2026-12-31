@@ -178,16 +178,18 @@ func (s *Spec) OperationIDs() ([]string, error) {
 }
 
 type queryParam struct {
-	Name string `yaml:"name"`
-	In   string `yaml:"in"`
-	Ref  string `yaml:"$ref"`
+	Name     string `yaml:"name"`
+	In       string `yaml:"in"`
+	Ref      string `yaml:"$ref"`
+	Required bool   `yaml:"required"`
 }
 
 type RouteQuery struct {
-	Method      string
-	Path        string
-	OperationID string
-	QueryParams []string
+	Method              string
+	Path                string
+	OperationID         string
+	QueryParams         []string
+	RequiredQueryParams []string
 }
 
 var ForbiddenOpenAPIQueryNames = map[string]struct{}{
@@ -217,20 +219,26 @@ func (s *Spec) RouteQueries() ([]RouteQuery, error) {
 			if !isOperationKey(method) {
 				continue
 			}
-			var names []string
+			var names, required []string
 			for _, p := range op.Parameters {
 				if p.Ref != "" {
 					comp, ok := doc.Components.Parameters[strings.TrimPrefix(p.Ref, "#/components/parameters/")]
 					if ok && (comp.In == "query" || comp.In == "") {
 						names = append(names, comp.Name)
+						if comp.Required {
+							required = append(required, comp.Name)
+						}
 					}
 					continue
 				}
 				if p.In == "query" {
 					names = append(names, p.Name)
+					if p.Required {
+						required = append(required, p.Name)
+					}
 				}
 			}
-			routes = append(routes, RouteQuery{Method: strings.ToUpper(method), Path: path, OperationID: op.OperationID, QueryParams: names})
+			routes = append(routes, RouteQuery{Method: strings.ToUpper(method), Path: path, OperationID: op.OperationID, QueryParams: names, RequiredQueryParams: required})
 		}
 	}
 	return routes, nil
