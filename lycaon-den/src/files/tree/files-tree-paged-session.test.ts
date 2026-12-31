@@ -491,21 +491,57 @@ it("dispatches folder toggles while accepted expansion prepares and keeps the co
 });
 
 it("keeps an unsaved acceptance unpublished and saves it before the next command", async () => {
-  const host = treeViewFixture();
+  const host = treeViewFixture([
+    treeRow(".", "directory", true),
+    treeRow("src", "directory", false),
+  ]);
+  const events: string[] = [];
+  host.update((cmd) => {
+    if (cmd.kind === "disclose") {
+      const target = cmd.disclosures[0];
+      events.push(`host-apply:${target?.address.path}:${target?.open}`);
+    }
+  });
+  const saveMock = vi.mocked(saveFilesTreeIntent);
+  saveMock.mockClear();
+  let failOnce = true;
+  saveMock.mockImplementation(async (_ws, rev) => {
+    if (failOnce) {
+      failOnce = false;
+      events.push(`save-fail:${rev}`);
+      throw new Error("Disk unavailable");
+    }
+    events.push(`save-ok:${rev}`);
+  });
   const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
   const detach = session.attach();
-  vi.mocked(saveFilesTreeIntent).mockRejectedValueOnce(new Error("Disk unavailable"));
   try {
     const before = await session.ready();
-    const command = { kind: "disclose" as const, disclosures: [{ address: { root_id: "r1", path: "." }, open: true, recursive: true }] };
-    await expect(session.command(command)).rejects.toThrow("Disk unavailable");
+    const firstCommand = { kind: "disclose" as const, disclosures: [{ address: { root_id: "r1", path: "." }, open: true, recursive: true }] };
+    const secondCommand = { kind: "disclose" as const, disclosures: [{ address: { root_id: "r1", path: "src" }, open: true, recursive: false }] };
+    await expect(session.command(firstCommand)).rejects.toThrow("Disk unavailable");
     await session.refresh();
     expect(session.state()?.intent_revision).toBe(before.intent_revision);
-    const accepted = host.state().intent_revision;
-    await session.command(command);
-    expect(saveFilesTreeIntent).toHaveBeenCalledWith("ws1", accepted, expect.any(Array));
-    expect(session.state()?.intent_revision).toBe(host.state().intent_revision);
-  } finally { detach(); await session.close(); }
+    const firstAccepted = host.state().intent_revision;
+
+    await session.command(secondCommand);
+    const secondAccepted = host.state().intent_revision;
+    expect(secondAccepted).not.toBe(firstAccepted);
+    expect(saveMock).toHaveBeenCalledWith("ws1", firstAccepted, expect.any(Array));
+    expect(saveMock).toHaveBeenCalledWith("ws1", secondAccepted, expect.any(Array));
+    expect(events).toEqual([
+      "host-apply:.:true",
+      `save-fail:${firstAccepted}`,
+      `save-ok:${firstAccepted}`,
+      "host-apply:src:true",
+      `save-ok:${secondAccepted}`,
+    ]);
+    expect(session.state()?.intent_revision).toBe(secondAccepted);
+  } finally {
+    saveMock.mockImplementation(async () => {});
+    detach();
+    await session.close();
+  }
 });
 
 
