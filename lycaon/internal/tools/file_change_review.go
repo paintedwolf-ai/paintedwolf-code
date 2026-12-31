@@ -125,12 +125,12 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	err := tc.checkMutationProgress(ctx, changes)
+	err := checkMutationProgress(ctx, tc, changes)
 	if err == nil {
-		err = tc.reviewFileChanges(ctx, changes)
+		err = reviewFileChanges(ctx, tc, changes)
 	}
 	if err == nil {
-		err = tc.checkMutationProgress(ctx, changes)
+		err = checkMutationProgress(ctx, tc, changes)
 	}
 	if err == nil || ctx.Err() != nil {
 		return err
@@ -138,7 +138,7 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	return &toolrejection.ChangeRefused{Err: err}
 }
 
-func (tc ToolContext) checkMutationProgress(ctx context.Context, changes []FileChange) error {
+func checkMutationProgress(ctx context.Context, tc ToolContext, changes []FileChange) error {
 	if tc.Effects.CheckMutationProgress == nil {
 		return nil
 	}
@@ -153,7 +153,7 @@ func (tc ToolContext) checkMutationProgress(ctx context.Context, changes []FileC
 	return nil
 }
 
-func (tc ToolContext) reviewFileChanges(ctx context.Context, changes []FileChange) error {
+func reviewFileChanges(ctx context.Context, tc ToolContext, changes []FileChange) error {
 	if err := tc.checkChangeTargets(ctx, changes...); err != nil {
 		return err
 	}
