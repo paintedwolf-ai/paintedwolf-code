@@ -499,20 +499,25 @@ func (s Store) Retain(operationID string, ids []string) ([]string, error) {
 		normalizedIDs = append(normalizedIDs, id)
 	}
 	acquired := make([]string, 0, len(normalizedIDs))
+	releaseAcquired := func() {
+		for _, acquiredID := range acquired {
+			_ = s.releaseRetentionMarker(retentionID, acquiredID)
+		}
+	}
 	for _, id := range normalizedIDs {
 		marker := filepath.Join(s.dataRoot(), retentionDir, id, retentionID)
 		if _, err := os.Stat(marker); err == nil {
 			if err := touchRetentionMarker(s.dataRoot(), id, retentionID); err != nil {
+				releaseAcquired()
 				return nil, err
 			}
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
+			releaseAcquired()
 			return nil, err
 		}
 		if err := touchRetentionMarker(s.dataRoot(), id, retentionID); err != nil {
-			for _, acquiredID := range acquired {
-				_ = s.releaseRetentionMarker(retentionID, acquiredID)
-			}
+			releaseAcquired()
 			return nil, err
 		}
 		acquired = append(acquired, id)

@@ -1,6 +1,8 @@
 package blobstore_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"math/rand"
@@ -721,4 +723,59 @@ func TestRecompressWithoutStoreReportsNoStore(t *testing.T) {
 	if _, err := store.Recompress(blobstore.Blob{Rel: "model-content/aa/bb"}); !errors.Is(err, blobstore.ErrNoStore) {
 		t.Fatalf("expected ErrNoStore, got %v", err)
 	}
+}
+
+func TestRetainReleasesAcquiredClaimsOnAllErrorPaths(t *testing.T) {
+	const opID = "op-retain-rollback"
+	claimSum := sha256.Sum256([]byte(opID))
+	claimID := hex.EncodeToString(claimSum[:])
+
+	t.Run("refresh existing marker error releases earlier claim", func(t *testing.T) {
+		store := newStore(t)
+		b1, err := store.Put("one.txt", strings.NewReader("first"), bytebound.Materialization(1<<20))
+		testutil.FailErr(t, "put first blob", err)
+		b2, err := store.Put("two.txt", strings.NewReader("second"), bytebound.Materialization(1<<20))
+		testutil.FailErr(t, "put second blob", err)
+
+		// Placing a directory at the marker path makes os.Stat succeed (err == nil)
+		// while touchRetentionMarker fails trying to replace it with a file.
+		markerPath := filepath.Join(store.Root, store.Dir, ".retentions", b2.ID, claimID)
+		testutil.FailErr(t, "seed blocking marker directory", os.MkdirAll(markerPath, 0o700))
+
+		if _, err := store.Retain(opID, []string{b1.ID, b2.ID}); err == nil {
+			t.Fatal("Retain succeeded despite unwritable existing marker directory")
+		}
+
+		// The claim acquired for b1 before b2 failed must have been rolled back.
+		discarded, err := store.DiscardStagedBefore(b1.ID, time.Time{})
+		testutil.FailErr(t, "discard first blob after failed Retain", err)
+		if !discarded {
+			t.Fatal("first blob remained retained after refresh-marker error on second blob")
+		}
+	})
+
+	t.Run("stat non-not-exist error releases earlier claim", func(t *testing.T) {
+		store := newStore(t)
+		b1, err := store.Put("one.txt", strings.NewReader("first"), bytebound.Materialization(1<<20))
+		testutil.FailErr(t, "put first blob", err)
+		b2, err := store.Put("two.txt", strings.NewReader("second"), bytebound.Materialization(1<<20))
+		testutil.FailErr(t, "put second blob", err)
+
+		// Placing a regular file where b2's retention directory should be causes
+		// os.Stat(marker) to fail with ENOTDIR (!errors.Is(err, os.ErrNotExist)).
+		retRoot := filepath.Join(store.Root, store.Dir, ".retentions")
+		testutil.FailErr(t, "mkdir .retentions", os.MkdirAll(retRoot, 0o700))
+		testutil.FailErr(t, "seed blocking file at blob retention dir", os.WriteFile(filepath.Join(retRoot, b2.ID), []byte("block"), 0o600))
+
+		if _, err := store.Retain(opID, []string{b1.ID, b2.ID}); err == nil {
+			t.Fatal("Retain succeeded despite ENOTDIR on second blob retention path")
+		}
+
+		// The claim acquired for b1 before b2 failed must have been rolled back.
+		discarded, err := store.DiscardStagedBefore(b1.ID, time.Time{})
+		testutil.FailErr(t, "discard first blob after ENOTDIR Retain", err)
+		if !discarded {
+			t.Fatal("first blob remained retained after stat error on second blob")
+		}
+	})
 }
