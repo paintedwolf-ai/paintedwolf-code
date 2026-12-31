@@ -1,6 +1,8 @@
 package guidance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -8,17 +10,21 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
-// offenderIdentityKeyField carries the full, untruncated offender identity so
-// stuck-loop detection distinguishes changes beyond the display sample cap.
+// offenderIdentityKeyField carries a digest of the full offender list, so
+// stuck-loop detection distinguishes changes beyond the display sample cap
+// while the refusal data stays bounded.
 const offenderIdentityKeyField = "offenders_identity_key"
 
 func offenderIdentityKey(offenders []string) string {
-	var b strings.Builder
+	if len(offenders) == 0 {
+		return ""
+	}
+	sum := sha256.New()
 	for _, tok := range offenders {
 		tok = strings.TrimSpace(tok)
-		fmt.Fprintf(&b, "%d:%s;", len(tok), tok)
+		_, _ = fmt.Fprintf(sum, "%d:%s;", len(tok), tok)
 	}
-	return b.String()
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // GroundingOffenderKey fingerprints a grounding reject for stuck-loop detection.
@@ -35,10 +41,10 @@ func GroundingOffenderKey(code string, data map[string]any) string {
 	if key, ok := data[citationRepairKeyField].(string); ok {
 		return code + ":" + key
 	}
-	if key, ok := data[offenderIdentityKeyField].(string); ok && key != "" {
-		return code + ":" + key
-	}
 	sample, _ := data["offenders_sample"].(string)
+	if key, ok := data[offenderIdentityKeyField].(string); ok && key != "" {
+		return code + ":" + sample + ":" + key
+	}
 	count := data["offender_count"]
 	return fmt.Sprintf("%s:%v:%s", code, count, sample)
 }
