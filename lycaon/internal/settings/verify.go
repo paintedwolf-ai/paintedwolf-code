@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -407,7 +409,7 @@ func verifyDocMatchesSource(doc verifyDetectDoc, source string) bool {
 }
 
 func docContainsCommand(docContent, cmd string) bool {
-	if strings.Contains(docContent, cmd) {
+	if containsWholeCommand(docContent, cmd) {
 		return true
 	}
 	normCmd := strings.Join(strings.Fields(cmd), " ")
@@ -415,9 +417,55 @@ func docContainsCommand(docContent, cmd string) bool {
 		return false
 	}
 	for _, line := range strings.Split(docContent, "\n") {
-		if strings.Contains(strings.Join(strings.Fields(line), " "), normCmd) {
+		if containsWholeCommand(strings.Join(strings.Fields(line), " "), normCmd) {
 			return true
 		}
+	}
+	return false
+}
+
+func containsWholeCommand(text, cmd string) bool {
+	if cmd == "" {
+		return false
+	}
+	for offset := 0; offset <= len(text)-len(cmd); {
+		idx := strings.Index(text[offset:], cmd)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(cmd)
+		if hasCommandStartBoundary(text[:start]) && hasCommandEndBoundary(cmd, text[end:]) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func hasCommandStartBoundary(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(prefix)
+	return unicode.IsSpace(r) || strings.ContainsRune("`'\"([{<,:;", r)
+}
+
+func hasCommandEndBoundary(cmd, suffix string) bool {
+	if suffix == "" {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(suffix)
+	if unicode.IsSpace(r) || strings.ContainsRune("`'\")]}>,;:!?", r) {
+		return true
+	}
+	if r == '.' && !strings.HasSuffix(cmd, ".") {
+		rest := suffix[size:]
+		if rest == "" {
+			return true
+		}
+		next, _ := utf8.DecodeRuneInString(rest)
+		return unicode.IsSpace(next) || strings.ContainsRune("`'\")]}>", next)
 	}
 	return false
 }
