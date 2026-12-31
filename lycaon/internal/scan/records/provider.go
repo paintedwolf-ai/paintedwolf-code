@@ -52,16 +52,15 @@ func (s RootScope) inventory(ctx context.Context) (scanfindings.InventoryScope, 
 }
 
 // SessionSummaryScope authorizes session-level scan_status and scan_details reads
-// independently of whether project roots are mounted in the session. Summary
-// rows expose only aggregate pass status and open/reopened counts by closed
-// severity, never finding details, paths, or rules, and never serve as
-// recipient workflow gate proofs.
+// even when the session has no folder. Summary rows expose only aggregate pass
+// status and open/reopened counts by closed severity, never finding details,
+// paths, or rules, and never serve as recipient workflow gate proofs.
 type SessionSummaryScope struct {
 	ProjectID  string
 	SessionID  string
 	Authorized bool
-	// Folders are the project's folders, each with what the reader may see of
-	// it. Findings of any other folder are withheld from the counts.
+	// Folders are the folders whose files the reader may read, each with its
+	// path rules. Findings of any other folder are withheld from the counts.
 	Folders []scanfindings.InventoryScope
 }
 

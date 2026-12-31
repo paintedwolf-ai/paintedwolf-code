@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -45,7 +46,8 @@ func (r failingProjectRegistry) Get(context.Context, string) (*project.Project, 
 	return nil, r.err
 }
 
-// Proof readers, scan tools and the session's scan summary see the same folders.
+// Scan records follow files: whoever may read a folder's files sees its scans
+// through proof readers, scan tools and the session's scan summary.
 func TestScanReadersAgreeOnTheFoldersASessionSees(t *testing.T) {
 	ctx := t.Context()
 	home := t.TempDir()
@@ -58,6 +60,8 @@ func TestScanReadersAgreeOnTheFoldersASessionSees(t *testing.T) {
 	projects := project.NewSQLRegistry(sqlDB)
 	proj, err := projects.Create(ctx, project.CreateParams{Name: "folders", Roots: []project.AttachRootParams{{Path: t.TempDir()}, {Path: t.TempDir()}, {Path: protected}}})
 	testutil.FailErr(t, "create project", err)
+	other, err := projects.Create(ctx, project.CreateParams{Name: "other", Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	testutil.FailErr(t, "create other project", err)
 	repos := sessionstore.NewSQL(sqlDB)
 	workspace := sessionscope.New(repos.Sessions)
 	workspace.SetProjects(projects)
@@ -71,28 +75,32 @@ func TestScanReadersAgreeOnTheFoldersASessionSees(t *testing.T) {
 	}
 	chat, err := repos.Sessions.Create(ctx, wire.CreateSessionRequest{ProjectID: proj.ID, Posture: wire.SessionPostureBuild}, proj.ID)
 	testutil.FailErr(t, "create chat", err)
-	for _, c := range []struct {
-		name, parent, tied string
-		want               []string
-	}{
-		{"chat", "", refs[0].ID, []string{refs[0].Path, refs[1].Path}},
-		{"worker tied to the first folder", chat.ID, refs[0].ID, []string{refs[0].Path}},
-		{"worker tied to the second folder", chat.ID, refs[1].ID, []string{refs[1].Path}},
-		{"worker tied to the protected folder", chat.ID, refs[2].ID, nil},
+	want := []string{scanRootPath(refs[0].Path), scanRootPath(refs[1].Path)}
+	for _, c := range []struct{ name, parent, active string }{
+		{"chat", "", refs[0].ID},
+		{"worker in the first folder", chat.ID, refs[0].ID},
+		{"worker in the second folder", chat.ID, refs[1].ID},
 	} {
 		sessionID := chat.ID
 		if c.parent != "" {
 			sessionID = c.name
 			testdbseed.InsertChildSession(t, sqlDB, sessionID, c.parent)
 		}
-		_, err = sqlDB.ExecContext(ctx, `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, c.tied, sessionID)
-		testutil.FailErr(t, "tie session", err)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE sessions SET workspace_root_id = ? WHERE id = ?`, c.active, sessionID)
+		testutil.FailErr(t, "choose folder", err)
+		sess, err := repos.Sessions.Get(ctx, sessionID)
+		testutil.FailErr(t, "read session", err)
+		roots, err := workspace.Roots(ctx, sess)
+		testutil.FailErr(t, "session folders", err)
 		call := tools.ToolContext{
 			Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: sessionID, ParentSessionID: c.parent, Agent: "coordinator"},
-			Source:   tools.InvocationSource{Roots: refs, ActiveRootID: c.tied},
+			Source:   tools.InvocationSource{Roots: roots, ActiveRootID: c.active},
 		}
-		var proofs, summary, scanTools []string
-		for _, ref := range refs {
+		var files, proofs, summary, scanTools []string
+		for _, ref := range append(refs, other.SourceRoots()...) {
+			if file, err := projectpaths.ResolveRead(ctx, r.host.Boundary, call, filepath.Join(ref.Path, "main.go")); err == nil && !file.External {
+				files = append(files, scanRootPath(ref.Path))
+			}
 			ok, err := r.visible(ctx, sessionID, ref.ID)
 			testutil.FailErr(t, "visible", err)
 			if ok {
@@ -109,12 +117,8 @@ func TestScanReadersAgreeOnTheFoldersASessionSees(t *testing.T) {
 		for _, folder := range caller.Folders {
 			scanTools = append(scanTools, folder.CanonicalPath)
 		}
-		var want []string
-		for _, path := range c.want {
-			want = append(want, scanRootPath(path))
-		}
-		if !slices.Equal(proofs, want) || !slices.Equal(summary, want) || !slices.Equal(scanTools, want) {
-			t.Errorf("%s: proofs %v, summary %v, tools %v; want %v", c.name, proofs, summary, scanTools, want)
+		if !slices.Equal(files, want) || !slices.Equal(proofs, want) || !slices.Equal(summary, want) || !slices.Equal(scanTools, want) {
+			t.Errorf("%s: files %v, proofs %v, summary %v, tools %v; want %v", c.name, files, proofs, summary, scanTools, want)
 		}
 	}
 }
