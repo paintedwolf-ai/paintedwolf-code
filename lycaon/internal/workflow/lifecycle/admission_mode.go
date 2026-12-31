@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -144,7 +145,9 @@ func (m *Admission) commitStart(ctx context.Context, sessionID string, req api.S
 		return nil, err
 	}
 	if m.Plans != nil && run.BlueprintPath != "" {
-		m.Plans.ConsumePendingPlanForStart(ctx, sessionID, run.BlueprintPath)
+		if clearErr := m.Plans.ConsumePendingPlanForStart(ctx, sessionID, run.BlueprintPath); clearErr != nil {
+			slog.WarnContext(ctx, "clear pending blueprint launch path after start", "session_id", sessionID, "path", run.BlueprintPath, "error", clearErr)
+		}
 	}
 	return &committedWorkflowStart{Session: sess, Manifest: manifest, Run: run, Vars: initialized.Vars, Replaced: replaced}, nil
 }

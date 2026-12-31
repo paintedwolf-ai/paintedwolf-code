@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -315,6 +316,11 @@ func (m *Children) invokeChild(
 			}
 		}
 		return nil, err
+	}
+	if spec.Blueprint == workflowdef.ChildBlueprintOwn && childRun.BlueprintPath != "" && m.Blueprints != nil {
+		if clearErr := m.Blueprints.ConsumePendingPlanForStart(ctx, parent.SessionID, childRun.BlueprintPath); clearErr != nil {
+			slog.WarnContext(ctx, "clear pending blueprint launch path after child start", "session_id", parent.SessionID, "path", childRun.BlueprintPath, "error", clearErr)
+		}
 	}
 	return m.finishChildStart(ctx, sess, parent, childRun, childManifest, vars, projectDir, terminalSink, phaseEnterDef)
 }

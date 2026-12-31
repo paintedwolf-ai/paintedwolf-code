@@ -310,4 +310,37 @@ func TestShelveAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			t.Fatalf("unaccounted after carried rollback = %v, want [job-1 job-2]", got)
 		}
 	})
+
+	t.Run("carried_shelve_replay_reports_all_jobs_after_interrupted_accounted", func(t *testing.T) {
+		f, signaled := setup(t)
+		f.job(t, "job-2", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+		_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-2"), f.workerID, workerrecords.RoundSpec{
+			JobID: "job-2", ExecutionTarget: "local",
+		})
+		testutil.FailErr(t, "admit round 2", err)
+		f.settle(t, "job-2", string(api.CompletionLegStatusComplete), "cp-2")
+
+		// Stop between storing and Accounted by dropping Accounted on the first call.
+		savedAccounted := f.svc.Accounted
+		f.svc.Accounted = nil
+		first, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{ID: "shelve-carried-replay"}, "result-job-2", "hold both for later")
+		testutil.FailErr(t, "first Shelve", err)
+		if first.ChangeState != workerrecords.ChangeShelved || first.AccountedAt == "" {
+			t.Fatalf("first shelve disposition = %+v, want shelved and accounted", first)
+		}
+		if len(*signaled) != 0 {
+			t.Fatalf("signaled during interrupted Accounted = %v, want empty", *signaled)
+		}
+
+		// Repeat Shelve with Accounted restored: must report both job-1 and job-2.
+		f.svc.Accounted = savedAccounted
+		replayed, err := f.svc.Shelve(t.Context(), f.coord, workerrecords.Op{ID: "shelve-carried-replay"}, "result-job-2", "hold both for later")
+		testutil.FailErr(t, "replayed Shelve", err)
+		if replayed.ChangeState != workerrecords.ChangeShelved || replayed.AccountedAt == "" {
+			t.Fatalf("replayed shelve disposition = %+v, want shelved and accounted", replayed)
+		}
+		if !slices.Equal(*signaled, []string{"job-1", "job-2"}) {
+			t.Fatalf("signaled on carried Shelve replay = %v, want [job-1 job-2]", *signaled)
+		}
+	})
 }

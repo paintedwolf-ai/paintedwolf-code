@@ -369,6 +369,22 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		if !changed {
 			return workerrecords.Disposition{}, ErrNoChanges
 		}
+	} else {
+		for _, r := range snap.Rounds {
+			if r.ResultID == ref.ResultID {
+				break
+			}
+			if r.ResultID == "" || !r.FileResult {
+				continue
+			}
+			_, _, carriedReplayed, err := s.Reader.Records.Operation(ctx, actor, op.ID+":carried:"+r.ResultID)
+			if err != nil {
+				return workerrecords.Disposition{}, err
+			}
+			if carriedReplayed {
+				carried = append(carried, r)
+			}
+		}
 	}
 	// The lane carried earlier pending changes into this result; they wait with it.
 	items := make([]workerrecords.ChangeItem, 0, len(carried)+1)
