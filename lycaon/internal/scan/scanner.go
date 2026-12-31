@@ -14,6 +14,8 @@ import (
 
 // ScanRequest is input for a code scan run.
 type ScanRequest struct {
+	// ProjectDir is a physical path: engines report paths from the folder they
+	// run in, and results are related to this one.
 	ProjectDir string
 	Categories []api.ScanCategory
 	ScannerID  string
