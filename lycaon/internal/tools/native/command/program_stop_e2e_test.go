@@ -51,6 +51,9 @@ func (s stubProjects) Get(_ context.Context, id string) (*project.Project, error
 // killJob stops a job of the fixture's session from a program of its own.
 func killJob(t *testing.T, f *programtest.Fixture, handle string) {
 	t.Helper()
+	prev := f.Runtime.Evaluate
+	f.Runtime.Evaluate = commandprogram.Evaluate
+	defer func() { f.Runtime.Evaluate = prev }()
 	raw, err := f.Call(t, t.Context(), "kill "+handle)
 	testutil.FailErr(t, "run kill", err)
 	if out := decodeOutcome(t, raw); out.Status != 0 || out.Refusal != nil {
@@ -132,7 +135,6 @@ func TestProgramStopWinsAdmissionAndAllowsSubsequentCommand(t *testing.T) {
 					t.Fatalf("user stop ack = %+v", res)
 				}
 			} else {
-				f.Runtime.Evaluate = commandprogram.Evaluate
 				killJob(t, f, running.Handle)
 			}
 
