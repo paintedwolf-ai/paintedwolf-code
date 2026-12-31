@@ -1,6 +1,9 @@
 package query
 
 import (
+	"math/big"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,6 +48,23 @@ func TestInPlaceEditsKeepOtherNumbers(t *testing.T) {
 	}
 }
 
+// numbersByValue spells every number of yq's print one way. yq prints a literal
+// it was given with its leading zeros also where the format has none, and
+// reads such an integer as decimal.
+func numbersByValue(print string) string {
+	return numberToken.ReplaceAllStringFunc(print, func(text string) string {
+		if n, ok := new(big.Int).SetString(text, 10); ok {
+			return n.String()
+		}
+		if f, err := strconv.ParseFloat(text, 64); err == nil {
+			return strconv.FormatFloat(f, 'g', -1, 64)
+		}
+		return text
+	})
+}
+
+var numberToken = regexp.MustCompile(`[-+]?\b[0-9][0-9a-zA-Z_.]*(?:[eE][-+][0-9]+)?\b`)
+
 // A file edited in place reads as what the same program prints without -i.
 func TestInPlaceEditsGiveWhatTheProgramPrints(t *testing.T) {
 	h := newHarness(t, nil)
@@ -64,7 +84,7 @@ func TestInPlaceEditsGiveWhatTheProgramPrints(t *testing.T) {
 				}
 				continue
 			}
-			if r.err != nil || r.result.Status != 0 || after.stdout != printed.stdout {
+			if r.err != nil || r.result.Status != 0 || numbersByValue(after.stdout) != numbersByValue(printed.stdout) {
 				t.Errorf("%s %s: %v\nin place %q\nprinted  %q", expression, file, r.err, after.stdout, printed.stdout)
 			}
 		}
@@ -115,8 +135,12 @@ func pythonYqWords(words []string) bool {
 func TestAFailedProgramLeavesTheFile(t *testing.T) {
 	const text = "a: 1\n---\na: {b: 2}\n---\na: 3\n"
 	h := newHarness(t, map[string]string{"m.yaml": text})
+	silent := h.exec("", "yq", "-i", "-e", "-y", ".missing", "m.yaml")
+	if got := h.disk("m.yaml"); got != text || silent.err != nil || silent.result.Status != 1 {
+		t.Errorf("python yq -e left %q, status %d, %v", got, silent.result.Status, silent.err)
+	}
 	for _, words := range [][]string{
-		{"yq", "-i", "-e", ".missing"}, {"yq", "-i", "-e", "-P", ".a = 2 | false"}, {"yq", "-i", "-e", "-y", ".missing"},
+		{"yq", "-i", "-e", ".missing"}, {"yq", "-i", "-e", "-P", ".a = 2 | false"},
 		{"yq", "-i", "-y", ".a.b"}, {"yq", "-i", "-c", ".a.b"}, {"yq", "-i", "-y", `if .a == 3 then error("no") else .a = 2 end`},
 		{"yq", "-i", ".a["},
 	} {

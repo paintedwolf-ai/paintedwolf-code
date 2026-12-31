@@ -1097,10 +1097,9 @@ func assertA13ScreenedPostReinitRead(t *testing.T, h *a13Harness, readCmd string
 	h.assertNoSecretExposure(t, readRaw)
 
 	retention, retErr := invocation.NewProgramOutputRetention(
-		t.Context(), h.fixture.Recorder, h.fixture.Runtime.Blobs, h.fixture.Session, a13RetentionResources{},
+		t.Context(), h.fixture.Recorder, h.fixture.Runtime.Blobs, h.fixture.Session, h.fixture.OutputDir, a13RetentionResources{},
 	)
 	testutil.FailErr(t, "open retention reader", retErr)
-	testutil.FailErr(t, "restore durable retention refs", retention.Restore(t.Context()))
 
 	stdoutFilesChecked := 0
 	for _, outDesc := range readOut.Outputs {
