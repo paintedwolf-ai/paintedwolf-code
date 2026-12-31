@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -880,4 +881,214 @@ func TestPythonMutationDoorMoveCyclesAndPlaceVacatingOrder(t *testing.T) {
 			t.Fatalf("hidden staging file content = %q, want content-B", gotHidden)
 		}
 	})
+}
+
+func TestPythonMutationDoorMovedDirReplacesPreviouslyReadDirChildPins(t *testing.T) {
+	ctx := context.Background()
+	dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(dir, "src"), 0o750))
+	testutil.FailErr(t, "mkdir dst", os.MkdirAll(filepath.Join(dir, "dst"), 0o750))
+	testutil.FailErr(t, "seed src/a.txt", os.WriteFile(filepath.Join(dir, "src", "a.txt"), []byte("from-src"), 0o644))
+	testutil.FailErr(t, "seed dst/a.txt", os.WriteFile(filepath.Join(dir, "dst", "a.txt"), []byte("old-dst"), 0o644))
+
+	// Read dst/a.txt first so dst/a.txt is pinned to old-dst.
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "dst/a.txt"})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Open dst/a.txt: %v", errno)
+	}
+	buf := make([]byte, 32)
+	_, _ = f.Read(buf)
+	_ = f.Close()
+
+	// Move dst aside, move src into dst, then write dst/a.txt.
+	if errno := overlay.Rename(ctx, "dst", "dst-old"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename dst -> dst-old: %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "src", "dst"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename src -> dst: %v", errno)
+	}
+	writeOverlayFile(t, ctx, overlay, "dst/a.txt", []byte("updated-src"))
+
+	_, err := overlay.Settle(ctx, true)
+	testutil.FailErr(t, "Settle moved dir over previously read dir", err)
+
+	got, err := os.ReadFile(filepath.Join(dir, "dst", "a.txt"))
+	testutil.FailErr(t, "read dst/a.txt", err)
+	if string(got) != "updated-src" {
+		t.Fatalf("dst/a.txt = %q, want updated-src", got)
+	}
+	gotOld, err := os.ReadFile(filepath.Join(dir, "dst-old", "a.txt"))
+	testutil.FailErr(t, "read dst-old/a.txt", err)
+	if string(gotOld) != "old-dst" {
+		t.Fatalf("dst-old/a.txt = %q, want old-dst", gotOld)
+	}
+}
+
+func TestPythonMutationDoorSecondSettleAfterRelocatedMoveTombstone(t *testing.T) {
+	ctx := context.Background()
+	dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+	testutil.FailErr(t, "mkdir old", os.MkdirAll(filepath.Join(dir, "old"), 0o750))
+	testutil.FailErr(t, "seed old/a.txt", os.WriteFile(filepath.Join(dir, "old", "a.txt"), []byte("alpha"), 0o644))
+	testutil.FailErr(t, "seed old/b.txt", os.WriteFile(filepath.Join(dir, "old", "b.txt"), []byte("beta"), 0o644))
+
+	if errno := overlay.Rename(ctx, "old/a.txt", "out.txt"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename old/a.txt -> out.txt: %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Rename old -> new: %v", errno)
+	}
+
+	_, err := overlay.Settle(ctx, true)
+	testutil.FailErr(t, "first Settle", err)
+
+	// Second Settle in the same context must not emit a spurious delete for the
+	// relocated tombstone at new/a.txt.
+	report2, err := overlay.Settle(ctx, true)
+	testutil.FailErr(t, "second Settle", err)
+	if len(report2.Published) != 0 {
+		t.Fatalf("second Settle published unexpected mutations: %+v", report2.Published)
+	}
+}
+
+func TestPythonMutationDoorChildAndDirectoryRenameOrders(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("child_rename_then_dir_rename", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "mkdir dir", os.MkdirAll(filepath.Join(dir, "dir"), 0o750))
+		testutil.FailErr(t, "seed dir/a", os.WriteFile(filepath.Join(dir, "dir", "a.txt"), []byte("payload-a"), 0o644))
+
+		if errno := overlay.Rename(ctx, "dir/a.txt", "dir/b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dir/a.txt -> dir/b.txt: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dir", "dir2"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dir -> dir2: %v", errno)
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle child_rename_then_dir_rename", err)
+
+		got, err := os.ReadFile(filepath.Join(dir, "dir2", "b.txt"))
+		testutil.FailErr(t, "read dir2/b.txt", err)
+		if string(got) != "payload-a" {
+			t.Fatalf("dir2/b.txt = %q, want payload-a", got)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "dir2", "a.txt")); !os.IsNotExist(err) {
+			t.Fatalf("dir2/a.txt still exists: %v", err)
+		}
+	})
+
+	t.Run("dir_rename_then_child_rename_within", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "mkdir dir", os.MkdirAll(filepath.Join(dir, "dir"), 0o750))
+		testutil.FailErr(t, "seed dir/a", os.WriteFile(filepath.Join(dir, "dir", "a.txt"), []byte("payload-a"), 0o644))
+
+		if errno := overlay.Rename(ctx, "dir", "dir2"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dir -> dir2: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dir2/a.txt", "dir2/b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dir2/a.txt -> dir2/b.txt: %v", errno)
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle dir_rename_then_child_rename_within", err)
+
+		got, err := os.ReadFile(filepath.Join(dir, "dir2", "b.txt"))
+		testutil.FailErr(t, "read dir2/b.txt", err)
+		if string(got) != "payload-a" {
+			t.Fatalf("dir2/b.txt = %q, want payload-a", got)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "dir2", "a.txt")); !os.IsNotExist(err) {
+			t.Fatalf("dir2/a.txt still exists: %v", err)
+		}
+	})
+
+	t.Run("dir_rename_then_child_move_out", func(t *testing.T) {
+		dir, _, _, _, overlay := newPythonEditCaptureHarness(t)
+		testutil.FailErr(t, "mkdir dir", os.MkdirAll(filepath.Join(dir, "dir"), 0o750))
+		testutil.FailErr(t, "seed dir/a", os.WriteFile(filepath.Join(dir, "dir", "a.txt"), []byte("payload-a"), 0o644))
+		testutil.FailErr(t, "seed dir/keep", os.WriteFile(filepath.Join(dir, "dir", "keep.txt"), []byte("payload-keep"), 0o644))
+
+		if errno := overlay.Rename(ctx, "dir", "dir2"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dir -> dir2: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dir2/a.txt", "out.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("Rename dir2/a.txt -> out.txt: %v", errno)
+		}
+
+		_, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "Settle dir_rename_then_child_move_out", err)
+
+		gotOut, err := os.ReadFile(filepath.Join(dir, "out.txt"))
+		testutil.FailErr(t, "read out.txt", err)
+		if string(gotOut) != "payload-a" {
+			t.Fatalf("out.txt = %q, want payload-a", gotOut)
+		}
+		gotKeep, err := os.ReadFile(filepath.Join(dir, "dir2", "keep.txt"))
+		testutil.FailErr(t, "read dir2/keep.txt", err)
+		if string(gotKeep) != "payload-keep" {
+			t.Fatalf("dir2/keep.txt = %q, want payload-keep", gotKeep)
+		}
+	})
+}
+
+func TestPythonMutationDoorCaseOnlyRenameOnCaseFoldingRoot(t *testing.T) {
+	ctx := context.Background()
+	for _, modified := range []bool{false, true} {
+		name := "unmodified"
+		if modified {
+			name = "modified_bytes"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.FailErr(t, "seed foo.txt", os.WriteFile(filepath.Join(dir, "foo.txt"), []byte("orig"), 0o644))
+			recLedger := &recordingPythonLedger{fakeSourceLedger: &fakeSourceLedger{}}
+			tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
+			tctx.Source.SourceLedger = recLedger
+			tctx.Effects.Out = &tools.ToolInvocationOut{}
+			roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+			door := NewPythonMutationDoor(tctx, roots)
+			store := pythondocuments.NewHostDocumentStore(roots, nil, door)
+			overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+				ExecutionID: "exec-case-rename-" + name,
+				Store:       store,
+				Roots: []pythondocuments.RootSpec{{
+					ID:      "r1",
+					Label:   "workspace",
+					Default: true,
+					Folding: layeredfs.NameFolding{Case: true, Unicode: true},
+				}},
+			})
+
+			if errno := overlay.Rename(ctx, "foo.txt", "Foo.txt"); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("Rename foo.txt -> Foo.txt: %v", errno)
+			}
+			want := "orig"
+			if modified {
+				writeOverlayFile(t, ctx, overlay, "Foo.txt", []byte("updated-case"))
+				want = "updated-case"
+			}
+
+			report, err := overlay.Settle(ctx, true)
+			testutil.FailErr(t, "Settle case-only rename", err)
+			if len(report.Published) != 1 || report.Published[0].Target.RelPath != "Foo.txt" {
+				t.Fatalf("published = %+v, want 1 publication targeting Foo.txt", report.Published)
+			}
+
+			got, err := os.ReadFile(filepath.Join(dir, "Foo.txt"))
+			testutil.FailErr(t, "read Foo.txt", err)
+			if string(got) != want {
+				t.Fatalf("Foo.txt = %q, want %q", got, want)
+			}
+			// Continuing context write must succeed (committed pin must NOT be overwritten with Absent).
+			writeOverlayFile(t, ctx, overlay, "Foo.txt", []byte("after-settle"))
+			_, err = overlay.Settle(ctx, true)
+			testutil.FailErr(t, "second Settle after case-only rename", err)
+			gotAfter, err := os.ReadFile(filepath.Join(dir, "Foo.txt"))
+			testutil.FailErr(t, "read Foo.txt after second settle", err)
+			if string(gotAfter) != "after-settle" {
+				t.Fatalf("Foo.txt after second settle = %q, want after-settle", gotAfter)
+			}
+		})
+	}
 }

@@ -163,8 +163,11 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return nil, snapErrno
 		}
+		var relocatedRev *DocumentRevision
 		if pin, ok := a.pins.Get(hostTarget); ok {
 			a.pins.PinEarliest(ov.target, pin.BaseRevision, pin.Origin)
+			revCopy := pin.BaseRevision
+			relocatedRev = &revCopy
 		}
 		if req.Flags&pythonruntime.OpenRead != 0 || !isWrite {
 			readOpID = a.recordDocumentReadWitnessLocked(parentOpID, snap, req.OriginFrame)
@@ -177,6 +180,9 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(ctx context.Context, pare
 		}
 		ov.mu.Lock()
 		ov.lazyHostTarget = nil
+		if relocatedRev != nil {
+			ov.relocatedBaseRev = relocatedRev
+		}
 		if req.Flags&pythonruntime.OpenTruncate == 0 {
 			ov.data = append([]byte(nil), snap.Bytes...)
 		}
@@ -733,7 +739,7 @@ func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTar
 	if !ok || n.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
 	}
-	if oldKey == newKey {
+	if sameExactPath {
 		return pythonruntime.ErrnoSuccess
 	}
 	if n.kind == nodeDir && isDescendantKey(newKey, oldKey) {
@@ -825,6 +831,9 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	if inOverlay && oldNode.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
 	}
+	sameExactPath := oldTarget.RootID == newTarget.RootID &&
+		oldTarget.Branch == newTarget.Branch &&
+		cleanRelPath(oldTarget.RelPath) == cleanRelPath(newTarget.RelPath)
 	if !inOverlay {
 		if a.hasShadowingAncestorLocked(oldKey) {
 			return pythonruntime.ErrnoENOENT
@@ -833,7 +842,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return snapErrno
 		}
-		if oldKey == newKey {
+		if sameExactPath {
 			return pythonruntime.ErrnoSuccess
 		}
 		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
@@ -858,7 +867,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			oldNode.parentOpID = parentOpID
 		}
 	}
-	if oldKey == newKey {
+	if sameExactPath {
 		return pythonruntime.ErrnoSuccess
 	}
 	if oldNode.kind == nodeDir && isDescendantKey(newKey, oldKey) {
@@ -879,38 +888,46 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		_, _ = a.pinHostStateLocked(ctx, *oldNode.lazyHostTarget, PinOriginBlindWrite)
 		if pin, ok := a.pins.Get(*oldNode.lazyHostTarget); ok {
 			a.pins.PinEarliest(oldTarget, pin.BaseRevision, pin.Origin)
+			revCopy := pin.BaseRevision
+			oldNode.mu.Lock()
+			oldNode.relocatedBaseRev = &revCopy
+			oldNode.mu.Unlock()
 		}
 	}
-	if roDst, hasRO := a.readObjects[newKey]; hasRO {
-		roDst.mu.Lock()
-		roDst.unlinked = true
-		roDst.mu.Unlock()
-		delete(a.readObjects, newKey)
+	if oldKey != newKey {
+		if roDst, hasRO := a.readObjects[newKey]; hasRO {
+			roDst.mu.Lock()
+			roDst.unlinked = true
+			roDst.mu.Unlock()
+			delete(a.readObjects, newKey)
+		}
 	}
 	if !oldNode.createdInOverlay && oldNode.originTarget == nil {
 		orig := oldTarget
 		oldNode.originTarget = &orig
 	}
-	isOriginKey := oldNode.originTarget != nil && a.canonicalKey(*oldNode.originTarget) == oldKey
-	if a.existedInHostLocked(ctx, oldTarget) || isOriginKey {
-		var tombMode fs.FileMode
-		if oldNode.kind == nodeDir {
-			tombMode = fs.ModeDir
+	if oldKey != newKey {
+		isOriginKey := oldNode.originTarget != nil && a.canonicalKey(*oldNode.originTarget) == oldKey
+		if a.existedInHostLocked(ctx, oldTarget) || isOriginKey {
+			var tombMode fs.FileMode
+			if oldNode.kind == nodeDir {
+				tombMode = fs.ModeDir
+			}
+			var linkedMove *overlayNode
+			if isOriginKey {
+				linkedMove = oldNode
+			}
+			a.overlay[oldKey] = &overlayNode{
+				kind:        nodeTombstone,
+				target:      oldTarget,
+				mode:        tombMode,
+				mutationSeq: a.allocSeqLocked(),
+				parentOpID:  parentOpID,
+				movedNode:   linkedMove,
+			}
+		} else {
+			delete(a.overlay, oldKey)
 		}
-		var linkedMove *overlayNode
-		if isOriginKey {
-			linkedMove = oldNode
-		}
-		a.overlay[oldKey] = &overlayNode{
-			kind:        nodeTombstone,
-			target:      oldTarget,
-			mode:        tombMode,
-			mutationSeq: a.allocSeqLocked(),
-			parentOpID:  parentOpID,
-			movedNode:   linkedMove,
-		}
-	} else {
-		delete(a.overlay, oldKey)
 	}
 
 	oldNode.mu.Lock()
@@ -952,11 +969,19 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			childNewKey := a.canonicalKey(childNewTarget)
 			// Carry earliest pin from old child path to new child path so
 			// settlement writes/deletes match the moved host file's revision.
+			// Also capture it on the node so an older pin from a different
+			// directory previously read at childNewTarget cannot override it.
+			var relocatedRev *DocumentRevision
 			if pin, ok := a.pins.Get(childOldTarget); ok {
 				a.pins.PinEarliest(childNewTarget, pin.BaseRevision, pin.Origin)
+				revCopy := pin.BaseRevision
+				relocatedRev = &revCopy
 			}
 			ch.node.mu.Lock()
 			ch.node.target = childNewTarget
+			if relocatedRev != nil && ch.node.relocatedBaseRev == nil {
+				ch.node.relocatedBaseRev = relocatedRev
+			}
 			if ch.node.originTarget != nil && isDescendantKey(a.canonicalKey(*ch.node.originTarget), oldKey) {
 				// Relocate the child's own move origin under the renamed parent
 				// so settlement executes the parent move first and then the child move.

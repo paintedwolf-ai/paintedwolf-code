@@ -27,6 +27,8 @@ type survivingMutation struct {
 	mode             fs.FileMode
 	isDir            bool
 	forceAbsentBase  bool
+	baseRevOverride  *DocumentRevision
+	targetExisted    bool
 	stagingMove      bool
 	stagedSource     bool
 	afterChild       *int64
@@ -171,7 +173,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			if m.stagedSource {
 				delete(stagedRevs, srcKey)
 				delete(stagedPaths, srcKey)
-			} else if !a.hasPendingMoveSource(remaining, srcKey) {
+			} else if srcKey != m.key && !a.hasPendingMoveSource(remaining, srcKey) {
 				_ = a.pins.AdvanceAfterCommit(*m.source, DocumentRevision{
 					RootID: m.source.RootID,
 					Branch: m.source.Branch,
@@ -187,11 +189,20 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			if cur, ok := a.overlay[m.key]; ok && cur == m.node {
 				delete(a.overlay, m.key)
 			}
+			if m.node != nil {
+				for k, n := range a.overlay {
+					if n.kind == nodeTombstone && n.movedNode == m.node {
+						delete(a.overlay, k)
+					}
+				}
+			}
 		}
 		if m.source != nil && !m.stagedSource {
 			srcKey := a.canonicalKey(*m.source)
-			if cur, ok := a.overlay[srcKey]; ok && cur.kind == nodeTombstone {
-				delete(a.overlay, srcKey)
+			if srcKey != m.key {
+				if cur, ok := a.overlay[srcKey]; ok && cur.kind == nodeTombstone {
+					delete(a.overlay, srcKey)
+				}
 			}
 		}
 		if m.op == pythonruntime.WorkspaceMove && m.isDir && !m.stagingMove {
@@ -270,6 +281,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		origin := n.originTarget
 		movedNode := n.movedNode
 		replacedMove := n.replacedMove
+		relocatedBaseRev := n.relocatedBaseRev
 		modified := n.contentModified
 		seq := n.mutationSeq
 		times, setTimes := n.timeMutationLocked(k)
@@ -308,6 +320,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					source:           &src,
 					mode:             mode,
 					isDir:            true,
+					targetExisted:    !a.pins.pinnedBase(target).Absent,
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
@@ -367,6 +380,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					hasModifiedBytes: true,
 					mode:             mode,
 					forceAbsentBase:  forceAbsent,
+					baseRevOverride:  relocatedBaseRev,
 					parentOpID:       parentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
@@ -405,6 +419,7 @@ func orderSurvivingMutations(in []survivingMutation, canonicalKey func(pythonrun
 	primaryByNode := make(map[*overlayNode]int, n)
 	srcKeys := make([]CanonicalKey, n)
 	hasSrc := make([]bool, n)
+	vacatedByMove := make(map[CanonicalKey]bool, n)
 	for i, m := range in {
 		if m.node != nil && m.op != "set_times" && !m.stagingMove {
 			primaryByNode[m.node] = i
@@ -412,6 +427,9 @@ func orderSurvivingMutations(in []survivingMutation, canonicalKey func(pythonrun
 		if m.source != nil {
 			srcKeys[i] = canonicalKey(*m.source)
 			hasSrc[i] = true
+			if m.op == pythonruntime.WorkspaceMove && !m.stagedSource {
+				vacatedByMove[srcKeys[i]] = true
+			}
 		}
 	}
 	edges := make([][]int, n)
@@ -462,10 +480,21 @@ func orderSurvivingMutations(in []survivingMutation, canonicalKey func(pythonrun
 					if m.isDir && isDescendantKey(other.key, srcI) {
 						addEdge(i, j)
 					}
-					// Moving out of a directory must happen before deleting or
-					// replacing that ancestor directory.
-					if isDescendantKey(srcI, other.key) && (other.op == pythonruntime.WorkspaceDelete || (other.op == pythonruntime.WorkspaceMove && other.isDir)) {
-						addEdge(i, j)
+					// Moving out of a directory must happen before deleting that
+					// ancestor directory, or before replacing a directory that
+					// already stood at other.key. When other moves a directory
+					// into a destination where srcI only exists after the move,
+					// the directory move must run first.
+					if isDescendantKey(srcI, other.key) {
+						if other.op == pythonruntime.WorkspaceDelete {
+							addEdge(i, j)
+						} else if other.op == pythonruntime.WorkspaceMove && other.isDir && !other.stagingMove {
+							if other.targetExisted && !vacatedByMove[other.key] && !isDescendantKey(m.key, other.key) {
+								addEdge(i, j)
+							} else {
+								addEdge(j, i)
+							}
+						}
 					}
 					// Moving out of a directory must happen before renaming that directory.
 					if other.op == pythonruntime.WorkspaceMove && other.isDir && hasSrc[j] && isDescendantKey(srcI, srcKeys[j]) {
@@ -678,6 +707,9 @@ func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) Docu
 
 func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation, stagedRevs map[CanonicalKey]DocumentRevision) (PublishResult, DocumentRevision, error) {
 	baseRev := a.pins.pinnedBase(m.target)
+	if m.baseRevOverride != nil {
+		baseRev = *m.baseRevOverride
+	}
 	if m.forceAbsentBase {
 		baseRev = absentDocumentRevision(m.target)
 	}
