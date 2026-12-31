@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/scope"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -36,6 +37,15 @@ type failingEvidenceStore struct{ err error }
 func (f failingEvidenceStore) Append(context.Context, string, evidence.Record) error { return f.err }
 func (f failingEvidenceStore) ReadAll(context.Context, string, string, string, evidence.GateType) ([]evidence.Record, error) {
 	return nil, f.err
+}
+
+type unreadableBindings struct {
+	scope.Store
+	err error
+}
+
+func (s unreadableBindings) GetWorktreeBinding(context.Context, string) (*store.WorktreeBinding, bool, error) {
+	return nil, false, s.err
 }
 
 func newSourceGateTestService(t *testing.T, rev, root string) (*Service, *api.Session, *string, *string) {
@@ -144,6 +154,22 @@ func TestEvaluateSourceGate_CurrentFailureStaleSupersededAndUnavailable(t *testi
 		testutil.FailErr(t, "EvaluateSourceGate loadable", err)
 		if evalLoad.ExecutionUnavailable || evalLoad.HasSourceBlocker() {
 			t.Fatalf("loadable verify must not count as unavailable: eval=%+v", evalLoad)
+		}
+	})
+
+	t.Run("an unknown working folder keeps a passed check from opening the gate", func(t *testing.T) {
+		m, sess, _, _ := newSourceGateTestService(t, "rev-1", "root-1")
+		appendGateRecord(t, m, sess, "chk-1", "go test ./...", ".", "rev-1", "root-1", evidence.GateVerdictPassed, now.Add(time.Second))
+		eval, err := m.EvaluateSourceGate(t.Context(), sess, history)
+		testutil.FailErr(t, "EvaluateSourceGate", err)
+		if !eval.Passed {
+			t.Fatalf("eval=%+v, want Passed", eval)
+		}
+		wantErr := errors.New("binding read failed")
+		m.workspace = scope.New(unreadableBindings{err: wantErr})
+		eval, err = m.EvaluateSourceGate(t.Context(), sess, history)
+		if !errors.Is(err, wantErr) || eval.Passed {
+			t.Fatalf("eval=%+v err=%v, want %v and a closed gate", eval, err, wantErr)
 		}
 	})
 
