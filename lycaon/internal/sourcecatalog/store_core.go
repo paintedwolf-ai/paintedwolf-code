@@ -313,6 +313,14 @@ func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sq
 		return nil, nil, status, s.retiredReadErr(err)
 	}
 	status.ValidatedAt = time.Unix(0, validated)
+	s.mu.Lock()
+	retired = s.retired
+	s.mu.Unlock()
+	if retired {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, nil, status, pagedview.ErrExpired
+	}
 	return db, tx, status, nil
 }
 
