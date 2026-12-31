@@ -332,6 +332,8 @@ func TestPatternsAndColumnsReachTheReader(t *testing.T) {
 		"path GLOB 'dist/*'":                       {{Text: "dist/*", Glob: true}},
 		"path LIKE 'dist/%' AND path GLOB '*.js'":  {{Text: "dist/%"}, {Text: "*.js", Glob: true}},
 		"kind LIKE 'file%' AND path = 'dist/a.js'": nil,
+		// The reader would not learn which character escapes a wildcard.
+		`path LIKE 'dist/a!.%' ESCAPE '!'`: nil,
 	} {
 		seen = nil
 		m.Begin(ctx)
