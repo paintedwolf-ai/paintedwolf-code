@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -171,7 +172,7 @@ func TestBB04M11L05CheckpointResumeBoundary(t *testing.T) {
 	t.Run("denied-checkpoint-preserves-prior-and-allows-alternative", func(t *testing.T) {
 		gate := &bb04CheckpointGate{
 			await: func(_ context.Context, _ tools.LoopbackConnectAsk) (tools.LoopbackConnectResult, error) {
-				return tools.LoopbackConnectResult{Denied: true, UserGuidance: "use local fixture instead"}, nil
+				return tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialUserDeclined, UserGuidance: "use local fixture instead"}, nil
 			},
 		}
 		f := newBB04HTTPOwnerFixture(t, gate)
