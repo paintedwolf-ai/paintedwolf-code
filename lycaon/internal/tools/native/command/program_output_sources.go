@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -163,7 +162,7 @@ func commitRecordDelivery(ctx context.Context, recorder *invocation.SQLRecorder,
 		return
 	}
 	rel, ok := recordrelations.Lookup(relName)
-	if !ok || !rel.Evidence.Carried() {
+	if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 		return
 	}
 	if credited[first.Source.SourceID] {
@@ -461,40 +460,13 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		emitted = append(emitted, out.RecordDeliveries.Emitted...)
 		existing = append(existing, out.RecordDeliveries.Uncredited...)
 	})
-	emittedRoots := map[string][]string{}
-	for _, pin := range emitted {
-		emittedRoots[pin.SourceID] = append(emittedRoots[pin.SourceID], pin.RootID)
-	}
 	for sourceID := range creditedRecords {
-		relName, id, ok := evidence.ParseRecordSourcePin(sourceID)
-		if !ok {
-			continue
-		}
-		roots := emittedRoots[sourceID]
-		if len(roots) == 0 {
-			evidence.RecordCreditedRecord(sessionID, evidence.RecordKey{Relation: relName, RecordID: id})
-			continue
-		}
-		for _, rootID := range roots {
-			evidence.RecordCreditedRecord(sessionID, evidence.RecordKey{Relation: relName, RootID: rootID, RecordID: id})
+		if relName, id, ok := evidence.ParseRecordSourcePin(sourceID); ok {
+			evidence.RecordCreditedRecord(sessionID, relName, id)
 		}
 	}
-	recordUncredited := func(read tools.UncreditedRecordRead) {
-		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
-			Relation:     read.Relation,
-			EvidenceKind: read.EvidenceKind,
-			Reason:       read.Reason,
-			RecordID:     read.RecordID,
-			Database:     read.Database,
-			Query:        schema.CitedRecordRead(read.Relation, read.RecordID),
-			RootID:       read.RootID,
-			ProgramID:    programID,
-			Turn:         turn,
-		})
-	}
-	type relationRoot struct{ relation, rootID string }
 	seenUncredited := map[string]bool{}
-	cutPinRelations := map[relationRoot]bool{}
+	cutPinRelations := map[string]bool{}
 	for _, pin := range emitted {
 		if creditedRecords[pin.SourceID] {
 			continue
@@ -505,24 +477,42 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 		}
 		seenUncredited[pin.SourceID] = true
 		if reason == "cut" {
-			cutPinRelations[relationRoot{relation: pin.Relation, rootID: pin.RootID}] = true
+			cutPinRelations[pin.Relation] = true
 		}
 		read := tools.UncreditedRecordRead{
 			Relation:     pin.Relation,
 			EvidenceKind: pin.EvidenceKind,
 			Reason:       reason,
 			RecordID:     pin.RecordID,
-			Database:     pin.Database,
+			DirectQuery:  pin.DirectQuery,
 			RootID:       pin.RootID,
 		}
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
-		recordUncredited(read)
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     read.Relation,
+			EvidenceKind: read.EvidenceKind,
+			Reason:       read.Reason,
+			RecordID:     read.RecordID,
+			DirectQuery:  read.DirectQuery,
+			RootID:       read.RootID,
+			ProgramID:    programID,
+			Turn:         turn,
+		})
 	}
 	for _, u := range existing {
-		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[relationRoot{relation: u.Relation, rootID: u.RootID}] {
+		if u.RecordID == "" && u.Reason == "cut" && cutPinRelations[u.Relation] {
 			continue
 		}
-		recordUncredited(u)
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     u.Relation,
+			EvidenceKind: u.EvidenceKind,
+			Reason:       u.Reason,
+			RecordID:     u.RecordID,
+			DirectQuery:  u.DirectQuery,
+			RootID:       u.RootID,
+			ProgramID:    programID,
+			Turn:         turn,
+		})
 	}
 	for _, m := range finalMappings {
 		if creditedRecords[m.Source.SourceID] || seenUncredited[m.Source.SourceID] {
@@ -533,7 +523,7 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			continue
 		}
 		rel, ok := recordrelations.Lookup(relName)
-		if !ok || !rel.Evidence.Carried() {
+		if !ok || rel.Evidence.Kind == "" || rel.Evidence.Kind == "none" {
 			continue
 		}
 		seenUncredited[m.Source.SourceID] = true
@@ -544,6 +534,15 @@ func settleRecordProvenance(run *programRun, finalMappings []toolcontract.Stream
 			RecordID:     id,
 		}
 		run.tc.Effects.Out.AddUncreditedRecordRead(read)
-		recordUncredited(read)
+		evidence.RecordUncreditedRecord(sessionID, evidence.UncreditedRecordEntry{
+			Relation:     read.Relation,
+			EvidenceKind: read.EvidenceKind,
+			Reason:       read.Reason,
+			RecordID:     read.RecordID,
+			DirectQuery:  read.DirectQuery,
+			RootID:       read.RootID,
+			ProgramID:    programID,
+			Turn:         turn,
+		})
 	}
 }

@@ -135,6 +135,7 @@ func projectionRows() map[string]evidenceProjectionRow {
 		},
 	}
 	rows["command_output"] = auxiliaryProjectionRow(`{"handle":"job-1","cursor":"0","next_cursor":"1","chunks":[{"cursor":1,"stream":"stdout","text":"the background pipeline printed this line"}],"running":false,"exit_code":0}`, "the background pipeline printed this line")
+	rows["command_stop"] = auxiliaryProjectionRow(`{"handle":"job-1","stop_requested":true,"running":false,"exit_code":0,"termination_reason":"stopped_by_agent"}`, "stopped_by_agent")
 	rows["verify"] = auxiliaryProjectionRow(`{"program_id":"program-1","state":"completed","status":0,"stdout":"the selected tests passed","stderr":""}`, "the selected tests passed")
 	for _, tool := range strings.Fields(`task instruct_worker stat wc write edit replace_lines restore_version code_rewrite jq_edit delete
 preview_overlay promote_overlay reject_overlay shelve_overlay diff
@@ -179,7 +180,7 @@ func checkEvidenceProjection(t *testing.T, tool string, row evidenceProjectionRo
 		}
 		rec = evidence.BuildProgramObservation(tool, receipt, content)
 	} else {
-		rec = evidence.BuildEvidenceRecord(roots, tool, row.args, evidence.ToolOutput{Body: content})
+		rec = evidence.BuildEvidenceRecordRooted(roots, tool, row.args, content)
 	}
 	if rec.Kind == "" {
 		t.Fatalf("%q produced no evidence record", tool)

@@ -2,60 +2,39 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/evidence"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// RenderToolResult records offsets while writing the visible protocol fields.
-func RenderToolResult(res *sdkmcp.CallToolResult) evidence.ToolOutput {
+// ExtractToolResultText renders an MCP tool result into model-readable text.
+func ExtractToolResultText(res *sdkmcp.CallToolResult) string {
 	if res == nil {
-		return evidence.ToolOutput{}
+		return ""
 	}
 	var parts []string
-	var carried []sdkmcp.Content
+	var carried []string
 	for _, c := range res.Content {
 		if tc, ok := c.(*sdkmcp.TextContent); ok {
 			if tc.Text != "" {
 				parts = append(parts, tc.Text)
 			}
-		} else if c != nil {
-			carried = append(carried, c)
+			continue
+		}
+		if note := nonTextContentNote(c); note != "" {
+			carried = append(carried, note)
 		}
 	}
-	var body strings.Builder
-	var fields evidence.MCPContent
 	if len(parts) == 0 {
-		body.WriteString(structuredResultJSON(res.StructuredContent))
-		fields.StructuredBytes = body.Len()
-	} else {
-		body.WriteString(strings.Join(parts, "\n"))
+		if structured := structuredResultJSON(res.StructuredContent); structured != "" {
+			parts = append(parts, structured)
+		}
 	}
 	if len(carried) > 0 {
-		if body.Len() > 0 {
-			body.WriteByte('\n')
-		}
-		body.WriteString("[non-text content not inlined: ")
-		for i, c := range carried {
-			if i != 0 {
-				body.WriteString("; ")
-			}
-			kind, mime, uri := contentDescription(c)
-			body.WriteString(kind)
-			if m := strings.TrimSpace(mime); m != "" {
-				body.WriteString(" " + m)
-			}
-			if u := strings.TrimSpace(uri); u != "" {
-				body.WriteByte(' ')
-				start := body.Len()
-				body.WriteString(u)
-				fields.Resources = append(fields.Resources, evidence.ResourceSpan{Start: start, End: body.Len()})
-			}
-		}
-		body.WriteByte(']')
+		parts = append(parts, fmt.Sprintf("[non-text content not inlined: %s]", strings.Join(carried, "; ")))
 	}
-	return evidence.ToolOutput{Body: body.String(), MCP: &fields}
+	return strings.Join(parts, "\n")
 }
 
 // structuredResultJSON renders structuredContent as compact JSON, or "" when the server
@@ -75,20 +54,36 @@ func structuredResultJSON(structured any) string {
 	return ""
 }
 
-func contentDescription(c sdkmcp.Content) (kind, mime, uri string) {
+// nonTextContentNote describes one non-text block by kind and, where the block carries
+// them, MIME type and URI. Field reads only — never a guess from the payload.
+func nonTextContentNote(c sdkmcp.Content) string {
 	switch t := c.(type) {
 	case *sdkmcp.ImageContent:
-		return "image", t.MIMEType, ""
+		return describeContent("image", t.MIMEType, "")
 	case *sdkmcp.AudioContent:
-		return "audio", t.MIMEType, ""
+		return describeContent("audio", t.MIMEType, "")
 	case *sdkmcp.ResourceLink:
-		return "resource_link", t.MIMEType, t.URI
+		return describeContent("resource_link", t.MIMEType, t.URI)
 	case *sdkmcp.EmbeddedResource:
+		mime, uri := "", ""
 		if t.Resource != nil {
-			return "resource", t.Resource.MIMEType, t.Resource.URI
+			mime, uri = t.Resource.MIMEType, t.Resource.URI
 		}
-		return "resource", "", ""
+		return describeContent("resource", mime, uri)
+	case nil:
+		return ""
 	default:
-		return "content", "", ""
+		return "content"
 	}
+}
+
+func describeContent(kind, mime, uri string) string {
+	out := kind
+	if m := strings.TrimSpace(mime); m != "" {
+		out += " " + m
+	}
+	if u := strings.TrimSpace(uri); u != "" {
+		out += " " + u
+	}
+	return out
 }

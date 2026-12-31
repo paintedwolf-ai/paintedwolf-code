@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/db"
@@ -64,8 +63,6 @@ func programProvenanceRecords(roots evidence.CitationRoots, prov evidence.Progra
 		evidence.BuildProgramCustodyReplacementRecord(roots, prov),
 	} {
 		if rec.Kind != "" {
-			rec.Origin = prov.Origin
-			rec.Origin.ProgramID = strings.TrimSpace(prov.ProgramID)
 			recs = append(recs, rec)
 		}
 	}
