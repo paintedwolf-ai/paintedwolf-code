@@ -294,6 +294,8 @@ CREATE TABLE watch_wake_work (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     store TEXT NOT NULL CHECK (store != ''),
     table_name TEXT NOT NULL CHECK (table_name != ''),
+    project_id TEXT NOT NULL DEFAULT '',
+    folder TEXT NOT NULL DEFAULT '',
     revision INTEGER NOT NULL CHECK (revision >= 1),
     created_at TEXT NOT NULL
 ) STRICT;

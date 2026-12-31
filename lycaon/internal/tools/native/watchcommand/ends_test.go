@@ -81,6 +81,9 @@ func (w *endingWatch) Authorize(ctx context.Context, route queryengine.RouteCont
 func (w *endingWatch) Evaluate(context.Context, queryengine.RouteContext, *queryengine.Subscription) (queryengine.EvalSnapshot, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.removed {
+		return queryengine.EvalSnapshot{}, queryengine.RemovedRelation("scan_findings")
+	}
 	if w.fails != nil {
 		return queryengine.EvalSnapshot{}, w.fails
 	}

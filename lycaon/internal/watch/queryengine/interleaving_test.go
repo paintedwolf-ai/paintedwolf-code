@@ -190,7 +190,7 @@ func (e steppedEvaluator) Authorize(context.Context, RouteContext, sqlshape.Anal
 	if e.j.mode == sqlshape.ModeOccurrence {
 		columns = []string{"seq", "epoch"}
 	}
-	facts := sqlshape.AuthorizerFacts{Compiled: true}
+	facts := sqlshape.AuthorizerFacts{Compiled: true, Roots: map[string]string{"": "root"}}
 	if e.j.elapsed > 0 {
 		facts.Reads = append(facts.Reads, sqlshape.AuthorizerRead{Schema: "main", Relation: "elapsed", Column: "ms"})
 	}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
@@ -255,6 +256,12 @@ type ClockValue struct {
 	Relation string
 	Column   string
 	Ms       int64
+}
+
+// countsFromFire reports whether the value is the time since the registration or
+// the last fire.
+func (v ClockValue) countsFromFire() bool {
+	return strings.EqualFold(v.Relation[strings.LastIndex(v.Relation, ".")+1:], string(recordrelations.Elapsed))
 }
 
 // decides reports whether the snapshot says if the condition holds. Rows that

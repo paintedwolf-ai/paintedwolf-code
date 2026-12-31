@@ -335,6 +335,7 @@ func TestALookThatWritesSpoilStaysOwed(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
 	var deliveries []DeliveryEnvelope
 	var rows []Row
+	revision := int64(1)
 	eval := &mockEvaluator{
 		validateOK: true,
 		authFn: func(_ RouteContext, _ sqlshape.AnalyzeRequest) sqlshape.AuthorizerFacts {
@@ -342,7 +343,7 @@ func TestALookThatWritesSpoilStaysOwed(t *testing.T) {
 		},
 		evalFn: func(_ RouteContext, _ *Subscription) (EvalSnapshot, error) {
 			pos := NewPositionVector()
-			pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = 1
+			pos.Entries[StoreKey{Store: "main", Table: "scan_findings"}] = revision
 			return EvalSnapshot{Columns: []string{"id"}, Rows: rows, Complete: true, Position: pos, WallClock: clk.Now()}, nil
 		},
 	}
@@ -360,7 +361,7 @@ func TestALookThatWritesSpoilStaysOwed(t *testing.T) {
 	}
 
 	eval.validateOK = false
-	rows = []Row{{Values: []sqlshape.ParamValue{sqlshape.IntParam(1)}}}
+	revision, rows = 2, []Row{{Values: []sqlshape.ParamValue{sqlshape.IntParam(1)}}}
 	eng.SignalAdvance(AdvanceEvent{Kind: AdvanceData, Store: StoreKey{Store: "main", Table: "scan_findings"}})
 	for range 100 {
 		eng.StepScheduler(t.Context())

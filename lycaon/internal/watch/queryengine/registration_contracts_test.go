@@ -530,7 +530,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 	store := NewSQLStore(database, retained)
 
 	// An outage and a failed delivery keep the fire, recovery delivers it once,
-	// and a revoked reader never sees it.
+	// and a revoked reader learns only of the end.
 	var liveErr error
 	var failDelivery atomic.Bool
 	var delivered []DeliveryEnvelope
@@ -622,7 +622,7 @@ func TestAnUndeliveredFireIsReauthorizedAndKeptUntilItIsTaken(t *testing.T) {
 
 	liveErr = ErrAuthorityRevoked
 	eng.deliveries.offer(ctx, sub, insert("pres-park-revoked"))
-	if len(sub.Undelivered) != 0 || len(delivered) != 1 || !sub.Pending.Eval {
-		t.Fatalf("a revoked fire: %d wait, %d delivered, evaluation pending %t", len(sub.Undelivered), len(delivered), sub.Pending.Eval)
+	if len(sub.Undelivered) != 0 || len(delivered) != 2 || delivered[1].TerminalReason != TerminalAuthorityLost || sub.State != StateTerminal {
+		t.Fatalf("a revoked fire: %d wait, state %s, delivered %+v", len(sub.Undelivered), sub.State, delivered)
 	}
 }
