@@ -27,24 +27,28 @@ func TestRecordRelationCatalogIsPlatformOnly(t *testing.T) {
 		},
 		Desired: enabledExtensionPacks("acme/a"),
 	})
-	platformID := extpacks.UnitIDFor(extpacks.PlatformPackID, catalog)
+	// Both packs name the same unit, so the refusal is told apart by its pack.
 	id := extpacks.UnitIDFor("acme/a", catalog)
 	control := extpacks.UnitIDFor("acme/a", "tools/control.yaml")
-	if !hasDiagnostic(eff.Diagnostics, extpacks.DiagPlatformCatalogRefused, id) {
-		t.Fatalf("pack relation catalog was not refused: %v", eff.Diagnostics)
+	refused := 0
+	for _, d := range eff.Diagnostics {
+		if d.Code != extpacks.DiagPlatformCatalogRefused {
+			continue
+		}
+		refused++
+		if d.UnitID != id || d.PackID != "acme/a" {
+			t.Fatalf("refused %s of %s, want only %s of acme/a", d.UnitID, d.PackID, id)
+		}
 	}
-	if hasDiagnostic(eff.Diagnostics, extpacks.DiagPlatformCatalogRefused, platformID) {
-		t.Fatalf("platform relation catalog was refused: %v", eff.Diagnostics)
+	if refused != 1 {
+		t.Fatalf("catalog refusals = %d, want 1: %v", refused, eff.Diagnostics)
 	}
-	if hasDiagnostic(eff.Diagnostics, extpacks.DiagPlatformCatalogRefused, control) {
-		t.Fatal("an ordinary tools file was refused")
-	}
-	if _, ok := eff.Units[id]; ok {
-		t.Fatalf("refused catalog resolved as a unit: %+v", eff.Units[id])
-	}
-	winner, ok := eff.Units[platformID]
+	winner, ok := eff.Units[id]
 	if !ok || winner.WinnerPackID != extpacks.PlatformPackID {
 		t.Fatalf("platform relation catalog winner was not retained: ok=%v winner=%+v", ok, winner)
+	}
+	if len(winner.Contributions) != 1 {
+		t.Fatalf("refused catalog still contributes: %+v", winner.Contributions)
 	}
 	if _, ok := eff.Units[control]; !ok {
 		t.Fatal("control unit did not resolve")
