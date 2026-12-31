@@ -642,6 +642,7 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 			testutil.FailErr(t, "openRoot 2", err)
 			w2 := newIndexWalk(s2, db2, osRoot2)
 			testutil.FailErr(t, "resume prepare", w2.prepare(t.Context(), false, nil))
+			visitedAfter := map[string]int{}
 			for {
 				d := stepIndexDir(t, w2)
 				if d == "" {
@@ -650,10 +651,27 @@ func TestCF03_K03_GenerationsAndRestart(t *testing.T) {
 				if visitedBefore[d] > 0 {
 					t.Fatalf("K03[%d] mid-walk restart re-read finished dir %q", idx, d)
 				}
+				visitedAfter[d]++
+			}
+			for d := range dirCount {
+				name := fmt.Sprintf("d%02d", d)
+				if visitedBefore[name] == 0 && visitedAfter[name] == 0 {
+					t.Fatalf("K03[%d] mid-walk restart lost remaining frontier dir %q (before=%v after=%v)", idx, name, visitedBefore, visitedAfter)
+				}
 			}
 			w2.discard()
 			_ = osRoot2.Close()
 			_ = db2.Close()
+			settled, _, err := c2.Trees.OpenIndex(t.Context(), "p", root, 0)
+			testutil.FailErr(t, "open settled index after restart", err)
+			if settled == nil {
+				t.Fatalf("K03[%d] restarted catalog left no readable index", idx)
+			}
+			gotFiles := cf03AllIndexedPaths(t, settled, FileScope{Audience: HumanAudience, IncludeHidden: true})
+			testutil.FailErr(t, "close settled index", settled.Close())
+			if len(gotFiles) != dirCount {
+				t.Fatalf("K03[%d] settled inventory after restart = %v (len=%d), want %d files", idx, gotFiles, len(gotFiles), dirCount)
+			}
 			testutil.FailErr(t, "drain c2", c2.Drain(context.Background()))
 
 		case 2:
