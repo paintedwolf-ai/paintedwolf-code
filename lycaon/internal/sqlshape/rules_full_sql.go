@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationSpec, readCols map[string]map[string]bool, out *Analysis, rc *refusalCollector) {
+func checkFullSQL(req AnalyzeRequest, tokens []Token, specs map[string]RelationSpec, readCols map[string]map[string]bool, rc *refusalCollector) {
 	for rel, cols := range readCols {
 		spec, ok := specs[rel]
 		if !ok {

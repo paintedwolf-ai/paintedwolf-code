@@ -60,10 +60,11 @@ type paramValueJSON struct {
 // (NaN, +Inf, -Inf) so persistence and envelopes never fail on nonfinite values.
 func (p ParamValue) MarshalJSON() ([]byte, error) {
 	wire := paramValueJSON{
-		Type:  p.Type,
-		Int64: p.Int64,
-		Text:  p.Text,
-		Blob:  p.Blob,
+		Type:    p.Type,
+		Int64:   p.Int64,
+		Float64: p.Float64,
+		Text:    p.Text,
+		Blob:    p.Blob,
 	}
 	if p.Type == ParamReal {
 		switch {
@@ -73,8 +74,9 @@ func (p ParamValue) MarshalJSON() ([]byte, error) {
 			wire.NonFinite = "+Inf"
 		case math.IsInf(p.Float64, -1):
 			wire.NonFinite = "-Inf"
-		default:
-			wire.Float64 = p.Float64
+		}
+		if wire.NonFinite != "" {
+			wire.Float64 = 0
 		}
 	}
 	return json.Marshal(wire)

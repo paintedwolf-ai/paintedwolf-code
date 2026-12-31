@@ -29,7 +29,7 @@ type serializedSubFields struct {
 	includedResultsJSON                        string
 	paramsJSON, attachedJSON, onJSON, keysJSON string
 	posJSON, msJSON, keyedJSON, pendingJSON    string
-	expiresAt, normalized, now, savedJSON      string
+	expiresAt, now, savedJSON                  string
 }
 
 // countsWithinOneBoot reports whether key is a store in memory. Its revision
@@ -110,14 +110,7 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	pending := make([]Row, len(sub.Occurrences.Owed))
 	for i, r := range sub.Occurrences.Owed {
-		// Never persist raw row bodies in watch_query_subscriptions.pending_occ_json;
-		// keep only durable occurrence key metadata.
-		pending[i] = Row{
-			OccurrenceEpoch: r.OccurrenceEpoch,
-			OccurrenceSeq:   r.OccurrenceSeq,
-			DueInstant:      r.DueInstant,
-			Persistable:     r.Persistable,
-		}
+		pending[i] = r.withoutContent()
 	}
 	b, err = json.Marshal(pending)
 	if err != nil {
@@ -127,10 +120,6 @@ func serializeSubFields(sub *Subscription) (serializedSubFields, error) {
 
 	if !sub.ExpiresAt.IsZero() {
 		f.expiresAt = sub.ExpiresAt.UTC().Format(time.RFC3339Nano)
-	}
-	f.normalized = sub.Request.SQL
-	if sub.Analysis != nil && sub.Analysis.NormalizedSQL != "" {
-		f.normalized = sub.Analysis.NormalizedSQL
 	}
 	b, err = json.Marshal(sub.Request.Saved)
 	if err != nil {

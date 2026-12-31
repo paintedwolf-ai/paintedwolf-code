@@ -180,7 +180,7 @@ func (e *Engine) Register(ctx context.Context, in RegisterInput) (RegisterResult
 		Route:         in.Route,
 		Request:       req,
 		Analysis:      analysis,
-		StatementHash: StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached),
+		StatementHash: StatementHash(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached),
 		Repeat:        in.Repeat,
 		DeliveryMode:  deliveryMode,
 		ExpiresAt:     in.ExpiresAt,

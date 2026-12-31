@@ -2777,7 +2777,6 @@ type WatchQuerySubscriptions struct {
 	BaselineID             string `json:"baseline_id"`
 	IncludedResultsJson    string `json:"included_results_json"`
 	SqlText                string `json:"sql_text"`
-	NormalizedSql          string `json:"normalized_sql"`
 	DatabaseOperand        string `json:"database_operand"`
 	Mode                   string `json:"mode"`
 	ParamsJson             string `json:"params_json"`

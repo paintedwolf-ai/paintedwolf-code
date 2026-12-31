@@ -302,15 +302,9 @@ func sortedHashes[V any](m map[[32]byte]V) [][32]byte {
 	return keys
 }
 
-// StatementHash computes a stable hex SHA-256 over normalized SQL, mode, typed
-// bound parameters, and --attach bindings.
-func StatementHash(normalizedSQL string, mode sqlshape.Mode, params []sqlshape.ParamValue, attached map[string]string) string {
-	return StatementHashWithDB("", normalizedSQL, mode, params, attached)
-}
-
-// StatementHashWithDB computes a stable hex SHA-256 including the target
+// StatementHash computes a stable hex SHA-256 including the target
 // database operand so identical queries against distinct roots never collide.
-func StatementHashWithDB(database, normalizedSQL string, mode sqlshape.Mode, params []sqlshape.ParamValue, attached map[string]string) string {
+func StatementHash(database, normalizedSQL string, mode sqlshape.Mode, params []sqlshape.ParamValue, attached map[string]string) string {
 	h := sha256.New()
 	if database != "" {
 		h.Write([]byte(database))

@@ -287,8 +287,7 @@ func TestStoreRecoversAfterStatementErrors(t *testing.T) {
 const watchedStoreTables = `
 CREATE TABLE watch_table_revisions (
     table_name TEXT PRIMARY KEY CHECK (table_name != ''),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    updated_at TEXT NOT NULL
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE watch_wake_work (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

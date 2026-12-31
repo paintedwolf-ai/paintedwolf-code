@@ -581,7 +581,7 @@ func insertSubscriptionTx(ctx context.Context, tx *sql.Tx, sub *Subscription) er
 INSERT INTO watch_query_subscriptions (
     watch_id, handle, invocation_id,
     project_id, session_id, owner_id, role, visibility_fingerprint, root_id, baseline_id, included_results_json,
-    sql_text, normalized_sql, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
+    sql_text, database_operand, mode, params_json, attached_json, on_json, keys_json, since,
     repeat, delivery_mode, expires_at, standing, state, terminal_reason,
     position_json, complete, armed, multiset_json, keyed_json, result_digest,
     occurrence_epoch, examined_through, delivered_through, pending_occ_json,
@@ -589,15 +589,15 @@ INSERT INTO watch_query_subscriptions (
 ) VALUES (
     ?1, ?2, ?3,
     ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-    ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20,
-    ?21, ?22, ?23, ?24, ?25, ?26,
-    ?27, ?28, ?29, ?30, ?31, ?32,
-    ?33, ?34, ?35, ?36,
-    ?37, ?38, ?39, ?40, ?41, ?42
+    ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19,
+    ?20, ?21, ?22, ?23, ?24, ?25,
+    ?26, ?27, ?28, ?29, ?30, ?31,
+    ?32, ?33, ?34, ?35,
+    ?36, ?37, ?38, ?39, ?40, ?41
 )`,
 		sub.WatchID, sub.Handle, sub.InvocationID,
 		sub.Route.ProjectID, sub.Route.SessionID, sub.Route.OwnerID, sub.Route.Role, sub.Route.VisibilityFingerprint, sub.Route.RootID, sub.Route.BaselineID, f.includedResultsJSON,
-		sub.Request.SQL, f.normalized, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
+		sub.Request.SQL, sub.Request.Database, string(sub.Request.Mode), f.paramsJSON, f.attachedJSON, f.onJSON, f.keysJSON, string(sub.Request.Since),
 		boolToInt(sub.Repeat), string(deliveryMode), f.expiresAt, boolToInt(sub.Standing), string(sub.State), string(sub.Terminal),
 		f.posJSON, boolToInt(sub.Complete), boolToInt(sub.Armed), f.msJSON, f.keyedJSON, hex.EncodeToString(sub.Baseline.Digest[:]),
 		sub.Occurrences.Epoch, sub.Occurrences.ExaminedThrough, sub.Occurrences.DeliveredThrough, f.pendingJSON,

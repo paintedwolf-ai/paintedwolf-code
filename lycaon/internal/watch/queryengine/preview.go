@@ -55,7 +55,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 	}
 
 	req.Saved = savedStatement(auth, analysis)
-	stmtHash := StatementHashWithDB(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached)
+	stmtHash := StatementHash(req.Database, analysis.NormalizedSQL, analysis.Mode, req.Params, req.Attached)
 	tempSub := &Subscription{
 		Route:         route,
 		Request:       req,
@@ -96,6 +96,7 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		IncludedResults: route.IncludedResults,
 		Inputs:          analysis.RevisionInputs,
 		KeyStability:    analysis.KeyStability,
+		SinceOptions:    analysis.SinceOptions,
 	}
 	if analysis.Mode == sqlshape.ModeSatisfied {
 		holds := snap.decides() && len(snap.Rows) > 0
@@ -106,7 +107,6 @@ func (e *Engine) Preview(ctx context.Context, route RouteContext, req sqlshape.A
 		res.KeyCount = len(snap.Rows)
 	} else if analysis.Mode == sqlshape.ModeOccurrence {
 		res.RowCount = len(snap.Rows)
-		res.SinceOptions = analysis.SinceOptions
 		if snap.LatestOccurrenceSeq >= snap.OldestRetainedSeq && snap.OldestRetainedSeq > 0 {
 			res.BacklogSize = snap.LatestOccurrenceSeq - snap.OldestRetainedSeq + 1
 		}

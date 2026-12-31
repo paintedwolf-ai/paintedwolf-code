@@ -315,7 +315,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 		foundKind := false
 		boundIDAttempted := false
 		for _, c := range conjuncts {
-			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
+			if vals, matched := matchColumnEqOrIn(c, alias, rel, "kind", aliases, specs, req.Params); matched {
 				for _, v := range vals {
 					if v.Type == ParamText && v.Text != "" {
 						kinds = append(kinds, v.Text)
@@ -323,7 +323,7 @@ func checkBranchQuestionKinds(req AnalyzeRequest, br *SelectBranch, aliases map[
 					}
 				}
 			}
-			if _, vals, matched := matchColumnEqOrIn(c, alias, rel, "id", aliases, specs, req.Params); matched {
+			if vals, matched := matchColumnEqOrIn(c, alias, rel, "id", aliases, specs, req.Params); matched {
 				boundIDAttempted = true
 				for _, v := range vals {
 					out.BoundIDs[rel] = append(out.BoundIDs[rel], v)
@@ -578,7 +578,7 @@ func topLevelConjuncts(e Expr) []Expr {
 	return []Expr{e}
 }
 
-func matchColumnEqOrIn(e Expr, alias, rel, targetCol string, aliases map[string]string, specs map[string]RelationSpec, params []ParamValue) (string, []ParamValue, bool) {
+func matchColumnEqOrIn(e Expr, alias, rel, targetCol string, aliases map[string]string, specs map[string]RelationSpec, params []ParamValue) ([]ParamValue, bool) {
 	matchesCol := func(c ColumnRef) bool {
 		if !strings.EqualFold(c.Column, targetCol) {
 			return false
@@ -592,35 +592,35 @@ func matchColumnEqOrIn(e Expr, alias, rel, targetCol string, aliases map[string]
 	switch n := e.(type) {
 	case BinaryExpr:
 		if n.Op != "=" {
-			return "", nil, false
+			return nil, false
 		}
 		if c, ok := n.Left.(ColumnRef); ok && matchesCol(c) {
 			if v, ok := resolveLiteralOrParam(n.Right, params); ok {
-				return targetCol, []ParamValue{v}, true
+				return []ParamValue{v}, true
 			}
 		}
 		if c, ok := n.Right.(ColumnRef); ok && matchesCol(c) {
 			if v, ok := resolveLiteralOrParam(n.Left, params); ok {
-				return targetCol, []ParamValue{v}, true
+				return []ParamValue{v}, true
 			}
 		}
 	case InListExpr:
 		if n.Not {
-			return "", nil, false
+			return nil, false
 		}
 		if c, ok := n.Expr.(ColumnRef); ok && matchesCol(c) {
 			var vals []ParamValue
 			for _, item := range n.List {
 				v, ok := resolveLiteralOrParam(item, params)
 				if !ok {
-					return "", nil, false
+					return nil, false
 				}
 				vals = append(vals, v)
 			}
-			return targetCol, vals, len(vals) > 0
+			return vals, len(vals) > 0
 		}
 	}
-	return "", nil, false
+	return nil, false
 }
 
 func collectReferencedColumns(e Expr, alias, rel string, aliases map[string]string, specs map[string]RelationSpec) []string {

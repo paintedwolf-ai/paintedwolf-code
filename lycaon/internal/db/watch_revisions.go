@@ -173,12 +173,11 @@ func (c *workConn) flushWatchedRevisions(ctx context.Context) ([]WakeHintEntry, 
 	hints := make([]WakeHintEntry, 0, len(tables))
 	for _, tbl := range tables {
 		_, err := c.inner.ExecContext(ctx, `
-INSERT INTO watch_table_revisions (table_name, revision, updated_at)
-VALUES (?1, 1, ?2)
-ON CONFLICT(table_name) DO UPDATE SET revision = revision + 1, updated_at = excluded.updated_at`,
+INSERT INTO watch_table_revisions (table_name, revision)
+VALUES (?1, 1)
+ON CONFLICT(table_name) DO UPDATE SET revision = revision + 1`,
 			[]driver.NamedValue{
 				{Ordinal: 1, Value: tbl},
-				{Ordinal: 2, Value: now},
 			})
 		if err != nil {
 			return nil, fmt.Errorf("bump watch_table_revisions for %s: %w", tbl, err)

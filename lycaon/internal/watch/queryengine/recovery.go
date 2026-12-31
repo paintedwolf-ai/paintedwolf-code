@@ -129,6 +129,6 @@ func (e *Engine) admit(ctx context.Context, sub *Subscription) error {
 	e.live.mu.Lock()
 	defer e.live.mu.Unlock()
 	sub.Analysis = analysis
-	sub.StatementHash = StatementHashWithDB(sub.Request.Database, analysis.NormalizedSQL, analysis.Mode, sub.Request.Params, sub.Request.Attached)
+	sub.StatementHash = StatementHash(sub.Request.Database, analysis.NormalizedSQL, analysis.Mode, sub.Request.Params, sub.Request.Attached)
 	return nil
 }

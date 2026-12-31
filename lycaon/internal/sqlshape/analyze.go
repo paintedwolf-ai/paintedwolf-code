@@ -145,7 +145,7 @@ func Analyze(req AnalyzeRequest, catalog CatalogView, auth AuthorizerFacts) (*An
 	if ast != nil {
 		checkAST(req, ast, specs, auth, analysis, &rc)
 	} else {
-		checkFullSQL(req, tokens, specs, readCols, analysis, &rc)
+		checkFullSQL(req, tokens, specs, readCols, &rc)
 	}
 
 	// Static direct feedback check against destination delivery_effects.

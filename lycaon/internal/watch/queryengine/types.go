@@ -204,6 +204,13 @@ func (r Row) size() int64 {
 	return int64(len(encoded))
 }
 
+// withoutContent keeps what names an occurrence and drops what it says, which is
+// not stored with a subscription.
+func (r Row) withoutContent() Row {
+	r.Values, r.Untrusted = nil, false
+	return r
+}
+
 // Gap names a relation that a read did not return every row of, and why.
 type Gap struct {
 	Relation recordrelations.Name             `json:"relation"`

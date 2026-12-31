@@ -268,8 +268,7 @@ CREATE TABLE watch_session_state (
 
 CREATE TABLE IF NOT EXISTS watch_table_revisions (
     table_name TEXT PRIMARY KEY CHECK (table_name != ''),
-    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
-    updated_at TEXT NOT NULL
+    revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS watch_wake_work (
@@ -298,7 +297,6 @@ CREATE TABLE IF NOT EXISTS watch_query_subscriptions (
     baseline_id TEXT NOT NULL DEFAULT '',
     included_results_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(included_results_json)),
     sql_text TEXT NOT NULL CHECK (sql_text != ''),
-    normalized_sql TEXT NOT NULL CHECK (normalized_sql != ''),
     database_operand TEXT NOT NULL DEFAULT '',
     mode TEXT NOT NULL CHECK (mode IN (
         -- values:internal/sqlshape.Mode

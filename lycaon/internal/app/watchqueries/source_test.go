@@ -493,7 +493,7 @@ func TestWatchBasisCoversRevisionsAndDatabases(t *testing.T) {
 				t.Fatalf("%s: unchanged basis = %v, %v", relation.Name, ok, err)
 			}
 			if input.Contract == sqlshape.ContractTransactional {
-				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES (?1, 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
+				_, err = f.store.ExecContext(ctx, `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
 				testutil.FailErr(t, "advance "+input.Table, err)
 			} else {
 				advances++
@@ -545,7 +545,7 @@ func TestAWriteDuringALook(t *testing.T) {
 						f.evaluator.ObservedStoreAdvanced(observedStore{store: input.Store, session: f.route.SessionID}, advances)
 						continue
 					}
-					_, err := f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES (?1, 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
+					_, err := f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision) VALUES (?1, 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`, input.Table)
 					testutil.FailErr(t, "advance "+input.Table, err)
 				}
 			}
@@ -675,7 +675,7 @@ func TestAnOccurrenceBacklogIsReadInPages(t *testing.T) {
 		snap, err := f.evaluator.Evaluate(t.Context(), f.route, sub)
 		testutil.FailErr(t, "read a page", err)
 		// A later occurrence does not take back what this page holds.
-		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision, updated_at) VALUES ('event_log', 1, '2026-12-24T00:00:00Z') ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
+		_, err = f.store.ExecContext(t.Context(), `INSERT INTO watch_table_revisions (table_name, revision) VALUES ('event_log', 1) ON CONFLICT (table_name) DO UPDATE SET revision = revision + 1`)
 		testutil.FailErr(t, "advance the source", err)
 		if ok, err := f.evaluator.ValidateBasis(t.Context(), f.route, snap); err != nil || !ok {
 			t.Fatalf("basis after a later occurrence = %v, %v", ok, err)
