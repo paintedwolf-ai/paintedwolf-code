@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,5 +60,33 @@ func TestParseValidateFlagsRejectsRemovedStrictMerchandisingAndUnknownFlags(t *t
 	}
 	if !flags.bundled || !flags.jsonOut || flags.projectDir != "/tmp/proj" || len(flags.paths) != 1 || flags.paths[0] != "workflows/a.yaml" {
 		t.Fatalf("unexpected parsed flags: %+v", flags)
+	}
+}
+
+// A script reads the exit code and stdout; a person reads the file and the
+// reason on stderr.
+func TestWorkflowValidateReportsABrokenFile(t *testing.T) {
+	project := t.TempDir()
+	broken := filepath.Join(project, "broken.yaml")
+	testutil.FailErr(t, "write broken workflow", os.WriteFile(broken, []byte("id: [\nunclosed"), 0o600))
+
+	var stdout, stderr bytes.Buffer
+	exitCode, err := executeWorkflowValidate(t.Context(), []string{"--project", project, broken}, &stdout, &stderr)
+	testutil.FailErr(t, "validate broken workflow", err)
+	if exitCode != 1 || stdout.String() != "workflow validate: 1 error(s), 0 warning(s)\n" {
+		t.Fatalf("exit %d, stdout %q", exitCode, stdout.String())
+	}
+	if !strings.Contains(stderr.String(), broken) || !strings.Contains(stderr.String(), "load_error") {
+		t.Fatalf("stderr does not name the file and its error: %q", stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	exitCode, err = executeWorkflowValidate(t.Context(), []string{"--json", "--project", project, broken}, &stdout, &stderr)
+	testutil.FailErr(t, "validate broken workflow as JSON", err)
+	var result cliValidateResult
+	testutil.FailErr(t, "decode validation JSON", json.Unmarshal(stdout.Bytes(), &result))
+	if exitCode != 1 || stderr.Len() != 0 || len(result.Errors) != 1 || result.Errors[0].Path != broken || result.Errors[0].Code != "load_error" {
+		t.Fatalf("exit %d, stderr %q, result %+v", exitCode, stderr.String(), result)
 	}
 }

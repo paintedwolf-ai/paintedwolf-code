@@ -73,9 +73,22 @@ type cliValidateResult struct {
 }
 
 func runWorkflowValidate(ctx context.Context, args []string) error {
-	flags, err := parseValidateFlags(args)
+	exitCode, err := executeWorkflowValidate(ctx, args, os.Stdout, os.Stderr)
 	if err != nil {
 		return err
+	}
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
+	return nil
+}
+
+// executeWorkflowValidate returns 1 when a workflow has errors and 2 when the
+// check itself could not run.
+func executeWorkflowValidate(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
+	flags, err := parseValidateFlags(args)
+	if err != nil {
+		return 0, err
 	}
 	moduleRoot := configlayout.FindModuleRoot()
 
@@ -92,7 +105,7 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 		for _, p := range flags.paths {
 			abs, err := filepath.Abs(p)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			absPaths = append(absPaths, abs)
 		}
@@ -102,7 +115,7 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 		if opts.ProjectDir == "" {
 			cwd, err := os.Getwd()
 			if err != nil {
-				return err
+				return 0, err
 			}
 			opts.ProjectDir = cwd
 		}
@@ -110,8 +123,8 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 
 	diags, err := workflowvalidate.ValidateCatalog(ctx, opts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "pw: %v\n", err)
-		os.Exit(2)
+		fmt.Fprintf(stderr, "pw: %v\n", err)
+		return 2, nil
 	}
 
 	if flags.jsonOut {
@@ -119,22 +132,22 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 			Errors:   toCLIDiags(diags),
 			Warnings: []cliDiagnostic{},
 		}
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(out); err != nil {
-			return err
+			return 0, err
 		}
 	} else {
 		for _, d := range diags {
-			printHumanDiag(os.Stderr, d)
+			printHumanDiag(stderr, d)
 		}
-		fmt.Printf("workflow validate: %d error(s), 0 warning(s)\n", len(diags))
+		fmt.Fprintf(stdout, "workflow validate: %d error(s), 0 warning(s)\n", len(diags))
 	}
 
 	if len(diags) > 0 {
-		os.Exit(1)
+		return 1, nil
 	}
-	return nil
+	return 0, nil
 }
 
 func toCLIDiags(in []api.ComposeValidationError) []cliDiagnostic {
