@@ -74,15 +74,17 @@ func substituteScopeGlob(pattern string, tokens ScopeTokens) (string, bool) {
 type resolvedScope struct {
 	configured bool
 	patterns   []string
+	folders    BranchFolders
 }
 
 func resolveScope(ctx context.Context, declared []string) resolvedScope {
 	return resolvedScope{
 		configured: len(declared) != 0,
 		patterns:   SubstituteScopeGlobs(declared, ScopeTokensFromContext(ctx)),
+		folders:    branchFoldersFromContext(ctx),
 	}
 }
 
 func (s resolvedScope) allows(rel string) bool {
-	return !s.configured || matchesScopeGlob(s.patterns, rel)
+	return !s.configured || matchesScopeGlob(s.patterns, s.folders.within(rel))
 }

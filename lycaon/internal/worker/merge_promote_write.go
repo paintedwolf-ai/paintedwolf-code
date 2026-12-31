@@ -24,17 +24,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *MergeService) registerReconcilePaths(sessionID string, assessment PromoteAssessment) {
-	if s == nil || s.Reconcile == nil {
-		return
+func (s *MergeService) registerReconcilePaths(sessionID string, task *api.WorkerTask, roots []projectroot.RootRef, assessment PromoteAssessment) error {
+	if s == nil || s.Reconcile == nil || len(assessment.Conflicts) == 0 {
+		return nil
 	}
-	var paths []string
+	promote := PromoteRootsForTask(task, roots)
+	files := make([]string, 0, len(assessment.Conflicts))
 	for _, c := range assessment.Conflicts {
-		paths = append(paths, c.Path)
+		id, err := promote.locateIdentity(task, c.Path)
+		if err != nil {
+			return err
+		}
+		files = append(files, id.Primary)
 	}
-	if len(paths) > 0 {
-		s.Reconcile.SetMergeReconcilePaths(sessionID, paths)
-	}
+	s.Reconcile.SetMergeReconcilePaths(sessionID, files)
+	return nil
 }
 
 func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID string, out *api.WorkerMergeResult, scope promoteScope) {
@@ -227,7 +231,9 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 		if err := fillMergeResult(ctx, in.out, pending, promoteOutputOpts{Detail: in.detail}); err != nil {
 			return err
 		}
-		s.registerReconcilePaths(in.sessionID, pending)
+		if err := s.registerReconcilePaths(in.sessionID, in.task, roots, pending); err != nil {
+			return err
+		}
 		if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
 			return fmt.Errorf("persist pending overlay: %w", err)
 		}

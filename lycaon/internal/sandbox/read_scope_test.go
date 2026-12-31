@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -167,11 +168,14 @@ func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
 	}
 }
 
-type reconcileWrites struct{ calls int }
+type reconcileWrites struct {
+	file  string
+	calls int
+}
 
 func (r *reconcileWrites) Allowed(sessionID, path string) bool {
 	r.calls++
-	return sessionID == "session" && path == "merge/file.go"
+	return sessionID == "session" && path == r.file
 }
 
 func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
@@ -190,7 +194,7 @@ func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
 		{"narrow pin", ScopeTokens{Self: "alice"}, "work/**", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := new(reconcileWrites)
+			r := &reconcileWrites{file: filepath.Join(root, "merge/file.go")}
 			b.SetMergeReconcileAllowlister(r)
 			ctx := WithScopeTokens(WithSessionID(t.Context(), "session"), tc.tokens)
 			patterns, restricted := b.WriteScopeForProfile(ctx, profile.ID)

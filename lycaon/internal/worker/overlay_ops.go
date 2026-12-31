@@ -322,7 +322,9 @@ func recordPendingReviewAssessment(ctx context.Context, s *MergeService, work pr
 	if err := fillMergeResult(ctx, &out, assessment, promoteOutputOpts{Detail: detail}); err != nil {
 		return out, err
 	}
-	s.registerReconcilePaths(work.sessionID, assessment)
+	if err := s.registerReconcilePaths(work.sessionID, work.task, work.roots, assessment); err != nil {
+		return out, err
+	}
 	if work.review == nil {
 		if scope == wholeResult {
 			s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownFiles())

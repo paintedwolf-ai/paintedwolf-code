@@ -7,8 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
-// SetMergeReconcilePaths registers editable promotion paths.
-func (m *Service) SetMergeReconcilePaths(sessionID string, paths []string) {
+// SetMergeReconcilePaths registers the project files in conflict, by absolute
+// path: several attached folders can hold the same relative path.
+func (m *Service) SetMergeReconcilePaths(sessionID string, files []string) {
 	if m == nil {
 		return
 	}
@@ -19,7 +20,7 @@ func (m *Service) SetMergeReconcilePaths(sessionID string, paths []string) {
 	if sessionID == "" {
 		return
 	}
-	normalized := normalizeMergeReconcilePaths(paths)
+	normalized := normalizeMergeReconcilePaths(files)
 	if len(normalized) == 0 {
 		m.mergeReconcile.Delete(sessionID)
 		return
@@ -46,8 +47,8 @@ func (m *Service) ClearMergeReconcilePaths(sessionID string) {
 	m.mergeReconcile.Delete(sessionID)
 }
 
-// Allowed reports whether relPath is in the active merge-reconcile set for sessionID.
-func (m *Service) Allowed(sessionID, relPath string) bool {
+// Allowed reports whether file is in the active merge-reconcile set for sessionID.
+func (m *Service) Allowed(sessionID, file string) bool {
 	if m == nil {
 		return false
 	}
@@ -55,15 +56,15 @@ func (m *Service) Allowed(sessionID, relPath string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sessionID = strings.TrimSpace(sessionID)
-	relPath = filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath)))
-	if sessionID == "" || relPath == "" || relPath == "." || sandbox.HasParentTraversal(relPath) {
+	file = filepath.ToSlash(filepath.Clean(strings.TrimSpace(file)))
+	if sessionID == "" || file == "" || file == "." || sandbox.HasParentTraversal(file) {
 		return false
 	}
 	set, ok := m.mergeReconcile.Load(sessionID)
 	if !ok {
 		return false
 	}
-	_, ok = set[relPath]
+	_, ok = set[file]
 	return ok
 }
 

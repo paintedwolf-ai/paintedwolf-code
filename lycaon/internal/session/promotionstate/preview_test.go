@@ -36,12 +36,12 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 	if ok {
 		t.Fatal("completed preview retained")
 	}
-	s.SetMergeReconcilePaths("session", []string{"./a.go", "a.go", "../escape"})
-	if !s.Allowed("session", "a.go") || s.Allowed("session", "../escape") || s.Allowed("other", "a.go") {
+	s.SetMergeReconcilePaths("session", []string{"/work/./a.go", "/work/a.go", "../escape"})
+	if !s.Allowed("session", "/work/a.go") || s.Allowed("session", "../escape") || s.Allowed("other", "/work/a.go") {
 		t.Fatal("reconcile allowance escaped session/path")
 	}
 	s.Forget("session")
-	if s.Allowed("session", "a.go") {
+	if s.Allowed("session", "/work/a.go") {
 		t.Fatal("forgotten session retained reconcile allowance")
 	}
 }

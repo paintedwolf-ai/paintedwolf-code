@@ -16,10 +16,10 @@ import (
 var ErrToolNotAllowedByProfile = errors.New("tool not allowed by profile")
 
 // MergeReconcileAllowlister permits writes on active overlay-promote conflict
-// paths by a profile that declares merge_reconcile_writes.
+// files, by absolute path, by a profile that declares merge_reconcile_writes.
 // Implemented by session.Manager; wired from app (sandbox must not import session).
 type MergeReconcileAllowlister interface {
-	Allowed(sessionID, relPath string) bool
+	Allowed(sessionID, file string) bool
 }
 
 // ProfileSource resolves tool profiles for one session evaluation.
@@ -132,7 +132,7 @@ func (b *Boundary) AssertNamedWriteScope(ctx context.Context, projectDir, relPat
 	if !ok {
 		return fmt.Errorf("unknown path scope %q", scopeName)
 	}
-	return CheckWriteInScope(scope, scopeName, relPath)
+	return CheckWriteInScope(scope, scopeName, branchFoldersFromContext(ctx).within(relPath))
 }
 
 // AssertPathAllowed validates a relative path for read/write/edit within projectDir.
@@ -230,7 +230,7 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	if !scope.allows(relPath) {
 		sid := SessionIDFromContext(ctx)
 		if len(scope.patterns) == 0 || !prof.MergeReconcileWrites || b.mergeReconcile == nil ||
-			sid == "" || !b.mergeReconcile.Allowed(sid, relPath) {
+			sid == "" || !b.mergeReconcile.Allowed(sid, filepath.Join(projectDir, relPath)) {
 			return newOutsideWriteScope(relPath, profileID)
 		}
 	}

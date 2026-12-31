@@ -242,7 +242,9 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err := fillMergeResult(ctx, &out, assessment, opts); err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	s.registerReconcilePaths(sessionID, assessment)
+	if err := s.registerReconcilePaths(sessionID, task, roots, assessment); err != nil {
+		return api.WorkerMergeResult{}, err
+	}
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
@@ -356,7 +358,7 @@ func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) [
 }
 
 type MergeReconcileRegistrar interface {
-	SetMergeReconcilePaths(sessionID string, paths []string)
+	SetMergeReconcilePaths(sessionID string, files []string)
 	ClearMergeReconcilePaths(sessionID string)
 	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
 	RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult)

@@ -247,16 +247,11 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	if reject := controlPlaneReject(tctx, abs, op); reject != nil {
 		return Resolved{}, reject
 	}
-	if reject := currentRootReject(tctx, root, abs); reject != nil {
-		return Resolved{}, reject
+	placed, err := placeInFolder(tctx, root, abs, modelPath, op)
+	if err != nil {
+		return Resolved{}, err
 	}
-	scopeRel := projectroot.ScopeRel(root, abs)
-	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(abs) {
-		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
-	}
-	if op == sandbox.PathOpRead && settingsoverlay.IsRecoveryOnlyDir(abs) {
-		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
-	}
+	scopeRel := placed.ScopeRel
 	if b != nil {
 		switch op {
 		case sandbox.PathOpRead:
@@ -272,6 +267,22 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 				return Resolved{}, mapResolveErr(err, modelPath)
 			}
 		}
+	}
+	return placed, nil
+}
+
+// placeInFolder admits abs beneath an attached folder: the folder is still
+// attached at its path, and the path holds no recovery data.
+func placeInFolder(tctx tools.ToolContext, root projectroot.RootRef, abs, modelPath string, op sandbox.PathOp) (Resolved, error) {
+	if reject := currentRootReject(tctx, root, abs); reject != nil {
+		return Resolved{}, reject
+	}
+	scopeRel := projectroot.ScopeRel(root, abs)
+	if settingsoverlay.IsRecoveryRelPath(scopeRel) || settingsoverlay.HasRecoverySegment(abs) {
+		return Resolved{}, mapResolveErr(fmt.Errorf("%w: %q", projectroot.ErrPathEscape, modelPath), modelPath)
+	}
+	if op == sandbox.PathOpRead && settingsoverlay.IsRecoveryOnlyDir(abs) {
+		return Resolved{}, &os.PathError{Op: "stat", Path: modelPath, Err: os.ErrNotExist}
 	}
 	return Resolved{
 		Abs:         abs,
@@ -395,6 +406,9 @@ func UnionDiscoveryRoots(ctx context.Context, tctx tools.ToolContext, modelPath 
 func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) string {
 	if len(tctx.Source.Roots) == 0 {
 		return abs
+	}
+	if root.ID == projectroot.WorkerBranchRootID {
+		return projectroot.BranchDisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, projectroot.ScopeRel(root, abs))
 	}
 	return projectroot.Qualify(tctx.Source.Roots, tctx.Source.ActiveRootID, root, abs)
 }

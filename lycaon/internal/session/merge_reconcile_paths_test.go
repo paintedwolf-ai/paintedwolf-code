@@ -42,7 +42,7 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	mgr.Promotion.SetMergeReconcilePaths("sess-1", []string{"src/main.go"})
+	mgr.Promotion.SetMergeReconcilePaths("sess-1", []string{src})
 	boundary.SetMergeReconcileAllowlister(mgr.Promotion)
 
 	ctx := sandbox.WithSessionID(context.Background(), "sess-1")
