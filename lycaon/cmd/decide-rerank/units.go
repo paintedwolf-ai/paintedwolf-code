@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -181,12 +180,10 @@ func boundRunes(text string, limit int) string {
 	return string(runes[:limit])
 }
 
-// corpus is one repository's harvested units, indexed by file.
+// corpus identifies a checkout with harvested units for the selected repository.
 type corpus struct {
-	name   string
-	root   string
-	byFile map[string][]unit
-	files  []string
+	name string
+	root string
 }
 
 func loadCorpus(unitsPath, name, root string) (*corpus, error) {
@@ -198,21 +195,12 @@ func loadCorpus(unitsPath, name, root string) (*corpus, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &corpus{name: name, root: abs, byFile: map[string][]unit{}}
 	for _, u := range units {
-		if u.Repo != name {
-			continue
+		if u.Repo == name {
+			return &corpus{name: name, root: abs}, nil
 		}
-		if _, seen := c.byFile[u.File]; !seen {
-			c.files = append(c.files, u.File)
-		}
-		c.byFile[u.File] = append(c.byFile[u.File], u)
 	}
-	sort.Strings(c.files)
-	if len(c.files) == 0 {
-		return nil, fmt.Errorf("no units for repository %q in %s", name, unitsPath)
-	}
-	return c, nil
+	return nil, fmt.Errorf("no units for repository %q in %s", name, unitsPath)
 }
 
 func writeJSONL[T any](name string, rows []T) (err error) {

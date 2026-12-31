@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/decide"
-	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
@@ -26,40 +24,6 @@ const (
 type errSkip string
 
 func (e errSkip) Error() string { return string(e) }
-
-// siteDriver runs one site for one pair; the reranker's observer collects
-// what the site offered and what came back.
-type siteDriver interface {
-	run(ctx context.Context, rr decide.Reranker, c *corpus, p pair) error
-	close(ctx context.Context) error
-}
-
-func newSiteDriver(ctx context.Context, site decide.Site, c *corpus) (siteDriver, error) {
-	switch site {
-	case decide.SiteRepomapTags:
-		return repomapDriver{}, nil
-	case decide.SiteProjectSearch:
-		return newSearchDriver(ctx, c)
-	default:
-		return nil, fmt.Errorf("site %s has no offline corpus; it is measured live", site)
-	}
-}
-
-// repomapDriver builds the tags view of the target's directory.
-type repomapDriver struct{}
-
-func (repomapDriver) run(ctx context.Context, rr decide.Reranker, c *corpus, p pair) error {
-	snap, err := repomap.Build(ctx, repomap.Options{Root: c.root, Subpath: path.Dir(p.File), Task: p.Task, Rerank: rr})
-	if err != nil {
-		return err
-	}
-	if snap.View != "tags" {
-		return errSkip("scope returned a " + snap.View + " view")
-	}
-	return nil
-}
-
-func (repomapDriver) close(context.Context) error { return nil }
 
 // searchDriver runs the live code leg over an indexed copy of the corpus root.
 type searchDriver struct {
@@ -105,7 +69,7 @@ func awaitIndex(ctx context.Context, catalog *sourcecatalog.Catalog, projectID s
 	}
 }
 
-func (d *searchDriver) run(ctx context.Context, rr decide.Reranker, _ *corpus, p pair) error {
+func (d *searchDriver) run(ctx context.Context, rr decide.Reranker, p pair) error {
 	query := strings.TrimSpace(p.Query)
 	if query == "" {
 		return errSkip("pair carries no search query")
@@ -124,30 +88,17 @@ func (d *searchDriver) close(ctx context.Context) error {
 
 // candidateRef is the identity a site's candidate text carries.
 type candidateRef struct {
-	File   string
-	Symbol string
-	Line   int
+	File string
+	Line int
 }
 
-// parseCandidate reads the identity every site writes at the head of its
-// candidate text: "File: path (lang)", then "Symbol: name (kind)" or
-// "Line N: text".
 func parseCandidate(text string) candidateRef {
 	var ref candidateRef
 	head, rest, _ := strings.Cut(text, "\n")
 	if file, ok := strings.CutPrefix(head, "File: "); ok {
-		if i := strings.LastIndex(file, " ("); i > 0 && strings.HasSuffix(file, ")") {
-			file = file[:i]
-		}
 		ref.File = file
 	}
 	second, _, _ := strings.Cut(rest, "\n")
-	if symbol, ok := strings.CutPrefix(second, "Symbol: "); ok {
-		if i := strings.LastIndex(symbol, " ("); i > 0 && strings.HasSuffix(symbol, ")") {
-			symbol = symbol[:i]
-		}
-		ref.Symbol = symbol
-	}
 	if line, ok := strings.CutPrefix(second, "Line "); ok {
 		if n, _, found := strings.Cut(line, ":"); found {
 			ref.Line, _ = strconv.Atoi(n)
@@ -156,22 +107,11 @@ func parseCandidate(text string) candidateRef {
 	return ref
 }
 
-// targetIndex finds the pair's unit among a site's candidates.
-func targetIndex(site decide.Site, texts []string, p pair) int {
+// The first search hit within the pair's file is the answer a person opens.
+func targetIndex(texts []string, p pair) int {
 	for i, text := range texts {
-		ref := parseCandidate(text)
-		if ref.File != p.File {
-			continue
-		}
-		switch site {
-		case decide.SiteProjectSearch:
-			// A file-level site is right when the file is right: for search,
-			// the first hit inside the unit's file is the answer a person opens.
+		if parseCandidate(text).File == p.File {
 			return i
-		default:
-			if ref.Symbol == p.Symbol {
-				return i
-			}
 		}
 	}
 	return -1

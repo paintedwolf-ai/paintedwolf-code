@@ -66,12 +66,6 @@ tool_event:
 # max_candidates within deadline_ms.
 # Evaluator: lycaon/internal/decide
 rerank:
-  repomap_tags:
-    enabled: true
-    deadline_ms: 5000
-    max_candidates: 48
-    chunk: 16
-    weight: 1.0
   project_search:
     enabled: false
     deadline_ms: 300

@@ -312,6 +312,14 @@
     "paintedwolf.source_analysis_unavailable": {
       "version": 1,
       "summary": "Part of a retired source survey had no analysis. Replay retains the original code, content and feedback."
+    },
+    "paintedwolf.repo_map_empty": {
+      "version": 1,
+      "summary": "A directory map found no symbol definitions in the files of its scope."
+    },
+    "paintedwolf.repo_map_no_files": {
+      "version": 1,
+      "summary": "A directory map found no entries in its scope."
     }
   },
   "vocabularies": {

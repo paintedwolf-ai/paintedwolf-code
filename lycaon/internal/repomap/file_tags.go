@@ -66,15 +66,14 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 		return failedTags(entry.Name, parsed.failure), nil
 	}
 	if parsed.tree == nil {
-		return parsed.facts.FileTags(relHint, entry.Name, src), nil
+		return parsed.facts.FileTags(relHint, entry.Name), nil
 	}
 	doc = &Document{Tree: parsed.tree, Definitions: parsed.facts.Definitions, FaultLine: parsed.facts.FaultLine, Health: parsed.facts.Health}
-	out = parsed.facts.FileTags(relHint, entry.Name, src)
+	out = parsed.facts.FileTags(relHint, entry.Name)
 	regions := EmbeddedRegions(ctx, entry.Name, parsed.tree, src)
 	if len(regions) == 0 {
 		return out, doc
 	}
-	lines := strings.Split(string(src), "\n")
 	out.Definitions = slices.Clone(out.Definitions)
 	readable := 0
 	for _, region := range regions {
@@ -96,7 +95,7 @@ func DocumentTags(ctx context.Context, relHint string, src []byte, entry *gramma
 				out.FaultLine = earliest(out.FaultLine, region.Row+read.facts.FaultLine)
 			}
 			tags := region.fileTags(read.facts.Tags)
-			out.Tags = append(out.Tags, definitionTags(relHint, grammar.Name, tags, lines)...)
+			out.Tags = append(out.Tags, definitionTags(relHint, grammar.Name, tags)...)
 			out.Definitions = append(out.Definitions, definitionSpans(tags)...)
 		} else {
 			out.FaultLine = earliest(out.FaultLine, region.Row+1)

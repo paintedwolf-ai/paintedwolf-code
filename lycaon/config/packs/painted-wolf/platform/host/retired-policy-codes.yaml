@@ -46,6 +46,8 @@ retired_codes:
   PROGRESS_NESTED_LINE: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   PROGRESS_TOO_MANY_LINES: {ui_visibility: benign, successors: [PROGRESS_TOO_MANY_ROWS]}
   READ_OFFSET_BEYOND_EOF: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.read_offset_beyond_eof, version: 1}}
+  REPO_MAP_EMPTY: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_empty, version: 1}}
+  REPO_MAP_NO_FILES: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.repo_map_no_files, version: 1}}
   REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign, successors: [COMPLETE_LEG_ADDRESSED_SESSION]}
   SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign, successors: [SANDBOX_BOUNDARY_REFUSED]}
   SOURCE_ANALYSIS_UNAVAILABLE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.source_analysis_unavailable, version: 1}}
