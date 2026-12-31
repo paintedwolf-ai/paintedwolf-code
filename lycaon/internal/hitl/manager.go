@@ -42,6 +42,7 @@ type ActionInvocation struct {
 	NativeInputs  *NativeActionInputs `json:"-"`
 	BoundStages   []toolcontract.ExecutionStage
 	Tool          string
+	NativeCommand string // The bound form of Tool, independent of display arguments.
 	EntryTool     string // the program entry that reached Tool; tool rules match either
 	Args          map[string]any
 	Files         []string
@@ -209,7 +210,9 @@ type ActionMutations struct {
 
 // ActionPresentation captures card presentation facts.
 type ActionPresentation struct {
-	Command          string
+	Command string
+	// Jobs are the command lines of the session's jobs the action stops.
+	Jobs             []string
 	PresentationTool string
 	EstimatedImpact  string
 }

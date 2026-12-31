@@ -149,7 +149,7 @@ func jobIdentities(ctx context.Context, jobs *SessionJobs) map[int]jobIdentity {
 	}
 	for _, job := range statuses {
 		if job.PID > 0 {
-			out[job.PID] = jobIdentity{number: jobs.Number(job.Handle), id: jobs.publicID(job.Handle)}
+			out[job.PID] = jobIdentity{number: job.Number, id: job.PublicID}
 		}
 	}
 	return out

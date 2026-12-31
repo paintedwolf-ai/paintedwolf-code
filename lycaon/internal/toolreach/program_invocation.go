@@ -120,7 +120,7 @@ var loadGuaranteedModes = sync.OnceValue(func() map[string]map[string]bool {
 		return guaranteed
 	}
 	readOnly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	allEffects := toolcontract.AllCommandEffects()
+	allEffects := toolcontract.AllCommandEffects() | toolcontract.AllCommandTokens()
 	for _, spec := range catalog.Commands {
 		modes := make(map[string]bool, len(spec.Effects))
 		if len(spec.Effects) == 1 {

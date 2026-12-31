@@ -344,7 +344,7 @@ func TestNavigationParsesWorktreeAbsolutePathsWithoutFilesystemValidation(t *tes
 
 func TestTerminalRefusalsRetainPathsWithoutRecoverableGrants(t *testing.T) {
 	gc := &oar.GuardContext{}
-	policyfacts.ObserveConfine(gc, confine.Observation{Applied: true, FailedStages: []string{"tool"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+	policyfacts.ObserveConfine(gc, "", confine.Observation{Applied: true, FailedStages: []string{"tool"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 		{Operation: "file-read-data", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
 		{Operation: "file-write-data", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
 	}}})

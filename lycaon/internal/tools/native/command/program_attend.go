@@ -175,7 +175,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
 		out.ProgramRefusal = program.ProgramRefusal
 	}
-	r.reviewProgramPathRefusals(callCtx, e.run)
+	reviewProgramPathRefusals(callCtx, r, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
 	if ending.err == nil {
@@ -313,7 +313,7 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
 		recordDetachedEffects(ctx, r.Effects, run)
-		r.reviewProgramPathRefusals(ctx, run)
+		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
 
@@ -475,7 +475,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		sourceWindow:   run.window.fact(),
 		drafts:         run.drafts.Unsaved(),
 		verified:       run.tc.Execution.VerificationCheck,
-		backgroundJobs: reserveBackgroundJobs(r.Supervisor, r.DerivedWatches, e),
+		backgroundJobs: reserveBackgroundJobs(ctx, r.Supervisor, r.DerivedWatches, e),
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}

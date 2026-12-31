@@ -4,6 +4,7 @@ import (
 	"context"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -49,7 +50,9 @@ func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 		if err != nil || !ok {
 			continue
 		}
-		handoffs = append(handoffs, backgroundJob(handle, h))
+		job := backgroundJob(handle, h)
+		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
+		handoffs = append(handoffs, job)
 	}
 	if len(handoffs) > 0 {
 		outcome.BackgroundJobs = handoffs
@@ -58,13 +61,15 @@ func handoffBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, r
 
 // reserveBackgroundJobs is the widest background_jobs handoffBackgroundJobs
 // can state for the call's unjoined jobs, for the receipt fit.
-func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
+func reserveBackgroundJobs(ctx context.Context, supervisor *ProgramSupervisor, registrar DerivedWatchRegistrar, e *programEvaluation) []ProgramBackgroundJob {
 	if e == nil || supervisor == nil || registrar == nil {
 		return nil
 	}
 	var reserved []ProgramBackgroundJob
 	for _, handle := range supervisor.Jobs(e.callTC.Identity.SessionID, e.callTC.Identity.ProjectID).UnjoinedFromCall(e.ctx) {
-		reserved = append(reserved, backgroundJob(handle, registrar.HandoffBound(handle, 0)))
+		job := backgroundJob(handle, registrar.HandoffBound(handle, 0))
+		job.NextCalls = jobControls(ctx, supervisor, e.callTC, handle)
+		reserved = append(reserved, job)
 	}
 	return reserved
 }
@@ -72,4 +77,22 @@ func reserveBackgroundJobs(supervisor *ProgramSupervisor, registrar DerivedWatch
 func backgroundJob(handle string, h DerivedCommandHandoff) ProgramBackgroundJob {
 	wc := h.WaitCondition
 	return ProgramBackgroundJob{Handle: handle, WatchHandle: h.WatchHandle, WaitCondition: &wc, OutputCursor: h.OutputCursor}
+}
+
+func jobControls(ctx context.Context, supervisor *ProgramSupervisor, tc tools.ToolContext, handle string) []toolreach.Call {
+	known, running := supervisor.Background.State(tc.Identity.SessionID, handle)
+	if !known {
+		return nil
+	}
+	reach := tools.TurnReach(tc)
+	var calls []toolreach.Call
+	for _, program := range []string{"wait", "kill"} {
+		if program == "kill" && !running {
+			continue
+		}
+		if reach.ProgramInvocation(ctx, program, handle) {
+			calls = append(calls, toolreach.ProgramCall(program, handle))
+		}
+	}
+	return calls
 }
