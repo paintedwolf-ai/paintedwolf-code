@@ -25,8 +25,12 @@ type ResolvedNativeOperation struct {
 	Review ArgvReview
 	// Argv is the words the stage runs with, as far as the text decides them.
 	Argv []string
-	// Undecided reports that only the reached frame decides the words, as it
-	// does for a variable, a substitution or a pathname pattern.
+	// Directory is where the text has the stage run: absolute, or relative to
+	// the program's first directory, and empty for that directory itself.
+	Directory string
+	// Undecided reports that only the reached frame decides the words or the
+	// directory, as it does for a variable, a substitution or a pathname
+	// pattern.
 	Undecided bool
 }
 
@@ -109,7 +113,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 
 	var out NativeResolutionResult
 	binder := CatalogBinder{}
-	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+	walkWrittenDirectories(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand, directory *writtenDirectory) {
 		if len(cmd.Words) == 0 {
 			return
 		}
@@ -133,8 +137,12 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			Spec:      spec,
 			Review:    bound.Review(""),
 			Argv:      launchedWords(fields.Values()),
-			Undecided: undecided,
+			Directory: directory.path,
+			Undecided: undecided || directory.undecided,
 		})
+		if spec.Name == "cd" {
+			directory.change(bound, undecided)
+		}
 	})
 	return out, nil
 }

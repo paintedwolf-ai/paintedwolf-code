@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"maps"
 	"path"
 	"path/filepath"
@@ -12,7 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -372,4 +373,20 @@ func capturePathTargets(args map[string]any) []hitl.NativePathTarget {
 		targets = append(targets, hitl.NativePathTarget{Path: strings.TrimSpace(dir), Write: true})
 	}
 	return targets
+}
+
+// Unresolved entries remain empty so partial resolution cannot widen a grant.
+func ResolvedApprovalFiles(tool string, args map[string]any, tc tools.ToolContext) []string {
+	files := filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation)
+	if len(files) == 0 {
+		return nil
+	}
+	resolved := make([]string, len(files))
+	for i, path := range files {
+		abs, err := tools.ApprovalFilePath(tc, path)
+		if err == nil {
+			resolved[i] = fspath.CanonicalPath(abs)
+		}
+	}
+	return resolved
 }

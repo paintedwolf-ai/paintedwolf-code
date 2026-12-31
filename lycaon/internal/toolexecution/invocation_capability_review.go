@@ -419,7 +419,7 @@ func (e *Executor) collectToolPolicyReviews(
 		// own evaluation has none. A stage whose words the run still decides is
 		// asked about when reached; here only a deny rule answers for it.
 		reachedAsks := false
-		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words string, undecided bool, evalArgs map[string]any) error {
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words, directory string, undecided bool, evalArgs map[string]any) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
@@ -449,8 +449,8 @@ func (e *Executor) collectToolPolicyReviews(
 				// Deny rules depend on identity alone and still refuse now.
 				return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 			}
-			var capturedApproval *hitl.ApprovalResult
-			captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
+			capture := &toolPolicyCapture{command: line}
+			captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, capture)
 			_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
 			// A stage bound to a native operation is bound here with
 			// placeholder scope and the form's first effect, so its operation
@@ -476,7 +476,7 @@ func (e *Executor) collectToolPolicyReviews(
 			}
 			if review != nil {
 				out.toolPolicyReviews = append(out.toolPolicyReviews, review)
-				out.toolPolicyApprovals = append(out.toolPolicyApprovals, toolPolicyApproval{words: words, approval: capturedApproval})
+				out.toolPolicyApprovals = append(out.toolPolicyApprovals, toolPolicyApproval{words: words, directory: directory, approval: capture.approval})
 			}
 			return nil
 		}
@@ -494,17 +494,17 @@ func (e *Executor) collectToolPolicyReviews(
 				review.StopTargets = e.Approvals.heldJobs(tc.Identity.SessionID, op)
 				op.Undecided = review.StopTargets == nil
 			}
-			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + strings.Join(op.Argv, "\x00")
+			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + op.Directory + "\x00" + strings.Join(op.Argv, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			if err := evalPolicy(stageTool, op.Spec, stageWords(op.Argv), op.Undecided, review.Arguments()); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, stageWords(op.Argv), op.Directory, op.Undecided, review.Arguments()); err != nil {
 				return err
 			}
 		}
 		if len(out.reviews) > 0 || reachedAsks {
-			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", false, inspectArgs); err != nil {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", "", false, inspectArgs); err != nil {
 				return err
 			}
 		}

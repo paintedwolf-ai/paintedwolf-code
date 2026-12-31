@@ -344,19 +344,26 @@ func (e *Executor) applyPreInvokePolicy(
 	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
-	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
-		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
-			*slot = decision.Approval
-		}
+	capture, _ := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture)
+	if capture != nil && decision.RequiresApproval {
+		capture.approval = decision.Approval
 	}
+	recorded := false
 	for decision.RequiresApproval {
 		reviewedApproval := decision.Approval
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
-		if err != nil {
-			return nil, err
+		if capture == nil && reviewedApproval != nil {
+			reviewedApproval.FurtherStages = call.furtherStages(*tc, args, reviewedApproval)
 		}
-		args = runArgs
+		if !call.coversFurther(reviewedApproval) {
+			if !recorded {
+				recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
+				recorded = true
+			}
+			args, err = e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if reviewedApproval == nil {
 			break
 		}

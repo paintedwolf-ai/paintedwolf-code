@@ -660,11 +660,98 @@ func TestCardCoversOnlyTheStagesItShowed(t *testing.T) {
 		"same action again":   {"for i in 1 2 3; do F=b.txt; cat $F; done", 1},
 		"variable shown once": {"cat b.txt; F=b.txt; cat $F", 1},
 		"built by eval":       {`cat a.txt; F=b.txt; eval "cat $F"`, 2},
+
+		// A stage belongs to the directory its text gives.
+		"written directory":         {"cat a.txt; cd sub; cat a.txt; cd ..; cat a.txt", 1},
+		"subshell directory":        {"(cd sub; cat a.txt); D=$(cd sub && pwd); cat a.txt | cat -n; cat a.txt", 1},
+		"back to the last one":      {"cd sub; cat a.txt; cd -; cat a.txt", 1},
+		"directory from a variable": {`cat a.txt; D=sub; cd "$D"; cat a.txt`, 2},
+		"directory after a loop":    {"for i in 1 2; do cat a.txt; cd sub; done; cat a.txt", 1},
+		"directory of a function":   {"f() { cat a.txt; }; f; cd sub; f", 2},
+		"written directory missing": {"cd none; cat a.txt", 2},
+
+		// One answer covers the program's further stages.
+		"loop over files":     {`for f in *.txt; do cat "$f"; done`, 1},
+		"loop and written":    {`cat a.txt; for f in *.txt; do cat "$f"; done; cat $f`, 2},
+		"loop, other program": {`sleep 60 & for f in *.txt; do cat "$f"; kill %${f:+1}; done; true`, 2},
+		"stops":               {"sleep 60 & sleep 61 & for j in 1 2; do kill %$j; done", 2},
 	} {
 		t.Run(name, func(t *testing.T) {
-			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "cat", Effect: settings.ApprovalEffectAsk}}, nil)
+			af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: "cat", Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: "kill", Effect: settings.ApprovalEffectAsk},
+			}, nil)
 			mgr.once = true
-			for _, file := range []string{"a.txt", "b.txt"} {
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/a.txt"} {
+				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
+			}
+			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {
+				return af.Runtime.Executor.Invoke(ctx, "command", args, call)
+			})
+			testutil.FailErr(t, "run "+tc.line, err)
+			if got := decodeOutcome(t, out); got.Status != 0 {
+				t.Fatalf("%s = %+v", tc.line, got)
+			}
+			if got := mgr.cardCount(); got != tc.cards {
+				t.Errorf("cards = %d, want %d: %s", got, tc.cards, cardTitles(mgr))
+			}
+		})
+	}
+}
+
+// reviewRemovals has rm put its removal through the review of file changes, as
+// the owner of a real removal does, and leaves the file.
+func reviewRemovals(af *askComposedFixture) {
+	inner := af.Runtime.Owners
+	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := inner(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		op := owners.Natives["rm"]
+		prepare := op.Prepare
+		op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := prepare(ctx, p, d, req)
+			prepared.Invoke = func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				path := filepath.Join(p.Directory(), req.Argv[len(req.Argv)-1].Value)
+				if err := tc.ReviewFileChanges(ctx, tools.FileChange{Path: path, Removes: true}); err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+				}
+				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
+			}
+			return prepared, err
+		}
+		owners.Natives["rm"] = op
+		return owners, nil
+	}
+}
+
+// An answer about the whole command holds for the files its stages change. A
+// rule about the change itself asks for each change, wherever it happens.
+func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
+	ask := func(names ...string) (rules []settings.ApprovalRule) {
+		for _, name := range names {
+			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: name, Effect: settings.ApprovalEffectAsk})
+		}
+		return rules
+	}
+	for name, tc := range map[string]struct {
+		rules []settings.ApprovalRule
+		line  string
+		cards int
+	}{
+		"whole command":                {ask("command"), "cat a.txt; rm b.txt", 1},
+		"whole command and change":     {ask("command", "rm"), "cat a.txt; rm b.txt", 2},
+		"whole command and later read": {ask("command", "cat"), "cat a*; rm b.txt", 2},
+		"changes in two directories":   {ask("rm"), `rm b.txt; D=sub; cd "$D"; rm b.txt`, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			af, mgr := newPipelineApprovalFixtureWith(t, tc.rules, []string{"delete"})
+			mgr.once = true
+			reviewRemovals(af)
+			testutil.FailErr(t, "make sub", os.Mkdir(filepath.Join(af.Dir, "sub"), 0o700))
+			for _, file := range []string{"a.txt", "b.txt", "sub/b.txt"} {
 				testutil.FailErr(t, "write "+file, os.WriteFile(filepath.Join(af.Dir, file), []byte("text\n"), 0o600))
 			}
 			out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": tc.line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {

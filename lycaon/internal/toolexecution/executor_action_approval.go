@@ -103,6 +103,12 @@ func (e *Approvals) awaitApproval(
 		action.Invocation.NativeCommand = op.Command()
 		action.Presentation.Jobs, _ = commandprogram.StopTargetLines(args)
 	}
+	if capture, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(*toolPolicyCapture); ok {
+		action.Presentation.Command = capture.command
+	}
+	if approvalResult != nil {
+		action.Presentation.FurtherStages = approvalResult.FurtherStages
+	}
 	return e.awaitActionApproval(ctx, action, args, tc, approvalResult)
 }
 
@@ -170,6 +176,10 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 	switch {
 	case hitl.CheckpointAuthorizes(final):
 		approveSecretPermission(tc.Effects.Secrets, permission)
+		if permission != nil && approvalResult != nil {
+			// The card was about this stage's secret too.
+			approvalResult.FurtherStages = ""
+		}
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	case final.Status == api.CheckpointStatusRejected || final.Status == api.CheckpointStatusApproved:
