@@ -291,7 +291,7 @@ func TestRewindOfAnEarlierVersionIsFoundAfterAMove(t *testing.T) {
 	loaded, err := LoadOperationJournal(store.stateRoot, op)
 	testutil.FailErr(t, "find the interrupted rewind", err)
 	testutil.FailErr(t, "clean up earlier-version rewind", loaded.Cleanup(cp))
-	if _, err := os.Stat(loaded.Path()); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(loaded.path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("earlier-version rewind journal still present after cleanup: err=%v", err)
 	}
 }
