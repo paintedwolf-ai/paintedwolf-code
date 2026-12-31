@@ -239,7 +239,10 @@ func observeAgentEffect(effect *sourceeffect.Plan) error {
 		after.Kind = fseffect.EndpointAbsent
 	case api.SourceChangeOpRename:
 		before.Location = effect.From
+	case api.SourceChangeOpWrite:
+		// Both versions are at the target.
 	default:
+		return fmt.Errorf("unknown file effect %q", effect.Record.Op)
 	}
 	view := fseffect.LookAtStep(before, after)
 	if view.State == fseffect.StepDone {
