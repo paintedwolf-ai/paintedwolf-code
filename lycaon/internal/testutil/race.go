@@ -50,9 +50,9 @@ func validateRaceTests(names []string) {
 	if len(names) == 0 {
 		panic("SelectRaceTests: at least one test name is required")
 	}
-	dir, err := callerPackageDir(2)
-	if err != nil {
-		panic(fmt.Sprintf("SelectRaceTests: resolve caller package dir: %v", err))
+	dir, ok := callerPackageDir(2)
+	if !ok {
+		return
 	}
 	active, err := activeTopLevelTests(dir)
 	if err != nil {
@@ -69,14 +69,24 @@ func validateRaceTests(names []string) {
 	}
 }
 
-func callerPackageDir(skip int) (string, error) {
-	if _, file, _, ok := runtime.Caller(skip + 1); ok {
-		dir := filepath.Dir(file)
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir, nil
+// callerPackageDir finds the folder that holds the caller's source file. A test
+// binary that a test starts again as a helper runs elsewhere, often confined,
+// and finds none; the names were checked when go test started the package.
+func callerPackageDir(skip int) (string, bool) {
+	_, file, _, ok := runtime.Caller(skip + 1)
+	if !ok {
+		return "", false
+	}
+	dirs := []string{filepath.Dir(file)}
+	if wd, err := os.Getwd(); err == nil {
+		dirs = append(dirs, wd) // -trimpath leaves no usable folder in file
+	}
+	for _, dir := range dirs {
+		if info, err := os.Stat(filepath.Join(dir, filepath.Base(file))); err == nil && info.Mode().IsRegular() {
+			return dir, true
 		}
 	}
-	return os.Getwd()
+	return "", false
 }
 
 func activeTopLevelTests(dir string) (map[string]bool, error) {
