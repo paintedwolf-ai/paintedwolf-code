@@ -48,6 +48,7 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 			t.Fatalf("CurrentPhase = %q, want expand", unbound.CurrentPhase)
 		}
 		testutil.FailErr(t, "unbound phase start", f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, unbound))
+		testutil.FailErr(t, "wait for the started work", f.server.WaitForBackground(ctx))
 		if got := f.rec.dispatched(); len(got) != 0 {
 			t.Fatalf("dispatched stages for unbound phase = %v, want none", got)
 		}
@@ -73,6 +74,7 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 		if got.Status != wire.WorkflowRunStatusRunning {
 			t.Fatalf("status with open request = %q, want running (not held)", got.Status)
 		}
+		testutil.FailErr(t, "wait for the started work", f.server.WaitForBackground(ctx))
 		if dispatched := f.rec.dispatched(); len(dispatched) != 0 {
 			t.Fatalf("dispatched stages while request open = %v, want none", dispatched)
 		}
