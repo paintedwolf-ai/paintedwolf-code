@@ -337,7 +337,7 @@ func promptStacks(t *testing.T, am *prompts.AbsoluteMaximums, m promptMeasuremen
 		}
 		// The tripartite render offers every loadable tool, so the units of
 		// whatever loads are already in the system prompt.
-		loads := schemas.Largest(maxLoads)
+		loads := schemas.Largest(maxLoads, func(string) int { return 0 })
 		stacks = append(stacks, promptStack{Kind: "coordinator turn " + fixture, System: system,
 			Tools: schemas.Upfront + schemas.Loads(loads), Injects: injects[promptunit.HostCoordinator],
 			AllLoaded: schemas.AllLoaded(), Ceiling: ceiling})
@@ -350,18 +350,22 @@ func promptStacks(t *testing.T, am *prompts.AbsoluteMaximums, m promptMeasuremen
 			t.Fatalf("worker persona %s uses tool profile %q, which was not measured", persona, profile)
 		}
 		// A persona renders its upfront tools' units; a loaded tool brings its own.
-		loads := schemas.Largest(maxLoads)
+		unitBytes := func(loaded map[string]bool) int {
+			total := 0
+			for _, unit := range m.units.Units() {
+				if unit.Stock && unit.HostsFor(promptunit.HostWorker) && unit.Slot != promptunit.SlotProcedures &&
+					unit.AttachedTo(loaded) && !unit.AttachedTo(schemas.upfront) {
+					total += m.sizes["units"][unit.ID]
+				}
+			}
+			return total
+		}
+		loads := schemas.Largest(maxLoads, func(name string) int { return unitBytes(map[string]bool{name: true}) })
 		loaded := map[string]bool{}
 		for _, name := range loads {
 			loaded[name] = true
 		}
-		units := 0
-		for _, unit := range m.units.Units() {
-			if unit.Stock && unit.HostsFor(promptunit.HostWorker) && unit.Slot != promptunit.SlotProcedures &&
-				unit.AttachedTo(loaded) && !unit.AttachedTo(schemas.upfront) {
-				units += m.sizes["units"][unit.ID]
-			}
-		}
+		units := unitBytes(loaded)
 		stacks = append(stacks, promptStack{Kind: "worker turn " + persona, System: system,
 			Tools: schemas.Upfront + schemas.Loads(loads), Units: units, Injects: injects[promptunit.HostWorker],
 			AllLoaded: schemas.AllLoaded(), Ceiling: ceiling})

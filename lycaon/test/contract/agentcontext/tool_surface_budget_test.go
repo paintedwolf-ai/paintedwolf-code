@@ -37,15 +37,19 @@ type toolSchemas struct {
 	requestable map[string]int
 }
 
-// Largest returns the n largest requestable tools, largest first: what one
-// request_tools load can add at most.
-func (s toolSchemas) Largest(n int) []string {
+// Largest returns the n requestable tools that add most, largest first: what one request_tools
+// load can add at most. extra is what a tool adds beside its schema.
+func (s toolSchemas) Largest(n int, extra func(name string) int) []string {
 	names := make([]string, 0, len(s.requestable))
 	for name := range s.requestable {
 		names = append(names, name)
 	}
+	added := make(map[string]int, len(names))
+	for _, name := range names {
+		added[name] = s.requestable[name] + extra(name)
+	}
 	slices.SortFunc(names, func(a, b string) int {
-		return cmp.Or(s.requestable[b]-s.requestable[a], strings.Compare(a, b))
+		return cmp.Or(added[b]-added[a], strings.Compare(a, b))
 	})
 	return names[:min(n, len(names))]
 }
