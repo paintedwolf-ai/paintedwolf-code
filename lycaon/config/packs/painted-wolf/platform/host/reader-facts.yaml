@@ -23,6 +23,12 @@ facts:
   - name: can_git_read
     type: bool
     states: Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command.
+  - name: can_command_file_search
+    type: bool
+    states: Attached workspace roots exist and command admits every program of rg --files -0 | fzf --read0 -f.
+  - name: can_command_project_tags
+    type: bool
+    states: Attached workspace roots exist and command admits readtags --project-tags, but not sqlite3, whose definitions table is the taught way to find a declaration.
   - name: can_orient
     type: bool
     states: An inline workspace orientation tool is offered on this turn.
@@ -325,6 +331,10 @@ families:
     over: command_programs
     type: bool
     states: Reader can run the named program under command on this turn.
+  - pattern: can_read.{table}
+    over: database_tables
+    type: bool
+    states: Reader can query the named table with sqlite3 on this turn, in the session records or in at least one attached folder.
 
 reserved_prefixes:
   - profile_
@@ -338,6 +348,7 @@ reserved_prefixes:
   - can_git_
   - can_spawn_
   - can_run
+  - can_read
 
 # Template {% set %} names under these prefixes read as capability predicates,
 # so a template may not bind them even when no fact of that name is declared.

@@ -57,7 +57,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 			return []recordrelations.GitRefsRow{{
 				RootId: r.cfg.RootID,
 				Name:   "HEAD",
-				Kind:   "head",
+				Kind:   RefKindHead,
 				Sha:    view.tipSHA,
 				IsHead: 1,
 			}}, gaps, nil
@@ -133,7 +133,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 		rows = append(rows, recordrelations.GitRefsRow{
 			RootId: r.cfg.RootID,
 			Name:   "HEAD",
-			Kind:   "head",
+			Kind:   RefKindHead,
 			Sha:    view.tipSHA,
 			IsHead: 1,
 		})
@@ -194,9 +194,9 @@ var refNamespaces = []struct {
 	prefix string
 	kind   string
 }{
-	{prefix: "refs/heads/", kind: "branch"},
-	{prefix: "refs/remotes/", kind: "remote"},
-	{prefix: "refs/tags/", kind: "tag"},
+	{prefix: "refs/heads/", kind: RefKindBranch},
+	{prefix: "refs/remotes/", kind: RefKindRemote},
+	{prefix: "refs/tags/", kind: RefKindTag},
 }
 
 func refKind(name string) (string, bool) {

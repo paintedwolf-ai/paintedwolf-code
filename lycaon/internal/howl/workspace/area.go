@@ -61,16 +61,6 @@ const RecordsName = recordrelations.RecordsName
 // PreviewPrefix is the reserved filename prefix for preview databases.
 const PreviewPrefix = "preview-"
 
-// ReservedOperand reports whether a normalized database filename collides with
-// the reserved records entry or preview-* namespace.
-func ReservedOperand(name string) bool {
-	lower := strings.ToLower(name)
-	if lower == recordrelations.RecordsName {
-		return true
-	}
-	return strings.HasPrefix(lower, PreviewPrefix) && strings.HasSuffix(lower, ".db")
-}
-
 // Entry is an authorized name at one map generation. Key alone confers no access.
 type Entry struct {
 	Key, Name, Label string

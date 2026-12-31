@@ -198,6 +198,7 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	if err := checkNewNames(p); err != nil {
 		return err
 	}
+	s.empty = false
 	stmt := StatementResult{Index: s.statements, Read: api.CommandDatabaseStatement{Index: s.statements}}
 	if err := s.transact(ctx, func(own bool) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
@@ -219,6 +220,9 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		return nil
 	}); err != nil {
 		return err
+	}
+	if s.empty {
+		s.noteUnlistedValues(p)
 	}
 	s.store.retainViews()
 	stmt.Read.Missing = missingEvidence(s.records.StatementCoverage(), deps)
@@ -375,6 +379,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof, read *
 		return streamErr
 	}
 	s.countRows(out.rows)
+	s.empty = out.rows == 0 && !out.truncated
 	read.Rows = out.rows
 	read.Totals = credit.tally.totals()
 	if out.truncated {

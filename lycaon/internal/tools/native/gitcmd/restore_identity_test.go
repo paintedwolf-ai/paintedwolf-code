@@ -13,12 +13,12 @@ import (
 
 func TestRestorePreconditionUsesTypedIdentity(t *testing.T) {
 	t.Parallel()
-	result, err := settleRestoreError(&git.OperationError{Reason: "repository_changed_during_review", Paths: []string{"file.txt"}}, io.Discard)
+	result, err := settleRestoreError(&git.OperationError{Reason: "repository_changed_during_review", Paths: []string{"file.txt"}}, io.Discard, toolcontract.EffectNone)
 	reject := toolrejection.AsToolReject(err)
 	if result.Terminal != toolcontract.ProducerRefused || reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "repository_changed_during_review" {
 		t.Fatalf("typed restore refusal=%+v err=%v", result, err)
 	}
-	result, err = settleRestoreError(errors.New("file changed during restore review"), io.Discard)
+	result, err = settleRestoreError(errors.New("file changed during restore review"), io.Discard, toolcontract.EffectNone)
 	if err != nil || result.Terminal == toolcontract.ProducerRefused || result.Status != 128 {
 		t.Fatalf("diagnostic prose acquired precondition authority: %+v err=%v", result, err)
 	}

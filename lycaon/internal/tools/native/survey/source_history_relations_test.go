@@ -122,7 +122,7 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 		}
 		for _, f := range relationRows(t, readers.SourceFiles, nil) {
 			newest := newestChange(changes, f.Path)
-			fromRelation = append(fromRelation, file{f.Path, columnText(f.LastActor), int(f.ChangeCount), newest.EffectKind, stampOf(t, newest.Timestamp)})
+			fromRelation = append(fromRelation, file{f.Path, columnText(f.LastActor), int(f.ChangeCount), string(newest.EffectKind), stampOf(t, newest.Timestamp)})
 		}
 		expectSameRows(t, 5, fromTool, fromRelation)
 	})
@@ -134,7 +134,7 @@ func TestSourceRelationsHoldWhatSourceHistoryAnswers(t *testing.T) {
 					continue
 				}
 				fromRelation = append(fromRelation, sourceHistoryEffect{
-					Actor: c.Actor, Detail: columnText(c.Detail), Op: c.EffectKind, At: stampOf(t, c.Timestamp), Turn: columnNumber(c.Turn),
+					Actor: c.Actor, Detail: columnText(c.Detail), Op: string(c.EffectKind), At: stampOf(t, c.Timestamp), Turn: columnNumber(c.Turn),
 					Tool: columnText(c.Tool), Cause: columnText(c.Cause), VersionID: columnText(c.VersionId), Ordinal: c.Seq, FromPath: columnText(c.FromPath),
 				})
 			}

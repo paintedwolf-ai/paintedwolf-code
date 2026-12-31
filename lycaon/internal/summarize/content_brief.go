@@ -28,6 +28,7 @@ func BriefContent(ctx context.Context, input ContentInput, caps Caps) (Result, e
 		Language:      outline.Language,
 		OutlineSource: outline.Source,
 		Parses:        outline.Parses,
+		FaultLine:     outline.FaultLine,
 	}
 	for _, symbol := range outline.Symbols {
 		structure.Symbols = append(structure.Symbols, StructureSymbol{

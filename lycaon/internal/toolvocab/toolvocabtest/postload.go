@@ -102,6 +102,14 @@ func checkSingleCommandSegment(reach toolreach.Request, allowMut bool, seg strin
 			return true, ""
 		}
 	}
+	if words[0] == "fzf" {
+		// Prose examples have no ambient FZF_DEFAULT_OPTS / FZF_DEFAULT_OPTS_FILE;
+		// classify pure filter/static examples against empty defaults while keeping
+		// runtime commandmode.Resolve conservative when env facts are absent.
+		if classified, err := commandmode.ClassifyFzfInvocation(words, map[string]string{}, nil, true); err == nil && classified.Known && classified.Mode == commandmode.FzfModeReadOnly && reach.Program("fzf") {
+			return true, ""
+		}
+	}
 	if bound, ok := commandmode.Resolve(context.Background(), words); ok {
 		return false, fmt.Sprintf("command mode %s[%s] in %q is not admitted", bound.Command, bound.Mode, seg)
 	}
@@ -161,7 +169,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		ProjectRootCount: func(context.Context, *api.Session) int { return spec.RootCount },
 	})
 	host := prompts.HostFacts{
-		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount,
+		Catalog: eff, SessionMode: string(mode), Profiles: narrowed, Schemas: schemas, RootCount: spec.RootCount, FolderDatabase: spec.RootCount > 0,
 		HasGit: spec.HasGit, HasAnyGitRoot: spec.HasGit, WebSearch: spec.WebSearch,
 		SpawnAllowlist: spec.SpawnAllowlist, CommandExternalHidden: spec.CommandExternalHidden,
 		RecordsDatabase: recordsOperand,
@@ -171,7 +179,7 @@ func ResolveCoordinatorTurnAuthority(ctx context.Context, spec CoordinatorTurnSp
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return maps.Clone(spec.Loaded) },
 		ProjectRootCount:   func(context.Context, *api.Session) int { return spec.RootCount },
-		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
+		HostFacts:          func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return spec.WebSearch }},
 	}
 	sess := &api.Session{ID: "coord-check", Mode: mode, Posture: posture, AgentType: prompts.CoordinatorProfileID}
@@ -259,7 +267,7 @@ func ResolveWorkerAuthorityForSession(
 		ProjectRootCount: func(context.Context, *api.Session) int { return rc },
 	})
 	host := prompts.HostFacts{
-		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc,
+		Catalog: eff, SessionMode: string(sessionMode), Profiles: narrowed, Schemas: schemas, RootCount: rc, FolderDatabase: rc > 0,
 		HasGit: hasGit, HasAnyGitRoot: hasGit, OnWorkerBranch: onWorkerBranch,
 		WebSearch: webSearch, CommandExternalHidden: externalHidden,
 		RecordsDatabase: recordsOperand,
@@ -269,7 +277,7 @@ func ResolveWorkerAuthorityForSession(
 		Policy:             policy,
 		LoadedTools:        func(string) map[string]bool { return map[string]bool{} },
 		ProjectRootCount:   func(context.Context, *api.Session) int { return rc },
-		HostFacts:          func(context.Context, *api.Session) (prompts.HostFacts, error) { return host, nil },
+		HostFacts:          func(context.Context, *api.Session, string) (prompts.HostFacts, error) { return host, nil },
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{WebSearchEnabled: func() bool { return webSearch }},
 	}
 	workerSess := &api.Session{ID: "worker-check", ParentSessionID: "coord-check", Mode: sessionMode, Posture: posture, AgentType: target.ID, WorkspacePath: "/tmp/proj"}

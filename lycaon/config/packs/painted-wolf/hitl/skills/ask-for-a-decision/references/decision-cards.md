@@ -26,6 +26,6 @@ A worker asks with `question`, optional concrete mutually exclusive `options` (o
 
 ## Pending and answered state
 
-{% if profile_has_ask_user %}Successful `ask_user` returns pending state and parks the host. {% endif %}The user's reply is the only answer path; there is no caller timeout, countdown, default response, or parallel ask. On the next wake, the same tool result is rewritten as answered. Choice results include `choices[]`; use `response` for free text or Other detail.
+{% if profile_has_ask_user %}Successful `ask_user` returns pending state and parks the host. {% endif %}The user's reply is the only answer path; there is no caller timeout, countdown, default response, or parallel ask. On the next wake, a message brings the answer. Choice answers include `choices[]`; use `response` for free text or Other detail.
 
 If the user names one tab, surface, file, or target, that is already a decision. Proceed in scope unless a distinct unresolved preference materially changes the requested result.

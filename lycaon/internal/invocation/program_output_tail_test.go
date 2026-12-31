@@ -46,9 +46,8 @@ func TestExecutionOutputCarriesTailAndLineCount(t *testing.T) {
 			execution := child.Invocation().Identity.ExecutionID
 			quota := &outputQuota{}
 			store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-			lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+			lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 			testutil.FailErr(t, "create lifetime", err)
-			testutil.FailErr(t, "restore lifetime", lifetime.Restore(t.Context()))
 			spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(c.body)), tooloutput.StreamSpillOptions{Store: store, ClaimID: execution + ":stdout", MaximumBytes: 1 << 20, PreviewBytes: 4 << 10, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 			testutil.FailErr(t, "retain stdout", err)
 			defer spill.Close()

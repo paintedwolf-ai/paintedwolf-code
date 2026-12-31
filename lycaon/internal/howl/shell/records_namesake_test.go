@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const attachRecords = "ATTACH 'records.db' AS records; "
@@ -102,7 +103,7 @@ func TestATableOfAnAttachedFolderNamedLikeARecordRelation(t *testing.T) {
 func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
 	readers := copyTestReaders()
 	readers.SourceChanges = func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go"}}, nil, nil
+		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go", EffectKind: api.SourceChangeOpWrite}}, nil, nil
 	}
 	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec", readers), newCopyFixtureBroker(t, "root-B", "rec", readers)}
 	for _, folder := range []*copyFixtureBroker{b.own, b.peer} {
@@ -151,7 +152,7 @@ func TestAnUncreditedReadNamesTheDatabaseThatServedIt(t *testing.T) {
 func TestAnUnqualifiedNameIsAdmittedAsTheOneItMeans(t *testing.T) {
 	readers := copyTestReaders()
 	readers.SourceChanges = func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go"}}, nil, nil
+		return []recordrelations.SourceChangesRow{{Seq: 1, Path: "a.go", EffectKind: api.SourceChangeOpWrite}}, nil, nil
 	}
 	b := peerBroker{newCopyFixtureBroker(t, "root-A", "rec", readers), newCopyFixtureBroker(t, "root-B", "rec", readers)}
 	_, _, err := runSQL(t, b.own, nil, "create", "root.db", "CREATE TABLE notes(n)")

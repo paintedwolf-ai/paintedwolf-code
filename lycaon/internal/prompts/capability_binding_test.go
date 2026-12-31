@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -21,6 +22,25 @@ func TestCapabilityBindingFollowsDeclaredPrefixes(t *testing.T) {
 		_, err := checkSetBindings("probe", "stock", "{% set "+name+" = 1 %}{{ "+name+" }}", ReaderFactVocabulary{}, true)
 		if refused != (err != nil) {
 			t.Fatalf("binding %q: err = %v, want refused %v", name, err, refused)
+		}
+	}
+}
+
+// A family with dotted members reserves its name and them. A longer name that
+// begins alike belongs to nobody; under any other prefix it is reserved.
+func TestReservedPrefixEndsAtTheFamilyName(t *testing.T) {
+	for _, prefix := range reservedReaderFactPrefixes {
+		joined := strings.HasSuffix(prefix, "_")
+		for name, want := range map[string]bool{
+			prefix:                 true,
+			prefix + "probe":       joined,
+			prefix + "_probe":      joined,
+			prefix + "_probe.item": joined,
+			prefix + ".item":       true,
+		} {
+			if got := HasReservedReaderFactPrefix(name); got != want {
+				t.Errorf("%q is reserved %t, want %t", name, got, want)
+			}
 		}
 	}
 }

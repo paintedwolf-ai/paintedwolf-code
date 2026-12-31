@@ -222,6 +222,21 @@ func DirectRecordQuery(rel recordrelations.Relation, kind recordrelations.Databa
 	return "sqlite3 -readonly " + operand + ` "` + q + `"`
 }
 
+func evidenceRelationsRead(p *admit.Plan, servedBy func(name string) []string) []evidenceRead {
+	var out []evidenceRead
+	for obj := range p.Reads {
+		db := admit.Fold(obj.DB)
+		rel, ok := recordrelations.Lookup(obj.Name)
+		if ok && rel.Evidence.Kind != "" && rel.Evidence.Kind != "none" && slices.Contains(servedBy(obj.Name), db) {
+			out = addEvidenceRead(out, rel, db)
+		}
+	}
+	slices.SortFunc(out, func(a, b evidenceRead) int {
+		return strings.Compare(string(a.relation.Name), string(b.relation.Name))
+	})
+	return out
+}
+
 func newUncreditedRead(rel recordrelations.Relation, servedBy, reason string) UncreditedRecordRead {
 	return UncreditedRecordRead{
 		Relation:     string(rel.Name),

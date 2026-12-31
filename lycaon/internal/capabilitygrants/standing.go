@@ -10,16 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// State is where a session stands on one capability_request field.
-type State string
-
-const (
-	StateGranted     State = "granted"
-	StateRequestable State = "requestable"
-	StateDenied      State = "denied"
-	StateUnsupported State = "unsupported"
-)
-
 // Standing is a session's position on one capability_request field.
 type Standing struct {
 	Field string

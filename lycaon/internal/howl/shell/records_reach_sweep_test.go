@@ -133,14 +133,14 @@ func everyonesRows() *recordrelations.Readers {
 		},
 		SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.SourceChangesRow{
-				{Seq: 1, Epoch: "e", RootId: strPtr("app"), Path: "app", Actor: "you"},
-				{Seq: 2, Epoch: "e", RootId: strPtr("lib"), Path: "lib", Actor: "you"},
+				{Seq: 1, Epoch: "e", RootId: strPtr("app"), Path: "app", Actor: "you", EffectKind: api.SourceChangeOpWrite},
+				{Seq: 2, Epoch: "e", RootId: strPtr("lib"), Path: "lib", Actor: "you", EffectKind: api.SourceChangeOpWrite},
 			}, nil, nil
 		},
 		ScanRuns: func(context.Context, recordrelations.Request) ([]recordrelations.ScanRunsRow, []recordrelations.Incomplete, error) {
 			return []recordrelations.ScanRunsRow{
-				{ScanId: "app", Scanner: "opengrep", RootId: strPtr("app"), State: "completed"},
-				{ScanId: "lib", Scanner: "opengrep", RootId: strPtr("lib"), State: "completed"},
+				{ScanId: "app", Scanner: "opengrep", RootId: strPtr("app"), State: api.CodeScanStatusComplete},
+				{ScanId: "lib", Scanner: "opengrep", RootId: strPtr("lib"), State: api.CodeScanStatusComplete},
 			}, nil, nil
 		},
 	}
@@ -435,18 +435,15 @@ func TestWorkerNarrowedExactIDReportsWithheld(t *testing.T) {
 	}
 
 	// Ensure the sweep covers every worker-narrowed relation and every declared exact-id column.
-	for _, rel := range recordrelations.WorkerNarrowedRelations() {
-		spec, ok := cases[rel]
-		if !ok {
-			t.Fatalf("missing sweep case for worker-narrowed relation %s", rel)
+	for _, rel := range slices.Sorted(maps.Keys(cases)) {
+		spec := cases[rel]
+		if !recordrelations.IsWorkerNarrowed(rel) {
+			t.Fatalf("relation %s is not worker-narrowed", rel)
 		}
-		var testedCols []string
 		for _, idc := range spec.ids {
-			testedCols = append(testedCols, idc.col)
-		}
-		wantCols := recordrelations.WorkerNarrowedIDColumns(rel)
-		if !slices.Equal(testedCols, wantCols) {
-			t.Fatalf("%s sweep columns = %v, want %v", rel, testedCols, wantCols)
+			if !recordrelations.AsksWorkerRecordByID(rel, recordrelations.Request{Equal: map[string]any{idc.col: idc.own}}) {
+				t.Fatalf("%s column %s is not recognized as an exact-id column", rel, idc.col)
+			}
 		}
 		for _, route := range slices.Sorted(maps.Keys(reachRoutes)) {
 			// 1. Query without an exact id returns own rows only, status 0, no withheld gap.

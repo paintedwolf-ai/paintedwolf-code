@@ -115,7 +115,7 @@ func workerWrites(content string) func(*testing.T, *layeredfs.Core) {
 type sharedFileResult struct {
 	file    string
 	jobID   string
-	queue   *SQLQueue
+	tasks   *TaskReads
 	service *MergeService
 }
 
@@ -127,7 +127,7 @@ func newSharedFileResult(t *testing.T, seed func(*testing.T, string), work func(
 	sqlDB := testdbfixture.Open(t, "store.db")
 	services := NewSQLServices(sqlDB, 8)
 	primary := t.TempDir()
-	out := &sharedFileResult{file: filepath.Join(primary, sharedFile), queue: services.Queue}
+	out := &sharedFileResult{file: filepath.Join(primary, sharedFile), tasks: services.Tasks}
 	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent", testdbseed.DefaultProjectID, primary)
 	seed(t, out.file)
 
@@ -218,7 +218,7 @@ func TestConflictWithoutEveryVersionIsNeverMergedByItself(t *testing.T) {
 			if err == nil || len(out.Conflicts) != 1 {
 				t.Errorf("landed without a choice: status %q, conflicts %+v", out.Status, out.Conflicts)
 			}
-			if task, ok := r.queue.reads.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+			if task, ok := r.tasks.Get(r.jobID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 				t.Errorf("result no longer waits for a choice: %+v", task)
 			}
 			after, err := os.Lstat(r.file)

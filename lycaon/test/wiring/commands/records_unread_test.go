@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -20,6 +21,8 @@ import (
 // after the repair names the databases again.
 func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
+	_, err := run.h.DB.ExecContext(t.Context(), "UPDATE project_roots SET label = ?, variable = ? WHERE project_id = ?", "app", project.AllocateRootVariable("app", nil, nil), sess.ProjectID)
+	testutil.FailErr(t, "name project root", err)
 	manager := run.h.Sessions.Manager
 	folder := filepath.Join(filepath.Dir(run.h.DatabasePath()), enginepaths.SessionDatabaseDirName)
 
@@ -52,15 +55,14 @@ func TestTurnRunsWithUnreadableDatabases(t *testing.T) {
 		return func(req modelcall.CompletionRequest) string { *into = req; return "" }
 	}
 
-	// Materialize the session's database folder first, then break only the
-	// session's own directory so unrelated scratch work areas stay usable.
-	_ = projected()
-	entries, err := os.ReadDir(folder)
-	testutil.FailErr(t, "read session database root", err)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 session database directory in %s, got %d", folder, len(entries))
+	// Break only the session's own database directory so unrelated scratch work areas stay usable.
+	var sessionName string
+	testutil.FailErr(t, "read session work-area name", run.h.DB.QueryRowContext(t.Context(), "SELECT scratch_name FROM sessions WHERE id = ?", run.session).Scan(&sessionName))
+	if sessionName == "" {
+		t.Fatalf("session %s has no work-area name", run.session)
 	}
-	sessionFolder := filepath.Join(folder, entries[0].Name())
+	testutil.FailErr(t, "create session database root", os.MkdirAll(folder, 0o700))
+	sessionFolder := filepath.Join(folder, sessionName)
 	testutil.FailErr(t, "remove the session database folder", os.RemoveAll(sessionFolder))
 	testutil.FailErr(t, "put a file in its place", os.WriteFile(sessionFolder, nil, 0o600))
 

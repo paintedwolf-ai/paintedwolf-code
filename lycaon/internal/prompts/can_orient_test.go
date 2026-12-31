@@ -5,13 +5,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 	coordProfile := sandbox.ToolProfile{
-		ID:      "coordinator",
-		Tools:   map[string]bool{"command": true},
-		Records: []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind},
+		ID:             "coordinator",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        []recordrelations.Kind{recordrelations.SessionKind, recordrelations.CoordinationKind},
 	}
 	reader, err := NewReader(
 		HostFacts{Profiles: []sandbox.ToolProfile{coordProfile}, RootCount: 1},
@@ -25,9 +27,10 @@ func TestCanOrientFollowsWorkersReachNotPackBoardTool(t *testing.T) {
 	}
 
 	noCoordProfile := sandbox.ToolProfile{
-		ID:      "limited",
-		Tools:   map[string]bool{"command": true},
-		Records: []recordrelations.Kind{recordrelations.SessionKind},
+		ID:             "limited",
+		Tools:          map[string]bool{"command": true},
+		CommandEffects: toolcontract.AllCommandEffects(),
+		Records:        []recordrelations.Kind{recordrelations.SessionKind},
 	}
 	limited, err := NewReader(
 		HostFacts{Profiles: []sandbox.ToolProfile{noCoordProfile}, RootCount: 1},

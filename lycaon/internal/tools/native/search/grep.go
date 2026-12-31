@@ -84,9 +84,6 @@ func runGrep(inv *invocation) error {
 }
 
 func runRg(inv *invocation) error {
-	if inv.flag("-h") {
-		return inv.out.text(rgHelp(inv.spec))
-	}
 	r := &grepRun{inv: inv, rg: true, scan: textsearch.ScanOptions{MaxSelected: -1}, recursive: true}
 	dialect := textsearch.RE2
 	for _, item := range inv.argv.Items {
@@ -104,6 +101,7 @@ func runRg(inv *invocation) error {
 	}
 	r.follow = inv.flag("-L")
 	r.quietErrors = inv.flag("--no-messages")
+	r.nullNames = inv.flag("-0")
 	if err := r.color(); err != nil {
 		return err
 	}
@@ -124,7 +122,13 @@ func runRg(inv *invocation) error {
 	if inv.flag("--files") {
 		r.mode = modeFileList
 		_, r.operands = grepOperands(inv.argv)
-		return r.searchOperands()
+		if err := r.searchOperands(); err != nil {
+			return err
+		}
+		if inv.status == 0 && inv.out.written == 0 && !r.selected {
+			inv.status = 1
+		}
+		return nil
 	}
 	spec := textsearch.Spec{Dialect: dialect, Word: inv.flag("-w")}
 	r.rgCase(&spec)

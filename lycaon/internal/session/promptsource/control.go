@@ -33,19 +33,17 @@ func (m *Control) Build() promptloop.ControlDeps {
 	}
 	deps.AssertRunnable = m.AssertRunnable
 	deps.WorkerGracefulCancelPending = m.GracefulCancel.Pending
-	deps.HumanApprovalAwaiting = func(ctx context.Context, sessionID string) bool {
+	deps.HumanApprovalAwaiting = func(ctx context.Context, sessionID string) (bool, error) {
 		if m == nil || m.Approvals == nil {
-			return false
+			return false, nil
 		}
-		awaiting, err := m.Approvals.HumanApprovalAwaiting(ctx, sessionID)
-		return err == nil && awaiting
+		return m.Approvals.HumanApprovalAwaiting(ctx, sessionID)
 	}
-	deps.HostObligationHeld = func(ctx context.Context, sessionID string) bool {
+	deps.HostObligationHeld = func(ctx context.Context, sessionID string) (bool, error) {
 		if m == nil || m.Obligations == nil {
-			return false
+			return false, nil
 		}
-		held, err := m.Obligations.HostObligationHeld(ctx, sessionID)
-		return err == nil && held
+		return m.Obligations.HostObligationHeld(ctx, sessionID)
 	}
 	deps.ParkBlockedLiveCommands = m.ParkBlockedLiveCommands
 

@@ -48,8 +48,14 @@ func (m *Service) BeforeTool(
 		return "", blocked, err
 	}
 	implState := m.state.ForSession(ctx, sess)
+	if tool == "task" && implState.WorkflowUnread != nil {
+		return "", false, implState.WorkflowUnread
+	}
 	surfaceID := m.surface.PromptTurnSurfaceID(sess.ID)
-	progressState, currentProgress := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	progressState, currentProgress, err := m.progressPrerequisitesWithSnapshot(ctx, sess)
+	if err != nil {
+		return "", false, err
+	}
 	root, reviewLoopActive := progressState.RootSessionID, progressState.ReviewLoopActive
 	closureBaseline, closureArmed := m.ProgressClosure.Baseline(root)
 	closureArmed = closureArmed && !m.accountsLatchedResult(ctx, sess, tool, args, closureBaseline)
@@ -160,7 +166,7 @@ func (m *Service) BeforeFinish(
 			return nil
 		}); block {
 			if reject != nil && reject.Code() == policycode.CoordinatorHostTurnRequiresWait && m.closeouts != nil {
-				root := sessiontree.RootID(ctx, m.store, sess.ID)
+				root := sessiontree.Root(sess)
 				if _, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt); !retry {
 					reject = reject.WithCause(guidance.ErrCloseoutStopped)
 				}

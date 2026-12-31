@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -55,10 +56,6 @@ func frameRecordTarget(frame *workspace.Frame, key string) recordTarget {
 	return recordTarget{kind: kind, operand: operand, rootID: entry.RootID()}
 }
 
-func (t recordTarget) directQuery(rel recordrelations.Relation) string {
-	return shell.DirectRecordQuery(rel, t.kind, t.operand)
-}
-
 // recordDatabaseReads records which records reached stdout and which reads
 // earned no credit, each against the database that served it.
 func recordDatabaseReads(out *tools.ToolInvocationOut, frame *workspace.Frame, result shell.Result, sink tools.RecordSink, pipe any) {
@@ -91,6 +88,21 @@ func recordDatabaseReads(out *tools.ToolInvocationOut, frame *workspace.Frame, r
 		}
 		out.AddUncreditedRecordRead(read)
 	}
+}
+
+// recordUnlistedValues puts each closed column whose compared value left a
+// statement without rows on the call's result, for the command and Python.
+func recordUnlistedValues(out *tools.ToolInvocationOut, values []shell.UnlistedValue) {
+	if out == nil || len(values) == 0 {
+		return
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		for _, value := range values {
+			o.Facts = o.Facts.WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+				"database_relation": value.Relation, "database_column": value.Column, "database_allowed_values": value.Allowed,
+			}, nil)
+		}
+	})
 }
 
 func selectDatabaseOperationMode(ctx context.Context, boundary *sandbox.Boundary, root *projectpaths.ProgramPaths, args commandprogram.Fields) (string, bool) {
@@ -252,6 +264,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s%s\n%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.EvidenceNote(result.UnresolvedCalls, result.LimitedFiles), incompleteReasons(result), meaning)
 				}
 				noteLimitedFiles(tc.Effects.DatabaseLimits, result)
+				recordUnlistedValues(tc.Effects.Out, result.UnlistedValues)
 				return outcome, err
 			}}, nil
 	}}
@@ -355,15 +368,17 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 	if boundary == nil || frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
 	}
-	retained, err := databaseCacheBudget()
-	if err != nil {
-		return nil, workspace.Unreadable(err)
+	var syntax *graph.Cache
+	if catalog != nil {
+		syntax = catalog.Syntax
 	}
-	cache, err := frame.SyntaxCache(retained)
-	if err != nil {
-		return nil, workspace.Unreadable(err)
+	if syntax == nil {
+		syntax = sourcecatalog.Process().Syntax
 	}
-	digests, err := frame.DigestCache(retained)
+	if syntax == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	digests, err := frame.DigestCache(budget)
 	if err != nil {
 		return nil, workspace.Unreadable(err)
 	}
@@ -383,10 +398,10 @@ func sourceBroker(parent context.Context, tc tools.ToolContext, boundary *sandbo
 				return nil, nil, workspace.Unreadable(err)
 			}
 			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-			capture, closeReads := revisions.InventorySources(tc, rootID)
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: capture, PinnedAt: time.Now()}
-			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
+			reads := revisions.InventorySources(tc, rootID, graph.MaxFileBytes, graph.MaxHeaderBytes)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Digests: digests, Capture: reads.Capture, Head: reads.Head, PinnedAt: time.Now()}
+			source := graph.NewScopedSource(syntax, view, parser, budget, attach)
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); reads.Close(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})
@@ -424,20 +439,6 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 		return repomap.AttachAnalysisScope(child, current.scope, version)
 	}
 }
-
-// This account caps retained syntax across all open sessions. Source capture,
-// parsing scratch and statement buffers use each invocation's working account.
-var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		return nil, err
-	}
-	m, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return nil, err
-	}
-	return projectpaths.DatabaseBudget{Memory: m}, nil
-})
 
 // noteLimitedFiles records the files a completed invocation left out at the
 // resource limit and whether any omission came from an unscoped read.

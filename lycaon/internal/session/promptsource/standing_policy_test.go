@@ -261,7 +261,7 @@ func newProdStandingHarness(t *testing.T) *prodStandingHarness {
 			ResolveEffectiveMode: func(context.Context, string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: sess.ID, Mode: api.SessionModeAgent, Started: true}, nil
 			},
-			HostFacts: func(_ context.Context, _ *api.Session) (prompts.HostFacts, error) {
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				profiles, err := sandbox.LoadToolProfiles()
 				if err != nil {
 					return prompts.HostFacts{}, err

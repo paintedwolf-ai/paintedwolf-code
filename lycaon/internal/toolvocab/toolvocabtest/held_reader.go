@@ -46,6 +46,7 @@ func ReaderHolding(held map[string]bool) (prompts.Reader, error) {
 	return prompts.NewReader(prompts.HostFacts{
 		Profiles:              []sandbox.ToolProfile{{ID: profileID, Tools: tools, CommandEffects: effects}},
 		RootCount:             1,
+		FolderDatabase:        true,
 		HasGit:                true,
 		WebSearch:             true,
 		CommandExternalHidden: held[toolcontract.ReachCommandExternalExec] && !held[toolcontract.ReachCommandExternalExecSelector],

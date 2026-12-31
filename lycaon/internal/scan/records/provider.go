@@ -298,7 +298,7 @@ func (p *Provider) BindSession(readers *recordrelations.Readers, readScope func(
 	}
 }
 
-func stringPtr(s string) *string {
+func stringPtr[T ~string](s T) *T {
 	if s == "" {
 		return nil
 	}
@@ -306,11 +306,11 @@ func stringPtr(s string) *string {
 	return &v
 }
 
-func textOrEmpty(s *string) string {
+func textOrEmpty[T ~string](s *T) string {
 	if s == nil {
 		return ""
 	}
-	return *s
+	return string(*s)
 }
 
 func int64Ptr(n int) *int64 {
@@ -340,8 +340,8 @@ func marshalJSONPtr(v any) *string {
 	return &s
 }
 
-func normalizeSeverity(level api.FindingLevel) string {
-	return string(scanfindings.NormalizeVendorSeverity(string(level)))
+func normalizeSeverity(level api.FindingLevel) api.FindingLevel {
+	return scanfindings.NormalizeVendorSeverity(string(level))
 }
 
 func reqString(req recordrelations.Request, key string) string {

@@ -33,6 +33,7 @@ type workspaceSession struct {
 	cursor                 *workspaceCursor
 	usage                  WorkspaceUsage
 	partialCursor          *shell.Cursor
+	unlisted               []shell.UnlistedValue
 }
 
 // newWorkspaceSession answers a run's requests from d. A view it cannot serve
@@ -103,6 +104,7 @@ func (s *workspaceSession) closeReader() error {
 		s.cursor.takePending()
 	}
 	err := s.reader.Close()
+	s.unlisted = append(s.unlisted, s.reader.UnlistedValues()...)
 	s.settle(err)
 	s.reader = nil
 	s.cursor = nil

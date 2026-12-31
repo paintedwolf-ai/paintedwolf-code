@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -172,7 +171,7 @@ func attachedRecordsFixture(t *testing.T) *programtest.Fixture {
 		tc.Host.RootRecordReaders = func(rootID, _ string) *recordrelations.Readers {
 			return &recordrelations.Readers{
 				SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.SourceChangesRow{{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: rootID + ".go", Actor: "coordinator", EffectKind: "write", ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}}, nil, nil
+					return []recordrelations.SourceChangesRow{{Epoch: "e-" + rootID, Seq: 1, RootId: &rootID, Path: rootID + ".go", Actor: "coordinator", EffectKind: api.SourceChangeOpWrite, ChangeClass: "edit", Timestamp: "2026-12-20T00:00:00Z"}}, nil, nil
 				},
 				GitCommits: func(context.Context, recordrelations.Request) ([]recordrelations.GitCommitsRow, []recordrelations.Incomplete, error) {
 					return []recordrelations.GitCommitsRow{{RootId: rootID, Sha: "sha-" + rootID, Subject: "add " + recordTestSecret}},
@@ -220,7 +219,7 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 	if root != "r2" {
 		t.Fatalf("uncredited read belongs to root %q, want r2", root)
 	}
-	direct := shell.DirectRecordQuery(scRel, scRel.Database, got.Database)
+	direct := directRecordQuery(scRel, scRel.Database, got.Database)
 	if _, delivered := runRecordsCommand(t, f, direct); len(delivered) != 1 || delivered[0].SourceDelivery.Source.SourceID != "record:source_changes/e-r2/1" {
 		t.Fatalf("offered query %q delivered %+v, want the second root's change", direct, delivered)
 	}
@@ -280,7 +279,7 @@ func TestAttachedRootsRecordsAreTheirOwnRoots(t *testing.T) {
 			if !ok || got.Reason != "aggregated" || remainingRoot != tc.wantRoot || got.Database == "" {
 				t.Fatalf("after crediting one folder: got %+v root=%q ok=%v, want %s", got, remainingRoot, ok, tc.wantRoot)
 			}
-			remQuery := shell.DirectRecordQuery(scRel, scRel.Database, got.Database)
+			remQuery := directRecordQuery(scRel, scRel.Database, got.Database)
 			if _, delivered := runRecordsCommand(t, f, remQuery); len(delivered) != 1 || delivered[0].SourceDelivery == nil || delivered[0].SourceDelivery.Source.SourceID != tc.wantPin {
 				t.Fatalf("offered query %q delivered %+v, want %s", remQuery, delivered, tc.wantPin)
 			}

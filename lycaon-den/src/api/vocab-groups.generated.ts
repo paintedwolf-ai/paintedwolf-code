@@ -352,6 +352,7 @@ export const API_ERROR_CODE_GROUPS = {
   workflow_not_found: [],
   workflow_not_runnable: [],
   workflow_version_unavailable: [],
+  workflow_phase_missing: [],
   workflow_run_not_found: [],
   report_not_found: [],
   managed_secret_revoked: [],
@@ -1367,6 +1368,7 @@ export const MESSAGE_KIND_GROUPS = {
   user_continuation: [],
   worker_assignment: [],
   worker_decision_answer: [],
+  person_decision: [],
   closeout_blocked: ["structured_host_remedy"],
   prompt_not_restored: [],
 } as const satisfies Record<MessageKind, readonly MessageKindGroup[]>;

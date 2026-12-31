@@ -31,16 +31,20 @@ func (m *Service) BuildSourceContext(ctx context.Context, sess *api.Session, pro
 	if err := m.profiles.CheckProjectCatalog(ctx, sess); err != nil {
 		return tools.ToolContext{}, err
 	}
+	access, err := m.profiles.ResolveToolAccess(ctx, sess)
+	if err != nil {
+		return tools.ToolContext{}, err
+	}
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "",
 		SessionID: "",
 		Agent:     profileID}, Source: tools.InvocationSource{ActiveRootID: "",
-		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: m.profiles.ResolveToolAccess(ctx, sess)},
+		SourceWorkspaceKind: api.SourceWorkspaceKindProject}, Turn: tools.InvocationTurn{ToolAccess: access},
 	}
 	if sess != nil {
 		tctx.Identity.SessionID = sess.ID
 		tctx.Identity.ParentSessionID = sess.ParentSessionID
 		if m != nil && (m.sessionStore != nil && m.transcriptStore != nil) {
-			tctx.Identity.RootSessionID = sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+			tctx.Identity.RootSessionID = sessiontree.Root(sess)
 		}
 		if tctx.Identity.RootSessionID == "" {
 			tctx.Identity.RootSessionID = sess.ID

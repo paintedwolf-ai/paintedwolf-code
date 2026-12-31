@@ -23,7 +23,7 @@ func (a answerScope) flags() (scopeComplete, withheld, isSubtotal int64) {
 }
 
 type severityCount struct {
-	severity *string
+	severity *api.FindingLevel
 	count    int64
 }
 
@@ -40,13 +40,12 @@ func severityCounts(counts scanfindings.ScanCounts) []severityCount {
 		}
 		return []severityCount{{count: total}}
 	}
-	bySeverity := map[string]int64{}
+	bySeverity := map[api.FindingLevel]int64{}
 	for lvl, n := range counts.ByLevel {
 		bySeverity[normalizeSeverity(api.FindingLevel(lvl))] += int64(n)
 	}
 	var out []severityCount
-	for _, level := range closedSeverities {
-		sev := string(level)
+	for _, sev := range closedSeverities {
 		if n, ok := bySeverity[sev]; ok {
 			out = append(out, severityCount{severity: stringPtr(sev), count: n})
 		}
@@ -107,7 +106,7 @@ func (p *Provider) readScanTotals(ctx context.Context, scope RootScope, req reco
 			rows = append(rows, recordrelations.ScanTotalsRow{
 				RootId:        scope.RootID,
 				Severity:      c.severity,
-				State:         stringPtr(string(rec.Status)),
+				State:         stringPtr(rec.Status),
 				FindingCount:  c.count,
 				Scanner:       stringPtr(rec.ScannerID),
 				ScopeComplete: scopeComplete,
@@ -208,7 +207,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			InventoryRevision: covered.InventoryRevision,
 		})
 		scopeComplete, withheldFlag, isSubtotal := answer.flags()
-		row := func(scanID, scanner, state string, c severityCount) recordrelations.ScanTotalsForPassRow {
+		row := func(scanID, scanner string, state api.CodeScanStatus, c severityCount) recordrelations.ScanTotalsForPassRow {
 			return recordrelations.ScanTotalsForPassRow{
 				RootId: scope.RootID, ScanId: scanID, Severity: c.severity, State: stringPtr(state),
 				FindingCount: c.count, Scanner: stringPtr(scanner),
@@ -217,7 +216,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 		}
 		for idx, s := range scans {
 			for _, c := range severityCounts(scanCounts[idx]) {
-				rows = append(rows, row(s.ID, s.ScannerID, string(s.Status), c))
+				rows = append(rows, row(s.ID, s.ScannerID, s.Status, c))
 			}
 		}
 		if len(owed) == 0 {
@@ -236,7 +235,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, r
 			if phase == api.FullPassMemberNotStarted {
 				state = api.CodeScanStatusCanceled
 			}
-			r := row("", s.ScannerID, string(state), severityCount{})
+			r := row("", s.ScannerID, api.CodeScanStatus(state), severityCount{})
 			r.PassPhase = stringPtr(string(phase))
 			rows = append(rows, r)
 		}
@@ -342,9 +341,9 @@ func (p *Provider) readScanComparison(ctx context.Context, scope RootScope, req 
 			})
 		}
 	}
-	appendBucket("new", cmpResult.NewFindings)
-	appendBucket("resolved", cmpResult.ResolvedFindings)
-	appendBucket("persisted", cmpResult.PersistedFindings)
+	appendBucket(ComparisonChangeNew, cmpResult.NewFindings)
+	appendBucket(ComparisonChangeResolved, cmpResult.ResolvedFindings)
+	appendBucket(ComparisonChangePersisted, cmpResult.PersistedFindings)
 
 	incomplete := slices.Concat(unrecorded, scanGaps(scope.RootID, answer.withheld, []api.CodeScan{*newRec, *oldRec}, nil))
 	if cmpResult.Truncated {

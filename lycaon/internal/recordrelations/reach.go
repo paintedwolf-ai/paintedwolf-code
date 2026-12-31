@@ -293,27 +293,6 @@ var workerNarrowedIDs = map[Name][]string{
 	ReviewSubjects: {"assignment_id"},
 }
 
-// WorkerNarrowedRelations returns every relation that narrows to the asking
-// worker by definition, in name order.
-func WorkerNarrowedRelations() []Name {
-	out := make([]Name, 0, len(workerNarrowedIDs))
-	for rel := range workerNarrowedIDs {
-		out = append(out, rel)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// WorkerNarrowedIDColumns returns the exact-id columns for a worker-narrowed
-// relation, or nil if rel does not narrow to the asking worker.
-func WorkerNarrowedIDColumns(rel Name) []string {
-	cols := workerNarrowedIDs[rel]
-	if len(cols) == 0 {
-		return nil
-	}
-	return slices.Clone(cols)
-}
-
 // IsWorkerNarrowed reports whether rel narrows to the asking worker by definition.
 func IsWorkerNarrowed(rel Name) bool {
 	_, ok := workerNarrowedIDs[rel]

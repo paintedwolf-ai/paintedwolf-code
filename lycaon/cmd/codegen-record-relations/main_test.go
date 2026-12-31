@@ -14,7 +14,8 @@ import (
 
 func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 	outGo := filepath.Join(t.TempDir(), "relations.generated.go")
-	if err := run([]string{"--out-go", outGo}, &bytes.Buffer{}); err != nil {
+	vocab := filepath.Join("..", "..", "..", "docs", "openapi", "vocab")
+	if err := run([]string{"--out-go", outGo, "--vocab", vocab}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("run codegen: %v", err)
 	}
 	generated, err := os.ReadFile(outGo) // #nosec G304 -- test temp path
@@ -23,13 +24,13 @@ func TestGeneratedCatalogMatchesCommitted(t *testing.T) {
 	if err != nil || !bytes.Equal(generated, committed) {
 		t.Fatalf("committed generation is stale: %v", err)
 	}
-	if err := run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}); err != nil {
+	if err := run([]string{"--out-go", outGo, "--vocab", vocab, "--check"}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if err := os.WriteFile(outGo, []byte("stale"), 0o600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	if run([]string{"--out-go", outGo, "--check"}, &bytes.Buffer{}) == nil {
+	if run([]string{"--out-go", outGo, "--vocab", vocab, "--check"}, &bytes.Buffer{}) == nil {
 		t.Fatal("stale output passed the check")
 	}
 	if run(nil, &bytes.Buffer{}) == nil || run([]string{"--unknown"}, &bytes.Buffer{}) == nil {
@@ -62,7 +63,7 @@ func TestGenerationRequiresClosure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("product DDL does not close: %v", err)
 	}
-	if _, err := render(closed, tables); err != nil {
+	if _, err := render(closed, tables, nil, nil); err != nil {
 		t.Fatalf("product DDL does not render: %v", err)
 	}
 }
@@ -83,7 +84,7 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	}
 	baseClosed, err := recordrelations.Close(catalog, baseTables, vocab)
 	testutil.FailErr(t, "baseline product DDL Close", err)
-	if _, err := render(baseClosed, baseTables); err != nil {
+	if _, err := render(baseClosed, baseTables, nil, nil); err != nil {
 		t.Fatalf("baseline product DDL render: %v", err)
 	}
 
@@ -101,7 +102,7 @@ func TestGenerationRejectsUnsupportedColumnTypesAndInvalidUntrustedMarker(t *tes
 	testutil.FailErr(t, "readTables optional non-marker columns", err)
 	optClosed, err := recordrelations.Close(catalog, optTables, vocab)
 	testutil.FailErr(t, "optional non-marker columns Close", err)
-	if _, err := render(optClosed, optTables); err != nil {
+	if _, err := render(optClosed, optTables, nil, nil); err != nil {
 		t.Fatalf("optional non-marker columns render: %v", err)
 	}
 

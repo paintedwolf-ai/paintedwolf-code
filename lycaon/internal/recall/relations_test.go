@@ -383,7 +383,7 @@ func TestMessagesMatchHistory(t *testing.T) {
 		t.Fatalf("messages %d, history %d, gaps %v", len(rows), len(index), gaps)
 	}
 	for i, row := range rows {
-		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || row.Role != index[i].Role || row.SourceSeq != index[i].Seq {
+		if row.MessageId != index[i].MessageID || row.Ord != index[i].Ord || string(row.Role) != index[i].Role || row.SourceSeq != index[i].Seq {
 			t.Errorf("message %d = %+v, history %+v", i, row, index[i])
 		}
 		if text := history(recall.HistoryRequest{MessageID: row.MessageId}); len(text) != 1 || text[0].Content != row.Body {
@@ -476,7 +476,7 @@ func TestSideRecordsFollowTheirCall(t *testing.T) {
 		return coordinatorSession + "/" + handle
 	}
 	program := record(evidence.ProgramHTTPProvenance{ProgramID: "program-1", ObservedURLs: []string{"https://example.com/a"}})
-	shared := record(evidence.ProgramHTTPProvenance{CustodyPaths: []string{"notes.txt"}, Origin: evidence.Origin{SessionID: workerSession, Handle: workerHandle}})
+	shared := record(evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "notes.txt", URLs: []string{"https://example.com/shared"}}}, Origin: evidence.Origin{SessionID: workerSession, Handle: workerHandle}})
 	undelivered := record(evidence.ProgramHTTPProvenance{ProgramID: "program-2", ObservedURLs: []string{"https://example.com/b"}})
 	testutil.FailErr(t, "append program result", tr.st.Transcript.AppendMessages(t.Context(), coordinatorSession, api.Message{
 		ID: uuid.NewString(), Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "done",
