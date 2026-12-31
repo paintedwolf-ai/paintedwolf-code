@@ -67,9 +67,11 @@ type handlerErrorProgram struct {
 	fieldStores  map[string][]storedValue
 	mapStores    map[string][]storedValue
 	globalStores map[*ssa.Global][]storedValue
-	flows        map[*ssa.Function]map[int]bool
-	flowing      map[*ssa.Function]bool
-	emitted      map[*ssa.Function]*codeSet
+	// errorStores are the errors stored into each struct field.
+	errorStores map[errorField][]storedValue
+	flows       map[*ssa.Function]map[int]bool
+	flowing     map[*ssa.Function]bool
+	emitted     map[*ssa.Function]*codeSet
 	// callSites are the static calls of each function, for values a function
 	// stores or returns from its parameters.
 	callSites map[*ssa.Function][]callSite
@@ -276,6 +278,7 @@ func (tree handlerErrorTree) load(typed *invariants.Program, moduleDir string) *
 		tree: tree, moduleDir: moduleDir, prog: prog, funcs: ssautil.AllFunctions(prog),
 		fieldStores: map[string][]storedValue{}, mapStores: map[string][]storedValue{},
 		globalStores: map[*ssa.Global][]storedValue{},
+		errorStores:  map[errorField][]storedValue{},
 		flows:        map[*ssa.Function]map[int]bool{}, flowing: map[*ssa.Function]bool{},
 		emitted: map[*ssa.Function]*codeSet{}, callSites: map[*ssa.Function][]callSite{},
 		pairs: map[*ssa.Function][]detailPair{}, pairing: map[*ssa.Function]bool{},
@@ -457,6 +460,10 @@ func (p *handlerErrorProgram) indexStores() {
 						}
 						continue
 					}
+					if field, ok := errorFieldOf(in.Addr); ok {
+						p.errorStores[field] = append(p.errorStores[field], storedValue{in.Val, fn})
+						continue
+					}
 					if !p.isCodeType(in.Val.Type()) {
 						continue
 					}
@@ -476,6 +483,21 @@ func (p *handlerErrorProgram) indexStores() {
 			}
 		}
 	}
+}
+
+// errorField is a field of type error in one struct type. The type itself is
+// the key, so two local types of the same name stay apart.
+type errorField struct {
+	owner types.Type
+	index int
+}
+
+func errorFieldOf(addr ssa.Value) (errorField, bool) {
+	field, ok := addr.(*ssa.FieldAddr)
+	if !ok || !types.Identical(field.Type().Underlying().(*types.Pointer).Elem(), errorNamedType) {
+		return errorField{}, false
+	}
+	return errorField{types.Unalias(field.X.Type().Underlying().(*types.Pointer).Elem()), field.Field}, true
 }
 
 func fieldKey(structType types.Type, field int) string {

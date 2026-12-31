@@ -292,7 +292,9 @@ func (p *handlerErrorProgram) fallbackEdgeAttainable(
 					}
 					return
 				case *ssa.FieldAddr:
-					// Follow local stores into the struct field; if none are visible, report unresolved.
+					// Follow local stores into the struct field. A struct received
+					// from elsewhere, such as over a channel, holds what any store
+					// into that field writes; with none visible, report unresolved.
 					stored := false
 					if frefs := target.Referrers(); frefs != nil {
 						for _, fref := range *frefs {
@@ -302,7 +304,15 @@ func (p *handlerErrorProgram) fallbackEdgeAttainable(
 							}
 						}
 					}
-					if !stored {
+					if stored {
+						return
+					}
+					field, _ := errorFieldOf(target)
+					stores := p.errorStores[field]
+					for _, store := range stores {
+						checkValue(store.value, store.fn)
+					}
+					if len(stores) == 0 {
 						unresolved = append(unresolved, p.site(v, fn))
 					}
 					return

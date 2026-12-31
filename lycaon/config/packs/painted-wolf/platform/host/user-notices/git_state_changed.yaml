@@ -1,8 +1,28 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - action
+    - completed_step
+    - status
+    - conflicts
 title: Checkout changed
-message: The checkout changed since it was last read, so the requested Git action was not applied.
-suggested_action: Review the updated checkout state and try again.
+message: >-
+  {% if action == "pop" and completed_step == "apply" -%}
+  Git applied the stashed changes, then the checkout changed, so the stash entry was not removed. Do not pop it again or the changes will be applied twice.
+  {%- else -%}
+  The checkout changed since it was last read, so the requested Git action was not applied.
+  {%- endif %}
+suggested_action: >-
+  {% if action == "pop" and completed_step == "apply" -%}
+  Review the working tree changes and drop the stash entry once you no longer need it.
+  {%- else -%}
+  Review the updated checkout state and try again.
+  {%- endif %}
 scenarios:
   - id: default
     vars: {}
+  - id: pop_applied
+    vars:
+      action: pop
+      completed_step: apply
