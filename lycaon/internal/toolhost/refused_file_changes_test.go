@@ -455,7 +455,7 @@ func refusalProducers() []refusalProducer {
 				srcTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "src.txt"}
 				dstTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "protected.txt"}
 				if err := toolhost.ReviewPythonFilesForTest(f.t.Context(), f.tc, door, bridge, []pythondocuments.StagedFileMutation{{
-					Operation:          pythonruntime.WorkspaceRename,
+					Operation:          pythonruntime.WorkspaceMove,
 					Source:             &srcTarget,
 					SourceBaseRevision: &srcBase,
 					Target:             dstTarget,
