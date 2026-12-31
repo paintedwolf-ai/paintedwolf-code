@@ -332,8 +332,14 @@ func FlushTree(ctx context.Context, path string) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
+	return flushTree(ctx, path,
+		func(rel string) error { return handToDrive(root, rel) },
+		func() error { return fseffect.SyncDirectory(root, ".") })
+}
+
+func flushTree(ctx context.Context, path string, hand func(rel string) error, syncRoot func() error) error {
 	directories := []string{}
-	err = sandbox.SurveyWalk(ctx, path, sandbox.SurveyOptions{
+	err := sandbox.SurveyWalk(ctx, path, sandbox.SurveyOptions{
 		IncludeHidden: true, IncludeEngineOverlay: true, IncludeVCSMetadata: true,
 	}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
 		rel := filepath.FromSlash(entry.Rel)
@@ -342,7 +348,7 @@ func FlushTree(ctx context.Context, path string) error {
 			directories = append(directories, rel)
 			return sandbox.SurveyContinue, nil
 		case entry.DirEntry.Type().IsRegular():
-			return sandbox.SurveyContinue, handToDrive(root, rel)
+			return sandbox.SurveyContinue, hand(rel)
 		}
 		// A symbolic link is stored with its folder.
 		return sandbox.SurveyContinue, nil
@@ -351,11 +357,11 @@ func FlushTree(ctx context.Context, path string) error {
 		return err
 	}
 	for _, rel := range slices.Backward(directories) {
-		if err := handToDrive(root, rel); err != nil {
+		if err := hand(rel); err != nil {
 			return err
 		}
 	}
-	return fseffect.SyncDirectory(root, ".")
+	return syncRoot()
 }
 
 func handToDrive(root *os.Root, path string) error {

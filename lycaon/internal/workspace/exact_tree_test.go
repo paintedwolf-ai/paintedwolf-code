@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -82,13 +83,34 @@ func TestFlushTreeReachesEveryEntryAndLeavesItAsItIs(t *testing.T) {
 	if err := FlushTree(t.Context(), root); err == nil {
 		t.Fatal("an entry that could not be flushed went unsaid")
 	}
-	testutil.FailErr(t, "restore object mode", os.Chmod(object, 0o400))
+}
 
-	// Also verify directory sync failure propagates when a subdirectory cannot be opened for sync.
-	testutil.FailErr(t, "make subdirectory unreadable", os.Chmod(nested, 0))
-	t.Cleanup(func() { _ = os.Chmod(nested, 0o700) })
-	if err := FlushTree(t.Context(), root); err == nil {
-		t.Fatal("a directory that could not be flushed went unsaid")
+func TestFlushTreeHandsOverFoldersAfterTheirEntries(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "create folders", os.MkdirAll(filepath.Join(root, "outer", "inner"), 0o700))
+	file := filepath.Join("outer", "inner", "file")
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, file), []byte("x"), 0o600))
+	want := []string{file, filepath.Join("outer", "inner"), "outer", "root"}
+
+	flush := func(failAt string) ([]string, error) {
+		var handed []string
+		record := func(entry string) error {
+			handed = append(handed, entry)
+			if entry == failAt {
+				return errors.New(entry)
+			}
+			return nil
+		}
+		err := flushTree(t.Context(), root, record, func() error { return record("root") })
+		return handed, err
+	}
+	if handed, err := flush(""); err != nil || !slices.Equal(handed, want) {
+		t.Fatalf("handed over %q, err %v, want %q", handed, err, want)
+	}
+	for i, entry := range want {
+		if handed, err := flush(entry); err == nil || !slices.Equal(handed, want[:i+1]) {
+			t.Fatalf("failure at %q: handed over %q, err %v", entry, handed, err)
+		}
 	}
 }
 
