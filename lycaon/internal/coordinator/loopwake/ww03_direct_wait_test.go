@@ -43,6 +43,8 @@ func newWW03ManualClock(start time.Time) *ww03ManualClock {
 	return &ww03ManualClock{ManualClock: clock}
 }
 
+func (c *ww03ManualClock) Mono() time.Duration { return time.Duration(c.Now().UnixNano()) }
+
 func (c *ww03ManualClock) Advance(d time.Duration) time.Time {
 	c.ManualClock.Advance(d)
 	return c.Now()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,12 +65,20 @@ type PromotedProgram struct {
 	Delivery func(bool)
 }
 
+// ProgramEffects is what a program did after its call returned.
 type ProgramEffects struct {
 	FileEdits     []api.FileEditSnapshot
-	Omitted       int
-	OmittedEdits  fileedit.Omitted
+	OmittedEdits  OmittedFileEdits
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
+	// ShownFires are the fires the program's own stored output shows.
+	ShownFires []ShownFire
+}
+
+// Empty reports whether nothing happened.
+func (e ProgramEffects) Empty() bool {
+	return len(e.FileEdits) == 0 && e.OmittedEdits.Count == 0 && e.OmittedEdits.Files.Len() == 0 &&
+		e.Observation == nil && e.SourceContext == nil && len(e.ShownFires) == 0
 }
 
 // ProgramEffectSink applies deferred facts to the original call's result.

@@ -427,15 +427,18 @@ type Message struct {
 	Blueprint        *BlueprintMeta        `json:"blueprint,omitempty"`
 	CompletionReport *CompletionReportMeta `json:"completion_report,omitempty"`
 	// An empty ToolCalls slice clears the client batch; nil preserves it.
-	ToolCalls            []ToolCall            `json:"tool_calls,omitempty"`
-	ToolResult           *ToolResult           `json:"tool_result,omitempty"`
-	WorkerSummary        *WorkerSummaryMeta    `json:"worker_summary,omitempty"`
-	Grounding            *CitationGrounding    `json:"grounding,omitempty"`
-	NavigationRefs       []NavigationReference `json:"navigation_refs,omitempty"`
-	SourceContext        *SourceContext        `json:"source_context,omitempty"`
-	CompactedChunk       *CompactedChunkMeta   `json:"compacted_chunk,omitempty"`
-	CompactionCheckpoint bool                  `json:"compaction_checkpoint,omitempty"`
-	Visibility           MessageVisibility     `json:"visibility,omitempty"`
+	ToolCalls      []ToolCall            `json:"tool_calls,omitempty"`
+	ToolResult     *ToolResult           `json:"tool_result,omitempty"`
+	WorkerSummary  *WorkerSummaryMeta    `json:"worker_summary,omitempty"`
+	Grounding      *CitationGrounding    `json:"grounding,omitempty"`
+	NavigationRefs []NavigationReference `json:"navigation_refs,omitempty"`
+	SourceContext  *SourceContext        `json:"source_context,omitempty"`
+	// ShownFires lists the subscription fires this message shows. Storing the
+	// message closes them.
+	ShownFires           []string            `json:"-"`
+	CompactedChunk       *CompactedChunkMeta `json:"compacted_chunk,omitempty"`
+	CompactionCheckpoint bool                `json:"compaction_checkpoint,omitempty"`
+	Visibility           MessageVisibility   `json:"visibility,omitempty"`
 	// PromptCacheBreakpoint marks a stable boundary a provider may cache up
 	// to, and which tier it closes.
 	PromptCacheBreakpoint PromptCacheTier `json:"prompt_cache_breakpoint,omitempty"`
@@ -455,17 +458,22 @@ type Message struct {
 	Ord               int64       `json:"ord,omitempty"`
 	DraftVersionCount int         `json:"draft_version_count,omitempty"`
 	DraftStatus       DraftStatus `json:"draft_status,omitempty"`
-	// Status is the runtime-derived message state.
-	Status MessageLiveStatus `json:"status,omitempty"`
-	// ComposingTokens is transient and never includes generated program text.
-	ComposingTokens int `json:"composing_tokens,omitempty"`
-	// GeneratingTokens estimates tokens for the active stream.
-	GeneratingTokens int       `json:"generating_tokens,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
+	MessageLiveState
+	CreatedAt time.Time `json:"created_at"`
 	// RequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
 	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
+}
+
+// MessageLiveState is what a message has while its stream runs. The host stamps
+// it on what it sends and never stores it.
+type MessageLiveState struct {
+	Status MessageLiveStatus `json:"status,omitempty"`
+	// ComposingTokens never includes generated program text.
+	ComposingTokens int `json:"composing_tokens,omitempty"`
+	// GeneratingTokens estimates tokens for the active stream.
+	GeneratingTokens int `json:"generating_tokens,omitempty"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.

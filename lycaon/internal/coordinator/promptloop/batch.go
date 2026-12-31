@@ -468,6 +468,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 		return true, err
 	}
 	l.refreshOrchestrateTurnState(ctx, sess, frame.RunContext, result.history, baseImpl, baseImplLoaded, &tctx)
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
 	out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, result.history, call, tctx, taskAllowlist, assistantMessageID, frame.RunContext, turnResultLimits(st), st != nil && st.proseFinish)
 	result.progress.observe(out.advanced, out.toolMsg.ToolResult)
 	if out.planItemCompleted {
@@ -484,6 +485,7 @@ func (l *toolBatch) executeSingleToolCallInBatch(
 			deliveries:     out.deliveries,
 		}, lastToolTS, st,
 	)
+	tools.ReleaseFires(tctx.Effects.Out.TakeShownFires())
 	if err != nil {
 		return true, err
 	}
@@ -614,6 +616,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 			tctx.Turn.ResultsPending = baseToolCtx.Turn.ResultsPending
 			tctx.Turn.DirectWorkReturns = baseToolCtx.Turn.DirectWorkReturns
 			tctx.Effects.Out = &tools.ToolInvocationOut{}
+			defer func() { tools.ReleaseFires(tctx.Effects.Out.TakeShownFires()) }()
 			out := l.executeOneToolCall(ctx, sess, sessionID, userPrompt, history, call, tctx, taskAllowlist, assistantMessageID, runCtx, limits, proseTurn)
 			outcomes[i] = toolCallOutcome{
 				index:             i,

@@ -88,6 +88,7 @@ func (l *toolInvocations) composeToolResultMessage(
 	}
 	return api.Message{
 		SourceContext:   run.captures.sourceContext,
+		ShownFires:      run.captures.shownFires,
 		ID:              uuid.NewString(),
 		Role:            api.MessageRoleTool,
 		Origin:          origin,

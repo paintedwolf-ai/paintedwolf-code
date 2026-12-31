@@ -194,7 +194,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 	// Two wake decision watches reserve both rows, commit cleanly through the strict count guard, and present once.
 	reqA := api.WorkerDecisionRequest{Question: "Approve wake deploy?", Options: []string{"yes", "no"}}
 	occA := askDecision(t, wStore, wOwner.SessionID, "worker-w", "job-wake-1", reqA)
-	wBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
+	wBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC(), false)
 	testutil.FailErr(t, "prepareAmbientWakeBatch decision", err)
 	if !ok || len(wBatch.Matches) != 2 || len(PresentedMatches(wBatch)) != 1 || PresentedMatches(wBatch)[0].OccurrenceID != occA {
 		t.Fatalf("wake decision batch = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 for %q)", ok, len(wBatch.Matches), PresentedMatches(wBatch), occA)
@@ -229,7 +229,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 		HasParentGeneration: true,
 	})
 	testutil.FailErr(t, "RecordWorkerEvent wake idle", err)
-	idleBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
+	idleBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC(), false)
 	testutil.FailErr(t, "prepareAmbientWakeBatch idle", err)
 	if !ok || len(idleBatch.Matches) != 2 || len(PresentedMatches(idleBatch)) != 2 {
 		t.Fatalf("wake idle batch = (ok=%v, reserved=%d, presented=%d), want (true, 2, 2)", ok, len(idleBatch.Matches), len(PresentedMatches(idleBatch)))

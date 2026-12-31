@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
@@ -98,6 +97,9 @@ type ToolInvocationOut struct {
 	mu              sync.Mutex
 	sourceLocations map[string]struct{}
 	SourceContext   *api.SourceContext
+	// ShownFires lists the subscription fires the result shows. They cross to
+	// the call with the program's own result.
+	ShownFires []ShownFire
 	// ChangedFiles tracks observed completed file effect paths in effect order,
 	// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
 	ChangedFiles ChangedFilesState
@@ -116,11 +118,9 @@ type ToolInvocationOut struct {
 	Completion       *api.ToolCompletion
 	OverlayPromotion *api.OverlayPromotion
 	// FileEdits holds the call's text changes, one per file.
-	FileEdits []api.FileEditSnapshot
-	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted int
-	omittedFileEdits fileedit.Omitted
-	Visual           *VisualCapture
+	FileEdits    []api.FileEditSnapshot
+	OmittedEdits OmittedFileEdits
+	Visual       *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.

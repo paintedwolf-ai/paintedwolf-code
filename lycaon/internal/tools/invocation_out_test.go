@@ -33,7 +33,7 @@ var invocationOutRules = map[string]mergeRule{
 	"SourceContext":         committedEffect,
 	"ChangedFiles":          committedEffect,
 	"FileEdits":             committedEffect,
-	"FileEditsOmitted":      committedEffect,
+	"OmittedEdits":          committedEffect,
 	"SourceReads":           committedEffect,
 	"SourceDeliveries":      committedEffect,
 	"RecordDeliveries":      committedEffect,
@@ -57,6 +57,7 @@ var invocationOutRules = map[string]mergeRule{
 	"ProgramRefusal":        outerEnvelope,
 	"CommandStarted":        wholeProgramFact,
 	"CommandDeliveryReject": wholeProgramFact,
+	"ShownFires":            wholeProgramFact,
 	"SourceRun":             outerEnvelope,
 	"Retrieval":             outerEnvelope,
 	"CardFacts":             outerEnvelope,
@@ -95,6 +96,7 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	out.Retrieval = tools.Retrieval{Source: "fixture", MCP: &evidence.MCPContent{StructuredBytes: 7}}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.ChangedFiles = tools.ChangedFilesState{Paths: []string{"/workspace/a.go"}, Omitted: 1, Incomplete: true}
+	out.OmittedEdits = tools.OmittedFileEdits{Count: 1}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
 	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
 	out.RecordDeliveries = tools.RecordDeliveries{
