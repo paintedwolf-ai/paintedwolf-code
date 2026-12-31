@@ -96,7 +96,8 @@ func TestExactEdgeWhitespaceFileAndFolderGrants(t *testing.T) {
 					t.Fatalf("plan options did not preserve exact path %q: %+v", tc.allow, plan.Options)
 				}
 			} else {
-				offers := GrantedPathOffers(fileAction(tc.allow), gate.FileTarget{Path: tc.allow, Mode: gate.ModeWrite, Exists: &exists}, askDecision(api.GateOutsideRootsWrite), nil)
+				offers, offerErr := GrantedPathOffers(fileAction(tc.allow), gate.FileTarget{Path: tc.allow, Mode: gate.ModeWrite, Exists: &exists}, askDecision(api.GateOutsideRootsWrite), nil)
+				testutil.FailErr(t, "offer once", offerErr)
 				if len(offers) == 0 || offers[0].Grant.Predicate.Path == nil || offers[0].Grant.Predicate.Path.Path != tc.allow {
 					t.Fatalf("once offer did not preserve exact path %q: %+v", tc.allow, offers)
 				}
