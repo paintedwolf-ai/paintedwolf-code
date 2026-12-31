@@ -129,12 +129,10 @@ func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.
 		StatusCounts:              maps.Clone(result.StatusCounts),
 		FileStatusCounts:          maps.Clone(result.FileStatusCounts),
 		DirStatusCounts:           maps.Clone(result.DirStatusCounts),
-		SiblingsUnread:            cloneOverlaySiblingsUnread(result.SiblingsUnread),
-		PromoteOrder:              result.PromoteOrder,
-		PromoteAfter:              append([]string(nil), result.PromoteAfter...),
-		PromoteAfterOmitted:       result.PromoteAfterOmitted,
-		BlockedBy:                 append([]string(nil), result.BlockedBy...),
-		BlockedByOmitted:          result.BlockedByOmitted,
+		UnknownOverlap:            result.UnknownOverlap.Clone(),
+		OverlapGuidance:           result.OverlapGuidance,
+		SharedCleanPaths:          slices.Clone(result.SharedCleanPaths),
+		SharedCleanPathsOmitted:   result.SharedCleanPathsOmitted,
 		OverlapOverlayIDs:         append([]string(nil), result.OverlapOverlayIDs...),
 		OverlapOverlayIDsOmitted:  result.OverlapOverlayIDsOmitted,
 		SourceEvidence:            cloneOverlaySourceEvidence(result.SourceEvidence),
@@ -149,15 +147,6 @@ func overlayPromoteChunkMinimal(result tooloutput.OverlayToolResult) tooloutput.
 		ReadyResolutions:          append([]api.WorkerReadyResolution(nil), result.ReadyResolutions...),
 		ReadyResolutionsOmitted:   result.ReadyResolutionsOmitted,
 	}
-}
-
-func cloneOverlaySiblingsUnread(unread *api.WorkerSiblingsUnread) *api.WorkerSiblingsUnread {
-	if unread == nil {
-		return nil
-	}
-	cp := *unread
-	cp.Results = slices.Clone(unread.Results)
-	return &cp
 }
 
 func cloneOverlaySourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {

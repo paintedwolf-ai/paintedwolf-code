@@ -974,18 +974,18 @@ func TestStackedOrderAdviceExcludesIncludedAncestorsButKeepsRealSiblings(t *test
 	prev, err := svc.PreviewForSession(t.Context(), "", child.ID, PromoteDetailFull, nil)
 	testutil.FailErr(t, "preview child with sessions", err)
 
-	if slices.Contains(prev.OverlapJobIDs, parent.ID) {
-		t.Fatalf("included pending ancestor %s reported as competing sibling: %v", parent.ID, prev.OverlapJobIDs)
+	if slices.Contains(prev.OverlapOverlayIDs, parent.ID) {
+		t.Fatalf("included pending ancestor %s reported as competing sibling: %v", parent.ID, prev.OverlapOverlayIDs)
 	}
-	if !slices.Contains(prev.OverlapJobIDs, sibling.ID) {
-		t.Fatalf("real competing sibling %s missing from OverlapJobIDs: %v", sibling.ID, prev.OverlapJobIDs)
+	if !slices.Contains(prev.OverlapOverlayIDs, sibling.ID) {
+		t.Fatalf("real competing sibling %s missing from OverlapOverlayIDs: %v", sibling.ID, prev.OverlapOverlayIDs)
 	}
 	if !slices.Contains(prev.OverlapJobIDs, failedSibling.ID) {
 		t.Fatalf("failed sibling with pending checkpoint %s missing from OverlapJobIDs: %v", failedSibling.ID, prev.OverlapJobIDs)
 	}
 	for _, row := range prev.PathStatus {
-		if row.Path == "a.txt" && row.PromoteOrder != "" && row.PromoteOrder != api.WorkerPromoteOrderIndependent {
-			t.Fatalf("ancestor-only path a.txt flagged with competing order: %+v", row)
+		if row.Path == "a.txt" && len(row.OverlapOverlayIDs) != 0 {
+			t.Fatalf("ancestor-only path a.txt flagged with competing changes: %+v", row)
 		}
 	}
 }

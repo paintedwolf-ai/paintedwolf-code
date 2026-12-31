@@ -306,7 +306,6 @@ import type {
   WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
-  WorkerPromoteOrderKind,
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
   WorkerReplyState,
@@ -3164,13 +3163,6 @@ export const WORKER_PROMOTE_CONFLICT_TIER = {
   OVERLAPPING_EDIT: "overlapping_edit",
   ARTIFACT: "artifact",
 } as const satisfies Record<string, WorkerPromoteConflictTier>;
-
-export const WORKER_PROMOTE_ORDER_KIND = {
-  INDEPENDENT: "independent",
-  SEQUENTIAL: "sequential",
-  CLEAN_IF_FIRST: "clean_if_first",
-  CLEAN_AFTER: "clean_after",
-} as const satisfies Record<string, WorkerPromoteOrderKind>;
 
 export const WORKER_PROMOTE_PATH_OUTCOME = {
   CLEAN: "clean",
