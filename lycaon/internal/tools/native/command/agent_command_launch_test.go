@@ -121,6 +121,7 @@ func TestBindAgentLaunchSettlesOutcomeFacts(t *testing.T) {
 	}
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_SANDBOX", "on")
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	root := projectroot.RootRef{ID: "root-bind", Path: t.TempDir(), IsPrimary: true}
 	out := &tools.ToolInvocationOut{}

@@ -368,11 +368,10 @@ func TestCommitRecordDeliveryCreditsWhenOwnerAcknowledgesDespiteReceiptFailure(t
 	testutil.FailErr(t, "retain stdout stream", err)
 	ref := invocation.ProgramOutputReference(run.root.Identity.ProgramID, "stdout")
 	_, err = outputs.Attach(t.Context(), run.root.Identity.ProgramID, invocation.RetainedOutput{
-		ExecutionID: run.root.Identity.ExecutionID,
-		Stream:      "stdout",
-		Reference:   ref,
-		Complete:    true,
-		Mappings:    []toolcontract.StreamSourceMapping{mapping},
+		Stream:    "stdout",
+		Reference: ref,
+		Complete:  true,
+		Mappings:  []toolcontract.StreamSourceMapping{mapping},
 	}, spill)
 	testutil.FailErr(t, "attach stdout stream", err)
 
