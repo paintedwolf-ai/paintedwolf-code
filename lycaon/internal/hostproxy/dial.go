@@ -58,10 +58,12 @@ func (r resolver) dialPinned(ctx context.Context, target *url.URL, network strin
 		return nil, PolicyUnavailable
 	}
 	if selected == nil {
-		return dialSocket(ctx, network, address.String())
+		return dialDirect(ctx, network, address.String())
 	}
 	return tunnel(ctx, selected, network, address)
 }
+
+var dialDirect = dialSocket
 
 func dialSocket(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
