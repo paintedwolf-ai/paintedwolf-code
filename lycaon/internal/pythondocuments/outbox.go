@@ -282,7 +282,20 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 	}
 	out := make([]StagedFileMutation, 0, len(mutations))
 	for _, m := range mutations {
-		baseRev, _ := a.pins.pinnedBase(m.target)
+		var baseRev DocumentRevision
+		switch {
+		case m.replaces != nil && m.replaces.host != nil:
+			baseRev, _ = a.pins.pinnedBase(*m.replaces.host)
+		case m.entry != nil && m.entry.host != nil && (m.op != pythonruntime.WorkspaceMove || m.op == opSetTimes):
+			baseRev, _ = a.pins.pinnedBase(*m.entry.host)
+		case m.stagingMove:
+			baseRev = absentDocumentRevision(m.target)
+		default:
+			var ok bool
+			if baseRev, ok = a.pins.pinnedBase(m.target); !ok {
+				baseRev = absentDocumentRevision(m.target)
+			}
+		}
 		item := StagedFileMutation{
 			Operation:         m.op,
 			Target:            m.target,
@@ -308,7 +321,11 @@ func (a *OverlayAdapter) SnapshotMutations() []StagedFileMutation {
 			item.Source = &src
 			item.SourceKey = canonicalKeyString(a.pins.keyOf(src))
 			item.SourceParentKey = canonicalKeyString(a.pins.keyOf(parentTarget(src)))
-			if srcBase, ok := a.pins.pinnedBase(src); ok {
+			if m.entry != nil && m.entry.host != nil {
+				if srcBase, ok := a.pins.pinnedBase(*m.entry.host); ok {
+					item.SourceBaseRevision = &srcBase
+				}
+			} else if srcBase, ok := a.pins.pinnedBase(src); ok {
 				item.SourceBaseRevision = &srcBase
 			}
 		}
@@ -326,13 +343,22 @@ func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 	changed := make(map[CanonicalKey]bool, len(mutations))
 	for _, m := range mutations {
 		key := a.pins.keyOf(m.Target)
-		if _, pinned := a.pins.Get(m.Target); pinned {
-			// Only a step that changes nothing but times depends on the held times.
-			held := m.Operation == opSetTimes && !changed[key]
-			if err := checkTargetRevision(ctx, a.store, m.Target, m.BaseRevision, held); err != nil {
-				return err
+		ancestorChanged := false
+		for cur := parentTarget(m.Target); cur.RelPath != ""; cur = parentTarget(cur) {
+			if changed[a.pins.keyOf(cur)] {
+				ancestorChanged = true
+				break
 			}
-		} else if !changed[key] {
+		}
+		if _, pinned := a.pins.Get(m.Target); pinned {
+			if !changed[key] {
+				// Only a step that changes nothing but times depends on the held times.
+				held := m.Operation == opSetTimes
+				if err := checkTargetRevision(ctx, a.store, m.Target, m.BaseRevision, held); err != nil {
+					return err
+				}
+			}
+		} else if !changed[key] && !ancestorChanged {
 			return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
 				Target:           m.Target,
 				ExpectedRevision: "unpinned",
@@ -341,16 +367,20 @@ func (a *OverlayAdapter) Preflight(ctx context.Context) error {
 		}
 		changed[key] = true
 		if m.Source != nil {
-			if _, pinned := a.pins.Get(*m.Source); !pinned || m.SourceBaseRevision == nil {
-				return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
-					Target:           *m.Source,
-					ExpectedRevision: "unpinned",
-					ActualRevision:   "unpinned",
-				}}
+			srcKey := a.pins.keyOf(*m.Source)
+			if !changed[srcKey] {
+				if _, pinned := a.pins.Get(*m.Source); !pinned || m.SourceBaseRevision == nil {
+					return &RevisionConflictError{Conflict: pythonruntime.RevisionConflict{
+						Target:           *m.Source,
+						ExpectedRevision: "unpinned",
+						ActualRevision:   "unpinned",
+					}}
+				}
+				if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision, false); err != nil {
+					return err
+				}
 			}
-			if err := checkTargetRevision(ctx, a.store, *m.Source, *m.SourceBaseRevision, false); err != nil {
-				return err
-			}
+			changed[srcKey] = true
 		}
 	}
 	return nil

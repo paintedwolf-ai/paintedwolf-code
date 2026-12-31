@@ -50,9 +50,7 @@ func (a *OverlayAdapter) Discard() *pythonruntime.SettlementReport {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	report := &pythonruntime.SettlementReport{}
-	for _, m := range a.collectSurvivingMutationsLocked() {
-		report.Discarded = append(report.Discarded, m.target)
-	}
+	report.Discarded = changedTargets(a.collectSurvivingMutationsLocked())
 	clear(a.overlay)
 	a.removed = nil
 	return report
@@ -391,143 +389,11 @@ func (s *settlement) publish(ctx context.Context, m survivingMutation) (PublishR
 }
 
 func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
-	// Identify host source paths subsumed by a surviving move so we do not
-	// emit a redundant delete alongside PublishMove.
-	subsumedSources := make(map[CanonicalKey]bool)
-	for _, n := range a.overlay {
-		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[a.mounts.canonicalKey(*n.originTarget)] = true
-		}
+	mutations, err := a.planSettlementLocked(context.Background())
+	if err != nil {
+		return nil
 	}
-
-	out := make([]survivingMutation, 0, len(a.overlay))
-	for k, n := range a.overlay {
-		if k.Namespace != pythonruntime.NamespaceWorkspace {
-			continue
-		}
-		n.mu.Lock()
-		kind := n.kind
-		target := n.target
-		var data []byte
-		if n.contentModified || n.createdInOverlay {
-			data = append([]byte(nil), n.data...)
-		}
-		mode := n.mode
-		origin := n.originTarget
-		modified := n.contentModified
-		seq := n.mutationSeq
-		times, setTimes := n.timeMutationLocked(k)
-		parentOpID := n.parentOpID
-		created := n.createdInOverlay
-		wFrame := n.writeOriginFrame
-		fcFrame := n.flushCloseFrame
-		originContent := n.origin.Clone()
-		originTracked := n.originTracked
-		var preservedOriginPath string
-		if n.keptHostContent && n.hostPath != "" {
-			preservedOriginPath = n.hostPath
-		}
-		n.mu.Unlock()
-
-		switch kind {
-		case nodeTombstone:
-			if subsumedSources[k] {
-				continue
-			}
-			out = append(out, survivingMutation{
-				key:              k,
-				seq:              seq,
-				op:               pythonruntime.WorkspaceDelete,
-				target:           target,
-				isDir:            mode&fs.ModeDir != 0,
-				parentOpID:       parentOpID,
-				writeOriginFrame: wFrame,
-				flushCloseFrame:  fcFrame,
-			})
-		case nodeDir:
-			if origin != nil {
-				src := *origin
-				out = append(out, survivingMutation{
-					key:              k,
-					seq:              seq,
-					op:               pythonruntime.WorkspaceMove,
-					target:           target,
-					source:           &src,
-					mode:             mode,
-					isDir:            true,
-					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
-				})
-			} else if created {
-				out = append(out, survivingMutation{
-					key:              k,
-					seq:              seq,
-					op:               pythonruntime.WorkspaceMkdir,
-					target:           target,
-					mode:             mode,
-					isDir:            true,
-					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
-				})
-			}
-		case nodeFile, nodeSymlink:
-			if origin != nil {
-				src := *origin
-				out = append(out, survivingMutation{
-					key:              k,
-					seq:              seq,
-					op:               pythonruntime.WorkspaceMove,
-					target:           target,
-					source:           &src,
-					data:             data,
-					hasModifiedBytes: modified,
-					mode:             mode,
-					parentOpID:          parentOpID,
-					writeOriginFrame:    wFrame,
-					flushCloseFrame:     fcFrame,
-					origin:              originContent,
-					originTracked:       originTracked,
-					preservedOriginPath: preservedOriginPath,
-				})
-			} else if modified || created {
-				op := pythonruntime.WorkspaceWrite
-				if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
-					op = pythonruntime.WorkspaceCreate
-				}
-				out = append(out, survivingMutation{
-					key:                 k,
-					seq:                 seq,
-					op:                  op,
-					target:              target,
-					data:                data,
-					hasModifiedBytes:    true,
-					mode:                mode,
-					parentOpID:          parentOpID,
-					writeOriginFrame:    wFrame,
-					flushCloseFrame:     fcFrame,
-					origin:              originContent,
-					originTracked:       originTracked,
-					preservedOriginPath: preservedOriginPath,
-				})
-			}
-		}
-		if setTimes {
-			out = append(out, times)
-		}
-	}
-
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].directoryTimes() != out[j].directoryTimes() {
-			return out[j].directoryTimes()
-		}
-		if out[i].seq != out[j].seq {
-			return out[i].seq < out[j].seq
-		}
-		return out[i].key.RelPath < out[j].key.RelPath
-	})
-	return out
+	return mutations
 }
 
 func (t *RevisionPinTable) pinnedBase(target pythonruntime.CanonicalTarget) (DocumentRevision, bool) {

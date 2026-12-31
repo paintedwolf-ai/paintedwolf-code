@@ -52,7 +52,6 @@ type overlayNode struct {
 	// materialized marks a folder whose whole content is in the overlay, so
 	// what stands at its path on the host no longer shows through.
 	materialized     bool
-	originTarget     *pythonruntime.CanonicalTarget
 	mutationSeq      uint64
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame

@@ -300,10 +300,13 @@ func (a *OverlayAdapter) markKeyUnlinkedLocked(k CanonicalKey) {
 	if existing, ok := a.overlay[k]; ok && existing.kind != nodeTombstone {
 		existing.mu.Lock()
 		existing.unlinked = true
+		var oldText *Text
 		if existing.openHandles <= 0 {
+			oldText = existing.text
 			existing.text = nil
 		}
 		existing.mu.Unlock()
+		a.releaseTextLocked(oldText)
 	}
 }
 
@@ -703,14 +706,19 @@ func (a *OverlayAdapter) removeLocked(ctx context.Context, parentOpID string, k 
 	node := a.overlay[k]
 	if node == nil && !a.hasShadowingAncestorLocked(k) {
 		if snap, errno := a.pinHostStateLocked(ctx, target, PinOriginBlindWrite); errno == pythonruntime.ErrnoSuccess {
+			_ = snap.Text.Close()
 			node = newNodeFromSnapshot(snap, snapshotKind(snap), a.now().UTC(), snap.Inode, nil)
 		} else {
 			a.recordVanishedLocked(parentOpID, k, target)
 		}
 	}
+	a.removeNodeLocked(ctx, parentOpID, k, target, node)
+}
+
+func (a *OverlayAdapter) removeNodeLocked(ctx context.Context, parentOpID string, k CanonicalKey, target pythonruntime.CanonicalTarget, node *overlayNode) {
 	if node != nil && node.kind != nodeTombstone {
 		if node.lazyHostTarget != nil {
-			_, _ = a.pinHostStateLocked(ctx, *node.lazyHostTarget, PinOriginBlindWrite)
+			_ = a.pinHostRevisionLocked(ctx, *node.lazyHostTarget)
 		}
 		a.recordRemovalLocked(node, parentOpID)
 	}

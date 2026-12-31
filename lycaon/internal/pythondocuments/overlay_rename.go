@@ -204,39 +204,60 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	sameExactPath := oldTarget.RootID == newTarget.RootID &&
 		oldTarget.Branch == newTarget.Branch &&
 		cleanRelPath(oldTarget.RelPath) == cleanRelPath(newTarget.RelPath)
+	var snap DocumentSnapshot
+	var oldKind nodeKind
 	if !inOverlay {
 		if a.hasShadowingAncestorLocked(oldKey) {
 			return pythonruntime.ErrnoENOENT
 		}
-		snap, snapErrno := a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
+		var snapErrno pythonruntime.Errno
+		snap, snapErrno = a.pinHostStateLocked(ctx, oldTarget, PinOriginBlindWrite)
 		if snapErrno != pythonruntime.ErrnoSuccess {
 			return snapErrno
 		}
 		if sameExactPath {
+			_ = snap.Text.Close()
 			return pythonruntime.ErrnoSuccess
 		}
-		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
-			delete(a.readObjects, oldKey)
-			if snap.Text != nil {
-				_ = snap.Text.Close()
-			}
-			oldNode = ro
-		} else {
-			oldNode = newNodeFromSnapshot(snap, snapshotKind(snap), a.now().UTC(), snap.Inode, snap.Text)
-			a.keepTextLocked(snap.Text)
-			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
+		oldKind = snapshotKind(snap)
+	} else {
+		if sameExactPath {
+			return pythonruntime.ErrnoSuccess
 		}
-		a.overlay[oldKey] = oldNode
+		oldKind = oldNode.kind
 	}
-	if sameExactPath {
-		return pythonruntime.ErrnoSuccess
+	closeSnap := func() {
+		if !inOverlay {
+			_ = snap.Text.Close()
+		}
 	}
-	if oldNode.kind == nodeDir && isDescendantKey(newKey, oldKey) {
+	if oldKind == nodeDir && isDescendantKey(newKey, oldKey) {
+		closeSnap()
 		return pythonruntime.ErrnoEINVAL
 	}
 
+	var dstSnap DocumentSnapshot
+	var dstErrno pythonruntime.Errno
 	if oldKey != newKey {
-		if errno := a.replaceableLocked(ctx, oldNode.kind, newTarget); errno != pythonruntime.ErrnoSuccess {
+		if errno := a.replaceableLocked(ctx, oldKind, newTarget); errno != pythonruntime.ErrnoSuccess {
+			closeSnap()
+			return errno
+		}
+		if !a.hasShadowingAncestorLocked(newKey) {
+			dstSnap, dstErrno = a.pinHostStateLocked(ctx, newTarget, PinOriginBlindWrite)
+			_ = dstSnap.Text.Close()
+			if dstErrno != pythonruntime.ErrnoSuccess && dstErrno != pythonruntime.ErrnoENOENT {
+				closeSnap()
+				return dstErrno
+			}
+			if errno := a.dropTextLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
+				closeSnap()
+				return errno
+			}
+		}
+	}
+	if inOverlay && oldNode.lazyHostTarget != nil {
+		if errno := a.pinHostRevisionLocked(ctx, *oldNode.lazyHostTarget); errno != pythonruntime.ErrnoSuccess {
 			return errno
 		}
 	}
@@ -244,17 +265,39 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 	// Bring the untouched content of a host folder into the overlay before it
 	// moves, so the program finds it at the new path. Settlement still moves
 	// the folder in one step.
-	if oldNode.kind == nodeDir && oldNode.host != nil && !oldNode.materialized {
+	needMaterialize := oldKind == nodeDir && (!inOverlay || (oldNode.host != nil && !oldNode.materialized))
+	if needMaterialize {
 		if matErr := a.materializeHostSubtreeLocked(ctx, oldTarget); matErr != pythonruntime.ErrnoSuccess {
+			closeSnap()
 			return matErr
 		}
+	}
+
+	if !inOverlay {
+		if ro, hasRO := a.readObjects[oldKey]; hasRO && !ro.unlinked {
+			delete(a.readObjects, oldKey)
+			_ = snap.Text.Close()
+			oldNode = ro
+		} else {
+			_ = snap.Text.Release()
+			oldNode = newNodeFromSnapshot(snap, oldKind, a.now().UTC(), snap.Inode, snap.Text)
+			hydrateOverlayDirModTime(a.dirModTime, oldKey, oldNode)
+		}
+		a.overlay[oldKey] = oldNode
+	}
+	if needMaterialize {
 		oldNode.materialized = true
 	}
-	if oldNode.lazyHostTarget != nil {
-		_, _ = a.pinHostStateLocked(ctx, *oldNode.lazyHostTarget, PinOriginBlindWrite)
-	}
 	if oldKey != newKey {
-		a.removeLocked(ctx, parentOpID, newKey, newTarget)
+		dstNode := a.overlay[newKey]
+		if dstNode == nil && !a.hasShadowingAncestorLocked(newKey) {
+			if dstErrno == pythonruntime.ErrnoSuccess {
+				dstNode = newNodeFromSnapshot(dstSnap, snapshotKind(dstSnap), a.now().UTC(), dstSnap.Inode, nil)
+			} else {
+				a.recordVanishedLocked(parentOpID, newKey, newTarget)
+			}
+		}
+		a.removeNodeLocked(ctx, parentOpID, newKey, newTarget, dstNode)
 		a.overlay[oldKey] = &overlayNode{kind: nodeTombstone, target: oldTarget}
 	}
 

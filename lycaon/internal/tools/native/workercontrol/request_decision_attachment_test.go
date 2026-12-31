@@ -64,7 +64,7 @@ func TestDecisionAttachmentComparisonKeepsBothIDs(t *testing.T) {
 			"options":      []any{"first", "second"},
 			"artifact_ids": raw,
 		}, tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"},
+			Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", RootSessionID: "parent-1", WorkerJobID: "job-1"},
 		})
 		testutil.FailErr(t, "run decision handler with comparison", err)
 		if rec.Calls != 1 || rec.Request.ArtifactID != "" || !slices.Equal(rec.Request.ArtifactIDs, want) {

@@ -84,6 +84,7 @@ func TestRequestDecisionRecords(t *testing.T) {
 		Identity: tools.InvocationIdentity{
 			SessionID:       "child-1",
 			ParentSessionID: "parent-1",
+			RootSessionID:   "parent-1",
 			WorkerJobID:     "job-1",
 		},
 	})
@@ -203,6 +204,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 			_, err := reg.Run(t.Context(), workertools.RequestDecisionTool, args, tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "child",
 					ParentSessionID: "parent",
+					RootSessionID:   "parent",
 					WorkerJobID:     "job"},
 			})
 			var reject *toolrejection.ToolReject
@@ -227,7 +229,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 		"options":      []any{"first", "second"},
 		"artifact_ids": []any{first, second},
 	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "child", ParentSessionID: "parent", WorkerJobID: "job"},
+		Identity: tools.InvocationIdentity{SessionID: "child", ParentSessionID: "parent", RootSessionID: "parent", WorkerJobID: "job"},
 	})
 	testutil.FailErr(t, "valid pair control", err)
 	if rec.Calls != 1 || !slices.Equal(rec.Request.ArtifactIDs, []string{first, second}) {

@@ -261,7 +261,11 @@ func (d *testMutationDoor) MkdirPath(_ context.Context, req PublishMkdirRequest)
 	d.mu.Lock()
 	d.recorded = append(d.recorded, "mkdir:"+rel)
 	d.mu.Unlock()
-	return PublishResult{CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch}}, nil
+	rev := DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch}
+	if info, err := os.Lstat(filepath.Join(d.rootDir, filepath.FromSlash(rel))); err == nil {
+		_, _, rev.BackingIdentity, _ = statBackingMeta(info)
+	}
+	return PublishResult{CommittedRevision: rev}, nil
 }
 
 func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
@@ -279,6 +283,9 @@ func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRe
 	rev := req.BaseRevision
 	if !rev.HasIdentity() {
 		rev = DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch}
+		if info, err := os.Lstat(filepath.Join(d.rootDir, filepath.FromSlash(rel))); err == nil {
+			_, _, rev.BackingIdentity, _ = statBackingMeta(info)
+		}
 	}
 	return PublishResult{CommittedRevision: rev, BytesWritten: 0}, nil
 }

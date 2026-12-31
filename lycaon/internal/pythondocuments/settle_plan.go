@@ -121,9 +121,14 @@ func (p *settlePlan) collectLocked() {
 		}
 		n.mu.Lock()
 		e := &planEntry{node: n, kind: n.kind, host: n.host, seq: n.mutationSeq, final: n.target}
+		var preservedOriginPath string
+		if n.keptHostContent && n.hostPath != "" {
+			preservedOriginPath = n.hostPath
+		}
 		e.template = survivingMutation{
 			node: n, seq: n.mutationSeq, isDir: n.kind == nodeDir, mode: n.mode,
 			parentOpID: n.parentOpID, writeOriginFrame: n.writeOriginFrame, flushCloseFrame: n.flushCloseFrame,
+			origin: n.origin.Clone(), originTracked: n.originTracked, preservedOriginPath: preservedOriginPath,
 		}
 		if n.kind != nodeDir {
 			e.template.data = append([]byte(nil), n.data...)
