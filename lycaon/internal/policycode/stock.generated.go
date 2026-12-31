@@ -183,6 +183,7 @@ var stock = map[string]Code{
 	"DIFF_FILE_TOO_LARGE":                              {"DIFF_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign},
 	"DISALLOWED_AGENT":                                 {"DISALLOWED_AGENT", api.ToolResultUiVisibilityNormal},
 	"DOOM_LOOP_CODE_REPEAT":                            {"DOOM_LOOP_CODE_REPEAT", api.ToolResultUiVisibilityBenign},
+	"DOOM_LOOP_FRUITLESS_RECALL":                       {"DOOM_LOOP_FRUITLESS_RECALL", api.ToolResultUiVisibilityBenign},
 	"DOOM_LOOP_FRUITLESS_SEARCH":                       {"DOOM_LOOP_FRUITLESS_SEARCH", api.ToolResultUiVisibilityBenign},
 	"DOOM_LOOP_REPEAT":                                 {"DOOM_LOOP_REPEAT", api.ToolResultUiVisibilityBenign},
 	"DOOM_LOOP_REPEAT_WARN":                            {"DOOM_LOOP_REPEAT_WARN", api.ToolResultUiVisibilityBenign},
