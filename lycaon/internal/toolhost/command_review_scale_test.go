@@ -57,14 +57,19 @@ func TestCommandWideReviewCompletesWithoutManualBatching(t *testing.T) {
 			t.Fatalf("%d operands: wc output recorded %d operand lines, want %d", count, operandLines, count)
 		}
 		receipts := f.receiptCounts(t, outcome.ProgramID)
-		// xargs is one child and each wc batch is another.
-		batches := int64(outcome.ExecutedChildren - 1)
+		executions := f.Executions(t)
+		batches := int64(strings.Count(executions["wc"], "completed;"))
 		if batches < 1 || batches > int64(count/5000+1) {
-			t.Fatalf("%d operands ran %d wc batches", count, batches)
+			t.Fatalf("%d operands ran %d wc batches: %v", count, batches, executions)
 		}
-		// Measured: 15 trace events and 23 row writes per program, plus 12 and
-		// 24 per batch. The bounds leave room for small changes, not per-operand work.
-		if receipts.traceEvents > 16+16*batches || writes > 30+30*batches || receipts.executionRows > 2+2*batches {
+		// The children are xargs, the write to counts.txt and each wc batch.
+		if int64(outcome.ExecutedChildren) != batches+2 {
+			t.Fatalf("%d operands: %d children, want xargs, one write and %d wc batches: %v", count, outcome.ExecutedChildren, batches, executions)
+		}
+		t.Logf("%d operands: batches=%d trace_events=%d row_writes=%d execution_rows=%d executions=%v", count, batches, receipts.traceEvents, writes, receipts.executionRows, executions)
+		// Measured: 28 trace events and 51 row writes per program with its one
+		// output write, plus 6 and 11 per batch. The bounds leave room for small changes, not per-operand work.
+		if receipts.traceEvents > 32+10*batches || writes > 57+18*batches || receipts.executionRows > 2+2*batches {
 			t.Fatalf("%d operands: receipt work scaled past %d batches: trace_events=%d row_writes=%d execution_rows=%d",
 				count, batches, receipts.traceEvents, writes, receipts.executionRows)
 		}
