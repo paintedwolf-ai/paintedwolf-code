@@ -171,7 +171,7 @@ func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
 		"move":           "mv plain %",
 		"edit in place":  "sed -i '' 's/play/stop/' %",
 	}
-	run := func(t *testing.T, target, form string, cause error) (string, command.ProgramOutcome) {
+	run := func(t *testing.T, target, form string, cause error) (string, string, command.ProgramOutcome) {
 		t.Helper()
 		f, _ := newWorkerPathsFixture(t)
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.api.Path, "plain"), []byte("play()\n"), 0o600))
@@ -186,23 +186,29 @@ func TestCommandsReportEveryUncodedWriteFailure(t *testing.T) {
 		source := strings.ReplaceAll(form, "%", target)
 		out, err := f.Call(t, t.Context(), source)
 		testutil.FailErr(t, "run program", err)
-		return source, decodeProgramOutcome(t, out)
+		return source, filepath.Join(f.api.Path, target), decodeProgramOutcome(t, out)
 	}
 	for name, form := range forms {
 		// A copy and a move reserve nothing, so no reservation can fail.
 		if name != "copy" && name != "move" {
 			for _, cause := range []error{errors.New("fixture coordination failed"), context.DeadlineExceeded} {
 				t.Run(name+" "+cause.Error(), func(t *testing.T) {
-					source, got := run(t, "plain", form, cause)
+					source, _, got := run(t, "plain", form, cause)
 					if got.Status == 0 || strings.Count(got.Stderr, cause.Error()) != 1 {
 						t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
 					}
 				})
 			}
 		}
+		// A write into a missing folder may create it; one that does not leave
+		// the file says so.
 		for _, target := range []string{"missing/game.js", "folder"} {
 			t.Run(name+" "+target, func(t *testing.T) {
-				source, got := run(t, target, form, nil)
+				source, path, got := run(t, target, form, nil)
+				written, err := os.Lstat(path)
+				if got.Status == 0 && err == nil && written.Mode().IsRegular() {
+					return
+				}
 				if got.Status == 0 || strings.TrimSpace(got.Stderr) == "" {
 					t.Fatalf("%s: status %d, stderr %q", source, got.Status, got.Stderr)
 				}

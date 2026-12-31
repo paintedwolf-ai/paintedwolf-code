@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -53,7 +54,7 @@ func TestFileChangeReviewKeepsTheOneTimeExecutionAnswer(t *testing.T) {
 			registry, err := tools.NewCatalogRegistry(approvalCatalog(t))
 			testutil.FailErr(t, "registry", err)
 			e := NewExecutor(nil, registry, "implement")
-			answer := &invariantCheckpointMgr{status: api.CheckpointStatusApproved}
+			answer := &invariantCheckpointMgr{status: api.CheckpointStatusApproved, result: &hitl.DecisionResult{Approved: true}}
 			e.Approvals.checkpointMgr, e.Approvals.approvalGate = answer, settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 			call := tools.ToolContext{
 				Invocation: tools.Invocation{Contract: contract},
