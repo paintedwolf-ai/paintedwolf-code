@@ -22,6 +22,11 @@ func TestCoverageCompletionRepairsAgainstRecordedAssignment(t *testing.T) {
 		t.Fatalf("missing structured repair: %v", err)
 	}
 	review := &api.CoverageReview{Revision: assignment.Facts.Revision, Assessments: []api.CoverageAssessment{}}
+	unknown := &api.CoverageReview{Revision: assignment.Facts.Revision, Assessments: []api.CoverageAssessment{{ID: "other"}}}
+	rejected = toolrejection.AsToolReject(mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, unknown))
+	if rejected == nil || rejected.Data["assignment"] == "" {
+		t.Fatalf("a review of other facts was refused without the assigned ones: %+v", rejected)
+	}
 	testutil.FailErr(t, "accept current worker assessment", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))
 	mgr.Coverage.Inventory = fakeInventory{run: []api.CodeScan{{ID: "changed", Status: api.CodeScanStatusComplete, Warnings: []api.ScanWarning{{Kind: "file_partial_semantics", File: "service/main.go"}}}}}
 	testutil.FailErr(t, "retain historical assessment after scope changes", mgr.Assignments.ValidateCoverageCompletion(t.Context(), task, review))

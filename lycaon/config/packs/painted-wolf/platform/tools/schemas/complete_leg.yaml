@@ -110,7 +110,7 @@ schema:
             description: 1-based line when citing file content.
           evidence:
             type: string
-            description: Exact observation supporting this finding. Source text uses its read or grep handle; non-source findings omit path, line, and excerpt and pass the observed tool handle.
+            description: Handle of the tool result that shows this finding, such as `command#2`, never its text. Source text uses its read or grep handle; non-source findings omit path, line, and excerpt.
           excerpt:
             type: string
             description: Verbatim observed source text at path/line. Omit for scanner-only and web findings.
