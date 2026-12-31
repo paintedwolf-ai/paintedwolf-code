@@ -56,6 +56,8 @@ func TestLookAtStepNamesExactlyOneState(t *testing.T) {
 		{name: "case renamed with new content", from: "a", to: "A", seed: []func(*testing.T, string){write("A", "new")}, want: StepDone, oneEntry: true, disk: "ignores case"},
 		{name: "third spelling", from: "ab", to: "AB", seed: []func(*testing.T, string){write("Ab", "old")}, want: StepUnexpected, disk: "ignores case"},
 		{name: "spelling of the folder", from: "dir/a", to: "DIR/a", seed: []func(*testing.T, string){write("dir/a", "old")}, want: StepUnexpected, disk: "ignores case"},
+		{name: "new spelling of the folder with new content", from: "dir/a", to: "DIR/a", seed: []func(*testing.T, string){write("DIR/a", "new")}, want: StepUnexpected, disk: "ignores case"},
+		{name: "new spelling of the folder with old content", from: "dir/a", to: "DIR/a", seed: []func(*testing.T, string){write("DIR/a", "old")}, want: StepUnexpected, disk: "ignores case"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.disk != "" && (tc.disk == "ignores case") != foldsCase {

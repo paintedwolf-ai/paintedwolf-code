@@ -100,7 +100,7 @@ func (r RemoveRequest) validate() error {
 			return nil
 		}
 	case RemoveLink:
-		if r.BeforeCommit == nil && r.LinkSHA256 != "" {
+		if r.LinkSHA256 != "" {
 			return nil
 		}
 	}
@@ -108,7 +108,7 @@ func (r RemoveRequest) validate() error {
 }
 
 // RemoveRequest describes a descriptor-relative deletion.
-// BeforeCommit verifies the selected regular file.
+// BeforeCommit verifies the selected regular file or, after its text, the link.
 type RemoveRequest struct {
 	Kind RemovalKind
 	Location

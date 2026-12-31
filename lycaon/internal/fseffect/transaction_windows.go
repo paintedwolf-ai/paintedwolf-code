@@ -458,7 +458,7 @@ func Remove(req RemoveRequest) (PublicationState, error) {
 		return PublicationNotCommitted, err
 	}
 	if req.Kind == RemoveLink {
-		return removeWindowsLinkConditionally(parent, req.LinkSHA256)
+		return removeWindowsLinkConditionally(parent, req)
 	}
 	options := uint32(windows.FILE_NON_DIRECTORY_FILE)
 	if req.Kind == RemoveFolder {

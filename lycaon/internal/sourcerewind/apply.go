@@ -131,6 +131,13 @@ func (s *Service) Rollback(ctx context.Context, o *Operation, save func() error)
 	return save()
 }
 
+func entryKindOf(v sourceledger.RestorableVersion) string {
+	if v.State == api.SourceVersionStateLink {
+		return sourceledger.EntryKindLink
+	}
+	return sourceledger.EntryKindFile
+}
+
 func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (sourceeffect.Plan, error) {
 	f := o.Files[index]
 	before, after := f.step(reverse).before, f.step(reverse).after
@@ -148,9 +155,15 @@ func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (so
 	if before.Path != after.Path {
 		op = api.SourceChangeOpRename
 	}
-	entryKind := sourceledger.EntryKindFile
-	if before.State == api.SourceVersionStateLink || after.State == api.SourceVersionStateLink {
-		entryKind = sourceledger.EntryKindLink
+	// History keeps the kind the step leaves behind, or the kind it deletes.
+	entryKind, beforeKind, changeClass := entryKindOf(after), "", ""
+	if after.State == api.SourceVersionStateAbsent {
+		entryKind = entryKindOf(before)
+	} else if before.State != api.SourceVersionStateAbsent && entryKindOf(before) != entryKind {
+		beforeKind = entryKindOf(before)
+		if op == api.SourceChangeOpWrite {
+			changeClass = sourceledger.ChangeClassSymlinkReplace
+		}
 	}
 	idSeed := fmt.Sprintf("%s/%s/%d", o.AttemptID, cause, index)
 	if stepAttempt > 0 {
@@ -166,11 +179,12 @@ func buildFileEffect(o *Operation, index int, reverse bool, stepAttempt int) (so
 			RecordLocation: sourceledger.RecordLocation{RootID: after.RootID, Path: after.Path, EntryKind: entryKind}, ProjectID: o.ProjectID, BranchID: f.BranchID,
 			FileID: f.FileID, DerivedFromVersionID: after.ID,
 			Op: op, Origin: api.SourceChangeOriginUser, PersonID: o.PersonID, OperationID: operationID,
-			BatchID: o.AttemptID, Cause: cause, Before: before.Content, After: after.Content,
+			BatchID: o.AttemptID, Cause: cause, ChangeClass: changeClass, Before: before.Content, After: after.Content,
 			BeforeSHA256: before.SHA256, AfterSHA256: after.SHA256},
 		Change: sourcefeed.Change{ProjectID: o.ProjectID, WorkspaceID: o.WorkspaceID, WorkspaceKind: api.SourceWorkspaceKindProject,
 			RootID: after.RootID, Path: after.Path, Op: op, Origin: api.SourceChangeOriginUser,
 			AfterSHA256: after.SHA256, AbsPath: filepath.Join(f.RootPath, filepath.FromSlash(after.Path))}, Target: loc,
+		BeforeEntryKind: beforeKind,
 	}
 	if op == api.SourceChangeOpRename {
 		effect.Record.FromRootID = before.RootID

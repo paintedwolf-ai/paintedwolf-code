@@ -25,7 +25,7 @@ func Remove(req RemoveRequest) (PublicationState, error) {
 	}
 	switch req.Kind {
 	case RemoveLink:
-		return removeLinkConditionally(parent, req.LinkSHA256)
+		return removeLinkConditionally(parent, req)
 	case RemoveFolder:
 		if err := unix.Unlinkat(parent.fd, parent.name, unix.AT_REMOVEDIR); err != nil {
 			return PublicationNotCommitted, err
@@ -44,7 +44,7 @@ var (
 	testHookBeforeLinkVerify func()
 )
 
-func removeLinkConditionally(parent *openedParent, wantSHA string) (PublicationState, error) {
+func removeLinkConditionally(parent *openedParent, req RemoveRequest) (PublicationState, error) {
 	var st unix.Stat_t
 	if err := unix.Fstatat(parent.fd, parent.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return PublicationNotCommitted, err
@@ -71,10 +71,13 @@ func removeLinkConditionally(parent *openedParent, wantSHA string) (PublicationS
 			return err
 		}
 		digest := sha256.Sum256([]byte(text))
-		if hex.EncodeToString(digest[:]) != wantSHA {
+		if hex.EncodeToString(digest[:]) != req.LinkSHA256 {
 			return fmt.Errorf("symbolic link changed before removal")
 		}
-		return nil
+		if req.BeforeCommit == nil {
+			return nil
+		}
+		return req.BeforeCommit(targetAt{parent: staged})
 	})
 }
 

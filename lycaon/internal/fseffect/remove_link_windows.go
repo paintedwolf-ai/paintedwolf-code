@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func removeWindowsLinkConditionally(parent *windowsParent, wantSHA string) (PublicationState, error) {
+func removeWindowsLinkConditionally(parent *windowsParent, req RemoveRequest) (PublicationState, error) {
 	handle, err := ntOpenLeaf(parent.handle, parent.name, windows.DELETE|windows.FILE_READ_ATTRIBUTES)
 	if err != nil {
 		return PublicationNotCommitted, err
@@ -31,9 +31,15 @@ func removeWindowsLinkConditionally(parent *windowsParent, wantSHA string) (Publ
 		return PublicationNotCommitted, err
 	}
 	digest := sha256.Sum256([]byte(target))
-	if hex.EncodeToString(digest[:]) != wantSHA {
+	if hex.EncodeToString(digest[:]) != req.LinkSHA256 {
 		_ = windows.CloseHandle(handle)
 		return PublicationNotCommitted, fmt.Errorf("symbolic link changed before removal")
+	}
+	if req.BeforeCommit != nil {
+		if err := req.BeforeCommit(windowsTarget{parent: parent, name: parent.name}); err != nil {
+			_ = windows.CloseHandle(handle)
+			return PublicationNotCommitted, err
+		}
 	}
 	if err := deleteWindowsHandle(handle); err != nil {
 		_ = windows.CloseHandle(handle)

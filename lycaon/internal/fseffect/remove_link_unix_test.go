@@ -173,3 +173,28 @@ func TestConditionalLinkRemoveMissingEntryPreservesNotExist(t *testing.T) {
 		t.Fatalf("Remove missing error = %v, want os.ErrNotExist", err)
 	}
 }
+
+func TestConditionalLinkRemoveKeepsTheLinkWhenBeforeCommitRefuses(t *testing.T) {
+	root := t.TempDir()
+	linkPath := filepath.Join(root, "alias.txt")
+	testutil.FailErr(t, "create symlink", os.Symlink("target.txt", linkPath))
+	refused := errors.New("refused")
+	pub, err := Remove(RemoveRequest{Kind: RemoveLink,
+		Location:   Location{Root: root, Rel: "alias.txt"},
+		LinkSHA256: linkDigestHex("target.txt"),
+		BeforeCommit: func(target Target) error {
+			info, err := target.Lstat()
+			testutil.FailErr(t, "inspect link set aside", err)
+			if _, err := os.Lstat(linkPath); info.Mode()&os.ModeSymlink == 0 || !os.IsNotExist(err) {
+				t.Errorf("check ran with mode %v and old name %v, want the link set aside", info.Mode(), err)
+			}
+			return refused
+		},
+	})
+	if pub != PublicationNotCommitted || !errors.Is(err, refused) {
+		t.Fatalf("Remove = (%v, %v), want (not committed, %v)", pub, err, refused)
+	}
+	if text, err := os.Readlink(linkPath); err != nil || text != "target.txt" {
+		t.Fatalf("link after refusal = %q, %v", text, err)
+	}
+}

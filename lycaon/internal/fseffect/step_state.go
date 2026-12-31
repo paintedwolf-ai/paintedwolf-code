@@ -77,6 +77,10 @@ func LookAtStep(before, after Endpoint) StepView {
 	}
 	var view StepView
 	if oldInfo != nil && newInfo != nil && os.SameFile(oldInfo, newInfo) {
+		// Renaming the entry cannot change the spelling of its folder.
+		if filepath.Dir(filepath.Join(oldName.Root, oldName.Rel)) != filepath.Dir(filepath.Join(newName.Root, newName.Rel)) {
+			return StepView{Reason: fmt.Errorf("%s and %s are the same file in differently named folders", before.Rel, after.Rel)}
+		}
 		oldListed, oldErr := exactEntryListed(oldName)
 		newListed, newErr := exactEntryListed(newName)
 		if err := errors.Join(oldErr, newErr); err != nil {
@@ -86,10 +90,6 @@ func LookAtStep(before, after Endpoint) StepView {
 			return StepView{Reason: fmt.Errorf("%s and %s are the same file under names this step did not create", before.Rel, after.Rel)}
 		}
 		if oldListed {
-			// Renaming the entry cannot change the spelling of its folder.
-			if filepath.Dir(filepath.Join(oldName.Root, oldName.Rel)) != filepath.Dir(filepath.Join(newName.Root, newName.Rel)) {
-				return StepView{Reason: fmt.Errorf("%s and %s differ in the spelling of their folder", before.Rel, after.Rel)}
-			}
 			newInfo = nil
 		} else {
 			oldInfo = nil
