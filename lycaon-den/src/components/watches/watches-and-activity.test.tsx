@@ -36,6 +36,7 @@ import { viewerTimeZone } from "../../watches/watch-format.ts";
 import { mountStandingWatchNotices } from "../../watches/mount-standing-watch-notices.ts";
 import {
   deleteProjectStandingWatchAction,
+  pauseProjectStandingWatchAction,
   resumeProjectStandingWatchAction,
   runProjectStandingWatchNowAction,
   setSessionWatchDeliveryAction,
@@ -1206,45 +1207,80 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     upsertStandingWatchInStore(pausedSecondSW);
     upsertStandingWatchInStore(disabledSW);
 
-    const actionClient = stubClient({
-      getProjectWatchSnapshot: vi.fn(async () => ({
-        watches: [pausedFirstSW, pausedSecondSW, disabledSW].map((sw) => ({
-          watch_id: sw.watch_id,
-          owner_kind: "person" as const,
-          project_id: PROJ_ID,
-          revision: sw.revision,
-          standing_watch: sw,
-        })),
-        daily_spend_cap_nano_usd: 0,
-        has_unpriced_standing_watch: false,
-        sequence: 1, runs: [], enabled_standing_total: 0,
-      })),
-      updateWatchDelivery: vi.fn(async (_sid, handle, req) =>
-        makeAgentWatch({ handle, delivery: req.delivery, revision: 2 }),
-      ),
-      updateStandingWatch: vi.fn(async () => ({
-        ...disabledSW,
-        state: "enabled" as const,
-        revision: 4,
-      })),
-      resumeStandingWatch: vi.fn(async () => ({
-        ...disabledSW,
-        state: "enabled" as const,
-        revision: 5,
-      })),
-      runStandingWatchNow: vi.fn(async () => ({
-        run_id: "00000000-0000-4000-8000-000000000401",
-        watch_id: disabledSW.watch_id,
-        watch_name: disabledSW.name, sequence: 1, watch_state: "enabled" as const,
+    let currentDisabledSW = disabledSW;
+    let snapshotRuns: WatchRun[] = [];
+    const manualRun: WatchRun = {
+      run_id: "00000000-0000-4000-8000-000000000401",
+      watch_id: disabledSW.watch_id,
+      watch_name: disabledSW.name,
+      sequence: 2,
+      watch_state: "enabled",
+      project_id: PROJ_ID,
+      status: "running",
+      scheduled_at: "2026-04-20T12:00:00Z",
+      missed_count: 0,
+      spend_limit_nano_usd: 2_000_000_000,
+      allow_unpriced: false,
+      created_at: "2026-04-20T12:00:00Z",
+    };
+    const updateWatchDelivery = vi.fn(async (_sid: string, handle: string, req: { delivery: "collect" | "wake" }) =>
+      makeAgentWatch({ handle, delivery: req.delivery, revision: 2 }),
+    );
+    const updateStandingWatch = vi.fn(async (_pid: string, _wid: string, req: { revision: number; state?: StandingWatch["state"] }) => {
+      currentDisabledSW = {
+        ...currentDisabledSW,
+        state: req.state ?? currentDisabledSW.state,
+        state_reason: undefined,
+        revision: req.revision + 1,
+      };
+      return currentDisabledSW;
+    });
+    const pauseStandingWatch = vi.fn(async (_pid: string, _wid: string, req: { revision: number }) => {
+      currentDisabledSW = {
+        ...currentDisabledSW,
+        state: "paused",
+        state_reason: "manual",
+        revision: req.revision + 1,
+      };
+      return currentDisabledSW;
+    });
+    const resumeStandingWatch = vi.fn(async (_pid: string, _wid: string, req: { revision: number }) => {
+      currentDisabledSW = {
+        ...currentDisabledSW,
+        state: "enabled",
+        state_reason: undefined,
+        revision: req.revision + 1,
+      };
+      return currentDisabledSW;
+    });
+    const runStandingWatchNow = vi.fn(async () => {
+      snapshotRuns = [manualRun];
+      return manualRun;
+    });
+    const deleteStandingWatch = vi.fn(async () => undefined);
+    const getProjectWatchSnapshot = vi.fn(async () => ({
+      watches: [pausedFirstSW, pausedSecondSW, currentDisabledSW].map((sw) => ({
+        watch_id: sw.watch_id,
+        owner_kind: "person" as const,
         project_id: PROJ_ID,
-        status: "running" as const,
-        scheduled_at: "2026-04-20T12:00:00Z",
-        missed_count: 0,
-        spend_limit_nano_usd: 2_000_000_000,
-        allow_unpriced: false,
-        created_at: "2026-04-20T12:00:00Z",
+        revision: sw.revision,
+        standing_watch: sw,
       })),
-      deleteStandingWatch: vi.fn(async () => undefined),
+      daily_spend_cap_nano_usd: 0,
+      has_unpriced_standing_watch: false,
+      sequence: snapshotRuns.length > 0 ? 2 : 1,
+      runs: snapshotRuns,
+      enabled_standing_total: currentDisabledSW.state === "enabled" ? 1 : 0,
+    }));
+
+    const actionClient = stubClient({
+      getProjectWatchSnapshot,
+      updateWatchDelivery,
+      updateStandingWatch,
+      pauseStandingWatch,
+      resumeStandingWatch,
+      runStandingWatchNow,
+      deleteStandingWatch,
     });
 
     const stopDisabledNotices = mountStandingWatchNotices({
@@ -1291,43 +1327,75 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       watchId: pausedSecondSW.watch_id,
     });
 
-    await setSessionWatchDeliveryAction(actionClient, SESS_ID, "watch-9", "wake");
+    const updatedDelivery = await setSessionWatchDeliveryAction(actionClient, SESS_ID, "watch-9", "wake");
+    expect(updateWatchDelivery).toHaveBeenCalledWith(SESS_ID, "watch-9", { delivery: "wake" });
+    expect(updatedDelivery).toMatchObject({ handle: "watch-9", delivery: "wake", revision: 2 });
     expect(sessionWatchesFor(SESS_ID).byHandle.get("watch-9")).toMatchObject({
       delivery: "wake",
       revision: 2,
     });
-    await updateProjectStandingWatchAction(
+
+    const enabledWatch = await updateProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
       { revision: 3, state: "enabled" },
     );
+    expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, disabledSW.watch_id, {
+      revision: 3,
+      state: "enabled",
+    });
+    expect(enabledWatch).toMatchObject({ state: "enabled", revision: 4 });
     expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toMatchObject({
       state: "enabled",
       revision: 4,
     });
-    await resumeProjectStandingWatchAction(
+
+    const pausedWatch = await pauseProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
       4,
     );
+    expect(pauseStandingWatch).toHaveBeenCalledWith(PROJ_ID, disabledSW.watch_id, { revision: 4 });
+    expect(pausedWatch).toMatchObject({ state: "paused", revision: 5 });
     expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toMatchObject({
-      state: "enabled",
+      state: "paused",
       revision: 5,
     });
-    await runProjectStandingWatchNowAction(
+
+    const resumedWatch = await resumeProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
-      disabledSW.revision,
+      5,
     );
+    expect(resumeStandingWatch).toHaveBeenCalledWith(PROJ_ID, disabledSW.watch_id, { revision: 5 });
+    expect(resumedWatch).toMatchObject({ state: "enabled", revision: 6 });
+    expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toMatchObject({
+      state: "enabled",
+      revision: 6,
+    });
+
+    const startedRun = await runProjectStandingWatchNowAction(
+      actionClient,
+      PROJ_ID,
+      disabledSW.watch_id,
+      6,
+    );
+    expect(runStandingWatchNow).toHaveBeenCalledWith(PROJ_ID, disabledSW.watch_id, { revision: 6 });
+    expect(startedRun).toEqual(manualRun);
+    await waitFor(() => {
+      expect(projectWatchesFor(PROJ_ID).outstandingRuns.some((r) => r.run_id === manualRun.run_id)).toBe(true);
+    });
+
     await deleteProjectStandingWatchAction(
       actionClient,
       PROJ_ID,
       disabledSW.watch_id,
-      disabledSW.revision,
+      6,
     );
+    expect(deleteStandingWatch).toHaveBeenCalledWith(PROJ_ID, disabledSW.watch_id, 6);
     expect(projectWatchesFor(PROJ_ID).standingById.get(disabledSW.watch_id)).toBeUndefined();
 
     stopDisabledNotices();
