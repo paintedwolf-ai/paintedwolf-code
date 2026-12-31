@@ -53,6 +53,8 @@ type readEffect struct {
 // hostReadEffects are the effects the host's reads may declare.
 var hostReadEffects = map[string]readEffect{
 	"worktree_inventory": {tables: []string{"source_worktrees"}},
+	// Retrying a degraded watch announces the coverage change; no table keeps it.
+	"source_watch_recovery": {topics: []string{workspaceResync}},
 	"file_briefing": {
 		tables: []string{"file_briefings", "briefing_epochs", "briefing_manifests", "briefing_results", "briefing_records", "briefing_record_sections", "briefing_targets", "briefing_checkpoint_pins"},
 		topics: []string{string(wire.EventTopicFileBriefing)},
@@ -648,12 +650,32 @@ func (e *hostEffects) drain() []string {
 	e.held = pumpTake{}
 	published := make([]string, 0, len(taken.events)+1)
 	for _, env := range taken.events {
-		published = append(published, fmt.Sprintf("event %s", env.Topic))
+		published = append(published, "event "+eventLabel(env))
 	}
 	if taken.dropped {
 		published = append(published, "event stream dropped")
 	}
 	return published
+}
+
+// workspaceResync labels a source change that names no path: the host asks
+// readers to look again because its watch coverage changed.
+const workspaceResync = string(wire.EventTopicSourceChanged) + " (workspace resync)"
+
+// eventLabel names an event by its topic, and a source change by what it reports.
+func eventLabel(env wire.EventEnvelope) string {
+	var changed wire.SourceChangesEvent
+	if env.Topic != wire.EventTopicSourceChanged || json.Unmarshal(env.Data, &changed) != nil {
+		return string(env.Topic)
+	}
+	if changed.Resync && len(changed.Changes) == 0 {
+		return workspaceResync
+	}
+	paths := make([]string, 0, 4)
+	for _, change := range changed.Changes[:min(len(changed.Changes), cap(paths))] {
+		paths = append(paths, change.Path)
+	}
+	return fmt.Sprintf("%s (%d paths, resync %t: %s)", env.Topic, len(changed.Changes), changed.Resync, strings.Join(paths, ", "))
 }
 
 // settleSourceWatcher waits until the project's watcher has delivered every
