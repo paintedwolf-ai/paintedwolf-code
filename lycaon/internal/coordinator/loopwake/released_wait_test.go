@@ -455,6 +455,6 @@ func TestReleasedWaitLeaseRecoveredAcrossRestart(t *testing.T) {
 		t.Fatal("expected recovered s14 sleep to end on worker completion")
 	}
 	loop2.Turns.WaitForAsyncTurns(ctx)
-	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.ID(WaitTriggerNextWorkerDone))
+	assertExactWake(t, "lease_recovered_across_restart", rec2, anchor.WorkerTaskFinished)
 	owed.assertShown(t, "job-after-restart")
 }
