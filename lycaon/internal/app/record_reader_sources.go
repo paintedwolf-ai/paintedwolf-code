@@ -81,6 +81,9 @@ func (s appWorkerRosterSource) WorkerTasks(ctx context.Context, sessionID string
 }
 
 func (s appWorkerRosterSource) JobStop(ctx context.Context, jobID string) (*workerrecords.JobStop, error) {
+	if s.records == nil || strings.TrimSpace(jobID) == "" {
+		return nil, nil
+	}
 	return s.records.JobStop(ctx, jobID)
 }
 
