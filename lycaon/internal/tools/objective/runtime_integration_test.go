@@ -44,12 +44,12 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	}{
 		{
 			name:        "background_job_exits_7",
-			bgCmd:       "(while [ ! -f @scratch/release.gate ]; do sleep 0.02; done; exit 7) &",
+			bgCmd:       "(while [ ! -f \"$scratch/release.gate\" ]; do sleep 0.02; done; exit 7) &",
 			wantJobExit: 7,
 		},
 		{
 			name:        "background_job_exits_0",
-			bgCmd:       "(while [ ! -f @scratch/release.gate ]; do sleep 0.02; done; exit 0) &",
+			bgCmd:       "(while [ ! -f \"$scratch/release.gate\" ]; do sleep 0.02; done; exit 0) &",
 			wantJobExit: 0,
 		},
 	} {
