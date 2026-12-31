@@ -118,6 +118,87 @@ func TestAPauseIsNotUndoneByAnEvaluation(t *testing.T) {
 	}
 }
 
+// A paused watch looks at nothing, so a fire that its reader may no longer see as
+// it is becomes a notice at once, wherever the pause falls. What the fire told is
+// told again after the pause.
+func TestAPausedWatchReplacesTheFiresOfAnotherView(t *testing.T) {
+	for _, mode := range []sqlshape.Mode{sqlshape.ModeSatisfied, sqlshape.ModeChange, sqlshape.ModeOccurrence} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/restart=%t", mode, restart), func(t *testing.T) {
+				for n, reached := 1, true; reached; n++ {
+					j := newJourney(t, mode)
+					j.repeats = true
+					j.register()
+					for range 2 {
+						j.write()
+						j.engine.StepScheduler(t.Context())
+					}
+					offers, cancel := j.arbiter.RegisterWaiter("w_journey")
+					paused, withheld := false, false
+					pause := func() {
+						if !paused {
+							paused = true
+							testutil.FailErr(t, "pause", j.engine.PauseForRoute(t.Context(), j.route(), "w_journey"))
+						}
+					}
+					ask := func() (Fire, bool) {
+						fire, ok, err := j.arbiter.Reserve(t.Context(), "w_journey", j.route())
+						if withheld = errors.Is(err, ErrVisibilityChanged); withheld {
+							testutil.FailErr(t, "reconsider", j.engine.ReconsiderFires(t.Context(), j.route(), "w_journey"))
+							return Fire{}, false
+						}
+						testutil.FailErr(t, "ask for the fire", err)
+						return fire, ok
+					}
+					j.visibility = "-other"
+					j.engine.ReconsiderVisibility(t.Context())
+					was := j.during(n, func(string) {
+						ask()
+						pause()
+					})
+					j.engine.StepScheduler(t.Context())
+					reached, j.onStep = was(), nil
+					pause()
+
+					fire, ok := ask()
+					if !ok && signalled(offers) {
+						fire, ok = ask()
+					}
+					if !ok || fire.Envelope.VisibilityFingerprint != j.route().VisibilityFingerprint {
+						t.Fatalf("paused at step %d of %v, a wait gets %t: %s with rows %+v", n, j.names, ok, fire.Envelope.Reason, fire.Envelope.Rows)
+					}
+					fire.Release()
+					cancel()
+
+					if restart {
+						j.boot()
+					}
+					j.write()
+					j.settle()
+					if slices.Contains(j.told, 3) {
+						t.Fatalf("a paused watch told %v", j.told)
+					}
+					testutil.FailErr(t, "resume", j.engine.ResumeForRoute(t.Context(), j.route(), "w_journey"))
+					j.settle()
+					slices.Sort(j.told)
+					complete := slices.Equal(j.told, []int{1, 2, 3})
+					switch mode {
+					case sqlshape.ModeChange:
+						// A changed view gives a watch for changes a new start.
+						complete = !slices.Contains(j.told, 1) && !slices.Contains(j.told, 2)
+					case sqlshape.ModeSatisfied:
+						complete = slices.Contains(j.reasons, DeliverySatisfied)
+					case sqlshape.ModeOccurrence:
+					}
+					if !complete {
+						t.Fatalf("paused at step %d: rows %v were told; %v in %v", n, j.told, j.reasons, j.names)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A watch whose first answer is still incomplete has nothing to compare with,
 // also when it was paused meanwhile.
 func TestResumingBeforeTheFirstAnswerReportsNoRows(t *testing.T) {
@@ -187,6 +268,96 @@ func TestAGivenUpRegistrationIsNotRestored(t *testing.T) {
 			j.boot()
 			if handles := j.engine.LiveHandles("s"); len(handles) != 0 {
 				t.Fatalf("restored %v", handles)
+			}
+		})
+	}
+}
+
+// A watch that is canceled ends for good, also while it is being registered,
+// whichever step that meets and whether the host starts again.
+func TestACanceledWatchStaysCanceled(t *testing.T) {
+	for name, end := range map[string]func(*journey){
+		"canceled":            func(j *journey) { testutil.FailErr(j.t, "cancel", j.engine.Cancel(j.t.Context(), "ended")) },
+		"its session is gone": func(j *journey) { j.engine.ForgetSession("s") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for n, reached := 1, true; reached; n++ {
+				j := newJourney(t, sqlshape.ModeSatisfied)
+				j.write()
+				stored := false
+				was := j.during(n, func(step string) {
+					stored = slices.Contains([]string{"publish the registration", "offer the fire", "settle the fire"}, step)
+					end(j)
+				})
+				_, err := j.try(t.Context(), "ended")
+				if reached, j.onStep = was(), nil; !reached {
+					testutil.FailErr(t, "register", err)
+					return
+				}
+				if !stored && !errors.Is(err, ErrSubscriptionTerminal) {
+					t.Fatalf("ended before %q, the registration gives %v", j.names[len(j.names)-1], err)
+				}
+				if stored && name != "canceled" {
+					// The deletion of the session takes the row.
+					return
+				}
+				for range 2 {
+					if handles := j.engine.LiveHandles("s"); len(handles) != 0 {
+						t.Fatalf("ended at step %d of %v, %v lives", n, j.names, handles)
+					}
+					j.boot()
+				}
+			}
+		})
+	}
+}
+
+// A repeated call for a registration that still runs gets its answer, or
+// registers itself when the first caller gave up.
+func TestARepeatedRegistrationGetsTheAnswerOfTheFirst(t *testing.T) {
+	for _, givenUp := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the first is given up %t", givenUp), func(t *testing.T) {
+			j := newJourney(t, sqlshape.ModeSatisfied)
+			call := func(ctx context.Context, id string) (RegisterResult, error) {
+				res, _, err := j.engine.Register(ctx, RegisterInput{
+					WatchID: id, Handle: "w_" + id, InvocationID: "call", Route: j.route(), Repeat: true,
+					Request: sqlshape.AnalyzeRequest{SQL: "SELECT id FROM source", Mode: sqlshape.ModeSatisfied},
+				})
+				return res, err
+			}
+			type answer struct {
+				res RegisterResult
+				err error
+			}
+			second := make(chan answer, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			was := j.during(2, func(string) {
+				gone, leave := context.WithCancel(t.Context())
+				leave()
+				if res, err := call(gone, "early"); !errors.Is(err, context.Canceled) {
+					t.Errorf("before the first is registered another call gets %+v, %v", res, err)
+				}
+				go func() {
+					res, err := call(t.Context(), "second")
+					second <- answer{res, err}
+				}()
+				if givenUp {
+					cancel()
+				}
+			})
+			first, err := call(ctx, "first")
+			if !was() || (err != nil) != givenUp {
+				t.Fatalf("the first call gets %+v, %v", first, err)
+			}
+			got := testutil.Receive(t, "the second call answers", second)
+			testutil.FailErr(t, "register again", got.err)
+			want := "first"
+			if givenUp {
+				want = "second"
+			}
+			if got.res.WatchID != want || got.res.State != StateArmed || got.res.Replayed == givenUp || len(j.engine.LiveHandles("s")) != 1 {
+				t.Fatalf("the second call gets %+v; live are %v", got.res, j.engine.LiveHandles("s"))
 			}
 		})
 	}

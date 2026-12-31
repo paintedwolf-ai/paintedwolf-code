@@ -305,3 +305,61 @@ func TestAWatchThatBecomesIncompleteSaysSoOnce(t *testing.T) {
 		})
 	}
 }
+
+// An occurrence is told once, or named as lost once when its source gave it up
+// before, also one that was read and is owed again.
+func TestAnOccurrenceIsToldOrNamedLost(t *testing.T) {
+	for name, owe := range map[string]func(*journey){
+		"too much is unread": func(j *journey) {
+			j.wide = MaxUnreadBytes
+			for range 3 {
+				j.write()
+			}
+		},
+		"the reader's view changes": func(j *journey) {
+			for range 3 {
+				j.write()
+			}
+			j.engine.StepScheduler(j.t.Context())
+			j.visibility = "-other"
+		},
+	} {
+		for evicted := 1; evicted <= 3; evicted++ {
+			t.Run(fmt.Sprintf("%s/%d", name, evicted), func(t *testing.T) {
+				lost := 0
+				for n, reached := 1, true; reached; n++ {
+					j := newJourney(t, sqlshape.ModeOccurrence)
+					j.repeats = true
+					j.register()
+					owe(j)
+					was := j.during(n, func(string) { j.evicted = evicted })
+					j.settle()
+					reached, j.onStep = was(), nil
+					j.write()
+					j.settle()
+
+					for id := 1; id <= j.rows; id++ {
+						told, named := 0, 0
+						for _, seen := range j.told {
+							if seen == id {
+								told++
+							}
+						}
+						for _, fire := range j.fires {
+							if gap := fire.Overflow; gap != nil && gap.GapFirstSeq <= int64(id) && int64(id) <= gap.GapLastSeq {
+								named++
+							}
+						}
+						lost += named
+						if told > 1 || named > 1 || told+named == 0 {
+							t.Fatalf("given up before step %d: row %d was told %d times and named as lost %d times; %v in %v", n, id, told, named, j.told, j.reasons)
+						}
+					}
+				}
+				if lost == 0 {
+					t.Fatal("no occurrence was lost")
+				}
+			})
+		}
+	}
+}
