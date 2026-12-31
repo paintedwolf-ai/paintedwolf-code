@@ -148,20 +148,27 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 	s.upsertAndWriteGlobalGrant(w, r, persisted)
 }
 
-// createHostGrant uses the same host-pattern derivation as approval cards.
+// createHostGrant uses the same host-pattern derivation as approval cards. A
+// bare host is widened to its site; a written pattern has to be the derived one,
+// so that nobody grants more than they wrote.
 func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wire.CreateApprovalGrantRequest) {
 	site, port := hostscope.SplitTunnelPattern(req.HostPattern)
-	site = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(site, "*.")))
+	site, written := strings.CutPrefix(strings.ToLower(strings.TrimSpace(site)), "*.")
 	if site == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is required for category host")
 		return
 	}
 	pattern := hostscope.Pattern(site)
+	exact := !written || pattern == "*."+site
 	if port != 0 {
 		pattern = hostscope.TunnelPattern(site, port)
 	}
 	if pattern == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern is not a host the app would lease")
+		return
+	}
+	if !exact {
+		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "host_pattern would be granted as "+pattern+"; send that pattern instead")
 		return
 	}
 	projectID := strings.TrimSpace(req.ProjectID)

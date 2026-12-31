@@ -71,6 +71,8 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	for name, req := range map[string]wire.CreateApprovalGrantRequest{
 		"empty pattern":           {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice},
 		"wildcard only":           {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "*."},
+		"narrower than a site":    {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "*.api.example.com"},
+		"narrower with a port":    {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeDevice, HostPattern: "*.api.example.com:8443"},
 		"project without project": {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeProject, HostPattern: "example.com"},
 		"chat scope":              {Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeChat, HostPattern: "example.com"},
 		"unknown scope":           {Category: wire.ApprovalGrantCategoryHost, Scope: "forever", HostPattern: "example.com"},
@@ -92,7 +94,7 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	}
 
 	rec := createGrantHTTP(t, s, wire.CreateApprovalGrantRequest{
-		Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeProject, ProjectID: chat.ProjectID, HostPattern: "*.API.Example.com:8443",
+		Category: wire.ApprovalGrantCategoryHost, Scope: wire.ApprovalGrantScopeProject, ProjectID: chat.ProjectID, HostPattern: "*.Example.com:8443",
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("admitted host grant answered %d %s", rec.Code, rec.Body.String())
@@ -103,7 +105,7 @@ func TestSettingsHostGrantPersistsAndAnnouncesOnlyAdmittedLeases(t *testing.T) {
 	if len(grants) != 1 || grants[0].ID != created.ID || created.Category != wire.ApprovalGrantCategoryHost ||
 		created.Scope != wire.ApprovalGrantScopeProject || grants[0].ProjectID != chat.ProjectID ||
 		grants[0].GrantedByPersonID != testutil.HostOwner().ID || grants[0].Pattern != "*.example.com:8443" {
-		t.Fatalf("created %+v persisted %+v, want one project lease on the approval card's pattern '*.example.com:8443'", created, grants)
+		t.Fatalf("created %+v persisted %+v, want one normalized project lease with port '*.example.com:8443'", created, grants)
 	}
 	got, facets := published.recorded()
 	want := wire.SettingsEvent{Area: wire.SettingsAreaApprovals, Scope: wire.SettingsScopeGlobal, Action: "updated"}
