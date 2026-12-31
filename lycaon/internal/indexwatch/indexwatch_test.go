@@ -1,6 +1,7 @@
 package indexwatch_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,8 +127,28 @@ func TestNoRepositoryCapturesNothing(t *testing.T) {
 
 func TestReleaseRemovesTheCopy(t *testing.T) {
 	dir := branchRepo(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
+	t.Setenv("TEMP", tmp)
+
 	snapshot := indexwatch.Take(dir)
+	if !snapshot.Active() {
+		t.Fatal("snapshot inactive in a repository")
+	}
+	entries, err := os.ReadDir(tmp)
+	testutil.FailErr(t, "read temp dir after Take", err)
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "index-watch-") {
+		t.Fatalf("temp entries after Take = %v, want one index-watch-* directory", entries)
+	}
+	copyDir := filepath.Join(tmp, entries[0].Name())
+	_, err = os.Stat(filepath.Join(copyDir, "index"))
+	testutil.FailErr(t, "stat copied index before Release", err)
+
 	snapshot.Release()
+	if _, err := os.Stat(copyDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("copy directory %q after Release = %v, want os.ErrNotExist", copyDir, err)
+	}
 	if snapshot.Active() {
 		t.Fatal("released snapshot is still active")
 	}
