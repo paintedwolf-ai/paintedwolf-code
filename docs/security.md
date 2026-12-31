@@ -128,9 +128,9 @@ Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by hos
 
 ### Denials are legible
 
-Refusals are attributed from structured observations, never command prose. Each names the capability that would admit it; where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list never proves that nothing was refused.
+Refusals are attributed from structured observations, never command prose, and name the capability that would admit them. Where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list never proves that nothing was refused.
 
-Native operations report operating system refusals separately. File permissions and system protection are named only when errno, file flags or mount flags establish the cause. Otherwise the cause stays unknown. Before offering to create a missing path, the host checks the parent with the effective rights of the running process. An approval cannot override the operating system.
+Operating system refusals are reported separately, with a cause only when errno, file flags or mount flags establish it. The host offers to create a missing path only when the running process could. An approval cannot override the operating system.
 
 ### Platform coverage
 
