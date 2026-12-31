@@ -165,6 +165,9 @@ func (w *TreeWriter) openFolder(rel string) error {
 }
 
 func (w *TreeWriter) remove(rel string) error {
+	if !filepath.IsLocal(rel) || filepath.Clean(rel) == "." {
+		return fmt.Errorf("remove %q from copied tree: not an entry below its root", rel)
+	}
 	if err := RemoveAllForceWritable(w.path(rel)); err != nil {
 		return err
 	}
