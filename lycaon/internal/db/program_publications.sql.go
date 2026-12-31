@@ -161,12 +161,18 @@ func (q *Queries) GetProgramPublication(ctx context.Context, arg GetProgramPubli
 const hasPendingFileWrites = `-- name: HasPendingFileWrites :one
 SELECT EXISTS (
     SELECT 1 FROM invocation_program_publication_fallbacks
-    WHERE session_id = ?1 OR chat_session_id = ?1
+    WHERE (session_id = ?1 OR chat_session_id = ?1)
+      AND write_id != ?2
 )
 `
 
-func (q *Queries) HasPendingFileWrites(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, hasPendingFileWrites, sessionID)
+type HasPendingFileWritesParams struct {
+	SessionID    string `json:"session_id"`
+	ExcludeWrite string `json:"exclude_write"`
+}
+
+func (q *Queries) HasPendingFileWrites(ctx context.Context, arg HasPendingFileWritesParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasPendingFileWrites, arg.SessionID, arg.ExcludeWrite)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err

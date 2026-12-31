@@ -54,7 +54,7 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
-	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "out/data.json", URLs: []string{"https://api.example.test/data"}}}}
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "out/data.json", External: true, URLs: []string{"https://api.example.test/data"}}}}
 	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Fatalf("chat custody = %+v", got)
 	}
@@ -67,5 +67,34 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	}
 	if len(repo.committed["chat"]) != 1 {
 		t.Fatalf("shared custody that was not a worker's external write: %+v", repo.committed["chat"])
+	}
+}
+
+func TestWorkerCustodyWithoutAddressIsSharedAsExternal(t *testing.T) {
+	repo := &custodyRepo{
+		sessions: map[string]*api.Session{
+			"chat":   {ID: "chat"},
+			"worker": {ID: "worker", ParentSessionID: "chat"},
+		},
+		committed: map[string][]evidence.ProgramHTTPProvenance{},
+	}
+	m := &Tools{SessionStore: repo, EvidenceStore: repo}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o755); err != nil {
+		testutil.FailErr(t, "create directory", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "out", "anon.json"), []byte("{}"), 0o600); err != nil {
+		testutil.FailErr(t, "write file", err)
+	}
+	args := map[string]any{"response_path": "out/anon.json"}
+	result := `{"status":200,"response_path":"out/anon.json","written":true}`
+
+	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "http_request", args, result); err != nil {
+		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
+	}
+	got := repo.committed["chat"]
+	want := evidence.ProgramHTTPProvenance{Origins: []evidence.FileOrigin{{Path: "out/anon.json", External: true, URLs: []string{}}}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
+		t.Fatalf("chat custody without URL = %+v, want %+v", got, want)
 	}
 }
