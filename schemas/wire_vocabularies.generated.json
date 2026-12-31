@@ -1435,6 +1435,13 @@
         ]
       }
     },
+    "DecisionTransition": {
+      "values": [
+        "opened",
+        "answered",
+        "cleared"
+      ]
+    },
     "DetectionPackRejectCode": {
       "values": [
         "project_unknown_id",
@@ -3921,7 +3928,8 @@
         "approval_withdrawn",
         "results_waiting",
         "result_unsealed",
-        "write_overlap"
+        "write_overlap",
+        "coordination_profile_required"
       ]
     },
     "WorkerState": {
