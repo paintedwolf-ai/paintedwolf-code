@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { ATTENTION_CLASS_LABEL } from "../../attention/attention-model.ts";
 import {
   initialMruIndex,
@@ -73,7 +73,7 @@ export function RecentChatSwitcher(
   };
 
   createEffect(() => props.entries.length, (count) => {
-    if (count === 0 && open()) close();
+    if (count === 0 && untrack(open)) close();
   });
 
   const commit = (at: number) => {
