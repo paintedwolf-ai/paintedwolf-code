@@ -258,8 +258,8 @@ describe("ensureSessionChrome", () => {
         },
       });
 
+      await applySessionBootstrapWithReplay(store, bootstrap, { resumeEvents: false, hydrate: async () => {} });
       expect(() => {
-        await applySessionBootstrapWithReplay(store, bootstrap, { resumeEvents: false, hydrate: async () => {} });
         applySessionBootstrapAuxiliaryChrome(store, bootstrap, bootstrap.session);
       }).not.toThrow();
       expect(store.state.currentSession?.id).toBe("session-aux-err");
