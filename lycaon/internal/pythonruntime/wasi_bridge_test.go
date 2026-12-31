@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -401,7 +402,9 @@ func (o *recordingObserver) RecordOutcome(ctx context.Context, opID string, outc
 	}
 }
 
+// memWorkspaceAdapter is one workspace that several executions may mount at once.
 type memWorkspaceAdapter struct {
+	mu    sync.Mutex
 	files map[string][]byte
 }
 
@@ -413,7 +416,7 @@ func newMemWorkspaceAdapter(files map[string][]byte) *memWorkspaceAdapter {
 	return &memWorkspaceAdapter{files: cp}
 }
 
-func (m *memWorkspaceAdapter) isDir(p string) bool {
+func (m *memWorkspaceAdapter) isDirLocked(p string) bool {
 	if p == "." {
 		return true
 	}
@@ -427,7 +430,9 @@ func (m *memWorkspaceAdapter) isDir(p string) bool {
 }
 
 func (m *memWorkspaceAdapter) Open(_ context.Context, req OpenRequest) (GuestFile, Errno) {
-	if m.isDir(req.Path) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.isDirLocked(req.Path) {
 		return &memGuestFile{name: req.Path, isDir: true}, ErrnoSuccess
 	}
 	data, ok := m.files[req.Path]
@@ -442,7 +447,9 @@ func (m *memWorkspaceAdapter) Open(_ context.Context, req OpenRequest) (GuestFil
 }
 
 func (m *memWorkspaceAdapter) Stat(_ context.Context, p string) (StatInfo, Errno) {
-	if m.isDir(p) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.isDirLocked(p) {
 		return StatInfo{Name: p, IsDir: true, Mode: fs.ModeDir | 0o755, Inode: 1}, ErrnoSuccess
 	}
 	data, ok := m.files[p]
@@ -457,7 +464,9 @@ func (m *memWorkspaceAdapter) Lstat(ctx context.Context, p string) (StatInfo, Er
 }
 
 func (m *memWorkspaceAdapter) ReadDir(_ context.Context, p string) ([]DirEntry, Errno) {
-	if !m.isDir(p) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.isDirLocked(p) {
 		return nil, ErrnoENOENT
 	}
 	seen := make(map[string]DirEntry)
@@ -491,11 +500,15 @@ func (m *memWorkspaceAdapter) ReadDir(_ context.Context, p string) ([]DirEntry, 
 
 func (m *memWorkspaceAdapter) Mkdir(context.Context, string, fs.FileMode) Errno { return ErrnoSuccess }
 func (m *memWorkspaceAdapter) Unlink(_ context.Context, p string) Errno {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.files, p)
 	return ErrnoSuccess
 }
 func (m *memWorkspaceAdapter) Rmdir(context.Context, string) Errno { return ErrnoSuccess }
 func (m *memWorkspaceAdapter) Rename(_ context.Context, oldP, newP string) Errno {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	data, ok := m.files[oldP]
 	if !ok {
 		return ErrnoENOENT
