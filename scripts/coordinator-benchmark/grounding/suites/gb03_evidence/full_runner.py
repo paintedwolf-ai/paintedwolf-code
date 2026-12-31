@@ -26,6 +26,7 @@ import pathlib
 import sys
 from typing import Any, Callable
 from grounding.sidecar_driver import IsolatedSidecarProcess
+from grounding.sidecar_results import evaluate_run_result
 from grounding.suites.gb03_evidence.catalog import (
     GB03_FAMILY_IDS,
     GB03_FIXED_SLOTS,
@@ -374,12 +375,21 @@ def run_gb03_full_sidecar(
         "slots": slots_report,
         "divergences": divergences,
         "observed": (len(slots_report) - len(unavailable_slots)) > 0,
-        "passed": len(divergences) == 0 and (len(slots_report) - len(unavailable_slots)) > 0,
     }
+    summary["passed"], _ = _run_result(summary)
     (out_dir / "gb03-sidecar-summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
     )
     return summary
+
+
+def _run_result(summary: dict[str, Any]) -> tuple[bool, int]:
+    return evaluate_run_result(
+        slot_count=int(summary["executed_slots"]),
+        passed_count=int(summary["passed_slots"]),
+        divergence_count=int(summary["divergence_count"]),
+        unavailable_count=int(summary["unavailable_count"]),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -413,7 +423,8 @@ def main(argv: list[str] | None = None) -> int:
         poll_timeout=args.poll_timeout,
     )
     print(json.dumps({k: v for k, v in summary.items() if k != "slots"}, indent=2, sort_keys=True))
-    return 0 if summary["divergence_count"] == 0 else 1
+    _, exit_code = _run_result(summary)
+    return exit_code
 
 
 if __name__ == "__main__":

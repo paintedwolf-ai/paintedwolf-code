@@ -344,6 +344,11 @@ class TestCF03Families(unittest.TestCase):
                     self.assertEqual(result.exception.code, 2)
                     self.assertIn(message, errors.getvalue())
                     self.assertFalse(out.exists())
+            with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as result:
+                cf03_cli.main(["--engine-bin", "lycaon-dev", "--out-dir", str(out), "--families", "K01", "--k01-count", "0"])
+            self.assertEqual(result.exception.code, 2)
+            self.assertIn("counts must be positive", errors.getvalue())
+            self.assertFalse(out.exists())
 
     def test_cli_binds_families_incidents_and_replay_to_retained_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as scope:

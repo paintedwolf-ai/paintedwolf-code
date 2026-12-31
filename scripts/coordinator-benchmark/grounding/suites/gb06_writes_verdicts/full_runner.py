@@ -16,7 +16,13 @@ import json
 import pathlib
 import sys
 from typing import Any, Mapping, Sequence
-from grounding.sidecar_results import failed_run, slot_divergence, wording_divergence, wording_invariance
+from grounding.sidecar_results import (
+    evaluate_run_result,
+    failed_run,
+    slot_divergence,
+    wording_divergence,
+    wording_invariance,
+)
 from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import IsolatedSidecarProcess
 from .catalog import GB06_FAMILY_IDS
@@ -198,16 +204,26 @@ def run_gb06_full_sidecar(
         "divergence_count": len(divergences_records),
         "wording_invariance_failures": len(invariance_failures),
         "observed": (len(slot_results) - len(unavailable_slots)) > 0,
-        "passed": len(divergences_records) == 0 and (len(slot_results) - len(unavailable_slots)) > 0,
         "decision_045_note": "friction_units and worker_report_refusals are reported side by side and NEVER summed.",
         "run_manifest": manifest_dict,
         "wording_invariance": invariance,
         "slots": slot_results,
     }
+    summary["passed"], _ = _run_result(summary)
     (out_dir / "gb06-sidecar-summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
     )
     return summary
+
+
+def _run_result(summary: Mapping[str, Any]) -> tuple[bool, int]:
+    return evaluate_run_result(
+        slot_count=int(summary["run_count"]),
+        passed_count=int(summary["passed_count"]),
+        divergence_count=int(summary["divergence_count"]),
+        unavailable_count=int(summary["unavailable_count"]),
+        wording_invariance_failures=int(summary["wording_invariance_failures"]),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -240,7 +256,8 @@ def main(argv: list[str] | None = None) -> int:
         trace_friction=not args.no_trace_friction,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["divergence_count"] == 0 else 1
+    _, exit_code = _run_result(summary)
+    return exit_code
 
 
 if __name__ == "__main__":

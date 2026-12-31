@@ -219,6 +219,8 @@ def run_cf03_cli(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if any(getattr(args, f"{family.lower()}_count") <= 0 for family in args.families):
+        parser.error("selected family instance counts must be positive")
     return run_cf03_cli(args)
 
 
