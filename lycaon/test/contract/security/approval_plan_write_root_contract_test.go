@@ -94,15 +94,24 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
 	project, outside := t.TempDir(), "/Users/approval-plan-contract/floor-cache"
-	resultCh := make(chan command.SandboxWriteRootResult, 1)
+	type authResult struct {
+		result command.SandboxWriteRootResult
+		err    error
+	}
+	resultCh := make(chan authResult, 1)
 	go func() {
-		result, _ := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
+		result, err := broker.Authorize(context.Background(), command.SandboxWriteRootAsk{
 			SessionID: "session-floor", ProjectDir: project, ToolCallID: "floor-call", Command: "build",
 			ProposedWriteRoot: outside,
 		})
-		resultCh <- result
+		resultCh <- authResult{result: result, err: err}
 	}()
-	event := <-events
+	var event api.CheckpointEvent
+	select {
+	case event = <-events:
+	case got := <-resultCh:
+		t.Fatalf("Authorize returned before raising a card: result=%+v err=%v", got.result, got.err)
+	}
 	if event.ToolApproval == nil || len(event.ToolApproval.Plan.Options) == 0 {
 		t.Fatalf("floor card missing options: %+v", event.ToolApproval)
 	}
