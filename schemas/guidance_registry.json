@@ -1093,10 +1093,10 @@
       "summary": "find walk root {{ paintedwolf.path }} does not exist."
     },
     "FZF_HISTORY_REFUSED": {
-      "branch_instruction": "Run fzf without history persistence or request history approval",
+      "branch_instruction": "Run fzf without `--history` or choose a different history file path",
       "category": "recoverable",
       "emit": "guard:fzf_history_refused",
-      "summary": "`{{ tool }}()` refused fzf history file access because history persistence was not granted."
+      "summary": "`{{ tool }}()` refused fzf history file access."
     },
     "FZF_TERMINAL_REQUIRED": {
       "branch_instruction": "Use `fzf -f QUERY` for non-interactive command execution",
