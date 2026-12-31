@@ -349,18 +349,18 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 	if _, err := resolveReach(parent); err != nil {
 		return nil, err
 	}
-	if tc.Host.BindRecordReadersForReach != nil {
-		var readers recordrelations.Readers
-		if tc.Host.RecordReaders != nil {
-			readers = *tc.Host.RecordReaders
-		}
-		tc.Host.BindRecordReadersForReach(&reach, &readers)
-		tc.Host.RecordReaders = &readers
-	}
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
-	return workspace.BindRecords(base, resolveReach, func(entry workspace.Entry) *recordrelations.Readers {
+	return workspace.BindRecords(base, resolveReach, func(entry workspace.Entry, reach *recordrelations.Reach) *recordrelations.Readers {
 		if entry.Records() {
-			return tc.Host.RecordReaders
+			if tc.Host.BindRecordReadersForReach == nil {
+				return tc.Host.RecordReaders
+			}
+			var readers recordrelations.Readers
+			if tc.Host.RecordReaders != nil {
+				readers = *tc.Host.RecordReaders
+			}
+			tc.Host.BindRecordReadersForReach(reach, &readers)
+			return &readers
 		}
 		if tc.Host.RootRecordReaders == nil || entry.RootID() == "" {
 			return nil
