@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -20,9 +21,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -184,11 +187,16 @@ type inputDraft struct {
 	tools.EditorDocuments
 	dir   string
 	texts []string
+	// held keeps the document from being saved.
+	held bool
 }
 
 func (d *inputDraft) SaveForAgentLaunch(ctx context.Context, _ string, _ sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	if len(d.texts) == 0 {
 		return tools.EditorLaunchSave{}, nil
+	}
+	if d.held {
+		return tools.EditorLaunchSave{Unsaved: []tools.EditorUnsavedDocument{{RootID: "r1", Path: "input.txt"}}}, nil
 	}
 	err := os.WriteFile(filepath.Join(d.dir, "input.txt"), []byte(d.texts[0]), 0o644)
 	d.texts = d.texts[1:]
@@ -202,8 +210,11 @@ func (d *inputDraft) OpenDocument(context.Context, string, sourcebranch.ID, stri
 	return tools.EditorDocumentText{}, false, nil
 }
 
-func (d *inputDraft) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
-	return nil
+func (d *inputDraft) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _, _ string, _ bool, visit func(tools.EditorDocumentState) error) error {
+	if len(d.texts) == 0 {
+		return nil
+	}
+	return visit(tools.EditorDocumentState{ID: "input", RootID: "r1", Path: "input.txt", Revision: 1})
 }
 
 func (d *inputDraft) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
@@ -262,6 +273,70 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 			}
 			if run := f.out.SourceRun; run == nil || !run.IsCheck || run.Verdict != tc.verdict || run.ExitCode != tc.exitCode || run.SourceRevision != after || run.SourceRootDigest != root {
 				t.Fatalf("evidence=%+v, want %s for %q at %q", run, tc.verdict, after, root)
+			}
+		})
+	}
+}
+
+// A check saves open drafts before its first command runs, and only where the
+// caller may change files. It proves nothing about the saved files when it may
+// have read text that is not in them.
+func TestCheckSavesDraftsOnlyWhenItRunsAndMayChangeFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, disk, verdict                 string
+		ask, readOnly, held, refused, typed bool
+	}{
+		{name: "ordinary", disk: "draft\n", verdict: api.SourceVerdictPassed},
+		{name: "draft that cannot be saved", held: true, disk: "saved\n", verdict: api.SourceVerdictPassed},
+		{name: "typed during the check", typed: true, disk: "draft\n", verdict: api.SourceVerdictPassed},
+		{name: "refused", refused: true, disk: "saved\n", verdict: api.SourceVerdictUnverifiable},
+		{name: "Ask mode", ask: true, readOnly: true, disk: "saved\n", verdict: api.SourceVerdictPassed},
+		{name: "read-only caller", readOnly: true, disk: "saved\n", verdict: api.SourceVerdictPassed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			drafts := &inputDraft{held: tc.held}
+			f := &checkFixture{out: &tools.ToolInvocationOut{}, Fixture: programtest.New(t, programtest.Options{Natives: func(string) map[string]command.NativeOperation {
+				op := firstLineOperation()
+				prepare := op.Prepare
+				op.Prepare = func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+					if tc.refused {
+						return command.NativePrepared{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"reason": "refused"})
+					}
+					prepared, err := prepare(ctx, paths, dispatch, request)
+					prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+						if tc.typed {
+							drafts.texts = []string{"typed\n"}
+						}
+						return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+					}
+					return prepared, err
+				}
+				return map[string]command.NativeOperation{"head": op}
+			}})}
+			ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+			drafts.dir, drafts.texts = f.Dir, []string{"draft\n"}
+			input := filepath.Join(f.Dir, "input.txt")
+			testutil.FailErr(t, "write input", os.WriteFile(input, []byte("saved\n"), 0o644))
+			f.Configure = func(call *tools.ToolContext) {
+				call.Effects.Out = f.out
+				call.Source.EditorDocuments, call.Source.Observations = drafts, ledger.Inventory
+				call.Source.AskMode, call.Source.ReadOnly = tc.ask, tc.readOnly
+			}
+			result := f.check(t, "head | verify")
+			disk, err := os.ReadFile(input)
+			testutil.FailErr(t, "read input", err)
+			if string(disk) != tc.disk || result.Outcome != tc.verdict {
+				t.Errorf("file %q, result %+v", disk, result)
+			}
+			version := ""
+			if tc.name == "ordinary" {
+				version, _ = sourceledger.SettledVerificationState(t.Context(), ledger.Inventory, f.Dir)
+			}
+			if run := f.out.SourceRun; run == nil || run.SourceRevision != version {
+				t.Errorf("run %+v, want version %q", run, version)
+			}
+			if result.Verification == nil || result.Verification.SourceChanged {
+				t.Errorf("verification %+v", result.Verification)
 			}
 		})
 	}

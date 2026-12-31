@@ -117,14 +117,14 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	defer unblock()
 	results := make([]stageResult, len(stages))
-	ended := f.judgeStages(ctx, stages, frames, pipes, results)
+	ended, readings := f.judgeStages(ctx, stages, frames, pipes, results)
 	var wg sync.WaitGroup
 	for i := range stages {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			defer frames[i].wait.finish()
-			results[i] = frames[i].stage(pctx, stages[i])
+			results[i] = frames[i].stage(judgedContext(pctx, readings[i]), stages[i])
 			if i < len(pipes) {
 				_ = pipes[i].CloseProducer(results[i].incomplete())
 			}
@@ -143,11 +143,12 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 
 // judgeStages gives each stage of a program with checks its own record of
 // unhandled failures and the stages before it, and reads the source for a check
-// that judges them. The channels it returns close as the stages end; it returns
-// nil for a program without checks.
-func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Statement, frames []*frame, pipes []*BytePipe, results []stageResult) []chan struct{} {
+// that judges them. The channels it returns close as the stages end; they are nil
+// for a program without checks. The readings are those of the judged stages.
+func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Statement, frames []*frame, pipes []*BytePipe, results []stageResult) ([]chan struct{}, []SourceReading) {
+	readings := make([]SourceReading, len(stages))
 	if len(f.e.ports.Checks.All()) == 0 {
-		return nil
+		return nil, readings
 	}
 	enclosing := f.check
 	if f.failureHandled {
@@ -160,6 +161,9 @@ func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Stateme
 		upstream.judged, upstream.directory = true, f.state.directory
 		upstream.moved, upstream.altered = f.started()
 		upstream.reading = checks.read(ctx)
+		for i := range judged {
+			readings[i] = upstream.reading
+		}
 	}
 	ended, scopes := make([]chan struct{}, len(frames)), make([]*checkScope, len(frames))
 	for i, stage := range frames {
@@ -172,7 +176,7 @@ func (f *frame) judgeStages(ctx context.Context, stages []commandsurface.Stateme
 			stage.upstream = &before
 		}
 	}
-	return ended
+	return ended, readings
 }
 
 // stageOutcomes states what consecutive stages of a pipeline produced and the

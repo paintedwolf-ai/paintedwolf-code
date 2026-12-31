@@ -291,6 +291,7 @@ func (v verifyCommand) runText(ctx context.Context, run *childRun, judged *Check
 	g.io = descriptorFrame{streams: f.io.streams, wait: f.io.wait}
 	g.io.setStdin(NullInput())
 	g.io.setWriter(1, judged.output(f.io.streams.Output))
+	ctx = judgedContext(ctx, judged.Reading)
 	_, err = g.sourceText(ctx, run, s, checkUnit(judged.Check.Text), judged.Check.Text, CheckCommand)
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
 		err = trapErr

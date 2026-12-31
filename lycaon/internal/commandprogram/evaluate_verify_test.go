@@ -208,6 +208,8 @@ func TestEachCheckReadsTheSourceAroundWhatItJudges(t *testing.T) {
 
 type endMark struct{ f *evalFixture }
 
+func (m endMark) Judged(ctx context.Context) context.Context { return ctx }
+
 func (m endMark) End(context.Context) { m.f.stdout.WriteString(">") }
 
 func TestCheckStoppedWithItsProgramPassesNothing(t *testing.T) {
