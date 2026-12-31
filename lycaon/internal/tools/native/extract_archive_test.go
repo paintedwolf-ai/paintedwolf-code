@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func extractTestBoundary(t *testing.T) *sandbox.Boundary {
@@ -299,10 +298,10 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 	for _, tc := range []struct {
 		suffix  string
 		write   func(*testing.T, string, map[string]string)
-		extract func(extractSink, projectpaths.Resolved, *extractBudget, entryGuard) error
+		extract func(extractSink, fseffect.Location, *extractBudget, entryGuard) error
 	}{
 		{".zip", writeTestZip, extractZipFile},
-		{".tar.gz", writeTestTarGz, func(s extractSink, l projectpaths.Resolved, b *extractBudget, g entryGuard) error {
+		{".tar.gz", writeTestTarGz, func(s extractSink, l fseffect.Location, b *extractBudget, g entryGuard) error {
 			return extractTarFile(s, l, "tar.gz", b, g)
 		}},
 	} {
