@@ -253,7 +253,7 @@ func csharpRecoverSourceTopLevelTypeDeclarationFromRange(source []byte, start, e
 	named := symbolIsNamed(lang, declSym)
 	decl := newParentNodeInArena(arena, declSym, named, buf, nil, 0)
 	extendNodeEndTo(decl, end, source)
-	decl.setHasError(false)
+	decl.setHasError(declarationList != nil && declarationList.hasError())
 	return decl, true
 }
 
@@ -580,6 +580,9 @@ func csharpRecoverClassMemberDeclarationFromRange(source []byte, start, end uint
 	return member, true
 }
 
+// csharpBuildSourceDeclarationListNode builds the body between two braces from its recovered
+// members. The body keeps an error mark when a member carries one or source between the braces is
+// in no member, so whatever recovery skipped stays visible to HasError.
 func csharpBuildSourceDeclarationListNode(source []byte, openBrace, closeBrace uint32, members []*Node, lang *Language, arena *nodeArena) (*Node, bool) {
 	if lang == nil || arena == nil || openBrace >= closeBrace || int(closeBrace) >= len(source) {
 		return nil, false
@@ -603,7 +606,9 @@ func csharpBuildSourceDeclarationListNode(source []byte, openBrace, closeBrace u
 	buf := arena.allocNodeSlice(len(children))
 	copy(buf, children)
 	named := symbolIsNamed(lang, sym)
-	return newParentNodeInArena(arena, sym, named, buf, nil, 0), true
+	list := newParentNodeInArena(arena, sym, named, buf, nil, 0)
+	clearHasErrorIfRangeCovered(list, source, openBrace, closeBrace+1)
+	return list, true
 }
 
 func csharpRecoverNonEmptyTypeDeclarationFromError(n *Node, source []byte, p *Parser, lang *Language, arena *nodeArena, lenient bool) (*Node, bool) {
@@ -675,33 +680,14 @@ func csharpBuildRecoveredTypeDeclarationWithBodyFromChildren(children []*Node, i
 	if closeBrace < 0 || closeBrace <= openBrace {
 		return nil, false
 	}
-	openTok, ok := csharpBuildLeafNodeByName(arena, source, lang, "{", uint32(openBrace), uint32(openBrace+1))
-	if !ok {
-		return nil, false
-	}
-	closeTok, ok := csharpBuildLeafNodeByName(arena, source, lang, "}", uint32(closeBrace), uint32(closeBrace+1))
-	if !ok {
-		return nil, false
-	}
 	members, ok := csharpRecoverTypeDeclarationBodyMembers(children, initNode, source, p, lang, arena, uint32(openBrace), uint32(closeBrace), lenient)
 	if !ok || len(members) == 0 {
 		return nil, false
 	}
-	bodyChildren := make([]*Node, 0, len(members)+2)
-	bodyChildren = append(bodyChildren, openTok)
-	bodyChildren = append(bodyChildren, members...)
-	bodyChildren = append(bodyChildren, closeTok)
-	declListSym, ok := symbolByName(lang, "declaration_list")
+	declList, ok := csharpBuildSourceDeclarationListNode(source, uint32(openBrace), uint32(closeBrace), members, lang, arena)
 	if !ok {
 		return nil, false
 	}
-	declListNamed := symbolIsNamed(lang, declListSym)
-	if arena != nil {
-		buf := arena.allocNodeSlice(len(bodyChildren))
-		copy(buf, bodyChildren)
-		bodyChildren = buf
-	}
-	declList := newParentNodeInArena(arena, declListSym, declListNamed, bodyChildren, nil, 0)
 	declSym, ok := symbolByName(lang, declName)
 	if !ok {
 		return nil, false
@@ -720,7 +706,7 @@ func csharpBuildRecoveredTypeDeclarationWithBodyFromChildren(children []*Node, i
 		declChildren = buf
 	}
 	recovered := newParentNodeInArena(arena, declSym, declNamed, declChildren, nil, 0)
-	recovered.setHasError(false)
+	recovered.setHasError(declList.hasError())
 	extendNodeEndTo(recovered, uint32(closeBrace+1), source)
 	return recovered, true
 }

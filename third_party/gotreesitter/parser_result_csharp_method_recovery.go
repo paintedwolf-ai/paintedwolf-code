@@ -145,7 +145,6 @@ func csharpRecoverSourceTypeDeclarationLenient(source []byte, start, end uint32,
 	if !csharpReplaceDeclarationList(shell, lang, declList) {
 		return nil, false
 	}
-	clearHasErrorIfRangeCovered(declList, source, uint32(openBrace), uint32(closeBrace+1))
 	clearHasErrorIfRangeCovered(shell, source, start, uint32(closeBrace+1))
 	extendNodeEndTo(shell, uint32(closeBrace+1), source)
 	recomputeNodePointsFromBytes(shell, source)
