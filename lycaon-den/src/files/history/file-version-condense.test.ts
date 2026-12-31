@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { foldedRanges } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, it, vi } from "vitest";
 import { Chunk } from "@codemirror/merge";
@@ -15,6 +16,9 @@ it("folds context using the existing comparison without running another diff",()
  const build=vi.spyOn(Chunk,'build');
  expect(condensedVersionLineRanges(view.state)).toEqual([{fromLine:0,toLine:37},{fromLine:44,toLine:81}]);
  expect(foldCondensedContext(view)).toBe(true);
+ const folded:number[][]=[];
+ foldedRanges(view.state).between(0,view.state.doc.length,(from,to)=>{folded.push([view.state.doc.lineAt(from).number,view.state.doc.lineAt(to).number]);});
+ expect(folded).toEqual([[1,37],[45,81]]);
  expect(build).not.toHaveBeenCalled();
 });
 it("does not fold identical files or short unchanged runs",()=>{
