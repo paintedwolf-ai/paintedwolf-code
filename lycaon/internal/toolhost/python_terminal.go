@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"errors"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
