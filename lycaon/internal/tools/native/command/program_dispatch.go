@@ -143,7 +143,7 @@ func (s *dispatchShared) note(operation toolcontract.BoundOperation, cause error
 	cause = toolrejection.Restate(cause, enrichProgramReject(reject, operation.Command(), operation.Invocation().Span))
 	if record {
 		s.mu.Lock()
-		if s.rejected == nil {
+		if s.rejected == nil || operation.Invocation().Span.StartByte < s.rejected.operation.Invocation().Span.StartByte {
 			s.rejected = &nativeRejection{operation: operation, cause: cause}
 		}
 		s.mu.Unlock()
