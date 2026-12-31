@@ -40,7 +40,7 @@ func (m *Feedback) TryResolveUserFeedback(ctx context.Context, sessionID, messag
 		return nil
 	}
 	if phaseID, ok := runstate.PendingFeedbackPhase(vars); ok {
-		_, err = m.resolveUserFeedback(ctx, authorPersonID, sessionID, active.ID, phaseID, strings.TrimSpace(message))
+		_, err = m.resolveUserFeedback(ctx, authorPersonID, sessionID, active.ID, phaseID, strings.TrimSpace(message), requestSequenceFromVars(vars))
 		return err
 	}
 	key, _, ok := runstate.PendingDecisionPhase(vars)
@@ -93,12 +93,19 @@ func (m *Feedback) ResolveUserFeedback(ctx context.Context, sessionID, runID, ph
 	if err != nil {
 		return nil, err
 	}
-	return m.resolveUserFeedback(ctx, answerer.ID, sessionID, runID, phaseID, response)
+	return m.resolveUserFeedback(ctx, answerer.ID, sessionID, runID, phaseID, response, 0)
 }
-func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionID, runID, phaseID, response string) (*api.WorkflowRun, error) {
+func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionID, runID, phaseID, response string, expectedRequestSeq int) (*api.WorkflowRun, error) {
 	response = strings.TrimSpace(response)
 	if response == "" {
 		return nil, runstate.ErrFeedbackEmptyResponse
+	}
+	if phaseID == runstate.WorkflowRequestFeedbackID && expectedRequestSeq <= 0 {
+		beforeVars, err := m.Runs.GetScaffoldVars(ctx, runID)
+		if err != nil {
+			return nil, err
+		}
+		expectedRequestSeq = requestSequenceFromVars(beforeVars)
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -121,7 +128,7 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 		return nil, err
 	}
 	if phaseID == runstate.WorkflowRequestFeedbackID && manifest.Request != nil {
-		return m.Requests.ResolveWorkflowRequest(ctx, answererID, sessionID, run, manifest, response)
+		return m.Requests.ResolveWorkflowRequest(ctx, answererID, sessionID, run, manifest, response, expectedRequestSeq)
 	}
 	// Declared intake is keyed by question while the request uses the phase ID.
 	if def, ok := manifest.PhaseByID(phaseID); ok && len(def.Intake) > 0 {

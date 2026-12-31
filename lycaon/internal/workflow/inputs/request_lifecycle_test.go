@@ -121,7 +121,7 @@ func TestTerminalInitialPhaseWaitsForRequiredRequest(t *testing.T) {
 		t.Fatalf("status before answer = %q want running", run.Status)
 	}
 
-	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "finish it")
+	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "finish it", 1)
 	testutil.FailErr(t, "resolveWorkflowRequest", err)
 	if run.Status != api.WorkflowRunStatusComplete {
 		t.Fatalf("status after answer = %q want complete", run.Status)
@@ -158,7 +158,7 @@ func TestRequiredRequestPrecedesInitialPhaseFeedback(t *testing.T) {
 		t.Fatal("initial phase feedback opened before the workflow request was answered")
 	}
 
-	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "review the API")
+	run, err = mgr.Requests.ResolveWorkflowRequest(t.Context(), testutil.HostOwner().ID, run.SessionID, run, manifest, "review the API", 1)
 	testutil.FailErr(t, "resolveWorkflowRequest", err)
 	vars, err = mgr.Store.Runs.GetScaffoldVars(t.Context(), run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after answer", err)

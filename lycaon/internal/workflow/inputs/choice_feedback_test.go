@@ -319,12 +319,8 @@ func TestChatAnswerWithoutRevisionStillResolves(t *testing.T) {
 	}
 }
 
-func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing.T) {
-	mgr, store, _, _ := testManager(t)
-	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
-	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
-	mgr.SetConditionRegistry(reg)
-	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+func requestRaceManifest() workflowdef.Manifest {
+	return workflowdef.FinalizeManifest(workflowdef.Manifest{
 		ID:      "request-race-flow",
 		Version: "1.0.0",
 		Request: &workflowdef.ManifestRequest{
@@ -335,6 +331,14 @@ func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing
 			{ID: "work", CompleteWhen: "orchestration_complete"},
 		},
 	})
+}
+
+func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := requestRaceManifest()
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"request-race-flow@1.0.0": manifest})
 	ctx := workflowCaller(t, store)
 	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
@@ -344,7 +348,7 @@ func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing
 	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
 	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
 
-	// Between reading the run and locking Vars.Stamp, request 1 is answered and request 2 opens.
+	// Between reading the pending sequence and locking Vars.Stamp, request 1 is answered and request 2 opens.
 	origRuns := mgr.Feedback.Runs
 	advanced := false
 	mgr.Feedback.Runs = &interceptRunsRepo{
@@ -365,15 +369,146 @@ func TestResolveWorkflowRequestRefusesStaleSequenceBetweenReadAndLock(t *testing
 		},
 	}
 
-	// An answer to request 1 (without expected revision) must not be stored onto request 2.
+	// An answer to request 1 must not be stored onto request 2.
 	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "stale answer for seq 1")
-	if !errors.Is(err, runstate.ErrRevisionConflict) && !errors.Is(err, runstate.ErrFeedbackNotPending) {
-		t.Fatalf("ResolveUserFeedback for superseded request err = %v, want ErrRevisionConflict or ErrFeedbackNotPending", err)
+	if !errors.Is(err, runstate.ErrFeedbackNotPending) {
+		t.Fatalf("ResolveUserFeedback for superseded request err = %v, want ErrFeedbackNotPending", err)
 	}
 	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars after stale request answer", err)
 	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
 	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusPending {
 		t.Fatalf("request state after refused stale answer = %+v (ok=%v), want pending sequence 2", stateAfter, ok)
+	}
+}
+
+func TestResolveWorkflowRequestAcceptsUnrelatedWriteBetweenReadAndLock(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := requestRaceManifest()
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"request-race-flow@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	// Open request sequence 1.
+	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
+	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+
+	// Store an unrelated host var between reading the run and locking Vars.Stamp.
+	origRuns := mgr.Feedback.Runs
+	wroteUnrelated := false
+	mgr.Feedback.Runs = &interceptRunsRepo{
+		RunsRepository: origRuns,
+		afterGet: func() {
+			if wroteUnrelated {
+				return
+			}
+			wroteUnrelated = true
+			_, stampErr := mgr.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+				return runstate.SetHostVar(vars, "unrelated.marker", "written"), true, nil
+			})
+			testutil.FailErr(t, "stamp unrelated host var", stampErr)
+		},
+	}
+
+	// Same request sequence is still pending, so the answer must succeed.
+	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "answer for seq 1")
+	testutil.FailErr(t, "ResolveUserFeedback after unrelated write", err)
+	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars after accepted answer", err)
+	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
+	if !ok || stateAfter.Sequence != 1 || stateAfter.Status != runstate.RequestStatusResolved || stateAfter.Text != "answer for seq 1" {
+		t.Fatalf("request state after accepted answer = %+v (ok=%v), want resolved seq 1", stateAfter, ok)
+	}
+}
+
+type failingVarsRunsRepo struct {
+	runstate.RunsRepository
+	varsErr error
+}
+
+func (r *failingVarsRunsRepo) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, r.varsErr
+}
+
+func TestResolveWorkflowRequestReturnsGetScaffoldVarsError(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := requestRaceManifest()
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"request-race-flow@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
+	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+
+	origRuns := mgr.Feedback.Runs
+	wantErr := errors.New("scaffold vars unavailable")
+	mgr.Feedback.Runs = &failingVarsRunsRepo{RunsRepository: origRuns, varsErr: wantErr}
+
+	_, err = mgr.Feedback.ResolveUserFeedback(ctx, "sess-1", run.ID, runstate.WorkflowRequestFeedbackID, "answer for seq 1")
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("ResolveUserFeedback err = %v, want %v", err, wantErr)
+	}
+	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars after error", err)
+	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
+	if !ok || stateAfter.Sequence != 1 || stateAfter.Status != runstate.RequestStatusPending {
+		t.Fatalf("request state after GetScaffoldVars error = %+v (ok=%v), want pending seq 1", stateAfter, ok)
+	}
+}
+
+func TestTryResolveUserFeedbackRefusesStaleSequenceBetweenReadAndLock(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := requestRaceManifest()
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"request-race-flow@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "request-race-flow", "1.0.0")
+	testutil.FailErr(t, "startRun", err)
+
+	// Open request sequence 1.
+	_, _, _, err = mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
+	testutil.FailErr(t, "PrepareUserRequest seq 1", err)
+
+	// Also verify ResolveWorkflowRequest refuses non-positive expectedSequence directly.
+	if _, err := mgr.Requests.ResolveWorkflowRequest(ctx, testutil.HostOwner().ID, "sess-1", run, manifest, "bad seq", 0); !errors.Is(err, runstate.ErrFeedbackNotPending) {
+		t.Fatalf("ResolveWorkflowRequest(seq=0) err = %v, want ErrFeedbackNotPending", err)
+	}
+
+	// Between TryResolveUserFeedback's vars read and Vars.Stamp lock, advance to sequence 2.
+	origRuns := mgr.Feedback.Runs
+	advanced := false
+	mgr.Feedback.Runs = &interceptRunsRepo{
+		RunsRepository: origRuns,
+		afterGet: func() {
+			if advanced {
+				return
+			}
+			advanced = true
+			_, resolveErr := mgr.Requests.ResolveWorkflowRequest(ctx, testutil.HostOwner().ID, "sess-1", run, manifest, "answer for seq 1", 1)
+			testutil.FailErr(t, "concurrent resolve seq 1", resolveErr)
+			_, _, _, prepErr := mgr.Requests.PrepareUserRequest(ctx, "sess-1", "")
+			testutil.FailErr(t, "concurrent open seq 2", prepErr)
+		},
+	}
+
+	err = mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "chat-msg-stale", testutil.HostOwner().ID, "stale chat reply for seq 1")
+	if !errors.Is(err, runstate.ErrFeedbackNotPending) {
+		t.Fatalf("TryResolveUserFeedback stale sequence err = %v, want ErrFeedbackNotPending", err)
+	}
+	varsAfter, err := origRuns.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "GetScaffoldVars after refused chat reply", err)
+	stateAfter, ok := runstate.RequestStateFromVars(varsAfter)
+	if !ok || stateAfter.Sequence != 2 || stateAfter.Status != runstate.RequestStatusPending {
+		t.Fatalf("request state after refused chat reply = %+v (ok=%v), want pending seq 2", stateAfter, ok)
 	}
 }
