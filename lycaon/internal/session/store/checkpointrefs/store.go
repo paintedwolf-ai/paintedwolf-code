@@ -50,11 +50,19 @@ func (s *Store) PutCheckpoint(ctx context.Context, root, priorRoot, session, anc
 	if pruned != "" {
 		return fmt.Errorf("checkpoint was pruned")
 	}
-	count, err := q.PutCheckpointAnchor(ctx, db.PutCheckpointAnchorParams{
-		SessionID: session, AnchorID: anchor, RootKey: root, PriorRootKey: priorRoot, SealedAt: sealed, ManifestJson: manifest,
+	count, err := q.UpdateCheckpointAnchor(ctx, db.UpdateCheckpointAnchorParams{
+		SessionID: session, AnchorID: anchor, RootKey: root, PriorRootKey: priorRoot, ManifestJson: manifest,
 	})
 	if err != nil {
 		return err
+	}
+	if count == 0 {
+		count, err = q.PutCheckpointAnchor(ctx, db.PutCheckpointAnchorParams{
+			SessionID: session, AnchorID: anchor, RootKey: root, SealedAt: sealed, ManifestJson: manifest,
+		})
+		if err != nil {
+			return err
+		}
 	}
 	if count == 0 {
 		return fmt.Errorf("checkpoint session is missing or belongs to another root")
