@@ -101,9 +101,9 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 		var waitDone <-chan struct{}
 		if existing, ok := m.stores[key]; ok && existing != nil {
 			existing.mu.Lock()
-			retiring := existing.retiring
-			retired := existing.retired
-			retireDone := existing.retireDone
+			retiring := existing.retire.inProgress
+			retired := existing.retire.retired
+			retireDone := existing.retire.done
 			existing.mu.Unlock()
 			if retiring {
 				waitDone = retireDone
@@ -146,9 +146,9 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 			}
 			if existing, ok := m.stores[key]; ok && existing != nil {
 				existing.mu.Lock()
-				retiring := existing.retiring
-				retired := existing.retired
-				retireDone := existing.retireDone
+				retiring := existing.retire.inProgress
+				retired := existing.retire.retired
+				retireDone := existing.retire.done
 				existing.mu.Unlock()
 				if retiring {
 					retryWait = retireDone
@@ -362,22 +362,22 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 			continue
 		}
 		s.mu.Lock()
-		if s.retiring {
-			if unlinkFiles && !s.retireUnlinked {
-				s.retireUnlink = true
+		if s.retire.inProgress {
+			if unlinkFiles && !s.retire.unlinked {
+				s.retire.unlink = true
 			}
-			if s.retireDone != nil {
-				waitRetiring = append(waitRetiring, waitingEntry{key: key, done: s.retireDone, store: s})
+			if s.retire.done != nil {
+				waitRetiring = append(waitRetiring, waitingEntry{key: key, done: s.retire.done, store: s})
 			}
 			s.mu.Unlock()
 			continue
 		}
-		s.retired = true
-		s.retiring = true
+		s.retire.retired = true
+		s.retire.inProgress = true
 		s.coverage = nil
-		s.retireUnlink = unlinkFiles && !s.retireUnlinked
-		s.retireErr = nil
-		s.retireDone = make(chan struct{})
+		s.retire.unlink = unlinkFiles && !s.retire.unlinked
+		s.retire.err = nil
+		s.retire.done = make(chan struct{})
 		if s.warming && s.warmCancel != nil {
 			s.warmCancel()
 			pending = append(pending, s.warmDone)
@@ -396,7 +396,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		var storeErr error
 		for {
 			e.store.mu.Lock()
-			doUnlink := e.store.retireUnlink && !e.store.retireUnlinked
+			doUnlink := e.store.retire.unlink && !e.store.retire.unlinked
 			e.store.mu.Unlock()
 			if doUnlink {
 				var unlinkErrs []error
@@ -407,22 +407,22 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 				}
 				storeErr = errors.Join(unlinkErrs...)
 				e.store.mu.Lock()
-				e.store.retireUnlinked = true
+				e.store.retire.unlinked = true
 				e.store.mu.Unlock()
 			}
 
 			m.mu.Lock()
 			e.store.mu.Lock()
-			if e.store.retireUnlink && !e.store.retireUnlinked {
+			if e.store.retire.unlink && !e.store.retire.unlinked {
 				e.store.mu.Unlock()
 				m.mu.Unlock()
 				continue
 			}
-			e.store.retireErr = storeErr
-			e.store.retiring = false
-			e.store.retireUnlink = false
-			done := e.store.retireDone
-			e.store.retireDone = nil
+			e.store.retire.err = storeErr
+			e.store.retire.inProgress = false
+			e.store.retire.unlink = false
+			done := e.store.retire.done
+			e.store.retire.done = nil
 			e.store.mu.Unlock()
 			if !keepRegistered && m.stores[e.key] == e.store {
 				delete(m.stores, e.key)
@@ -441,7 +441,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		<-w.done
 		if unlinkFiles {
 			w.store.mu.Lock()
-			err := w.store.retireErr
+			err := w.store.retire.err
 			w.store.mu.Unlock()
 			if err != nil {
 				errs = append(errs, err)
@@ -450,7 +450,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, s
 		if !keepRegistered {
 			m.mu.Lock()
 			w.store.mu.Lock()
-			if w.store.retired && !w.store.retiring && m.stores[w.key] == w.store {
+			if w.store.retire.retired && !w.store.retire.inProgress && m.stores[w.key] == w.store {
 				delete(m.stores, w.key)
 			}
 			w.store.mu.Unlock()
@@ -505,12 +505,21 @@ func (m *Manager) ForgetRetired(projectID, rootPath string) {
 			continue
 		}
 		s.mu.Lock()
-		forget := s.retired && !s.retiring
+		forget := s.retire.retired && !s.retire.inProgress
 		s.mu.Unlock()
 		if forget {
 			delete(m.stores, key)
 		}
 	}
+}
+
+type storeRetireState struct {
+	retired    bool
+	inProgress bool
+	unlink     bool
+	unlinked   bool
+	err        error
+	done       chan struct{}
 }
 
 // Store owns one root's derived SQLite declaration inventory and coalesces
@@ -544,12 +553,7 @@ type Store struct {
 	genSeq atomic.Uint64
 
 	mu              sync.Mutex
-	retired         bool
-	retiring        bool
-	retireUnlink    bool
-	retireUnlinked  bool
-	retireErr       error
-	retireDone      chan struct{}
+	retire          storeRetireState
 	touched         time.Time
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
@@ -570,7 +574,7 @@ func (s *Store) File() string { return s.file }
 // IsRetired reports whether the store has been retired.
 func (s *Store) IsRetired() bool {
 	s.mu.Lock()
-	retired := s.retired
+	retired := s.retire.retired
 	s.mu.Unlock()
 	return retired
 }

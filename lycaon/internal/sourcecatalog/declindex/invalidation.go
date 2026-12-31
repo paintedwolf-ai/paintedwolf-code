@@ -222,7 +222,7 @@ func (s *Store) recordCoverage(ws coverageSnapshot) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+	if s.retire.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
 		return
 	}
 	s.coverageID++
@@ -235,7 +235,7 @@ func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ws := s.coverage
-	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
+	if s.retire.retired || ws == nil || !proof.valid() || ws.proof != proof ||
 		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
 		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
 		return 0, 0, nil, false
@@ -247,7 +247,7 @@ func (s *Store) updateCoverageOwed(snapshotID, verifiedSeq, newRevision uint64, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ws := s.coverage
-	if s.retired || ws == nil || ws.id != snapshotID || ws.verifiedSeq != verifiedSeq || s.hasDirtyAfterLocked(verifiedSeq) {
+	if s.retire.retired || ws == nil || ws.id != snapshotID || ws.verifiedSeq != verifiedSeq || s.hasDirtyAfterLocked(verifiedSeq) {
 		return
 	}
 	if newRevision > ws.revision {

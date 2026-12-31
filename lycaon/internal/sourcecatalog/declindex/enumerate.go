@@ -42,7 +42,7 @@ func (m *Manager) Warm(
 		return
 	}
 	store.mu.Lock()
-	if store.retired || store.warming {
+	if store.retire.retired || store.warming {
 		store.mu.Unlock()
 		return
 	}
