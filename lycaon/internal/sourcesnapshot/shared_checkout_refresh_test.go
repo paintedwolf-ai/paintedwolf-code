@@ -349,3 +349,52 @@ func lookupRootEntry(t *testing.T, store *Store, snapshot Snapshot, rootPath, re
 	}
 	return found
 }
+
+func TestJoinedConsumerRejectsStaleCompletedCapture(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	coverControlledRoots(t, root)
+	writeSource(t, root, "a.go", "package a // v1\n")
+
+	req := Request{Roots: []Root{{Path: root}}, Verify: VerifyStat}
+	started, release := make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+
+	var first atomic.Bool
+	store.onSurvey = func(string) {
+		if first.CompareAndSwap(false, true) {
+			close(started)
+			<-release
+		}
+	}
+
+	var wg sync.WaitGroup
+	var snap1, snap2 Snapshot
+	var err1, err2 error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		snap1, err1 = store.Ensure(t.Context(), req)
+	}()
+	testutil.AwaitClosed(t, "first capture entered survey", started)
+	go func() {
+		defer wg.Done()
+		snap2, err2 = store.Ensure(t.Context(), req)
+	}()
+
+	writeSource(t, root, "a.go", "package a // v2\n")
+	notifyChange(root, "a.go")
+	releaseOnce()
+	wg.Wait()
+	testutil.FailErr(t, "first capture", err1)
+	testutil.FailErr(t, "joined capture", err2)
+
+	wantID := "git:" + sourceblob.ContentGitOIDs([]byte("package a // v2\n")).SHA1
+	for i, snap := range []Snapshot{snap1, snap2} {
+		entry := lookupRootEntry(t, store, snap, root, "a.go")
+		if entry.ContentID() != wantID {
+			t.Fatalf("consumer %d got stale content id %q, want %q", i+1, entry.ContentID(), wantID)
+		}
+	}
+}

@@ -202,6 +202,30 @@ func TestDeltaProbeHonorsContextCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled delta candidate err = %v, want context.Canceled", err)
 	}
+
+	// Large directory (>256 entries) exercises multi-batch probeDirCap cancellation.
+	bigRoot := t.TempDir()
+	for i := range 300 {
+		writeSource(t, bigRoot, fmt.Sprintf("many/f-%03d.go", i), "package many\n")
+	}
+	bigScope := boundedTestScope(bigRoot, sandbox.SurveyBudgets{DirectoryEntries: 400, SubtreeEntries: 1000, WalkEntries: 1000})
+	bigFirst := publishInitialSnapshot(t, store, bigRoot, bigScope)
+	_, bigManifests, err := store.load(t.Context(), bigFirst.ID)
+	testutil.FailErr(t, "load big manifest", err)
+	writeSource(t, bigRoot, "many/new.go", "package many // new\n")
+	bigPlan := deltaPlan{
+		covered:    bigManifests[0],
+		boundaries: append([]Boundary(nil), bigFirst.Boundaries...),
+		scopeID:    bigScope.Identity(),
+		paths:      []string{"many/new.go"},
+	}
+	bigCand, bigErr := store.candidate(canceledCtx, Request{Roots: []Root{{Path: bigRoot}}, Scope: bigScope}, Root{Path: bigRoot}, bigPlan)
+	if bigCand != nil {
+		bigCand.close(t.Context(), store)
+	}
+	if !errors.Is(bigErr, context.Canceled) {
+		t.Fatalf("canceled multi-batch probe err = %v, want context.Canceled", bigErr)
+	}
 }
 
 func TestDeltaOrdinaryEditOnWideTreeDoesZeroDirProbes(t *testing.T) {

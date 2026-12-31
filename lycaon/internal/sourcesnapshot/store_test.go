@@ -387,6 +387,18 @@ func TestConcurrentConsumersOfOneWorktreeShareOnePublication(t *testing.T) {
 	if len(seen) != 1 {
 		t.Fatalf("one worktree published %d distinct identities: %v", len(seen), seen)
 	}
+	var sharedID string
+	for id := range seen {
+		sharedID = id
+	}
+	wantID := "git:" + sourceblob.ContentGitOIDs([]byte("content\n")).SHA1
+	for _, store := range []*Store{inventory, scan} {
+		entry, ok, err := store.Lookup(t.Context(), sharedID, root, "main.go")
+		testutil.FailErr(t, "lookup shared publication", err)
+		if !ok || entry.ContentID() != wantID {
+			t.Fatalf("shared publication lookup = (ok=%v id=%q), want %q", ok, entry.ContentID(), wantID)
+		}
+	}
 }
 
 // A noisy change counter does not prevent convergence.
