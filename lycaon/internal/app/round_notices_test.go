@@ -105,7 +105,7 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 				return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 			},
 			IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ParentReading{Known: true}, nil
 			},
@@ -132,7 +132,7 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 	testutil.FailErr(t, "load tool profiles", err)
 	h.loop = promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
@@ -140,10 +140,10 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
+			HostFacts: func(context.Context, *api.Session, string) (prompts.HostFacts, error) {
 				return prompts.HostFacts{Profiles: profiles, RootCount: 1}, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Model: promptloop.ModelDeps{LLM: h},
 		Closeout: promptloop.CloseoutDeps{

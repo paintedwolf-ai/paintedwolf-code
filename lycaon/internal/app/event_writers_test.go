@@ -66,7 +66,7 @@ func recordingWorkers(store *db.Store) *coordinatorcontrol.Workers {
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
 		GetSession:  func(_ context.Context, id string) (*api.Session, error) { return &api.Session{ID: id}, nil },
-		Limits:      func(context.Context, *api.Session) settings.SessionLimits { return settings.SessionLimits{} },
+		Limits:      func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.SessionLimits{}, nil },
 		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) {},
 	})
 	return &coordinatorcontrol.Workers{Runtime: rt, EventsDB: store}
@@ -370,7 +370,7 @@ func TestUnrecordedNoticeIsNotTold(t *testing.T) {
 	told := 0
 	workers.Runtime.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
 		GetSession:  func(_ context.Context, id string) (*api.Session, error) { return &api.Session{ID: id}, nil },
-		Limits:      func(context.Context, *api.Session) settings.SessionLimits { return settings.SessionLimits{} },
+		Limits:      func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.SessionLimits{}, nil },
 		QueueInform: func(context.Context, string, anchor.ID, anchor.Envelope) { told++ },
 	})
 	// The job is unknown to the store, so neither event has an audience.
