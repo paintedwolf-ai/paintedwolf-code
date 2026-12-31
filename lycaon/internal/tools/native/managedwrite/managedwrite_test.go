@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -397,6 +398,42 @@ func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 			}
 			if _, err := managedwrite.Execute(t.Context(), managedwrite.ExecuteDeps{}, tools.ToolContext{}, bad); err == nil {
 				t.Fatalf("unsupported request %+v succeeded Execute, want fail-closed error", bad)
+			}
+		}
+	}
+}
+
+// A line address picks for a secret the lines that sed picks: a range that ends
+// before it starts is its first line.
+func TestSedLineAddressesMeanTheSameForSecrets(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+	path := filepath.Join(env.root, "lines.env")
+	for address, chosen := range map[string]string{
+		"": "123", "1": "1", "2": "2", "$": "3", "2,$": "23", "1,2": "12", "3,1": "3", "9": "", "2,9": "23",
+		"1!": "23", "$!": "12", "2,$!": "1", "3,1!": "12", "1,3!": "",
+	} {
+		for guarded := 1; guarded <= 3; guarded++ {
+			lines := []string{"A=1", "B=2", "C=3"}
+			lines[guarded-1] = "KEY=marker"
+			want := strings.Join(lines, "\n") + "\n"
+			testutil.FailErr(t, "write lines", os.WriteFile(path, []byte(strings.Replace(want, "marker", env.oldSecret, 1)), 0o600))
+
+			bound, fields := bindCommand(t, "sed", "sed", "-i", address+"s|^KEY="+env.oldRef+"$|KEY="+env.newRef+"|", "lines.env")
+			request, err := managedwrite.ParseSedRequest(bound, fields)
+			testutil.FailErr(t, "parse address "+address, err)
+			result, err := managedwrite.Execute(t.Context(), env.deps, env.tc, request)
+			selected := strings.Contains(chosen, strconv.Itoa(guarded))
+			if result.Published != selected || (err == nil) != selected {
+				t.Errorf("address %q with the key at line %d: published %t, refused %t, want published %t", address, guarded, result.Published, err != nil, selected)
+			}
+			secret := env.oldSecret
+			if selected {
+				secret = env.newSecret
+			}
+			got, err := os.ReadFile(path)
+			testutil.FailErr(t, "read lines", err)
+			if string(got) != strings.Replace(want, "marker", secret, 1) {
+				t.Errorf("address %q with the key at line %d wrote other bytes", address, guarded)
 			}
 		}
 	}
