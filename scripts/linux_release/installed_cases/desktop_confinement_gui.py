@@ -236,15 +236,15 @@ def _filesystem_egress_with_peer(binding: dict, non_loopback_peer: tuple[str, in
                                 facts["reason"] = "non-loopback-egress-peer-fixture-not-configured"
                             else:
                                 facts["non_loopback_peer_control"] = peer_control
-                passed = (
-                    passed
-                    and app.observations.get("capture_complete") is True
-                    and not app.observations.get("output_limit")
-                )
-                if non_loopback_peer is not None:
-                    return ("passed" if passed else "failed"), facts, app.streams()
-                # Decisions 080/083/095: never credit "passed" while non_loopback_egress_denied is unverified.
-                return ("unverified" if passed else "failed"), facts, app.streams()
+            passed = (
+                passed
+                and app.observations.get("capture_complete") is True
+                and not app.observations.get("output_limit")
+            )
+            if non_loopback_peer is not None:
+                return ("passed" if passed else "failed"), facts, app.streams()
+            # Decisions 080/083/095: never credit "passed" while non_loopback_egress_denied is unverified.
+            return ("unverified" if passed else "failed"), facts, app.streams()
     finally:
         protected.unlink(missing_ok=True)
         outside.unlink(missing_ok=True)

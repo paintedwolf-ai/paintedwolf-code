@@ -40,15 +40,15 @@ class _FakeApp:
                  capture_complete: bool = True, output_limit: bool = False):
         self.observations = {
             "private_api_available": private_api_available,
-            "capture_complete": capture_complete,
-            "output_limit": output_limit,
         }
+        self._final_capture = {"capture_complete": capture_complete, "output_limit": output_limit}
         self._health_status = health_status
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
+        self.observations.update(self._final_capture)
         return False
 
     def request(self, method: str, path: str, body=None):
@@ -373,6 +373,13 @@ class InstalledConfinementGuiTests(unittest.TestCase):
                 self.assertEqual(obs["non_loopback_peer_control"]["http_status"], 200)
                 self.assertTrue(obs["boundary_verification"]["non_loopback_peer_alive"])
                 self.assertNotIn("reason", obs)
+
+                for key, value in (("capture_complete", False), ("output_limit", True)):
+                    with self.subTest(key=key), patch.object(drv, "InstalledApp", return_value=_FakeApp(BINDING, **{key: value})):
+                        evidence = Path(tmp) / key
+                        evidence.mkdir()
+                        result = security.execute(BINDING, "confinement", "filesystem-and-egress-denial", evidence)
+                        self.assertEqual(result["status"], "failed")
 
             # Positive control 2: standalone ToolTurn (private_api_available=True) with configured peer -> passed.
             ev_api = Path(tmp) / "ev_api"
