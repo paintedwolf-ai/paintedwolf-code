@@ -144,11 +144,26 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             "generations": [{"version": "0.0.1"}],
         }).encode()
 
+        known_hosts = self.work / "kh"
+        remote_commands: list[str] = []
+        rehearsal_error: list[Exception] = []
+
+        def record_ssh(cmd):
+            self.assertEqual(cmd[0], "ssh")
+            self.assertEqual(cmd[-2], "host.example")
+            options: dict[str, str] = {}
+            for flag, value in zip(cmd, cmd[1:]):
+                if flag == "-o":
+                    # OpenSSH uses the first value given for an option.
+                    options.setdefault(*value.split("=", 1))
+            self.assertEqual(options.get("StrictHostKeyChecking"), "yes")
+            self.assertEqual(options.get("UserKnownHostsFile"), str(known_hosts))
+            remote_commands.append(cmd[-1])
+
         def check_out(cmd, **_kwargs):
-            if "mktemp" in cmd[-1]:
-                return remote_dir + "\n"
-            if cmd[-1].startswith("cat "):
-                return remote_json
+            if cmd[0] == "ssh":
+                record_ssh(cmd)
+                return remote_dir + "\n" if "mktemp" in cmd[-1] else remote_json
             if cmd[:2] == ["git", "status"]:
                 return ""
             return "f" * 40 + "\n"
@@ -156,11 +171,14 @@ class PacmanRehearsalContractTests(unittest.TestCase):
         transferred: list[bytes] = []
 
         def fake_run(cmd, **kwargs):
+            record_ssh(cmd)
             if "tar -xzf -" in cmd[-1] and kwargs.get("stdin") is not None:
                 transferred.append(kwargs["stdin"].read())
+            if "pacman_rehearsal" in cmd[-1] and rehearsal_error:
+                raise rehearsal_error[0]
 
         argv = ["repository_remote", "--receipt", str(receipt), "--ssh-host", "host.example",
-                "--ssh-port", "22", "--ssh-identity", str(self.work / "id"), "--ssh-known-hosts", str(self.work / "kh")]
+                "--ssh-port", "22", "--ssh-identity", str(self.work / "id"), "--ssh-known-hosts", str(known_hosts)]
         with patch.object(sys, "argv", argv), \
              patch.object(repository_remote.subprocess, "check_output", side_effect=check_out), \
              patch.object(repository_remote.subprocess, "run", side_effect=fake_run), \
@@ -168,6 +186,22 @@ class PacmanRehearsalContractTests(unittest.TestCase):
             repository_remote.main()
         self.assertTrue(json.loads(receipt.read_text())["rehearsal"])
         self.assertEqual(len(transferred), 1)
+        rehearsal = (f"cd {remote_dir} && python3 -m scripts.linux_release.pacman_rehearsal"
+                     " fixtures --receipt result.json")
+        cleanup = f"rm -rf -- {remote_dir}"
+        self.assertEqual(remote_commands[2:], [rehearsal, f"cat {remote_dir}/result.json", cleanup])
+
+        # A failed remote rehearsal fails the caller and still removes the remote directory.
+        remote_commands.clear()
+        rehearsal_error.append(subprocess.CalledProcessError(1, "ssh"))
+        with patch.object(sys, "argv", argv), \
+             patch.object(repository_remote.subprocess, "check_output", side_effect=check_out), \
+             patch.object(repository_remote.subprocess, "run", side_effect=fake_run), \
+             patch.object(sys, "stderr", new_callable=StringIO):
+            with self.assertRaises(SystemExit):
+                repository_remote.main()
+        self.assertEqual(remote_commands[2:], [rehearsal, cleanup])
+
         extracted = self.work / "relocated-remote-bundle"
         extracted.mkdir()
         with tarfile.open(fileobj=BytesIO(transferred[0]), mode="r:gz") as archive:
