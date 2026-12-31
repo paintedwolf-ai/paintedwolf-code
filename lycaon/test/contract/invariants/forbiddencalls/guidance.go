@@ -253,27 +253,6 @@ var userText = []invariants.Invariant{{
 						}
 						return true
 					})
-					report := func() {
-						r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
-					}
-					var sinks []token.Pos
-					probesNamedText := false
-					invariants.CallExprs(fn.Body, func(call *ast.CallExpr) {
-						if deliversGuidance(r, f, call) {
-							sinks = append(sinks, call.Pos())
-						}
-						name := invariants.CalleeName(call)
-						probesNamedText = probesNamedText || slices.Contains(userTextProbes, name) && len(call.Args) > 0 &&
-							isNamedUserText(r, f, call.Args[0]) && !probesNewline(name, call)
-					})
-					if len(sinks) == 0 {
-						return
-					}
-					// Text named as the user's needs no control flow: the function already does both.
-					if probesNamedText {
-						report()
-						return
-					}
 					probeFlags := map[types.Object]bool{}
 					exprProbesUserText := func(expr ast.Expr) bool {
 						found := false
@@ -300,20 +279,16 @@ var userText = []invariants.Invariant{{
 						return found
 					}
 					bodyDeliversGuidance := func(node ast.Node) bool {
-						return node != nil && slices.ContainsFunc(sinks, func(pos token.Pos) bool {
-							return node.Pos() <= pos && pos < node.End()
-						})
-					}
-					// An early exit decides whether every later sink is reached.
-					exitsBeforeGuidance := func(body *ast.BlockStmt) bool {
-						if len(body.List) == 0 {
+						if node == nil {
 							return false
 						}
-						switch body.List[len(body.List)-1].(type) {
-						case *ast.ReturnStmt, *ast.BranchStmt:
-							return slices.ContainsFunc(sinks, func(pos token.Pos) bool { return pos >= body.End() })
-						}
-						return false
+						found := false
+						invariants.CallExprs(node, func(call *ast.CallExpr) {
+							if deliversGuidance(r, f, call) {
+								found = true
+							}
+						})
+						return found
 					}
 					reported := false
 					ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -332,14 +307,14 @@ var userText = []invariants.Invariant{{
 								}
 							}
 						case *ast.IfStmt:
-							if exprProbesUserText(node.Cond) && (bodyDeliversGuidance(node.Body) || bodyDeliversGuidance(node.Else) || exitsBeforeGuidance(node.Body)) {
-								report()
+							if exprProbesUserText(node.Cond) && (bodyDeliversGuidance(node.Body) || bodyDeliversGuidance(node.Else)) {
+								r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
 								reported = true
 								return false
 							}
 						case *ast.SwitchStmt:
 							if node.Tag != nil && exprProbesUserText(node.Tag) && bodyDeliversGuidance(node.Body) {
-								report()
+								r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
 								reported = true
 								return false
 							}
@@ -347,7 +322,7 @@ var userText = []invariants.Invariant{{
 								if cc, ok := stmt.(*ast.CaseClause); ok {
 									for _, ce := range cc.List {
 										if exprProbesUserText(ce) && bodyDeliversGuidance(cc) {
-											report()
+											r.ReportAt(fn.Pos(), invariants.ID{Call: "check", Finding: "violation", Key: f.Site(fn.Pos())}, "%s probes user text and reaches a behavior sink", fn.Name.Name)
 											reported = true
 											return false
 										}
@@ -392,26 +367,6 @@ func probesNewline(name string, call *ast.CallExpr) bool {
 	}
 	value, _ := invariants.LiteralString(call.Args[1])
 	return value == "\n"
-}
-
-// isNamedUserText reports text whose variable is named as the user's.
-func isNamedUserText(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
-	switch e := ast.Unparen(expr).(type) {
-	case *ast.Ident:
-		return slices.Contains(userTextParams, e.Name)
-	case *ast.CallExpr:
-		if res := r.ResolveCall(f, e); res.IsResolved() && res.Object.Recv == "" && res.Object.Pkg == "strings" {
-			switch res.Object.Name {
-			case "TrimSpace", "ToLower", "ToUpper":
-				return len(e.Args) > 0 && isNamedUserText(r, f, e.Args[0])
-			}
-		}
-	case *ast.SelectorExpr:
-		if id, ok := e.X.(*ast.Ident); ok {
-			return slices.Contains(userTextParams, id.Name)
-		}
-	}
-	return false
 }
 
 func isTypedUserText(r *invariants.Run, info *types.Info, f *invariants.GoFile, expr ast.Expr, textObjs map[types.Object]bool) bool {
