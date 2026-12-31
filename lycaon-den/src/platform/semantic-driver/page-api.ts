@@ -407,10 +407,14 @@ export function installIdleHooks(): void {
         this.removeEventListener("loadend", req.onLoadEnd);
         if (state.active === req) state.active = undefined;
         window.__lycaonPending = Math.max(0, (window.__lycaonPending ?? 1) - 1);
-        const log = window.__lycaonRequests?.log;
+        const store = window.__lycaonRequests;
+        const log = store?.log;
         if (log) {
           const idx = log.lastIndexOf(entry);
           if (idx !== -1) log.splice(idx, 1);
+        }
+        if (store && store.seq === entry.seq) {
+          store.seq -= 1;
         }
       }
       throw err;
