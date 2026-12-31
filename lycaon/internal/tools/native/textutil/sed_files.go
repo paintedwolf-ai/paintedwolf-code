@@ -1,13 +1,18 @@
 package textutil
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 )
@@ -50,6 +55,9 @@ func (r *sedRun) inPlace(files commandprogram.Fields, suffix string) error {
 	}
 	paths, err := newPaths(inv)
 	if err != nil {
+		return err
+	}
+	if err := inv.reserve(192 << 10); err != nil { // the buffers of one file's text
 		return err
 	}
 	for _, operand := range files {
@@ -108,16 +116,51 @@ func (r *sedRun) editFile(operand commandprogram.Field, reader io.ReadCloser, st
 	}
 	quit = false
 	if err == nil {
-		out := nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes"))
-		input := r.input([]source{{name: operand.Value, reader: reader}})
-		quit, err = r.machine.Stream(input, out)
-		input.Close()
-		err = r.failure(err)
+		quit, err = r.editText(operand.Value, reader, stage)
 	}
 	if backup != nil && backup.stage != nil {
 		err = inv.settleStage(backup.stage, err)
 	}
 	return quit, inv.settleStage(stage, err)
+}
+
+// editText runs the script over the text of one file. A byte order mark names
+// the encoding; the script sees neither, and the output has both again.
+func (r *sedRun) editText(name string, file io.ReadCloser, stage io.Writer) (quit bool, err error) {
+	inv := r.inv
+	buffered := bufio.NewReaderSize(file, 64<<10)
+	head, err := buffered.Peek(utf8.UTFMax)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	encoding, text := textfile.UTF8, io.Reader(buffered)
+	switch marked := textfile.Classify(head).Encoding; marked {
+	case textfile.UTF8BOM:
+		encoding = marked
+		_, err = buffered.Discard(len("\ufeff"))
+	case textfile.UTF16LEBOM, textfile.UTF16BEBOM:
+		encoding = marked
+		text, err = textfile.NewUTF8Reader(buffered, marked)
+	default:
+		err = nil
+	}
+	if err != nil {
+		return false, err
+	}
+	out, err := textfile.NewUTF8Writer(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes")), encoding)
+	if err != nil {
+		return false, err
+	}
+	input := r.input([]source{{name: name, reader: io.NopCloser(text)}})
+	quit, err = r.machine.Stream(input, out)
+	input.Close()
+	if err == nil {
+		err = out.Close()
+	}
+	if errors.Is(err, textfile.ErrBinary) || errors.Is(err, textfile.ErrUnsupported) {
+		return quit, &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: map[string]any{"path": name, "reason": err.Error()}}
+	}
+	return quit, r.failure(err)
 }
 
 // backupName follows GNU sed: SUFFIX is appended, or each * in it is the

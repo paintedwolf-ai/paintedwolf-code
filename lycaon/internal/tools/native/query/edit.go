@@ -1,7 +1,8 @@
 package query
 
 import (
-	"strings"
+	"maps"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -15,7 +16,16 @@ const editVarsSlot = "vars"
 
 // editVars are the admitted --arg values: the host's resolved copy when it ran,
 // otherwise the bound words. The first definition of a name wins, as in jq.
-func (inv *invocation) editVars() map[string]any {
+func (inv *invocation) editVars() []nativejq.Variable {
+	vars := inv.editValues()
+	out := make([]nativejq.Variable, 0, len(vars))
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		out = append(out, nativejq.Variable{Name: name, Value: vars[name]})
+	}
+	return out
+}
+
+func (inv *invocation) editValues() map[string]any {
 	if resolution := inv.tc.Effects.Secrets; resolution != nil {
 		if resolved, ok := resolution.Arguments[editVarsSlot].(map[string]any); ok {
 			return resolved
@@ -63,24 +73,8 @@ func runJqEdit(inv *invocation) error {
 			},
 			inv.tc,
 			func(resolved projectpaths.Resolved, sourceText string, _ *tools.EditorDocumentText) (string, bool, error) {
-				work := &queryWorking{inv: inv}
-				defer work.Close()
-				detectedFormat, err := nativejq.DetectFormat(resolved.DisplayPath, format)
-				if err != nil {
-					return "", false, err
-				}
-				parseBytes := int64(len(sourceText))
-				if detectedFormat == "json" {
-					parseBytes = int64(len(strings.TrimSpace(sourceText)))
-				}
-				if err := work.resize(2*parseBytes + (64 << 10)); err != nil {
-					return "", false, err
-				}
-				edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: resolved.DisplayPath, Format: format, Query: query, Text: sourceText, Vars: inv.editVars()})
-				if err != nil {
-					return "", false, err
-				}
-				return edited.Text, edited.Text != sourceText, nil
+				edited, err := inv.jqEdited(resolved.DisplayPath, format, query, sourceText)
+				return edited, err == nil && edited != sourceText, err
 			},
 		)
 		inv.published = inv.published || result.Accepted || result.Saved
@@ -97,25 +91,19 @@ func runJqEdit(inv *invocation) error {
 	if err := inv.recordPin(destination); err != nil {
 		return err
 	}
+	edited, err := inv.jqEdited(bound.Resolved.DisplayPath, format, query, source.text)
+	if err != nil || edited == source.text {
+		return err
+	}
+	return inv.publishEdited(source, destination, edited)
+}
+
+// jqEdited is the document's new text, parsed within the command's memory.
+func (inv *invocation) jqEdited(displayPath, format, query, text string) (string, error) {
 	work := &queryWorking{inv: inv}
 	defer work.Close()
-	detectedFormat, err := nativejq.DetectFormat(bound.Resolved.DisplayPath, format)
-	if err != nil {
-		return err
+	if err := work.resize(2*int64(len(text)) + (64 << 10)); err != nil {
+		return "", err
 	}
-	parseBytes := int64(len(source.text))
-	if detectedFormat == "json" {
-		parseBytes = int64(len(strings.TrimSpace(source.text)))
-	}
-	if err := work.resize(2*parseBytes + (64 << 10)); err != nil {
-		return err
-	}
-	edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: bound.Resolved.DisplayPath, Format: format, Query: query, Text: source.text, Vars: inv.editVars()})
-	if err != nil {
-		return err
-	}
-	if edited.Text == source.text {
-		return nil
-	}
-	return inv.publishText(source, destination, edited.Text, work)
+	return nativejq.Edit(inv.ctx, nativejq.EditRequest{Path: displayPath, Format: format, Query: query, Text: text, Variables: inv.editVars()})
 }
