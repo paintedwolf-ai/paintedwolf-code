@@ -20,13 +20,6 @@ pub fn set_metallib(path: &Path) -> Result<()> {
         .map_err(|e| Error::Device(format!("metallib {}: {e}", path.display())))
 }
 
-/// Wait until MLX has released the buffers of finished work. A result can be read
-/// before that, and memory measured then still counts them.
-pub(crate) fn release_finished_work() -> Result<()> {
-    mlx_sys::synchronize_default_stream()
-        .map_err(|status| Error::Mlx(format!("wait for finished work: status {status}")))
-}
-
 /// A linear layer stored with its weight already transposed to `[in, out]`.
 #[derive(Clone)]
 struct Linear {
