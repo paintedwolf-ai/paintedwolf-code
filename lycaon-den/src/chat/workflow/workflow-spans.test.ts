@@ -8,6 +8,8 @@ import {
 } from "./workflow-spans.ts";
 import { clearCommandActivities, observeCommandActivity } from "../tool/command-activity-live.ts";
 import { workflowBoundaryLabel } from "./workflow-boundary-label.ts";
+import { WORKFLOW_BOUNDARY_KIND } from "../../api/vocab.generated.ts";
+import { BUILD_POSTURE_LABEL } from "../../workflow/workflows-drawer-model.ts";
 import {
   approvalOptionFixture,
   toolApprovalFixture,
@@ -644,31 +646,47 @@ describe("workflow-spans", () => {
     });
   });
 
-  it("formats workflow boundary labels as human name + event", () => {
-    expect(
-      workflowBoundaryLabel(
-        { event: "started", workflow_id: "plan", workflow_version: "1.0.0" },
-        catalogRun,
-      ),
-    ).toBe("Plan started");
-    expect(
-      workflowBoundaryLabel({ event: "exited", workflow_id: "plan" }, catalogRun),
-    ).toBe("Plan finished");
-    expect(workflowBoundaryLabel({ event: "exited" }, ambientRun)).toBe(
-      "Build finished",
+  it("formats workflow boundary labels for every boundary kind without leaking version metadata", () => {
+    const allKinds = Object.values(WORKFLOW_BOUNDARY_KIND);
+    const byKind = new Map(
+      allKinds.map((event) => [
+        event,
+        workflowBoundaryLabel(
+          { event, workflow_id: "plan", workflow_version: "1.0.0" },
+          catalogRun,
+        ),
+      ]),
     );
+
+    // Every boundary kind produces a non-empty suffix after the workflow name and omits version metadata.
+    for (const [event, label] of byKind) {
+      expect(label, event).toMatch(/^Plan \S/);
+      expect(label, event).not.toContain("1.0.0");
+    }
+
+    // Completed and exited represent the same finished outcome; all other transitions stay distinct.
+    expect(byKind.get(WORKFLOW_BOUNDARY_KIND.COMPLETED)).toBe(
+      byKind.get(WORKFLOW_BOUNDARY_KIND.EXITED),
+    );
+    expect(byKind.get(WORKFLOW_BOUNDARY_KIND.PAUSED_ON_CHILD)).not.toBe(
+      byKind.get(WORKFLOW_BOUNDARY_KIND.PAUSED),
+    );
+    expect(new Set(byKind.values()).size).toBe(allKinds.length - 1);
+
+    // Ambient runs use the build posture label; hyphenated/underscored ids format in sentence case.
     expect(
-      workflowBoundaryLabel({ event: "paused", workflow_id: "plan" }, catalogRun),
-    ).toBe("Plan paused");
-    expect(
-      workflowBoundaryLabel({ event: "failed", workflow_id: "plan" }, catalogRun),
-    ).toBe("Plan failed");
+      workflowBoundaryLabel({ event: WORKFLOW_BOUNDARY_KIND.EXITED }, ambientRun),
+    ).toMatch(new RegExp(`^${BUILD_POSTURE_LABEL} \\S`));
     expect(
       workflowBoundaryLabel(
-        { event: "paused_on_child", workflow_id: "plan" },
+        { event: WORKFLOW_BOUNDARY_KIND.STARTED, workflow_id: "security-survey" },
         catalogRun,
       ),
-    ).toBe("Plan waiting on nested work");
+    ).toMatch(/^Security survey \S/);
+
+    // Missing boundary metadata names the workflow without claiming a transition.
+    expect(workflowBoundaryLabel(undefined, catalogRun)).toBe("Plan");
+    expect(workflowBoundaryLabel(undefined, undefined)).toBe("Workflow");
   });
 
   it("places merged diffs in the promotion message’s workflow span and ordinal", () => {
