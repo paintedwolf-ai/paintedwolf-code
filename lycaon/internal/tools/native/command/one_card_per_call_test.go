@@ -875,16 +875,20 @@ func TestWholeCommandAnswerHoldsForFileChanges(t *testing.T) {
 // host's own, or the installed one for a form the host's own does not support.
 func TestARuleOnACommandHoldsForItsInstalledProgram(t *testing.T) {
 	bin := t.TempDir()
-	testutil.FailErr(t, "write the installed rg", os.WriteFile(filepath.Join(bin, "rg"), []byte("#!/bin/sh\necho installed\n"), 0o755))
+	for _, name := range []string{"rg", "git"} {
+		testutil.FailErr(t, "write the installed "+name, os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\necho installed\n"), 0o755))
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	for _, line := range []string{
-		"rg text a.txt",
-		"rg --not-a-version-1-option text a.txt",
-		"external -- rg text a.txt",
+	for line, rule := range map[string]string{
+		"rg text a.txt":                          "rg",
+		"rg --not-a-version-1-option text a.txt": "rg",
+		"external -- rg text a.txt":              "rg",
+		"git -P commit -m text":                  "git commit",
+		"external -- git --git-dir=.git push":    "git push",
 	} {
 		for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
 			t.Run(string(effect)+" "+line, func(t *testing.T) {
-				af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "rg", Effect: effect}}, nil)
+				af, mgr := newPipelineApprovalFixtureWith(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: rule, Effect: effect}}, nil)
 				mgr.once = true
 				testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(af.Dir, "a.txt"), []byte("text\n"), 0o600))
 				out, err := af.Invoke(t, t.Context(), "command", map[string]any{"command": line}, func(ctx context.Context, args map[string]any, call tools.ToolContext) (string, error) {

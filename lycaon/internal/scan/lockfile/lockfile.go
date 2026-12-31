@@ -24,10 +24,7 @@ var formats = map[string]func([]byte) (*Graph, error){
 	"Cargo.lock":          readCargo,
 }
 
-// Reads reports whether file is a lock file that Parse reads.
-func Reads(file string) bool { return formats[path.Base(file)] != nil }
-
-// Parse reads the lock file at file.
+// Parse reads the lock file at file, or returns ErrFormat for one it cannot read.
 func Parse(file string, text []byte) (*Graph, error) {
 	read := formats[path.Base(file)]
 	if read == nil {
@@ -65,13 +62,9 @@ func (g *Graph) require(id, name string) {
 }
 
 // BroughtInBy returns the project's own requirements that lead to p, p itself
-// included when the project requires it. It reports false when p is not locked.
-func (g *Graph) BroughtInBy(p Package) ([]Package, bool) {
-	places := g.places[p]
-	if len(places) == 0 {
-		return nil, false
-	}
-	queue := slices.Clone(places)
+// included when the project requires it. A package that is not locked has none.
+func (g *Graph) BroughtInBy(p Package) []Package {
+	queue := slices.Clone(g.places[p])
 	seen := map[string]bool{}
 	found := map[Package]bool{}
 	for len(queue) > 0 {
@@ -93,7 +86,7 @@ func (g *Graph) BroughtInBy(p Package) ([]Package, bool) {
 	slices.SortFunc(out, func(a, b Package) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
-	return out, true
+	return out
 }
 
 func unknown(from, to string) error {

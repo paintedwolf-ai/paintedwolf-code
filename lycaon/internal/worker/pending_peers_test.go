@@ -58,8 +58,9 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			check("a", b)
 			switch variant {
 			case "missing job":
-				if _, err := roster.MergePlan(ctx, h.parent, nil); err == nil {
-					t.Fatal("missing jobs treated as settled")
+				plan, err := roster.MergePlan(ctx, h.parent, nil)
+				if err != nil || plan.PendingCount != 0 || !slices.Equal(plan.UnreadableWorkers, []string{"author", "editor"}) {
+					t.Fatalf("plan without jobs = %+v, %v", plan, err)
 				}
 				return
 			case "close":
@@ -105,6 +106,23 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				testutil.FailErr(t, "preview beside a damaged peer", err)
 				if gap := out.UnknownOverlap; gap == nil || gap.ListUnread || !slices.Equal(gap.Workers, []string{"editor"}) || !slices.Equal(out.OverlapOverlayIDs, []string{c}) {
 					t.Fatalf("overlaps %v unknown %+v, want %s and only the editor unknown", out.OverlapOverlayIDs, gap, c)
+				}
+				tasks, err := h.svcs.Tasks.ReadableBySession(ctx, "", h.parent)
+				testutil.FailErr(t, "read tasks", err)
+				plan, err := roster.MergePlan(ctx, h.parent, tasks)
+				testutil.FailErr(t, "plan beside a damaged peer", err)
+				if plan.PendingCount != 2 || len(plan.SharedPaths) != 1 || !slices.Equal(plan.UnreadableWorkers, []string{"editor"}) {
+					t.Fatalf("plan = %+v, want two results and only the editor unreadable", plan)
+				}
+				board, err := roster.Board(ctx, h.parent)
+				testutil.FailErr(t, "board beside a damaged peer", err)
+				for _, w := range board {
+					if (w.Name == "editor") != (w.WorkspaceState == api.WorkerRosterWorkspaceStateUnreadable) {
+						t.Errorf("%s is shown as %s", w.Name, w.WorkspaceState)
+					}
+				}
+				if len(board) != 3 {
+					t.Fatalf("board lists %d workers, want 3", len(board))
 				}
 				return
 			case "shelve":

@@ -44606,6 +44606,11 @@ components:
         unreadable:
           type: string
           description: Reason the pending results are unavailable. No counts or paths accompany it.
+        unreadable_workers:
+          type: array
+          description: Names of workers whose pending results could not be read. The counts and paths cover the others.
+          items:
+            type: string
         pending_count:
           type: integer
           minimum: 0
