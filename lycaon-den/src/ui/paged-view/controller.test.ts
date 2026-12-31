@@ -83,7 +83,11 @@ it("keeps ten million rows addressable within the physical scroll limit", () => 
   expect(geometry.extent(10_000_000)).toBe(4_000_000);
   expect(geometry.row(physical)).toBe(9_000_000);
   const logical = geometry.logicalOffset(physical);
-  expect(geometry.logicalOffset(geometry.recenter(physical, 10_000_000, 600))).toBe(logical);
+  const recentered = geometry.recenter(physical, 10_000_000, 600);
+  expect(geometry.logicalOffset(recentered)).toBe(logical);
+  // Recentering near the middle leaves usable physical runway on both sides.
+  expect(recentered).toBeGreaterThan(600);
+  expect(geometry.extent(10_000_000) - recentered).toBeGreaterThan(600);
 });
 
 it("keeps an anchored read through projection notifications and cancels it on intent replacement", async () => {

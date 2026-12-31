@@ -175,6 +175,32 @@ describe("workflows-drawer-model", () => {
       name: "Options v2",
     });
     expect(baseEntry?.start_preset_id).toBeUndefined();
+
+    // Two distinct workflows sharing the same version and preset name keep their own workflow id.
+    const sharedPresetCatalog: WorkflowSummary[] = [
+      {
+        id: "alpha",
+        version: "1.0.0",
+        name: "Alpha",
+        presets: [{ id: "fast", name: "Fast", trigger: "/alpha-fast" }],
+      },
+      {
+        id: "beta",
+        version: "1.0.0",
+        name: "Beta",
+        presets: [{ id: "fast", name: "Fast", trigger: "/beta-fast" }],
+      },
+    ];
+    expect(catalogEntryForWorkflow(sharedPresetCatalog, "alpha", "1.0.0", "fast")).toMatchObject({
+      id: "alpha",
+      start_preset_id: "fast",
+      trigger: "/alpha-fast",
+    });
+    expect(catalogEntryForWorkflow(sharedPresetCatalog, "beta", "1.0.0", "fast")).toMatchObject({
+      id: "beta",
+      start_preset_id: "fast",
+      trigger: "/beta-fast",
+    });
   });
 
   it("builds human run header with step progress", () => {
