@@ -201,6 +201,81 @@ func TestStoreExecutorBM25RanksStrongerSnippetFirst(t *testing.T) {
 	}
 }
 
+func TestStoreExecutorBM25RanksStrongerMessageFirstAndDeduplicates(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store-msg-bm25.db"))
+
+	ctx := context.Background()
+	projectID := testdbseed.DefaultProjectID
+	const sessionID = "sess-msg-bm25"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, projectID, dir)
+
+	tsStrong := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	tsWeak := time.Date(2026, 6, 2, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	tsBoth := time.Date(2026, 6, 3, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
+
+	insertMsg := func(id string, ord int64, content, snippet, ts string) {
+		testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+id, sessionID, ord)
+		_, err := sqlDB.ExecContext(ctx, `INSERT INTO messages
+			(id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)
+			VALUES (?, ?, ?, 'assistant', ?, 'model', 'none', 'trusted', ?)`, id, "entry-"+id, sessionID, content, ts)
+		testutil.FailErr(t, "insert message "+id, err)
+		tx, err := sqlDB.BeginTx(ctx, nil)
+		testutil.FailErr(t, "begin "+id, err)
+		testutil.FailErr(t, "upsert "+id, NewStore().UpsertRows(ctx, tx, []IndexRow{{
+			ID:        "row-" + id,
+			ProjectID: projectID,
+			Source:    SourceMessage,
+			HitKind:   HitKindMessage,
+			SessionID: sessionID,
+			MessageID: id,
+			SourceRef: id,
+			Snippet:   snippet,
+			TS:        ts,
+		}}))
+		testutil.FailErr(t, "commit "+id, tx.Commit())
+	}
+
+	// Words appear only in full message text (not in snippet) for strong vs weak.
+	insertMsg("msg-strong", 1, "quartz beacon quartz beacon quartz beacon", "older message preview", tsStrong)
+	insertMsg("msg-weak", 2, "brief note mentioning quartz beacon once", "newer message preview", tsWeak)
+	// One row matching in both snippet and message text must appear only once.
+	insertMsg("msg-both", 3, "quartz beacon in body", "quartz beacon in snippet", tsBoth)
+
+	plan, err := CompileQuery("quartz beacon", CompileContext{
+		OriginProjectID:    projectID,
+		RootsForProject:    func(string) ([]CodeRoot, error) { return nil, nil },
+		AttachedProjectIDs: func() ([]string, error) { return []string{projectID}, nil },
+	})
+	testutil.FailErr(t, "CompileQuery", err)
+	report, err := NewStoreExecutor(sqlDB).Run(ctx, PlanLeg{
+		Executor: ExecutorStore,
+		Cap:      SearchExecutorProbeHits,
+		Store:    plan.Store,
+	})
+	testutil.FailErr(t, "StoreExecutor.Run", err)
+	if len(report.Hits) != 3 {
+		t.Fatalf("hits = %d, want 3 (no duplicate for row matching both snippet and message): %+v", len(report.Hits), report.Hits)
+	}
+	byRef := make(map[string]Hit, len(report.Hits))
+	pos := make(map[string]int, len(report.Hits))
+	for i, h := range report.Hits {
+		if _, dup := byRef[h.SourceRef]; dup {
+			t.Fatalf("duplicate hit for %q", h.SourceRef)
+		}
+		byRef[h.SourceRef] = h
+		pos[h.SourceRef] = i
+	}
+	strongHit, weakHit := byRef["msg-strong"], byRef["msg-weak"]
+	if strongHit.Score <= 0 || weakHit.Score <= 0 {
+		t.Fatalf("expected positive BM25 scores, got strong=%v weak=%v", strongHit.Score, weakHit.Score)
+	}
+	if pos["msg-strong"] > pos["msg-weak"] || strongHit.Score <= weakHit.Score {
+		t.Fatalf("older strong message did not outrank newer weak message: strong=(pos=%d score=%v) weak=(pos=%d score=%v)",
+			pos["msg-strong"], strongHit.Score, pos["msg-weak"], weakHit.Score)
+	}
+}
+
 func TestStoreExecutorPreservesBooleanOr(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))

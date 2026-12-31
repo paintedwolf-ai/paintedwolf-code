@@ -588,7 +588,22 @@ func cf08RunR02Case(t *testing.T, dir string, files map[string][]byte, pattern, 
 		}
 	}
 
+	if len(plan.Files) != len(applyFiles) {
+		return fmt.Errorf("plan.Files len=%d, want %d (every asked file must have an outcome)", len(plan.Files), len(applyFiles))
+	}
+	asked := make(map[string]struct{}, len(applyFiles))
+	for _, f := range applyFiles {
+		asked[f.Path] = struct{}{}
+	}
+	seenOutcomes := make(map[string]bool, len(plan.Files))
 	for _, oc := range plan.Files {
+		if _, ok := asked[oc.Path]; !ok {
+			return fmt.Errorf("unexpected outcome for unrequested file %s", oc.Path)
+		}
+		if seenOutcomes[oc.Path] {
+			return fmt.Errorf("duplicate outcome for file %s", oc.Path)
+		}
+		seenOutcomes[oc.Path] = true
 		abs := filepath.Join(dir, filepath.FromSlash(oc.Path))
 		if deletedSet[oc.Path] {
 			if oc.Applied || !oc.Skipped || oc.Reason != "source_not_found" {

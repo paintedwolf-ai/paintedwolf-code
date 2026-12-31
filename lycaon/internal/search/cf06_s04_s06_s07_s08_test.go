@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -590,6 +591,56 @@ func TestCF06_S07_PagesCancellationExport(t *testing.T) {
 				failed++
 				if firstFailure == "" {
 					firstFailure = fmt.Sprintf("instance %d export len=%d != search len=%d", i, len(out.Result.Hits), len(res.Hits))
+				}
+				continue
+			}
+			wantKeys := make(map[string]int, len(res.Hits))
+			for _, h := range res.Hits {
+				wantKeys[h.ID+"|"+h.Path+"|"+fmt.Sprint(h.Line)]++
+			}
+			seenKeys := make(map[string]int, len(res.Hits))
+			exportedCount := 0
+			for _, rawLine := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+				if strings.TrimSpace(rawLine) == "" {
+					continue
+				}
+				var row map[string]any
+				if err := json.Unmarshal([]byte(rawLine), &row); err != nil {
+					failed++
+					if firstFailure == "" {
+						firstFailure = fmt.Sprintf("instance %d invalid export JSONL: %v", i, err)
+					}
+					exportedCount = -1
+					break
+				}
+				if _, isMeta := row["truncated"]; isMeta && row["id"] == nil && row["path"] == nil {
+					continue
+				}
+				exportedCount++
+				idStr, _ := row["id"].(string)
+				pathStr, _ := row["path"].(string)
+				lineNum := 0
+				if f, ok := row["line"].(float64); ok {
+					lineNum = int(f)
+				}
+				key := idStr + "|" + pathStr + "|" + fmt.Sprint(lineNum)
+				seenKeys[key]++
+				if seenKeys[key] > wantKeys[key] {
+					failed++
+					if firstFailure == "" {
+						firstFailure = fmt.Sprintf("instance %d duplicate or unexpected export row %q", i, key)
+					}
+					exportedCount = -1
+					break
+				}
+			}
+			if exportedCount < 0 {
+				continue
+			}
+			if exportedCount != len(res.Hits) {
+				failed++
+				if firstFailure == "" {
+					firstFailure = fmt.Sprintf("instance %d exported JSONL rows=%d != search len=%d", i, exportedCount, len(res.Hits))
 				}
 				continue
 			}
