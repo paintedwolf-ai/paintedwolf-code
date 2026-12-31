@@ -527,7 +527,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,
@@ -582,7 +582,7 @@ func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *te
 			},
 		}
 		last := time.Time{}
-		st := &promptLoopTurnState{}
+		st := &promptLoopTurnState{limits: settings.SessionLimits{MaxToolResultBytes: capBytes}}
 		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
 			toolName:       "command",
 			toolMsg:        rawMsg,

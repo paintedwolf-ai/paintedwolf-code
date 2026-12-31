@@ -174,7 +174,7 @@ func findingContext(dir string) tools.ToolContext {
 			RepoFileCount:       100,
 			RepoFileCountKnown:  true},
 		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID,
-			SessionID: "test-session"},
+			SessionID: "test-session", RootSessionID: dir},
 	}
 }
 

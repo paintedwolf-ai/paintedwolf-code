@@ -202,7 +202,7 @@ func TestCloseoutRetryBudgetKeepsOrdinaryLimitWhenFrictionReadFails(t *testing.T
 		},
 	}}}
 	st := &promptLoopTurnState{}
-	budget := loop.closeoutRetryBudget(t.Context(), "sess-1", st, policycode.ReportFenceUnreadable.String(), guidance.CloseoutDraft{})
+	budget := loop.closeoutRetryBudget(t.Context(), "sess-1", st, "UNGROUNDED_CLAIM", guidance.CloseoutDraft{})
 	if budget.friction != nil {
 		t.Fatalf("budget.friction = %+v, want nil when friction read fails", budget.friction)
 	}

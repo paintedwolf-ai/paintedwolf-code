@@ -384,7 +384,7 @@ func TestEnforceCommittedToolWireCapWithHandlesAndImpossibleCap(t *testing.T) {
 			Outcome:    api.ToolResultOutcomeCompleted,
 		},
 	}
-	if err := enforceCommittedToolWireCap(24, &msgTiny, banner); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
+	if err := enforceCommittedToolWireCap(12, &msgTiny, banner); err == nil || !strings.Contains(err.Error(), policycode.ToolResultTooLarge.String()) {
 		t.Fatalf("impossible cap expected explicit %s error, got %v", policycode.ToolResultTooLarge, err)
 	}
 }
@@ -481,7 +481,7 @@ func TestCommandResultProjectedWireFitConverges(t *testing.T) {
 			},
 		}
 		_, refused := loop.Batch.fitToolOutputToProjectedWire(
-			t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: 400, MaxToolSpillBytes: capPropertySpillBytes}, &run,
+			t.Context(), sess, sess.ID, tc, "asst-cmd-fit", api.MessageOriginTool, tools.ToolContext{}, settings.SessionLimits{MaxToolResultBytes: capBytes, MaxToolSpillBytes: capPropertySpillBytes}, &run,
 		)
 		if refused {
 			t.Fatalf("cap=%d unexpectedly refused valid command payload: %q", capBytes, run.content)
