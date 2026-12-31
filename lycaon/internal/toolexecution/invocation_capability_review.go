@@ -437,7 +437,7 @@ func collectToolPolicyReviews(
 		// own evaluation has none. A stage whose words the run still decides is
 		// asked about when reached; here only a deny rule answers for it.
 		reachedAsks := false
-		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words, directory string, undecided bool, evalArgs map[string]any, named []hitl.ShownFile) error {
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, words, directory string, undecided, check bool, evalArgs map[string]any, named []hitl.ShownFile) error {
 			evalTC := prepTC
 			reached := stage.Name != ""
 			unbound := false
@@ -445,7 +445,7 @@ func collectToolPolicyReviews(
 				// A reached stage carries the entry that reached it and runs bound
 				// to its own operation, without the entry's execution facts.
 				evalTC.Invocation.PathArguments = e.Metadata.registry.ApprovalPathArguments(evalTool, nil)
-				evalTC.Invocation.EntryTool = tool
+				evalTC.Invocation.ActionEntry = hitl.ActionEntry{EntryTool: tool, Check: check}
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
@@ -515,17 +515,17 @@ func collectToolPolicyReviews(
 				review.StopTargets = e.Approvals.heldJobs(tc.Identity.SessionID, op)
 				op.Undecided = review.StopTargets == nil
 			}
-			opKey := stageTool + "\x00" + strconv.FormatBool(op.Undecided) + "\x00" + op.Directory + "\x00" + strings.Join(op.Argv, "\x00") + "\x00<\x00" + strings.Join(op.Inputs, "\x00")
+			opKey := strings.Join(slices.Concat([]string{stageTool, strconv.FormatBool(op.Undecided), strconv.FormatBool(op.Check), op.Directory}, op.Argv, []string{"<"}, op.Inputs), "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			if err := evalPolicy(stageTool, op.Spec, stageWords(op.Argv), op.Directory, op.Undecided, review.Arguments(), namedFiles(op, prepTC)); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, stageWords(op.Argv), op.Directory, op.Undecided, op.Check, review.Arguments(), namedFiles(op, prepTC)); err != nil {
 				return err
 			}
 		}
 		if len(out.reviews) > 0 || reachedAsks {
-			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", "", false, inspectArgs, nil); err != nil {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, "", "", false, false, inspectArgs, nil); err != nil {
 				return err
 			}
 		}

@@ -70,7 +70,6 @@ func (d *DiskDrafts) SaveForAgentLaunch(_ context.Context, _ string, _ sourcebra
 			return save, err
 		}
 		delete(d.drafts, path)
-		save.Published = true
 	}
 	return save, nil
 }

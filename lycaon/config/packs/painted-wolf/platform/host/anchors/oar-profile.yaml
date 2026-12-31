@@ -1324,6 +1324,9 @@ host_facts:
  - name: paintedwolf.unset_variable
    type: string
    diagnostic: true
+ - name: paintedwolf.pipe_started
+   type: bool
+   diagnostic: true
  - name: paintedwolf.prefix_assignment_unseen
    type: bool
    diagnostic: true
@@ -1509,6 +1512,10 @@ host_facts:
  - name: paintedwolf.grep_stopped_count
    type: int
    observation: Inputs a completed multi-file grep stopped on a record budget.
+   diagnostic: true
+ - name: paintedwolf.check_row
+   type: string
+   observation: The progress row that a check named and did not decide.
    diagnostic: true
  - name: paintedwolf.grep_stopped_inputs
    type: list<string>

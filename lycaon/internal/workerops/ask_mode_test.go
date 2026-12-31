@@ -69,7 +69,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 	if len(history) != 0 || len(f.enqueued) != 0 {
 		t.Fatalf("refusal changed history or queued work: history = %v, jobs = %v", history, f.enqueued)
 	}
-	if view := f.state(t); view.State != workerstate.Delivered || view.Reason != workerstate.ReasonUnaccounted {
+	if view := f.state(t); view.State != api.WorkerStateDelivered || view.Reason != workerstate.ReasonUnaccounted {
 		t.Fatalf("refusal changed the previous result: %+v", view)
 	}
 

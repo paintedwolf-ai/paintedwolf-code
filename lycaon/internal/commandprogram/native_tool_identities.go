@@ -38,6 +38,8 @@ type ResolvedNativeOperation struct {
 	Undecided bool
 	// Inputs are the files the command's own "<" redirects name.
 	Inputs []string
+	// Check reports that a verify judges the command.
+	Check bool
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
@@ -117,6 +119,8 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	}
 	defer func() { _ = snapshot.Close() }()
 
+	// A program whose checks cannot be read is refused when it starts.
+	checks, _ := ReadChecks(commandLine, snapshot.Plan.Statements)
 	var out NativeResolutionResult
 	binder := CatalogBinder{}
 	walkWrittenDirectories(snapshot.Plan.Statements, func(stmt commandsurface.Statement, cmd commandsurface.SimpleCommand, directory *writtenDirectory) {
@@ -148,6 +152,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			Directory: directory.path,
 			Undecided: undecided || directory.undecided,
 			Inputs:    inputs,
+			Check:     checks.judges(cmd.Span),
 		})
 		if spec.Name == "cd" {
 			directory.change(bound, undecided)

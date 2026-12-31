@@ -413,6 +413,10 @@ func (r ApprovalRule) pathRule(folders []projectroot.RootRef) PathRule {
 	return PathRuleIn(r.Pattern, folders[at])
 }
 
+// checkRuleName is how a saved tool rule names the commands of a check, from
+// when checks were a tool of their own.
+const checkRuleName = "verify"
+
 // A form-specific rule follows only the bound command. Other forms of
 // the operation may have different effects.
 func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
@@ -423,6 +427,9 @@ func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 		names = []string{tool}
 	}
 	names = append(names, invocation.NativeCommand, invocation.EntryTool)
+	if invocation.Check {
+		names = append(names, checkRuleName)
+	}
 	for _, name := range names {
 		if name != "" && (pattern == name || matchGlob(pattern, name)) {
 			return name

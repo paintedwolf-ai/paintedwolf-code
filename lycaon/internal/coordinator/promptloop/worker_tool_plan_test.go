@@ -568,7 +568,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 			if !strings.Contains(body, "Code: COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
 				t.Fatalf("missing COORDINATOR_ORCHESTRATE_WRITE_DENIED:\n%s", body)
 			}
-			hasReturnClause := strings.Contains(body, "You work directly again when no worker is running and no result is waiting.")
+			hasReturnClause := strings.Contains(body, "You work directly again when no worker is running and no result holds changes to land.")
 			if hasReturnClause != postAdmits {
 				t.Fatalf("delivered refusal return clause=%v disagrees with independent post-settlement surface %q (admits=%v):\n%s",
 					hasReturnClause, postProfile.SurfaceID, postAdmits, body)

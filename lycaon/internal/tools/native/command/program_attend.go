@@ -63,7 +63,7 @@ type programEvaluation struct {
 	outputs          *invocation.ProgramOutputRetention
 	scope            captureprojection.Scope
 	paths            *projectpaths.ProgramPaths
-	verification     *programVerificationSource
+	sources          *checkSources
 	objectiveBinding *invocation.ProgramObjectiveBinding
 	checks           *programChecks
 	failureAttempt   *commandFailureAttempt
@@ -467,7 +467,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	run, ctx := e.run, e.ctx
 	defer e.call.end()
 	var evaluated commandprogram.ProgramOutcome
-	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
+	checkCtx, checked := e.checks.readProgram(ctx, e.sources)
+	result, evalErr := r.Supervisor.RunProgram(checkCtx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
 		err = nameOwnerStop(run.tool, &evaluated, err)
@@ -483,6 +484,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
+		checked(context.WithoutCancel(ctx))
 		invocationErr := e.invokeSettlement(ctx)
 		settlement, err := settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		settled <- errors.Join(invocationErr, err)
@@ -555,8 +557,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	}
 	if settledNow {
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
-		stampProgramRun(ctx, run.tc, run.source, e.paths, outcome, e.verification, e.checks)
-		decision, err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.tc, e.checks.objectiveOutcome(outcome, run.source))
+		stampProgramRun(ctx, run.tc, run.source, e.paths, outcome, e.sources, e.checks)
+		decision, err := settler.SettleProgram(context.WithoutCancel(ctx), e.objectiveBinding, run.tc, e.checks.objectiveOutcome(outcome))
 		if err != nil {
 			releaseFeedback()
 			return programSettlement{}, err
@@ -564,6 +566,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
 			outcome.Verification = e.checks.verification(outcome.ProgramID, outcome.Outcome, decision)
+			_, _, outcome.Verification.SourceChanged = e.sources.version()
+			e.checks.stateRelated(run.tc.Effects.Out)
 		}
 	} else {
 		delayed.onOutcome(ctx, outcome)
@@ -639,10 +643,12 @@ func (l *programLifetime) settled() {
 
 // stampProgramRun states the settled program's run for verification evidence.
 // The run is what the program's verify commands judged, or the whole program
-// when it has none. A verdict without one source revision, and a pass of a
-// program the host stopped, are unverifiable. A program whose & jobs outlive its
-// call is stamped once they settle.
-func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, paths *projectpaths.ProgramPaths, outcome ProgramOutcome, verification *programVerificationSource, checks *programChecks) {
+// when it has none. A verdict of checks that did not all run on one source
+// version, and a pass of a program the host stopped, are unverifiable. A check
+// that started in another state, or checks that ran in different folders, are
+// recorded as the whole program: one text and one folder would not say what ran.
+// A program whose & jobs outlive its call is stamped once they settle.
+func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, paths *projectpaths.ProgramPaths, outcome ProgramOutcome, sources *checkSources, checks *programChecks) {
 	if tc.Effects.Out == nil {
 		return
 	}
@@ -653,20 +659,23 @@ func stampProgramRun(ctx context.Context, tc tools.ToolContext, source string, p
 	stopped := outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted
 	if checked := checks.verdict(); checked != nil {
 		command, status, verdict = checked.Text, checked.Status, checked.Verdict
+		if checked.Whole {
+			command = source
+		}
 		if checked.Directory != "" {
 			cwd = checkDirectory(ctx, paths, checked.Directory)
 		}
 		stopped = stopped && verdict != api.SourceVerdictFailed
 	}
-	identity, mixed := verification.result()
-	if mixed || stopped {
+	identity, start, changed := sources.version()
+	if changed || stopped {
 		verdict = api.SourceVerdictUnverifiable
 	}
 	capture := &tools.SourceRunCapture{
 		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
 		Command: command, ExitCode: status, Verdict: verdict, Cwd: cwd,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
-		VerificationStart: verification.startSnapshot(),
+		VerificationStart: start,
 	}
 	capture.SourceRevision, capture.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = capture
@@ -698,17 +707,17 @@ func toObjectiveOutcome(outcome ProgramOutcome) objective.TerminalOutcome {
 // delayedVerificationHook settles verification and objectives for a program
 // whose & jobs outlive its call, from the state settleProgram recorded.
 type delayedVerificationHook struct {
-	mu           sync.Mutex
-	run          *programRun
-	paths        *projectpaths.ProgramPaths
-	verification *programVerificationSource
-	checks       *programChecks
-	binding      *invocation.ProgramObjectiveBinding
-	settler      objective.Settler
-	sourceRuns   SourceRunRecorder
-	sessions     SessionOwners
-	outcome      *ProgramOutcome
-	settled      *toolcontract.ProgramSettlement
+	mu         sync.Mutex
+	run        *programRun
+	paths      *projectpaths.ProgramPaths
+	sources    *checkSources
+	checks     *programChecks
+	binding    *invocation.ProgramObjectiveBinding
+	settler    objective.Settler
+	sourceRuns SourceRunRecorder
+	sessions   SessionOwners
+	outcome    *ProgramOutcome
+	settled    *toolcontract.ProgramSettlement
 }
 
 func newDelayedVerificationHook(
@@ -719,14 +728,14 @@ func newDelayedVerificationHook(
 	sessions SessionOwners,
 ) *delayedVerificationHook {
 	return &delayedVerificationHook{
-		run:          run,
-		paths:        eval.paths,
-		verification: eval.verification,
-		checks:       eval.checks,
-		binding:      eval.objectiveBinding,
-		settler:      settler,
-		sourceRuns:   sourceRuns,
-		sessions:     sessions,
+		run:        run,
+		paths:      eval.paths,
+		sources:    eval.sources,
+		checks:     eval.checks,
+		binding:    eval.objectiveBinding,
+		settler:    settler,
+		sourceRuns: sourceRuns,
+		sessions:   sessions,
 	}
 }
 
@@ -767,8 +776,8 @@ func (h *delayedVerificationHook) settle(ctx context.Context, out ProgramOutcome
 	settleCtx := context.WithoutCancel(ctx)
 	tc := h.run.tc
 	tc.Effects.Out = &tools.ToolInvocationOut{}
-	stampProgramRun(settleCtx, tc, h.run.source, h.paths, out, h.verification, h.checks)
-	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out, h.run.source)); err != nil {
+	stampProgramRun(settleCtx, tc, h.run.source, h.paths, out, h.sources, h.checks)
+	if _, err := h.settler.SettleProgram(settleCtx, h.binding, tc, h.checks.objectiveOutcome(out)); err != nil {
 		slog.WarnContext(settleCtx, "delayed verification objective settlement failed", "program_id", out.ProgramID, "error", err)
 	}
 	recordDetachedRun(settleCtx, h.sourceRuns, h.sessions, tc.Identity.SessionID, h.run.tool, tc.Effects.Out.SourceRun)

@@ -36,12 +36,12 @@ type FindingGroundingEval struct {
 var findingHandleLineRE = regexp.MustCompile(`^((?:[a-zA-Z0-9_-]+:)?[a-z]+#[1-9][0-9]*)(?::(\d+))?(?:\s+(.*))?$`)
 
 // EvaluateFindingSummary checks one record_finding summary against the ledger.
-func EvaluateFindingSummary(projectDir, summary, ref string, ev evidence.Ledger) FindingGroundingEval {
+func EvaluateFindingSummary(roots evidence.CitationRoots, summary, ref string, ev evidence.Ledger) FindingGroundingEval {
 	var typed []TypedCitation
 	if evidenceRef := noteEvidenceTypedCitation(ref); len(evidenceRef) > 0 {
 		typed = evidenceRef
 	}
-	return evaluateNarrative(projectDir, strings.TrimSpace(summary), typed, ev)
+	return evaluateNarrative(roots, strings.TrimSpace(summary), typed, ev)
 }
 
 func noteEvidenceTypedCitation(ref string) []TypedCitation {
@@ -52,12 +52,12 @@ func noteEvidenceTypedCitation(ref string) []TypedCitation {
 	return parseCitationToken(ref)
 }
 
-func evaluateNarrative(projectDir, narrative string, typed []TypedCitation, ev evidence.Ledger) FindingGroundingEval {
+func evaluateNarrative(roots evidence.CitationRoots, narrative string, typed []TypedCitation, ev evidence.Ledger) FindingGroundingEval {
 	var offenders []string
 	seen := map[string]struct{}{}
 
 	for _, cite := range typed {
-		if !typedCitationGrounded(projectDir, cite, ev) {
+		if !typedCitationGrounded(roots, cite, ev) {
 			raw := strings.TrimSpace(cite.Raw)
 			if raw == "" {
 				raw = citationDisplay(cite)
@@ -66,7 +66,7 @@ func evaluateNarrative(projectDir, narrative string, typed []TypedCitation, ev e
 		}
 	}
 
-	ch := BuildTypedChannel(projectDir, ev, typed)
+	ch := BuildTypedChannel(roots, ev, typed)
 	proseEval := EvaluateWorkerProseLeaks(WorkerNarrativeInput{Brief: narrative}, ev, ch)
 
 	if len(offenders) > 0 {
@@ -89,7 +89,7 @@ func evaluateNarrative(projectDir, narrative string, typed []TypedCitation, ev e
 }
 
 // BuildTypedChannel collects typed citation tokens for prose leak membership tests.
-func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitation) TypedChannel {
+func BuildTypedChannel(roots evidence.CitationRoots, ev evidence.Ledger, typed []TypedCitation) TypedChannel {
 	ch := TypedChannel{
 		Paths:     map[string]struct{}{},
 		PathLines: map[string]struct{}{},
@@ -106,7 +106,7 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 			}
 		}
 		if path != "" {
-			if rel := evidence.NormalizeResolvePath(evidence.CitationRoots{ProjectDir: projectDir}, path); rel != "" {
+			if rel := evidence.NormalizeResolvePath(roots, path); rel != "" {
 				path = rel
 			} else {
 				path = filepath.ToSlash(path)
@@ -129,7 +129,7 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 	return ch
 }
 
-func typedCitationGrounded(projectDir string, cite TypedCitation, ev evidence.Ledger) bool {
+func typedCitationGrounded(roots evidence.CitationRoots, cite TypedCitation, ev evidence.Ledger) bool {
 	if cite.Line < 0 {
 		return false
 	}
@@ -162,7 +162,7 @@ func typedCitationGrounded(projectDir string, cite TypedCitation, ev evidence.Le
 			line = ln
 		}
 	}
-	res := evidence.Resolve(evidence.CitationRoots{ProjectDir: projectDir}, evidence.Triple{
+	res := evidence.Resolve(roots, evidence.Triple{
 		Path: path, Line: line, Excerpt: excerpt,
 	}, ev, "")
 	if excerpt != "" {

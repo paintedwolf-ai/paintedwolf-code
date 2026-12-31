@@ -412,7 +412,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		child.displayName = fields[0].Value
 	}
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, Exported: exportedText(f.state.vars.values, f.prefix, assigns), EffectMode: effectMode(spec, native), Pipeline: f.pipelinePosition, Gap: gap, StreamPreparation: streams,
-		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
+		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}, Check: f.judged}
 	var call CallOutcome
 	if !launches && gap == nil {
 		call, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)

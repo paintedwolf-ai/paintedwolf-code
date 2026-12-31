@@ -28,7 +28,7 @@ func callAction(tool string, args map[string]any, tc tools.ToolContext, confReq 
 			// Command and entry-tool rules judge the stage that made these changes.
 			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 			Tool:               tool,
-			EntryTool:          tc.Invocation.EntryTool,
+			ActionEntry:        tc.Invocation.ActionEntry,
 			Args:               args,
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),

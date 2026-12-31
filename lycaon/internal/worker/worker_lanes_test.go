@@ -1188,28 +1188,22 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 }
 
 // A round whose starting state cannot be recorded gets no folder, and gets both
-// once it can.
+// once the state can be read.
 func TestARoundIsNotBoundWithoutItsStart(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores the directory permission this fault relies on")
-	}
 	f := newRetainedLaneFixture(t, map[string][]byte{"main.go": []byte("package main\n")})
 	r1 := f.startRound(t, "job-r1", true)
-	edited := filepath.Join(r1.WorkspaceRoot, "edit.txt")
-	testutil.FailErr(t, "make the first edit", os.WriteFile(edited, []byte("first\n"), 0o644))
+	testutil.FailErr(t, "make the first edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "edit.txt"), []byte("first\n"), 0o644))
 	f.completeRound(t, r1)
-	testutil.FailErr(t, "edit after the result", os.WriteFile(edited, []byte("after the result\n"), 0o644))
-	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(r1.WorkspaceRoot))
-	testutil.FailErr(t, "read the branch record", err)
-	saved := filepath.Join(meta.CheckpointStoreDir, "checkpoints")
-	t.Cleanup(func() { _ = os.Chmod(saved, 0o700) })
 
 	claimed := f.claimRound(t, "job-r2", false)
-	testutil.FailErr(t, "close the store", os.Chmod(saved, 0o500))
+	// A capture reads files whatever their mode, but not before it can record the
+	// modes it changes for that.
+	blocked := filepath.Join(enginepaths.MetaDirForBranchRoot(r1.WorkspaceRoot), enginepaths.WorkerLentModes.Name())
+	testutil.FailErr(t, "block the capture", os.Mkdir(blocked, 0o700))
 	branch, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), "job-r2")
-	testutil.FailErr(t, "open the store", os.Chmod(saved, 0o700))
+	testutil.FailErr(t, "unblock the capture", os.Remove(blocked))
 	if !errors.Is(err, errRoundStartUnread) || !executionErrorRetryable(err) {
-		t.Fatalf("branch = %+v, err = %v, want a failure another attempt can repair", branch, err)
+		t.Fatalf("branch = %+v, err = %v, want an unread start another attempt can repair", branch, err)
 	}
 	job, found, err := f.queue.reads.ReadTask(t.Context(), "job-r2")
 	if err != nil || !found || job.WorkspaceRoot != "" {

@@ -30,7 +30,7 @@ func SetOutputCommitter(c OutputCommitter) {
 }
 
 // CommandIO resolves a plan's stream files with read/write scope checks.
-// toolName is "command" or "verify" so redirect scope failures emit WRITE_SCOPE_DENIED.
+// Redirect scope failures emit WRITE_SCOPE_DENIED.
 func CommandIO(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, plan commandsurface.Plan, args map[string]any, toolName string) (hostcmd.IOParams, error) {
 	var out hostcmd.IOParams
 	binding := plan.IO

@@ -99,6 +99,10 @@ type frame struct {
 	failureHandled bool
 	// upstream are the pipeline stages before the one this frame runs in.
 	upstream *upstreamStages
+	// judged marks commands a verify judges, and round the loop condition they
+	// stand in.
+	judged bool
+	round  *checkRound
 }
 
 // substitutionStatus retains the ordinary statuses of the substitutions one

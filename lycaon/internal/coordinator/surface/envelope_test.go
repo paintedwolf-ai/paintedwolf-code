@@ -287,15 +287,16 @@ func TestResolveTurnProfilePathExplorerUsesSynthesisWhenBatchReady(t *testing.T)
 	}
 }
 
-// A delivered worker brings the review surface, also beside workers in flight;
-// a read-only posture reviews on its observe surface.
+// A delivered worker brings the review surface beside workers in flight. With
+// none left and no changes to land, direct work is back, also after a worker
+// that may write. A read-only posture stays on its observe surface.
 func TestResolveTurnProfileDeliveredWorkerSurface(t *testing.T) {
 	for _, tc := range []struct {
 		posture  api.SessionPosture
 		inFlight int
 		want     string
 	}{
-		{api.SessionPostureBuild, 0, surface.SurfaceImplementOverlayPromote},
+		{api.SessionPostureBuild, 0, toolcontract.SurfaceImplementInvestigate},
 		{api.SessionPostureBuild, 2, surface.SurfaceImplementOverlayReview},
 		{api.SessionPostureVet, 0, "observe_investigate"},
 		{api.SessionPostureVet, 2, "observe_investigate"},

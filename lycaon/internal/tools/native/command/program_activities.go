@@ -74,23 +74,23 @@ func bindProgramRunOwners(
 	args map[string]any,
 	paths *projectpaths.ProgramPaths,
 	memory *toolcontract.ProgramMemory,
-) (context.Context, ProgramOwners, *commandFailureAttempt, *programVerificationSource, error) {
+) (context.Context, ProgramOwners, *commandFailureAttempt, error) {
 	run.windows = &tools.ProgramWindows{}
 	ctx = tools.WithProgramWindows(ctx, run.windows)
 	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, path string) error {
 		run.observeProvenanceFileRead(ctx, path)
 		return nil
 	})
-	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
+	failureAttempt, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
 	if err != nil {
-		return ctx, ProgramOwners{}, nil, nil, err
+		return ctx, ProgramOwners{}, nil, err
 	}
-	run.drafts = tools.NewProgramDrafts(run.tool, verification.observeLaunch)
+	run.drafts = tools.NewProgramDrafts(run.tool)
 	ctx = tools.WithProgramDrafts(ctx, run.drafts)
 	var owners ProgramOwners
 	if r.Owners != nil {
 		if owners, err = r.Owners(tc, paths, memory, r.sessionResources(tc.Identity.SessionID)); err != nil {
-			return ctx, ProgramOwners{}, nil, nil, err
+			return ctx, ProgramOwners{}, nil, err
 		}
 	}
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
@@ -98,5 +98,5 @@ func bindProgramRunOwners(
 	run.externalHidden = r.ExternalHidden
 	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
-	return ctx, owners, failureAttempt, verification, nil
+	return ctx, owners, failureAttempt, nil
 }

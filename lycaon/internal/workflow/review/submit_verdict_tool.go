@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -257,7 +258,7 @@ func parseVerdictCitedURLs(raw any) ([]string, error) {
 }
 
 // parseVerdictCitedEvidence decodes a citation list. Each entry cites an
-// observed evidence handle, a repo path with optional line/excerpt, or both.
+// observed evidence handle, a repo path, or both, with an optional excerpt.
 func parseVerdictCitedEvidence(raw any) ([]api.CitationGroundingCitedEvidence, error) {
 	if raw == nil {
 		return nil, nil
@@ -288,11 +289,8 @@ func parseVerdictCitedEvidence(raw any) ([]api.CitationGroundingCitedEvidence, e
 			}
 			ce.Line = int(n)
 		}
-		if ce.Handle == "" && ce.Path == "" {
-			return nil, fmt.Errorf("cited_evidence[%d] requires handle or path", i)
-		}
-		if ce.Path == "" && (ce.Line != 0 || ce.Excerpt != "") {
-			return nil, fmt.Errorf("cited_evidence[%d] line/excerpt require path", i)
+		if defect := reviewcoverage.CitationDefect(ce); defect != "" {
+			return nil, fmt.Errorf("cited_evidence[%d] %s", i, defect)
 		}
 		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", ce.Handle, ce.Path, ce.Line, ce.Excerpt)
 		if _, dup := seen[key]; dup {

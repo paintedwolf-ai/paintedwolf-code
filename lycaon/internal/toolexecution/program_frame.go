@@ -279,6 +279,6 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 	if len(parent.Files.ExplicitWriteTargets) > 0 {
 		tc.Files.ExplicitWriteTargets = append([]tools.ExplicitWriteTarget(nil), parent.Files.ExplicitWriteTargets...)
 	}
-	tc.Invocation = tools.Invocation{ID: executionID, ProjectID: projectID, SessionID: sessionID, MessageID: tc.Identity.MessageID, ToolCallID: tc.Identity.ToolCallID, ToolName: name, EntryTool: tc.Invocation.EntryTool, ContractDigest: contract.Digest(), Contract: contract}
+	tc.Invocation = tools.Invocation{ID: executionID, ProjectID: projectID, SessionID: sessionID, MessageID: tc.Identity.MessageID, ToolCallID: tc.Identity.ToolCallID, ToolName: name, ActionEntry: tc.Invocation.ActionEntry, ContractDigest: contract.Digest(), Contract: contract}
 	return tc
 }

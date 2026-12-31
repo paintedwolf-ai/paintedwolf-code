@@ -219,12 +219,19 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, p
 		}
 	}
 
+	// listed tells a file that is gone from one the walk did not look for. Only
+	// the listing knows a name's spelling: on a volume that ignores case, an old
+	// spelling still opens the renamed file.
+	listed := func(p string) bool {
+		return catalogClean ||
+			(PathInSubtree(p, subtree) || PathInSubtree(p, req.SubtreePrefix)) && !pathUnsettled(p, discoveryErrors)
+	}
 	dirty := store.snapshotDirty()
 	state := reconciled{revision: meta.revision, incomplete: discoveryIncomplete, reasons: incompleteReasons}
 	var scan scanFiles
 	state, scan, err = m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, parserVersion,
-		admit, catalogClean, restrictedCaller,
+		admit, listed, restrictedCaller,
 		broadFiles, broadSet, admittedSet, dirty, state,
 	)
 	if err != nil {
@@ -375,7 +382,7 @@ func (m *Manager) reconcileStore(
 	req Query,
 	parserVersion string,
 	admit admission,
-	catalogClean bool,
+	listed func(string) bool,
 	restrictedCaller bool,
 	broadFiles []DiscoveredFile,
 	broadSet map[string]struct{},
@@ -390,7 +397,7 @@ func (m *Manager) reconcileStore(
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
 
-	tombstones := computeTombstones(osRoot, existing, broadSet, restrictedCaller, catalogClean, admit)
+	tombstones := computeTombstones(osRoot, existing, broadSet, restrictedCaller, listed, admit)
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
 			return state, nil, pagedview.ErrExpired
@@ -511,7 +518,7 @@ func computeTombstones(
 	existing map[string]fileRecord,
 	broadSet map[string]struct{},
 	restrictedCaller bool,
-	catalogClean bool,
+	listed func(string) bool,
 	admit admission,
 ) []string {
 	var tombstones []string
@@ -519,11 +526,7 @@ func computeTombstones(
 		if _, ok := broadSet[p]; ok || restrictedCaller && !admit.file(p) {
 			continue
 		}
-		if catalogClean {
-			tombstones = append(tombstones, p)
-			continue
-		}
-		if noLongerFile(osRoot, p) {
+		if listed(p) || noLongerFile(osRoot, p) {
 			tombstones = append(tombstones, p)
 		}
 	}

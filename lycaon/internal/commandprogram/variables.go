@@ -3,6 +3,8 @@ package commandprogram
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -303,6 +305,26 @@ func (v *Variables) Clone(ctx context.Context) (*Variables, error) {
 		}
 	}
 	return clone, nil
+}
+
+// same reports that a command sees the same variables in both frames. moved
+// leaves out the two that a change of folder sets.
+func (v *Variables) same(other *Variables, moved bool) bool {
+	covers := func(a, b *Variables) bool {
+		for name, entry := range a.values {
+			if moved && (name == "PWD" || name == "OLDPWD") {
+				continue
+			}
+			against, ok := b.values[name]
+			if !ok || entry.set != against.set || entry.exported != against.exported || entry.array != against.array ||
+				entry.value != against.value || entry.missingFolder != against.missingFolder || !maps.Equal(entry.elements, against.elements) {
+				return false
+			}
+		}
+		return true
+	}
+	return v.ifsUnset == other.ifsUnset && maps.Equal(v.unsetSecrets, other.unsetSecrets) &&
+		slices.Equal(v.positional, other.positional) && covers(v, other) && covers(other, v)
 }
 
 // Close releases the frame's retained state.

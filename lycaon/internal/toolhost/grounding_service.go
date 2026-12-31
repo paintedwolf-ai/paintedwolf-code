@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -51,7 +52,8 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 	if err != nil {
 		return err
 	}
-	eval := guidance.EvaluateFindingSummary(tctx.ActiveRootPath(), summary, ref, ev)
+	roots := evidence.CitationRoots{ProjectDir: tctx.ActiveRootPath(), Roots: tctx.Source.Roots, ActiveRootID: tctx.Source.ActiveRootID}
+	eval := guidance.EvaluateFindingSummary(roots, summary, ref, ev)
 	if eval.Grounded {
 		if s.State != nil {
 			state := s.State.Get(sessionID)
