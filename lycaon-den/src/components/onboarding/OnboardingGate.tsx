@@ -199,7 +199,7 @@ export function OnboardingGate(props: Props) {
               </header>
               <div class="onboarding-gate__card">
                 <ShowLatest when={modelSetup()} fallback={
-                  <ModelSetupConnection connected={!!props.client} checked={props.settingsChecked}
+                  <ModelSetupConnection connected={!!props.client} checked={props.settingsChecked || checkedHere()}
                     onRetry={refreshProviders} onContinue={postponeModel} />
                 }>
                   {setup => <LocalModelSelector client={setup().client} provider={setup().provider}

@@ -180,12 +180,15 @@ export function createProviderActions(options: ProviderActionsOptions) {
         });
         return;
       }
-      if (activePending.phase === "reload" && apiKey.length > 0) {
-        const inputHash = hashCredentialInput(apiKey);
+      if (activePending.phase === "reload") {
+        const inputHash = apiKey.length > 0 ? hashCredentialInput(apiKey) : undefined;
         if (inputHash !== activePending.committedCredentialHash) {
           setForm({
             busy: false,
-            error: `Provider "${activePending.id}" is already saved; retry without changing the credential to finish refreshing the provider list, or close this dialog to update its credential.`,
+            error:
+              apiKey.length === 0 && activePending.committedCredentialHash !== undefined
+                ? `Provider "${activePending.id}" already saved a credential; leave the saved credential in place to retry refreshing the provider list, or close this dialog to update it.`
+                : `Provider "${activePending.id}" is already saved; retry without changing the credential to finish refreshing the provider list, or close this dialog to update its credential.`,
           });
           return;
         }

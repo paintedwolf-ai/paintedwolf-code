@@ -32,6 +32,7 @@ export function RecentChatSwitcher(
   const [open, setOpen] = createSignal(false);
   const [index, setIndex] = createSignal(0);
   const [holdToCommit, setHoldToCommit] = createSignal(false);
+  const openingModifiers = new Set<string>();
   let dialogEl: HTMLDivElement | undefined;
 
   // Track real Control/Meta key-down state regardless of whether opening came
@@ -68,7 +69,12 @@ export function RecentChatSwitcher(
     setOpen(false);
     setIndex(0);
     setHoldToCommit(false);
+    openingModifiers.clear();
   };
+
+  createEffect(() => props.entries.length, (count) => {
+    if (count === 0 && open()) close();
+  });
 
   const commit = (at: number) => {
     if (!open()) return;
@@ -83,7 +89,9 @@ export function RecentChatSwitcher(
       const count = props.entries.length;
       if (count === 0) return;
       if (!open()) {
-        setHoldToCommit(heldModifiers.size > 0);
+        openingModifiers.clear();
+        for (const mod of heldModifiers) openingModifiers.add(mod);
+        setHoldToCommit(openingModifiers.size > 0);
         setIndex(initialMruIndex(count, direction));
         setOpen(true);
         return;
@@ -139,8 +147,8 @@ export function RecentChatSwitcher(
       if (e.key !== "Control" && e.key !== "Meta") return;
       // Ignore modifiers pressed after the switcher opened.
       if (pressedModifiers.delete(e.key)) return;
-      // Releasing the opening modifier commits the selection.
-      if (holdToCommit()) commit(index());
+      // Only releasing a modifier that was held when opening commits the selection.
+      if (holdToCommit() && openingModifiers.delete(e.key)) commit(index());
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
