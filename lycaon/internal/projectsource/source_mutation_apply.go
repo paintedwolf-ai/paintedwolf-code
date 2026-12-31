@@ -210,7 +210,7 @@ func applySourceCreate(ctx context.Context, plan *sourceMutationPlan) error {
 func applySourceRename(plan *sourceMutationPlan) error {
 	fromExists := sourceMutationPathExists(plan.FromAbs)
 	toExists := sourceMutationPathExists(plan.ToAbs)
-	if !fromExists && toExists {
+	if toExists && (!fromExists || requireSourceIdentity(plan.FromAbs, plan.EntryIdentity) != nil) {
 		return requireSourceIdentity(plan.ToAbs, plan.EntryIdentity)
 	}
 	if !fromExists || toExists {
