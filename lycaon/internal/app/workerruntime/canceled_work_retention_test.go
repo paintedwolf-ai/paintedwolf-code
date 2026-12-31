@@ -263,8 +263,6 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 			task := f.claimMaterializedWorker()
 			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 			breakBase(t, task.WorkspaceRoot)
-			before, err := os.Lstat(filepath.Join(task.WorkspaceRoot, "keep.txt"))
-			testutil.FailErr(t, "stat keep", err)
 
 			testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 
@@ -273,13 +271,12 @@ func TestCancelWithNoUsableBaseRetainsTheWholeTreeWithUnknownScope(t *testing.T)
 			if !record.UnknownScope || record.InterruptedOp != "cancel" || len(record.AffectedPaths) != 0 {
 				t.Fatalf("record %+v", record)
 			}
+			writeTreeFile(t, task.WorkspaceRoot, "app.txt", "later work\n")
 			if raw, err := os.ReadFile(filepath.Join(record.QuarantineDir, "tree", "app.txt")); err != nil || string(raw) != "unpromoted edit\n" {
 				t.Fatalf("retained %q err=%v", raw, err)
 			}
-			kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "keep.txt"))
-			testutil.FailErr(t, "stat retained keep", err)
-			if !os.SameFile(before, kept) {
-				t.Fatal("the whole tree is linked, not copied")
+			if _, err := os.Lstat(filepath.Join(record.QuarantineDir, "tree", "keep.txt")); err != nil {
+				t.Fatalf("unchanged file is not retained: %v", err)
 			}
 		})
 	}
@@ -292,6 +289,7 @@ func TestCancelDuringPreparationRetainsThePartialTree(t *testing.T) {
 	testutil.FailErr(t, "closed dir", os.Mkdir(filepath.Join(task.WorkspaceRoot, "closed"), 0o755))
 	writeTreeFile(t, task.WorkspaceRoot, "closed/inner.txt", "inside a closed directory\n")
 	testutil.FailErr(t, "close dir", os.Chmod(filepath.Join(task.WorkspaceRoot, "closed"), 0))
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(task.WorkspaceRoot, "closed"), 0o755) })
 	testutil.FailErr(t, "link", os.Symlink("app.txt", filepath.Join(task.WorkspaceRoot, "link")))
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
@@ -351,7 +349,35 @@ func TestCancelWithoutARecoveryCoordinatorStaysUnresolved(t *testing.T) {
 	assertRetentionBlocked(t, f, task, err)
 }
 
-func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
+// The worker continues in its folder, so what a cancel kept must not change with it.
+func TestCanceledWorkStaysAsItWasWhenTheWorkerWritesOn(t *testing.T) {
+	f := newEngineFixture(t)
+	f.faults = func(phase recovery.TransitionPhase, _ string) error {
+		if phase == recovery.PhasePublication {
+			return errors.New("the checkpoint cannot be published")
+		}
+		return nil
+	}
+	f.boot()
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
+	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(task.WorkspaceRoot, "app.txt"), 0o751))
+
+	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	record := onlyRecord(t, f.engine, task.ID)
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "later work\n")
+	if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
+		t.Fatalf("retained %q", got)
+	}
+	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
+	testutil.FailErr(t, "stat retained", err)
+	if kept.Mode().Perm() != 0o751 {
+		t.Fatalf("mode not kept: %v", kept.Mode())
+	}
+}
+
+// Linking needs no file data, so a volume with no room for the bytes cannot stop a cancel.
+func TestCancelLinksWhatHasNoRoomForACopy(t *testing.T) {
 	f := newEngineFixture(t)
 	f.faults = func(phase recovery.TransitionPhase, at string) error {
 		if phase == recovery.PhasePublication {
@@ -372,10 +398,6 @@ func TestCancelNeverCopiesWhenLinkingWorks(t *testing.T) {
 
 	testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
 	record := onlyRecord(t, f.engine, task.ID)
-	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "later work\n")
-	if got := retainedFile(t, record, "app.txt"); got != "unpromoted edit\n" {
-		t.Fatalf("retained %q", got)
-	}
 	kept, err := os.Lstat(filepath.Join(record.QuarantineDir, "changed", fixtureRootID, "app.txt"))
 	testutil.FailErr(t, "stat retained", err)
 	if !os.SameFile(before, kept) || kept.Mode().Perm() != 0o751 {

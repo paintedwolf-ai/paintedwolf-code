@@ -548,11 +548,15 @@ func setCharterRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 	if err != nil {
 		return Worker{}, err
 	}
-	w.CharterJson, err = encodeCharter(charter)
+	charterJSON, err := encodeCharter(charter)
 	if err != nil {
 		return Worker{}, err
 	}
-	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: now, ID: w.ID}); err != nil {
+	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
+		return Worker{}, err
+	}
+	w, err = q.GetWorker(ctx, w.ID)
+	if err != nil {
 		return Worker{}, err
 	}
 	return workerFromRow(w)

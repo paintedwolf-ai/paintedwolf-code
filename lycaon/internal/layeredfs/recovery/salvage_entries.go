@@ -26,6 +26,8 @@ type salvagedEntry struct {
 	// hostLog marks the view's operation log. Releasing the view still writes it, so it is kept but does
 	// not make a record differ.
 	hostLog bool
+	// linkable marks a file of a worker's own tree, which a link can keep when no room is left for a copy.
+	linkable bool
 }
 
 func (e salvagedEntry) linkTarget() (string, error) {
@@ -184,11 +186,12 @@ func sameContent(a, b string) (same bool, err error) {
 	}
 }
 
-// retainEntries fills a staging directory and returns the size of what it holds.
-func retainEntries(c *Coordinator, staging string, work salvagedWork) (int64, error) {
+// retainEntries fills a staging directory and returns the size of what it holds. noRoom says that the
+// volume could not hold copies.
+func retainEntries(c *Coordinator, staging string, work salvagedWork, noRoom bool) (int64, error) {
 	var total int64
 	for _, entry := range work.entries {
-		written, err := retainEntry(c, staging, entry)
+		written, err := retainEntry(c, staging, entry, noRoom)
 		total += written
 		if err != nil {
 			return total, err
@@ -197,7 +200,7 @@ func retainEntries(c *Coordinator, staging string, work salvagedWork) (int64, er
 	return total, nil
 }
 
-func retainEntry(c *Coordinator, staging string, entry salvagedEntry) (int64, error) {
+func retainEntry(c *Coordinator, staging string, entry salvagedEntry, noRoom bool) (int64, error) {
 	dst := filepath.Join(staging, entry.rel)
 	if entry.info.IsDir() {
 		return 0, os.MkdirAll(dst, 0o700)
@@ -213,10 +216,28 @@ func retainEntry(c *Coordinator, staging string, entry salvagedEntry) (int64, er
 		}
 		return 0, fseffect.Link(fseffect.LinkRequest{Location: fseffect.Location{Root: staging, Rel: entry.rel}, Target: link})
 	case entry.info.Mode().IsRegular():
+		if noRoom && entry.linkable {
+			err := linkEntry(c, staging, entry)
+			if err == nil {
+				return entry.info.Size(), nil
+			}
+			if !fseffect.HardLinkUnavailable(err) && !errors.Is(err, syscall.EMLINK) {
+				return 0, err
+			}
+		}
 		return copyEntry(c, dst, entry)
 	default:
 		return 0, ErrWorkingEntryUnsupported
 	}
+}
+
+// linkEntry gives the worker's own file a second name, which needs no room for its bytes and keeps its
+// mode, so a worker that filled the disk can still be stopped.
+func linkEntry(c *Coordinator, staging string, entry salvagedEntry) error {
+	if err := injectFault(c, PhaseRelease, "link_changed_file"); err != nil {
+		return err
+	}
+	return fseffect.LinkIntoStaging(fseffect.PathLocation(entry.src), fseffect.Location{Root: staging, Rel: entry.rel})
 }
 
 // copyEntry gives the kept file content of its own, as a clone where the volume has one: a second name

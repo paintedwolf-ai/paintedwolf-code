@@ -211,6 +211,12 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 	if err != nil {
 		return err
 	}
+	if checkpoints {
+		// Before the job names the folder, so what a crash leaves in it always belongs to a round.
+		if err := nameFolderRound(ws, binding.Root, task.ID); err != nil {
+			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+		}
+	}
 	won, err := b.store.SetWorkerWorkspace(ctx, task.ID, binding.Root, baselinePath)
 	if err != nil {
 		return err
@@ -228,6 +234,14 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 		task.WorkspaceBaselinePath = baselinePath
 	}
 	return nil
+}
+
+func nameFolderRound(ws WorkerWorkspaceManager, root, jobID string) error {
+	coordinator, err := ws.CheckpointCoordinator()
+	if err != nil {
+		return err
+	}
+	return coordinator.SetActiveRound(recovery.WorkspaceID(workspace.BranchName(root)), recovery.RoundID(jobID))
 }
 
 // adoptExistingWorkerWorkspace takes the branch another claim recorded first and releases this one.

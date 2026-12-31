@@ -260,5 +260,17 @@ func reviewedExtractions() []invariants.Exemption {
 	}
 	add("session/store/sql_transcript_write.go updates only rows selected by a guarded message ID", "recovery_rescreen.sql:RescreenPendingMessageEvents",
 		"data_json", "'$.seq'")
+	add("session/store/program_observation.go refuses unreadable custody records", "evidence_records.sql:MaxCustodySeq",
+		"line_ranges", "'$.custody_seq'", "'$.custody_seq'")
+	add("security/store reads object members of a validated array", "security_full_passes.sql:ListFullPassMemberObligations",
+		"root . value", "'$.canonical_path'", "'$.snapshot_id'", "'$.canonical_path'")
+	add("worker/branch_disposal.go must not miss an unreadable result that keeps changes", "worker_jobs.sql:ListWorkerJobsWithChangesInWorkspace",
+		"nullif (result_json , '')", "'$.change_report.changes_in_workspace'")
+	add("worker/result_lineage.go refuses a chat whose write jobs cannot be listed", "workers.sql:ListSessionWriteResults",
+		"nullif (j . scope_json , '')", "'$.mode'")
+	add("workerlane must not start from the project when the requested base is unreadable", "workers.sql:GetWorkerStartBase",
+		"nullif (j . scope_json , '')", "'$.base_overlay_id'", "'$.base_overlay_id'")
+	add("worker/settlement_continuation.go must not miss an unreadable result", "workers.sql:CountWorkerUnhandledResults",
+		"nullif (res . result_json , '')", "'$.provenance'")
 	return out
 }

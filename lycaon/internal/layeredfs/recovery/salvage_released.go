@@ -41,7 +41,7 @@ func (c *Coordinator) PreserveReleasedCheckpoint(ctx context.Context, workerID, 
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		FormatVersion: FormatVersion, WorkerID: workerID, RoundID: j.ActiveRoundID, ViewID: j.ViewID, BaseCheckpointID: last, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
-		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(entries))}
+		work := salvagedWork{op: "release", paths: make([]layeredfs.QualifiedPath, 0, len(entries))}
 		for path, entry := range entries {
 			rel, err := changedFilePlace(path)
 			if err != nil {

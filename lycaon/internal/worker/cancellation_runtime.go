@@ -34,7 +34,7 @@ type CanceledWorkRetainer interface {
 
 // RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
 type RecoveredWorkReader interface {
-	RecoveredWorkPaths(jobID string) ([]string, bool)
+	RecoveredWorkPaths(root, jobID string) ([]string, bool)
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
@@ -166,7 +166,7 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 	if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil); err != nil {
 		return err
 	}
-	paths, ok := b.recoveredWorkPaths(task.ID)
+	paths, ok := b.recoveredWorkPaths(task)
 	if !ok {
 		return nil
 	}
@@ -199,7 +199,7 @@ func applyRecoveryRecord(kept *keptChanges, rec *recovery.InterruptedWorkingReco
 	}
 }
 
-func (b *BranchService) recoveredWorkPaths(jobID string) ([]string, bool) {
+func (b *BranchService) recoveredWorkPaths(task *api.WorkerTask) ([]string, bool) {
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
@@ -207,5 +207,5 @@ func (b *BranchService) recoveredWorkPaths(jobID string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	return reader.RecoveredWorkPaths(jobID)
+	return reader.RecoveredWorkPaths(task.WorkspaceRoot, task.ID)
 }

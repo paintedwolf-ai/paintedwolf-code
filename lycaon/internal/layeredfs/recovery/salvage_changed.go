@@ -14,8 +14,6 @@ const (
 	changedFilesDirName = "changed"
 	// wholeTreeDirName holds a whole tree whose changes could not be listed.
 	wholeTreeDirName = "tree"
-	// treeRemovalOp says in a record that its work comes from a tree about to be removed.
-	treeRemovalOp = "remove_workspace"
 )
 
 // ChangedWorkingFile is one changed path of a materialized tree. An empty Source means the
@@ -35,7 +33,7 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round R
 	return preserveInQuarantine(c, InterruptedWorkingRecord{
 		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
-		work := salvagedWork{op: treeRemovalOp, paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
+		work := salvagedWork{op: "cancel", paths: make([]layeredfs.QualifiedPath, 0, len(changed))}
 		for _, file := range changed {
 			rel, err := changedFilePlace(file.Path)
 			if err != nil {
@@ -50,7 +48,7 @@ func (c *Coordinator) PreserveChangedWorkingFiles(workspace WorkspaceID, round R
 				return work, err
 			}
 			if !info.IsDir() {
-				work.entries = append(work.entries, salvagedEntry{src: file.Source, rel: rel, info: info})
+				work.entries = append(work.entries, salvagedEntry{src: file.Source, rel: rel, info: info, linkable: true})
 			}
 		}
 		return work, nil
@@ -81,6 +79,9 @@ func (c *Coordinator) PreserveWholeWorkingTree(workspace WorkspaceID, round Roun
 		WorkerID: string(workspace), RoundID: round, ViewID: viewID, InterruptedPhase: PhaseRelease, Diagnostic: diag,
 	}, func() (salvagedWork, error) {
 		entries, opened, err := listTree(tree, wholeTreeDirName)
-		return salvagedWork{op: treeRemovalOp, unknownScope: true, entries: entries, openedDirs: opened}, err
+		for i := range entries {
+			entries[i].linkable = true
+		}
+		return salvagedWork{op: "cancel", unknownScope: true, entries: entries, openedDirs: opened}, err
 	})
 }

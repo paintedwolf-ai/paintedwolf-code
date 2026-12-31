@@ -316,11 +316,7 @@ func (s *Store) admitRoundWithQueries(ctx context.Context, q *db.Queries, actor 
 		return RoundReceipt{}, ErrInvalidRound
 	}
 	now := s.stamp()
-	charterJSON, err := applyRoundProfileChange(ctx, q, w, spec, now)
-	if err != nil {
-		return RoundReceipt{}, err
-	}
-	charter, err := decodeCharter(charterJSON)
+	charter, err := applyRoundProfileChange(ctx, q, w, spec, now)
 	if err != nil {
 		return RoundReceipt{}, err
 	}
@@ -438,42 +434,47 @@ func admissionWorker(ctx context.Context, q *db.Queries, actor Actor, workerID s
 	return coordinatorWorker(ctx, q, actor, workerID)
 }
 
-func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (string, error) {
-	charterJSON := w.CharterJson
+func applyRoundProfileChange(ctx context.Context, q *db.Queries, w db.Workers, spec RoundSpec, now string) (api.WorkerTaskCharter, error) {
+	worker := identityFromRow(w)
+	// A new goal replaces a goal that cannot be read.
+	if worker.Damage != nil && (worker.Damage.Field != "charter" || spec.Goal == "") {
+		return worker.Charter, worker.Damage
+	}
+	charter := worker.Charter
 	if spec.Goal == "" && spec.AgentType == "" {
-		return charterJSON, nil
+		return charter, nil
 	}
 	agent, mode := w.AgentType, w.ScopeMode
 	if spec.AgentType != "" {
 		agent, mode = spec.AgentType, spec.ScopeMode
 	}
 	if spec.Goal != "" {
-		var err error
-		charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: spec.Goal})
-		if err != nil {
-			return "", err
-		}
+		charter = api.WorkerTaskCharter{Goal: spec.Goal}
+	}
+	charterJSON, err := encodeCharter(charter)
+	if err != nil {
+		return charter, err
 	}
 	if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{
 		AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID,
 	}); err != nil {
-		return "", err
+		return charter, err
 	}
 	if spec.AgentType != "" && spec.AgentType != w.AgentType {
 		if !w.ChildSessionID.Valid {
-			return "", ErrJobBinding
+			return charter, ErrJobBinding
 		}
 		n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
 			AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
 		})
 		if err != nil {
-			return "", err
+			return charter, err
 		}
 		if n != 1 {
-			return "", ErrJobBinding
+			return charter, ErrJobBinding
 		}
 	}
-	return charterJSON, nil
+	return charter, nil
 }
 
 // StartWorkerRequest describes one atomic worker+job+round start.

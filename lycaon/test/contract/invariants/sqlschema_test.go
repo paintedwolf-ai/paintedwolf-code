@@ -212,14 +212,14 @@ func TestSQLSchemaGuardedExtractions(t *testing.T) {
 			invariantstest.Expect(t, result, tc.want, 1)
 			if tc.want == invariantstest.Violates {
 				keys := map[string]string{
-					"other column": "data , '$.name'",
-					"sibling case arm": "item , '$.name'",
-					"literal": "item , '$.name'",
-					"subquery": "(select item from rows) , '$.id'",
-					"stored value": "t . value , '$.id'",
+					"other column":      "data , '$.name'",
+					"sibling case arm":  "item , '$.name'",
+					"literal":           "item , '$.name'",
+					"subquery":          "(select item from rows) , '$.id'",
+					"stored value":      "t . value , '$.id'",
 					"alias in subquery": "t . item , '$.name'",
 				}
-				invariantstest.ExpectSite(t, result.Violations, "internal/db/queries/items.sql", 1, 1, invariants.ID{Call: "check", Finding: "violation", Key: "items.sql:Item:" + keys[name] + ":1"})
+				invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/db/queries/items.sql", 1, 1, invariants.ID{Call: "check", Finding: "violation", Key: "items.sql:Item:" + keys[name] + ":1"})
 			}
 		})
 	}
@@ -271,7 +271,7 @@ func read(q db.Queries) {
 	result := invariants.Evaluate(fixture, rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 4)
 	for i, column := range []int{6, 8, 4, 6} {
-		invariantstest.ExpectSite(t, result.Violations, "internal/roster/roster.go", 5+i, column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/roster/roster.go:read"})
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/roster/roster.go", 5+i, column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/roster/roster.go:read"})
 	}
 }
 
@@ -309,6 +309,6 @@ func read(w *Alias, job nested) {
 	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 4)
 	for i, key := range []string{"CharterJson:readInstructions", "FilesJson:readInstructions", "CriteriaJson:readInstructions", "FilesJson:fromRow"} {
-		invariantstest.ExpectSite(t, result.Violations, "internal/other/read.go", 6+i, 6, invariants.ID{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/other:" + key})
+		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/other/read.go", 6+i, 6, invariants.ID{Call: "check", Finding: "violation", Key: "github.com/lycaon/lycaon/internal/other:" + key})
 	}
 }

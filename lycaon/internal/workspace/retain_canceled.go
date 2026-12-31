@@ -84,13 +84,13 @@ func (m *Manager) ReleaseSpaceReserve() bool {
 	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
-// RecoveredWorkPaths returns any changed relative paths already preserved in
-// the recovery folder for jobID (for example, by startup view recovery).
-func (m *Manager) RecoveredWorkPaths(jobID string) ([]string, bool) {
+// RecoveredWorkPaths returns any changed relative paths of a round already preserved in
+// the recovery folder (for example, by startup view recovery).
+func (m *Manager) RecoveredWorkPaths(root, jobID string) ([]string, bool) {
 	if m == nil || m.recovery == nil || strings.TrimSpace(jobID) == "" {
 		return nil, false
 	}
-	records, err := m.recovery.ListInterruptedRecords(jobID)
+	records, err := m.recovery.ListInterruptedRecordsForRound(recovery.WorkspaceID(BranchName(root)), recovery.RoundID(jobID))
 	if err != nil || len(records) == 0 {
 		return nil, false
 	}

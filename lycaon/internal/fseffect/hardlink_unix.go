@@ -11,6 +11,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// LinkIntoStaging gives a regular file a second name through held parents. It never replaces an
+// entry or follows a symlink. Unlike HardLink it flushes nothing: its caller flushes the staged
+// tree before publishing it, so linking many files costs one flush per directory.
+func LinkIntoStaging(from, to Location) error {
+	source, err := openParent(from, false, 0)
+	if err != nil {
+		return err
+	}
+	defer source.close()
+	destination, err := openParent(to, true, 0o700)
+	if err != nil {
+		return err
+	}
+	defer destination.close()
+	return linkRegularAt(source.fd, source.name, destination.fd, destination.name)
+}
+
 // LinkRegularChild adds a name between two held directories. The caller
 // holds both roots through publication and is responsible for durability.
 func LinkRegularChild(from *os.Root, name string, to *os.Root, dest string) error {

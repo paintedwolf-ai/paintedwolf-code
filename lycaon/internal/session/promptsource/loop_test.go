@@ -84,7 +84,7 @@ func TestLoopRunPromptResumesStoredReceipt(t *testing.T) {
 		st.Submissions,
 		st.People,
 		nil,
-		nil,
+		lifecycle.New(st.Sessions),
 		nil,
 		nil,
 		nil,

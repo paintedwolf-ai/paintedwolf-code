@@ -241,7 +241,7 @@ func (f *namedWait) settle(job string) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status='complete', result_json='{"status":"complete"}', completed_at=? WHERE id=?`, now, job)
 	testutil.FailErr(t, "complete job", err)
-	_, err = f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET settled_at=? WHERE job_id=?", now, job)
+	_, err = f.db.ExecContext(t.Context(), "UPDATE worker_rounds SET settled_at=?, checkpoint_id='' WHERE job_id=?", now, job)
 	testutil.FailErr(t, "settle round", err)
 }
 

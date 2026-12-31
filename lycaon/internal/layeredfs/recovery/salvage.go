@@ -63,14 +63,16 @@ func (w salvagedWork) close() error {
 func preserveInQuarantine(c *Coordinator, rec InterruptedWorkingRecord, list func() (salvagedWork, error)) (*InterruptedWorkingRecord, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	preserved, err := preserveInQuarantineLocked(c, rec, list)
-	if errors.Is(err, syscall.ENOSPC) && c.ReleaseSpaceReserve() {
-		return preserveInQuarantineLocked(c, rec, list)
+	preserved, err := preserveInQuarantineLocked(c, rec, list, false)
+	if errors.Is(err, syscall.ENOSPC) {
+		// What the reserve frees is for the directories and records that name the work.
+		c.ReleaseSpaceReserve()
+		return preserveInQuarantineLocked(c, rec, list, true)
 	}
 	return preserved, err
 }
 
-func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, list func() (salvagedWork, error)) (_ *InterruptedWorkingRecord, err error) {
+func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, list func() (salvagedWork, error), noRoom bool) (_ *InterruptedWorkingRecord, err error) {
 	work, err := list()
 	if err != nil {
 		return nil, fmt.Errorf("recovery: salvage working storage of %s: %w", rec.ViewID, err)
@@ -96,7 +98,7 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, li
 	if err := os.MkdirAll(staging, 0o700); err != nil {
 		return nil, err
 	}
-	kept, err := retainEntries(c, staging, work)
+	kept, err := retainEntries(c, staging, work, noRoom)
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return nil, fmt.Errorf("recovery: salvage working storage of %s: %w", rec.ViewID, err)
