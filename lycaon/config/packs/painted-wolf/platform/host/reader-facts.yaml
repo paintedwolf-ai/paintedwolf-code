@@ -44,9 +44,6 @@ facts:
   - name: can_spawn_implementer
     type: bool
     states: The active spawn roster includes at least one mutation-capable worker.
-  - name: can_spawn_web_research
-    type: bool
-    states: The active spawn roster includes at least one external web-research worker.
   - name: can_spawn_workers
     type: bool
     states: At least one worker agent is spawnable in the active roster.

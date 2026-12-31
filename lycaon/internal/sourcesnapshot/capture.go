@@ -78,7 +78,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 				// Incomplete watcher coverage or an unproven barrier requires a confirming survey.
 				if c.surveyed && !c.confirmed {
 					confirmReq := req
-					if capture.confirmRequired {
+					if capture.confirmRequired && !req.Verify.checksContent() {
 						confirmReq.Verify = VerifyContent
 					}
 					reads, err := s.confirm(ctx, confirmReq, c)
@@ -262,7 +262,7 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 	if before.id != after.id || c.unstableFiles() {
 		return 1, nil
 	}
-	if req.Verify == VerifyContent {
+	if req.Verify.checksContent() {
 		c.confirmed = true
 		return 0, nil
 	}

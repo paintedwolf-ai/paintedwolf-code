@@ -36,9 +36,9 @@ func TestBeforeFinish_ProgressUpdatesCannotOverrideWorkerOrPlanObligations(t *te
 			Generation:           12,
 			Known:                true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Idle, OutcomeStatus: "complete", Accounted: true},
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w2", Ordinal: 1, JobID: "j2"}, State: workerstate.Idle, OutcomeStatus: "partial", Accounted: true},
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w7", Ordinal: 1, JobID: "j7"}, State: workerstate.Working, Reason: workerstate.ReasonParked, Parked: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: api.WorkerStateIdle, OutcomeStatus: "complete", Accounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w2", Ordinal: 1, JobID: "j2"}, State: api.WorkerStateIdle, OutcomeStatus: "partial", Accounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w7", Ordinal: 1, JobID: "j7"}, State: api.WorkerStateWorking, Reason: workerstate.ReasonParked, Parked: true},
 			},
 		},
 	}
@@ -66,8 +66,8 @@ func TestBeforeFinish_ProgressUpdatesCannotOverrideWorkerOrPlanObligations(t *te
 			Generation:           15,
 			Known:                true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Idle, OutcomeStatus: "complete", Accounted: true},
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w7", Ordinal: 1, JobID: "j7"}, State: workerstate.Idle, OutcomeStatus: "partial", Accounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: api.WorkerStateIdle, OutcomeStatus: "complete", Accounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w7", Ordinal: 1, JobID: "j7"}, State: api.WorkerStateIdle, OutcomeStatus: "partial", Accounted: true},
 			},
 		},
 	}
@@ -143,7 +143,7 @@ func TestBeforeFinish_SideReplyDuringRunningReviewAndAskMode(t *testing.T) {
 		reading: workeroutcomes.ParentReading{
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j1"}, State: workerstate.Working},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", JobID: "j1"}, State: api.WorkerStateWorking},
 			},
 		},
 	}
@@ -181,7 +181,7 @@ func TestBeforeFinish_HostTurnExhaustionStopsAfterTwoDecisions(t *testing.T) {
 			CoordinatorSessionID: "coord-1",
 			Known:                true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Working, Parked: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: api.WorkerStateWorking, Parked: true},
 			},
 		},
 	}
@@ -256,7 +256,7 @@ func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testin
 		reading: workeroutcomes.ParentReading{
 			Known: true,
 			Workers: []workeroutcomes.WorkerReading{
-				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: workerstate.Delivered, OutcomeStatus: "partial", Unaccounted: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerID: "w1", Ordinal: 1, JobID: "j1"}, State: api.WorkerStateDelivered, OutcomeStatus: "partial", Unaccounted: true},
 			},
 		},
 	}

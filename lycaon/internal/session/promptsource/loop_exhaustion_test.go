@@ -31,7 +31,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/usernotice"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -262,7 +261,7 @@ func unaccountedRecoveryReading(context.Context, *api.Session) (workeroutcomes.P
 		Known: true,
 		Workers: []workeroutcomes.WorkerReading{{
 			Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w1", WorkerName: "reader", JobID: "job-rec-1"},
-			State:             workerstate.Delivered,
+			State:             api.WorkerStateDelivered,
 			Unaccounted:       true,
 			UnaccountedJobs:   []string{"job-rec-1"},
 			LatestResultJobID: "job-rec-1",

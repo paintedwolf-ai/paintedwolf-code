@@ -47,7 +47,7 @@ import {
   reconcileBootstrapLlmCall,
 } from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
-import { createGitCacheActions } from "./git-cache-actions.ts";
+import { clearGitView, createGitCacheActions, enterGitProject } from "./git-cache-actions.ts";
 import { createWorkerTranscriptActions } from "./worker-transcript-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
 import { isWorkerStatusTerminal } from "../api/vocab-groups.generated.ts";
@@ -216,6 +216,7 @@ export function createAppStore(
       const queue = rememberQueueDraft(sid, bootstrap.queue);
       setState((draft) => {
         draft.sessionViewEpoch++;
+        enterGitProject(draft, session.project_id);
         draft.currentSession = replaceSessionWithMode(draft.currentSession, session);
         progressRevisionEpoch = draft.sessionViewEpoch;
         findingsRevisionEpoch = draft.sessionViewEpoch;
@@ -286,6 +287,7 @@ export function createAppStore(
       if (session) settleSessionModeIntent(actions, session);
       setState((draft) => {
         if (draft.currentSession?.id !== session?.id) draft.sessionViewEpoch++;
+        enterGitProject(draft, session?.project_id);
         draft.currentSession = replaceSessionWithMode(draft.currentSession, session);
         draft.queueDraft = queueDrafts.get(session?.id.trim() ?? "");
       });
@@ -497,10 +499,7 @@ export function createAppStore(
         draft.contextUsage = undefined;
         draft.progress = undefined;
         draft.turnClock = undefined;
-        draft.gitStatus = unloaded();
-        draft.gitRepos = undefined;
-        draft.gitActiveRepoId = undefined;
-        draft.gitScopePin = undefined;
+        clearGitView(draft);
         draft.queueDraft = undefined;
         draft.findings = unloaded();
         draft.board = undefined;
@@ -516,9 +515,10 @@ export function createAppStore(
         draft.chatHydrationLock = hydrationLock?.trim() || undefined;
       });
     },
-    beginSessionResumeSwitch(hydrationLock) {
+    beginSessionResumeSwitch(hydrationLock, projectId) {
       setState((draft) => {
         draft.sessionViewEpoch++;
+        enterGitProject(draft, projectId);
         // Hydration replaces chat slices; companion slices stay until that lands.
         draft.chatHydrationBuffer = [];
         draft.pendingSends = {};

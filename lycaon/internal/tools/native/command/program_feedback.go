@@ -47,6 +47,9 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 				data["operand_reason"] = string(projectpaths.OperandExpected)
 				delete(data, "expected_form")
 			}
+			if evaluationRefusal.PipeStarted {
+				data["pipe_started"] = true
+			}
 			if evaluationRefusal.SourceUnitID != "" {
 				data["source_unit_id"] = evaluationRefusal.SourceUnitID
 			}

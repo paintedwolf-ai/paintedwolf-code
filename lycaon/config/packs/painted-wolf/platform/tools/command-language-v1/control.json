@@ -811,7 +811,6 @@
       "effects": [
         {
           "requires": [
-            "external-exec",
             "child-dispatch"
           ],
           "mode": "always"
@@ -850,7 +849,7 @@
           }
         }
       },
-      "notes": "Written out in the submitted command, not in eval, a sourced file, a function, a trap or backquotes. A checked command fails where set -e would stop, so a later success does not hide it. The result records the verdict even when the program goes on. --execution judges an earlier execution of this turn, and --inspection-note records what was seen in it.",
+      "notes": "Written out in the submitted command, not in eval or a sourced file. A function pipes its check to verify in its own body. When a check runs more than once, such as in a loop, every run must pass. In the condition of while or until, only the last answer counts. A checked command fails where set -e would stop, so a later success does not hide it. The result records the verdict even when the program goes on. --execution judges an earlier execution of this turn, and --inspection-note records what was seen in it.",
       "reuse": {
         "implementation": "lycaon/internal/commandprogram/evaluate_verify.go",
         "tests": [

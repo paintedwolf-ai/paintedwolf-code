@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRosterVarsSeparateTerminalStatusAndKeepParkedReasonVerbatim(t *testing.T) {
@@ -13,20 +14,20 @@ func TestRosterVarsSeparateTerminalStatusAndKeepParkedReasonVerbatim(t *testing.
 			{
 				Name:   "scout-1",
 				Agent:  "explorer",
-				State:  workerstate.Idle,
+				State:  api.WorkerStateIdle,
 				Result: &workerroster.Result{Handle: "res-1", Status: "partial", Disposition: "accounted"},
 			},
 			{
 				Name:         "scout-parked-generic",
 				Agent:        "explorer",
-				State:        workerstate.Working,
+				State:        api.WorkerStateWorking,
 				Reason:       workerstate.ReasonParked,
 				ParkedReason: "Waiting",
 			},
 			{
 				Name:         "scout-parked-real",
 				Agent:        "explorer",
-				State:        workerstate.Working,
+				State:        api.WorkerStateWorking,
 				Reason:       workerstate.ReasonParked,
 				ParkedReason: "command: go test",
 			},

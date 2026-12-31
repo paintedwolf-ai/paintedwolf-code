@@ -3,6 +3,8 @@ package command
 import (
 	"context"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -28,10 +30,31 @@ type CheckObserver interface {
 // what they check before anything runs.
 type programChecks struct {
 	stated *commandprogram.Checks
-	// bound answers the declared objective; at most one check run does.
-	bound     *commandprogram.Check
+	// bound are the checks that answer the one declared objective.
+	bound     []*commandprogram.Check
 	objective objective.ResolvedObjective
-	suite     *objective.SuiteStream
+}
+
+// readSources reads the source around each check, or returns nil for a program
+// that is no check.
+func (c *programChecks) readSources(tc tools.ToolContext) *checkSources {
+	if !tc.Execution.VerificationCheck {
+		return nil
+	}
+	sources := &checkSources{tc: tc, stated: c.stated}
+	if c.runs() {
+		c.stated.Reading = sources.read
+	}
+	return sources
+}
+
+// readProgram reads the source around a program that is a check itself.
+func (c *programChecks) readProgram(ctx context.Context, sources *checkSources) (judged context.Context, ended func(context.Context)) {
+	if sources == nil || c.runs() {
+		return ctx, func(context.Context) {}
+	}
+	sources.program = sources.read(ctx)
+	return sources.program.Judged(ctx), sources.program.End
 }
 
 // runs reports that a check judges commands this program runs.
@@ -52,12 +75,22 @@ func (c *programChecks) verdict() *commandprogram.CheckVerdict {
 	return &verdict
 }
 
-// bindProgramChecks reads the program's verify commands and settles what each
-// one checks, refusing the program when one of them has no subject.
-func (r *ProgramRuntime) bindProgramChecks(ctx context.Context, tool, source string, statements []commandsurface.Statement, tc tools.ToolContext) (*programChecks, error) {
+// checkBinder settles what the verify commands of one call check.
+type checkBinder struct {
+	tool     string
+	tc       tools.ToolContext
+	rows     progress.Store
+	observer CheckObserver
+	// project answers a verify that names nothing.
+	project DeclaredVerifyCommand
+}
+
+// bind reads the program's verify commands, refusing the program when one of
+// them has no subject.
+func (b checkBinder) bind(ctx context.Context, source string, statements []commandsurface.Statement) (*programChecks, error) {
 	stated, err := commandprogram.ReadChecks(source, statements)
 	if err != nil {
-		if reject := toolcommand.ProgramSyntaxObservation(tool, err); reject != nil {
+		if reject := toolcommand.ProgramSyntaxObservation(b.tool, err); reject != nil {
 			return nil, reject
 		}
 		return nil, err
@@ -65,9 +98,9 @@ func (r *ProgramRuntime) bindProgramChecks(ctx context.Context, tool, source str
 	out := &programChecks{stated: stated}
 	for _, check := range stated.All() {
 		if check.Objective != "" {
-			err = r.bindObjectiveCheck(ctx, tool, check, tc, out)
+			err = b.bindObjective(ctx, check, out)
 		} else if !check.Piped {
-			check.Text = r.declaredCheck(tc)
+			check.Text = b.projectCheck()
 			if check.Text == "" {
 				err = &toolrejection.ToolReject{Code: policycode.VerifyCommandUndeclared}
 			}
@@ -79,15 +112,15 @@ func (r *ProgramRuntime) bindProgramChecks(ctx context.Context, tool, source str
 	return out, nil
 }
 
-func (r *ProgramRuntime) declaredCheck(tc tools.ToolContext) string {
-	if r.DeclaredCommand == nil {
+func (b checkBinder) projectCheck() string {
+	if b.project == nil {
 		return ""
 	}
-	return strings.TrimSpace(r.DeclaredCommand(tc.ActiveRootPath()))
+	return strings.TrimSpace(b.project(b.tc.ActiveRootPath()))
 }
 
-func (r *ProgramRuntime) bindObjectiveCheck(ctx context.Context, tool string, check *commandprogram.Check, tc tools.ToolContext, out *programChecks) error {
-	resolved, err := objective.Resolve(ctx, r.ProgressStore, tc, tool, check.Objective)
+func (b checkBinder) bindObjective(ctx context.Context, check *commandprogram.Check, out *programChecks) error {
+	resolved, err := objective.Resolve(ctx, b.rows, b.tc, b.tool, check.Objective)
 	if err != nil {
 		return err
 	}
@@ -95,28 +128,24 @@ func (r *ProgramRuntime) bindObjectiveCheck(ctx context.Context, tool string, ch
 	switch {
 	case check.Piped:
 	case check.Execution != "" || predicate.Kind == progress.VerificationPredicatePageCount:
-		if r.CheckObserver == nil {
+		if b.observer == nil {
 			return fmt.Errorf("check observations are not configured")
 		}
 		check.Observe = func(ctx context.Context) (commandprogram.CheckObservation, error) {
-			return r.CheckObserver.ObserveCheck(ctx, tc, resolved, check.Execution, check.InspectionNote)
+			return b.observer.ObserveCheck(ctx, b.tc, resolved, check.Execution, check.InspectionNote)
 		}
 		return nil
 	case predicate.Checker == "" || resolved.Objective.Artifact.Kind != progress.VerificationArtifactSourceTree:
-		return rejectCheck(tool, fmt.Sprintf("%s declares no command to run; judge an execution with verify %s --execution ID", check.Objective, check.Objective))
+		return rejectCheck(b.tool, fmt.Sprintf("%s declares no command to run; judge an execution with verify %s --execution ID", check.Objective, check.Objective))
 	default:
 		check.Text = predicate.Checker
 	}
-	if out.bound != nil && out.bound.Objective != check.Objective {
-		return rejectCheck(tool, "one program answers one progress row; check the other row in its own call")
+	if len(out.bound) > 0 && out.bound[0].Objective != check.Objective {
+		return rejectCheck(b.tool, "one program answers one progress row; check the other row in its own call")
 	}
-	if out.bound != nil {
-		return nil
-	}
-	out.bound, out.objective = check, resolved
+	out.bound, out.objective = append(out.bound, check), resolved
 	if predicate.Kind == progress.VerificationPredicateSuite && check.Text == predicate.Checker && objective.GoJSONChecker(check.Text) {
-		out.suite = objective.NewSuiteStream(predicate.Selector)
-		check.Output = out.suite
+		check.Output = func() io.Writer { return objective.NewSuiteStream(predicate.Selector) }
 	}
 	return nil
 }
@@ -125,29 +154,75 @@ func rejectCheck(tool, reason string) error {
 	return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"tool": tool, "field": "command", "reason": reason})
 }
 
-// objectiveBinding records the declared objective a check run answers.
+// objectiveBinding records the declared objective the checks answer.
 func (c *programChecks) objectiveBinding(ctx context.Context, tool string, tc tools.ToolContext) *invocation.ProgramObjectiveBinding {
-	if c.bound == nil {
+	if len(c.bound) == 0 {
 		return nil
 	}
-	return objective.BindAdmission(ctx, c.objective, tc, tool, c.bound.Text)
+	checked := c.bound[0]
+	if i := slices.IndexFunc(c.bound, c.declared); i >= 0 {
+		checked = c.bound[i]
+	}
+	return objective.BindAdmission(ctx, c.objective, tc, tool, checked.Text)
 }
 
-// objectiveOutcome is what the check that answers the objective found.
-func (c *programChecks) objectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool, submitted string) objective.TerminalOutcome {
+// declared reports that a check's text is the objective's declared checker.
+func (c *programChecks) declared(check *commandprogram.Check) bool {
+	return objective.ClassifyRunDisposition(c.objective.Objective, check.Text) == api.VerificationRunDispositionExact
+}
+
+// objectiveRuns sorts the runs that answer the objective: exact ones ran the
+// declared checker from the program's own start, and related ones prove nothing
+// about it.
+func (c *programChecks) objectiveRuns() (exact, related []commandprogram.CheckRun) {
+	for _, run := range c.stated.Ran() {
+		switch {
+		case !slices.Contains(c.bound, run.Check):
+		case c.declared(run.Check) && !run.Moved && !run.Altered:
+			exact = append(exact, run)
+		default:
+			related = append(related, run)
+		}
+	}
+	return exact, related
+}
+
+// objectiveOutcome is what the checks that answer the objective found.
+func (c *programChecks) objectiveOutcome(outcome ProgramOutcome, hasAdmittedActivity bool) objective.TerminalOutcome {
 	out := toObjectiveOutcome(outcome, hasAdmittedActivity)
-	if c.bound == nil {
+	exact, related := c.objectiveRuns()
+	ran := slices.Concat(exact, related)
+	out.Check = objective.CheckRuns{Verdict: commandprogram.FoldVerdicts(ran), Related: c.related()}
+	for _, run := range ran {
+		if run.Verdict() == out.Check.Verdict {
+			out.Check.Status = run.Status
+		}
+	}
+	if out.Check.Related {
 		return out
 	}
-	verdict := c.stated.Verdict(c.bound)
-	out.Check = objective.CheckRun{
-		Text: c.bound.Text, SourceUnitID: commandprogram.CheckUnit(c.bound), UnitText: submitted,
-		Status: verdict.Status, Verdict: verdict.Verdict, Suite: c.suite,
-	}
-	if !c.bound.Piped {
-		out.Check.UnitText = c.bound.Text
+	for _, run := range exact {
+		suite, _ := run.Output.(*objective.SuiteStream)
+		out.Check.Exact = append(out.Check.Exact, objective.ExactRun{ExecutionID: run.ExecutionID, Suite: suite})
 	}
 	return out
+}
+
+// related reports that the runs decide nothing about the objective: none was
+// exact, or only a related one failed.
+func (c *programChecks) related() bool {
+	exact, related := c.objectiveRuns()
+	return len(related) > 0 && (len(exact) == 0 ||
+		commandprogram.FoldVerdicts(exact) == api.SourceVerdictPassed && commandprogram.FoldVerdicts(related) != api.SourceVerdictPassed)
+}
+
+// stateRelated says that the runs do not decide the row, when the declared
+// check could.
+func (c *programChecks) stateRelated(out *tools.ToolInvocationOut) {
+	if declared := c.objective.Objective.Predicate.Checker; c.related() &&
+		objective.ClassifyRunDisposition(c.objective.Objective, declared) == api.VerificationRunDispositionExact {
+		out.Facts = out.Facts.WithFeedback(policycode.VerifyRunRelated, map[string]any{"check_row": c.objective.Objective.ItemID}, nil)
+	}
 }
 
 // verification states the settled verdict in the program's result.
@@ -156,8 +231,11 @@ func (c *programChecks) verification(programID, verdict string, decision api.Ver
 	if c.runs() {
 		out.Scope = verificationScopeCheck
 	}
-	if c.bound != nil {
-		out.ObjectiveID, out.Decision = c.bound.Objective, string(decision)
+	if len(c.bound) > 0 {
+		out.ObjectiveID, out.Decision = c.bound[0].Objective, string(decision)
+	}
+	if c.related() {
+		out.RunDisposition = string(api.VerificationRunDispositionRelated)
 	}
 	return out
 }

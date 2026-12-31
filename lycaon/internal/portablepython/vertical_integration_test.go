@@ -975,18 +975,4 @@ func assertAdmittedDocumentParents(t *testing.T, resp *portablepython.ToolRespon
 			t.Fatalf("publication %s did not retain its admitted open %q", publication.OperationID, publication.ParentOperationID)
 		}
 	}
-	if resp.EvidenceSummary == nil || len(resp.EvidenceSummary.PublishedDiffs) != 1 {
-		t.Fatalf("published diff missing from live activity: %+v", resp.EvidenceSummary)
-	}
-	for _, group := range resp.EvidenceSummary.ReadGroups {
-		for _, member := range group.Members {
-			if member.Target.RelPath == "report.txt" && pathsByOpen[member.ParentOperationID] != "report.txt" {
-				t.Fatalf("projected read %s did not retain its admitted open %q", member.OperationID, member.ParentOperationID)
-			}
-		}
-	}
-	projected := resp.EvidenceSummary.PublishedDiffs[0]
-	if pathsByOpen[projected.ParentOperationID] != projected.Target.RelPath {
-		t.Fatalf("projected publication did not retain its admitted open: %+v", projected)
-	}
 }

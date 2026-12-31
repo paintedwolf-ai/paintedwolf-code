@@ -464,7 +464,7 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 		cfg.RetiredTools[name] = cfg.RetiredTools["surface_note"]
 		if err := cfg.Validate(schemas, retirements); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "cfg.Validate failed", err)
 		}
 		if successor, mapped := cfg.RetiredSuccessors(retirements)[name]; mapped {
 			t.Errorf("%q keeps its own entry but is presented as %q", name, successor)

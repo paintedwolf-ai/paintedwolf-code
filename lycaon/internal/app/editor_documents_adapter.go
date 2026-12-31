@@ -86,13 +86,13 @@ func (a editorDocumentsAdapter) SaveForAgentOperation(ctx context.Context, proje
 func (a editorDocumentsAdapter) SaveForAgentLaunch(ctx context.Context, projectID string, branch sourcebranch.ID, call tools.EditorAgentCall, pinned func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	saved, err := a.service.SaveForAgentLaunch(ctx, projectID, branch, agentCall(call), pinned)
 	if err != nil {
-		return tools.EditorLaunchSave{Published: saved.Published}, documentEditError(err)
+		return tools.EditorLaunchSave{}, documentEditError(err)
 	}
 	unsaved := make([]tools.EditorUnsavedDocument, 0, len(saved.Unsaved))
 	for _, document := range saved.Unsaved {
 		unsaved = append(unsaved, tools.EditorUnsavedDocument{RootID: document.RootID, Path: document.Path, Cause: string(document.Cause)})
 	}
-	return tools.EditorLaunchSave{Unsaved: unsaved, Published: saved.Published}, nil
+	return tools.EditorLaunchSave{Unsaved: unsaved}, nil
 }
 
 func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID string, branch sourcebranch.ID) ([]tools.EditorDocumentPath, error) {

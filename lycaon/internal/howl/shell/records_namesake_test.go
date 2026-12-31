@@ -217,6 +217,12 @@ func TestAViewOrWithTableNamedLikeARecordRelationIsTheUsersOwn(t *testing.T) {
 		{"CREATE TABLE counted AS SELECT count(*) AS n FROM peer.messages; SELECT n FROM counted; DROP TABLE counted", "2\n"},
 		{"WITH messages AS (SELECT DISTINCT n FROM peer.notes) SELECT count(*) FROM messages", "2\n"},
 		{"WITH RECURSIVE a(n) AS (SELECT 1), messages(n) AS MATERIALIZED (SELECT n FROM peer.notes) SELECT count(*) FROM messages", "3\n"},
+		{"WITH a AS (SELECT count(*) AS n FROM messages), messages AS (SELECT 1 UNION SELECT 2) SELECT n FROM a", "2\n"},
+		{`WITH "Messages" AS (SELECT 1 AS n) SELECT count(*) FROM MESSAGES AS a, [messages] AS b`, "1\n"},
+		{"WITH messages AS (SELECT 1 AS n) SELECT EXISTS(SELECT 1 FROM messages WHERE EXISTS(SELECT 1 FROM messages))", "1\n"},
+		{"CREATE TEMP TABLE counted AS WITH messages AS (SELECT 1 AS n) SELECT count(*) AS n FROM messages; SELECT n FROM counted", "1\n"},
+		{"CREATE TEMP VIEW v AS WITH messages AS (SELECT 1 AS n) SELECT count(*) AS n FROM messages; SELECT n FROM v", "1\n"},
+		{"CREATE TEMP TABLE messages(n); SELECT count(*) FROM messages, temp.messages AS own", "0\n"},
 	} {
 		if _, out, err := runSQL(t, b, nil, "own "+c.sql, "root.db", attach+c.sql); err != nil || out != c.want {
 			t.Errorf("%s: out=%q err=%v, want %q", c.sql, out, err, c.want)
@@ -230,6 +236,71 @@ func TestAViewOrWithTableNamedLikeARecordRelationIsTheUsersOwn(t *testing.T) {
 	} {
 		if _, out, err := runSQL(t, b, nil, "relation", "root.db", attach+sql); Kind(err) != RecordsNotAvailable {
 			t.Errorf("%s: out=%q err=%v, want %q", sql, out, err, RecordsNotAvailable)
+		}
+	}
+}
+
+// Every way to read a relation without a column, so that SQLite names no
+// database for it, beside an object of the reader's own with the same name. The
+// relation is read in each, so each is judged as a read of the relation.
+func TestAnObjectOfTheSameNameNeverStandsInForTheRelation(t *testing.T) {
+	var calls int
+	readers := copyTestReaders()
+	answer := readers.Messages
+	readers.Messages = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+		calls++
+		return answer(ctx, req)
+	}
+	const (
+		with     = "WITH messages AS (SELECT 1 AS a UNION SELECT 2) "
+		ownTable = "CREATE TEMP TABLE messages(a); INSERT INTO messages VALUES(1),(2); "
+	)
+	for _, c := range []struct{ name, before, query string }{
+		{"WITH table beside a TEMP view", "CREATE TEMP VIEW v AS SELECT 1 AS n FROM messages; ", with + "SELECT count(*) AS n FROM v"},
+		{"WITH table beside a view that counts", "CREATE TEMP VIEW v AS SELECT count(*) AS n FROM messages; ", with + "SELECT n FROM v"},
+		{"WITH table beside a view of a view", "CREATE TEMP VIEW inner_v AS SELECT 1 AS n FROM records.messages; CREATE TEMP VIEW v AS SELECT n FROM inner_v; ", with + "SELECT sum(n) AS n FROM v, messages"},
+		{"WITH table beside a compound view", "CREATE TEMP VIEW v AS SELECT 5 AS n UNION ALL SELECT 1 FROM [Messages]; ", with + "SELECT n FROM v"},
+		{"two WITH tables, one named like the view", "CREATE TEMP VIEW v AS SELECT 1 AS n FROM messages; ", "WITH v AS (SELECT 1 AS a), messages AS (SELECT a FROM v) SELECT count(*) AS n FROM temp.v, messages"},
+		{"recursive WITH table", "CREATE TEMP VIEW v AS SELECT 1 AS n FROM messages; ", "WITH RECURSIVE messages(a) AS (SELECT 1 UNION ALL SELECT a+1 FROM messages WHERE a<3) SELECT count(*) AS n FROM messages, v"},
+		{"WITH table and the named relation", "", with + "SELECT count(*) AS n FROM messages, records.messages AS r"},
+		{"nested WITH table", "", "SELECT (WITH messages AS (SELECT 1 AS a) SELECT count(*) FROM messages) AS n FROM messages"},
+		{"TEMP table beside the named relation", ownTable, "SELECT (SELECT count(*) FROM temp.messages) + (SELECT count(*) FROM records.messages) AS n"},
+		{"TEMP table, other case and quotes", ownTable, "SELECT EXISTS(SELECT 1 FROM \"Messages\") + EXISTS(SELECT 1 FROM RECORDS.[MESSAGES]) AS n"},
+		{"TEMP table beside a view of the relation", ownTable + "CREATE TEMP VIEW v AS SELECT count(*) AS n FROM records.messages; ", "SELECT n FROM v, temp.messages"},
+		{"saved table beside the named relation", "CREATE TABLE messages(a); ", "SELECT (SELECT count(*) FROM main.messages) + (SELECT count(*) FROM records.messages) AS n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := func(reach *recordrelations.Reach, sql string) (int, error) {
+				b := newCopyFixtureBroker(t, "root-A", "rec-actor-1", readers)
+				b.reach, calls = reach, 0
+				_, _, err := runSQL(t, b, nil, "ask", "root.db", attachRecords+c.before+sql)
+				return calls, err
+			}
+			withheld := &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.RootKind: true}, CommandExecution: true}
+			copied := "CREATE TABLE copied AS " + c.query
+			if read, err := run(nil, c.query); err != nil || read == 0 {
+				t.Fatalf("control: %d reads, %v; want the relation read", read, err)
+			}
+			if _, err := run(nil, copied); Kind(err) != RecordsCopyRefused {
+				t.Errorf("a saved copy: %v, want %q", err, RecordsCopyRefused)
+			}
+			for _, sql := range []string{c.query, copied, "EXPLAIN " + c.query, "EXPLAIN QUERY PLAN " + c.query} {
+				if read, err := run(withheld, sql); Kind(err) != RecordsNotAvailable || read != 0 {
+					t.Errorf("%s: %d reads, %v; want %q without a read", sql, read, err, RecordsNotAvailable)
+				}
+			}
+		})
+	}
+	// SQLite refuses a WITH table that reads its own name, so its name inside
+	// itself never means the relation.
+	for _, sql := range []string{
+		"WITH messages AS (SELECT count(*) AS n FROM messages) SELECT n FROM messages",
+		"WITH messages AS (WITH b AS (SELECT count(*) AS n FROM messages) SELECT n FROM b) SELECT n FROM messages",
+		"WITH RECURSIVE messages(n) AS (SELECT count(*) FROM messages UNION ALL SELECT n+1 FROM messages WHERE n<3) SELECT n FROM messages",
+	} {
+		calls = 0
+		if _, out, err := runSQL(t, newCopyFixtureBroker(t, "root-A", "rec-actor-1", readers), nil, "ask", "root.db", attachRecords+sql); err == nil || calls != 0 {
+			t.Errorf("%s: out=%q with %d reads, want an error without a read", sql, out, calls)
 		}
 	}
 }
