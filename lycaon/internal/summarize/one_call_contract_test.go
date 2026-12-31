@@ -187,7 +187,8 @@ func assertOneCallCase(t *testing.T, tc oneCallCase) {
 			t.Fatalf("pack est_tokens %d exceeds budget %d", est, caps.Pack.InputBudgetTokens)
 		}
 	}
-	if res.Coverage.FilesRepresented <= 0 {
+	// Pasted content is not a source file.
+	if tc.req.Content == "" && res.Coverage.FilesRepresented <= 0 {
 		t.Fatalf("expected represented source files > 0, got coverage=%+v", res.Coverage)
 	}
 	if tc.want.wantPath != "" && !packRepresentsPath(res.Pack, tc.want.wantPath) {

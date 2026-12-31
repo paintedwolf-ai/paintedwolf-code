@@ -51,8 +51,9 @@ func TestPackUnpackAndPosterRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("unpacked manifest mismatch:\n got=%+v\nwant=%+v", got, want)
 	}
-	if len(entries) != len(frames) {
-		t.Fatalf("unpacked frame entry count = %d, want %d", len(entries), len(frames))
+	// The archive also holds the manifest and the poster.
+	if len(entries) != len(frames)+2 {
+		t.Fatalf("unpacked entry count = %d, want %d frames, the manifest and the poster", len(entries), len(frames))
 	}
 	for i, frame := range got.Frames {
 		body, ok := entries[frame.File]

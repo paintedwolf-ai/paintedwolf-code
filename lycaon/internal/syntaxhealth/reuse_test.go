@@ -112,7 +112,7 @@ func TestAnalyzeWithTreeParityAndReuse(t *testing.T) {
 func TestAnalyzeWithTreeRejectsMismatchedLanguageAndHonorsCancellation(t *testing.T) {
 	// Identical bytes parsed with Go must NOT be reused when Python analysis is requested,
 	// while same-language reuse with identical bytes performs 0 parses.
-	sharedSrc := []byte("x = 1\n")
+	sharedSrc := []byte("def f(): pass\n")
 	goEntry := grammars.DetectLanguageByName("go")
 	goTree, err := tsparse.Parse(t.Context(), goEntry.Language(), sharedSrc, tsparse.Analysis)
 	if err != nil {
@@ -142,7 +142,7 @@ func TestAnalyzeWithTreeRejectsMismatchedLanguageAndHonorsCancellation(t *testin
 	}
 
 	// Same language and length, but different bytes: must NOT reuse.
-	mutatedSrc := []byte("y = 2\n")
+	mutatedSrc := []byte("def g(): pass\n")
 	diffOp := uuid.NewString()
 	diffGot := syntaxhealth.AnalyzeWithTree(workcount.Operation(t.Context(), diffOp), "go", "", mutatedSrc, tsparse.Analysis, goTree)
 	if tsparsetest.Total(diffOp) != 1 || tsparsetest.Parses(diffOp, goEntry.Language()) != 1 {
