@@ -30,19 +30,28 @@ const (
 // Manager owns per-root declaration stores, default extractor registration, and
 // coordinated lifecycle/invalidation operations.
 type Manager struct {
-	host          Host
-	mu            sync.Mutex
-	stores        map[string]*Store
-	extractor     DeclarationExtractor
-	openDBCount   atomic.Int64
-	secretMatcher atomic.Pointer[secretmatch.Matcher]
-	beforeOpen    func(fsPath string) error
-	readMetaHook  func(context.Context, *sql.DB) (metaRecord, error)
+	host             Host
+	mu               sync.Mutex
+	stores           map[string]*Store
+	extractor        DeclarationExtractor
+	openDBCount      atomic.Int64
+	secretMatcher    atomic.Pointer[secretmatch.Matcher]
+	secretMatcherErr error
+	beforeOpen       func(fsPath string) error
+	readMetaHook     func(context.Context, *sql.DB) (metaRecord, error)
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
 func NewManager(host Host) *Manager {
-	return &Manager{host: host}
+	m := &Manager{host: host, secretMatcherErr: host.SecretMatcherErr}
+	matcher := host.SecretMatcher
+	if matcher == nil && host.SecretMatcherErr == nil {
+		matcher, m.secretMatcherErr = secretmatch.BuildMatcher()
+	}
+	if matcher != nil {
+		m.secretMatcher.Store(matcher)
+	}
+	return m
 }
 
 // SetExtractor installs the default extractor used when a Query omits Extractor.

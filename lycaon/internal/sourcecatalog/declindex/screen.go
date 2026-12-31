@@ -1,25 +1,16 @@
 package declindex
 
 import (
+	"cmp"
 	"context"
-	"sync"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 )
 
-var (
-	defaultDeclMatcherOnce sync.Once
-	defaultDeclMatcher     *secretmatch.Matcher
-)
-
-func defaultSecretMatcher() *secretmatch.Matcher {
-	defaultDeclMatcherOnce.Do(func() {
-		if m, err := secretmatch.BuildMatcher(); err == nil {
-			defaultDeclMatcher = m
-		}
-	})
-	return defaultDeclMatcher
-}
+// ErrSecretMatcherUnavailable reports that declaration persistence refused a
+// write because secret screening rules are not loaded.
+var ErrSecretMatcherUnavailable = errors.New("sourcecatalog: declaration secret screener unavailable")
 
 // SetSecretMatcher installs the host's secret matcher for screening all text
 // persisted to declaration stores (including WAL writes).
@@ -30,33 +21,20 @@ func (m *Manager) SetSecretMatcher(matcher *secretmatch.Matcher) {
 	m.secretMatcher.Store(matcher)
 }
 
-func (m *Manager) matcher() *secretmatch.Matcher {
-	if m != nil {
-		if matcher := m.secretMatcher.Load(); matcher != nil {
-			return matcher
-		}
+func (m *Manager) screenFunc(ctx context.Context) (func(string) string, error) {
+	if m == nil {
+		return nil, ErrSecretMatcherUnavailable
 	}
-	return defaultSecretMatcher()
-}
-
-func (m *Manager) screenFunc(ctx context.Context) func(string) string {
-	return screenFuncFor(ctx, m.matcher())
-}
-
-func defaultScreenFunc(ctx context.Context) func(string) string {
-	return screenFuncFor(ctx, defaultSecretMatcher())
-}
-
-func screenFuncFor(ctx context.Context, matcher *secretmatch.Matcher) func(string) string {
+	matcher := m.secretMatcher.Load()
 	if matcher == nil {
-		return nil
+		return nil, cmp.Or(m.secretMatcherErr, ErrSecretMatcherUnavailable)
 	}
 	return func(s string) string {
 		if s == "" {
 			return s
 		}
 		return matcher.RedactString(ctx, s)
-	}
+	}, nil
 }
 
 func screenString(screen func(string) string, s string) string {

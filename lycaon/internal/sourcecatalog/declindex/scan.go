@@ -76,8 +76,13 @@ func scanBatches(
 			store.writeMu.Unlock()
 			return pagedview.ErrExpired
 		}
+		screen, screenErr := m.screenFunc(commitCtx)
+		if screenErr != nil {
+			store.writeMu.Unlock()
+			return screenErr
+		}
 		fastInsert := existingEmpty && store.genSeq.Load() == scanGen
-		rev, published, commitErr := applyUpdatesScreened(commitCtx, db, parserVersion, scanGen, verified, nil, fastInsert, m.screenFunc(commitCtx))
+		rev, published, commitErr := applyUpdates(commitCtx, db, parserVersion, scanGen, verified, nil, fastInsert, screen)
 		store.writeMu.Unlock()
 		if commitErr != nil {
 			return commitErr

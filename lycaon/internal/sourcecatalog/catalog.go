@@ -272,6 +272,7 @@ func (c *Catalog) SetSecretMatcher(matcher *secretmatch.Matcher) {
 	if c == nil || c.Trees == nil {
 		return
 	}
+	c.Trees.secretMatcher.Store(matcher)
 	c.Trees.declManager().SetSecretMatcher(matcher)
 }
 
@@ -317,6 +318,7 @@ func (c *TreeStores) declManager() *declindex.Manager {
 			IsRootFenced:  c.isRootFenced,
 			AdmitStore:    c.admitDeclarationStore,
 			MaxOpenStores: defaultRootRecordLimit,
+			SecretMatcher: c.secretMatcher.Load(),
 			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
 				if c.broker == nil {
 					return ctx, func() {}, nil

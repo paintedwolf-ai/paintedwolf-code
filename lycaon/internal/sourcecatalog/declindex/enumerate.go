@@ -389,7 +389,7 @@ func (m *Manager) reconcileStore(
 			return state, nil, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
-		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false)
+		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false, nil)
 		store.writeMu.Unlock()
 		if tErr != nil {
 			return state, nil, tErr
