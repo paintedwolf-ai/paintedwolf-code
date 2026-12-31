@@ -132,8 +132,8 @@ func uniqueScanPaths(locations []api.BoardScanTopLocation, max int) []string {
 	seen := map[string]struct{}{}
 	out := make([]string, 0, max)
 	for _, location := range locations {
-		p := strings.TrimSpace(location.URI)
-		if p == "" {
+		p := location.URI
+		if strings.TrimSpace(p) == "" {
 			continue
 		}
 		if _, ok := seen[p]; ok {

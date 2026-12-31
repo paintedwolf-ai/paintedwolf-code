@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,5 +84,29 @@ func TestNormalizeResultPathsKeepsDistinctFileURIQueryAndFragmentSeparate(t *tes
 			t.Fatalf("finding[%d] URI %q collided with another distinct path", i, uri)
 		}
 		seen[uri] = true
+	}
+}
+
+func TestPathsThatDifferOnlyInOuterSpacesStaySeparateThroughIngestion(t *testing.T) {
+	raw := []byte(`{"format":1,"findings":[
+		{"rule_id":"r","level":"high","message":"m","locations":[{"uri":"a.go","start_line":1}]},
+		{"rule_id":"r","level":"high","message":"m","locations":[{"uri":" a.go","start_line":1}]},
+		{"rule_id":"r","level":"high","message":"m","locations":[{"uri":"a.go ","start_line":1}]}]}`)
+	result, err := scanoutput.ParseOutput(scanoutput.OutputParserFindingsJSON, raw)
+	testutil.FailErr(t, "parse findings", err)
+	result.ScannedPaths = []string{"a.go", " a.go", "a.go "}
+	scanoutput.NormalizeResultPaths(result, t.TempDir())
+	if len(result.Findings) != 3 {
+		t.Fatalf("findings = %d, want 3", len(result.Findings))
+	}
+	fingerprints := map[string]bool{}
+	for i, want := range []string{"a.go", " a.go", "a.go "} {
+		if got := result.Findings[i].Locations[0].URI; got != want || result.ScannedPaths[i] != want {
+			t.Errorf("path %d = finding %q, scanned %q, want %q", i, got, result.ScannedPaths[i], want)
+		}
+		fingerprints[result.Findings[i].Fingerprints.Primary] = true
+	}
+	if len(fingerprints) != 3 {
+		t.Errorf("fingerprints = %v, want one for each file", fingerprints)
 	}
 }
