@@ -3,6 +3,8 @@ package events
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -22,11 +24,11 @@ func TestMessagePatchCoalescerCoalescesBursts(t *testing.T) {
 		defer unsub()
 
 		key := PublishKey{Project: "84a676a3-ccd2-5967-97ed-fd384c0b9003", Session: "sess-1"}
-		for i := 0; i < 5; i++ {
+		for i := 1; i <= 5; i++ {
 			pub.PublishMessagePatch(ctx, key.Project, key.Session, api.Message{
 				ID:      "msg-1",
 				Role:    api.MessageRoleAssistant,
-				Content: "partial",
+				Content: fmt.Sprintf("partial-%d", i),
 			})
 		}
 
@@ -42,8 +44,8 @@ func TestMessagePatchCoalescerCoalescesBursts(t *testing.T) {
 			if err := json.Unmarshal(envelope.Data, &ev); err != nil {
 				testutil.FailErr(t, "unmarshal JSON document", err)
 			}
-			if ev.Message.Content != "partial" {
-				t.Fatalf("content = %q", ev.Message.Content)
+			if ev.Message.Content != "partial-5" {
+				t.Fatalf("content = %q, want partial-5", ev.Message.Content)
 			}
 		case <-t.Context().Done():
 			t.Fatal("timeout waiting for coalesced patch")
@@ -55,6 +57,72 @@ func TestMessagePatchCoalescerCoalescesBursts(t *testing.T) {
 		select {
 		case envelope := <-ch:
 			t.Fatalf("unexpected extra event: %+v", envelope)
+		default:
+		}
+	})
+}
+
+func TestMessagePatchCoalescerStaleTimerDoesNotExtractReplacementEarly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewMemoryHub()
+		ctx := context.Background()
+		const project = "84a676a3-ccd2-5967-97ed-fd384c0b9003"
+
+		ch, unsub, err := hub.Subscribe(ctx, Subscription{Project: project, Viewer: testutil.HostOwner()})
+		testutil.FailErr(t, "hub.Subscribe failed", err)
+		defer unsub()
+
+		firstFired := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var once sync.Once
+		c := newMessagePatchCoalescer(hub)
+		c.onTimerFire = func() {
+			once.Do(func() {
+				close(firstFired)
+				<-releaseFirst
+			})
+		}
+
+		key := PublishKey{Project: project, Session: "sess-1"}
+		c.schedule(ctx, key, api.MessageEvent{
+			Message: api.Message{ID: "msg-1", Role: api.MessageRoleAssistant, Content: "first-patch"},
+		})
+
+		time.Sleep(DebounceMessagePatch)
+		<-firstFired
+
+		// Replace while the expired first timer callback is still waiting to acquire the mutex.
+		c.schedule(ctx, key, api.MessageEvent{
+			Message: api.Message{ID: "msg-1", Role: api.MessageRoleAssistant, Content: "latest-patch"},
+		})
+		close(releaseFirst)
+		synctest.Wait()
+
+		select {
+		case envelope := <-ch:
+			t.Fatalf("stale timer callback delivered replacement early: %+v", envelope)
+		default:
+		}
+
+		time.Sleep(DebounceMessagePatch)
+		synctest.Wait()
+
+		select {
+		case envelope := <-ch:
+			var ev api.MessageEvent
+			testutil.FailErr(t, "unmarshal replacement patch", json.Unmarshal(envelope.Data, &ev))
+			if ev.Message.Content != "latest-patch" {
+				t.Fatalf("content = %q, want latest-patch", ev.Message.Content)
+			}
+		default:
+			t.Fatal("replacement patch was not delivered after its debounce window")
+		}
+
+		time.Sleep(2 * DebounceMessagePatch)
+		synctest.Wait()
+		select {
+		case extra := <-ch:
+			t.Fatalf("unexpected extra event after replacement delivery: %+v", extra)
 		default:
 		}
 	})
