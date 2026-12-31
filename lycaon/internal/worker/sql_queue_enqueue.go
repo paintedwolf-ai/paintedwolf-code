@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -402,9 +403,20 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	var kept keptChanges
 	save := func() error {
 		inspected := false
-		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+		retained, err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
+		}, func() bool {
+			if kept.checkpointID != "" {
+				return false
+			}
+			if !inspected {
+				return true
+			}
+			if kept.unsaved == nil {
+				return false
+			}
+			return !q.Branches.keepWorkspace(ctx, task)
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
@@ -416,6 +428,14 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 			if inspect {
 				// Mandatory retention can run without surveying this round.
 				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			}
+		}
+		if err == nil && kept.checkpointID == "" && task.WorkspaceRoot != "" {
+			if retained {
+				kept.inRecoveryFolder = true
+			} else if kept.unsaved != nil && q.Branches.keepWorkspace(ctx, task) {
+				kept.held = true
+				kept.inWorkspace = filepath.Base(filepath.Clean(task.WorkspaceRoot))
 			}
 		}
 		return err
@@ -444,7 +464,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	} else {
 		stopped = hostCancellationResult(ctx, *task, reason, deps)
 	}
-	stopped.ChangeReport = kept.changes.report(stopped.ChangeReport, kept.checkpointID != "")
+	stopped.ChangeReport = kept.applyStorageLocations(kept.changes.report(stopped.ChangeReport, kept.checkpointID != ""))
 	if stopped.Summary == "" && stopped.ChangeReport != nil {
 		stopped.Summary = cancellationSummary(*task, reason, *stopped.ChangeReport)
 	}

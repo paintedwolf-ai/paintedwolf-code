@@ -46,30 +46,58 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 
 // settleCanceledRuntime runs on every cancellation path because each one finishes here. On
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func()) error {
+// needsRetention reports whether the canceled round still has unpublished work that must be
+// copied into the recovery folder before the tree can be released.
+func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (retained bool, err error) {
 	task, ok, err := b.store.readTask(ctx, jobID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return nil
+		return false, nil
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
 		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		publish()
 	}
 	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return err
+		return false, err
+	}
+	if needsRetention != nil && !needsRetention() {
+		return false, nil
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+		if err := retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-	return nil
+	return false, nil
+}
+
+// retainUnpublishedWork copies unpublished changes from a failed round into the
+// recovery folder when checkpoint publication could not hold them.
+func (b *BranchService) retainUnpublishedWork(ctx context.Context, task *api.WorkerTask) (bool, error) {
+	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return false, nil
+	}
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	retainer, ok := ws.(CanceledWorkRetainer)
+	if !ok {
+		return false, nil
+	}
+	primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
+	if err := retainer.RetainCanceledWork(ctx, task.ID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary); err != nil {
+		return false, err
+	}
+	return true, nil
 }

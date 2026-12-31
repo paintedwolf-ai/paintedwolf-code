@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +118,19 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !missing {
 		kept = q.Branches.keepChanges(ctx, task, true)
 	}
+	var viewErr *ViewRecoveryError
+	if errors.As(runErr, &viewErr) && viewErr.Interrupted != nil {
+		kept.inRecoveryFolder = true
+		for _, p := range viewErr.Interrupted.AffectedPaths {
+			if p.Rel != "" && !slices.Contains(kept.changes.Paths, p.Rel) {
+				kept.changes.Paths = append(kept.changes.Paths, p.Rel)
+			}
+		}
+	} else if !missing && kept.checkpointID == "" && kept.unsaved != nil && task.WorkspaceRoot != "" {
+		if retained, rErr := q.Branches.retainUnpublishedWork(ctx, task); rErr == nil && retained {
+			kept.inRecoveryFolder = true
+		}
+	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
 	if notice := kept.recoveryNotice(); notice != "" {
@@ -127,7 +141,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			failure.Message = strings.TrimSpace(failure.Message + "\n\n" + notice)
 		}
 	}
-	report := kept.changes.report(nil, kept.checkpointID != "")
+	report := kept.applyStorageLocations(kept.changes.report(nil, kept.checkpointID != ""))
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
 	var won bool
 	var next settlementOutcome

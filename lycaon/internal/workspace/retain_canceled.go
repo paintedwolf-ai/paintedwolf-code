@@ -48,10 +48,10 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 		}
 		roots = layout.Roots
 	}
-	coord := m.recoveryCoordinator() //nolint:contextcheck // Private Git opens once for the engine.
-	if coord == nil {
+	if m.recovery == nil {
 		return unresolvedRetention(jobID, viewID, root, errNoRecoveryCoordinator)
 	}
+	coord := m.recovery
 	manifest, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(root))
 	var changed []recovery.ChangedWorkingFile
 	if err == nil {
@@ -80,8 +80,7 @@ func (m *Manager) RetainCanceledWork(ctx context.Context, jobID, root, baselineP
 
 // ReleaseSpaceReserve frees the room set aside for finishing a cancel on a full volume.
 func (m *Manager) ReleaseSpaceReserve() bool {
-	coord := m.recoveryCoordinator()
-	return coord != nil && coord.ReleaseSpaceReserve()
+	return m.recovery != nil && m.recovery.ReleaseSpaceReserve()
 }
 
 func changedWorkingFiles(ctx context.Context, root, baselinePath string, roots []projectroot.RootRef) ([]recovery.ChangedWorkingFile, error) {
