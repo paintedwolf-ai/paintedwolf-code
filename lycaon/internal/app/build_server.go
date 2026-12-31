@@ -365,7 +365,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
-	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments}
+	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments, binding: b.sessions.Manager.Workspace.SessionBinding}
 	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
 		drafts.readTask = b.workerRuntime.Tasks.ReadTask
 	}

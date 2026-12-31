@@ -427,7 +427,7 @@ export function documentAgentPresence(replica: DocumentReplica, source?: AgentPr
       const now = Date.now();
       const inputs = this.inputs;
       // The document path is read at paint time so a rename moves its marks.
-      const marks = inputs ? agentDocumentMarks(inputs.sessions, inputs.kinds, inputs.open, replica.accepted.root_id, replica.accepted.path) : [];
+      const marks = inputs ? agentDocumentMarks(inputs.sessions, inputs.kinds, inputs.open, replica.accepted.root_id, replica.accepted.path, replica.accepted.branch_id) : [];
       const reported = [];
       for (const mark of marks) {
         const position = resolveAgentMark(replica, state.doc, mark);

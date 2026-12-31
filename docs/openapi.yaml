@@ -39532,6 +39532,7 @@ components:
           description: Root-relative path.
         branch_id:
           type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
           description: Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk.
         kind:
           $ref: '#/components/schemas/AgentActivityKind'
@@ -39619,6 +39620,7 @@ components:
           description: Root-relative path.
         branch_id:
           type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
           description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
         document_id:
           type: string
@@ -39705,6 +39707,7 @@ components:
           description: Root-relative target path.
         branch_id:
           type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
           description: Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk.
         to_path:
           type: string
@@ -39758,6 +39761,7 @@ components:
           description: Root-relative path.
         branch_id:
           type: string
+          pattern: ^[a-zA-Z0-9:._-]*$
           description: Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk.
         document_id:
           type: string
