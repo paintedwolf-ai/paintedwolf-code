@@ -169,12 +169,12 @@ func TestScanSummaryRealWireJSONIndexesGuidanceFile(t *testing.T) {
 	summary, err := json.Marshal(api.CodeScan{
 		ID:     "scan-1",
 		Status: api.CodeScanStatusComplete,
-		Guidance: []api.ScanGuidanceSummary{{
+		ScanDetails: api.ScanDetails{Guidance: []api.ScanGuidanceSummary{{
 			File:    flagged,
 			Message: "Unsafe deserialization",
 			RuleID:  "brakeman:deserialize",
-		}},
-		FindingsByLevel: map[string]int{"high": 1},
+		}}},
+		ScanFindingCounts: api.ScanFindingCounts{FindingsByLevel: map[string]int{"high": 1}},
 	})
 	testutil.FailErr(t, "marshal CodeScan failed", err)
 

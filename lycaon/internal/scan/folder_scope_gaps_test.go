@@ -50,7 +50,7 @@ func TestUnrecoveredScansAndMovedFilesStayScopedToFolder(t *testing.T) {
 			movedA := api.CodeScan{
 				ID: "moved-a", CanonicalPath: order.failedDir, ScannerID: "lycaon-sast",
 				Status: api.CodeScanStatusComplete, CoverageStatus: api.ScanCoveragePartial, CreatedAt: t0,
-				Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "main.go"}},
+				ScanDetails: api.ScanDetails{Warnings: []api.ScanWarning{{Kind: api.ScanWarningSourceMoved, File: "main.go"}}},
 			}
 			gaps := RunCoverageGaps([]api.CodeScan{movedA, completeB})
 			if !gaps[0].Open() || len(gaps[0].Moved) != 1 || gaps[0].Moved[0] != "main.go" {

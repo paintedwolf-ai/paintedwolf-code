@@ -89,9 +89,9 @@ func TestNoCriticalFindingsWhenSummaryClean(t *testing.T) {
 		latest: &api.CodeScan{
 			ID:     "sec-clean",
 			Status: api.CodeScanStatusComplete,
-			FindingsByLevel: map[string]int{
+			ScanFindingCounts: api.ScanFindingCounts{FindingsByLevel: map[string]int{
 				string(api.FindingLevelMedium): 1,
-			},
+			}},
 		},
 	}
 	reg, err := conditions.NewDefaultRegistry(scanDomainDeps(clean, nil))
@@ -105,12 +105,12 @@ func TestNoCriticalFindingsWhenSummaryClean(t *testing.T) {
 		latest: &api.CodeScan{
 			ID:     "sec-bad",
 			Status: api.CodeScanStatusComplete,
-			Findings: []api.SecurityFinding{
+			ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{
 				{Level: api.FindingLevelCritical, RuleID: "r1"},
-			},
-			FindingsByLevel: map[string]int{
+			}},
+			ScanFindingCounts: api.ScanFindingCounts{FindingsByLevel: map[string]int{
 				string(api.FindingLevelCritical): 1,
-			},
+			}},
 		},
 	}
 	regBad, err := conditions.NewDefaultRegistry(scanDomainDeps(critical, nil))
@@ -127,10 +127,10 @@ func TestShippedScanPredicatesNotAlwaysFalse(t *testing.T) {
 	ledger := stubScanLedger{
 		complete: map[string]*api.CodeScan{
 			key: {
-				ID:       "sec-1",
-				Status:   api.CodeScanStatusComplete,
-				HeadSHA:  "head-1",
-				Guidance: []api.ScanGuidanceSummary{{Severity: "info"}},
+				ID:          "sec-1",
+				Status:      api.CodeScanStatusComplete,
+				HeadSHA:     "head-1",
+				ScanDetails: api.ScanDetails{Guidance: []api.ScanGuidanceSummary{{Severity: "info"}}},
 			},
 		},
 		latest: &api.CodeScan{

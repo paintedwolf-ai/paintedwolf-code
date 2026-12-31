@@ -193,8 +193,10 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 	}
 	reuseKey, err := scanReuseKey(api.CodeScan{
 		ScannerID: scannerID, Categories: categories, TargetKind: req.TargetKind, TargetPaths: req.Paths,
-		DeletedPaths: req.DeletedPaths, ExecutionFingerprint: req.ExecutionFingerprint,
-		FingerprintScheme: api.ScanFingerprintScheme,
+		DeletedPaths: req.DeletedPaths, ScanExecutionEvidence: api.ScanExecutionEvidence{
+			ExecutionFingerprint: req.ExecutionFingerprint,
+			FingerprintScheme:    api.ScanFingerprintScheme,
+		},
 	}, req.BaseSnapshotID)
 	if err != nil {
 		return nil, err
@@ -271,26 +273,28 @@ func (c *CoordinatorImpl) Enqueue(ctx context.Context, req EnqueueRequest) (*api
 		return existing, err
 	}
 	rec := api.CodeScan{
-		ID:                   uuid.NewString(),
-		CanonicalPath:        canonicalPath,
-		Categories:           categories,
-		ScannerID:            scannerID,
-		Status:               api.CodeScanStatusPending,
-		CreatedAt:            time.Now().UTC(),
-		DelegationID:         delegationID,
-		WorkflowRunID:        workflowRunID,
-		SessionID:            sessionID,
-		HeadSHA:              headSHA,
-		SourceSnapshotID:     queueIdentity,
-		Trigger:              trigger,
-		AssessmentID:         req.AssessmentID,
-		TargetKind:           req.TargetKind,
-		DeletedPaths:         req.DeletedPaths,
-		SourceCaptureQuality: string(snapshot.Quality),
-		SourceAdmissionMode:  string(snapshot.AdmissionMode),
-		ExecutionManifest:    req.ExecutionManifest,
-		ExecutionFingerprint: req.ExecutionFingerprint,
-		FingerprintScheme:    api.ScanFingerprintScheme,
+		ID:               uuid.NewString(),
+		CanonicalPath:    canonicalPath,
+		Categories:       categories,
+		ScannerID:        scannerID,
+		Status:           api.CodeScanStatusPending,
+		CreatedAt:        time.Now().UTC(),
+		DelegationID:     delegationID,
+		WorkflowRunID:    workflowRunID,
+		SessionID:        sessionID,
+		HeadSHA:          headSHA,
+		SourceSnapshotID: queueIdentity,
+		Trigger:          trigger,
+		AssessmentID:     req.AssessmentID,
+		TargetKind:       req.TargetKind,
+		DeletedPaths:     req.DeletedPaths,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			SourceCaptureQuality: string(snapshot.Quality),
+			SourceAdmissionMode:  string(snapshot.AdmissionMode),
+			ExecutionManifest:    req.ExecutionManifest,
+			ExecutionFingerprint: req.ExecutionFingerprint,
+			FingerprintScheme:    api.ScanFingerprintScheme,
+		},
 	}
 	if err := c.runs.Insert(ctx, rec, req.Paths, req.BaseSnapshotID); err != nil {
 		// The unique index resolves concurrent inserts to one scan.
@@ -353,24 +357,26 @@ func (c *CoordinatorImpl) enqueueWithSnapshotPublish(ctx context.Context, draft 
 		return nil, err
 	}
 	rec := api.CodeScan{
-		ID:                   uuid.NewString(),
-		CanonicalPath:        draft.canonicalPath,
-		Categories:           draft.categories,
-		ScannerID:            draft.scannerID,
-		Status:               api.CodeScanStatusPending,
-		CreatedAt:            time.Now().UTC(),
-		DelegationID:         draft.delegationID,
-		WorkflowRunID:        draft.workflowRunID,
-		SessionID:            draft.sessionID,
-		HeadSHA:              draft.headSHA,
-		SourceSnapshotID:     api.SourceSnapshotWarming,
-		Trigger:              draft.trigger,
-		AssessmentID:         draft.assessmentID,
-		TargetKind:           draft.targetKind,
-		DeletedPaths:         append([]string(nil), draft.deletedPaths...),
-		ExecutionManifest:    draft.executionManifest,
-		ExecutionFingerprint: draft.executionFingerprint,
-		FingerprintScheme:    api.ScanFingerprintScheme,
+		ID:               uuid.NewString(),
+		CanonicalPath:    draft.canonicalPath,
+		Categories:       draft.categories,
+		ScannerID:        draft.scannerID,
+		Status:           api.CodeScanStatusPending,
+		CreatedAt:        time.Now().UTC(),
+		DelegationID:     draft.delegationID,
+		WorkflowRunID:    draft.workflowRunID,
+		SessionID:        draft.sessionID,
+		HeadSHA:          draft.headSHA,
+		SourceSnapshotID: api.SourceSnapshotWarming,
+		Trigger:          draft.trigger,
+		AssessmentID:     draft.assessmentID,
+		TargetKind:       draft.targetKind,
+		DeletedPaths:     append([]string(nil), draft.deletedPaths...),
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			ExecutionManifest:    draft.executionManifest,
+			ExecutionFingerprint: draft.executionFingerprint,
+			FingerprintScheme:    api.ScanFingerprintScheme,
+		},
 	}
 	if err := c.runs.Insert(ctx, rec, draft.paths, ""); err != nil {
 		// The unique index resolves concurrent inserts to one warming scan.

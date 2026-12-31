@@ -343,9 +343,9 @@ func TestCheckScanGroups(t *testing.T) {
 	finding := secretFinding("a_test.go")
 	group := scanfindings.FindingGroupID("", finding)
 	inv := fakeInventory{
-		run: []api.CodeScan{{ID: "scan-run", ScannerID: "lycaon-secrets", Status: api.CodeScanStatusComplete, Findings: []api.SecurityFinding{finding}}},
+		run: []api.CodeScan{{ID: "scan-run", ScannerID: "lycaon-secrets", Status: api.CodeScanStatusComplete, ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{finding}}}},
 		other: map[string]api.CodeScan{
-			"scan-ambient": {ID: "scan-ambient", ScannerID: "lycaon-secrets", Status: api.CodeScanStatusComplete, Findings: []api.SecurityFinding{finding}},
+			"scan-ambient": {ID: "scan-ambient", ScannerID: "lycaon-secrets", Status: api.CodeScanStatusComplete, ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{finding}}},
 		},
 	}
 	ctx := context.Background()

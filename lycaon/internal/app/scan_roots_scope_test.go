@@ -36,13 +36,17 @@ func seedAppScopeTestScans(t *testing.T, ctx context.Context, sqlStore *scanbase
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: target, TargetPaths: targetPaths,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+					ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme: api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("b", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, targetPaths, baseSnap))
@@ -279,13 +283,17 @@ func TestUnrestrictedProfileExcludesRecoveryPathConsistently(t *testing.T) {
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
+					ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme: api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("b", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+scanID, sqlStore.Runs.Insert(ctx, rec, nil, ""))

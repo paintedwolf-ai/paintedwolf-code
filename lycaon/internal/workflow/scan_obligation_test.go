@@ -21,7 +21,7 @@ type workflowScanLedger struct {
 func (s *workflowScanLedger) ListByWorkflowRunID(context.Context, string) ([]api.CodeScan, error) {
 	return []api.CodeScan{{
 		ID: "scan-1", Status: s.status, FindingSetID: "findings-1",
-		CoverageStatus: api.ScanCoverageComplete, FindingsCount: 1,
+		CoverageStatus: api.ScanCoverageComplete, ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 1},
 	}}, nil
 }
 

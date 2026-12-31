@@ -36,19 +36,21 @@ func TestParseScanView(t *testing.T) {
 
 func TestApplyScanViewFullKeepsFindings(t *testing.T) {
 	in := &wire.CodeScan{
-		ID:            "s1",
-		FindingsCount: 2,
-		Findings: []wire.SecurityFinding{{
-			RuleID:  "r1",
-			Level:   wire.FindingLevelHigh,
-			Message: "test",
-			Locations: []wire.SecurityFindingLocation{{
-				URI: "src/a.go",
+		ID:                "s1",
+		ScanFindingCounts: wire.ScanFindingCounts{FindingsCount: 2},
+		ScanDetails: wire.ScanDetails{
+			Findings: []wire.SecurityFinding{{
+				RuleID:  "r1",
+				Level:   wire.FindingLevelHigh,
+				Message: "test",
+				Locations: []wire.SecurityFindingLocation{{
+					URI: "src/a.go",
+				}},
+				Fingerprints: wire.SecurityFindingFingerprints{Primary: "abc123"},
+				Tool:         wire.ToolDescriptor{DriverID: "test-scanner", Name: "test-scanner"},
 			}},
-			Fingerprints: wire.SecurityFindingFingerprints{Primary: "abc123"},
-			Tool:         wire.ToolDescriptor{DriverID: "test-scanner", Name: "test-scanner"},
-		}},
-		Result: []byte(`{"findings_count":2}`),
+			Result: []byte(`{"findings_count":2}`),
+		},
 	}
 	full := scan.ApplyScanView(in, "full")
 	if full == nil || len(full.Findings) != 1 || full.Result != nil {
@@ -68,7 +70,7 @@ func TestScanWarningsAreAggregatedOnlyForPresentation(t *testing.T) {
 		{Kind: wire.ScanWarningRuleParseError, RuleID: "broken-rule"},
 	}
 	warnings = append(warnings, warnings[0])
-	in := &wire.CodeScan{ID: "limited", CoverageStatus: wire.ScanCoveragePartial, Warnings: warnings}
+	in := &wire.CodeScan{ID: "limited", CoverageStatus: wire.ScanCoveragePartial, ScanDetails: wire.ScanDetails{Warnings: warnings}}
 	summary := scan.ApplyScanView(in, "summary")
 	if len(summary.Warnings) != 0 || len(summary.WarningSummary) != 2 || summary.CoverageStatus != wire.ScanCoveragePartial {
 		t.Fatalf("summary loses coverage or leaks diagnostic rows: %+v", summary)

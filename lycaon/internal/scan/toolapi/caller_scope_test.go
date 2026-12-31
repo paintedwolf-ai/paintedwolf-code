@@ -49,29 +49,33 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		CoverageStatus: api.ScanCoverageComplete,
 		TargetPaths:    []string{"pkg/a.go", "secret/b.go"},
 		DeletedPaths:   []string{"pkg/old.go", "secret/old.go"},
-		FindingsCount:  2,
-		FindingsStored: new(2),
-		Findings: []api.SecurityFinding{
-			{RuleID: "r.vis", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
-			{RuleID: "r.hid", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "secret/b.go", StartLine: 2}}},
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:  2,
+			FindingsStored: new(2),
+			TopLocations: []api.BoardScanTopLocation{
+				{URI: "pkg/a.go", StartLine: 1},
+				{URI: "secret/b.go", StartLine: 2},
+			},
 		},
-		Warnings: []api.ScanWarning{
-			{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok warn"},
-			{File: "secret/b.go", Kind: api.ScanWarningFilePartialParse, Message: "hidden warn"},
+		ScanDetails: api.ScanDetails{
+			Findings: []api.SecurityFinding{
+				{RuleID: "r.vis", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}}},
+				{RuleID: "r.hid", Level: api.FindingLevelHigh, Locations: []api.SecurityFindingLocation{{URI: "secret/b.go", StartLine: 2}}},
+			},
+			Warnings: []api.ScanWarning{
+				{File: "pkg/a.go", Kind: api.ScanWarningFilePartialParse, Message: "ok warn"},
+				{File: "secret/b.go", Kind: api.ScanWarningFilePartialParse, Message: "hidden warn"},
+			},
+			Ignored: []api.ScanIgnoredFinding{
+				{File: "pkg/a.go", RuleID: "r.ig1", Reason: "ok"},
+				{File: "secret/b.go", RuleID: "r.ig2", Reason: "hidden"},
+			},
+			Guidance: []api.ScanGuidanceSummary{
+				{Code: "G1", RuleID: "r.vis", File: "pkg/a.go", Message: "vis"},
+				{Code: "G2", RuleID: "r.hid", File: "secret/b.go", Message: "hid"},
+			},
+			Result: json.RawMessage(`{"raw":true}`),
 		},
-		Ignored: []api.ScanIgnoredFinding{
-			{File: "pkg/a.go", RuleID: "r.ig1", Reason: "ok"},
-			{File: "secret/b.go", RuleID: "r.ig2", Reason: "hidden"},
-		},
-		TopLocations: []api.BoardScanTopLocation{
-			{URI: "pkg/a.go", StartLine: 1},
-			{URI: "secret/b.go", StartLine: 2},
-		},
-		Guidance: []api.ScanGuidanceSummary{
-			{Code: "G1", RuleID: "r.vis", File: "pkg/a.go", Message: "vis"},
-			{Code: "G2", RuleID: "r.hid", File: "secret/b.go", Message: "hid"},
-		},
-		Result: json.RawMessage(`{"raw":true}`),
 	}
 
 	narrowed, counts, withheld := scope.NarrowScan(rec, folder)
@@ -91,9 +95,11 @@ func TestCallerScopeNarrowScanAndCoverageHelpers(t *testing.T) {
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
 		DetailPrunedAt: "2026-04-02T00:00:00Z",
-		FindingsCount:  2,
-		FindingsStored: new(2),
-		Result:         json.RawMessage(`{"raw":true}`),
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:  2,
+			FindingsStored: new(2),
+		},
+		ScanDetails: api.ScanDetails{Result: json.RawMessage(`{"raw":true}`)},
 	}
 	narrowedPruned, pCounts, pWithheld := scope.NarrowScan(pruned, folder)
 	if pWithheld || pCounts.Known || !pCounts.Unchecked || narrowedPruned.FindingsCount != 0 || narrowedPruned.CoverageStatus != "" || narrowedPruned.Result != nil {
@@ -149,13 +155,17 @@ func TestScopedScanListQueryPackAndCompareViews(t *testing.T) {
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+					ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme: api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("b", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: at,
 		}
 		testutil.FailErr(t, "insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -297,17 +307,17 @@ func assertScopedListStaysCompact(t *testing.T, sqlStore *scanbase.SQLStore, vie
 	t.Helper()
 	ctx := t.Context()
 	testutil.FailErr(t, "insert compact scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
-		ID:            "scan-scope-compact",
-		AssessmentID:  "a-compact",
-		CanonicalPath: root,
-		ScannerID:     "opengrep",
-		Categories:    []api.ScanCategory{api.ScanCategorySAST},
-		Status:        api.CodeScanStatusComplete,
-		TargetKind:    api.ScanTargetPaths,
-		TargetPaths:   []string{"pkg/a.go"},
-		DeletedPaths:  []string{"pkg/old.go"},
-		FindingsCount: 2,
-		CreatedAt:     at,
+		ID:                "scan-scope-compact",
+		AssessmentID:      "a-compact",
+		CanonicalPath:     root,
+		ScannerID:         "opengrep",
+		Categories:        []api.ScanCategory{api.ScanCategorySAST},
+		Status:            api.CodeScanStatusComplete,
+		TargetKind:        api.ScanTargetPaths,
+		TargetPaths:       []string{"pkg/a.go"},
+		DeletedPaths:      []string{"pkg/old.go"},
+		ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 2},
+		CreatedAt:         at,
 	}, nil, ""))
 	testutil.FailErr(t, "save compact ingest", sqlStore.Findings.SaveIngest(ctx, "scan-scope-compact", evidence.Record{
 		GateVerdict: string(evidence.GateVerdictPassed),
@@ -395,13 +405,17 @@ func seedPruneSnapshotPass(t *testing.T, ctx context.Context, rawDB db.Handle, s
 		Categories: []api.ScanCategory{api.ScanCategorySAST},
 		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 		TargetKind: api.ScanTargetFull,
-		ExecutionManifest: &api.ScanExecutionManifest{
-			SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
-			ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-			FingerprintScheme: api.ScanFingerprintScheme,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			ExecutionManifest: &api.ScanExecutionManifest{
+				SchemaVersion: "v1", ScannerID: "opengrep", Engine: "test", Driver: "test",
+				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+				FingerprintScheme: api.ScanFingerprintScheme,
+			},
+			ExecutionFingerprint: strings.Repeat("b", 64),
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 		},
-		ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 		CreatedAt: t0,
 	}
 	testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -608,7 +622,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 				Scan: &api.CodeScan{
 					ID: "scan-osv", CanonicalPath: canonA, ScannerID: "osv", Status: api.CodeScanStatusComplete,
 					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-					FindingsCount: 1, FindingsStored: new(1), Findings: []api.SecurityFinding{sharedFinding},
+					ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 1, FindingsStored: new(1)}, ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{sharedFinding}},
 				},
 			},
 			{
@@ -616,7 +630,7 @@ func TestFullPassReceiptMixedPrunedAndOverlappingScannersAndMissingPass(t *testi
 				Scan: &api.CodeScan{
 					ID: "scan-trivy", CanonicalPath: canonA, ScannerID: "trivy", Status: api.CodeScanStatusComplete,
 					CoverageStatus: api.ScanCoverageComplete, SourceSnapshotID: "snap-m",
-					DetailPrunedAt: "2026-04-02T23:05:00Z", FindingsCount: 1, FindingsStored: new(1),
+					DetailPrunedAt: "2026-04-02T23:05:00Z", ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 1, FindingsStored: new(1)},
 				},
 			},
 		},
@@ -720,13 +734,17 @@ func TestScanSummaryPassIDAndScanIDsParityOnMixedPrunedPass(t *testing.T) {
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: m.scanner, Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion: "v1", ScannerID: m.scanner, Engine: "test", Driver: "test",
+					ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme: api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("b", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: t0,
 		}
 		testutil.FailErr(t, "Insert "+m.id, sqlStore.Runs.Insert(ctx, rec, nil, ""))
@@ -979,20 +997,22 @@ func TestScopedScanListFindsOlderVisibleScansAndOmitsFindings(t *testing.T) {
 	seedScan := func(passID, incarnation, scanID string, order int64, createdAt time.Time, findings ...api.SecurityFinding) {
 		t.Helper()
 		rec := api.CodeScan{
-			ID:                   scanID,
-			CanonicalPath:        canonical,
-			Categories:           []api.ScanCategory{api.ScanCategorySAST},
-			ScannerID:            "lycaon-sast",
-			AssessmentID:         passID,
-			TargetKind:           api.ScanTargetFull,
-			SourceSnapshotID:     "snap-" + scanID,
-			SourceCaptureQuality: "exact",
-			SourceAdmissionMode:  "scope",
-			FingerprintScheme:    api.ScanFingerprintScheme,
-			ExecutionFingerprint: "test-exec",
-			Status:               api.CodeScanStatusPending,
-			CreatedAt:            createdAt,
-			Trigger:              api.ScanTriggerManual,
+			ID:               scanID,
+			CanonicalPath:    canonical,
+			Categories:       []api.ScanCategory{api.ScanCategorySAST},
+			ScannerID:        "lycaon-sast",
+			AssessmentID:     passID,
+			TargetKind:       api.ScanTargetFull,
+			SourceSnapshotID: "snap-" + scanID,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  "scope",
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				ExecutionFingerprint: "test-exec",
+			},
+			Status:    api.CodeScanStatusPending,
+			CreatedAt: createdAt,
+			Trigger:   api.ScanTriggerManual,
 		}
 		testutil.FailErr(t, "insert "+scanID, store.Runs.Insert(t.Context(), rec, nil, ""))
 		claimed, err := store.Runs.ClaimNext(t.Context())
@@ -1092,8 +1112,10 @@ func TestScanPackUnknownStoredCountIsNotZero(t *testing.T) {
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
 		FindingSetID:   "fs-unknown",
-		FindingsCount:  0,
-		FindingsStored: nil,
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:  0,
+			FindingsStored: nil,
+		},
 	}
 	zeroScan := &api.CodeScan{
 		ID:             "scan-known-zero",
@@ -1102,8 +1124,10 @@ func TestScanPackUnknownStoredCountIsNotZero(t *testing.T) {
 		Status:         api.CodeScanStatusComplete,
 		CoverageStatus: api.ScanCoverageComplete,
 		FindingSetID:   "fs-zero",
-		FindingsCount:  0,
-		FindingsStored: new(0),
+		ScanFindingCounts: api.ScanFindingCounts{
+			FindingsCount:  0,
+			FindingsStored: new(0),
+		},
 	}
 
 	for _, mode := range []struct {

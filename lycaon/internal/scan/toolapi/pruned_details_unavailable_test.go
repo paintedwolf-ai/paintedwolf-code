@@ -55,13 +55,17 @@ func seedPrunedFixtureScans(t *testing.T, ctx context.Context, rawDB db.Handle, 
 			Categories: []api.ScanCategory{api.ScanCategorySAST},
 			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: api.ScanTargetFull,
-			ExecutionManifest: &api.ScanExecutionManifest{
-				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
-				ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
-				FingerprintScheme: api.ScanFingerprintScheme,
+			ScanExecutionEvidence: api.ScanExecutionEvidence{
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
+					ScopeKind: string(scancatalog.ScopeSourceDriver), DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme: api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("b", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
 			},
-			ExecutionFingerprint: strings.Repeat("b", 64), FingerprintScheme: api.ScanFingerprintScheme,
-			SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
 			CreatedAt: t0,
 		}
 		testutil.FailErr(t, "Insert "+id, sqlStore.Runs.Insert(ctx, rec, nil, ""))

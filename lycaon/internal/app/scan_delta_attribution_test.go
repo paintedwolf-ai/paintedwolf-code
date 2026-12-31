@@ -100,7 +100,7 @@ func runScanDeltaNoticeScenario(
 			Status:        api.CodeScanStatusComplete,
 			TargetKind:    api.ScanTargetPaths,
 			TargetPaths:   []string{"a.go"},
-			Findings:      ledgerOpen,
+			ScanDetails:   api.ScanDetails{Findings: ledgerOpen},
 		}
 		testutil.FailErr(t, "insert seed scan", store.Runs.Insert(ctx, seedJob, []string{"a.go"}, ""))
 		testutil.FailErr(t, "record seed ledger findings", store.Findings.RecordFindingEvents(ctx, &seedJob, ledgerOpen, nil, seedJob.CreatedAt))
@@ -154,14 +154,16 @@ func runScanDeltaNoticeScenario(
 	}
 
 	testutil.FailErr(t, "insert delta scan", store.Runs.Insert(ctx, api.CodeScan{
-		ID:                   "delta-scan",
-		CanonicalPath:        root,
-		Status:               api.CodeScanStatusPending,
-		ScannerID:            "fixture",
-		SourceSnapshotID:     curSnap.ID,
-		SourceCaptureQuality: string(sourcesnapshot.CaptureExact),
-		ExecutionFingerprint: "exec-fp",
-		TargetKind:           api.ScanTargetPaths,
+		ID:               "delta-scan",
+		CanonicalPath:    root,
+		Status:           api.CodeScanStatusPending,
+		ScannerID:        "fixture",
+		SourceSnapshotID: curSnap.ID,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			SourceCaptureQuality: string(sourcesnapshot.CaptureExact),
+			ExecutionFingerprint: "exec-fp",
+		},
+		TargetKind: api.ScanTargetPaths,
 	}, []string{"a.go"}, baseSnap.ID))
 
 	_ = runner.Run(ctx)

@@ -185,20 +185,22 @@ func seedCompareScanWithID(t *testing.T, store *scanbase.SQLStore, id, projectDi
 	canonical, err := scanbase.CanonicalPath(projectDir)
 	testutil.FailErr(t, "canonical dir", err)
 	rec := api.CodeScan{
-		ID:                   id,
-		CanonicalPath:        canonical,
-		Categories:           []api.ScanCategory{api.ScanCategorySecurity},
-		ScannerID:            "lycaon-sast",
-		AssessmentID:         "assess-" + id,
-		TargetKind:           api.ScanTargetFull,
-		SourceSnapshotID:     "snap-" + id,
-		SourceCaptureQuality: "exact",
-		SourceAdmissionMode:  "scope",
-		FingerprintScheme:    api.ScanFingerprintScheme,
-		ExecutionFingerprint: "test-exec",
-		Status:               api.CodeScanStatusPending,
-		CreatedAt:            time.Now().UTC(),
-		Trigger:              api.ScanTriggerManual,
+		ID:               id,
+		CanonicalPath:    canonical,
+		Categories:       []api.ScanCategory{api.ScanCategorySecurity},
+		ScannerID:        "lycaon-sast",
+		AssessmentID:     "assess-" + id,
+		TargetKind:       api.ScanTargetFull,
+		SourceSnapshotID: "snap-" + id,
+		ScanExecutionEvidence: api.ScanExecutionEvidence{
+			SourceCaptureQuality: "exact",
+			SourceAdmissionMode:  "scope",
+			FingerprintScheme:    api.ScanFingerprintScheme,
+			ExecutionFingerprint: "test-exec",
+		},
+		Status:    api.CodeScanStatusPending,
+		CreatedAt: time.Now().UTC(),
+		Trigger:   api.ScanTriggerManual,
 	}
 	testutil.FailErr(t, "insert scan "+id, store.Runs.Insert(context.Background(), rec, nil, ""))
 	claimed := claimScan(t, store, id)

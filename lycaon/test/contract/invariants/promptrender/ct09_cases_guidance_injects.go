@@ -143,7 +143,7 @@ func scanGuidanceCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, e
 			}
 			p := scan.NewGuidanceProvider(scanListStub{scans: []api.CodeScan{{
 				Status: api.CodeScanStatusComplete, Categories: []api.ScanCategory{api.ScanCategorySecurity},
-				Guidance: []api.ScanGuidanceSummary{row}, CreatedAt: e.now,
+				ScanDetails: api.ScanDetails{Guidance: []api.ScanGuidanceSummary{row}}, CreatedAt: e.now,
 			}}}, scancfg.DefaultAgentBudget())
 			p.SetInjectRenderer(e.inj)
 			msgs := p.Prepend(ctx, "sess-scan", nil)

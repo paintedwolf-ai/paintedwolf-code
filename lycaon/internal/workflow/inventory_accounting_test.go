@@ -80,7 +80,7 @@ func TestInventoryAccountingRequiresBoundScansAndPreservesRevision(t *testing.T)
 	mgr, _, blueprints, _ := testManager(t)
 	setTestRegistry(t, mgr, blueprints, conditionstest.Dependencies())
 	run := startReviewLoopRun(t.Context(), t, mgr)
-	scans := []api.CodeScan{{ID: "scan", ScannerID: "sast", Status: api.CodeScanStatusComplete, Findings: []api.SecurityFinding{scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "sast", RuleID: "rule", Level: api.FindingLevelHigh})}}}
+	scans := []api.CodeScan{{ID: "scan", ScannerID: "sast", Status: api.CodeScanStatusComplete, ScanDetails: api.ScanDetails{Findings: []api.SecurityFinding{scanfindings.BuildSecurityFinding(scanfindings.FindingBuildOpts{DriverID: "sast", RuleID: "rule", Level: api.FindingLevelHigh})}}}}
 	mgr.Coverage.Inventory = workflowFakeInventory{run: scans}
 	raw, err := mgr.Inventory.QueryWorkflowInventory(t.Context(), run.SessionID, map[string]any{"scan_ids": []string{"scan"}, "view": "accounting"})
 	testutil.FailErr(t, "query accounting", err)
@@ -255,7 +255,7 @@ func TestSubmitVerdictInventoryUnaccountedLookupFinds65thGroup(t *testing.T) {
 			Locations: []api.SecurityFindingLocation{{URI: fmt.Sprintf("src/file_%03d.go", i), StartLine: i + 1}},
 		}))
 	}
-	scans := []api.CodeScan{{ID: "scan-65", ScannerID: "sast", Status: api.CodeScanStatusComplete, Findings: findings}}
+	scans := []api.CodeScan{{ID: "scan-65", ScannerID: "sast", Status: api.CodeScanStatusComplete, ScanDetails: api.ScanDetails{Findings: findings}}}
 	ledger := workflowFakeInventory{run: scans}
 	mgr.Coverage.Inventory = ledger
 

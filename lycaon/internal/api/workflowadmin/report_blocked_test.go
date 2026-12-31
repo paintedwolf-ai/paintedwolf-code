@@ -15,7 +15,7 @@ import (
 func TestBlockedReportUsesFrozenEvidenceWithoutCompletion(t *testing.T) {
 	repair := runstate.ReviewRepair{State: "blocked", Phase: "claims", UpdatedAt: time.Now(), Responses: []runstate.ReviewRepairResponse{{ID: "r1"}, {ID: "r2"}, {ID: "r3"}}, Snapshot: &runstate.ReviewSnapshot{
 		Vars:      map[string]any{},
-		Scans:     []wire.CodeScan{{ID: "scan", ScannerID: "sast", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningFilePartialSemantics, File: "src/core.go"}}}},
+		Scans:     []wire.CodeScan{{ID: "scan", ScannerID: "sast", Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, ScanDetails: wire.ScanDetails{Warnings: []wire.ScanWarning{{Kind: wire.ScanWarningFilePartialSemantics, File: "src/core.go"}}}}},
 		Candidate: map[string]any{"verdict": map[string]any{"claims": []any{map[string]any{"id": "candidate", "statement": "Unaccepted candidate observation"}}}},
 	}}
 	h := Reports{Runs: &runstate.Repository{Runs: coverageRuns{vars: map[string]any{"review_repairs": []runstate.ReviewRepair{repair}}}}}

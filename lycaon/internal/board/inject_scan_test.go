@@ -26,12 +26,12 @@ func TestBoardAutoInjectIncludesScanLine(t *testing.T) {
 	completed := now.Add(-4 * time.Minute)
 	scanSource := &stubScanSource{
 		scans: []api.CodeScan{{
-			ID:            "scan-clean",
-			Status:        api.CodeScanStatusComplete,
-			Categories:    []api.ScanCategory{api.ScanCategorySecurity},
-			FindingsCount: 0,
-			CreatedAt:     completed,
-			CompletedAt:   &completed,
+			ID:                "scan-clean",
+			Status:            api.CodeScanStatusComplete,
+			Categories:        []api.ScanCategory{api.ScanCategorySecurity},
+			ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 0},
+			CreatedAt:         completed,
+			CompletedAt:       &completed,
 		}},
 	}
 
@@ -75,12 +75,12 @@ func TestBoardAutoInjectScanRegressionTail(t *testing.T) {
 	now := time.Date(2026, 7, 13, 12, 0, 0, 0, time.UTC)
 	completed := now.Add(-time.Minute)
 	latest := api.CodeScan{
-		ID:            "scan-new",
-		Status:        api.CodeScanStatusComplete,
-		Categories:    []api.ScanCategory{api.ScanCategorySecurity},
-		FindingsCount: 4,
-		CreatedAt:     completed,
-		CompletedAt:   &completed,
+		ID:                "scan-new",
+		Status:            api.CodeScanStatusComplete,
+		Categories:        []api.ScanCategory{api.ScanCategorySecurity},
+		ScanFindingCounts: api.ScanFindingCounts{FindingsCount: 4},
+		CreatedAt:         completed,
+		CompletedAt:       &completed,
 	}
 	builder := &SnapshotBuilder{
 		Repo: repotest.NewProvider(t),

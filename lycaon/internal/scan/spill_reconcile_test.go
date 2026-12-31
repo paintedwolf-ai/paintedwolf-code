@@ -144,7 +144,7 @@ func TestReconcileSpillsKeepsRunningScanInPathKeyedDirAndPrunesWhenEnded(t *test
 		CanonicalPath: liveWorkspace,
 		ScannerID:     "scanner-a",
 		Status:        api.CodeScanStatusRunning,
-		ClaimToken:    "claim-1",
+		ScanClaim:     api.ScanClaim{ClaimToken: "claim-1"},
 	}
 	testutil.FailErr(t, "insert running scan", store.Runs.Insert(ctx, liveJob, nil, ""))
 
