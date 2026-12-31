@@ -43,28 +43,6 @@ func startBystanderProcess(t *testing.T) (*exec.Cmd, osprocess.Incarnation) {
 // snapshotBeforeReap, scanSessionLocked/signalLocked, the reaper, and
 // post-binding signal delivery on a registered member versus a reused PID.
 func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
-	recordDeliveredSignals := func(table *processTable) func() []osprocess.Incarnation {
-		var (
-			mu       sync.Mutex
-			signaled []osprocess.Incarnation
-		)
-		base := table.signalProcess
-		table.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
-			err := base(inc, sig)
-			if err == nil {
-				mu.Lock()
-				signaled = append(signaled, inc)
-				mu.Unlock()
-			}
-			return err
-		}
-		return func() []osprocess.Incarnation {
-			mu.Lock()
-			defer mu.Unlock()
-			return append([]osprocess.Incarnation(nil), signaled...)
-		}
-	}
-
 	containsPID := func(list []osprocess.Incarnation, pid int) bool {
 		return slices.ContainsFunc(list, func(inc osprocess.Incarnation) bool { return inc.PID == pid })
 	}
@@ -216,4 +194,27 @@ func TestBindingAndSignalPathsProtectReusedPIDOutsideSession(t *testing.T) {
 			t.Fatalf("guard signaled reused PID %d despite older start time; signaled=%+v", bystanderInc.PID, got)
 		}
 	})
+}
+
+// recordDeliveredSignals lists the processes that a signal of the table reached.
+func recordDeliveredSignals(table *processTable) func() []osprocess.Incarnation {
+	var (
+		mu       sync.Mutex
+		signaled []osprocess.Incarnation
+	)
+	base := table.signalProcess
+	table.signalProcess = func(inc osprocess.Incarnation, sig syscall.Signal) error {
+		err := base(inc, sig)
+		if err == nil {
+			mu.Lock()
+			signaled = append(signaled, inc)
+			mu.Unlock()
+		}
+		return err
+	}
+	return func() []osprocess.Incarnation {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]osprocess.Incarnation(nil), signaled...)
+	}
 }

@@ -120,9 +120,20 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 		cue.TrustTier != api.ContentTrustTierTrusted || cue.HostSignalID != policycode.PlanOutcomeCoverage.String() {
 		t.Fatalf("unexpected cue provenance: %+v", cue)
 	}
+	assertCueOnWire(t, req.Messages, req.Tools, cue, h.sess.ID)
+	tokens := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages))
+	if tokens <= 0 {
+		t.Fatalf("expected positive token estimate, got %d", tokens)
+	}
+}
+
+// assertCueOnWire projects the request to the provider: both cache boundaries stay, and
+// the cue stands once between the cached history and the board.
+func assertCueOnWire(t *testing.T, messages []api.Message, reqTools []tools.ToolMeta, cue api.Message, sessionID string) {
+	t.Helper()
 	// Verify provider wire serialization keeps standing and history cache boundaries intact.
 	var bps []providerwire.PromptCacheBreakpoint
-	for i, msg := range req.Messages {
+	for i, msg := range messages {
 		if msg.PromptCacheBreakpoint != api.PromptCacheTierNone {
 			bps = append(bps, providerwire.PromptCacheBreakpoint{Index: i, Tier: msg.PromptCacheBreakpoint})
 		}
@@ -130,8 +141,8 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	if len(bps) != 2 || bps[0].Tier != api.PromptCacheTierStanding || bps[1].Tier != api.PromptCacheTierHistory {
 		t.Fatalf("unexpected cache-prefix boundaries: %+v", bps)
 	}
-	sysBlocks, wireMsgs := anthropic.ProjectMessagesWith(nil, req.Messages, bps, false, h.sess.ID, "anthropic", "claude-sonnet-4-5")
-	wireTools := anthropic.ProjectTools(req.Tools)
+	sysBlocks, wireMsgs := anthropic.ProjectMessagesWith(nil, messages, bps, false, sessionID, "anthropic", "claude-sonnet-4-5")
+	wireTools := anthropic.ProjectTools(reqTools)
 	wirePayload, err := json.Marshal(map[string]any{
 		"system":   sysBlocks,
 		"messages": wireMsgs,
@@ -199,10 +210,6 @@ func TestCompletionCuePlacedInDynamicSectionBeforeBoard(t *testing.T) {
 	}
 	if projectedBoard < 0 || !(histMarker <= projectedCue && projectedCue < projectedBoard) {
 		t.Fatalf("projected cue placement invalid: histMarker=%d cue=%d board=%d", histMarker, projectedCue, projectedBoard)
-	}
-	tokens := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages))
-	if tokens <= 0 {
-		t.Fatalf("expected positive token estimate, got %d", tokens)
 	}
 }
 

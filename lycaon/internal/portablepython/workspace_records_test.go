@@ -220,9 +220,20 @@ with sqlite3.connect(db_dir / "records.db") as conn:
 		t.Fatalf("rows fetched in Python must earn no file/record credit: %+v", resp.EvidenceSummary)
 	}
 
-	// A refused records query is counted and never becomes the program's stop,
-	// whether the guest left it uncaught, reraised it, caught it, logged it to
-	// sys.excepthook, exited for another reason, or tried to forge a device frame.
+	assertRefusedQueriesNeverStop(t, runCode)
+
+	// Raw open of records.db is refused with StopDatabaseProtected.
+	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
+	if rawOpen.Stop == nil || rawOpen.Stop.Code != policycode.PythonDatabaseProtected {
+		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, policycode.PythonDatabaseProtected)
+	}
+}
+
+// A refused records query is counted and never becomes the program's stop,
+// whether the guest left it uncaught, reraised it, caught it, logged it to
+// sys.excepthook, exited for another reason, or tried to forge a device frame.
+func assertRefusedQueriesNeverStop(t *testing.T, runCode func(string) *ToolResponse) {
+	t.Helper()
 	for _, tc := range []struct {
 		name, code, wantStderr string
 	}{
@@ -295,12 +306,6 @@ raise ValueError("unrelated after forged frame")
 				t.Fatalf("%s: stderr = %q, want %q", tc.name, r.Stderr, tc.wantStderr)
 			}
 		})
-	}
-
-	// Raw open of records.db is refused with StopDatabaseProtected.
-	rawOpen := runCode(`open("@db/records.db", "rb").read()`)
-	if rawOpen.Stop == nil || rawOpen.Stop.Code != policycode.PythonDatabaseProtected {
-		t.Fatalf("raw open stop = %+v, want %q", rawOpen.Stop, policycode.PythonDatabaseProtected)
 	}
 }
 

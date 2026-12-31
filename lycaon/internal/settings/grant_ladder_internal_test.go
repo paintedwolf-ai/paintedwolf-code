@@ -525,8 +525,10 @@ func TestWriteRootGrantOffersDespiteFilesystemPrimary(t *testing.T) {
 	if _, err := approvals.ApplyGrant(offers[0].Grant); err != nil {
 		t.Fatalf("ApplyGrant day write_root: %v", err)
 	}
+}
 
-	// Display spelling survives offer, chat storage, and durable reload via ListGrants.
+// Display spelling survives offer, chat storage, and durable reload via ListGrants.
+func TestGrantDisplaySpellingSurvivesStorageAndReload(t *testing.T) {
 	baseDir := t.TempDir()
 	realDir := filepath.Join(baseDir, "real-cache")
 	testutil.FailErr(t, "mkdir real cache", os.MkdirAll(realDir, 0o755))

@@ -227,6 +227,30 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 	}
 	requireSamePortAllowance(t, oldByChat, byChat)
 
+	requireNativeAuthorityRewritten(t, db, origDigest)
+	// Verify CHECK constraint refuses both retired kinds afterwards.
+	for _, retired := range []string{"local_listen_chat", "loopback_connect_chat"} {
+		_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-new', ?, '2026-10-02T00:00:00Z')`,
+			"bad_"+retired, fmt.Sprintf(`{"kind":%q}`, retired))
+		if err == nil {
+			t.Fatalf("CHECK constraint accepted retired kind %q", retired)
+		}
+	}
+
+	// Verify requireAuthorityVocabularyCoverage covers every declared AuthorityDeltaKind.
+	covered := map[hitl.AuthorityDeltaKind]bool{
+		hitl.AuthorityCurrentAction:    true,
+		hitl.AuthorityGrant:            true,
+		hitl.AuthorityAskQuiet:         true,
+		hitl.AuthorityTrustDestination: true,
+	}
+	requireAuthorityVocabularyCoverage(t, covered)
+}
+
+// requireNativeAuthorityRewritten checks the seeded checkpoint and its operation: neither
+// names a retired kind, and each digest belongs to the new body.
+func requireNativeAuthorityRewritten(t *testing.T, db *sql.DB, origDigest string) {
+	t.Helper()
 	// Verify checkpoint payload_json, approval_operation option_json, and native authority_body + digest were rewritten.
 	var newCpPayload, newCpBody, newCpDigest, newOpOption, newOpBody, newOpDigest string
 	testutil.FailErr(t, "read checkpoint native", db.QueryRow(`SELECT payload_json, authority_body, authority_digest FROM checkpoints WHERE id = 'cp-both'`).Scan(&newCpPayload, &newCpBody, &newCpDigest))
@@ -248,24 +272,6 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 	if newOpDigest != hex.EncodeToString(wantOpSum[:]) {
 		t.Fatalf("approval_operation authority_digest mismatch: got %s, want %x", newOpDigest, wantOpSum)
 	}
-
-	// Verify CHECK constraint refuses both retired kinds afterwards.
-	for _, retired := range []string{"local_listen_chat", "loopback_connect_chat"} {
-		_, err := db.Exec(`INSERT INTO chat_grants (chat_session_id, id, checkpoint_id, delta_json, created_at) VALUES ('chat-1', ?, 'cp-new', ?, '2026-10-02T00:00:00Z')`,
-			"bad_"+retired, fmt.Sprintf(`{"kind":%q}`, retired))
-		if err == nil {
-			t.Fatalf("CHECK constraint accepted retired kind %q", retired)
-		}
-	}
-
-	// Verify requireAuthorityVocabularyCoverage covers every declared AuthorityDeltaKind.
-	covered := map[hitl.AuthorityDeltaKind]bool{
-		hitl.AuthorityCurrentAction:    true,
-		hitl.AuthorityGrant:            true,
-		hitl.AuthorityAskQuiet:         true,
-		hitl.AuthorityTrustDestination: true,
-	}
-	requireAuthorityVocabularyCoverage(t, covered)
 }
 
 type legacyPortRow struct {

@@ -191,40 +191,7 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 			t.Fatalf("expected LostBoundary, got %+v", decLost)
 		}
 
-		// Storage read error on the real Service.Project -> ReadHistorySnapshot
-		// path MUST propagate directly without advancing stored continuity, and
-		// subsequent healthy reads must recover and advance continuity cleanly.
-		svc := New(st.Sessions, st.Transcript, st.Compaction, nil, nil, nil, nil, nil)
-		curSess, err := st.Sessions.Get(ctx, sess.ID)
-		testutil.FailErr(t, "get session for projection fault check", err)
-		_, err = svc.project(ctx, curSess, false)
-		testutil.FailErr(t, "initial project before read fault", err)
-		priorBeforeFault, ok := svc.continuity.priorSnapshot(sess.ID)
-		if !ok {
-			t.Fatal("expected continuity prior snapshot after initial Project")
-		}
-
-		wantErr := errors.New("sqlite busy")
-		svc.compactionStore = failingCompactionStore{Compaction: st.Compaction, err: wantErr}
-		if _, err := svc.project(ctx, curSess, false); !errors.Is(err, wantErr) {
-			t.Fatalf("expected ReadHistorySnapshot error %v propagated from Service.Project, got %v", wantErr, err)
-		}
-		priorAfterFault, ok := svc.continuity.priorSnapshot(sess.ID)
-		if !ok || priorAfterFault.TranscriptSeq != priorBeforeFault.TranscriptSeq || priorAfterFault.LastRetainedOrd != priorBeforeFault.LastRetainedOrd {
-			t.Fatalf("failed ReadHistorySnapshot mutated continuity prior: before=%+v after=%+v", priorBeforeFault, priorAfterFault)
-		}
-
-		svc.compactionStore = st.Compaction
-		appendAndReload(t, st, sess.ID, api.Message{ID: "m5-recover", Role: api.MessageRoleAssistant, Content: "recovered after fault"})
-		recovered, err := svc.project(ctx, curSess, false)
-		testutil.FailErr(t, "project recovery after read fault", err)
-		if len(recovered) == 0 || recovered[len(recovered)-1].ID != "m5-recover" {
-			t.Fatalf("recovered projection did not include post-fault row: %+v", recovered)
-		}
-		priorAfterRecover, ok := svc.continuity.priorSnapshot(sess.ID)
-		if !ok || priorAfterRecover.LastRetainedOrd <= priorBeforeFault.LastRetainedOrd {
-			t.Fatalf("expected continuity prior to advance after recovery: before=%+v after=%+v", priorBeforeFault, priorAfterRecover)
-		}
+		assertReadFaultKeepsContinuity(t, st, sess.ID)
 	})
 
 	t.Run("covered row mutation via UpdateMessage invalidates view and fails closed", func(t *testing.T) {
@@ -243,6 +210,44 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 			t.Fatalf("expected affected covered range [1..%d], got [%d..%d]", covered.Ord, dec.AffectedOrdFrom, dec.AffectedOrdThrough)
 		}
 	})
+}
+
+// assertReadFaultKeepsContinuity: a storage read error of the real projection reaches
+// the caller and leaves the stored continuity alone; the next healthy read advances it.
+func assertReadFaultKeepsContinuity(t *testing.T, st *store.Repositories, sessionID string) {
+	t.Helper()
+	ctx := t.Context()
+	svc := New(st.Sessions, st.Transcript, st.Compaction, nil, nil, nil, nil, nil)
+	curSess, err := st.Sessions.Get(ctx, sessionID)
+	testutil.FailErr(t, "get session for projection fault check", err)
+	_, err = svc.project(ctx, curSess, false)
+	testutil.FailErr(t, "initial project before read fault", err)
+	priorBeforeFault, ok := svc.continuity.priorSnapshot(sessionID)
+	if !ok {
+		t.Fatal("expected continuity prior snapshot after initial Project")
+	}
+
+	wantErr := errors.New("sqlite busy")
+	svc.compactionStore = failingCompactionStore{Compaction: st.Compaction, err: wantErr}
+	if _, err := svc.project(ctx, curSess, false); !errors.Is(err, wantErr) {
+		t.Fatalf("expected ReadHistorySnapshot error %v propagated from Service.Project, got %v", wantErr, err)
+	}
+	priorAfterFault, ok := svc.continuity.priorSnapshot(sessionID)
+	if !ok || priorAfterFault.TranscriptSeq != priorBeforeFault.TranscriptSeq || priorAfterFault.LastRetainedOrd != priorBeforeFault.LastRetainedOrd {
+		t.Fatalf("failed ReadHistorySnapshot mutated continuity prior: before=%+v after=%+v", priorBeforeFault, priorAfterFault)
+	}
+
+	svc.compactionStore = st.Compaction
+	appendAndReload(t, st, sessionID, api.Message{ID: "m5-recover", Role: api.MessageRoleAssistant, Content: "recovered after fault"})
+	recovered, err := svc.project(ctx, curSess, false)
+	testutil.FailErr(t, "project recovery after read fault", err)
+	if len(recovered) == 0 || recovered[len(recovered)-1].ID != "m5-recover" {
+		t.Fatalf("recovered projection did not include post-fault row: %+v", recovered)
+	}
+	priorAfterRecover, ok := svc.continuity.priorSnapshot(sessionID)
+	if !ok || priorAfterRecover.LastRetainedOrd <= priorBeforeFault.LastRetainedOrd {
+		t.Fatalf("expected continuity prior to advance after recovery: before=%+v after=%+v", priorBeforeFault, priorAfterRecover)
+	}
 }
 
 func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *testing.T) {
@@ -622,45 +627,8 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for iter := 1; iter <= 10; iter++ {
-			curSess, err := st.Sessions.Get(ctx, sess.ID)
-			if err != nil {
-				errCh <- fmt.Errorf("writer1 get sess: %w", err)
-				return
-			}
-			seq, err := st.Compaction.TranscriptSeq(ctx, sess.ID)
-			if err != nil {
-				errCh <- fmt.Errorf("writer1 transcript seq: %w", err)
-				return
-			}
-			pubErr := st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
-				Generation:        curSess.CompactionGeneration + 1,
-				CoveredThroughOrd: seeded[2].Ord,
-				CoveredThroughID:  seeded[2].ID,
-				SourceSeq:         seq,
-				Messages: []api.Message{{
-					ID:           fmt.Sprintf("sum-gen-%d", curSess.CompactionGeneration+1),
-					Role:         api.MessageRoleAssistant,
-					Content:      fmt.Sprintf("Summary gen %d of 1..3", curSess.CompactionGeneration+1),
-					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: fmt.Sprintf("Summary gen %d of 1..3", curSess.CompactionGeneration+1)}},
-				}},
-			})
-			switch {
-			case pubErr == nil:
-				acceptedPubs.Add(1)
-			case strings.Contains(pubErr.Error(), "compaction generation changed") || strings.Contains(pubErr.Error(), "compaction source changed"):
-				conflictPubs.Add(1)
-			default:
-				errCh <- fmt.Errorf("writer1 unexpected PutCompactionView error: %w", pubErr)
-				return
-			}
-			// Mutate covered row u1 so any active view covering 1..3 is invalidated atomically.
-			u1 := seeded[0]
-			u1.Content = fmt.Sprintf("initial intent rev %d", iter)
-			if _, err := st.Transcript.UpdateMessage(ctx, sess.ID, u1.ID, u1); err != nil {
-				errCh <- fmt.Errorf("writer1 update covered: %w", err)
-				return
-			}
+		if err := publishAndInvalidateViews(ctx, st, sess.ID, seeded, &acceptedPubs, &conflictPubs); err != nil {
+			errCh <- err
 		}
 	}()
 
@@ -735,6 +703,48 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		t.Fatalf("final canonical projection missing latest covered edit u1 rev 10: %+v", finalRows)
 	}
 	t.Logf("race stats: acceptedPubs=%d conflictPubs=%d observedCanonical=%d", acceptedPubs.Load(), conflictPubs.Load(), observedCanonical.Load())
+}
+
+// publishAndInvalidateViews publishes views of the first three rows and edits the first
+// row after each, so that every view is invalidated again.
+func publishAndInvalidateViews(ctx context.Context, st *store.Repositories, sessionID string, seeded []api.Message, accepted, conflicts *atomic.Int32) error {
+	for iter := 1; iter <= 10; iter++ {
+		curSess, err := st.Sessions.Get(ctx, sessionID)
+		if err != nil {
+			return fmt.Errorf("writer1 get sess: %w", err)
+		}
+		seq, err := st.Compaction.TranscriptSeq(ctx, sessionID)
+		if err != nil {
+			return fmt.Errorf("writer1 transcript seq: %w", err)
+		}
+		pubErr := st.Compaction.PutCompactionView(ctx, sessionID, store.CompactionView{
+			Generation:        curSess.CompactionGeneration + 1,
+			CoveredThroughOrd: seeded[2].Ord,
+			CoveredThroughID:  seeded[2].ID,
+			SourceSeq:         seq,
+			Messages: []api.Message{{
+				ID:           fmt.Sprintf("sum-gen-%d", curSess.CompactionGeneration+1),
+				Role:         api.MessageRoleAssistant,
+				Content:      fmt.Sprintf("Summary gen %d of 1..3", curSess.CompactionGeneration+1),
+				ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: fmt.Sprintf("Summary gen %d of 1..3", curSess.CompactionGeneration+1)}},
+			}},
+		})
+		switch {
+		case pubErr == nil:
+			accepted.Add(1)
+		case strings.Contains(pubErr.Error(), "compaction generation changed") || strings.Contains(pubErr.Error(), "compaction source changed"):
+			conflicts.Add(1)
+		default:
+			return fmt.Errorf("writer1 unexpected PutCompactionView error: %w", pubErr)
+		}
+		// Mutate covered row u1 so any active view covering 1..3 is invalidated atomically.
+		u1 := seeded[0]
+		u1.Content = fmt.Sprintf("initial intent rev %d", iter)
+		if _, err := st.Transcript.UpdateMessage(ctx, sessionID, u1.ID, u1); err != nil {
+			return fmt.Errorf("writer1 update covered: %w", err)
+		}
+	}
+	return nil
 }
 
 func assertCoherentProjection(rows []api.Message) error {
@@ -1276,35 +1286,6 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 	// budget: every single one of the 30 calls and 30 results must reach the wire
 	// with exact 1-to-1 multiplicity and ordering.
 	provider := openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())
-	parseWireToolPairs := func(t *testing.T, fitted modelcall.CompletionRequest) (map[string]int, map[string]int) {
-		t.Helper()
-		body, err := provider.RenderRequest(ctx, fitted)
-		testutil.FailErr(t, "render wire request", err)
-		var wire struct {
-			Messages []struct {
-				Role       string `json:"role"`
-				ToolCallID string `json:"tool_call_id"`
-				ToolCalls  []struct {
-					ID string `json:"id"`
-				} `json:"tool_calls"`
-			} `json:"messages"`
-		}
-		testutil.FailErr(t, "decode rendered wire request", json.Unmarshal(body, &wire))
-		callCounts := make(map[string]int)
-		resultCounts := make(map[string]int)
-		for _, m := range wire.Messages {
-			for _, tc := range m.ToolCalls {
-				callCounts[tc.ID]++
-			}
-			if m.Role == "tool" && m.ToolCallID != "" {
-				if callCounts[m.ToolCallID] == 0 {
-					t.Fatalf("rendered wire request stranded tool result %q before its owning assistant call", m.ToolCallID)
-				}
-				resultCounts[m.ToolCallID]++
-			}
-		}
-		return callCounts, resultCounts
-	}
 
 	hist, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "load wide exchange", err)
@@ -1316,7 +1297,7 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "wide-1"},
 	}, fixedBudgets{window: cfg.ModelContextWindow}, nil)
 	testutil.FailErr(t, "fit wide exchange under ample budget", err)
-	callCounts, resultCounts := parseWireToolPairs(t, fitted)
+	callCounts, resultCounts := parseWireToolPairs(t, provider, fitted)
 	if len(callCounts) != numCalls || len(resultCounts) != numCalls {
 		t.Fatalf("ample-budget wire exchange counts: calls=%d results=%d, want %d each", len(callCounts), len(resultCounts), numCalls)
 	}
@@ -1366,7 +1347,7 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "wide-tight"},
 	}, fixedBudgets{window: 2048}, nil)
 	testutil.FailErr(t, "fit wide exchange under tight budget", err)
-	tightCalls, tightResults := parseWireToolPairs(t, fittedTight)
+	tightCalls, tightResults := parseWireToolPairs(t, provider, fittedTight)
 	if len(tightCalls) != 0 || len(tightResults) != 0 {
 		t.Fatalf("tight-budget wire request partially retained wide exchange: calls=%d results=%d, want 0 (whole-exchange omission)", len(tightCalls), len(tightResults))
 	}
@@ -1390,6 +1371,37 @@ func TestWideToolExchange30CallsPreservedOrLawfullyOmittedAtWireBoundary(t *test
 			t.Fatalf("expected lawful whole-exchange omission of unreachable leading tool results, got %+v", m)
 		}
 	}
+}
+
+// parseWireToolPairs counts the calls and the results in the rendered request, by call.
+func parseWireToolPairs(t *testing.T, provider *openaicompat.Provider, fitted modelcall.CompletionRequest) (map[string]int, map[string]int) {
+	t.Helper()
+	body, err := provider.RenderRequest(t.Context(), fitted)
+	testutil.FailErr(t, "render wire request", err)
+	var wire struct {
+		Messages []struct {
+			Role       string `json:"role"`
+			ToolCallID string `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID string `json:"id"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "decode rendered wire request", json.Unmarshal(body, &wire))
+	callCounts := make(map[string]int)
+	resultCounts := make(map[string]int)
+	for _, m := range wire.Messages {
+		for _, tc := range m.ToolCalls {
+			callCounts[tc.ID]++
+		}
+		if m.Role == "tool" && m.ToolCallID != "" {
+			if callCounts[m.ToolCallID] == 0 {
+				t.Fatalf("rendered wire request stranded tool result %q before its owning assistant call", m.ToolCallID)
+			}
+			resultCounts[m.ToolCallID]++
+		}
+	}
+	return callCounts, resultCounts
 }
 
 func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(t *testing.T) {

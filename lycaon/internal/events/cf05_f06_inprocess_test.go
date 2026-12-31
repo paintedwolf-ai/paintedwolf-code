@@ -193,8 +193,11 @@ func TestCF05_F06_SubscribersAndContinuityGapsInProcess(t *testing.T) {
 			t.Fatalf("instance %d leaked %d subscriptions after close", i, remaining)
 		}
 	}
+}
 
-	// Also verify ReplayCapacity eviction triggers ErrReplayUnavailable.
+// A cursor older than what the hub still holds cannot be resumed.
+func TestReplayEvictionMakesAnOldCursorUnavailable(t *testing.T) {
+	viewer := testutil.HostOwner()
 	hub := NewMemoryHub()
 	projID := "00000000-0000-4000-8000-000000009999"
 	ch, unsub, err := hub.Subscribe(context.Background(), Subscription{Project: projID, Viewer: viewer})

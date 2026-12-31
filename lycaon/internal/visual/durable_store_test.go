@@ -532,35 +532,38 @@ func TestDurableStoreResolvePausedBeforePublishNeverRestoresDeletedOrReplaced(t 
 		}
 	})
 
-	t.Run("forget project and handle bind raise generation", func(t *testing.T) {
-		f := newDurableFixture(t, []string{"root-1"})
-		wire, err := f.store.Put(t.Context(), "root-1", Entry{
-			Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
-			Bytes: onePixelPNG(t),
-		})
-		testutil.FailErr(t, "Put failed", err)
-		f.store.hot.forget(wire.ID)
+	t.Run("forget project and handle bind raise generation", testForgetAndBindRaiseGeneration)
+}
 
-		paused := make(chan struct{})
-		release := make(chan struct{})
-		f.store.beforeHotPublish = func() {
-			close(paused)
-			<-release
-		}
-		done := make(chan Resolution, 1)
-		go func() {
-			done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
-		}()
-		<-paused
-		f.store.ForgetProject(f.project)
-		close(release)
-		<-done
-		f.store.beforeHotPublish = nil
-
-		if hotRes := f.store.hot.Resolve(t.Context(), "root-1", wire.ID); hotRes.IsPresent() {
-			t.Fatal("stale Resolve repopulated hot cache after ForgetProject")
-		}
+// testForgetAndBindRaiseGeneration: a resolve that began before either cannot publish.
+func testForgetAndBindRaiseGeneration(t *testing.T) {
+	f := newDurableFixture(t, []string{"root-1"})
+	wire, err := f.store.Put(t.Context(), "root-1", Entry{
+		Meta:  api.VisualArtifact{Mime: "image/png", Source: api.VisualArtifactSourceRender},
+		Bytes: onePixelPNG(t),
 	})
+	testutil.FailErr(t, "Put failed", err)
+	f.store.hot.forget(wire.ID)
+
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	f.store.beforeHotPublish = func() {
+		close(paused)
+		<-release
+	}
+	done := make(chan Resolution, 1)
+	go func() {
+		done <- f.store.Resolve(t.Context(), "root-1", wire.ID)
+	}()
+	<-paused
+	f.store.ForgetProject(f.project)
+	close(release)
+	<-done
+	f.store.beforeHotPublish = nil
+
+	if hotRes := f.store.hot.Resolve(t.Context(), "root-1", wire.ID); hotRes.IsPresent() {
+		t.Fatal("stale Resolve repopulated hot cache after ForgetProject")
+	}
 }
 
 func insertWorkflowRun(t *testing.T, sqlDB db.Handle, runID, sessionID, projectID string) {

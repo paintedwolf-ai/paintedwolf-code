@@ -1128,39 +1128,42 @@ func TestExternalWriteMatchingTargetIsNotCompensatedAsRewind(t *testing.T) {
 		}
 	})
 
-	t.Run("external_delete_before_rewind_delete_is_not_claimed_or_restored", func(t *testing.T) {
-		fix := newRecoveryFixture(t)
-		fix.op.Files = fix.op.Files[:1]
-		fix.op.Files[0].Target = sourceledger.RestorableVersion{
-			RootID: fix.op.Files[0].Expected.RootID,
-			Path:   "alpha.txt",
-			State:  api.SourceVersionStateAbsent,
-		}
-		injected := false
-		fix.service.Mutations = &prepareHookJournal{
-			Journal: fix.mutations,
-			onPrepare: func(plan sourceeffect.Plan) {
-				if !injected && plan.Record.Path == "alpha.txt" {
-					injected = true
-					testutil.FailErr(t, "external delete before rewind delete",
-						os.Remove(filepath.Join(fix.rootDir, "alpha.txt")))
-				}
-			},
-		}
-		err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
-		if err == nil {
-			t.Fatal("Apply succeeded despite external deletion before rewind delete")
-		}
-		if _, statErr := os.Lstat(filepath.Join(fix.rootDir, "alpha.txt")); !os.IsNotExist(statErr) {
-			t.Fatalf("alpha.txt was recreated by rollback after external deletion: %v", statErr)
-		}
-		if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 0 {
-			t.Fatalf("alpha rewind history = %d, want 0", got)
-		}
-		if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewindRollback); got != 0 {
-			t.Fatalf("alpha rollback history = %d, want 0", got)
-		}
-	})
+	t.Run("external_delete_before_rewind_delete_is_not_claimed_or_restored", testExternalDeleteIsNotClaimed)
+}
+
+// testExternalDeleteIsNotClaimed: a file someone else deleted first is neither counted nor put back.
+func testExternalDeleteIsNotClaimed(t *testing.T) {
+	fix := newRecoveryFixture(t)
+	fix.op.Files = fix.op.Files[:1]
+	fix.op.Files[0].Target = sourceledger.RestorableVersion{
+		RootID: fix.op.Files[0].Expected.RootID,
+		Path:   "alpha.txt",
+		State:  api.SourceVersionStateAbsent,
+	}
+	injected := false
+	fix.service.Mutations = &prepareHookJournal{
+		Journal: fix.mutations,
+		onPrepare: func(plan sourceeffect.Plan) {
+			if !injected && plan.Record.Path == "alpha.txt" {
+				injected = true
+				testutil.FailErr(t, "external delete before rewind delete",
+					os.Remove(filepath.Join(fix.rootDir, "alpha.txt")))
+			}
+		},
+	}
+	err := fix.service.Apply(t.Context(), fix.proj, fix.op, func() error { return nil })
+	if err == nil {
+		t.Fatal("Apply succeeded despite external deletion before rewind delete")
+	}
+	if _, statErr := os.Lstat(filepath.Join(fix.rootDir, "alpha.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("alpha.txt was recreated by rollback after external deletion: %v", statErr)
+	}
+	if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewind); got != 0 {
+		t.Fatalf("alpha rewind history = %d, want 0", got)
+	}
+	if got := fix.countHistory(t, "alpha.txt", sourceledger.CauseSessionRewindRollback); got != 0 {
+		t.Fatalf("alpha rollback history = %d, want 0", got)
+	}
 }
 
 func TestRollbackRemovesInterruptedRenameTargetAndRestoresEarlierFiles(t *testing.T) {
