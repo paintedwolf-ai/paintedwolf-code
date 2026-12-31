@@ -42,7 +42,7 @@ A **resolved fact** is what the operating system returns: the address a name res
 
 Each spelling question has one authority: paths in [`internal/fspath`](../lycaon/internal/fspath), basenames in [`internal/fsname`](../lycaon/internal/fsname), loopback hosts in [`internal/egress`](../lycaon/internal/egress). Contract scans fail a second implementation.
 
-Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). Spaces at either end of a file name count. A rule for `a` does not cover `a `. Settings readers remove padding from authored patterns before matching. A pattern derived from a file name keeps the exact spelling.
+Path scopes and approval rules use [pathglob](../lycaon/pkg/pathglob). A file name counts exactly as the file system spells it, and a derived rule keeps that spelling.
 
 ## Isolation is an approval tripwire
 
@@ -128,7 +128,7 @@ Plain HTTP is mediated per request; CONNECT and SOCKS tunnels are decided by hos
 
 ### Denials are legible
 
-Refusals are attributed from structured observations, never command prose: launch errors, broker markers and kernel reports. macOS tags each deny rule and reads tagged reports from the unified log. On Linux the seccomp supervisor reports refused socket calls and protected-name changes; other filesystem refusals have no readable stream, so Linux actions report `sandbox_refusal_witness: incomplete`. Each refusal names the capability that would admit it. An empty list is never evidence that nothing was refused.
+Refusals are attributed from structured observations, never command prose. Each refusal names the capability that would admit it; where an operating system cannot stream every refusal, the action marks its witness incomplete. An empty list is never evidence that nothing was refused.
 
 ### Platform coverage
 
