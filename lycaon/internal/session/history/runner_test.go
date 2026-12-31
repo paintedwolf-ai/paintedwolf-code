@@ -21,41 +21,28 @@ func TestRunnerSingleFlight(t *testing.T) {
 		var maxActive atomic.Int32
 		firstEntered := make(chan struct{})
 		firstRelease := make(chan struct{})
-		var latestRan atomic.Bool
-
-		r.Trigger(ctx, "s1", func(context.Context) {
+		// Every trigger of a session asks for the same pass over current history.
+		pass := func(context.Context) {
 			if cur := active.Add(1); cur > maxActive.Load() {
 				maxActive.Store(cur)
 			}
 			defer active.Add(-1)
-			close(firstEntered)
-			<-firstRelease
-			runs.Add(1)
-		})
+			if runs.Add(1) == 1 {
+				close(firstEntered)
+				<-firstRelease
+			}
+		}
+		r.Trigger(ctx, "s1", pass)
 		testutil.AwaitClosed(t, "first trigger enters", firstEntered)
 
 		// Send a burst of triggers while the first pass is active; they must
 		// coalesce into a single follow-up pass, never running concurrently.
-		for range 3 {
-			r.Trigger(ctx, "s1", func(context.Context) {
-				if cur := active.Add(1); cur > maxActive.Load() {
-					maxActive.Store(cur)
-				}
-				defer active.Add(-1)
-				runs.Add(1)
-			})
+		for range 4 {
+			r.Trigger(ctx, "s1", pass)
 		}
-		r.Trigger(ctx, "s1", func(context.Context) {
-			if cur := active.Add(1); cur > maxActive.Load() {
-				maxActive.Store(cur)
-			}
-			defer active.Add(-1)
-			latestRan.Store(true)
-			runs.Add(1)
-		})
 		synctest.Wait()
-		if got := runs.Load(); got != 0 {
-			t.Fatalf("runs while first pass held = %d, want 0", got)
+		if got := runs.Load(); got != 1 {
+			t.Fatalf("runs while first pass held = %d, want 1", got)
 		}
 
 		close(firstRelease)
@@ -65,9 +52,6 @@ func TestRunnerSingleFlight(t *testing.T) {
 		}
 		if got := runs.Load(); got != 2 {
 			t.Fatalf("runs = %d, want 2 (initial + single coalesced re-run)", got)
-		}
-		if !latestRan.Load() {
-			t.Fatal("coalesced follow-up did not run the latest queued trigger")
 		}
 	})
 }

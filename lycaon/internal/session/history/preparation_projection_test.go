@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,8 +31,9 @@ func TestPreparationHistoryDoesNotScheduleStaleCompaction(t *testing.T) {
 	canonical, err := data.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "read canonical history", err)
 
-	// Persist a real compaction view and mutate the covered row so
-	// ReadHistorySnapshot returns a real usable-but-stale snapshot.
+	// Persist a real compaction view and let the transcript run past what the
+	// view may lag, so ReadHistorySnapshot returns it as stale. An edit of a
+	// covered row would delete it instead.
 	testutil.FailErr(t, "put compaction view", data.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
 		Generation:        1,
 		CoveredThroughOrd: canonical[0].Ord,
@@ -39,10 +41,9 @@ func TestPreparationHistoryDoesNotScheduleStaleCompaction(t *testing.T) {
 		SourceSeq:         canonical[0].Seq,
 		Messages:          []api.Message{{ID: "sum-1", Role: api.MessageRoleAssistant, Content: "Summary"}},
 	}))
-	edited := canonical[0]
-	edited.Content = "Updated request"
-	_, err = data.Transcript.UpdateMessage(t.Context(), sess.ID, edited.ID, edited)
-	testutil.FailErr(t, "mutate covered row to make view stale", err)
+	_, err = data.DB().ExecContext(t.Context(), "UPDATE sessions SET transcript_seq = ? WHERE id = ?",
+		canonical[0].Seq+messageview.MaxCompactionRevisionLag+1, sess.ID)
+	testutil.FailErr(t, "advance transcript past the view", err)
 
 	snap, err := data.Compaction.ReadHistorySnapshot(t.Context(), sess.ID, UncompactedLimit)
 	testutil.FailErr(t, "read stale history snapshot", err)
@@ -57,7 +58,7 @@ func TestPreparationHistoryDoesNotScheduleStaleCompaction(t *testing.T) {
 	service.Gate = nil
 	rows, err := service.Project(t.Context(), sess)
 	testutil.FailErr(t, "project stale view", err)
-	if len(rows) != 1 || rows[0].Content != "Updated request" || sess.CompactionGeneration != 0 {
+	if len(rows) != 1 || rows[0].Content != "Known request" || sess.CompactionGeneration != 0 {
 		t.Fatalf("projection changed history or session: rows=%+v generation=%d", rows, sess.CompactionGeneration)
 	}
 	if got := countedSessions.gets.Load(); got != 0 {
@@ -69,8 +70,8 @@ func TestPreparationHistoryDoesNotScheduleStaleCompaction(t *testing.T) {
 	loaded, err := service.Load(t.Context(), sess)
 	testutil.FailErr(t, "load stale view", err)
 	service.Runner.Wait()
-	if len(loaded) != 1 || loaded[0].Content != "Updated request" {
-		t.Fatalf("loaded stale history = %+v, want Updated request", loaded)
+	if len(loaded) != 1 || loaded[0].Content != "Known request" {
+		t.Fatalf("loaded stale history = %+v, want Known request", loaded)
 	}
 	if got := countedSessions.gets.Load(); got == 0 {
 		t.Fatal("Load did not schedule background compaction on the same stale snapshot")

@@ -191,7 +191,7 @@ func TestFitHoldsItsCutWhenBodiesBoundIt_AC_KV_04(t *testing.T) {
 		provider: openaicompat.New("fixture", "http://127.0.0.1:1", "fixture", []modelinfo.Entry{{ID: "fixture-model"}}).WithProfile(providerprofile.Fireworks())}
 	var previous []string
 	moved := 0
-	const appends = 64
+	const appends = 128
 	for step := range appends {
 		exchangeID := 5000 + step
 		marker := fmt.Sprintf("step-%d-body ", step)
