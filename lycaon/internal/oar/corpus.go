@@ -28,7 +28,6 @@ type ConformanceFixture struct {
 	Covers []string          `json:"covers,omitempty"`
 	Rule   json.RawMessage   `json:"rule"`
 	Hints  []json.RawMessage `json:"hints,omitempty"`
-	Config json.RawMessage   `json:"config,omitempty"`
 	Input  FixtureInput      `json:"input"`
 	// Expected holds the keys the fixture asserts ([OAR-CONF-15]).
 	Expected map[string]json.RawMessage `json:"expected"`
@@ -166,7 +165,7 @@ func decodeFixture(raw []byte) (ConformanceFixture, error) {
 
 // The closed fixture vocabulary ([OAR-CONF-13], [OAR-CONF-15]).
 var (
-	fixtureMembers    = []string{"id", "title", "covers", "rule", "hints", "config", "input", "expected"}
+	fixtureMembers    = []string{"id", "title", "covers", "rule", "hints", "input", "expected"}
 	inputMembers      = []string{"anchor", "facts", "recent_tools", "session_id", "host_facts", "profile", "occurrences"}
 	occurrenceMembers = []string{"anchor", "facts", "recent_tools"}
 )
@@ -407,21 +406,6 @@ func (cr *ConformanceRunner) prepare(fx ConformanceFixture) (*GuardPipeline, *Co
 	rs.setHints(hints)
 	if _, err := linkRuleSet(rs); err != nil {
 		return nil, nil, err
-	}
-	if len(bytes.TrimSpace(fx.Config)) > 0 {
-		var rawCfg any
-		if err := json.Unmarshal(fx.Config, &rawCfg); err != nil {
-			return nil, nil, err
-		}
-		var docs []any
-		if list, ok := rawCfg.([]any); ok {
-			docs = list
-		} else {
-			docs = []any{rawCfg}
-		}
-		if rs, err = ConfiguredRuleSet(docs, rs); err != nil {
-			return nil, nil, err
-		}
 	}
 	store := NewCounterStore()
 	p := NewGuardPipeline(rs, cr.loader, store)
