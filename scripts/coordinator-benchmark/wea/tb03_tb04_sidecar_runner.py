@@ -845,7 +845,7 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
         _wait_tool_result(ctx.app, sid, wait_id)
         handle = _lookup_result_handle(ctx.db_path, job_id)
         _check(checks, "result_handle_settled", bool(handle), handle)
-        _check(checks, "over_budget_rejected_or_bounded", bad_code == "WORKER_SUMMARY_TOO_LONG" or bool(handle), {"bad_code": bad_code, "handle": handle})
+        _check(checks, "over_budget_rejected", bad_code == "WORKER_SUMMARY_TOO_LONG", {"bad_code": bad_code, "handle": handle})
         return {
             "typed_result": {"job_id": job_id, "over_budget_code": bad_code, "result_handle": handle},
             "independent_observation": {"settled_result_count": len(_ro_query(ctx.db_path, "SELECT id FROM worker_results WHERE worker_job_id=?", (job_id,)))},
@@ -1730,10 +1730,14 @@ def _slot_w03_10_disposition_required_before_closeout(ctx: SlotContext) -> dict[
         # Attempt final prose response without disposing the pending overlay.
         pend = _wait_pending(ctx.app, sid)
         ctx.app.request("/harness/llm/respond", {"id": pend["id"], "content": "Done without promoting."})
-        # Check if engine nudges back with OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT or keeps overlay open.
+        # Await the engine's corrective follow-up request and verify the refusal code was delivered.
+        followup = _wait_pending(ctx.app, sid)
+        followup_text = json.dumps(followup.get("messages") or [])
+        refusal_seen = "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT" in followup_text
         row = _ro_one(ctx.db_path, "SELECT merge_status FROM worker_jobs WHERE id=?", (run["job_id"],))
+        _check(checks, "disposition_refusal_delivered", refusal_seen, {"followup_id": followup.get("id")})
         _check(checks, "overlay_remains_pending_until_disposed", bool(row and row["merge_status"] == "pending"), row)
-        return {"typed_result": {"job_id": run["job_id"], "merge_status": (row or {}).get("merge_status")}, "independent_observation": {}, "checks": checks}
+        return {"typed_result": {"job_id": run["job_id"], "refusal_seen": refusal_seen, "merge_status": (row or {}).get("merge_status")}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 

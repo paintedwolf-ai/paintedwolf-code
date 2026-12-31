@@ -1858,10 +1858,16 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         return typed_result, {"pre_sha256": pre_out_sha, "post_sha256": post_out_sha}, failures
 
     # root_set_mutation_preserves_identity
+    if st_att not in (200, 201) or not wt_root_id:
+        return typed_result, {}, ["e09_secondary_root_not_observed"]
     _run_agent_edit_turn(app, session_id, "shared.txt", "trunk-orig", "trunk-v2", "Edit shared.txt.")
     before_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
-    if wt_root_id:
-        _http_call(app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE")
+    st_del, del_resp = _http_call(
+        app, f"/v1/projects/{project_id}/roots/{urllib.parse.quote(wt_root_id)}", method="DELETE"
+    )
+    typed_result.update({"delete_status": st_del, "delete_resp": del_resp})
+    if st_del not in (200, 204):
+        failures.append("e09_root_delete_failed")
     after_ver = observe_latest_file_version(db_path, project_id, "shared.txt")
     if not before_ver.get("file_id") or before_ver.get("file_id") != after_ver.get("file_id"):
         failures.append("e09_root_mutation_forked_file_id")
@@ -1878,6 +1884,21 @@ def run_tb06_sidecar_batch(
     slot_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Execute scheduled TB06 sidecar slots against the real `lycaon-dev` binary and emit 1 receipt per slot."""
+    known_families = {s.family for s in TB06_SIDECAR_SLOTS}
+    known_slots = {s.slot_id for s in TB06_SIDECAR_SLOTS}
+    if families is not None:
+        if not families:
+            raise ValueError("select at least one TB06 family")
+        unknown_families = sorted(set(families) - known_families)
+        if unknown_families:
+            raise ValueError(f"unknown TB06 families: {unknown_families}")
+    if slot_ids is not None:
+        if not slot_ids:
+            raise ValueError("select at least one TB06 slot")
+        unknown_slots = sorted(set(slot_ids) - known_slots)
+        if unknown_slots:
+            raise ValueError(f"unknown TB06 slots: {unknown_slots}")
+
     out_path = pathlib.Path(out_dir).resolve()
     slots_dir = out_path / "slots"
     work_dir = out_path / "work"
@@ -1889,6 +1910,8 @@ def run_tb06_sidecar_batch(
         for s in TB06_SIDECAR_SLOTS
         if (not families or s.family in families) and (not slot_ids or s.slot_id in slot_ids)
     ]
+    if not selected:
+        raise ValueError("no TB06 sidecar slots matched the requested selection")
     prov = collect_provenance(REPO_ROOT, engine_bin=engine_bin, engine_manifest=engine_manifest, lane="sidecar")
 
     warmed_app = None

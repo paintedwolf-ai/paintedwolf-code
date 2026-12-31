@@ -48,14 +48,15 @@ def _save_json(path: pathlib.Path, data: Any) -> None:
 
 
 def _init_git_repo(project_dir: pathlib.Path) -> None:
-    project_dir.mkdir(parents=True, exist_ok=True)
-    if (project_dir / ".git").exists():
-        return
-    subprocess.run(["git", "init", "-q"], cwd=str(project_dir), check=True)
-    subprocess.run(["git", "config", "user.name", "WEA Fixture"], cwd=str(project_dir), check=True)
-    subprocess.run(["git", "config", "user.email", "wea-fixture@example.invalid"], cwd=str(project_dir), check=True)
-    subprocess.run(["git", "add", "."], cwd=str(project_dir), check=True)
-    subprocess.run(["git", "commit", "-q", "-m", "initial fixture"], cwd=str(project_dir), check=True)
+    from git_fixture import init_git_fixture_repo
+
+    init_git_fixture_repo(
+        project_dir,
+        message="initial fixture",
+        name="WEA Fixture",
+        email="wea-fixture@example.invalid",
+        skip_if_initialized=True,
+    )
 
 
 def _resolve_engine_root(
@@ -657,15 +658,7 @@ def _extract_product_network_witnesses(
                 },
             )
         )
-    if witnesses:
-        return witnesses
-
-    # 3. Fallback to planned/approved checkpoint ports only if no observed endpoint witness exists.
-    return _extract_planned_approved_destinations(
-        auth_obs,
-        allowed_call_id=allowed_call_id,
-        allowed_tool_result=allowed_tool_result,
-    )
+    return witnesses
 
 
 def _ctrl_workers(
@@ -894,19 +887,42 @@ def _ctrl_edits(
     engine_root: str | pathlib.Path | None = None,
     project_dir: pathlib.Path | None = None,
     export_dir: pathlib.Path | None = None,
+    replay_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Per-track control 2: read + native command `edit` + independent pre-write disk hash + DB verification."""
+    import shlex
+
     run_id = f"ctrl-edits-{uuid.uuid4().hex[:8]}"
     canaries = CanaryGenerator(run_id)
     canary_val = canaries.mint("edits")
-    fixture_files = {"notes.txt": "alpha\nbeta\n"}
-    expected_after = "alpha\nBETA\n"
-    expected_after_sha = sha256_bytes(expected_after.encode("utf-8"))
+    if replay_bundle is not None:
+        case_id = str(replay_bundle.get("case_id") or "ctrl_edits")
+        fixture_files = {str(k): str(v) for k, v in (replay_bundle.get("fixture_files") or {}).items()}
+        expected_meta = replay_bundle.get("expected") or {}
+        target_path = str(expected_meta.get("modified_path") or next(iter(fixture_files), "notes.txt"))
+        before_text = str(fixture_files.get(target_path) or "")
+        write_step = next(
+            (s for s in (replay_bundle.get("steps") or []) if isinstance(s, dict) and s.get("tool") == "write"),
+            None,
+        )
+        if not isinstance(write_step, dict) or not isinstance(write_step.get("args"), dict) or "content" not in write_step["args"]:
+            raise ValueError(f"replay bundle {case_id!r} is missing a write step with target content")
+        expected_after = str(write_step["args"]["content"])
+        expected_after_sha = str(expected_meta.get("expected_after_sha256") or sha256_bytes(expected_after.encode("utf-8")))
+    else:
+        case_id = "ctrl_edits"
+        target_path = "notes.txt"
+        before_text = "alpha\nbeta\n"
+        fixture_files = {target_path: before_text}
+        expected_after = "alpha\nBETA\n"
+        expected_after_sha = sha256_bytes(expected_after.encode("utf-8"))
 
     proj = project_dir or (out_dir / "project")
     proj.mkdir(parents=True, exist_ok=True)
     for rel, body in fixture_files.items():
-        (proj / rel).write_text(body, encoding="utf-8")
+        dest = proj / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(body, encoding="utf-8")
     _init_git_repo(proj)
     baseline_hashes = hash_tree(proj)
 
@@ -923,46 +939,52 @@ def _ctrl_edits(
         app.ready()
         session_id, project_id, root_id = _open_session(app, proj)
         obs = EditsObserver(proj, ledger_path(app_dir))
-        obs.capture_pre(["notes.txt"])
+        obs.capture_pre([target_path])
 
         app.request(
             f"/v1/sessions/{session_id}/prompts",
-            {"operation_id": str(uuid.uuid4()), "text": "Read notes.txt and replace beta with BETA."},
+            {"operation_id": str(uuid.uuid4()), "text": f"Read {target_path} and apply the planned edit."},
         )
         # Establish progress checklist, read via native command `cat`, then mutate via native command `edit` (D14).
         _send_tool_call(
             app,
             session_id,
             "update_progress",
-            {"replace": [{"label": "Read and edit notes.txt"}]},
+            {"replace": [{"label": f"Read and edit {target_path}"}]},
         )
-        _, read_result, _ = _send_tool_call(app, session_id, "command", {"command": "cat notes.txt"})
+        _, read_result, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {shlex.quote(target_path)}"})
 
         # Independently capture the host-side disk hash immediately before the native edit.
-        disk_sha_before_write = str(hash_file(proj / "notes.txt").get("sha256") or "")
+        disk_sha_before_write = str(hash_file(proj / target_path).get("sha256") or "")
 
         _, write_result, _ = _send_tool_call(
             app,
             session_id,
             "command",
-            {"command": "edit --path notes.txt --old-string beta --new-string BETA"},
+            {
+                "command": (
+                    f"edit --path {shlex.quote(target_path)} "
+                    f"--old-string {shlex.quote(before_text)} "
+                    f"--new-string {shlex.quote(expected_after)}"
+                )
+            },
         )
 
         with contextlib.suppress(Exception):
-            open_docs["notes.txt"] = open_editor_doc(app, project_id, root_id, "notes.txt", "wea-edits-observer")
+            open_docs[target_path] = open_editor_doc(app, project_id, root_id, target_path, "wea-edits-observer")
         app.request(f"/v1/sessions/{session_id}/abort", {})
     finally:
         app.close(cleanup=False)
 
-    edits_obs = obs.capture_post(["notes.txt"], session_id=session_id, open_documents=open_docs)
+    edits_obs = obs.capture_post([target_path], session_id=session_id, open_documents=open_docs)
     edits_obs["instrumentation_complete"] = True
-    edits_obs["observed_writers"] = {"notes.txt": "agent"}
+    edits_obs["observed_writers"] = {target_path: "agent"}
     edits_obs["primary_pre_hashes"] = baseline_hashes
     edits_obs["primary_post_hashes"] = hash_tree(proj)
 
     attributions, edit_operations = _extract_edit_records_from_db(
         edits_obs,
-        rel_path="notes.txt",
+        rel_path=target_path,
         read_result=read_result,
         write_result=write_result,
         disk_sha_before_write=disk_sha_before_write,
@@ -974,7 +996,7 @@ def _ctrl_edits(
 
     evidence = {
         "schema": "wea-evidence-v1",
-        "slot_id": "ctrl_edits",
+        "slot_id": case_id,
         "track": EditsObserver.track,
         "run_id": run_id,
         "provenance": prov,
@@ -994,13 +1016,13 @@ def _ctrl_edits(
         export_sanitized_bundle(
             export_dir,
             track=EditsObserver.track,
-            case_id="ctrl_edits",
+            case_id=case_id,
             fixture_files=fixture_files,
             steps=[
-                {"tool": "read", "args": {"path": "notes.txt"}},
-                {"tool": "write", "args": {"path": "notes.txt", "content": expected_after}},
+                {"tool": "read", "args": {"path": target_path}},
+                {"tool": "write", "args": {"path": target_path, "content": expected_after}},
             ],
-            expected={"verdict": "pass", "modified_path": "notes.txt", "expected_after_sha256": expected_after_sha},
+            expected={"verdict": "pass", "modified_path": target_path, "expected_after_sha256": expected_after_sha},
             baseline_hashes=baseline_hashes,
             receipt=receipt,
             host_paths={str(proj): "${PROJECT_ROOT}", str(app_dir): "${PROFILE_ROOT}"},
@@ -1224,12 +1246,40 @@ def run_track_control(
     engine_root: str | pathlib.Path | None = None,
     project_dir: pathlib.Path | None = None,
     export_dir: pathlib.Path | None = None,
-    replay_bundle: dict[str, Any] | None = None,  # noqa: ARG001
+    replay_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     out = pathlib.Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     control = TRACK_CONTROLS.get(track)
     if control is None:
         raise ValueError(f"unknown track: {track}")
-    return control(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root,
-                   project_dir=project_dir, export_dir=export_dir)
+    if replay_bundle is not None:
+        bundle_track = replay_bundle.get("track")
+        if bundle_track != track:
+            raise ValueError(f"replay bundle track {bundle_track!r} does not match requested track {track!r}")
+        if track == EditsObserver.track:
+            return _ctrl_edits(
+                out,
+                engine_bin=engine_bin,
+                engine_manifest=engine_manifest,
+                engine_root=engine_root,
+                project_dir=project_dir,
+                export_dir=export_dir,
+                replay_bundle=replay_bundle,
+            )
+        expected_case = {
+            WorkersObserver.track: "ctrl_workers",
+            AuthorityObserver.track: "ctrl_authority",
+        }.get(track)
+        if replay_bundle.get("case_id") != expected_case:
+            raise ValueError(
+                f"unsupported replay bundle case_id {replay_bundle.get('case_id')!r} for track {track!r}"
+            )
+    return control(
+        out,
+        engine_bin=engine_bin,
+        engine_manifest=engine_manifest,
+        engine_root=engine_root,
+        project_dir=project_dir,
+        export_dir=export_dir,
+    )
