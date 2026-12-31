@@ -474,6 +474,9 @@ type InvocationHost struct {
 	// root and roots generation.
 	RootRecordReaders func(rootID, incarnation string) *recordrelations.Readers `json:"-"`
 	RecordRequests    *shell.RecordRequestHost                                  `json:"-"`
+	// BindRecordReadersForReach adds the relations whose rows depend on the
+	// reach of the connection that reads them.
+	BindRecordReadersForReach func(*recordrelations.Reach, *recordrelations.Readers) `json:"-"`
 	// HostDataDir contains readable project-scoped host data.
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.

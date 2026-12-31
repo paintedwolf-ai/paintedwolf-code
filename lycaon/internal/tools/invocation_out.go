@@ -166,6 +166,10 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		o.Facts = o.Facts.WithPythonOutsidePaths(child.Facts.PythonOutsidePaths)
 		o.Facts = o.Facts.WithLostVersion(child.Facts.LostVersion)
 		o.Facts = o.Facts.WithSystemRefusal(child.Facts.SystemRefusal)
+		o.Facts = o.Facts.WithRecordOutcomeNotices(child.Facts.RecordOutcomeNotices...)
+		if child.Facts.RecordOutcomesUnknown {
+			o.Facts = o.Facts.WithRecordOutcomesUnknown(child.Facts.RecordOutcomeUnknownRelations...)
+		}
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted

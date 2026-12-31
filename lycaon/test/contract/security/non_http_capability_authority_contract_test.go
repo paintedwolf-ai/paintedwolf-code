@@ -34,7 +34,6 @@ func TestNonHTTPContractSocketAndDirectToolBoundaries(t *testing.T) {
 	}{
 		{tool: "command", socket: true, direct: true},
 		{tool: "terminal_open", socket: true, direct: false},
-		{tool: "verify", socket: true, direct: true},
 	} {
 		raw, err := config.Read(config.ToolSchemasDir.Join(tc.tool + ".yaml"))
 		contractcheck.FailErr(t, "read "+tc.tool+" schema", err)

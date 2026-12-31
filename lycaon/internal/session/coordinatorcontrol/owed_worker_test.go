@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -49,17 +50,17 @@ func TestAWorkerNoticeNamesItsStandingAndEarlierRounds(t *testing.T) {
 		"a leg without a round": {ID: "job", Status: api.WorkerStatusComplete, LegID: "review", Round: 74},
 	} {
 		results := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Digests: workeroutcomes.NewDigests(), Tasks: settledJob{task: &task}})
-		results.SetResultNotices(func(context.Context, string) (map[string]any, int, error) {
+		results.SetResultNotices(func(context.Context, string) (*anchor.FinishedWorker, int, error) {
 			if task.Round != 0 {
 				return nil, 0, nil
 			}
-			return map[string]any{"worker": "fixer", "round": 74, "leg_id": task.LegID, "leg_status": "complete"}, 1, nil
+			return &anchor.FinishedWorker{Worker: "fixer", Round: 74, LegID: task.LegID, LegStatus: "complete"}, 1, nil
 		})
 		owed := &Owed{Results: results, Digests: workeroutcomes.NewDigests(), Task: func(context.Context, string) (*api.WorkerTask, bool, error) { return &task, true, nil }}
-		for kind, standing := range map[owedresults.Kind]workeroutcomes.ResultStanding{
-			owedresults.KindWorkerResult: workeroutcomes.StandingComplete,
+		for kind, standing := range map[owedresults.Kind]workerstate.ResultStanding{
+			owedresults.KindWorkerResult: workerstate.StandingComplete,
 			// The row of a question has no result to read a standing from.
-			owedresults.KindWorkerQuestion: workeroutcomes.StandingNeedsCoordinator,
+			owedresults.KindWorkerQuestion: workerstate.StandingNeedsCoordinator,
 		} {
 			for _, earlier := range [][]int{nil, {71}, {71, 72, 73}} {
 				t.Run(fmt.Sprintf("%s/%s/%d earlier", source, kind, len(earlier)), func(t *testing.T) {

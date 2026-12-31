@@ -55,7 +55,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	var delivered []string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
-			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "verify", Deferred: true}}},
+			Policy:      registryTestPolicy{metas: []tools.ToolMeta{{Name: "command"}, {Name: "request_tools"}, {Name: "terminal_open", Deferred: true}}},
 			LoadedTools: func(string) map[string]bool { return active },
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -64,7 +64,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 				ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 					offered := reader.Offered()
 					delivered = slices.Clone(offered)
-					if slices.Contains(offered, "verify") {
+					if slices.Contains(offered, "terminal_open") {
 						return "runner procedure", nil
 					}
 					return "", nil
@@ -77,7 +77,7 @@ func TestProviderRequestProceduresUseActualToolSet(t *testing.T) {
 	for _, activated := range []bool{false, true, false, true} {
 		active = map[string]bool{}
 		if activated {
-			active["verify"] = true
+			active["terminal_open"] = true
 		}
 		turn, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{})
 		testutil.FailErr(t, "build provider request", err)
@@ -331,7 +331,7 @@ func TestAppendToolProceduresRenderTheReaderProjectedSchemas(t *testing.T) {
 	renderer := prompts.NewInjectRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{
 		ModuleRoot: configlayout.FindModuleRoot(),
 	}))
-	narrowedVerify := map[string]any{
+	narrowedTerminal := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"socks_proxy": map[string]any{"type": "boolean"}},
 	}
@@ -344,15 +344,15 @@ func TestAppendToolProceduresRenderTheReaderProjectedSchemas(t *testing.T) {
 			},
 		},
 	})
-	turn := TurnTools{ProfileID: "implement", Plan: toolsurface.Compile([]string{"verify", "command"}, nil)}
-	callable := []tools.ToolMeta{{Name: "verify", ArgsSchema: narrowedVerify}, {Name: "command"}}
+	turn := TurnTools{ProfileID: "implement", Plan: toolsurface.Compile([]string{"terminal_open", "command"}, nil)}
+	callable := []tools.ToolMeta{{Name: "terminal_open", ArgsSchema: narrowedTerminal}, {Name: "command"}}
 	reader, err := loop.Context.requestReader(t.Context(), &api.Session{ID: "s", ParentSessionID: "p"}, turn, callable)
 	testutil.FailErr(t, "request reader", err)
 	out, err := loop.Tools.appendToolProcedures(t.Context(), &api.Session{ID: "s"}, reader, []api.Message{{Role: api.MessageRoleUser, Content: "hi"}})
 	testutil.FailErr(t, "append partial schemas", err)
 	facts := reader.Facts()
-	if got, _ := facts["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"verify"}) {
-		t.Fatalf("runner_socks_proxy_tools = %v, want [verify]", got)
+	if got, _ := facts["runner_socks_proxy_tools"].([]string); !slices.Equal(got, []string{"terminal_open"}) {
+		t.Fatalf("runner_socks_proxy_tools = %v, want [terminal_open]", got)
 	}
 	if got, _ := facts["runner_capability_request_tools"].([]string); len(got) != 0 {
 		t.Fatalf("runner_capability_request_tools = %v, want empty", got)

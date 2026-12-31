@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -18,6 +19,7 @@ type statementScopeKey struct{}
 type StatementScope struct {
 	mu      sync.Mutex
 	closed  bool
+	started time.Time
 	onClose []func()
 }
 
@@ -61,7 +63,7 @@ func WithStatementScope(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{})
+	return context.WithValue(ctx, statementScopeKey{}, &StatementScope{started: time.Now()})
 }
 
 // StatementScopeFrom returns the active StatementScope, or nil outside a statement.
@@ -71,6 +73,14 @@ func StatementScopeFrom(ctx context.Context) *StatementScope {
 	}
 	s, _ := ctx.Value(statementScopeKey{}).(*StatementScope)
 	return s
+}
+
+// StatementTime gives all relations in a statement one clock reading.
+func StatementTime(ctx context.Context) time.Time {
+	if s := StatementScopeFrom(ctx); s != nil {
+		return s.started
+	}
+	return time.Now()
 }
 
 // Relation is the compiled form of one catalog entry and its DDL columns.
@@ -93,12 +103,18 @@ type Relation struct {
 	Subject       string
 	Requires      []Require
 	Disambiguates []Require
+	Presentation  Presentation
 	// Columns are the visible DDL columns in order; Arguments are the hidden
 	// columns that carry table-valued arguments, after them.
 	Columns   []string
 	Arguments []string
 	// Write declares how a relation may be written. Nil means read-only.
 	Write *WriteSpec
+}
+
+// Kinds returns every kind that a row of the relation can have, its own first.
+func (r Relation) Kinds() []Kind {
+	return append([]Kind{r.Kind}, r.FurtherKinds...)
 }
 
 // All returns a copy of every compiled relation in name order.

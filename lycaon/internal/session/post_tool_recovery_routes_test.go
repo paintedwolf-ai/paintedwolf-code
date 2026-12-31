@@ -43,7 +43,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 		{"process control", policycode.SandboxTryProcessControl, "process_control", confine.SandboxRefusal{Operation: "signal", Target: "4121", Recovery: confine.RecoverProcessControl}},
 		{"host execution", policycode.SandboxTryHostExecution, "host_execution", confine.SandboxRefusal{Operation: "iokit-open", Target: "AppleUSBHostDevice", Recovery: confine.RecoverHostExecution}},
 	} {
-		for _, tool := range []string{"command", "verify"} {
+		for _, tool := range []string{"command"} {
 			for _, state := range []string{"running", "failed", "succeeded"} {
 				t.Run(fmt.Sprintf("%s/%s/%s", tc.name, tool, state), func(t *testing.T) {
 					obs := confine.Observation{Applied: true, Running: state == "running", Refusals: confine.SandboxRefusals{
@@ -133,11 +133,11 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			if offered&2 != 0 {
 				names = append(names, "command_output")
 			}
-			obs := confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{
+			obs := confine.Observation{Applied: true, Running: true, RunningHandle: "command-1", Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
 			}}
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return stops && name == "kill" }))
-			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
+			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 			out += facts.HostNote
 			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("missing read refusal: %s", out)

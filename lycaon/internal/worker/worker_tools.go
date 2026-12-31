@@ -318,7 +318,7 @@ type workerHistoryMessage struct {
 	Round      int64                    `json:"round"`
 	Text       string                   `json:"text"`
 	NeedsReply bool                     `json:"needs_reply,omitempty"`
-	ReplyState workerrecords.ReplyState `json:"reply_state,omitempty"`
+	ReplyState api.WorkerReplyState `json:"reply_state,omitempty"`
 	ReplyTo    []int64                  `json:"reply_to,omitempty"`
 }
 
@@ -363,9 +363,8 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		for _, r := range page.Rounds {
 			row := workerHistoryRound{Round: r.Ordinal, Settled: r.SettledAt != ""}
 			if r.ResultID != "" {
-				changed := page.ResultChanges[r.ResultID] != workerstate.ResultChangeNone
 				row.OverlayID = r.ResultID
-				row.Changed = &changed
+				row.Changed = r.Changed()
 				row.Operations = admittedOps(page.ResultOps[r.ResultID])
 			}
 			rounds = append(rounds, row)

@@ -525,7 +525,6 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerWriteRootTools, deps.tools("runner_write_root_tools", runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec))),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckScanDrilldownTools, deps.tools("tool_check_scan_drilldown_tools", scanDrilldownTools)),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckSurveyTools, deps.tools("tool_check_survey_tools", surveyTools)),
-		PublishReaderScalar(buildPub, ReaderFactToolCheckVerifyTools, deps.tools("tool_check_verify_tools", verifyToolsForCheck(offeredSet, command.externalExec))),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckWriteTools, deps.tools("tool_check_write_tools", writeTools)),
 	)
 }

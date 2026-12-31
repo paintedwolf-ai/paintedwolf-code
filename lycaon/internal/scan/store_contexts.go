@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/owedresults"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -151,6 +152,9 @@ func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scan
 			return false, err
 		}
 		if rows > 0 {
+			if err := joinScanTaskTx(ctx, tx, scanID, sessionID); err != nil {
+				return false, err
+			}
 			// A scan that already ended has no transition of its own left.
 			scan, err := qtx.GetCodeScan(ctx, scanID)
 			if err != nil {
@@ -167,6 +171,30 @@ func bindScanRecipientsTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scan
 		changed = changed || rows > 0
 	}
 	return changed, nil
+}
+
+func attachTransferredScanAudienceTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, scanID string) error {
+	sessions, err := qtx.ListScanSessionIDs(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	for _, sid := range sessions {
+		if err := joinScanTaskTx(ctx, tx, scanID, sid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// joinScanTaskTx records where the scan starts for a session bound to it late,
+// then attaches the completion another session's binding already recorded, so
+// the completion falls inside the task's bounds.
+func joinScanTaskTx(ctx context.Context, tx *sql.Tx, scanID, sessionID string) error {
+	if err := questionledgers.RecordTaskStartedTx(ctx, tx, "scan", scanID); err != nil {
+		return err
+	}
+	_, err := questionledgers.AttachScanAudienceTx(ctx, tx, scanID, sessionID)
+	return err
 }
 
 func bindFullPassRequestersTx(ctx context.Context, qtx *db.Queries, tx *sql.Tx, passID, scanID string, at time.Time) (bool, error) {

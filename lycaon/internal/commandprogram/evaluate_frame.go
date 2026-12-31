@@ -94,6 +94,12 @@ type frame struct {
 	// resumable marks the submitted list itself, whose commands an interrupted
 	// program can continue from.
 	resumable bool
+	// check notes unhandled failures for a verify that judges this frame, and
+	// failureHandled marks where the checked commands handle one themselves.
+	check          *checkScope
+	failureHandled bool
+	// upstream are the pipeline stages before the one this frame runs in.
+	upstream *upstreamStages
 }
 
 // substitutionStatus retains the ordinary statuses of the substitutions one

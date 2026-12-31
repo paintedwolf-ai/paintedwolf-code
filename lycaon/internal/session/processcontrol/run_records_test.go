@@ -84,6 +84,13 @@ func TestLedgerListsAnExitUntilItsSessionWasShownIt(t *testing.T) {
 			t.Fatalf("ledger = %+v, want the exit of %s", jobs, handle)
 		}
 	}
+	_, err = service.database.ExecContext(t.Context(), `ALTER TABLE owed_results RENAME TO unreadable_results`)
+	testutil.FailErr(t, "make the owed results unreadable", err)
+	if jobs := service.LedgerJobs("session"); len(jobs) != 1 || jobs[0].Handle != handle {
+		t.Fatalf("ledger = %+v while the owed results cannot be read, want the exit of %s", jobs, handle)
+	}
+	_, err = service.database.ExecContext(t.Context(), `ALTER TABLE unreadable_results RENAME TO owed_results`)
+	testutil.FailErr(t, "make the owed results readable", err)
 	testutil.FailErr(t, "show the end", db.InTx(t.Context(), service.database, db.New(service.database), nil, func(_ *db.Queries, tx *sql.Tx) error {
 		_, err := owedresults.CloseSourcesTx(t.Context(), tx, "session", owedresults.ClosedByRead, "message",
 			map[owedresults.Kind][]string{owedresults.KindProcess: {handle}})

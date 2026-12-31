@@ -468,6 +468,21 @@ func (f *fixture) deleteChat(t *testing.T) {
 	testutil.FailErr(t, "delete the worker's chat", store.NewSQL(f.db).Sessions.Delete(t.Context(), "child"))
 }
 
+// settleStop settles a stopped round as the job queue does, with what the stop withdraws.
+func (f *fixture) settleStop(t *testing.T, jobID string) {
+	t.Helper()
+	q := db.New(f.db)
+	_, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID})
+	testutil.FailErr(t, "settle round", err)
+	stop, err := workerrecords.ReadJobStop(t.Context(), q, jobID)
+	testutil.FailErr(t, "read stop", err)
+	row, err := q.GetWorker(t.Context(), f.workerID)
+	testutil.FailErr(t, "read worker", err)
+	withdrawal, err := stop.Withdrawal(t.Context(), q, row, jobID)
+	testutil.FailErr(t, "read withdrawal", err)
+	testutil.FailErr(t, "finish withdrawal", withdrawal.Settle(t.Context(), q, now()))
+}
+
 // A pending round whose producer has not delivered waits on its
 // prerequisite and queues once the producer's output is ready; withdrawing
 // the waiting worker cancels that round first, so the worker can close.
@@ -490,24 +505,8 @@ func TestWaitingOnAPrerequisiteAndWithdrawal(t *testing.T) {
 	var cancelled []string
 	stop, err := f.svc.Stop(t.Context(), f.coord, op("withdraw"), "surveyor", "", func(_ context.Context, jobID string) error {
 		cancelled = append(cancelled, jobID)
-		// Settlement of the stopped job ends the round and closes the worker.
-		q := db.New(f.db)
-		if _, err := q.SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now()), JobID: jobID}); err != nil {
-			return err
-		}
-		requested, err := workerrecords.ReadJobStop(t.Context(), q, jobID)
-		if err != nil {
-			return err
-		}
-		row, err := q.GetWorker(t.Context(), f.workerID)
-		if err != nil {
-			return err
-		}
-		withdrawal, err := requested.Withdrawal(t.Context(), q, row, jobID)
-		if err != nil {
-			return err
-		}
-		return withdrawal.Settle(t.Context(), q, now())
+		f.settleStop(t, jobID)
+		return nil
 	})
 	testutil.FailErr(t, "withdraw", err)
 	if !stop.Withdrawn || len(cancelled) != 1 || cancelled[0] != "job-1" {

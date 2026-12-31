@@ -133,7 +133,7 @@ func TestInstalledPacksReachEngines(t *testing.T) {
 		if err := boundary.AssertToolAllowed(ctx, "example_docs_only", "command", sandbox.ToolAccessAll); err != nil {
 			t.Fatalf("example_docs_only should allow command tool: %v", err)
 		}
-		for _, denied := range []string{"verify", "git_commit", "git_restore", "delete"} {
+		for _, denied := range []string{"git_commit", "git_restore", "delete"} {
 			if err := boundary.AssertToolAllowed(ctx, "example_docs_only", denied, sandbox.ToolAccessAll); err == nil {
 				t.Fatalf("example_docs_only should deny tool %q", denied)
 			}

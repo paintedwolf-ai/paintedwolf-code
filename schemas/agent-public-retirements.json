@@ -601,6 +601,9 @@
       "paintedwolf.missing_summary_job_ids": [
         "paintedwolf.missing_summary_workers"
       ],
+      "paintedwolf.promote_order": [
+        "paintedwolf.overlap_overlay_ids"
+      ],
       "paintedwolf.overlap_job_ids": [
         "paintedwolf.overlap_overlay_ids"
       ],
@@ -671,7 +674,13 @@
       "paintedwolf.max_pairs": {
         "content_contract": "paintedwolf.max_pairs",
         "version": 1
-      }
+      },
+      "paintedwolf.verify_declared": [
+        "paintedwolf.rejection_code"
+      ],
+      "paintedwolf.verify_has_command": [
+        "paintedwolf.rejection_code"
+      ]
     },
     "tools": {
       "chmod": [
@@ -784,6 +793,9 @@
         "version": 1
       },
       "wc": [
+        "command"
+      ],
+      "verify": [
         "command"
       ],
       "write": [

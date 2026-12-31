@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -45,12 +46,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// refusalObservation reports four distinct refusals more than one action lists.
 func refusalObservation() confine.Observation {
-	return confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{
-		Witness: confine.WitnessIncomplete, Omitted: make([]confine.SandboxRefusal, 4),
-		Refusals: []confine.SandboxRefusal{{Operation: "network-bind", Target: "/tmp/user.sock", Process: "limactl", Count: 2, Recovery: confine.RecoverHostExecution},
-			{Operation: "file-write-create", Target: "/outside/file", Process: "touch", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/outside"}},
-	}}
+	all := []confine.SandboxRefusal{
+		{Operation: "network-bind", Target: "/tmp/user.sock", Process: "limactl", Count: 2, Recovery: confine.RecoverHostExecution},
+		{Operation: "file-write-create", Target: "/outside/file", Process: "touch", Count: 1, Recovery: confine.RecoverWriteRoot, Grant: "/outside"},
+	}
+	for i := range 34 {
+		all = append(all, confine.SandboxRefusal{Operation: "file-read-data", Target: fmt.Sprintf("/outside/%d", i), Process: "cat", Count: 1, Recovery: confine.RecoverHostExecution})
+	}
+	reported := confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Refusals: all}
+	return confine.Observation{Applied: true, Running: true, Refusals: reported.Merge(confine.SandboxRefusals{Witness: confine.WitnessIncomplete})}
 }
 
 func assertRefusalDigest(t *testing.T, handle, digest string) {
@@ -212,7 +218,8 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		digest := env.CommandRefusal(ctx)
 		assertRefusalDigest(t, handle, digest)
 		assertJobControls(t, policy.result, tools.ToolOffered(ctx, "command_output"), tools.ToolOffered(ctx, "command"))
-		if !strings.Contains(digest, "state=running") || !strings.Contains(digest, "unshown_refusals=2") {
+		unshown := fmt.Sprintf("unshown_refusals=%d", len(refusalObservation().Refusals.Refusals))
+		if !strings.Contains(digest, "state=running") || !strings.Contains(digest, unshown) {
 			t.Fatalf("refusal lost running state: %s", digest)
 		}
 	case <-t.Context().Done():
@@ -275,11 +282,13 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 					{Operation: access.operation, Target: "/requestable/file", Grant: "/requestable/file", Layer: access.grantLayer, Recovery: access.recovery},
 					{Operation: access.operation, Target: "/host/control", Layer: access.terminalLayer, Recovery: confine.RecoverNone},
 				}}}
-				if !running {
+				if running {
+					obs.RunningHandle = "command-1"
+				} else {
 					obs.FailedStages = []string{"fixture"}
 				}
 				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return name == "kill" }))
-				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
+				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 				text += facts.HostNote
 				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)

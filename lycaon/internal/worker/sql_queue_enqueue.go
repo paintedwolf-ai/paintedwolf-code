@@ -224,7 +224,7 @@ func (q *SQLQueue) CheckStart(ctx context.Context, task api.WorkerTask) error {
 
 // InsertTaskTx adds a prepared task to the caller's transaction.
 func (q *SQLQueue) InsertTaskTx(ctx context.Context, tx *sql.Tx, task api.WorkerTask) error {
-	return insertTask(ctx, q.store.queries.WithTx(tx), task, false)
+	return insertTask(ctx, tx, q.store.queries.WithTx(tx), task, false)
 }
 
 // AnnounceTaskTx stages the job's event in the caller's transaction, once its
@@ -571,6 +571,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return err
 	}
 	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
+	stopped.NextRound, stopped.NextRefused = int(next.nextRound), next.nextRefused
 	if result != nil {
 		*result = stopped
 	}

@@ -3707,18 +3707,13 @@
     },
     "VERIFY_COMMAND_UNDECLARED": {
       "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "No verification command was supplied, and this project has no declared check."
-    },
-    "VERIFY_DECLARED_COMMAND_OVERRIDE": {
-      "category": "recoverable",
-      "emit": "guard:command_composition_redirect",
-      "summary": "This project declares `{{ paintedwolf.declared }}`, but this invocation requested `{{ paintedwolf.requested }}`."
+      "emit": "guard:verify",
+      "summary": "This project has no selected check, and `verify` was not given one."
     },
     "VERIFY_UNVERIFIABLE": {
       "category": "recoverable",
       "emit": "guard:verify",
-      "summary": "verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
+      "summary": "The check settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work."
     },
     "VERSION_FILE_NOT_RETAINED": {
       "branch_instruction": "List retained versions in source_changes for this path",

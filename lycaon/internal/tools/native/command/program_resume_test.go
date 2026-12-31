@@ -291,6 +291,7 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`sleep 900 & sleep 600; wait $!`:                                    commandprogram.ResumeGapState,
 		`sleep 900 & sleep 600; wait`:                                       commandprogram.ResumeGapState,
 		`f() { sleep 10 & }; sleep 900 & sleep 600; f; wait $!`:             commandprogram.ResumeGapState,
+		`until test -e made; do sleep 600 > marker; done`:                   commandprogram.ResumeGapPosition,
 		`sleep 600; jobs`:                                                   commandprogram.ResumeGapState,
 		`sleep 600; eval 'echo hi'`:                                         commandprogram.ResumeGapState,
 		`sleep 900 & wait $!; echo "a & b $!"`:                              commandprogram.ResumeGapState,
@@ -331,7 +332,8 @@ func TestLostProgramResumesFromItsLatestWait(t *testing.T) {
 		{`sleep 900 & job=$!; sleep 600; wait "$job"`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
 		{`sleep 900 & sleep 600; wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapState}},
 		{`sleep 900 & sleep 600; wait`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapState}},
-		{`sleep 900 & true; sleep 600; echo done`, 1, commandprogram.Resume{Command: `sleep 500s; echo done`}},
+		{`sleep 900 & true; sleep 600; echo done`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`sleep 600; pkill sleep`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
 		{`{ sleep 600; echo in; }`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapPosition}},
 	} {
 		t.Run(tc.source, func(t *testing.T) {

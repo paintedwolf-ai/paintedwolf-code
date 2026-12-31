@@ -47,9 +47,8 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 			out.CommandProgram = &projection.Program
 		}
 	}
-	e.observeRunningConfinement()
+	e.observeRunningConfinement(handle)
 	if out := e.callTC.Effects.Out; out != nil {
-		out.Facts.RunningCommand = handle
 		if stamped.Observation.Applied {
 			out.Facts.Confine = out.Facts.Confine.WithoutStageReports()
 		}
@@ -117,6 +116,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	if err := <-attached; err != nil {
 		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
 	}
+	stamped.Observation.RunningHandle = handle
 	ending.continued.Store(true)
 	supervisor.continueAs(programID, handle)
 	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
@@ -201,7 +201,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 		run.tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
 			if out.Facts.Confine.Applied {
 				obs := out.Facts.Confine
-				obs.Running = false
+				obs.Running, obs.RunningHandle = false, ""
 				settled.Observation = &obs
 			}
 		})

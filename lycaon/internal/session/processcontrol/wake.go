@@ -39,7 +39,7 @@ func (m *Service) nudgeProcessWait(ctx context.Context, sessionID, handle string
 	return true
 }
 
-// HandleCommandCompletion records a settled command or verify and wakes a matching wait.
+// HandleCommandCompletion records a settled command and wakes a matching wait.
 func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgprocess.Completion) {
 	if completion.ReleaseNotices != nil {
 		defer completion.ReleaseNotices()
@@ -60,14 +60,11 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 		waits.WaitReportPending(ctx, completion.SessionID, completion.Handle)
 	}
 	sess, err := m.store.Get(ctx, completion.SessionID)
-	if err == nil && sess != nil && len(completion.Stages) > 0 &&
+	// A continued program recorded its own run, with what its checks judged.
+	if err == nil && sess != nil && len(completion.Stages) > 0 && completion.ProgramReceipt == nil &&
 		(completion.OriginTool == verification.ProducerVerify || completion.OriginTool == verification.ProducerCommand) {
-		programID := ""
-		if completion.ProgramReceipt != nil {
-			programID = completion.ProgramReceipt.ProgramID
-		}
 		m.Verification.RecordSourceRunTerminal(ctx, sess, completion.RunID, completion.OriginTool, tools.SourceRunCapture{
-			CheckID: completion.ToolCallID, ProgramID: programID, IsCheck: completion.IsCheck,
+			CheckID: completion.ToolCallID, IsCheck: completion.IsCheck,
 			Command: hostcmd.CommandLine(completion.Stages), ExitCode: completion.ExitCode,
 			Verdict: verification.BackgroundOutcome(completion), Cwd: completion.Cwd,
 			SourceRevision: completion.SourceRevision, SourceRootDigest: completion.SourceRootDigest,
@@ -318,11 +315,7 @@ func (m *Service) renderCommandRefusal(ctx context.Context, notice bgprocess.Ref
 	digest := commandRefusalDigest(notice, obs, unshown, status, known)
 	if m.store != nil && m.ToolPolicy != nil {
 		if sess, err := m.store.Get(ctx, notice.SessionID); err == nil && sess != nil {
-			facts := guidance.ToolResultFacts{Confine: obs}
-			if status.Running {
-				facts.RunningCommand = notice.Handle
-			}
-			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest, facts)
+			digest = m.withPostToolGuidance(ctx, sess, notice.OriginTool, digest, guidance.ToolResultFacts{Confine: obs})
 		}
 	}
 	return digest

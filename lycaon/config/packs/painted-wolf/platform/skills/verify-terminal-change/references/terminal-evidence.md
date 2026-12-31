@@ -6,7 +6,7 @@ Maintained sources of truth: `docs/tools.md` (Interactive exec) and `docs/ground
 
 | Need | Runner | Evidence |
 |---|---|---|
-| Exit status, bounded stdout/stderr, non-interactive tests | `command` / `verify` | Command result; not a terminal-screen claim |
+| Exit status, bounded stdout/stderr, non-interactive tests | `command` | Command result; not a terminal-screen claim |
 {% if profile_has_terminal_capture %}| One-shot terminal picture, including direct-network CLI output | `command` with `terminal_capture` | `tui#` terminal screen evidence plus optional visual `artifact_id` |
 {% endif %}| Prompt, keyboard interaction, TTY-gated formatting, full-screen UI{% if not profile_has_terminal_capture %}, or one-shot screen when sealed capture is unavailable{% endif %} | `terminal_open` plus handle tools | `terminal_session#` terminal screen evidence from the virtual screen |
 | Picture of a held terminal state | `terminal_snapshot` | `terminal_session#` terminal screen evidence plus optional visual `artifact_id` |

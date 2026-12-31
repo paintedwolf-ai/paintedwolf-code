@@ -704,7 +704,6 @@ var stock = map[string]Code{
 	"USE_WC_NATIVE":                                    {"USE_WC_NATIVE", api.ToolResultUiVisibilityBenign},
 	"USE_WRITE_NATIVE":                                 {"USE_WRITE_NATIVE", api.ToolResultUiVisibilityBenign},
 	"VERIFY_COMMAND_UNDECLARED":                        {"VERIFY_COMMAND_UNDECLARED", api.ToolResultUiVisibilityBenign},
-	"VERIFY_DECLARED_COMMAND_OVERRIDE":                 {"VERIFY_DECLARED_COMMAND_OVERRIDE", api.ToolResultUiVisibilityBenign},
 	"VERIFY_UNVERIFIABLE":                              {"VERIFY_UNVERIFIABLE", api.ToolResultUiVisibilityBenign},
 	"VERSION_FILE_NOT_RETAINED":                        {"VERSION_FILE_NOT_RETAINED", api.ToolResultUiVisibilityBenign},
 	"VET_POSTURE_DELEGATION_FORBIDDEN":                 {"VET_POSTURE_DELEGATION_FORBIDDEN", api.ToolResultUiVisibilityNormal},

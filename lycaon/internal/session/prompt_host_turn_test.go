@@ -359,6 +359,7 @@ func TestPromptWorkerTypesTheAssignmentRow(t *testing.T) {
 	testdbseed.InsertWorkerJob(t, sessions.repositories.DB(), jobID, sess.ID)
 	mgr.SetWorkerQueue(&queueRoundWorkerQueue{jobs: []api.WorkerTask{{
 		ID: jobID, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: sess.ParentSessionID, ChildSessionID: sess.ID, Status: api.WorkerStatusRunning,
+		WorkspaceKind: api.WorkerWorkspaceKindProject,
 	}}}, nil, nil)
 	ctx := workercontext.WithJob(context.Background(), jobID)
 

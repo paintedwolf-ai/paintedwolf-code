@@ -269,9 +269,6 @@ facts:
   - name: tool_check_survey_tools
     type: "[]string"
     states: Offered repository survey tools.
-  - name: tool_check_verify_tools
-    type: "[]string"
-    states: Offered verification tools.
   - name: tool_check_write_tools
     type: "[]string"
     states: Offered workspace write tools.

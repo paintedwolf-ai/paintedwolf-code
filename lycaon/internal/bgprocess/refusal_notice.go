@@ -151,11 +151,12 @@ func (r *Output) UnshownRefusals(sessionID, handle string) int {
 	return max(0, len(proc.confinementLocked().Refusals().Refusals)-proc.refusals.count())
 }
 
-func stampRefusalObservation(originTool, sessionID string, running bool, confinement JobConfinement, refusals confine.SandboxRefusals) confine.Observation {
+func stampRefusalObservation(originTool, sessionID, handle string, running bool, confinement JobConfinement, refusals confine.SandboxRefusals) confine.Observation {
 	return confine.StampRefusal(originTool, sessionID, confinement.Boundary, confine.RefusalContext{
 		MediatedNetwork:        confinement.Network(),
 		RemotePackageExecution: confinement.Report.RemotePackageExecution,
 		Running:                running,
+		RunningHandle:          handle,
 		Refusals:               refusals,
 	}).Observation
 }
@@ -179,5 +180,5 @@ func (r *Registry) RefusalObservation(sessionID, handle string) (obs confine.Obs
 	r.jobs.mu.Unlock()
 	total = len(refusals.Refusals)
 	unshown = max(0, total-shown)
-	return stampRefusalObservation(originTool, procSessionID, running, confinement, refusals), total, unshown, true
+	return stampRefusalObservation(originTool, procSessionID, proc.Handle, running, confinement, refusals), total, unshown, true
 }
