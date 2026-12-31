@@ -118,8 +118,8 @@ func (inv *invocation) publishCreated(operand string, data []byte, sources []str
 func entrySources(entries []sourceEntry) []string {
 	var sources []string
 	for _, entry := range entries {
-		if !entry.dir {
-			sources = append(sources, entry.source)
+		if !entry.dir && entry.source.Resolved.Abs != "" {
+			sources = append(sources, entry.source.Resolved.Abs)
 		}
 	}
 	return sources
