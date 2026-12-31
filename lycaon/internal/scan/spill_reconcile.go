@@ -58,7 +58,13 @@ func ReconcileSpills(ctx context.Context, dataDir string, store *SQLStore) (int,
 			continue
 		}
 		n, projectErr := reconcileProjectSpills(ctx, projectRoot, store)
+		if projectErr == nil && project.IsPathKeyedHostDataDirName(projectEntry.Name()) {
+			_ = projectRoot.Remove(ScanResultSpillDir)
+		}
 		_ = projectRoot.Close()
+		if projectErr == nil && project.IsPathKeyedHostDataDirName(projectEntry.Name()) {
+			_ = projectsRoot.Remove(projectEntry.Name())
+		}
 		removed += n
 		if projectErr != nil {
 			errs = append(errs, projectErr)
@@ -172,7 +178,22 @@ func isKnownScanSpillSubdir(spillRoot *os.Root, name string) bool {
 			return false
 		}
 		n := e.Name()
-		if n != ScanChunkSpillDir && n != legacyChunkSpillDir && !strings.HasPrefix(n, "base-") {
+		if n != ScanChunkSpillDir && n != legacyChunkSpillDir && !isBaseStagingDirName(n) {
+			return false
+		}
+	}
+	return true
+}
+
+// isBaseStagingDirName matches directories created by os.MkdirTemp(parent, "base-*"),
+// which appends ASCII digits after "base-".
+func isBaseStagingDirName(name string) bool {
+	suffix, ok := strings.CutPrefix(name, "base-")
+	if !ok || len(suffix) == 0 {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		if suffix[i] < '0' || suffix[i] > '9' {
 			return false
 		}
 	}

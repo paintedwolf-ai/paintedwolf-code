@@ -95,3 +95,26 @@ func TestReconcileHostStoragePreservesLivePromotionRemovalConflicts(t *testing.T
 		}
 	}
 }
+
+func TestReconcileHostStoragePreservesPathKeyedScanDirs(t *testing.T) {
+	base := t.TempDir()
+	pathKeyed := project.PathKeyedHostDataDir(base, "/tmp/unregistered-workspace")
+	scanPart := filepath.Join(pathKeyed, "scan-results", "scan-1", "chunks-v2", "0.json")
+	testutil.FailErr(t, "mkdir path-keyed scan part", os.MkdirAll(filepath.Dir(scanPart), 0o700))
+	testutil.FailErr(t, "write path-keyed scan part", os.WriteFile(scanPart, []byte(`{"ok":true}`), 0o600))
+
+	orphanNonDigest := filepath.Join(base, "projects", "path-notadigest")
+	testutil.FailErr(t, "mkdir orphan", os.MkdirAll(orphanNonDigest, 0o700))
+
+	removed, err := project.ReconcileHostStorage(base, nil)
+	testutil.FailErr(t, "reconcile host storage", err)
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(scanPart); err != nil {
+		t.Fatalf("path-keyed scan part was deleted by ReconcileHostStorage: %v", err)
+	}
+	if _, err := os.Stat(orphanNonDigest); !os.IsNotExist(err) {
+		t.Fatalf("non-digest orphan %s survived: %v", orphanNonDigest, err)
+	}
+}
