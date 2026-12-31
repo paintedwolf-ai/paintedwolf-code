@@ -538,18 +538,18 @@ func TestExternalScannerOrderAdapterTranslatesFailedProposalSymbol(t *testing.T)
 }
 
 func TestReleaseForestReducerClearsRetainedSlices(t *testing.T) {
+	dummyEntry := stackEntry{node: &Node{}}
+	dummyPopTo := &gssForestNode{}
 	fr := &forestReducer{
-		path:         make([]*forestNode, 2, 4),
-		rev:          make([]*forestNode, 2, 4),
-		emitChildren: make([]*Node, 2, 4),
-		emits:        make([]forestEmit, 1, 4),
+		path:         make([]stackEntry, 2, 4),
+		rev:          make([]stackEntry, 2, 4),
+		emitChildren: make([]stackEntry, 2, 4),
+		emits:        make([]forestReduceEmit, 1, 4),
 	}
-	dummyForest := &forestNode{}
-	dummyNode := &Node{}
-	fr.path[0], fr.path[1] = dummyForest, dummyForest
-	fr.rev[0], fr.rev[1] = dummyForest, dummyForest
-	fr.emitChildren[0], fr.emitChildren[1] = dummyNode, dummyNode
-	fr.emits[0] = forestEmit{node: dummyNode}
+	fr.path[0], fr.path[1] = dummyEntry, dummyEntry
+	fr.rev[0], fr.rev[1] = dummyEntry, dummyEntry
+	fr.emitChildren[0], fr.emitChildren[1] = dummyEntry, dummyEntry
+	fr.emits[0] = forestReduceEmit{popTo: dummyPopTo}
 
 	backingPath := fr.path[:cap(fr.path)]
 	backingRev := fr.rev[:cap(fr.rev)]
@@ -561,24 +561,24 @@ func TestReleaseForestReducerClearsRetainedSlices(t *testing.T) {
 	if len(fr.path) != 0 || len(fr.rev) != 0 || len(fr.emitChildren) != 0 || len(fr.emits) != 0 {
 		t.Fatalf("expected released reducer slices to be empty")
 	}
-	for i, p := range backingPath {
-		if p != nil {
-			t.Fatalf("path[%d] retained pointer after release", i)
+	for i, e := range backingPath {
+		if e.node != nil {
+			t.Fatalf("path[%d].node retained pointer after release", i)
 		}
 	}
-	for i, p := range backingRev {
-		if p != nil {
-			t.Fatalf("rev[%d] retained pointer after release", i)
+	for i, e := range backingRev {
+		if e.node != nil {
+			t.Fatalf("rev[%d].node retained pointer after release", i)
 		}
 	}
-	for i, p := range backingChildren {
-		if p != nil {
-			t.Fatalf("emitChildren[%d] retained pointer after release", i)
+	for i, e := range backingChildren {
+		if e.node != nil {
+			t.Fatalf("emitChildren[%d].node retained pointer after release", i)
 		}
 	}
 	for i, e := range backingEmits {
-		if e.node != nil {
-			t.Fatalf("emits[%d].node retained pointer after release", i)
+		if e.popTo != nil {
+			t.Fatalf("emits[%d].popTo retained pointer after release", i)
 		}
 	}
 }
