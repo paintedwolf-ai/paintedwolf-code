@@ -158,6 +158,29 @@ class AssemblyTests(unittest.TestCase):
         self.assertIn("0.0.1", checks["assembly"]["seeded_signature_for_another_version"])
         self.assertIn("download limit", checks["limits"]["seeded_over_upload_limit"])
 
+    def test_stable_and_preview_casks_declare_reciprocal_conflicts(self):
+        script = str(rehearsal.ROOT / "scripts/release_assembly/render-cask.sh")
+        sha = "a" * 64
+        for token, channel, counterpart in (
+            ("painted-wolf-code", "stable", "painted-wolf-code@preview"),
+            ("painted-wolf-code@preview", "preview", "painted-wolf-code"),
+        ):
+            output = self.root / f"{token}.rb"
+            subprocess.run(
+                ["bash", script, "--token", token, "--channel", channel, "--version", "1.2.3",
+                 "--sha256", sha, "--base-url", rehearsal.ORIGIN, "--output", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            rendered = output.read_text()
+            self.assertIn(f'conflicts_with cask: "{counterpart}"', rendered)
+            self.assertNotIn(f'conflicts_with cask: "{token}"', rendered)
+        mismatch = subprocess.run(
+            ["bash", script, "--token", "painted-wolf-code", "--channel", "preview", "--version", "1.2.3",
+             "--sha256", sha, "--base-url", rehearsal.ORIGIN, "--output", str(self.root / "bad.rb")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(mismatch.returncode, 2)
+
     def test_rehearsal_signatures_bind_the_artifact_and_trusted_version(self):
         key = rehearsal.Key(self.root / "key")
         artifact = self.root / "artifact"
