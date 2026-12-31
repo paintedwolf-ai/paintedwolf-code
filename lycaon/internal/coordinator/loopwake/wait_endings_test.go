@@ -575,8 +575,9 @@ func TestAChatsDeadlineArrivesAfterTheStoreRefusedIt(t *testing.T) {
 // finishes then still wakes it while the store cannot close that wait.
 func TestAFinishedWorkerWakesAChatWhoseWaitWasTakenOver(t *testing.T) {
 	f := newEndingFixture(t, false)
-	turns := 0
+	turns, run := 0, &wokenHost{f: f, asked: map[string]bool{}}
 	f.host = func(deps *loopwake.LoopDeps) {
+		deps.WorkflowSource = &loopwake.WorkflowDomains{Runs: run, Approvals: run, Obligations: run}
 		deps.RunPrompt = func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			if wake.CompletingJobID == "job-1" {
 				turns++
