@@ -145,37 +145,25 @@ func testBlueprintTaskBlockParsing(t *testing.T) {
 		}
 	})
 
-	t.Run("two blocks reads first block", func(t *testing.T) {
-		bp := &api.Blueprint{
-			Title: "Two blocks",
-			Content: "# Two blocks\n\n" +
-				`<!-- lycaon:tasks [{"id":"first","title":"First wins","files":["a.go"]}] -->` + "\n\n" +
-				`<!-- lycaon:tasks [{"id":"second","title":"Ignored","files":["b.go"]}] -->` + "\n",
-		}
-		workerplan.PopulateBlueprintTasks(bp)
-		if bp.TasksError != nil {
-			t.Fatalf("unexpected tasks_error: %+v", bp.TasksError)
-		}
-		if len(bp.Tasks) != 1 || bp.Tasks[0].ID != "first" {
-			t.Fatalf("tasks = %+v, want only first block", bp.Tasks)
-		}
-	})
-
-	t.Run("block inside code fence is parsed identically to ParseBlueprintLegs", func(t *testing.T) {
-		bp := &api.Blueprint{
-			Title: "Fenced",
-			Content: "# Fenced\n\n```markdown\n" +
-				`<!-- lycaon:tasks [{"id":"fenced-1","title":"Inside fence","files":["pkg/f.go"]}] -->` +
-				"\n```\n",
-		}
-		workerplan.PopulateBlueprintTasks(bp)
-		if bp.TasksError != nil {
-			t.Fatalf("unexpected tasks_error: %+v", bp.TasksError)
-		}
-		if len(bp.Tasks) != 1 || bp.Tasks[0].ID != "fenced-1" {
-			t.Fatalf("tasks = %+v, want fenced-1 matching ParseBlueprintLegs", bp.Tasks)
-		}
-	})
+	for name, tc := range map[string]struct{ content, reason string }{
+		"second block": {
+			content: `<!-- lycaon:tasks [{"id":"first","title":"First","files":["a.go"]}] -->` + "\n\n" +
+				`<!-- lycaon:tasks [{"id":"second","title":"Second","files":["b.go"]}] -->` + "\n",
+			reason: "tasks_block_multiple",
+		},
+		"block inside code fence": {
+			content: "```markdown\n" + `<!-- lycaon:tasks [{"id":"fenced-1","title":"Inside fence","files":["pkg/f.go"]}] -->` + "\n```\n",
+			reason:  "tasks_block_in_fence",
+		},
+	} {
+		t.Run(name+" is refused without tasks", func(t *testing.T) {
+			bp := &api.Blueprint{Title: "Plan", Content: "# Plan\n\n" + tc.content}
+			workerplan.PopulateBlueprintTasks(bp)
+			if bp.TasksError == nil || bp.TasksError.Reason != tc.reason || len(bp.Tasks) != 0 {
+				t.Fatalf("tasks = %+v, tasks_error = %+v, want only %s", bp.Tasks, bp.TasksError, tc.reason)
+			}
+		})
+	}
 }
 
 func testBlueprintTaskValidation(t *testing.T) {
