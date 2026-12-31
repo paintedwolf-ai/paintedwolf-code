@@ -1,6 +1,7 @@
 package toolexecution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,6 +153,11 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			scope = tools.MergeStageFailed
 		}
 		program.MergeChild(context.WithoutCancel(ctx), child, scope)
+		if err == nil {
+			for _, end := range child.TakeShownEnds() {
+				cmp.Or(tools.ResultOf(ctx), program).AddShownEnd(end)
+			}
+		}
 		_ = child.CloseChangedFilesSpool()
 	}()
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {

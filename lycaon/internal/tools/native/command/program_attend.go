@@ -102,10 +102,19 @@ type programEnding struct {
 	recordOnce sync.Once
 	encoded    string
 	encodeErr  error
-	// shown names the finished work whose end the result shows, for a program
-	// that left its call. It stays owed until a message with the result is
-	// stored, so a result that is never stored loses nothing.
-	shown []api.ShownEnd
+	shownOnce  sync.Once
+	shown      []api.ShownEnd
+}
+
+// shownEnds names the finished work whose end the program's result shows. It
+// stays owed until a message with the result is stored, so a program without a
+// result, or a result that is never stored, loses nothing.
+func (e *programEnding) shownEnds(run *programRun) []api.ShownEnd {
+	if _, err := e.content(); err != nil {
+		return nil
+	}
+	e.shownOnce.Do(func() { e.shown = run.tc.Effects.Out.TakeShownEnds() })
+	return e.shown
 }
 
 func (e *programEnding) content() (string, error) {
@@ -201,6 +210,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	reviewProgramPathRefusals(callCtx, r, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateProgramFeedback(e)
+	for _, end := range ending.shownEnds(e.run) {
+		e.callTC.Effects.Out.AddShownEnd(end)
+	}
 	return ending.content()
 }
 
@@ -326,7 +338,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 		if content, err := ending.content(); err == nil {
 			return tools.ProgramReceipt{
 				State:  foregroundEnd(ending.settlement.outcome.State, ending.settlement.foreground),
-				Result: content, Shown: ending.shown,
+				Result: content, Shown: ending.shownEnds(run),
 			}
 		}
 	}
@@ -374,7 +386,6 @@ func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *prog
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
 		recordDetachedEffects(ctx, r.Effects, run)
-		ending.shown = run.tc.Effects.Out.TakeShownEnds()
 		reviewProgramPathRefusals(ctx, r, run)
 	})
 }
