@@ -170,41 +170,80 @@ describe("preview-store", () => {
     pending.shift()!.resolve();
   });
 
-  it("retains progress across rejection and release/reacquire while pending, scoped to client lifetime", async () => {
+  it("converges on the held state when the first request fails after a release and a new hold", async () => {
     resetLivePreviewStoreForTests();
     let rejectFirst!: (err: Error) => void;
-    const watchPreviewA = vi
+    const watchPreview = vi
       .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<never>((_resolve, reject) => {
-            rejectFirst = reject;
-          }),
-      )
+      .mockImplementationOnce(() => new Promise<never>((_resolve, reject) => { rejectFirst = reject; }))
       .mockImplementation(async (_sid: string, req: { watching: boolean; page_id: string }) => req);
-    const watchPreviewB = vi.fn(
-      async (_sid: string, req: { watching: boolean; page_id: string }) => req,
-    );
-    const clientA = { watchPreview: watchPreviewA };
-    const clientB = { watchPreview: watchPreviewB };
-
-    const releaseA1 = acquirePreviewWatch(clientA, "sess", "page-1");
-    // Independent client B can watch the same page without waiting on client A.
-    const releaseB = acquirePreviewWatch(clientB, "sess", "page-1");
-    expect(watchPreviewB).toHaveBeenCalledTimes(1);
-
-    // Release and reacquire on client A while its initial watching=true is pending,
-    // then reject the initial request: reconciler must converge to watching=true.
-    releaseA1();
-    const releaseA2 = acquirePreviewWatch(clientA, "sess", "page-1");
+    const client = { watchPreview };
+    const release1 = acquirePreviewWatch(client, "sess", "page-1");
+    release1();
+    const release2 = acquirePreviewWatch(client, "sess", "page-1");
     rejectFirst(new Error("transient network error"));
-    await vi.waitFor(() => expect(watchPreviewA).toHaveBeenCalledTimes(2));
-    expect(watchPreviewA).toHaveBeenNthCalledWith(2, "sess", { watching: true, page_id: "page-1" });
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(2));
+    expect(watchPreview).toHaveBeenNthCalledWith(2, "sess", { watching: true, page_id: "page-1" });
+    release2();
+    await vi.waitFor(() => expect(watchPreview).toHaveBeenCalledTimes(3));
+  });
 
-    releaseA2();
+  it("keeps a page watched when a replaced client's off request lands after its successor's on", async () => {
+    resetLivePreviewStoreForTests();
+    let hostWatching = false;
+    const pending: Array<{ from: string; watching: boolean; deliver: () => void }> = [];
+    const clientNamed = (from: string) => ({
+      watchPreview: vi.fn((_sid: string, req: { watching: boolean; page_id: string }) =>
+        new Promise<{ watching: boolean; page_id: string }>((resolve) => {
+          pending.push({ from, watching: req.watching, deliver: () => { hostWatching = req.watching; resolve(req); } });
+        })),
+    });
+    const releaseOld = acquirePreviewWatch(clientNamed("old"), "sess", "page-1");
+    pending.shift()!.deliver();
+    await Promise.resolve();
+    releaseOld();
+    const oldOff = pending.shift()!;
+    expect(oldOff).toMatchObject({ from: "old", watching: false });
+
+    // The old client may never answer, so its successor does not wait for it.
+    const releaseNew = acquirePreviewWatch(clientNamed("new"), "sess", "page-1");
+    expect(pending).toHaveLength(1);
+    pending.shift()!.deliver();
+    await Promise.resolve();
+    oldOff.deliver();
+    expect(hostWatching).toBe(false);
+
+    await vi.waitFor(() => expect(pending).toHaveLength(1));
+    expect(pending[0]).toMatchObject({ from: "new", watching: true });
+    pending.shift()!.deliver();
+    await Promise.resolve();
+    expect(hostWatching).toBe(true);
+    expect(pending).toHaveLength(0);
+
+    releaseNew();
+    pending.shift()!.deliver();
+    expect(hostWatching).toBe(false);
+  });
+
+  it("stops a page's watch only after the last client lets go", async () => {
+    resetLivePreviewStoreForTests();
+    const requests: boolean[] = [];
+    const client = () => ({
+      watchPreview: async (_sid: string, req: { watching: boolean; page_id: string }) => {
+        requests.push(req.watching);
+        return req;
+      },
+    });
+    const releaseA = acquirePreviewWatch(client(), "sess", "page-1");
+    await vi.waitFor(() => expect(requests).toEqual([true]));
+    await Promise.resolve();
+    const releaseB = acquirePreviewWatch(client(), "sess", "page-1");
+    await Promise.resolve();
+    releaseA();
+    await Promise.resolve();
+    expect(requests).not.toContain(false);
     releaseB();
-    await vi.waitFor(() => expect(watchPreviewA).toHaveBeenCalledTimes(3));
-    await vi.waitFor(() => expect(watchPreviewB).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(requests.at(-1)).toBe(false));
   });
 
   it("drains host watch state on retirement across delayed true, delayed false + re-entry, and cache trimming without disturbing other sessions", async () => {
