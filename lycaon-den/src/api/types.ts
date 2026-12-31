@@ -22412,7 +22412,8 @@ export interface operations {
         parameters: {
             query?: {
                 kind?: components["schemas"]["CheckpointKind"];
-                status?: components["schemas"]["CheckpointStatus"];
+                /** @description Only `pending` (or omitted) is accepted; terminal checkpoints are not listed on this endpoint. */
+                status?: "pending";
                 /** @description Include pending checkpoints across this session's worker family. */
                 include_children?: boolean;
             };

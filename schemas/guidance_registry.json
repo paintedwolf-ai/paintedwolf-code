@@ -1912,7 +1912,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
+      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
     },
     "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY": {
       "branch_instruction": "Preserve accepted work and resolve the reported validation failure before promotion",
