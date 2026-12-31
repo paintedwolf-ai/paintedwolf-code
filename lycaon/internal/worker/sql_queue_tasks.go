@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -14,9 +15,6 @@ import (
 // durable identity projections admission checks. It never changes a task;
 // settlement and its delivery marks stay with SQLQueue.
 type TaskReads struct {
-	// ParentReads serves the bounded reads scoped to one parent session.
-	ParentReads *ParentReadStore
-
 	store    *SQLStore
 	branches *BranchService
 }
@@ -40,6 +38,35 @@ func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, 
 	return r.store.ListPendingOutcomes(ctx)
 }
 
+func (r *TaskReads) GetPendingOutcome(ctx context.Context, jobID string) (PendingOutcome, bool, error) {
+	// The outcome identity and the projected task must describe the same instant.
+	var pending PendingOutcome
+	err := db.InReadSnapshot(ctx, r.store.db, func(tx *sql.Tx) error {
+		q := r.store.queries.WithTx(tx)
+		row, err := q.GetPendingWorkerOutcome(ctx, jobID)
+		if db.IsNoRows(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !row.OutcomeID.Valid || strings.TrimSpace(row.OutcomeID.String) == "" {
+			return fmt.Errorf("%w: worker job %s missing %s outcome row", db.ErrDamaged, jobID, row.OutcomeKind)
+		}
+		job, err := q.GetWorkerJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		task, err := r.store.jobs.FromRow(ctx, tx, job)
+		if err != nil {
+			return err
+		}
+		pending = PendingOutcome{Task: *task, Kind: OutcomeKind(row.OutcomeKind), ID: row.OutcomeID.String}
+		return nil
+	})
+	return pending, err == nil && pending.ID != "", err
+}
+
 // ListBySession returns tasks for a project scoped to a coordinator session.
 func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	tasks, err := r.store.ListBySession(ctx, projectID, sessionID, status...)
@@ -56,45 +83,29 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-// ListPendingOverlayPromote returns completed write workers awaiting overlay
-// promote. Shelved changes stay unlanded on purpose and are not listed.
+// ListPendingOverlayPromote returns write workers with undecided changes on
+// record, however their round ended. Backed directly by undecided_worker_overlays,
+// so shelved and otherwise decided changes are not listed.
 func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID, api.WorkerStatusComplete)
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	ids, err := r.store.queries.ListUndecidedWorkerOverlayIDsBySession(ctx, db.NullString(sessionID))
 	if err != nil {
 		return nil, err
 	}
-	shelvedIDs, err := r.store.queries.ListShelvedWorkerJobs(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	shelved := make(map[string]struct{}, len(shelvedIDs))
-	for _, id := range shelvedIDs {
-		shelved[id] = struct{}{}
-	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
+	out := make([]api.WorkerTask, 0, len(ids))
+	for _, id := range ids {
+		task, found, err := r.store.readTask(ctx, id)
+		if err != nil {
+			return nil, err
 		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
+		if found && task != nil {
+			out = append(out, *task)
 		}
-		if _, ok := shelved[task.ID]; ok {
-			continue
-		}
-		pending = append(pending, task)
 	}
-	return pending, nil
-}
-
-// ListLiveOverlaysForSession returns actionable write overlays.
-func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID,
-		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusComplete, api.WorkerStatusHeld)
-	if err != nil {
-		return nil, err
-	}
-	return filterLiveOverlays(tasks), nil
+	return out, nil
 }
 
 // Get returns a task within a bounded lookup for callers without a context.

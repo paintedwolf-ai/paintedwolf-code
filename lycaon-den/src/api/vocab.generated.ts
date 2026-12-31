@@ -301,15 +301,19 @@ import type {
   WorkerBlockerClass,
   WorkerDependencyState,
   WorkerInstructOutcome,
-  WorkerInstructionStatus,
   WorkerMergeStatus,
+  WorkerMessageReadState,
   WorkerMessageSenderRole,
   WorkerPromoteConflictTier,
   WorkerPromoteOrderKind,
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
+  WorkerReplyState,
   WorkerResultDisposition,
+  WorkerResultProvenance,
   WorkerRosterWorkspaceState,
+  WorkerRoundNextRefused,
+  WorkerRoundStartedBy,
   WorkerState,
   WorkerStateReason,
   WorkerStatus,
@@ -636,6 +640,7 @@ export const API_ERROR_CODE = {
   EDITOR_ROOT_DETACHED: "editor_root_detached",
   SOURCE_PRESENTATION_EFFECT_CHANGED: "source_presentation_effect_changed",
   SOURCE_ALREADY_EXISTS: "source_already_exists",
+  SOURCE_HAS_UNSAVED_TEXT: "source_has_unsaved_text",
   SOURCE_CROSS_ROOT: "source_cross_root",
   SOURCE_NOT_EMPTY: "source_not_empty",
   SOURCE_INVENTORY_PENDING: "source_inventory_pending",
@@ -2074,6 +2079,7 @@ export const MESSAGE_KIND = {
   HOST_SECRET_REDACTION_NOTICE: "host_secret_redaction_notice",
   USER_CONTINUATION: "user_continuation",
   WORKER_ASSIGNMENT: "worker_assignment",
+  WORKER_CONTINUATION: "worker_continuation",
   WORKER_DECISION_ANSWER: "worker_decision_answer",
   PERSON_DECISION: "person_decision",
   CLOSEOUT_BLOCKED: "closeout_blocked",
@@ -3124,12 +3130,6 @@ export const WORKER_INSTRUCT_OUTCOME = {
   STARTED: "started",
 } as const satisfies Record<string, WorkerInstructOutcome>;
 
-export const WORKER_INSTRUCTION_STATUS = {
-  APPLIED: "applied",
-  QUEUED: "queued",
-  NOT_APPLIED: "not_applied",
-} as const satisfies Record<string, WorkerInstructionStatus>;
-
 export const WORKER_MERGE_STATUS = {
   PENDING: "pending",
   APPLYING: "applying",
@@ -3139,6 +3139,11 @@ export const WORKER_MERGE_STATUS = {
   REJECTED: "rejected",
   ABORTED: "aborted",
 } as const satisfies Record<string, WorkerMergeStatus>;
+
+export const WORKER_MESSAGE_READ_STATE = {
+  READ: "read",
+  UNREAD: "unread",
+} as const satisfies Record<string, WorkerMessageReadState>;
 
 export const WORKER_MESSAGE_SENDER_ROLE = {
   COORDINATOR: "coordinator",
@@ -3174,6 +3179,12 @@ export const WORKER_PROMOTE_RESOLUTION_ACTION = {
   KEEP_BOTH: "keep_both",
 } as const satisfies Record<string, WorkerPromoteResolutionAction>;
 
+export const WORKER_REPLY_STATE = {
+  WAITING: "waiting",
+  ANSWERED: "answered",
+  ENDED: "ended",
+} as const satisfies Record<string, WorkerReplyState>;
+
 export const WORKER_RESULT_DISPOSITION = {
   UNACCOUNTED: "unaccounted",
   ACCOUNTED: "accounted",
@@ -3182,6 +3193,15 @@ export const WORKER_RESULT_DISPOSITION = {
   REJECTED: "rejected",
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;
+
+export const WORKER_RESULT_PROVENANCE = {
+  COMPLETE_LEG: "complete_leg",
+  CANCEL_COMPLETE_LEG: "cancel_complete_leg",
+  DECISION_PENDING: "decision_pending",
+  STOPPED: "stopped",
+  REPORT_MISSING: "report_missing",
+  SPEND_LIMIT: "spend_limit",
+} as const satisfies Record<string, WorkerResultProvenance>;
 
 export const WORKER_ROSTER_WORKSPACE_STATE = {
   SHARED: "shared",
@@ -3192,6 +3212,21 @@ export const WORKER_ROSTER_WORKSPACE_STATE = {
   RECOVERING: "recovering",
   UNREADABLE: "unreadable",
 } as const satisfies Record<string, WorkerRosterWorkspaceState>;
+
+export const WORKER_ROUND_NEXT_REFUSED = {
+  SPEND_LIMIT: "spend_limit",
+  WORKFLOW_STOPPED: "workflow_stopped",
+  APPROVAL_WITHDRAWN: "approval_withdrawn",
+  RESULTS_WAITING: "results_waiting",
+  RESULT_UNSEALED: "result_unsealed",
+  WRITE_OVERLAP: "write_overlap",
+} as const satisfies Record<string, WorkerRoundNextRefused>;
+
+export const WORKER_ROUND_STARTED_BY = {
+  DISPATCH: "dispatch",
+  INSTRUCTION: "instruction",
+  CONTINUATION: "continuation",
+} as const satisfies Record<string, WorkerRoundStartedBy>;
 
 export const WORKER_STATE = {
   PLANNED: "planned",

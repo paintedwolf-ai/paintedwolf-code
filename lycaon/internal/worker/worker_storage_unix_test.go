@@ -762,21 +762,6 @@ func (h promoteCaptureHook) RecordPromotedPrimaryPaths(context.Context, string, 
 	}
 }
 
-type promoteSessionHook struct {
-	onListLive func()
-}
-
-func (h promoteSessionHook) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return nil, nil
-}
-
-func (h promoteSessionHook) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	if h.onListLive != nil {
-		h.onListLive()
-	}
-	return nil, nil
-}
-
 func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 	type scenario struct {
 		name        string
@@ -839,7 +824,7 @@ func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 			if tc.mutateAt == "before_first" {
 				svc.Captures = promoteCaptureHook(mutate)
 			} else {
-				svc.Sessions = promoteSessionHook{onListLive: mutate}
+				svc.beforeSettle = mutate
 			}
 			var in api.PromoteOverlayInput
 			if tc.action != "" {
@@ -895,7 +880,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 				svc := newMergeServiceForFixture(t, f)
 				if mutateDuring {
 					mutated := false
-					svc.Sessions = promoteSessionHook{onListLive: func() {
+					svc.beforeSettle = func() {
 						if mutated {
 							return
 						}
@@ -916,7 +901,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 							testutil.FailErr(t, "append huge", writeErr)
 							testutil.FailErr(t, "close huge", f.Close())
 						}
-					}}
+					}
 				}
 
 				resolutions := []api.WorkerPromoteResolution{{Path: dropPath, Action: api.WorkerPromoteResolutionActionDrop}}

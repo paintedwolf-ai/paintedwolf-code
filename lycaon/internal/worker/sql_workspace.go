@@ -61,11 +61,9 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 			if err != nil {
 				return false, err
 			}
-			id, err := workspace.RoundStart(ctx, stateRoot, root)
-			if err != nil {
-				return false, err
+			if id, err := workspace.RoundStart(ctx, stateRoot, root); err == nil {
+				start = sql.NullString{String: id, Valid: true}
 			}
-			start = sql.NullString{String: id, Valid: true}
 		} else if !db.IsNoRows(err) {
 			return false, err
 		}
@@ -73,34 +71,53 @@ func (s *SQLStore) SetWorkerWorkspace(ctx context.Context, jobID, root, baseline
 		// A captured baseline already names the exact bytes at binding.
 		start.Valid = true
 	}
-	return s.casInTx(ctx, jobID, func(q *db.Queries) (int64, error) {
+	var won bool
+	err = s.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		if err := q.BindWorkerRoundStart(ctx, db.BindWorkerRoundStartParams{JobID: jobID, StartCheckpointID: start}); err != nil {
-			return 0, err
+			return err
 		}
-		return q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
+		rows, err := q.SetWorkerJobWorkspace(ctx, db.SetWorkerJobWorkspaceParams{
 			WorkspaceRelpath:    db.NullString(relpath),
 			WorkspaceBaselineID: db.NullString(baselineID),
 			ID:                  jobID,
 		})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return nil
+		}
+		won = true
+		if start.Valid && start.String != "" {
+			if err := s.saveWorkspaceChangesTx(ctx, tx, root); err != nil {
+				return err
+			}
+		}
+		return s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, jobID)
 	})
+	if err == nil && won {
+		s.notify()
+	}
+	return won, err
 }
 
 // PendingOverlay is a completed job whose overlay awaits promotion.
-type PendingOverlay struct {
+type LandableOverlay struct {
 	JobID string
 	// ParentSessionID is the session that dispatched the job.
 	ParentSessionID string
 }
 
-// ListPendingOverlays returns completed jobs whose overlays await promotion, oldest first.
-func (s *SQLStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, error) {
-	rows, err := s.queries.ListPendingOverlayWorkerJobs(ctx)
+// ListLandableOverlays returns finished write jobs whose overlays can still be
+// landed (including shelved results), oldest first.
+func (s *SQLStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {
+	rows, err := s.queries.ListLandableOverlayWorkerJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PendingOverlay, 0, len(rows))
+	out := make([]LandableOverlay, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, PendingOverlay{JobID: row.ID, ParentSessionID: strings.TrimSpace(row.ParentSessionID.String)})
+		out = append(out, LandableOverlay{JobID: row.ID, ParentSessionID: strings.TrimSpace(row.ParentSessionID.String)})
 	}
 	return out, nil
 }

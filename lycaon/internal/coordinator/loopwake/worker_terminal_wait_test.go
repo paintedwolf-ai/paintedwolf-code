@@ -41,7 +41,9 @@ func TestTerminalAcknowledgementSettlesOnlySubscribedCoordinatorWaits(t *testing
 			deps.GetSession = func(context.Context, string) (*api.Session, error) {
 				return &api.Session{ID: id, Status: api.SessionStatusBusy}, nil
 			}
-			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason { return api.WakeReasonNonActionable }
+			deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) (api.WakeReason, error) {
+				return api.WakeReasonNonActionable, nil
+			}
 			deps.ParentWorkerReading = busyParentReading
 			if tt.idle {
 				deps.ParentWorkerReading = idleParentReading

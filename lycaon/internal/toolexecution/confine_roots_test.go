@@ -68,10 +68,10 @@ func TestConfineRootsNameEveryRootInAMultiRootBranch(t *testing.T) {
 	tctx := rootsCtx("/proj/a", "/proj/b")
 	tctx.Source.WorkerBranchRoot = "/branches/job1"
 	got := tools.ConfineRootsForAction(tctx)
-	if len(got) != 3 || got[0] != "/branches/job1" {
-		t.Fatalf("roots = %v, want the branch and one directory per root", got)
+	if len(got) != 2 || slices.Contains(got, "/branches/job1") {
+		t.Fatalf("roots = %v, want only one directory per root (not the bare container)", got)
 	}
-	for _, root := range got[1:] {
+	for _, root := range got {
 		if _, ok := confine.AgentPolicyPath(root+"/.paintedwolf/approvals.yaml", got...); !ok {
 			t.Errorf("%s: project approvals not classified as agent policy", root)
 		}

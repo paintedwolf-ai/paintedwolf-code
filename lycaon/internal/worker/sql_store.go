@@ -7,15 +7,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 // SQLStore persists worker jobs.
 type SQLStore struct {
-	now     func() time.Time
-	db      db.Handle
-	queries *db.Queries
-	jobs    jobstate.Reader
-	outbox  jobstate.JobEventOutbox
+	now             func() time.Time
+	db              db.Handle
+	queries         *db.Queries
+	jobs            jobstate.Reader
+	outbox          jobstate.JobEventOutbox
+	records         *workerrecords.Store
+	settlementCheck SettlementAdmissionCheck
 }
 
 // NewSQLStore creates a worker job store.

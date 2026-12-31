@@ -43,7 +43,6 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 				err,
 				collectBlobs(c, refs.blobs, report),
 				forgetCollectedCheckpoints(c, refs.checkpoints),
-				collectLandingReceipts(c, refs.checkpoints),
 			)
 		}
 	}
@@ -132,24 +131,6 @@ func collectBlobs(c *Coordinator, referenced map[string]bool, report *GarbageCol
 			continue
 		}
 		report.CollectedBlobs = append(report.CollectedBlobs, d.Name())
-	}
-	return errors.Join(errs...)
-}
-
-// collectLandingReceipts removes the landing receipts of unreferenced checkpoints. Only the promotion
-// of a child, which references its parents, reads one.
-func collectLandingReceipts(c *Coordinator, referenced map[string]bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entries, err := os.ReadDir(c.landingsDir)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, d := range entries {
-		if id, ok := strings.CutSuffix(d.Name(), ".json"); ok && !referenced[id] {
-			errs = append(errs, os.Remove(filepath.Join(c.landingsDir, d.Name())))
-		}
 	}
 	return errors.Join(errs...)
 }

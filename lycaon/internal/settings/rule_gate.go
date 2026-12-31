@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -289,7 +290,7 @@ func generalRulePrecedenceLess(a, b ApprovalRule, action hitl.ProposedAction) bo
 }
 
 func toolMatchRank(r ApprovalRule, action hitl.ProposedAction) int {
-	pattern, tool := strings.TrimSpace(r.Pattern), strings.TrimSpace(action.Invocation.Tool)
+	pattern, tool := strings.TrimSpace(r.Pattern), matchedToolName(r.Pattern, action.Invocation)
 	switch {
 	case pattern == tool:
 		return 2
@@ -342,8 +343,7 @@ func matchHostResourceRules(rules []ApprovalRule, ids, families []string) (Appro
 func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
-		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return matchedToolName(r.Pattern, action.Invocation) != ""
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false
@@ -371,19 +371,27 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	}
 }
 
-func matchToolPattern(pattern, tool string) bool {
+// A form-specific rule follows only the bound command. Other forms of
+// the operation may have different effects.
+func matchedToolName(pattern string, invocation hitl.ActionInvocation) string {
 	pattern = strings.TrimSpace(pattern)
-	tool = strings.TrimSpace(tool)
-	if pattern == "" || tool == "" {
-		return false
+	tool := strings.TrimSpace(invocation.Tool)
+	names, err := toolcontract.OperationNames(tool)
+	if err != nil {
+		names = []string{tool}
 	}
-	if pattern == tool {
-		return true
+	names = append(names, invocation.NativeCommand, invocation.EntryTool)
+	for _, name := range names {
+		if name != "" && (pattern == name || matchGlob(pattern, name)) {
+			return name
+		}
 	}
-	if matchGlob(pattern, tool) {
-		return true
+	for _, name := range []string{tool, invocation.NativeCommand, invocation.EntryTool} {
+		if name != "" && matchToolClass(pattern, name) {
+			return name
+		}
 	}
-	return matchToolClass(pattern, tool)
+	return ""
 }
 
 // ToolClassWrite is the approval-rule pattern naming every tool that writes a

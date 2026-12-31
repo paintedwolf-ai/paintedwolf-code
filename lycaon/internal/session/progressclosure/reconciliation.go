@@ -83,5 +83,18 @@ func (m *Service) AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principal
 	if err := m.accounts.AccountJobsTx(ctx, tx, jobIDs); err != nil {
 		return progress.AckOutcome{}, err
 	}
-	return progress.AckOutcome{AccountedJobIDs: jobIDs}, nil
+	var stoppedWorkers []string
+	if m.stoppedWithWorkLeft != nil {
+		for _, h := range handles {
+			h = strings.TrimSpace(h)
+			name, stopped, err := m.stoppedWithWorkLeft(ctx, actor, h)
+			if err != nil {
+				return progress.AckOutcome{}, err
+			}
+			if stopped && name != "" && !slices.Contains(stoppedWorkers, name) {
+				stoppedWorkers = append(stoppedWorkers, name)
+			}
+		}
+	}
+	return progress.AckOutcome{AccountedJobIDs: jobIDs, StoppedWithWorkLeft: stoppedWorkers}, nil
 }

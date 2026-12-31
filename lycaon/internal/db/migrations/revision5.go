@@ -31,8 +31,29 @@ var turnContinuationHandoffSQL []byte
 //go:embed full_pass_workflow_entry.sql
 var fullPassWorkflowEntrySQL []byte
 
+//go:embed undecided_worker_overlays.sql
+var undecidedWorkerOverlaysSQL []byte
+
+//go:embed worker_outcome_receipts.sql
+var workerOutcomeReceiptsSQL []byte
+
 //go:embed scan_worker_source.sql
 var scanWorkerSourceSQL []byte
+
+var workerDeliveryRetirement = Retirement{
+	Table:   "worker_outcome_deliveries",
+	Capture: "SELECT worker_job_id, delivered_at FROM worker_outcome_deliveries",
+	Rebuild: "SELECT worker_job_id, delivered_at FROM worker_current_outcomes WHERE delivered_at IS NOT NULL",
+}
+
+func workerOutcomeReceipts() Part {
+	return Part{Source: workerOutcomeReceiptsSQL, Apply: func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, string(workerOutcomeReceiptsSQL)); err != nil {
+			return err
+		}
+		return DropReleased(ctx, tx, "source-manifests-and-command-records", workerDeliveryRetirement)
+	}}
+}
 
 // Revision5 composes the transformations to revision 5. Until a published
 // build holds revision 5, a schema change appends its part here.
@@ -41,9 +62,9 @@ func Revision5() Step {
 		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
 		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier(),
 		DeclaredVocabularyLists(), DraftStepVisibility(), WorkerChangeSummary(), ScanFindingLedgerView(), JournalDiscriminators(),
-		VerificationBindings(), MidTurnNoteRepairs(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
-		PromotionRecoveryState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
-		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(scanWorkerSourceSQL, 0))
+		VerificationBindings(), MidTurnNoteRepairs(), WorkerRoundSettlement(), WorkerStoppingAndBounds(), WorkerParentGenerations(), PendingCompactionEnrichment(), CheckpointDecisionStamps(), sqlPart(workerPresentationsSQL, recoveryStorageWriteBytes),
+		PromotionRecoveryState(), WorkerReplyRequests(), WorkerAssignmentState(), ScanPassRequiredRoots(), SourceHistoryEpoch(), ProcessRuns(), WorkerHoldReasons(), WorkerIsolatedWorkspace(), WorkflowPausedChildID(),
+		sqlPart(workerRoundChangesSQL, 0), sqlPart(turnContinuationHandoffSQL, 0), sqlPart(fullPassWorkflowEntrySQL, 0), sqlPart(undecidedWorkerOverlaysSQL, recoveryStorageWriteBytes), workerOutcomeReceipts(), sqlPart(scanWorkerSourceSQL, 0), DocumentEntries())
 }
 
 func composeStep(step Step, parts ...Part) Step {

@@ -24,3 +24,18 @@ func TestSplitPipelineStagesSplitsPipesOnly(t *testing.T) {
 		t.Fatalf("stages = %#v", stages)
 	}
 }
+
+// Only a closed quote joins text. What a shell reads as the next command is a
+// group of its own.
+func TestSplitExecutionGroupsReadsQuotesAsAShellDoes(t *testing.T) {
+	for text, want := range map[string]int{
+		`echo 'a; next'`: 1, `echo "a; next"`: 1, `echo "a\"; next"`: 1, `echo a\; next`: 1,
+		`echo it\'s; next`: 2, `echo \"; next`: 2, `echo "a\"b"; next`: 2, `echo 'a\'; next`: 2,
+		`echo it's; next`: 2, `echo "a; next`: 2,
+	} {
+		groups := SplitExecutionGroups(text)
+		if len(groups) != want {
+			t.Errorf("%s: %d commands %q, want %d", text, len(groups), groups, want)
+		}
+	}
+}

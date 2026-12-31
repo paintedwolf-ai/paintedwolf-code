@@ -231,11 +231,15 @@ func TestProgramEntryBackgroundJobIsListedAndKilled(t *testing.T) {
 	if live, _ := jobs.List(t.Context()); len(live) != 0 {
 		t.Fatalf("killed job still listed %v", live)
 	}
-	for _, reference := range []string{"not-a-session-job", "%2", "9999999"} {
-		out, err := f.call(t, t.Context(), "kill -TERM "+reference)
+	for _, tc := range []struct{ reference, code string }{
+		{"not-a-session-job", "COMMAND_OUTPUT_NO_LIVE_JOB"},
+		{"%2", "COMMAND_JOB_UNKNOWN"},
+		{"9999999", "COMMAND_JOB_UNKNOWN"},
+	} {
+		out, err := f.call(t, t.Context(), "kill -TERM "+tc.reference)
 		testutil.FailErr(t, "run foreign kill", err)
-		if outcome := decodeOutcome(t, out); outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_JOB_UNKNOWN" || strings.Contains(outcome.Refusal.Feedback, "process_list") {
-			t.Fatalf("foreign job reference %s: %s", reference, out)
+		if outcome := decodeOutcome(t, out); outcome.Refusal == nil || outcome.Refusal.Code != tc.code || strings.Contains(outcome.Refusal.Feedback, "process_list") {
+			t.Fatalf("foreign job reference %s: %s", tc.reference, out)
 		}
 	}
 }
@@ -720,7 +724,7 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	cold := &command.ProgramRuntime{Recorder: invocation.NewSQLRecorder(reader)}
 	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
 	testutil.FailErr(t, "cold.ReceiptResult failed", err)
-	receipt := decodeOutcome(t, reopened)
+	receipt := decodeOutcome(t, reopened.Result)
 	if state != "failed" || code != policycode.ToolOwnerFailed.String() || status == 0 || receipt.StopCode != code || receipt.Status != status || string(receipt.State) != state {
 		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)
 	}

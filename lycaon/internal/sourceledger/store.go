@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,11 +43,12 @@ const (
 type Store struct {
 	sqlDB          db.Handle
 	queries        *db.Queries
-	withheld       func(ctx context.Context, projectID, rootID, rel string) bool
+	withheld       func(ctx context.Context, projectID, rootID, rel string) (bool, error)
 	people         *peoplestore.Store
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
+	documentsMoved atomic.Pointer[func(context.Context, []db.MovedEditorDocument)]
 	Content        *sourceblob.Store
 	Baselines      *workspacebaseline.Store
 	Snapshots      *sourcesnapshot.Store

@@ -239,8 +239,8 @@ func TestDatabaseBrokerUsesCurrentProfileForRootRecords(t *testing.T) {
 			Agent:     "default",
 		},
 		Host: tools.InvocationHost{
-			SessionOutputDir:    filepath.Join(tmp, "output"),
-			Databases:           frame,
+			SessionOutputDir: filepath.Join(tmp, "output"),
+			Databases:        frame,
 		},
 		Source: tools.InvocationSource{
 			ActiveRootID:        "r1",
@@ -325,7 +325,6 @@ func TestPythonOpensAStoredVersionOrLearnsWhy(t *testing.T) {
 			Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "s1", Agent: "default", ToolCallID: "call-1"},
 			Host: tools.InvocationHost{
 				SessionOutputDir: outputDir, SessionScratchDir: t.TempDir(),
-
 			},
 			Source: tools.InvocationSource{
 				ActiveRootID: "r1", SourceWorkspaceKind: api.SourceWorkspaceKindProject,

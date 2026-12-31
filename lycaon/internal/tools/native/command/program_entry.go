@@ -521,7 +521,17 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
 	for name, bind := range sessionNatives {
-		natives[name] = bind(run, listeners, run.commands[name])
+		native := bind(run, listeners, run.commands[name])
+		// Bind catalog operations under the same identity as preflight so
+		// the reached stage keeps both the decision and its reviewed inputs.
+		tool, err := commandprogram.StageTool(name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if native.Tool == "" && tool != "" {
+			native.Tool = r.Registry.ProgramStageTool(tool, name)
+		}
+		natives[name] = native
 	}
 	for name, native := range owners.Natives {
 		if _, taken := natives[name]; taken || builtins[name] != nil {
@@ -753,17 +763,22 @@ func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontrac
 	return spill, metadata.Redacted, nil
 }
 
-// settleProgram records the evaluator's aggregate and returns what it
-// recorded; a supervisor stop or loss overrides it with the interruption
-// RunProgram reported.
+// settleProgram records how the program ended and returns what it recorded.
 func settleProgram(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) (toolcontract.ProgramSettlement, error) {
+	settlement := foregroundSettlement(run, result, evaluated, stopped)
+	return settlement, recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
+}
+
+// foregroundSettlement is the evaluator's aggregate; a supervisor stop or loss
+// overrides it with the interruption RunProgram reported.
+func foregroundSettlement(run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) toolcontract.ProgramSettlement {
 	settlement := evaluated.Settlement(invocation.ProgramSourceReference(run.root.Identity.ProgramID))
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
 		settlement.State, settlement.Status, settlement.StopCode = api.CommandProgramStateInterrupted, &status, policycode.ToolOwnerInterrupted.String()
 	}
-	return settlement, recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
+	return settlement
 }
 
 // evaluatedResult is the aggregate utility outcome of an evaluated program.

@@ -72,6 +72,35 @@ func (s *Store) ReadManifest(checkpointID string) (Manifest, error) {
 	return m, nil
 }
 
+// ResultEntries returns the newest entry of every path that a checkpoint and the ones it builds on
+// changed. The checkpoints in bases, and what is below them, belong to somebody else's result.
+func ResultEntries(checkpointID string, bases []string, load func(id string) (Manifest, error)) (map[layeredfs.QualifiedPath]ManifestEntry, error) {
+	seen := make(map[string]bool, len(bases))
+	for _, base := range bases {
+		seen[base] = true
+	}
+	entries := make(map[layeredfs.QualifiedPath]ManifestEntry)
+	for pending := []string{checkpointID}; len(pending) > 0; {
+		id := pending[0]
+		pending = pending[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		manifest, err := load(id)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range manifest.Entries {
+			if _, newer := entries[entry.Path]; !newer {
+				entries[entry.Path] = entry
+			}
+		}
+		pending = append(pending, manifest.ParentCheckpoints...)
+	}
+	return entries, nil
+}
+
 func (s *Store) validateManifestBlobs(m Manifest) error {
 	for _, entry := range m.Entries {
 		if !entry.Deleted && entry.Kind == layeredfs.EntryRegular {
@@ -202,6 +231,10 @@ func (s *Store) LoadPromotionRecord(txID string) (PromotionJournalRecord, bool, 
 	var rec PromotionJournalRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {
 		return PromotionJournalRecord{}, false, err
+	}
+	if rec.TransactionID != txID || rec.State != PromotionStateApplied || !isSafeStoreID(rec.CheckpointID) ||
+		rec.FilePromotionStatus != EffectCompleted || (rec.RefImportStatus != EffectCompleted && rec.RefImportStatus != EffectSkipped) {
+		return PromotionJournalRecord{}, false, fmt.Errorf("%w: incomplete or mismatched promotion %q", ErrInvalidManifest, txID)
 	}
 	return rec, true, nil
 }

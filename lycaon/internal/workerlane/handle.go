@@ -47,6 +47,9 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 		if !h.Changed() {
 			return h, nil
 		}
+		if checkpoints == nil {
+			return workerrecords.ResultSource{}, fmt.Errorf("%w: %s: checkpoint store unavailable", ErrHandleStale, h.CheckpointID)
+		}
 		if _, err := checkpoints.VerifyCheckpointReconstructible(ctx, h.CheckpointID); err != nil {
 			return workerrecords.ResultSource{}, fmt.Errorf("%w: %s: %w", ErrHandleStale, h.CheckpointID, err)
 		}

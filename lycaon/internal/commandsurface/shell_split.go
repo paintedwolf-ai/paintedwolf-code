@@ -2,14 +2,39 @@ package commandsurface
 
 import "strings"
 
+// wordPart returns the end of the escape or the quoted region that opens at i.
+// Any other character stands alone, and so does a quote that nothing closes: it
+// must not hide the commands behind it.
+func wordPart(s string, i int) int {
+	switch s[i] {
+	case '\\':
+		if i+1 < len(s) && s[i+1] != '\n' && s[i+1] != '\r' {
+			return i + 2
+		}
+	case '\'':
+		if n := strings.IndexByte(s[i+1:], '\''); n >= 0 {
+			return i + n + 2
+		}
+	case '"':
+		for j := i + 1; j < len(s); j++ {
+			switch s[j] {
+			case '\\':
+				j++
+			case '"':
+				return j + 1
+			}
+		}
+	}
+	return i + 1
+}
+
 // SplitCommandLines divides command text into the lines a shell reads as
 // separate commands. Quotes are honored so a newline inside an argument stays
 // part of it, and a trailing backslash continues the command onto the next line.
 func SplitCommandLines(raw string) []string {
 	var (
-		out                []string
-		cur                strings.Builder
-		inSingle, inDouble bool
+		out []string
+		cur strings.Builder
 	)
 	flush := func() {
 		if line := strings.Join(strings.Fields(cur.String()), " "); line != "" {
@@ -17,25 +42,20 @@ func SplitCommandLines(raw string) []string {
 		}
 		cur.Reset()
 	}
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		switch {
-		case c == '\'' && !inDouble:
-			inSingle = !inSingle
-			cur.WriteByte(c)
-		case c == '"' && !inSingle:
-			inDouble = !inDouble
-			cur.WriteByte(c)
-		case (c == '\n' || c == '\r') && !inSingle && !inDouble:
-			if text := cur.String(); trailingBackslashes(text)%2 == 1 {
-				cur.Reset()
-				cur.WriteString(text[:len(text)-1] + " ")
-				continue
-			}
-			flush()
-		default:
-			cur.WriteByte(c)
+	for i := 0; i < len(raw); {
+		if raw[i] != '\n' && raw[i] != '\r' {
+			end := wordPart(raw, i)
+			cur.WriteString(raw[i:end])
+			i = end
+			continue
 		}
+		i++
+		if text := cur.String(); trailingBackslashes(text)%2 == 1 {
+			cur.Reset()
+			cur.WriteString(text[:len(text)-1] + " ")
+			continue
+		}
+		flush()
 	}
 	flush()
 	return out
@@ -118,7 +138,7 @@ func IsShellOperator(tok string) bool {
 }
 
 // TokenizeShell splits on whitespace and isolates unquoted shell operators.
-// Quoted regions keep their surrounding quotes.
+// Quoted regions keep their surrounding quotes, and escapes their backslash.
 func TokenizeShell(s string) []string {
 	var out []string
 	var b strings.Builder
@@ -128,47 +148,24 @@ func TokenizeShell(s string) []string {
 			b.Reset()
 		}
 	}
-	inSingle, inDouble := false, false
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
+		if end := wordPart(s, i); end > i+1 {
+			b.WriteString(s[i:end])
+			i = end
+			continue
+		}
 		c := s[i]
-		if inSingle {
-			b.WriteByte(c)
-			if c == '\'' {
-				inSingle = false
-			}
-			continue
-		}
-		if inDouble {
-			b.WriteByte(c)
-			if c == '"' {
-				inDouble = false
-			}
-			continue
-		}
+		i++
 		switch c {
-		case '\'':
-			inSingle = true
-			b.WriteByte(c)
-		case '"':
-			inDouble = true
-			b.WriteByte(c)
 		case ' ', '\t', '\n', '\r':
 			flush()
-		case '|':
+		case '|', '&':
 			flush()
-			if i+1 < len(s) && s[i+1] == '|' {
-				out = append(out, "||")
+			if i < len(s) && s[i] == c {
+				out = append(out, string([]byte{c, c}))
 				i++
 			} else {
-				out = append(out, "|")
-			}
-		case '&':
-			flush()
-			if i+1 < len(s) && s[i+1] == '&' {
-				out = append(out, "&&")
-				i++
-			} else {
-				out = append(out, "&")
+				out = append(out, string(c))
 			}
 		case ';':
 			flush()

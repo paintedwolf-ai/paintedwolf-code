@@ -36,6 +36,8 @@ type mutationTarget struct {
 	Abs       string
 	Location  fseffect.Location
 	noReplace bool
+	// MovedTo is where the entry was copied when its removal ends a move.
+	MovedTo string
 	// Begin, when set, is called immediately before the first change on disk.
 	Begin func()
 }
@@ -357,7 +359,7 @@ func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutatio
 	if before.release != nil {
 		defer before.release()
 	}
-	mutation := agentMutation{Memory: memory, Begin: target.Begin, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
+	mutation := agentMutation{Memory: memory, Begin: target.Begin, Op: api.SourceChangeOpDelete, AbsPath: target.Abs, MovedToAbsPath: target.MovedTo,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
 	if !before.exists || mutation.removalKind() != kind || (base != "" && base != before.sha256) {
 		if kind == fseffect.RemoveFolder {

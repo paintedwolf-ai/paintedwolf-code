@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // A retired tool keeps its tier only when command still reaches its operation.
@@ -34,7 +35,7 @@ func TestRetiredToolsHoldNoToolTier(t *testing.T) {
 		}
 		// A successor list names tools; a content contract replaces a tool with no operation.
 		var successors []string
-		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared {
+		if json.Unmarshal(entry, &successors) == nil && slices.Equal(successors, []string{"command"}) && !operationDeclared && !toolcontract.IsRetiredJob(tool) {
 			t.Errorf("retired tool %s lost the operation tier command reaches", tool)
 		}
 	}

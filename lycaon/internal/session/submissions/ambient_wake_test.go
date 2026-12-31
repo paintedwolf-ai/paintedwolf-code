@@ -51,7 +51,7 @@ func TestAmbientWakeEligibleChecksGatesAndQueues(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		func(context.Context, string) bool { return blocked },
+		func(context.Context, string) (bool, error) { return blocked, nil },
 	)
 
 	if ok, retry := svc.AmbientWakeEligible(t.Context(), "missing"); ok || retry {
@@ -126,7 +126,7 @@ func TestAmbientWatchWakeAdmitsAndRunsWhenEligible(t *testing.T) {
 		},
 		nil,
 		nil,
-		func(context.Context, string) bool { return blocked },
+		func(context.Context, string) (bool, error) { return blocked, nil },
 	)
 
 	res, err := svc.AmbientWatchWake(t.Context(), sess.ID, uuid.NewString(), "watch fired", &store.SubmissionAdmission{AfterCommit: func() error {

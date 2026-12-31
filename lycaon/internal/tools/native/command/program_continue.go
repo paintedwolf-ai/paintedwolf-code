@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -23,6 +24,7 @@ type RunningProgramResult struct {
 	WatchHandle   string                  `json:"watch_handle,omitempty"`
 	WaitCondition *awaitstore.Condition   `json:"wait_condition,omitempty"`
 	OutputCursor  int64                   `json:"output_cursor"`
+	NextCalls     []toolreach.Call        `json:"next_calls,omitempty"`
 }
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
@@ -30,7 +32,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
-			r.interruptProgram(ctx, run, ending)
+			interruptForeground(ctx, r.Supervisor, r.clock(), run.root.Identity.ProgramID, ending)
 			go func() {
 				<-ending.done
 				ending.releaseNotices()
@@ -47,6 +49,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	}
 	e.observeRunningConfinement()
 	if out := e.callTC.Effects.Out; out != nil {
+		out.Facts.RunningCommand = handle
 		if stamped.Observation.Applied {
 			out.Facts.Confine = out.Facts.Confine.WithoutStageReports()
 		}
@@ -114,6 +117,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 	if err := <-attached; err != nil {
 		return "", confine.StampedRefusal{}, errors.Join(errProgramOutputDetached, err)
 	}
+	ending.continued.Store(true)
+	supervisor.continueAs(programID, handle)
 	e.waits.promoted(func() func() { return registry.BeginPersonWait(session, handle) })
 	return handle, stamped, nil
 }
@@ -125,6 +130,7 @@ func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEva
 		State:        api.CommandProgramStateRunning,
 		Handle:       handle,
 		OutputCursor: 0,
+		NextCalls:    jobControls(ctx, r.Supervisor, e.callTC, handle),
 	}
 	if r.DerivedWatches != nil {
 		if handoff, ok, hErr := r.DerivedWatches.HandoffCommand(context.WithoutCancel(ctx), e.callTC, handle, 0); hErr == nil && ok {
@@ -176,7 +182,7 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.err != nil && status == 0 {
 		status = 1
 	}
-	state := outcome.State.SettledActivityState()
+	state := foregroundEnd(outcome.State, e.settlement.foreground).SettledActivityState()
 	if state == api.CommandActivityStateCompleted && (e.err != nil || (status != 0 && !e.settlement.comparison)) {
 		state = api.CommandActivityStateFailed
 	}

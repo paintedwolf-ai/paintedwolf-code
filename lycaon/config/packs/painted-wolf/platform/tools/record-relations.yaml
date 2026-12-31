@@ -389,6 +389,7 @@ relations:
     subject: workers
     fields:
       - { field: worker.workerHistoryMessage.from, column: from_actor }
+      - { field: worker.workerHistoryRound.operations, drop: unhomed }
   worker_reports:
     database: records
     kind: coordination

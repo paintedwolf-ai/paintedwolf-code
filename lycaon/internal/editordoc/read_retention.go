@@ -3,7 +3,7 @@ package editordoc
 import (
 	"context"
 	"database/sql"
-	_ "embed"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -122,30 +122,54 @@ func (e agentEditPlanner) evictReadDocument(ctx context.Context, victim readDocu
 	return nil
 }
 
+// reserveDocumentSource holds the document's file until release. A move that
+// has not settled, or settled since d was read, refuses the reservation, so no
+// reader or writer uses a path the document has left.
 func (o documentOpener) reserveDocumentSource(ctx context.Context, p *project.Project, d *Document) (func(), error) {
-	if err := o.checkPendingRetarget(ctx, d); err != nil {
-		return nil, err
-	}
-	return o.s.sourcePaths.ReserveSourcePath(rootPath(p, d.RootID), d.Path)
+	return o.reservePlace(ctx, p, d, o.s.sourcePaths.ReserveSourcePath)
 }
 
 func (o documentOpener) reserveDocumentSourceRead(ctx context.Context, p *project.Project, d *Document) (func(), error) {
-	if err := o.checkPendingRetarget(ctx, d); err != nil {
-		return nil, err
-	}
-	return o.s.sourcePaths.ReserveSourceRead(rootPath(p, d.RootID), d.Path)
+	return o.reservePlace(ctx, p, d, o.s.sourcePaths.ReserveSourceRead)
 }
 
-func (o documentOpener) checkPendingRetarget(ctx context.Context, d *Document) error {
-	var pending bool
-	err := o.s.store.db.QueryRowContext(ctx, pendingRetargetSQL, d.ProjectID, d.BranchID, d.RootID, d.Path, d.Path).Scan(&pending)
+func (o documentOpener) reservePlace(ctx context.Context, p *project.Project, d *Document, reserve func(string, string) (func(), error)) (func(), error) {
+	release, err := reserve(rootPath(p, d.RootID), d.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if pending {
-		return projectsource.ErrSourceBusy
+	if err := o.requireDocumentPlace(ctx, d); err != nil {
+		release()
+		return nil, err
 	}
-	return nil
+	return release, nil
+}
+
+func (o documentOpener) requireDocumentPlace(ctx context.Context, d *Document) error {
+	s := o.s
+	if s.operations != nil {
+		unsettled, err := s.operations.UnsettledOperation(ctx, d.ProjectID, d.BranchID, d.RootID, d.Path)
+		if err != nil {
+			return err
+		}
+		if unsettled != "" {
+			return projectsource.ErrSourceBusy
+		}
+	}
+	var rootID, path string
+	err := s.store.db.QueryRowContext(ctx, `SELECT root_id, path FROM editor_documents WHERE id=?`, d.ID).Scan(&rootID, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err == nil && (rootID != d.RootID || path != d.Path) {
+		return ErrRevisionConflict
+	}
+	return err
+}
+
+// sourceTaken reports a file that a move or another operation holds.
+func sourceTaken(err error) bool {
+	return errors.Is(err, projectsource.ErrSourceBusy) || errors.Is(err, ErrRevisionConflict)
 }
 
 // keyedLocks hands out one mutex per live key.
@@ -256,6 +280,3 @@ func (o documentOpener) changed(ctx context.Context, d *Document, contentChanged
 		s.onChange(ctx, Change{Document: s.withParticipants(ctx, d), ContentChanged: contentChanged})
 	}
 }
-
-//go:embed pending_retarget.sql
-var pendingRetargetSQL string

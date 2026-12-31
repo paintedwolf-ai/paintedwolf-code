@@ -1,0 +1,14 @@
+# ResultChange: what admission reads about a result's file changes. The host
+# derives it from the stored ChangeState and whether the round sealed changes.
+name: ResultChange
+go_package: lycaon/internal/workerstate
+go_const_prefix: ResultChange
+description: What became of a result's file changes.
+values:
+  - id: none
+    comment: "means the round sealed no file changes."
+  - id: open
+    comment: "means the changes wait to be landed, rejected or shelved."
+  - id: landed
+  - id: rejected
+  - id: shelved

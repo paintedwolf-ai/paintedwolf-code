@@ -309,7 +309,7 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	}
 	history, err = l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{
 		DraftID: closeoutDraftSlotID(st, assistantMessageID), Content: nudge, SignalID: string(budget.kick),
-	}, "", st)
+	}, api.MessageKindCoordinatorGuidance, st)
 	if err != nil {
 		return out, err
 	}

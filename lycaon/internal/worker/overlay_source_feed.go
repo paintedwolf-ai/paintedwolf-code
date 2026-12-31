@@ -140,8 +140,10 @@ func (d *promotedDocuments) release(ctx context.Context, committed bool) {
 
 // promotedSourceFacts captures the landed bytes before the promotion commit;
 // held editor documents are staged only when that commit is imminent.
-func (s *MergeService) promotedSourceFacts(
+func promotedSourceFacts(
 	ctx context.Context,
+	history sourceledger.JobHistory,
+	recordSource bool,
 	sessionID, toolCallID string,
 	workspaceID string,
 	userTurn int,
@@ -158,7 +160,7 @@ func (s *MergeService) promotedSourceFacts(
 	if projectID == "" {
 		return promotionSourceFacts{documents: documents}, nil
 	}
-	ordered, err := orderAppliedByFirstWrite(ctx, s.SourceHistory, projectID, task.ID, applied)
+	ordered, err := orderAppliedByFirstWrite(ctx, history, projectID, task.ID, applied)
 	if err != nil {
 		return promotionSourceFacts{}, err
 	}
@@ -168,6 +170,7 @@ func (s *MergeService) promotedSourceFacts(
 		changes:   make([]sourcefeed.Change, 0, len(ordered)),
 		documents: documents,
 	}
+	identities := make([]string, 0, len(ordered))
 	for _, raw := range ordered {
 		target, ok := targets[raw]
 		if !ok || target.abs == "" {
@@ -213,8 +216,8 @@ func (s *MergeService) promotedSourceFacts(
 				Deleted: op == api.SourceChangeOpDelete,
 			})
 		}
-		if s.SourceLedger != nil {
-			if resolver := s.SourceHistory; resolver != nil {
+		if recordSource {
+			if resolver := history; resolver != nil {
 				// The record points at merged bytes while retaining worker attribution.
 				version, found, err := resolver.JobVersionForPath(
 					ctx, projectID, task.ID, target.rootID, target.relPath,
@@ -234,7 +237,9 @@ func (s *MergeService) promotedSourceFacts(
 			}
 		}
 		facts.changes = append(facts.changes, promotedChange(record, workspaceID, target.abs))
+		identities = append(identities, record.FileID)
 	}
+	facts.changes = joinMovedFiles(facts.changes, identities)
 	return facts, nil
 }
 
@@ -242,11 +247,39 @@ func (s *MergeService) promotedSourceFacts(
 func promotedChange(record sourceledger.RecordInput, workspaceID, abs string) sourcefeed.Change {
 	return sourcefeed.Change{
 		ProjectID: record.ProjectID, WorkspaceID: workspaceID, RootID: record.RootID, Path: record.Path,
-		WorkspaceKind: api.SourceWorkspaceKindProject,
-		Op:            record.Op, Origin: record.Origin,
+		WorkspaceKind: api.SourceWorkspaceKindProject, BranchID: record.BranchID,
+		Op: record.Op, Origin: record.Origin,
 		SessionID: record.SessionID, JobID: record.JobID, Turn: record.Turn, ToolCallID: record.ToolCallID,
 		AfterSHA256: record.AfterSHA256, AbsPath: abs,
 	}
+}
+
+// joinMovedFiles announces the deletion and the creation of one file as its
+// move. fileIDs names the file of each change.
+func joinMovedFiles(changes []sourcefeed.Change, fileIDs []string) []sourcefeed.Change {
+	left := map[string]int{}
+	for i, change := range changes {
+		if change.Op == api.SourceChangeOpDelete && fileIDs[i] != "" {
+			left[fileIDs[i]] = i
+		}
+	}
+	joined := map[int]bool{}
+	for i := range changes {
+		from, moved := left[fileIDs[i]]
+		if !moved || changes[i].Op != api.SourceChangeOpCreate {
+			continue
+		}
+		changes[i].Op = api.SourceChangeOpRename
+		changes[i].FromRootID, changes[i].FromPath, changes[i].FromAbsPath = changes[from].RootID, changes[from].Path, changes[from].AbsPath
+		joined[from] = true
+	}
+	out := changes[:0]
+	for i, change := range changes {
+		if !joined[i] {
+			out = append(out, change)
+		}
+	}
+	return out
 }
 
 // Text snapshots require retained, decodable bytes.

@@ -44,6 +44,15 @@ func OverlayMergePlanFromSnapshot(snap api.BoardSnapshot) *api.OverlayMergePlan 
 	return raw
 }
 
+// OverlayMergePlanUnread reports that the board could not read the overlay merge plan.
+func OverlayMergePlanUnread(snap api.BoardSnapshot) bool {
+	if snap.Workers == nil {
+		return false
+	}
+	unread, _ := (*snap.Workers)["overlay_merge_plan_unread"].(bool)
+	return unread
+}
+
 // EnrichSnapshotPromotePaths attaches cached promote path_status rows to a board snapshot.
 func EnrichSnapshotPromotePaths(snap *api.BoardSnapshot, rows []api.WorkerPromoteJobPathStatus) {
 	if snap == nil || len(rows) == 0 {
@@ -63,7 +72,27 @@ func EnrichSnapshotOverlayMergePlan(snap *api.BoardSnapshot, plan *api.OverlayMe
 	if snap.Workers == nil {
 		snap.Workers = &api.BoardWorkersSlice{}
 	}
+	delete(*snap.Workers, "overlay_merge_plan_unread")
 	(*snap.Workers)["overlay_merge_plan"] = plan
+}
+
+// EnrichSnapshotOverlayMergePlanUnread records whether the board failed to read
+// the session overlay merge plan, distinguishing unreadable state from no plan.
+func EnrichSnapshotOverlayMergePlanUnread(snap *api.BoardSnapshot, unread bool) {
+	if snap == nil {
+		return
+	}
+	if !unread {
+		if snap.Workers != nil {
+			delete(*snap.Workers, "overlay_merge_plan_unread")
+		}
+		return
+	}
+	if snap.Workers == nil {
+		snap.Workers = &api.BoardWorkersSlice{}
+	}
+	delete(*snap.Workers, "overlay_merge_plan")
+	(*snap.Workers)["overlay_merge_plan_unread"] = true
 }
 
 // EnrichSnapshotOverlay attaches cached promote path rows and overlay merge plan to a board snapshot.
@@ -84,8 +113,11 @@ func EnrichSnapshotOverlay(
 		tasks := WorkerTasksFromSnapshot(*snap)
 		plan, err := planFn(ctx, sessionID, tasks)
 		if err != nil {
+			slog.WarnContext(ctx, "board: overlay merge plan unread", "session_id", sessionID, "error", err)
+			EnrichSnapshotOverlayMergePlanUnread(snap, true)
 			return err
 		}
+		EnrichSnapshotOverlayMergePlanUnread(snap, false)
 		EnrichSnapshotOverlayMergePlan(snap, plan)
 	}
 	return nil
