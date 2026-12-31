@@ -185,6 +185,9 @@ describe("connection invalidation", () => {
     const event = (area: SettingsArea) =>
       invalidation.settingsEvent(appStore, { area } as Parameters<ConnectionInvalidation["settingsEvent"]>[1]);
 
+    event("review");
+    expect(appStore.state.reviewSettingsRevision).toBe(1);
+
     event("approvals");
     expect(mocks.invalidateApprovalGrantsCache).toHaveBeenCalledTimes(1);
     expect(appStore.state.approvalsRevision).toBe(1);

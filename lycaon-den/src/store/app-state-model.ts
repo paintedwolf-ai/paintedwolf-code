@@ -180,6 +180,7 @@ export interface AppState {
   modelPolicyRevision: number;
   /** Bumped on project-trust settings SSE so trust readers refetch. */
   projectTrustRevision: number;
+  reviewSettingsRevision: number;
 }
 
 export type AppStoreActions = {
@@ -311,6 +312,7 @@ export type AppStoreActions = {
   bumpApprovalsRevision: () => void;
   bumpModelPolicyRevision: () => void;
   bumpProjectTrustRevision: () => void;
+  bumpReviewSettingsRevision: () => void;
   setCoordinatorRunContext: (sessionId: string, epoch: number, ctx?: CoordinatorRunContext) => void;
   setSessionTitle: (sessionId: string, title: string) => void;
   markSessionArchived: (sessionId: string, archived: boolean) => void;

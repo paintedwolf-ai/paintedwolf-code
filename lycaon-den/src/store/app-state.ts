@@ -86,6 +86,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   approvalsRevision: 0,
   modelPolicyRevision: 0,
   projectTrustRevision: 0,
+  reviewSettingsRevision: 0,
 };
 
 function replaceTranscriptMessages(
@@ -686,6 +687,9 @@ export function createAppStore(
     },
     bumpProjectTrustRevision() {
       setState((draft) => { draft.projectTrustRevision++; });
+    },
+    bumpReviewSettingsRevision() {
+      setState((draft) => { draft.reviewSettingsRevision++; });
     },
     setCoordinatorRunContext(sessionId, epoch, ctx) {
       setState((draft) => {

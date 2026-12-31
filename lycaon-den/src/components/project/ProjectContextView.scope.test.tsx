@@ -442,6 +442,21 @@ describe("project-config settings scope resolution", () => {
     expect(h.storedPolicies["proj-b"]!.coordinator?.model).toBe("llama3.1");
   });
 
+  it("shows a change another window made to the open project, with no chat open", async () => {
+    const h = makeHarness();
+    h.shell.commitStageScope({ projectId: "proj-a", sessionId: "sess-a" });
+    const view = mountProjectConfigStage(h, "proj-a", "edit-review", () => undefined);
+    const path = async () => (await view.findByTestId("edit-review-path-0") as HTMLInputElement).value;
+    expect(await path()).toBe("a-only/**");
+
+    const review = { ...h.storedReviews["proj-a"]!, owned_review_paths: [{ path: "elsewhere/**", tool: "" }], review_paths: [{ path: "elsewhere/**", tool: "" }] };
+    h.storedReviews["proj-a"] = review;
+    h.appStore.actions.bumpReviewSettingsRevision();
+    await waitFor(async () => expect(await path()).toBe("elsewhere/**"));
+    expect(h.reviewGetTargets.every((id) => id === "proj-a")).toBe(true);
+    expect(h.reviewPatchTargets).toEqual([]);
+  });
+
   it("preserves explicit global scope without leaking a registered project id", async () => {
     const h = makeHarness();
     const settingsStore = createSettingsStore({ ...INITIAL_SETTINGS_STATE });
