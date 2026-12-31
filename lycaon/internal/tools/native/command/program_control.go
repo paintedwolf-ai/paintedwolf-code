@@ -95,7 +95,7 @@ func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request command
 	if err != nil {
 		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
-	return d.invokeHost(ctx, request, streams, false, nil, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return d.invokeHost(ctx, request, streams, false, toolcontract.CommandPaths{}, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return body(ctx, streams)
 	})
 }
@@ -113,14 +113,17 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	if prepared.Mode != "" {
 		request.EffectMode = prepared.Mode
 	}
-	var reads []string
+	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
+	var paths toolcontract.CommandPaths
 	for _, target := range prepared.Review.PathTargets {
-		if !target.Write {
-			reads = append(reads, target.Path)
+		if target.Write {
+			paths.Writes = append(paths.Writes, target.Path)
+		} else {
+			paths.Reads = append(paths.Reads, target.Path)
 		}
 	}
-	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, reads, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-		if len(reads) > 0 {
+	return d.invokeHost(ctx, request, streams, prepared.LaunchesConfined, paths, func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		if len(paths.Reads) > 0 || len(paths.Writes) > 0 {
 			frame, err := d.paths.Rebind(ctx, tc)
 			if err != nil {
 				return ownerFailure(err), err
@@ -158,7 +161,7 @@ func (d *ProgramDispatcher) bindHostStage(ctx context.Context, definition toolco
 	return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 }
 
-func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
+func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, paths toolcontract.CommandPaths, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
 		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued"))
@@ -175,8 +178,9 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
 	inputs, inputFiles := reviewableInputs(ctx, d.paths, definition.ReadOnlyFacts().Contract, request)
 	request.ReviewedInputs = inputs
-	if len(exactReads) > 0 || len(inputFiles) > 0 {
-		(toolcontract.CommandPaths{Reads: exactReads, Inputs: inputFiles}).Put(arguments)
+	paths.Inputs = append(paths.Inputs, inputFiles...)
+	if len(paths.Reads) > 0 || len(paths.Writes) > 0 || len(paths.Inputs) > 0 {
+		paths.Put(arguments)
 	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)

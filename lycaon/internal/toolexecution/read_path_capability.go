@@ -109,7 +109,11 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 		if err != nil {
 			return nil, err
 		}
-		return append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...), nil
+		approvedAccess := append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...)
+		if canonical := fspath.CanonicalPath(read.Path); canonical != "" {
+			approvedAccess = append(approvedAccess, pathgrant.Path{Path: canonical, Access: pathgrant.AccessRead})
+		}
+		return approvedAccess, nil
 	}
 }
 
@@ -143,6 +147,10 @@ func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, ex
 	result, err := e.evaluateFileRead(ctx, *tc, action)
 	if err != nil || result == nil {
 		return action, nil, err
+	}
+	if !target.Write && result.Decision != nil && result.Decision.File == nil &&
+		!slices.ContainsFunc(result.MatchedRules, func(m hitl.ApprovalRuleMatch) bool { return m.Category == "path" }) {
+		action.Invocation.OnlyReads = true
 	}
 	if hitl.CurrentActionReviewCovers(action, result) {
 		covered := *result

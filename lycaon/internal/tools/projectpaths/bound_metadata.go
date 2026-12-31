@@ -150,7 +150,12 @@ func (d *BoundDir) Child(name string) (BoundPath, error) {
 func (d *BoundDir) VisibleChild(name string) bool {
 	if strings.Contains(d.dir.Resolved.Abs, settingsoverlay.DirName()) || name == settingsoverlay.DirName() || name == settingsoverlay.RecoveryDirName {
 		child := d.dir.Resolved.Abs + string(filepath.Separator) + name
-		return !settingsoverlay.HasRecoverySegment(child) && !settingsoverlay.IsRecoveryOnlyDir(child)
+		if settingsoverlay.HasRecoverySegment(child) || settingsoverlay.IsRecoveryOnlyDir(child) {
+			return false
+		}
+	}
+	if d.dir.leftOut != nil && d.dir.leftOut.Leave(filepath.Join(d.dir.Resolved.Abs, name)) {
+		return false
 	}
 	return true
 }

@@ -29,6 +29,14 @@ func folderReads(t *testing.T) []pathTemplate {
 	t.Helper()
 	var reads []pathTemplate
 	for _, template := range pathTemplates() {
+		// Mutating templates run on their own copies in coveredCall.run.
+		// A commit or a stash here would change later reads.
+		switch template.covers {
+		case "code_rewrite":
+			template.args["dry_run"] = true
+		case "mkdir", "extract_archive", "git_commit", "git_checkout", "git_merge", "git_restore", "git_stash":
+			continue
+		}
 		if template.usesDir() {
 			reads = append(reads, template)
 		}

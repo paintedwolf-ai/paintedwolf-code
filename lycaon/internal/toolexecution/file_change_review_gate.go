@@ -245,8 +245,14 @@ func (e *Boundary) fileReadReview(ctx context.Context, tool string, args map[str
 		var files []string
 		var places []projectroot.FilePlaces
 		for _, path := range paths {
+			canonical := fspath.CanonicalPath(path)
+			if slices.ContainsFunc(approved, func(grant pathgrant.Path) bool {
+				return grant.Access == pathgrant.AccessRead && grant.Covers(canonical, false)
+			}) {
+				continue
+			}
 			own := placesOfRead(path, placer().Of)
-			file := hitl.FoundFile{Path: fspath.CanonicalPath(path), Named: path, Places: own}
+			file := hitl.FoundFile{Path: canonical, Named: path, Places: own}
 			if held, _ := holds.Of(file); held.Rule != "" && !slices.Contains(files, path) {
 				files, places = append(files, path), append(places, own)
 			}
