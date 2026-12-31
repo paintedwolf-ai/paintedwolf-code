@@ -144,10 +144,5 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 			errs = append(errs, jobErr)
 		}
 	}
-	if r.Queue.Branches != nil {
-		if amendErr := r.Queue.Branches.ReconcileWorkspaceChangeReports(ctx); amendErr != nil {
-			errs = append(errs, amendErr)
-		}
-	}
 	return removed, errors.Join(errs...)
 }
