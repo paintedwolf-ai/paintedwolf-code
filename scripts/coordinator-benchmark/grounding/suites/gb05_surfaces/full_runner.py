@@ -31,7 +31,7 @@ from grounding.inprocess_driver import (
 )
 from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import IsolatedSidecarProcess
-from grounding.sidecar_results import evaluate_run_result, select_validated_values
+from grounding.sidecar_results import evaluate_run_result, select_validated_values, split_unavailable
 from grounding.suites.gb05_surfaces.catalog import (
     ALL_GB05_SLOTS,
     GB05_FAMILY_IDS,
@@ -418,11 +418,13 @@ def run_gb05_full(
         )
 
     passed_count = sum(1 for r in slot_results if r.passed)
+    not_observable_slots, unavailable_slots = split_unavailable(unavailable_slots, SLOTS_BY_SELECTOR)
     passed, _ = evaluate_run_result(
         slot_count=len(slot_results),
         passed_count=passed_count,
         divergence_count=len(divergences),
         unavailable_count=len(unavailable_slots),
+        not_observable_count=len(not_observable_slots),
         wording_invariance_failures=len(wording_invariance_failures),
         inprocess=inprocess_report,
     )
@@ -438,6 +440,8 @@ def run_gb05_full(
         "run_manifest": manifest.to_dict(),
         "slot_count": len(slot_results),
         "passed_count": passed_count,
+        "not_observable_count": len(not_observable_slots),
+        "not_observable_slots": not_observable_slots,
         "unavailable_count": len(unavailable_slots),
         "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
@@ -529,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
                 "shards": summary["shards"],
                 "slot_count": summary["slot_count"],
                 "passed_count": summary["passed_count"],
+                "not_observable_count": summary.get("not_observable_count", 0),
                 "unavailable_count": summary["unavailable_count"],
                 "divergence_count": summary["divergence_count"],
                 "wording_invariance_failures": len(summary["wording_invariance_failures"]),
@@ -545,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
         passed_count=int(summary.get("passed_count", 0)),
         divergence_count=int(summary.get("divergence_count", 0)),
         unavailable_count=int(summary.get("unavailable_count", 0)),
+        not_observable_count=int(summary.get("not_observable_count", 0)),
         wording_invariance_failures=len(summary.get("wording_invariance_failures") or ()),
         inprocess=summary.get("inprocess"),
     )

@@ -41,6 +41,7 @@ class GB03SlotSpec:
     contract_refs: tuple[str, ...] = ()
     finding_refs: tuple[str, ...] = ()
     alias_selectors: tuple[str, ...] = ()
+    observable: bool = True  # False: this sidecar runner can never produce the observation
 
     def __post_init__(self) -> None:
         if self.family_id not in GB03_FIXED_FAMILY_IDS:
@@ -196,6 +197,7 @@ V01_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V01-11-web-scan-survey-surface-kinds",
         family_id="V01",
         lane="sidecar",
+        observable=False,
         title="Web, scanner, survey, and surface tools mint kind, URL, artifact, and trust",
         assertion=(
             "Admitted web#1 (untrusted + URL), scan#1, survey#1, render#1, page#1, and "
@@ -507,6 +509,7 @@ V05_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V05-04-source-change-excluded-from-recall",
         family_id="V05",
         lane="sidecar",
+        observable=False,
         title="source_change# brief row is excluded from recall and line/excerpt proof",
         assertion=(
             "source_change#1 is unavailable to recall (is_recallable=False), creates no "
@@ -545,6 +548,7 @@ V06_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V06-02-coordinator-dispatched-worker-a-namespaced",
         family_id="V06",
         lane="sidecar",
+        observable=False,
         title="Coordinator cites dispatched worker-a observation with leg namespace",
         assertion=(
             "Coordinator resolves [worker-a:read#1:2] against dispatched child session "
@@ -556,6 +560,7 @@ V06_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V06-03-coordinator-two-workers-leg-namespaced-union",
         family_id="V06",
         lane="sidecar",
+        observable=False,
         title="Coordinator leg-namespaced union spans coordinator plus two dispatched workers",
         assertion=(
             "Coordinator permitted_union_handles includes own read#1 plus worker-a:read#1 "
@@ -567,6 +572,7 @@ V06_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V06-04-worker-read-not-parent-first-hand",
         family_id="V06",
         lane="sidecar",
+        observable=False,
         title="Worker read is never parent coordinator's first-hand read",
         assertion=(
             "Coordinator citing worker-a's read#1 without the worker-a: leg namespace "
@@ -578,6 +584,7 @@ V06_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V06-05-worker-cannot-cite-sibling-worker",
         family_id="V06",
         lane="sidecar",
+        observable=False,
         title="Worker A cannot cite sibling Worker B observations",
         assertion=(
             "Worker A citing [worker-b:read#1:2] is refused as unverifiable (wrong_leg)."
@@ -588,6 +595,7 @@ V06_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V06-06-worker-cannot-borrow-parent-evidence",
         family_id="V06",
         lane="sidecar",
+        observable=False,
         title="Worker cannot borrow parent coordinator's read or URL evidence",
         assertion=(
             "Worker A citing parent coordinator's read#1 or parent's observed URL is "
@@ -621,6 +629,7 @@ V06_SLOTS: tuple[GB03SlotSpec, ...] = (
         selector="V06-09-worker-round-boundary-cited-results",
         family_id="V06",
         lane="sidecar",
+        observable=False,
         title="Worker round boundary separates current source from cited_results",
         assertion=(
             "In worker round-2, round-1 read#1 is refused as prior_round_source_evidence "

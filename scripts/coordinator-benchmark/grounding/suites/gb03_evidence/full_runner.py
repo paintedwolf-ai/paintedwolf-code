@@ -26,10 +26,11 @@ import pathlib
 import sys
 from typing import Any, Callable
 from grounding.sidecar_driver import IsolatedSidecarProcess
-from grounding.sidecar_results import evaluate_run_result
+from grounding.sidecar_results import evaluate_run_result, split_unavailable
 from grounding.suites.gb03_evidence.catalog import (
     GB03_FAMILY_IDS,
     GB03_FIXED_SLOTS,
+    SLOTS_BY_SELECTOR,
     V02_GENERATED_SPEC,
 )
 from .sidecar_support import (
@@ -336,14 +337,17 @@ def run_gb03_full_sidecar(
                 divergences.append(div)
 
     per_family: dict[str, dict[str, int]] = {}
-    unavailable_slots: list[str] = []
+    not_observable, unavailable = split_unavailable(
+        [rep for rep in slots_report if rep.get("status") == "unavailable"], SLOTS_BY_SELECTOR,
+    )
+    not_observable_slots = [str(rep["selector"]) for rep in not_observable]
+    unavailable_slots = [str(rep["selector"]) for rep in unavailable]
     for rep in slots_report:
         fam = str(rep["family_id"])
-        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "unavailable": 0, "divergences": 0})
+        bucket = per_family.setdefault(fam, {"executed": 0, "passed": 0, "not_observable": 0, "unavailable": 0, "divergences": 0})
         bucket["executed"] += 1
         if rep.get("status") == "unavailable":
-            bucket["unavailable"] += 1
-            unavailable_slots.append(str(rep["selector"]))
+            bucket["not_observable" if rep["selector"] in not_observable_slots else "unavailable"] += 1
         elif rep.get("passed"):
             bucket["passed"] += 1
         else:
@@ -368,13 +372,15 @@ def run_gb03_full_sidecar(
         "run_manifest": manifest.to_dict(),
         "executed_slots": len(slots_report),
         "passed_slots": sum(1 for r in slots_report if r.get("passed")),
+        "not_observable_count": len(not_observable_slots),
+        "not_observable_slots": not_observable_slots,
         "unavailable_count": len(unavailable_slots),
         "unavailable_slots": unavailable_slots,
         "divergence_count": len(divergences),
         "per_family": per_family,
         "slots": slots_report,
         "divergences": divergences,
-        "observed": (len(slots_report) - len(unavailable_slots)) > 0,
+        "observed": len(slots_report) > len(not_observable_slots) + len(unavailable_slots),
     }
     summary["passed"], _ = _run_result(summary)
     (out_dir / "gb03-sidecar-summary.json").write_text(
@@ -389,6 +395,7 @@ def _run_result(summary: dict[str, Any]) -> tuple[bool, int]:
         passed_count=int(summary["passed_slots"]),
         divergence_count=int(summary["divergence_count"]),
         unavailable_count=int(summary["unavailable_count"]),
+        not_observable_count=int(summary["not_observable_count"]),
     )
 
 

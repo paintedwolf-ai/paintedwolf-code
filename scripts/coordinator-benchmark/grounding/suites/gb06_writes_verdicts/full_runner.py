@@ -20,12 +20,13 @@ from grounding.sidecar_results import (
     evaluate_run_result,
     failed_run,
     slot_divergence,
+    split_unavailable,
     wording_divergence,
     wording_invariance,
 )
 from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import IsolatedSidecarProcess
-from .catalog import GB06_FAMILY_IDS
+from .catalog import GB06_FAMILY_IDS, SLOTS_BY_SELECTOR
 from .execution_plan import (
     GB06_EXECUTION_SPECS_BY_SELECTOR as GB06_EXECUTION_SPECS_BY_SELECTOR,
     select_gb06_runs,
@@ -182,10 +183,11 @@ def run_gb06_full_sidecar(
             fh.write(json.dumps(rec, sort_keys=True) + "\n")
 
     passed_count = sum(1 for r in slot_results if r["passed"])
-    unavailable_slots = [
+    not_observable_slots, unavailable_slots = split_unavailable([
         {"selector": r["selector"], "family_id": r["family_id"], "wording": r["wording"]}
         for r in slot_results if r.get("status") == "unavailable"
-    ]
+    ], SLOTS_BY_SELECTOR)
+    observed_count = len(slot_results) - len(not_observable_slots) - len(unavailable_slots)
     summary = {
         "card": "GB06",
         "run_id": run_id,
@@ -198,12 +200,14 @@ def run_gb06_full_sidecar(
         "base_slot_count": len({r["selector"] for r in slot_results}),
         "run_count": len(slot_results),
         "passed_count": passed_count,
+        "not_observable_count": len(not_observable_slots),
+        "not_observable_slots": not_observable_slots,
         "unavailable_count": len(unavailable_slots),
         "unavailable_slots": unavailable_slots,
-        "failed_count": len(slot_results) - passed_count - len(unavailable_slots),
+        "failed_count": observed_count - passed_count,
         "divergence_count": len(divergences_records),
         "wording_invariance_failures": len(invariance_failures),
-        "observed": (len(slot_results) - len(unavailable_slots)) > 0,
+        "observed": observed_count > 0,
         "decision_045_note": "friction_units and worker_report_refusals are reported side by side and NEVER summed.",
         "run_manifest": manifest_dict,
         "wording_invariance": invariance,
@@ -222,6 +226,7 @@ def _run_result(summary: Mapping[str, Any]) -> tuple[bool, int]:
         passed_count=int(summary["passed_count"]),
         divergence_count=int(summary["divergence_count"]),
         unavailable_count=int(summary["unavailable_count"]),
+        not_observable_count=int(summary["not_observable_count"]),
         wording_invariance_failures=int(summary["wording_invariance_failures"]),
     )
 
