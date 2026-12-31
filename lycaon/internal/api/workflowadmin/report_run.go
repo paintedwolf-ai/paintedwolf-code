@@ -82,7 +82,12 @@ func (s *Reports) BuildRunReportInput(ctx context.Context, runID string) (report
 	verdicts, channels, verdictURLs := projectVerdicts(phaseVerdicts)
 	cites := append(closeoutCitations(completion.Grounding), verdictCitations(verdicts, channels)...)
 	evidenceRows, evidenceTotal := evidenceFromGrounding(completion.Grounding, cites)
-	inRun := func(m wire.Message) bool { return strings.TrimSpace(m.WorkflowRunID) == run.ID }
+	var workers []wire.WorkerTask
+	if s.Tasks != nil {
+		if workers, err = s.Tasks.ListByWorkflowRunID(ctx, run.ID); err != nil {
+			return report.ReportInput{}, false, err
+		}
+	}
 	completedAt, err := reportCompletedAt(run)
 	if err != nil {
 		return report.ReportInput{}, false, err
@@ -99,7 +104,7 @@ func (s *Reports) BuildRunReportInput(ctx context.Context, runID string) (report
 			StartedAt:   reportStartedAt(run),
 			CompletedAt: completedAt,
 			Workflow:    &report.ReportWorkflow{ID: strings.TrimSpace(run.WorkflowID), Version: strings.TrimSpace(run.WorkflowVersion)},
-			Workforce:   workforceFor(sess, msgs, inRun),
+			Workforce:   workforceFor(sess, workers),
 			Summary:     reportSummary(completion),
 		},
 		Synthesis:        completion.Content,
@@ -296,22 +301,23 @@ func lastRunCompletionReport(msgs []wire.Message, runID string) *wire.Message {
 }
 
 // workforceFor states what produced the work: the session's model, and the
-// worker legs that ran, counted by agent type in first-seen order.
-func workforceFor(sess *wire.Session, msgs []wire.Message, inRun func(wire.Message) bool) *report.ReportWorkforce {
+// worker legs that ran, counted by agent type in first-seen order. A leg counts
+// once however often it was attempted, and not at all if no worker started it.
+func workforceFor(sess *wire.Session, tasks []wire.WorkerTask) *report.ReportWorkforce {
 	out := &report.ReportWorkforce{}
 	if sess != nil {
 		out.Provider = strings.TrimSpace(sess.ProviderID)
 		out.Model = strings.TrimSpace(sess.Model)
 	}
 	at := map[string]int{}
-	for _, msg := range msgs {
-		if msg.WorkerSummary == nil || (inRun != nil && !inRun(msg)) {
+	counted := map[string]bool{}
+	for _, task := range tasks {
+		agent, leg := strings.TrimSpace(task.AgentType), runstate.TaskLegKey(task)
+		// Every claim raises Attempt; a resumed worker's start time is cleared.
+		if agent == "" || task.Attempt == 0 || counted[leg] {
 			continue
 		}
-		agent := strings.TrimSpace(msg.WorkerSummary.AgentType)
-		if agent == "" {
-			continue
-		}
+		counted[leg] = true
 		i, ok := at[agent]
 		if !ok {
 			i = len(out.Agents)
