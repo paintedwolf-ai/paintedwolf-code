@@ -33,8 +33,8 @@ func checkDurationTitleAssociation(t *testing.T, label string, kind hitl.Approva
 		t.Fatalf("%s: title %q not in frozen set", label, title)
 	}
 	if kind == hitl.ApprovalOptionQuiet {
-		if rung != hitl.ApprovalRungChat || scope != hitl.ApprovalGrantScopeChat || title != hitl.TitleQuietForThisChat {
-			t.Fatalf("%s: quiet option = (rung=%q scope=%q title=%q), want chat quiet title", label, rung, scope, title)
+		if rung != hitl.ApprovalRungChat || title != hitl.TitleQuietForThisChat {
+			t.Fatalf("%s: quiet option = (rung=%q title=%q), want chat quiet title", label, rung, title)
 		}
 		return
 	}
@@ -174,6 +174,14 @@ func TestPlanOptionTitlesAreFrozen(t *testing.T) {
 	}
 	for _, opt := range quiet {
 		checkDurationTitleAssociation(t, "quiet", opt.Kind, opt.Rung, opt.Scope, opt.Title, 0)
+		if len(opt.Authority) == 0 {
+			t.Fatalf("quiet: option %q has no authority entries", opt.ID)
+		}
+		for _, delta := range opt.Authority {
+			if delta.Kind != hitl.AuthorityAskQuiet || delta.ChatSessionID != "sess-titles" {
+				t.Fatalf("quiet: option %q authority = %+v, want AuthorityAskQuiet for sess-titles", opt.ID, delta)
+			}
+		}
 	}
 
 	pathPlan, err := hitl.PathAccessPlan(
