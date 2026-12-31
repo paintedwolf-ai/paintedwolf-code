@@ -88,7 +88,6 @@ var (
 	KeyCanCapturePage                           = NewFactKey[bool]("paintedwolf.can_capture_page", oarcore.TypeBool)
 	KeyCanCommand                               = NewFactKey[bool]("paintedwolf.can_command", oarcore.TypeBool)
 	KeyCanCommandOutput                         = NewFactKey[bool]("paintedwolf.can_command_output", oarcore.TypeBool)
-	KeyCanCommandStop                           = NewFactKey[bool]("paintedwolf.can_command_stop", oarcore.TypeBool)
 	KeyCanCompleteLeg                           = NewFactKey[bool]("paintedwolf.can_complete_leg", oarcore.TypeBool)
 	KeyCanEdit                                  = NewFactKey[bool]("paintedwolf.can_edit", oarcore.TypeBool)
 	KeyCanFetchURL                              = NewFactKey[bool]("paintedwolf.can_fetch_url", oarcore.TypeBool)
@@ -141,8 +140,11 @@ var (
 	KeyChildSessionID                           = NewFactKey[string]("paintedwolf.child_session_id", oarcore.TypeString)
 	KeyChmodAllowedModes                        = NewFactKey[[]string]("paintedwolf.chmod_allowed_modes", oarcore.TypeListString)
 	KeyCitationFile                             = NewFactKey[string]("paintedwolf.citation_file", oarcore.TypeString)
+	KeyCitationUncreditedColumns                = NewFactKey[[]string]("paintedwolf.citation_uncredited_columns", oarcore.TypeListString)
+	KeyCitationUncreditedDatabase               = NewFactKey[string]("paintedwolf.citation_uncredited_database", oarcore.TypeString)
 	KeyCitationUncreditedQuery                  = NewFactKey[string]("paintedwolf.citation_uncredited_query", oarcore.TypeString)
 	KeyCitationUncreditedReason                 = NewFactKey[string]("paintedwolf.citation_uncredited_reason", oarcore.TypeString)
+	KeyCitationUncreditedRelation               = NewFactKey[string]("paintedwolf.citation_uncredited_relation", oarcore.TypeString)
 	KeyCitationUnverifiable                     = NewFactKey[bool]("paintedwolf.citation_unverifiable", oarcore.TypeBool)
 	KeyCitedHandleRanges                        = NewFactKey[string]("paintedwolf.cited_handle_ranges", oarcore.TypeString)
 	KeyClaimsCompletion                         = NewFactKey[bool]("paintedwolf.claims_completion", oarcore.TypeBool)
@@ -218,8 +220,10 @@ var (
 	KeyCredentialLongestRun                     = NewFactKey[int64]("paintedwolf.credential_longest_run", oarcore.TypeInt)
 	KeyCredentialRunClasses                     = NewFactKey[int64]("paintedwolf.credential_run_classes", oarcore.TypeInt)
 	KeyCwd                                      = NewFactKey[string]("paintedwolf.cwd", oarcore.TypeString)
+	KeyDatabaseAllowedValues                    = NewFactKey[[]string]("paintedwolf.database_allowed_values", oarcore.TypeListString)
 	KeyDatabaseCallsLimit                       = NewFactKey[int64]("paintedwolf.database_calls_limit", oarcore.TypeInt)
 	KeyDatabaseCallsNeeded                      = NewFactKey[int64]("paintedwolf.database_calls_needed", oarcore.TypeInt)
+	KeyDatabaseColumn                           = NewFactKey[string]("paintedwolf.database_column", oarcore.TypeString)
 	KeyDatabaseCommits                          = NewFactKey[int64]("paintedwolf.database_commits", oarcore.TypeInt)
 	KeyDatabaseConflict                         = NewFactKey[bool]("paintedwolf.database_conflict", oarcore.TypeBool)
 	KeyDatabaseCopy                             = NewFactKey[bool]("paintedwolf.database_copy", oarcore.TypeBool)
@@ -229,7 +233,9 @@ var (
 	KeyDatabaseFilesTotal                       = NewFactKey[int64]("paintedwolf.database_files_total", oarcore.TypeInt)
 	KeyDatabaseGeneration                       = NewFactKey[int64]("paintedwolf.database_generation", oarcore.TypeInt)
 	KeyDatabaseLaunch                           = NewFactKey[bool]("paintedwolf.database_launch", oarcore.TypeBool)
+	KeyDatabaseLimitFilters                     = NewFactKey[[]string]("paintedwolf.database_limit_filters", oarcore.TypeListString)
 	KeyDatabaseLimitInstructions                = NewFactKey[int64]("paintedwolf.database_limit_instructions", oarcore.TypeInt)
+	KeyDatabaseLimitRelation                    = NewFactKey[string]("paintedwolf.database_limit_relation", oarcore.TypeString)
 	KeyDatabaseLimitSeconds                     = NewFactKey[int64]("paintedwolf.database_limit_seconds", oarcore.TypeInt)
 	KeyDatabaseLimitedFiles                     = NewFactKey[int64]("paintedwolf.database_limited_files", oarcore.TypeInt)
 	KeyDatabaseLimitedPrefix                    = NewFactKey[bool]("paintedwolf.database_limited_prefix", oarcore.TypeBool)
@@ -678,6 +684,8 @@ var (
 	KeyReceivingToolSummarize                   = NewFactKey[bool]("paintedwolf.receiving_tool_summarize", oarcore.TypeBool)
 	KeyRecordsExample                           = NewFactKey[string]("paintedwolf.records_example", oarcore.TypeString)
 	KeyRecordsKind                              = NewFactKey[string]("paintedwolf.records_kind", oarcore.TypeString)
+	KeyRecordsOnlyCoordinator                   = NewFactKey[bool]("paintedwolf.records_only_coordinator", oarcore.TypeBool)
+	KeyRecordsOnlyReviewer                      = NewFactKey[bool]("paintedwolf.records_only_reviewer", oarcore.TypeBool)
 	KeyRecordsRead                              = NewFactKey[[]string]("paintedwolf.records_read", oarcore.TypeListString)
 	KeyRecordsReader                            = NewFactKey[string]("paintedwolf.records_reader", oarcore.TypeString)
 	KeyRecordsRequired                          = NewFactKey[string]("paintedwolf.records_required", oarcore.TypeString)
@@ -1008,7 +1016,6 @@ var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_capture_page":     KeyCanCapturePage,
 	"can_command":          KeyCanCommand,
 	"can_command_output":   KeyCanCommandOutput,
-	"can_command_stop":     KeyCanCommandStop,
 	"can_complete_leg":     KeyCanCompleteLeg,
 	"can_edit":             KeyCanEdit,
 	"can_fetch_url":        KeyCanFetchURL,

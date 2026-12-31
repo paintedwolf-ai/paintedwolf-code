@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -410,7 +411,7 @@ func TestRecordsFilterRequiredFacts(t *testing.T) {
 	contractcheck.FailErr(t, "recordrelations.Load failed", err)
 	for _, name := range catalog.Names() {
 		rel, _ := recordrelations.Lookup(string(name))
-		for _, q := range rel.Requires {
+		for _, q := range rel.Pins() {
 			seen++
 			cause := projectpaths.DatabaseStop(shell.RecordsFilterRequired, &shell.StatementError{Index: 2, Err: &recordrelations.FilterRequiredError{Relation: rel.Name, Column: q.Column}}, shell.Result{})
 			if cause.Code != policycode.CommandRecordsFilterRequired || cause.Data["database_relation"] != string(rel.Name) ||
@@ -470,7 +471,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 		id := fmt.Sprintf("w%d", i)
 		roots = append(roots, workspace.Root{ID: id, Label: id, Variable: id, Authority: "one", Visible: true})
 		if i < toolrejection.DatabaseVisibleCap {
-			wantRoots = append(wantRoots, workspace.QuotedOperand("db", id+".db"))
+			wantRoots = append(wantRoots, recordrelations.QuotedOperand("db", id+".db"))
 		}
 	}
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
@@ -498,7 +499,7 @@ func TestRecordsReadOnlyNarrowingDropsWritableRoots(t *testing.T) {
 	cmdReach := toolreach.Offered([]string{"command"}).WithSchemas(map[string]map[string]any{
 		"command": {"type": "object", "properties": map[string]any{"command": map[string]any{"type": "string"}}},
 	}).WithProgramTable(
-		toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
+		promptstest.DatabasePrograms(recordrelations.Reach{}, map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true, "session": true}}),
 	)
 
 	deliver := func(mode, profile string) string {

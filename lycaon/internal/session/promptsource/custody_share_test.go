@@ -50,7 +50,7 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	args := map[string]any{"url": "https://api.example.test/data", "response_path": "out/data.json"}
 	result := `{"status":200,"response_path":"out/data.json","written":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "http_request", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]
@@ -59,10 +59,10 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 		t.Fatalf("chat custody = %+v", got)
 	}
 
-	if err := m.shareCustodyWithChat(t.Context(), "chat", dir, "http_request", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "chat", dir, "http_request", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "read", map[string]any{"path": "a.go"}, "package a"); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "read", map[string]any{"path": "a.go"}, evidence.ToolOutput{Body: "package a"}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	if len(repo.committed["chat"]) != 1 {
@@ -89,7 +89,7 @@ func TestWorkerCustodyWithoutAddressIsSharedAsExternal(t *testing.T) {
 	args := map[string]any{"dest": "out/anon.json"}
 	result := `{"saved":true}`
 
-	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "fetch_url", args, result); err != nil {
+	if err := m.shareCustodyWithChat(t.Context(), "worker", dir, "fetch_url", args, evidence.ToolOutput{Body: result}, evidence.Origin{}); err != nil {
 		testutil.FailErr(t, "m.shareCustodyWithChat failed", err)
 	}
 	got := repo.committed["chat"]

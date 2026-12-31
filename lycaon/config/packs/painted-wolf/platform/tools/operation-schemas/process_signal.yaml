@@ -7,7 +7,7 @@ description: >-
   are not targets.
   TERM requests graceful termination; KILL can discard unsaved work. Delivered
   means the signal was accepted, not that exit was observed. Inspect the result
-  for each target. Use command_stop for command job handles.
+  for each target.
 path_arguments: []
 schema:
   type: object

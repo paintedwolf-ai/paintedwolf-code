@@ -86,6 +86,7 @@ type Approvals struct {
 	gateRepeat            toolapproval.GateRepeatLedger
 	consequence           toolapproval.ConsequenceDeriver
 	backgroundCommand     BackgroundCommandResolver
+	stoppedJobs           StoppedJobsResolver
 	contentReview         FileChangeContentReview
 }
 
@@ -137,9 +138,10 @@ type Capabilities struct {
 
 // ProcessAuthority reviews execution privilege and host process access.
 type ProcessAuthority struct {
-	Approvals *Approvals
-	Boundary  *Boundary
-	Secrets   *Secrets
+	Approvals    *Approvals
+	Boundary     *Boundary
+	Capabilities *Capabilities
+	Secrets      *Secrets
 }
 
 // Boundary owns the confinement request and path review.
@@ -212,6 +214,7 @@ func NewExecutor(policy platform.PolicyEngine, registry *tools.DefaultRegistry, 
 	executor.Process = process
 	process.Approvals = approvals
 	process.Boundary = boundary
+	process.Capabilities = capabilities
 	process.Secrets = secrets
 	executor.Approvals = approvals
 	approvals.Network = network

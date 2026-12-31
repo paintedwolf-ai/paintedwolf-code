@@ -65,7 +65,7 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 					}
 					contract, known := toolcontract.Lookup(tool)
 					canRequest := tc.capability != "" && known && slices.Contains(contract.CapabilityRequestFields(), tc.capability)
-					if state == "failed" && !canRequest && strings.Contains(out, "Fix:") {
+					if state == "failed" && !canRequest && strings.Contains(out, "capability_request.") {
 						t.Fatalf("unsupported or ungrounded request acquired a recipe: %s", out)
 					}
 					if canRequest && (!strings.Contains(out, "capability_request."+tc.capability) || !strings.Contains(out, "Preserve completed effects")) {
@@ -129,29 +129,20 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	for offered := 0; offered < 4; offered++ {
 		t.Run(fmt.Sprint(offered), func(t *testing.T) {
-			names := []string{"command"}
-			for _, control := range []struct {
-				name string
-				mask int
-			}{{"command_stop", 1}, {"command_output", 2}} {
-				if offered&control.mask != 0 {
-					names = append(names, control.name)
-				}
+			names, stops := []string{"command"}, offered&1 != 0
+			if offered&2 != 0 {
+				names = append(names, "command_output")
 			}
 			obs := confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
 			}}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
-			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names).WithPrograms(func(name string) bool { return stops && name == "kill" }))
+			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs, RunningCommand: "command-1"})
 			out += facts.HostNote
 			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
-				t.Fatalf("running refusal lost its dependency: %s", out)
+				t.Fatalf("missing read refusal: %s", out)
 			}
-			for _, control := range []string{"command_stop", "command_output"} {
-				if strings.Contains(out, control) != tools.ToolOffered(ctx, control) {
-					t.Errorf("control %s contradicts frozen offered schemas: %s", control, out)
-				}
-			}
+			assertJobControls(t, facts, tools.ToolOffered(ctx, "command_output"), stops)
 		})
 	}
 }
@@ -583,5 +574,63 @@ func TestSnapshotPendingRendersAllFileStates(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAfterToolDeliversEveryUnlistedValueAndWebPageObservation(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "fetch_url"}))
+	sess := &api.Session{ID: t.Name()}
+
+	raised := guidance.ToolResultFacts{}.
+		WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+			"database_relation":       "messages",
+			"database_column":         "kind",
+			"database_allowed_values": []string{"user", "assistant", "tool"},
+		}, nil).
+		WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+			"database_relation":       "messages",
+			"database_column":         "kind",
+			"database_allowed_values": []string{"user", "assistant", "tool"},
+		}, nil).
+		WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+			"database_relation":       "messages",
+			"database_column":         "role",
+			"database_allowed_values": []string{"user", "assistant", "system"},
+		}, nil)
+
+	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, raised)
+	if !facts.HasCode(policycode.RecordsValueUnknown) {
+		t.Fatalf("missing RECORDS_VALUE_UNKNOWN in facts: %v", facts.Codes)
+	}
+	if got := strings.Count(out, "Code: RECORDS_VALUE_UNKNOWN"); got != 2 {
+		t.Fatalf("expected 2 deduplicated RECORDS_VALUE_UNKNOWN notices, got %d:\n%s", got, out)
+	}
+	for _, want := range []string{
+		"`kind` in `messages`",
+		"Compare `kind` with one of these values: user, assistant, tool.",
+		"`role` in `messages`",
+		"Compare `role` with one of these values: user, assistant, system.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+
+	pages := guidance.ToolResultFacts{}.
+		WithFeedback(policycode.HttpRequestWebPage, map[string]any{
+			"host": "first.example.test", "bytes": "1200", "content_type": "text/html",
+		}, &api.FeedbackSubject{Kind: "host", ID: "first.example.test"}).
+		WithFeedback(policycode.HttpRequestWebPage, map[string]any{
+			"host": "second.example.test", "bytes": "2400", "content_type": "text/html",
+		}, &api.FeedbackSubject{Kind: "host", ID: "second.example.test"})
+	pageOut, pageFacts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, pages)
+	if !pageFacts.HasCode(policycode.HttpRequestWebPage) {
+		t.Fatalf("missing HTTP_REQUEST_WEB_PAGE in facts: %v", pageFacts.Codes)
+	}
+	for _, want := range []string{"first.example.test", "second.example.test"} {
+		if !strings.Contains(pageOut, want) {
+			t.Fatalf("web page output missing %q:\n%s", want, pageOut)
+		}
 	}
 }

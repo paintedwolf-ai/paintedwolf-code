@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -317,8 +316,41 @@ func TestTruncationIsStatedNotImplied(t *testing.T) {
 	if res.Facets != nil && res.Facets.Exhaustive {
 		t.Error("facets counted over a truncated generation are not exhaustive")
 	}
-	if res.NextAction == "" {
-		t.Error("a truncated answer must name how to narrow it")
+}
+
+// A search that found only removed records before it stopped does not know that
+// there are no others.
+func TestRemovedRecordsDoNotHideTheLimit(t *testing.T) {
+	f := newFixture(t)
+	for _, id := range []string{"e1", "e2", "e3"} {
+		f.seed(t, evidenceRow(id, workerSession, "read#3", "a.go", "the observation"))
+	}
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	testutil.FailErr(t, "BeginTx", err)
+	_, _, delErr := db.DeleteSessionTreeOnly(t.Context(), tx, workerSession)
+	testutil.FailErr(t, "DeleteSessionTree", delErr)
+	testutil.FailErr(t, "Commit", tx.Commit())
+
+	for _, tc := range []struct {
+		limit    int
+		relation string
+	}{{2, recall.RelationAtLeast}, {5, recall.RelationExact}} {
+		res, err := f.svc.Answer(t.Context(), recall.Request{Query: "handle:read#3", Limit: tc.limit, Caller: coordinator()})
+		testutil.FailErr(t, "Answer", err)
+		if res.Resolution != recall.ResolutionRecordDeleted || res.Truncated != (tc.relation == recall.RelationAtLeast) || res.Count.Relation != tc.relation {
+			t.Errorf("limit %d over three removed records: %q, truncated %t, count %q", tc.limit, res.Resolution, res.Truncated, res.Count.Relation)
+		}
+	}
+}
+
+// An index that fails says so and claims neither rows nor a limit it reached.
+func TestFailedIndexIsNotACutAnswer(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.db.ExecContext(t.Context(), `DROP TABLE evidence_index`)
+	testutil.FailErr(t, "drop index", err)
+	res := f.answer(t, coordinator(), "handle:read#3", recall.WidenDefault)
+	if res.Resolution != recall.ResolutionExecutorDegraded || len(res.Issues) == 0 || len(res.Hits) != 0 || res.Truncated || res.Count.Relation != recall.RelationAtLeast {
+		t.Fatalf("failed index reads as an answer: %+v", res)
 	}
 }
 
@@ -376,14 +408,14 @@ func TestWorkerFilterAttributesAcrossRoundsAndRoleChanges(t *testing.T) {
 		t.Fatalf("worker:surveyor res = hits:%+v facets:%+v", res.Hits, res.Facets)
 	}
 
-	// Truncated NextAction names worker: narrowing.
+	// A search with more matches than fit says so.
 	var bulk []search.IndexRow
 	for i := range 35 {
 		bulk = append(bulk, evidenceRow("bulk-"+string(rune('a'+i%26))+string(rune('0'+i/26)), workerSession, "read#x", "pkg/x.go", "overflow match token"))
 	}
 	f.seed(t, bulk...)
 	trunc := f.answer(t, coordinator(), "overflow match token", recall.WidenDefault)
-	if !strings.Contains(trunc.NextAction, "worker:") {
-		t.Fatalf("NextAction = %q, want worker: narrowing hint", trunc.NextAction)
+	if !trunc.Truncated {
+		t.Fatalf("a search with 35 matches did not say that rows are missing: %+v", trunc.Count)
 	}
 }

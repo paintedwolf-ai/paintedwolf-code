@@ -89,7 +89,7 @@ func TestEvidenceCommitFailureStopsEnrichment(t *testing.T) {
 	loop := NewPromptLoop(PromptLoopDeps{
 		Tools: ToolsDeps{
 			PolicyCode: stockPolicyCode,
-			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string, evidence.DeliveryCheck) (string, string, error) {
+			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
 				return "", "", failure
 			},
 		},
@@ -244,7 +244,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 
 func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T) {
 	calls := 0
-	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string, evidence.DeliveryCheck) (string, string, error) {
+	loop := NewPromptLoop(PromptLoopDeps{Tools: ToolsDeps{PolicyCode: stockPolicyCode, CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
 		calls++
 		return "command#1", "scraped legacy body", nil
 	}}})

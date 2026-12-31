@@ -55,6 +55,8 @@ type DeleteInput struct {
 	Recursive             bool
 	Force                 bool
 	SaveDraftsAfterReview bool
+	// movedTo is where the one selected entry was copied before its removal.
+	movedTo string
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -163,6 +165,8 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if releaseDraft != nil {
 		defer releaseDraft()
 	}
+	target := resolvedMutationTarget(resolved)
+	target.MovedTo = in.movedTo
 	recordOrigins, err := evidence.BeginFileChanges(ctx)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", path, err)
@@ -227,7 +231,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 					return SaveResolvedDrafts(ctx, tctx, resolved, true)
 				}
 			}
-			err := removeAgentTreeWithDrafts(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary, in.Memory, afterReview)
+			err := removeAgentTreeWithDrafts(ctx, tctx, target, displayPath, summary, in.Memory, afterReview)
 			recordRemoval(err)
 			if err != nil {
 				return fmt.Errorf("delete %s: %w", relSlash, err)
@@ -260,7 +264,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	} else if info != nil && info.Mode()&os.ModeSymlink != 0 {
 		kind = fseffect.RemoveLink
 	}
-	err = removeAgentPathDraft(ctx, tctx, resolvedMutationTarget(resolved), kind, in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove)
+	err = removeAgentPathDraft(ctx, tctx, target, kind, in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove)
 	recordRemoval(err)
 	if err != nil {
 		var conflict *ExecutionRevisionConflict

@@ -202,7 +202,7 @@ func (f *attemptFixture) seedRejectablePage(t *testing.T) {
 	for range 8 {
 		prior.Summary.Facts = append(prior.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("earlier clue ", 12), StartOrd: 1, EndOrd: 1})
 	}
-	text, err := compaction.RenderContinuation(t.Context(), prior, false, 0)
+	text, err := compaction.RenderContinuation(t.Context(), prior, 0)
 	testutil.FailErr(t, "render continuation", err)
 	summary := api.Message{ID: "previous", Role: api.MessageRoleAssistant, Content: text,
 		ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: text}}}

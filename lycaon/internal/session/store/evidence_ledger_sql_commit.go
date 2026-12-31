@@ -230,18 +230,13 @@ func loadCommitLedgers(ctx context.Context, q *db.Queries, sessionID string, roo
 	return bindings, custody, nextSeq, nil
 }
 
-// CommitEvidenceToolResult persists the observation and updates file bindings.
-func (ev *sqlEvidence) CommitEvidenceToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, "", nil)
-}
-
-// CommitDeliveredToolResult checks the stamped projection before publishing
-// the observation and any visual binding in the same transaction.
-func (ev *sqlEvidence) CommitDeliveredToolResult(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
-	return commitEvidenceToolResultSQL(ctx, ev.core, sessionID, projectDir, toolName, args, content, strings.TrimSpace(artifactID), check)
-}
-
-func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, projectDir, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+// CommitEvidenceToolOutput persists the observation from a tool's unenriched
+// body and optional structured protocol payload, and optionally stamps the
+// minted handle onto the result's stored artifact in the same transaction.
+func (ev *sqlEvidence) CommitEvidenceToolOutput(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, output evidence.ToolOutput, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+	s := ev.core
+	artifactID = strings.TrimSpace(artifactID)
+	content := output.Body
 	if err := ctx.Err(); err != nil {
 		return "", content, err
 	}
@@ -259,7 +254,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 	if err != nil {
 		return "", content, err
 	}
-	rec := evidence.BuildEvidenceRecordRooted(roots, toolName, args, content)
+	rec := evidence.BuildEvidenceRecord(roots, toolName, args, output)
 	if rec.Kind == "" {
 		return "", content, nil
 	}
@@ -325,6 +320,7 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			}
 		}
 		for i := range highlightRecs {
+			highlightRecs[i].Origin.Handle = handle
 			evidence.StampDisplayKeys(roots, &highlightRecs[i])
 			hPaths := evidence.ContentPathsForRecord(highlightRecs[i])
 			if len(hPaths) == 0 && highlightRecs[i].Path != "" {

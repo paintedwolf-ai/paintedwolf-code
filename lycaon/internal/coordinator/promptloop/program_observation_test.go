@@ -23,7 +23,7 @@ func TestProgramObservationTagsOutcomeAlongsideDeliveredSource(t *testing.T) {
 				}
 				return "command#1", nil
 			},
-			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, string, string, evidence.DeliveryCheck) (string, string, error) {
+			CommitEvidenceToolResult: func(context.Context, string, *api.Session, string, map[string]any, evidence.ToolOutput, string, evidence.DeliveryCheck) (string, string, error) {
 				t.Fatal("program output reached source scraper")
 				return "", "", nil
 			},

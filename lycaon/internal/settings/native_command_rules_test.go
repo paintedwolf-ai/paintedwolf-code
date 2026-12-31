@@ -74,3 +74,58 @@ func TestToolRulesJudgeTheProgramEntry(t *testing.T) {
 		})
 	}
 }
+
+// A stored rule for any name of an operation judges the operation under every
+// other name it runs under.
+func TestToolRulesReachEveryNameOfAnOperation(t *testing.T) {
+	operations, err := toolcontract.CommandOperations()
+	testutil.FailErr(t, "list command operations", err)
+	for _, retired := range operations {
+		names, err := toolcontract.OperationNames(retired)
+		testutil.FailErr(t, "names of "+retired, err)
+		stageBundledApprovals(t, []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: retired, Effect: settings.ApprovalEffectDeny}})
+		store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+		testutil.FailErr(t, "create approval store", err)
+		approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+		forms, _ := toolcontract.RetiredCommandForms(retired)
+		for _, name := range append(names, forms...) {
+			result, err := approval.Evaluate(t.Context(), hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: name}})
+			testutil.FailErr(t, "evaluate "+name, err)
+			if !result.Denied {
+				t.Errorf("a rule on %s missed %s", retired, name)
+			}
+		}
+	}
+}
+
+func TestNativeRuleSpecificityFollowsTheBoundForm(t *testing.T) {
+	for _, exact := range []string{"kill", "command_stop", "process_signal", "command"} {
+		for _, first := range []bool{false, true} {
+			rules := []settings.ApprovalRule{
+				{Category: settings.ApprovalCategoryTool, Pattern: exact, Effect: settings.ApprovalEffectAsk},
+				{Category: settings.ApprovalCategoryTool, Pattern: "*", Effect: settings.ApprovalEffectAsk},
+			}
+			if !first {
+				rules[0], rules[1] = rules[1], rules[0]
+			}
+			stageBundledApprovals(t, rules)
+			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
+			testutil.FailErr(t, "create approval store", err)
+			approval := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+			for _, form := range []string{"kill", "pkill"} {
+				action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+					Tool: "process_signal", NativeCommand: form, EntryTool: "command",
+				}}
+				result, err := approval.Evaluate(t.Context(), action)
+				testutil.FailErr(t, "evaluate process rule", err)
+				want := exact
+				if exact == "kill" && form == "pkill" {
+					want = "*"
+				}
+				if !result.Required() || len(result.MatchedRules) != 1 || result.MatchedRules[0].Pattern != want {
+					t.Errorf("%s under %+v matched %+v, want %s", form, rules, result.MatchedRules, want)
+				}
+			}
+		}
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type guestCopyBroker struct {
@@ -38,7 +39,7 @@ func (b *guestCopyBroker) Open(_ context.Context, operand string, _ bool) (*shel
 func (b *guestCopyBroker) Guard(_ context.Context, _ []string, fn func() error) error { return fn() }
 
 func guestCopyReaders(secret string) *recordrelations.Readers {
-	msgKind := "chat"
+	msgKind := api.MessageKindDraft
 	webSnip := "web snippet " + secret
 	localSnip := "local clean snippet"
 	return &recordrelations.Readers{
@@ -97,8 +98,8 @@ func TestGuestUntrustedScreeningAndCopyRefusal(t *testing.T) {
 					Roots:     map[string]string{"records.db": "records.db"},
 					Broker:    broker,
 					Budget:    p,
-					Validate: func(ctx context.Context, _ ...string) error { return ctx.Err() },
-					Refusal:  func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
+					Validate:  func(ctx context.Context, _ ...string) error { return ctx.Err() },
+					Refusal:   func(err error) (string, string) { return string(shell.Kind(err)), string(shell.Kind(err)) },
 				}
 			}},
 		})

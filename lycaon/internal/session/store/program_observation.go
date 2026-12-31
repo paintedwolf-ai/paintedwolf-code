@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -162,6 +163,8 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	var inserted []evidence.Record
 	for i := range recs {
 		rec := &recs[i]
+		rec.Origin = prov.Origin
+		rec.Origin.ProgramID = strings.TrimSpace(prov.ProgramID)
 		ordinal, err := nextEvidenceOrdinal(ctx, q, sessionID, rec.Kind)
 		if err != nil {
 			return nil, err

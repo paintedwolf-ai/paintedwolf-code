@@ -81,6 +81,9 @@ func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
 	if vars["command"] == "" {
 		vars["command"] = settings.CommandTextFromActionArgs(action.Invocation.Args)
 	}
+	if len(action.Presentation.Jobs) > 0 {
+		vars["jobs"] = strings.Join(action.Presentation.Jobs, ", ")
+	}
 	if path, read := namedFile(action); path != "" {
 		vars["path"], vars["only_read"] = path, read
 	}

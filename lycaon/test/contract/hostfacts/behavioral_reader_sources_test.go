@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,34 +51,37 @@ var readerScalarBehavioralFamily = map[string]string{
 	"caps.vision":             "session_observation",
 
 	// Derived workspace, turn, and capability scalars.
-	"has_workspace_roots":           "derived_capability",
-	"multi_root":                    "derived_capability",
-	"command_external_shown":        "derived_capability",
-	"is_coordinator":                "derived_capability",
-	"execution_mode":                "derived_capability",
-	"command_on_floor":              "derived_capability",
-	"has_file_tools":                "derived_capability",
-	"more_tools_loadable":           "derived_capability",
-	"recall_may_widen":              "derived_capability",
-	"can_orient":                    "derived_capability",
-	"can_ask_user_secret":           "derived_capability",
-	"can_name_secret_variable":      "derived_capability",
-	"can_command_external_selector": "derived_capability",
-	"can_command_verify":            "derived_capability",
-	"can_request_command_verify":    "derived_capability",
-	"can_git_read":                  "derived_capability",
-	"can_any_git_read":              "derived_capability",
-	"can_git_commit":                "derived_capability",
-	"can_git_bisect":                "derived_capability",
-	"can_command_file_search":       "derived_capability",
-	"can_command_project_tags":      "derived_capability",
-	"can_request_git_read":          "derived_capability",
-	"can_request_git_commit":        "derived_capability",
-	"can_request_git_bisect":        "derived_capability",
-	"can_spawn_implementer":         "derived_capability",
-	"can_spawn_web_research":        "derived_capability",
-	"can_spawn_workers":             "derived_capability",
-	"private_tmp_programs":          "derived_capability",
+	"has_workspace_roots":                 "derived_capability",
+	"multi_root":                          "derived_capability",
+	"command_external_shown":              "derived_capability",
+	"is_coordinator":                      "derived_capability",
+	"execution_mode":                      "derived_capability",
+	"command_on_floor":                    "derived_capability",
+	"has_file_tools":                      "derived_capability",
+	"more_tools_loadable":                 "derived_capability",
+	"recall_may_widen":                    "derived_capability",
+	"can_orient":                          "derived_capability",
+	"can_ask_user_secret":                 "derived_capability",
+	"can_name_secret_variable":            "derived_capability",
+	"can_command_external_selector":       "derived_capability",
+	"can_command_verify":                  "derived_capability",
+	"can_request_command_verify":          "derived_capability",
+	"can_git_read":                        "derived_capability",
+	"can_any_git_read":                    "derived_capability",
+	"can_git_commit":                      "derived_capability",
+	"can_git_bisect":                      "derived_capability",
+	"can_command_file_search":             "derived_capability",
+	"can_command_project_tags":            "derived_capability",
+	"can_request_git_read":                "derived_capability",
+	"can_request_git_commit":              "derived_capability",
+	"can_request_git_bisect":              "derived_capability",
+	"can_spawn_implementer":               "derived_capability",
+	"can_spawn_web_research":              "derived_capability",
+	"can_spawn_workers":                   "derived_capability",
+	"private_tmp_programs":                "derived_capability",
+	"session_records":                     "derived_capability",
+	"coordination_records":                "derived_capability",
+	"token_session_owned_process_control": "catalog_and_runner",
 
 	// Catalog, profile, runner, and tool-check scalars.
 	"tool_profile":                     "catalog_and_runner",
@@ -313,6 +318,12 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactIsCoordinator, false)
 	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactRecallMayWiden, true)
 	assertScalar(t, "worker", workerVars, prompts.ReaderFactRecallMayWiden, false)
+	for _, role := range []prompts.TurnProjection{
+		{ProfileID: prompts.CoordinatorProfileID, SurfaceID: exp.surfaceID, Declared: true},
+		{ProfileID: "explore_readonly", Declared: true},
+	} {
+		assertRecordFactsFollowTheirKind(t, hostFacts, role)
+	}
 	if v, ok := prompts.ReaderFactNativeEditLimitMiB.Read(coordVars); !ok || v <= 0 {
 		t.Errorf("native_edit_limit_mib = %d (ok=%v), want > 0", v, ok)
 	}
@@ -325,6 +336,38 @@ func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *test
 
 	t.Logf("reconciled all %d declared reader scalars across %d behavioral families: %v",
 		len(scalarNames), len(familyCounts), familyCounts)
+}
+
+// assertRecordFactsFollowTheirKind withholds one kind of records at a time:
+// only the fact that addresses that kind becomes empty.
+func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role prompts.TurnProjection) {
+	t.Helper()
+	facts := []struct {
+		fact prompts.ReaderScalarKey[string]
+		kind recordrelations.Kind
+	}{
+		{prompts.ReaderFactSessionRecords, recordrelations.SessionKind},
+		{prompts.ReaderFactCoordinationRecords, recordrelations.CoordinationKind},
+	}
+	for _, withheld := range []recordrelations.Kind{"", recordrelations.SessionKind, recordrelations.CoordinationKind} {
+		host.Profiles = slices.Clone(host.Profiles)
+		for i := range host.Profiles {
+			if host.Profiles[i].ID == role.ProfileID {
+				host.Profiles[i].Records = slices.DeleteFunc(slices.Sorted(maps.Keys(recordrelations.AllKinds())), func(k recordrelations.Kind) bool { return k == withheld })
+			}
+		}
+		reader, err := prompts.NewReader(host, role)
+		contractcheck.FailErr(t, "build a reader with withheld records", err)
+		vars, err := prompts.Vars(reader, nil)
+		contractcheck.FailErr(t, "read its facts", err)
+		for _, f := range facts {
+			want := `"$db/records.db"`
+			if f.kind == withheld {
+				want = ""
+			}
+			assertScalar(t, fmt.Sprintf("%s without %q records", role.ProfileID, withheld), vars, f.fact, want)
+		}
+	}
 }
 
 func assertReaderValueType(t *testing.T, role string, vars map[string]any, name, declaredType string) {

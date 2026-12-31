@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func structureRankBody(c StructureCandidate) string {
@@ -141,7 +142,7 @@ func (e *Engine) runFill(ctx context.Context, req Request, gr GatherResult, pack
 		}
 		structure = append(structure, StructureCandidate{
 			RelPath: c.RelPath, Kind: kind,
-			Head: c.Body, StartLine: c.StartLine, LineCount: len(strings.Split(c.Body, "\n")),
+			Head: c.Body, StartLine: c.StartLine, LineCount: textfile.CountLines(c.Body),
 			ContentHash: c.ContentHash,
 		})
 	}

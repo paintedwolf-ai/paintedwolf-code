@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
 // The reader has already advanced past any row held for the next fetch.
@@ -61,7 +62,7 @@ func (s *workspaceSession) fetch(conn *workspaceConnection, count int) (workspac
 			return out, err
 		}
 		if row != nil {
-			fits, err := out.addRow(row, c.Incomplete(), limit)
+			fits, err := out.addRow(row, c.Incomplete(), recordrelations.DistinctReasons(c.Coverage()), limit)
 			if err != nil {
 				return out, err
 			}
@@ -88,7 +89,7 @@ func (s *workspaceSession) fetch(conn *workspaceConnection, count int) (workspac
 		end := out
 		rc, lrid, inTx := c.RowCount, c.LastRowID, conn.reader.InTransaction()
 		end.RowCount, end.LastRowID, end.InTransaction = &rc, &lrid, &inTx
-		fits, err := end.addRow(nil, c.Incomplete(), limit)
+		fits, err := end.addRow(nil, c.Incomplete(), recordrelations.DistinctReasons(c.Coverage()), limit)
 		if err != nil {
 			return out, err
 		}
@@ -112,7 +113,7 @@ type workspacePage struct {
 }
 
 func (r workspaceReply) pageEnd() ([]byte, error) {
-	if !r.Done && !r.Incomplete {
+	if !r.Done && !r.Incomplete && len(r.IncompleteReasons) == 0 {
 		return []byte("]}"), nil
 	}
 	meta, err := json.Marshal(r)
@@ -123,7 +124,7 @@ func (r workspaceReply) pageEnd() ([]byte, error) {
 	return append([]byte("],"), meta[1:]...), nil
 }
 
-func (r *workspaceReply) addRow(row []byte, incomplete bool, limit int) (bool, error) {
+func (r *workspaceReply) addRow(row []byte, incomplete bool, reasons []string, limit int) (bool, error) {
 	p := &r.page
 	if p.data == nil {
 		p.data = []byte(`{"rows":[`)
@@ -131,7 +132,7 @@ func (r *workspaceReply) addRow(row []byte, incomplete bool, limit int) (bool, e
 	// Size this step without marking the reply. Only the final cursor
 	// coverage, including any spill or end step, determines its warning.
 	step := *r
-	step.Done, step.Incomplete = row == nil, incomplete
+	step.Done, step.Incomplete, step.IncompleteReasons = row == nil, incomplete, reasons
 	end, err := step.pageEnd()
 	if err != nil {
 		return false, err

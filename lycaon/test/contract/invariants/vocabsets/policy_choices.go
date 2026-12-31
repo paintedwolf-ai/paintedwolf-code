@@ -54,5 +54,6 @@ func independentConfiguration() []invariants.Exemption {
 	add(root+"implement/agents/prompts/_persona-contract.yaml", "/agents/implementer/delta/process/2/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/agents/prompts/_persona-contract.yaml", "/agents/web-researcher/delta/process/0/variants/0/tools", "ApprovalSecretSurface", "This persona variant gates on web tool availability, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
 	add(root+"web-research/host/next-steps/WEB_SEARCH_DISABLED.yaml", "/mentions", "ApprovalSecretSurface", "This next-step guidance names web tools, independent of outbound secret-screening surfaces.", "fetch_url", "web_search")
+	add(root+"security/host/detection-action-semantics.yaml", "/mappings/37/target_scopes", "GitRefKind", "Detection action semantics name remote rewrite target scopes independently of the git_refs relation kind vocabulary.", "branch", "tag")
 	return rows
 }

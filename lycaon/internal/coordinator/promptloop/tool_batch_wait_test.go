@@ -234,13 +234,13 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 				return "", false, nil
 			},
 			// A successful call mints what the real ledger would, once it ran.
-			CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, tool string, _ map[string]any, content, _ string, _ evidence.DeliveryCheck) (string, string, error) {
+			CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, tool string, _ map[string]any, output evidence.ToolOutput, _ string, _ evidence.DeliveryCheck) (string, string, error) {
 				if tool != "task" {
-					return "", content, nil
+					return "", output.Body, nil
 				}
 				handle := "task#1"
-				h.ledger.records = append(h.ledger.records, evidence.Record{Handle: handle, Kind: "task", Shape: evidence.ShapeStructuredEvent, Body: []string{content}})
-				return handle, content, nil
+				h.ledger.records = append(h.ledger.records, evidence.Record{Handle: handle, Kind: "task", Shape: evidence.ShapeStructuredEvent, Body: []string{output.Body}})
+				return handle, output.Body, nil
 			},
 		},
 	})
@@ -272,7 +272,7 @@ func midTurnState(t *testing.T, surfaceID string) *promptLoopTurnState {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "compile tool plans", err)
 	st.turnToolPlan = plans[surfaceID]
-	host, err := testHostFacts(t.Context(), &api.Session{})
+	host, err := testHostFacts(t.Context(), &api.Session{}, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "host facts", err)
 	st.reader, err = prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, Plan: st.turnToolPlan, Offered: st.turnToolPlan.ImmediateNames(),

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -140,6 +141,23 @@ func TestWorkerSeesPeerReservations(t *testing.T) {
 	testutil.FailErr(t, "restore holds", restore)
 	if out.Status == 0 {
 		t.Errorf("unreadable holds were read as none: %+v", out)
+	}
+}
+
+// A worker a plan recorded is listed before it starts, beside one that has run.
+func TestCoordinatorReadsWorkersThatHaveNotStarted(t *testing.T) {
+	f := newWorkerFlow(t, "planned")
+	f.seed("main.go", "package main\n")
+	f.scripts.Push("implementer", writes("main.go", "package main\n\nfunc main() {}\n"), delivers("complete", "Wrote main"))
+	f.start("writer", "implementer", "Write main", "main.go")
+	f.drain()
+	_, err := f.h.Workers.Records.CreateWorker(f.ctx, f.actor, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
+		Name: "planned", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+	})
+	testutil.FailErr(t, "record a planned worker", err)
+	got := coordinatorRows(t, f.h, f.scripts, f.sess.ID, `sqlite3 -readonly "$db/records.db" "SELECT name FROM workers ORDER BY name"`)
+	if !slices.Equal(got, []string{"planned", "writer"}) {
+		t.Errorf("workers = %q, want the planned one and the one that ran", got)
 	}
 }
 

@@ -1,6 +1,7 @@
 id: coordinator
 description: Coordinator tools — orchestration, scoped inline work, and worker integration
 command_effects: [read_only, mutation, external_exec, network_egress]
+command_tokens: [session-owned-process-control]
 merge_reconcile_writes: true
 tools:
   code_rewrite: true
@@ -46,7 +47,6 @@ tools:
   command: sticky
   python: sticky
   command_output: true
-  command_stop: true
   held_result: true
   held_stop: true
   verify: sticky

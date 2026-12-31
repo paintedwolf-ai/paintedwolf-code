@@ -95,7 +95,7 @@ func (f jobBuiltin) Invoke(ctx context.Context, request commandprogram.Operation
 	return f(ctx, request, streams)
 }
 
-type hostedBody func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)
+type hostedBody func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)
 
 // preparedHostBuiltin binds inputs before the host records an owner start.
 func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(commandprogram.OperationRequest, commandprogram.BoundArgv) (hostedBody, error)) NativeOperation {
@@ -108,9 +108,7 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 		if err != nil {
 			return NativePrepared{}, err
 		}
-		return NativePrepared{Review: bound.Review(spec.Name), Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			return body(ctx, streams)
-		}}, nil
+		return NativePrepared{Review: bound.Review(spec.Name), Invoke: body}, nil
 	}}
 }
 
@@ -149,11 +147,15 @@ func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) 
 		showCmd := len(bound.Options("-l")) > 0
 		var out strings.Builder
 		for _, job := range statuses {
-			if showCmd && job.CommandLine != "" {
-				fmt.Fprintf(&out, "[%d] %d running %s\n", jobs.Number(job.Handle), jobs.publicID(job.Handle), job.CommandLine)
+			if job.Number > 0 && job.PublicID > 0 {
+				fmt.Fprintf(&out, "[%d] %d running", job.Number, job.PublicID)
 			} else {
-				fmt.Fprintf(&out, "[%d] %d running\n", jobs.Number(job.Handle), jobs.publicID(job.Handle))
+				fmt.Fprintf(&out, "%s running", job.Handle)
 			}
+			if showCmd && job.CommandLine != "" {
+				fmt.Fprintf(&out, " %s", job.CommandLine)
+			}
+			out.WriteByte('\n')
 		}
 		if _, err := fmt.Fprint(nonNilWriter(streams.Output), out.String()); err != nil {
 			return readFailure(err), err
@@ -166,20 +168,16 @@ func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		handles := request.Argv.Values()[1:]
 		named := len(handles) > 0
-		if !named {
-			var err error
-			handles, err = jobs.Unwaited(ctx)
-			if err != nil {
-				return ownerFailure(err), err
+		exact := jobs.UnjoinedFromCall(ctx)
+		if named {
+			exact = make([]string, len(handles))
+			for i, reference := range handles {
+				handle, err := jobs.Resolve(reference)
+				if err != nil {
+					return ownerFailure(err), err
+				}
+				exact[i] = handle
 			}
-		}
-		exact := make([]string, len(handles))
-		for i, reference := range handles {
-			handle, err := jobs.Resolve(reference)
-			if err != nil {
-				return ownerFailure(err), err
-			}
-			exact[i] = handle
 		}
 		last := readResult(0)
 		for _, handle := range exact {
@@ -218,7 +216,7 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		if _, _, ok := jobSignal(signal); !ok {
 			return nil, refuseSignal(spec.Name, spec.Argv, signal)
 		}
-		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		return func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			for _, handle := range targets {
 				if err := jobs.Signal(ctx, handle, signal); err != nil {
 					if reject := toolrejection.AsToolReject(err); reject != nil && reject.Data != nil {

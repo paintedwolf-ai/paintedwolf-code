@@ -17,6 +17,8 @@ import (
 func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = false, false, false
 	tc.Execution.executionPermit = nil
+	tc.Execution.observesHost = false
+	tc.Execution.HostListing = newHostListing()
 	tc.Execution.currentActionReview = nil
 	tc.Effects.Secrets = nil
 	tc.Files.ApprovedFileAccess = nil
@@ -28,6 +30,35 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.ProcessReview = nil
 	tc.Files.FileChangeReview, tc.Files.FileChangeAsks, tc.Files.FileReadReview = nil, nil, nil
 	tc.Files.contentReviews = &contentReviews{}
+}
+
+// HostListing holds a person's yes to listing the host's processes for the
+// rest of one call. The call and its steps share it; it allows no signals.
+type HostListing struct {
+	// turn admits one question at a time, so steps that run together wait for
+	// the first answer instead of asking the same again.
+	turn     chan struct{}
+	approved bool
+}
+
+func newHostListing() *HostListing { return &HostListing{turn: make(chan struct{}, 1)} }
+
+// Review runs ask, which learns whether the call may already list the host's
+// processes and reports whether a person has now allowed it.
+func (l *HostListing) Review(ctx context.Context, ask func(approved bool) (bool, error)) error {
+	if l == nil {
+		_, err := ask(false)
+		return err
+	}
+	select {
+	case l.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-l.turn }()
+	allowed, err := ask(l.approved)
+	l.approved = l.approved || allowed && err == nil
+	return err
 }
 
 // InheritExecutionApproval issues a child step of the same reviewed program
@@ -48,6 +79,21 @@ func (tc *ToolContext) InheritExecutionApproval(parent ToolContext, executionID 
 		processControl: reviewed.processControl, credentialStore: reviewed.credentialStore, hostExecution: reviewed.hostExecution,
 		stage: true,
 	}
+}
+
+// InheritHostObservation lets a step of a reviewed call see what the call's
+// approved process control covers, and share what the call may list. It carries
+// no authority to signal.
+func (tc *ToolContext) InheritHostObservation(parent ToolContext) {
+	tc.Execution.observesHost = parent.ObservesHostProcesses()
+	tc.Execution.HostListing = parent.Execution.HostListing
+}
+
+// ObservesHostProcesses reports whether this call's approval covers processes
+// the session did not start.
+func (tc ToolContext) ObservesHostProcesses() bool {
+	permit := tc.Execution.executionPermit
+	return tc.Execution.observesHost || permit != nil && permit.processControl
 }
 
 // HTTPRequestEgressAttribution builds the confine.EgressCommand shared by

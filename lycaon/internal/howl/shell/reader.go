@@ -27,6 +27,8 @@ type Reader struct {
 	s      *session
 	ctx    context.Context
 	active *Cursor
+	// unlisted holds the closed session's corrections.
+	unlisted []UnlistedValue
 }
 
 // MaxStatements bounds every invocation, including changes to attached peers.
@@ -71,6 +73,14 @@ func openReader(ctx context.Context, in Invocation, readonly bool) (_ *Reader, e
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
 }
 
+// UnlistedValues returns what Result.UnlistedValues reports, once the reader is
+// closed and no statement can add to it.
+func (r *Reader) UnlistedValues() []UnlistedValue {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.unlisted
+}
+
 // Conn returns the reader's pinned SQLite connection.
 func (r *Reader) Conn() *sql.Conn { return r.s.store.c }
 func (r *Reader) Close() error {
@@ -89,6 +99,7 @@ func (r *Reader) Close() error {
 		}
 		r.active = nil
 	}
+	r.unlisted = r.s.result.UnlistedValues
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	report(r.parent, &err)
@@ -322,6 +333,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		c.HasRows = true
 		c.LastRowID = c.reader.s.connected.rowID
 		close(c.ready)
+		delivered := false
 		for {
 			select {
 			case <-ctx.Done():
@@ -336,6 +348,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 				return err
 			}
 			if !ok {
+				c.reader.s.empty = !delivered
 				return c.Guard(func() error { return nil })
 			}
 			select {
@@ -345,6 +358,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 				c.reader.s.store.tracing = nil
 				return nil
 			case c.row <- cursorRow{values: values}:
+				delivered = true
 			}
 		}
 	}
@@ -356,6 +370,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return err
 	}
 	if !ok {
+		c.reader.s.empty = true
 		return c.Guard(func() error { return nil })
 	}
 	c.HasRows = true

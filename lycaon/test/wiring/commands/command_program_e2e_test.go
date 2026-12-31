@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -591,7 +592,7 @@ func TestCommandProgramHTTPMessagesEndpointReturnsContentAndReceipt(t *testing.T
 				t.Fatalf("HTTP message missing running command: %q", m.Content)
 			}
 			testutil.FailErr(t, "decode visible running command", json.Unmarshal([]byte(body), &visible))
-			if running.ProgramID != receipt.ID || running.Handle == "" || visible != running {
+			if running.ProgramID != receipt.ID || running.Handle == "" || !reflect.DeepEqual(visible, running) {
 				t.Fatalf("HTTP running result = %+v, tool result = %+v, program = %s", visible, running, receipt.ID)
 			}
 		} else if receipt.State != "completed" || !strings.Contains(m.Content, stdout) || !strings.Contains(m.ToolResult.Content, stdout) {

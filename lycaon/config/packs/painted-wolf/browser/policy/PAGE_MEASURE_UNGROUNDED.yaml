@@ -17,18 +17,6 @@ instead: 'Return a partial result and name the missing measurement in remaining_
 x-paintedwolf-evidence:
   in_session_retry: true
 x-paintedwolf-scenarios:
-  - id: recall_callable
-    vars:
-      offender_count: 1
-      offenders_omitted: 0
-      offenders_sample: page#1
-      can_recall: true
-  - id: recall_not_callable
-    vars:
-      offender_count: 1
-      offenders_omitted: 0
-      offenders_sample: page#1
-      can_recall: false
   - id: px_claim_without_geometry
     vars:
       offender_count: 1

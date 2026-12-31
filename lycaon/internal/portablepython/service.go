@@ -22,10 +22,10 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -523,6 +523,7 @@ type ToolResponse struct {
 	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
 	Untrusted                bool                                     `json:"untrusted,omitempty"`
 	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
+	UnlistedValues           []shell.UnlistedValue                    `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
@@ -857,6 +858,7 @@ func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
 	}
 	resp.Workspace = workspace.session.usage
 	resp.Untrusted = workspace.session.copyState.Untrusted()
+	resp.UnlistedValues = workspace.session.unlisted
 	if ref, refused := workspace.session.copyState.Refused(); refused {
 		resp.CopyRefused = ref
 		resp.CleanCompletion = false

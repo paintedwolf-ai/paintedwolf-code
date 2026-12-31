@@ -265,10 +265,11 @@ func skillPreviewReader(profileID, surfaceID string) (Reader, error) {
 		return Reader{}, err
 	}
 	return NewReader(HostFacts{
-		Profiles:  profiles,
-		RootCount: 1,
-		HasGit:    true,
-		WebSearch: true,
+		Profiles:       profiles,
+		RootCount:      1,
+		FolderDatabase: true,
+		HasGit:         true,
+		WebSearch:      true,
 	}, TurnProjection{ProfileID: profileID, SurfaceID: surfaceID, Offered: plan.AddressableNames(), Declared: true})
 }
 
@@ -594,17 +595,7 @@ func resolveTemplatePreviewVars(ctx context.Context, engine *FileTemplateEngine,
 					tools[name] = true
 				}
 			}
-			var classes []toolcontract.CommandEffectClass
-			if renderVars["profile_command_mutation"] == true {
-				classes = append(classes, toolcontract.CommandMutation)
-			}
-			if renderVars["profile_command_external_exec"] == true {
-				classes = append(classes, toolcontract.CommandExternalExec)
-			}
-			if renderVars["profile_command_network_egress"] == true {
-				classes = append(classes, toolcontract.CommandNetworkEgress)
-			}
-			effects, _ := toolcontract.NewCommandEffects(classes...)
+			effects, _ := commandEffectsFromVars(renderVars)
 			sel.Held = readerProfileHeldSet(sandbox.ToolProfile{}, tools, effects, renderVars["command_external_hidden"] == true)
 		}
 		blocks, err := RenderUnitSlots(ctx, UnitRendererFor(engine), catalog, sel, renderVars)
@@ -634,9 +625,7 @@ func resolveTemplatePreviewReader(eff *extpacks.EffectiveCatalog, target Preview
 	}
 	hasToolOverrides := false
 	_, hasOfferedList := vars["offered_tools"]
-	_, hasCmdMut := vars["profile_command_mutation"]
-	_, hasCmdExt := vars["profile_command_external_exec"]
-	_, hasCmdNet := vars["profile_command_network_egress"]
+	effects, statesCommandEffects := commandEffectsFromVars(vars)
 	_, hasCmdHidden := vars["command_external_hidden"]
 	for key := range vars {
 		if strings.HasPrefix(key, "profile_has_") {
@@ -644,7 +633,7 @@ func resolveTemplatePreviewReader(eff *extpacks.EffectiveCatalog, target Preview
 			break
 		}
 	}
-	if !hasToolOverrides && !hasOfferedList && !hasCmdMut && !hasCmdExt && !hasCmdNet && !hasCmdHidden {
+	if !hasToolOverrides && !hasOfferedList && !statesCommandEffects && !hasCmdHidden {
 		if target.surfaceID != "" {
 			return skillPreviewReader(profileID, target.surfaceID)
 		}
@@ -694,21 +683,10 @@ func resolveTemplatePreviewReader(eff *extpacks.EffectiveCatalog, target Preview
 	}
 	adjusted := make([]sandbox.ToolProfile, len(profiles))
 	copy(adjusted, profiles)
-	if hasCmdMut || hasCmdExt || hasCmdNet {
-		var classes []toolcontract.CommandEffectClass
-		if vars["profile_command_mutation"] == true {
-			classes = append(classes, toolcontract.CommandMutation)
+	if statesCommandEffects {
+		if effects != 0 {
 			visibleSet["command"] = true
 		}
-		if vars["profile_command_external_exec"] == true {
-			classes = append(classes, toolcontract.CommandExternalExec)
-			visibleSet["command"] = true
-		}
-		if vars["profile_command_network_egress"] == true {
-			classes = append(classes, toolcontract.CommandNetworkEgress)
-			visibleSet["command"] = true
-		}
-		effects, _ := toolcontract.NewCommandEffects(classes...)
 		for i := range adjusted {
 			if adjusted[i].ID == profileID {
 				adjusted[i].CommandEffects = effects
@@ -723,6 +701,7 @@ func resolveTemplatePreviewReader(eff *extpacks.EffectiveCatalog, target Preview
 	return NewReader(HostFacts{
 		Profiles:              adjusted,
 		RootCount:             1,
+		FolderDatabase:        true,
 		HasGit:                true,
 		WebSearch:             true,
 		CommandExternalHidden: vars["command_external_hidden"] == true,

@@ -161,6 +161,7 @@ export function rekeyFilesEditorHostsUnderPath(
   toPath: string,
   toRootId = rootId,
   worktreeId?: string,
+  staying: readonly string[] = [],
 ): void {
   const scopedWorktree = worktreeId?.trim() || undefined;
   const state = projectFilesState(projectId);
@@ -171,7 +172,7 @@ export function rekeyFilesEditorHostsUnderPath(
     if (linkedCheckoutWorktreeId(buf) !== scopedWorktree) {
       continue;
     }
-    const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);
+    const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath, staying);
     const parsed = parseFileBufferKey(entry.key);
     // Stable file identities retain their key across moves.
     if (

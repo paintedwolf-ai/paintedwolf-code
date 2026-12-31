@@ -173,6 +173,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
 	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
+	recordUnlistedValues(tc.Effects.Out, resp.UnlistedValues)
 	terminalReject := pythonTerminalRejectionForTurn(resp, tc, boundary)
 	stopCode := ""
 	if terminalReject != nil {
@@ -287,6 +288,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
 	recordPythonOutsidePaths(cmdReq.ToolCtx.Effects.Out, resp, pythonUsableFolderVars(layout))
+	recordUnlistedValues(cmdReq.ToolCtx.Effects.Out, resp.UnlistedValues)
 	out := command.PythonExecutionResponse{
 		ExitCode:  resp.ExitCode,
 		Stdout:    resp.Stdout,
@@ -577,13 +579,8 @@ func registerCommandToolsWithPython(
 	commandTool **command.CommandTool,
 	verifyTool **native.VerifyTool,
 	commandOutputTool **command.CommandOutputTool,
-	commandStopTool **command.CommandStopTool,
 	pythonRunner **portablePythonRunner,
 ) error {
-	service, err := hostprocess.New()
-	if err != nil {
-		return err
-	}
 	ft := command.NewCommandFailureTracker()
 	pyHandler := &portablePythonRunner{service: pythonSvc, boundary: boundary}
 	if pythonRunner != nil {
@@ -594,7 +591,7 @@ func registerCommandToolsWithPython(
 		Boundary:       boundary,
 		Supervisor:     &command.ProgramSupervisor{},
 		Evaluate:       commandprogram.Evaluate,
-		Ports:          service,
+		Ports:          hostprocess.New(),
 		FailureTracker: ft,
 		PortablePython: pyHandler,
 	}
@@ -602,7 +599,6 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}
-	*commandStopTool = &command.CommandStopTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
@@ -612,8 +608,5 @@ func registerCommandToolsWithPython(
 	if err := reg.Register("verify", (*verifyTool).Run); err != nil {
 		return err
 	}
-	if err := reg.Register("command_output", (*commandOutputTool).Run); err != nil {
-		return err
-	}
-	return reg.Register("command_stop", (*commandStopTool).Run)
+	return reg.Register("command_output", (*commandOutputTool).Run)
 }

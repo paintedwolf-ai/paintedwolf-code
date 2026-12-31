@@ -61,9 +61,15 @@ const (
 	LedgerWindow      Completeness = "ledger_window"
 	GitHistory        Completeness = "git_history"
 	InventoryRevision Completeness = "inventory_revision"
+	// HostSnapshot is one capture of the host, which can omit facts the
+	// platform withholds.
+	HostSnapshot Completeness = "host_snapshot"
 )
 
-var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision}
+var completenessRules = []Completeness{DeliveryOnly, RetainedBody, LedgerWindow, GitHistory, InventoryRevision, HostSnapshot}
+
+// NoSubject marks a records relation that only qualifies what others hold.
+const NoSubject = "none"
 
 // NoEvidence marks a relation whose rows ground no citation.
 const NoEvidence = "none"
@@ -73,6 +79,20 @@ type Evidence struct {
 	Kind     string   `yaml:"kind"`
 	Identity []string `yaml:"identity,omitempty"`
 	Content  []string `yaml:"content,omitempty"`
+}
+
+// Carried reports a relation whose delivered rows can ground a citation.
+func (e Evidence) Carried() bool { return e.Kind != "" && e.Kind != NoEvidence }
+
+// Columns are the columns a read selects unchanged to earn credit.
+func (e Evidence) Columns() []string {
+	out := slices.Clone(e.Identity)
+	for _, column := range e.Content {
+		if !slices.Contains(out, column) {
+			out = append(out, column)
+		}
+	}
+	return out
 }
 
 // Source names where a host-built example takes a required value from.
@@ -122,6 +142,21 @@ const (
 
 var drops = []Drop{DropDerived, DropEcho, DropPaging, DropProse, DropReceipt, DropRelated, DropUnhomed}
 
+// WorkerRows names the workers that can have rows of a relation.
+type WorkerRows string
+
+const (
+	// WorkerRowsAny is a relation any worker can have rows of.
+	WorkerRowsAny WorkerRows = ""
+	// WorkerRowsNone is a relation only the coordinator has rows of.
+	WorkerRowsNone WorkerRows = "none"
+	// WorkerRowsReviewAssignment is a relation only a worker holding a review
+	// assignment has rows of.
+	WorkerRowsReviewAssignment WorkerRows = "review_assignment"
+)
+
+var workerRows = []WorkerRows{WorkerRowsAny, WorkerRowsNone, WorkerRowsReviewAssignment}
+
 // Reader marks a relation that no current tool reads.
 type Reader string
 
@@ -134,12 +169,19 @@ type Entry struct {
 	Kind                Kind                `yaml:"kind"`
 	Owner               string              `yaml:"owner"`
 	ExecutionCapability ExecutionCapability `yaml:"execution_capability,omitempty"`
-	Evidence            Evidence            `yaml:"evidence"`
-	Untrusted           []string            `yaml:"untrusted"`
-	Persistable         *bool               `yaml:"persistable"`
-	Completeness        Completeness        `yaml:"completeness"`
-	Requires            []Require           `yaml:"requires,omitempty"`
-	Fields              []Field             `yaml:"fields,omitempty"`
+	// RequiresTool is a native tool the reader's profile must allow besides the kind.
+	RequiresTool string       `yaml:"requires_tool,omitempty"`
+	WorkerRows   WorkerRows   `yaml:"worker_rows,omitempty"`
+	Evidence     Evidence     `yaml:"evidence"`
+	Untrusted    []string     `yaml:"untrusted"`
+	Persistable  *bool        `yaml:"persistable"`
+	Completeness Completeness `yaml:"completeness"`
+	Subject      string       `yaml:"subject,omitempty"`
+	Requires     []Require    `yaml:"requires,omitempty"`
+	// Disambiguates lists columns a reader asks for only when the required
+	// values name more than one record.
+	Disambiguates []Require `yaml:"disambiguates,omitempty"`
+	Fields        []Field   `yaml:"fields,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`
@@ -174,7 +216,7 @@ func Parse(data []byte) (Catalog, error) {
 		}
 	}
 	for _, name := range c.Names() {
-		for _, r := range c.Relations[name].Requires {
+		for _, r := range c.Relations[name].pins() {
 			if _, ok := c.Relations[r.From.Relation]; !ok {
 				return Catalog{}, fmt.Errorf("record relation %s: %s takes values from unknown relation %s", name, r.Column, r.From.Relation)
 			}
@@ -193,6 +235,9 @@ func (c Catalog) Names() []Name {
 	return names
 }
 
+// pins lists every column a read may have to name.
+func (e Entry) pins() []Require { return slices.Concat(e.Requires, e.Disambiguates) }
+
 func (e Entry) validate() error {
 	switch e.Database {
 	case RootDatabase:
@@ -209,11 +254,17 @@ func (e Entry) validate() error {
 	if !slices.Contains(executionCapabilities, e.ExecutionCapability) {
 		return fmt.Errorf("unknown execution_capability %q", e.ExecutionCapability)
 	}
+	if !slices.Contains(workerRows, e.WorkerRows) {
+		return fmt.Errorf("unknown worker_rows %q", e.WorkerRows)
+	}
 	if !slices.Contains(completenessRules, e.Completeness) {
 		return fmt.Errorf("unknown completeness rule %q", e.Completeness)
 	}
 	if e.Owner == "" {
 		return errors.New("owner is required")
+	}
+	if (e.Subject != "") != (e.Database == RecordsDatabase) {
+		return errors.New("a records relation states its subject or none, and a root relation states no subject")
 	}
 	if e.Persistable == nil {
 		return errors.New("persistable is required")
@@ -229,9 +280,9 @@ func (e Entry) validate() error {
 	case e.Evidence.Kind != NoEvidence && (len(e.Evidence.Identity) == 0 || len(e.Evidence.Content) == 0):
 		return errors.New("evidence needs identity and content columns")
 	}
-	for _, r := range e.Requires {
+	for _, r := range e.pins() {
 		if r.Column == "" || r.From.Relation == "" || r.From.Column == "" || r.From.Order == "" {
-			return errors.New("a required column needs a value source with an order")
+			return errors.New("a pinned column needs a value source with an order")
 		}
 	}
 	if e.Reader != "" && e.Reader != ReaderNone {
@@ -254,4 +305,11 @@ func (e Entry) validate() error {
 		seen[f.Field] = true
 	}
 	return nil
+}
+
+func (e Entry) compiledSubject() string {
+	if e.Subject == NoSubject {
+		return ""
+	}
+	return e.Subject
 }
