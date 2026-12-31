@@ -86,16 +86,21 @@ func TestRewindUndoesALandingForEveryReader(t *testing.T) {
 	_, err = rewinds.RewindToPrompt(f.ctx, uuid.NewString(), f.sess.ID, anchor, preview.PlanDigest)
 	testutil.FailErr(t, "rewind the landing", err)
 	// A client that only listens must learn that the landing no longer stands.
+	f.h.MemoryHub().FlushDebounced()
 	for told := false; !told; {
-		envelope := testutil.Receive(t, "a board that shows the landing undone", stream)
-		if envelope.Topic != api.EventTopicBoard {
-			continue
+		select {
+		case envelope := <-stream:
+			if envelope.Topic != api.EventTopicBoard {
+				continue
+			}
+			var board api.BoardEvent
+			testutil.FailErr(t, "decode board", json.Unmarshal(envelope.Data, &board))
+			told = slices.ContainsFunc(board.Snapshot.Workers, func(w api.BoardWorker) bool {
+				return w.Name == "writer" && w.ResultDisposition == api.WorkerResultUndone
+			})
+		default:
+			t.Fatal("the rewind announced no board that shows the landing undone")
 		}
-		var board api.BoardEvent
-		testutil.FailErr(t, "decode board", json.Unmarshal(envelope.Data, &board))
-		told = slices.ContainsFunc(board.Snapshot.Workers, func(w api.BoardWorker) bool {
-			return w.Name == "writer" && w.ResultDisposition == api.WorkerResultUndone
-		})
 	}
 
 	if _, exists := f.primary("undone.go"); exists {
