@@ -73,7 +73,7 @@ export function ProvidersSettingsPanel(props: Props) {
       write: ({ client: c }) => c.updateModelPolicySettings(next),
       isCancelled: () => propagateError,
       onSuccess: (updated) => {
-        props.settingsStore.actions.setModelPolicy(updated);
+        props.settingsStore.actions.setModelPolicy(updated, undefined);
       },
       onError: (err) => {
         if (propagateError) {

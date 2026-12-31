@@ -38,7 +38,7 @@ describe("scoped settings projections", () => {
     });
     try {
       flush();
-      project.actions.setModelPolicy(policy("overlay"), policy("effective"));
+      project.actions.setModelPolicy(policy("overlay"), "project", policy("effective"));
       expect(readPolicies()).toEqual(["overlay", "effective"]);
       flush();
       expect(policies.mock.calls).toEqual([
@@ -296,7 +296,7 @@ describe("setModelPolicy", () => {
         ],
       },
     };
-    settingsStore.actions.setModelPolicy(withTwoWorkers);
+    settingsStore.actions.setModelPolicy(withTwoWorkers, undefined);
     expect(settingsStore.state.modelPolicy?.agent_pool.models).toHaveLength(2);
 
     const withOneWorker: ModelPolicy = {
@@ -307,7 +307,7 @@ describe("setModelPolicy", () => {
         models: [{ provider_id: "openai", model: "gpt-4o-mini" }],
       },
     };
-    settingsStore.actions.setModelPolicy(withOneWorker);
+    settingsStore.actions.setModelPolicy(withOneWorker, undefined);
 
     expect(settingsStore.state.modelPolicy?.lite).toEqual({
       provider_id: "ollama",
@@ -476,10 +476,10 @@ describe("effective model policy", () => {
     const store = createSettingsStore();
     const overlay = policy("");
     const effective = policy("included");
-    store.actions.setModelPolicy(overlay, effective);
+    store.actions.setModelPolicy(overlay, undefined, effective);
     expect(store.state.modelPolicy).toEqual(overlay);
     expect(store.state.effectiveModelPolicy).toEqual(effective);
-    store.actions.setModelPolicy(policy("external"));
+    store.actions.setModelPolicy(policy("external"), undefined);
     expect(store.state.effectiveModelPolicy).toBeUndefined();
     expect(store.state.modelPolicy).toEqual(policy("external"));
   });

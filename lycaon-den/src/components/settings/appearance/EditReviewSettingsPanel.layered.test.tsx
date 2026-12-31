@@ -47,7 +47,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [{ tool: "write", path: "infra/**" }],
         revision: "rev-1",
         merged_from: ["bundled", "global", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -119,7 +119,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       inherited_review_paths: [],
       revision: "rev-stale",
       merged_from: ["bundled", "project"],
-    });
+    }, "proj-1");
     const projects = mockProjectsStore([
       { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
     ] as never);
@@ -144,6 +144,8 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       expect(settingsStore.state.review?.revision).toBe("rev-after-skip");
       expect(settingsStore.state.error).toContain("review settings changed");
     });
+    // The other window's rules are the new baseline, not a replacement for the typed text.
+    expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/edited.ts");
   });
 
   it("does not carry drafts across scope switches", async () => {
@@ -163,7 +165,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-p",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -191,7 +193,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-g",
         merged_from: ["bundled", "global"],
-      });
+      }, undefined);
       flush();
 
       expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("global/**");
@@ -230,7 +232,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       inherited_review_paths: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
-    });
+    }, "proj-1");
     const projects = mockProjectsStore([
       { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
     ] as never);
@@ -301,7 +303,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -360,7 +362,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [{ tool: "write", path: "global/**" }],
         revision: "rev-a",
         merged_from: ["bundled", "global", "project"],
-      });
+      }, "proj-a");
       const projects = mockProjectsStore([
         { id: "proj-a", roots: [{ id: "root-a", path: "/repo-a", is_primary: true }] },
         { id: "proj-b", roots: [{ id: "root-b", path: "/repo-b", is_primary: true }] },
@@ -397,7 +399,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-b",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-b");
       flush();
 
       expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/project-b.ts");
@@ -432,7 +434,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -514,7 +516,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -587,7 +589,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -646,7 +648,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -684,7 +686,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-2",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       flush();
 
       await vi.advanceTimersByTimeAsync(900);
@@ -717,7 +719,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-a1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-a");
       const projects = mockProjectsStore([
         { id: "proj-a", roots: [{ id: "root-a", path: "/repo-a", is_primary: true }] },
         { id: "proj-b", roots: [{ id: "root-b", path: "/repo-b", is_primary: true }] },
@@ -789,7 +791,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -833,9 +835,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         revision: "rev-2",
         merged_from: ["bundled", "project"],
       });
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(updateReviewSettings).toHaveBeenCalledTimes(2);
       expect(updateReviewSettings).toHaveBeenNthCalledWith(
@@ -899,7 +899,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
       inherited_review_paths: [],
       revision: "rev-1",
       merged_from: ["bundled", "project"],
-    });
+    }, "proj-late");
     flush();
 
     expect((screen.getByTestId("edit-review-path-0") as HTMLInputElement).value).toBe("src/late.ts");
@@ -960,7 +960,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -1006,7 +1006,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: hostRev,
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       flush();
       await vi.advanceTimersByTimeAsync(1000);
 
@@ -1042,7 +1042,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: inherited,
         revision: "rev-empty",
         merged_from: ["bundled", "global"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);
@@ -1119,7 +1119,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo-1", is_primary: true }] },
         { id: "proj-2", roots: [{ id: "root-2", path: "/repo-2", is_primary: true }] },
@@ -1205,7 +1205,7 @@ describe("EditReviewSettingsPanel layered ownership and revision guard", () => {
         inherited_review_paths: [],
         revision: "rev-1",
         merged_from: ["bundled", "project"],
-      });
+      }, "proj-1");
       const projects = mockProjectsStore([
         { id: "proj-1", roots: [{ id: "root-1", path: "/repo", is_primary: true }] },
       ] as never);

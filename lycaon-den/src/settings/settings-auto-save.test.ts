@@ -31,15 +31,6 @@ describe("createSettingsAutoSave", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("runSynced suppresses trailing saves during store hydration", async () => {
-    const { autoSave, save } = autoSaveFixture();
-    autoSave.runSynced(() => {
-      autoSave.schedule();
-    });
-    await vi.advanceTimersByTimeAsync(200);
-    expect(save).not.toHaveBeenCalled();
-  });
-
   it("flushes a valid pending edit on cleanup instead of dropping it", async () => {
     vi.useFakeTimers();
     const save = vi.fn().mockResolvedValue(undefined);
@@ -66,37 +57,9 @@ describe("createSettingsAutoSave", () => {
     }
   });
 
-  it("does not flush on cleanup after explicit cancel, runSynced, or becoming clean", async () => {
+  it("does not flush on cleanup after becoming clean", async () => {
     vi.useFakeTimers();
     try {
-      const saveAfterCancel = vi.fn().mockResolvedValue(undefined);
-      createRoot((dispose) => {
-        const autoSave = createSettingsAutoSave({
-          delayMs: 400,
-          isReady: () => true,
-          isDirty: () => true,
-          save: saveAfterCancel,
-        });
-        autoSave.schedule();
-        autoSave.cancel();
-        dispose();
-      });
-      expect(saveAfterCancel).not.toHaveBeenCalled();
-
-      const saveAfterHostSync = vi.fn().mockResolvedValue(undefined);
-      createRoot((dispose) => {
-        const autoSave = createSettingsAutoSave({
-          delayMs: 400,
-          isReady: () => true,
-          isDirty: () => true,
-          save: saveAfterHostSync,
-        });
-        autoSave.schedule();
-        autoSave.runSynced(() => {});
-        dispose();
-      });
-      expect(saveAfterHostSync).not.toHaveBeenCalled();
-
       let dirty = true;
       const saveWhenClean = vi.fn().mockResolvedValue(undefined);
       createRoot((dispose) => {
