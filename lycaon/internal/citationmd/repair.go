@@ -43,11 +43,13 @@ func quoted(s string) string {
 }
 
 // Narrative is the document's text with every protocol node removed and each
-// labelled link reduced to its label, whitespace collapsed. A repair must leave
-// it unchanged; empty means the document states nothing.
+// labelled link reduced to what its label says, whitespace collapsed. A label that
+// only repeats its reference says nothing, so every spelling of one citation leaves
+// the same text. A repair must leave it unchanged; empty means the document states
+// nothing.
 func Narrative(doc Document) string {
 	rendered := Render(doc, func(o Occurrence) Rendition {
-		if o.Link != nil && o.Link.Form != LinkAutolink {
+		if o.Link != nil && o.Link.Form != LinkAutolink && !repeatsReference(o) {
 			return Rendition{Text: PlainLabel(*o.Link)}
 		}
 		return Rendition{}
@@ -71,7 +73,7 @@ func RetargetLink(doc Document, o Occurrence, destination string) string {
 // RetargetWorkspaceLink is a workspace link's source pointing at a new path and
 // coordinates, its label kept.
 func RetargetWorkspaceLink(doc Document, o Occurrence, c Citation) string {
-	if _, ok := coordinateLabel(*o.Link); ok {
+	if repeatsReference(o) {
 		return "[" + c.Token() + "]"
 	}
 	fragment := ""
@@ -87,7 +89,7 @@ func RetargetWorkspaceLink(doc Document, o Occurrence, c Citation) string {
 // LabelWithCitation is a workspace link's label as text, followed by a citation: a
 // handle names no destination for the link to keep.
 func LabelWithCitation(doc Document, o Occurrence, c Citation) string {
-	if _, ok := coordinateLabel(*o.Link); ok {
+	if repeatsReference(o) {
 		return "[" + c.Token() + "]"
 	}
 	span := o.Link.LabelSpan
@@ -98,15 +100,33 @@ func LabelWithCitation(doc Document, o Occurrence, c Citation) string {
 // `[a.go:9](a.go#L9)`. Such a label repeats the reference rather than saying anything,
 // so it must not outlive the coordinate as text the reader takes for a checked line.
 func coordinateLabel(link Link) (string, bool) {
-	path, start, _, ok := splitCoordinate(strings.Trim(link.Label, "`"))
+	path, start, _, ok := splitCoordinate(labelPath(link))
 	return path, ok && start != "" && validBarePath(path)
+}
+
+// repeatsReference reports a workspace link whose label is its coordinate or its
+// path, as in `[a.go](a.go)`.
+func repeatsReference(o Occurrence) bool {
+	if o.Kind != KindWorkspaceLink || o.Link == nil || o.Citation == nil {
+		return false
+	}
+	if _, ok := coordinateLabel(*o.Link); ok {
+		return true
+	}
+	return labelPath(*o.Link) == o.Citation.Path
+}
+
+// labelPath is a label's text read as a path: code marks off and Markdown escapes
+// undone.
+func labelPath(link Link) string {
+	return labelEscape.ReplaceAllString(strings.Trim(link.Label, "`"), "$1")
 }
 
 // RejectedLabel is what a link the evidence did not support presents: its label, with
 // a coordinate nothing verified taken off.
 func RejectedLabel(link Link) string {
 	if path, ok := coordinateLabel(link); ok {
-		return PlainLabel(Link{Form: link.Form, Label: path})
+		return PlainLabel(Link{Form: link.Form, Label: escapeLabel(path)})
 	}
 	return PlainLabel(link)
 }

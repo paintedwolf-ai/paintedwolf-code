@@ -91,6 +91,12 @@ func TestCitationRepairDirectives(t *testing.T) {
 			want: "One, two [read#5:2].",
 		},
 		{
+			name:  "a full correction may put a record in place of a displayed location",
+			draft: "One [a_b.go:3-14](a_b.go#L3-L14), two [LICENSE].",
+			raw:   "One [read#5], two [LICENSE](LICENSE).",
+			want:  "One [read#5], two [LICENSE](LICENSE).",
+		},
+		{
 			name:  "a full correction keeps an artifact directive it left out",
 			draft: "One [read#9:1].\n[artifact:11111111-1111-1111-1111-111111111111]", raw: "One [read#5:1].",
 			want: "One [read#5:1].\n\n[artifact:11111111-1111-1111-1111-111111111111]",
