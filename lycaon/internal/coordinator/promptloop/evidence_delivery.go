@@ -3,7 +3,9 @@ package promptloop
 import (
 	"errors"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,9 +18,7 @@ func (view toolPresentation) deliveryCheck(limit int, stored *api.Message, trans
 		return nil
 	}
 	return func(handle, patched string) error {
-		row := deliveryCopy(stored)
-		view.stamp(&row, handle, patched)
-		st.stateDeliveryCoverage(&row)
+		row := stampDeliveryRow(deliveryCopy(stored), view, handle, patched, st)
 		if !fitsDelivery(row, view.note, limit) {
 			return errDeliveryOverflow
 		}
@@ -31,6 +31,64 @@ func (view toolPresentation) deliveryCheck(limit int, stored *api.Message, trans
 		}
 		return nil
 	}
+}
+
+func stampDeliveryRow(row api.Message, view toolPresentation, handle, content string, st *promptLoopTurnState) api.Message {
+	if handle != "" {
+		view.stamp(&row, handle, content)
+	} else {
+		view.frame(&row)
+		if len(row.EvidenceHandles) > 0 {
+			row.Content = prependEvidenceHandles(row.Content, row.EvidenceHandles)
+			if row.ToolResult != nil {
+				row.ToolResult.Content = row.Content
+			}
+		}
+	}
+	st.stateDeliveryCoverage(&row)
+	return row
+}
+
+func appendDeliveryNote(row api.Message, note string) api.Message {
+	row.Content += note
+	if row.ToolResult != nil {
+		result := *row.ToolResult
+		result.Content = row.Content
+		row.ToolResult = &result
+	}
+	return row
+}
+
+func projectedInvocationReceipt(tc api.ToolCall, run toolInvocation, settled invocation.Settlement) *api.InvocationReceipt {
+	id := uuid.Nil.String()
+	if run.receipt != nil && run.receipt.ID != "" {
+		id = run.receipt.ID
+	}
+	return &api.InvocationReceipt{
+		ID:               id,
+		Tool:             tc.Name,
+		ToolCallID:       tc.ID,
+		Status:           settled.Status,
+		Invoked:          settled.Invoked,
+		Failure:          settled.Failure,
+		SourceRevision:   settled.SourceRevision,
+		SourceRootDigest: settled.SourceRootDigest,
+		SourceVerdict:    settled.SourceVerdict,
+	}
+}
+
+func sampleDeliveryHandle(sess *api.Session, tc api.ToolCall, run toolInvocation) string {
+	if run.captures.commandProgram != nil {
+		return evidence.FormatHandle("command", 9999)
+	}
+	if sess == nil || !toolEvidenceEligible(run, tc.Name, tc.Args) {
+		return ""
+	}
+	kind := evidence.ActiveBinding().ToolKindForArgs(tc.Name, tc.Args)
+	if kind == "" {
+		return ""
+	}
+	return evidence.FormatHandle(kind, 9999)
 }
 
 func deliveryCopy(msg *api.Message) api.Message {
@@ -47,11 +105,5 @@ func deliveryCopy(msg *api.Message) api.Message {
 }
 
 func fitsDelivery(row api.Message, note string, limit int) bool {
-	row.Content += note
-	if row.ToolResult != nil {
-		result := *row.ToolResult
-		result.Content = row.Content
-		row.ToolResult = &result
-	}
-	return toolWireProjectionBytes(row) <= limit
+	return toolWireProjectionBytes(appendDeliveryNote(row, note)) <= limit
 }

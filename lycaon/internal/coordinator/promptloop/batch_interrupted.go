@@ -64,13 +64,12 @@ func attachRejectReceipt(out singleToolOutcome, receipt *api.InvocationReceipt) 
 	return out
 }
 
-func (l *toolBatch) settleToolResult(
+func (l *toolBatch) invocationSettlement(
 	ctx context.Context,
 	tc api.ToolCall,
 	toolCtx tools.ToolContext,
-	toolMsg api.Message,
 	run toolInvocation,
-) (toolInvocation, error) {
+) (toolInvocation, invocation.Settlement) {
 	status := api.InvocationStatusCompleted
 	evidenceKind := string(run.contract.Evidence())
 	if run.hostAnswered {
@@ -95,7 +94,6 @@ func (l *toolBatch) settleToolResult(
 			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
 		}
 	}
-	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
 	if tc.Name == toolcontract.ToolCompleteLeg {
 		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
@@ -103,7 +101,27 @@ func (l *toolBatch) settleToolResult(
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
-	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	return run, invocation.Settlement{
+		Status:           status,
+		Invoked:          run.invoked,
+		EvidenceKind:     evidenceKind,
+		Failure:          run.failure,
+		SourceRevision:   run.sourceRevision,
+		SourceRootDigest: run.sourceRootDigest,
+		SourceVerdict:    sourceVerdictOf(run.captures.sourceRun),
+	}
+}
+
+func (l *toolBatch) settleToolResult(
+	ctx context.Context,
+	tc api.ToolCall,
+	toolCtx tools.ToolContext,
+	toolMsg api.Message,
+	run toolInvocation,
+) (toolInvocation, error) {
+	run, settled := l.invocationSettlement(ctx, tc, toolCtx, run)
+	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
+	return l.Tools.settleInvocation(ctx, run, settled.Status, settled.EvidenceKind, toolMsg.ID, ownerRef)
 }
 
 func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {
