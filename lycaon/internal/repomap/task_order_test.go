@@ -54,8 +54,8 @@ func TestTagsPageOrdersLexicallyThenByEngine(t *testing.T) {
 	if got := names(tags); got[0] != "FlushBuffer" || got[1] != "ParseHeader" {
 		t.Fatalf("engine order = %v", got)
 	}
-	if len(fake.Ranks) != 1 || fake.Ranks[0].Candidates[1] != "File: pkg/FlushBuffer.go (go)\nSymbol: FlushBuffer (function)" {
-		t.Fatalf("engine call = %+v", fake.Ranks)
+	if len(fake.Ranks) != 1 || fake.Ranks[0].Head != decide.HeadCodeRank || fake.Ranks[0].Candidates[1] != "File: pkg/FlushBuffer.go (go)\nSymbol: FlushBuffer (function)" {
+		t.Fatalf("engine call = %+v, want HeadCodeRank and FlushBuffer candidate", fake.Ranks)
 	}
 }
 
