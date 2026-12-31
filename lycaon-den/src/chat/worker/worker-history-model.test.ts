@@ -31,6 +31,7 @@ describe("worker-history-model", () => {
     const readStates: Record<string, string> = {
       read: "Read",
       unread: "Unread",
+      blocked: "Could not be shown",
     };
     for (const state of allWorkerMessageReadStates()) {
       expect(workerMessageReadStateLabel(state)).toBe(readStates[state]);
