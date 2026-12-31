@@ -22,7 +22,7 @@ class ComparisonExecutionTests(support.BatchFixture):
         super().setUp()
         live_env = json.loads(support.SCRIPT.with_name("verification-plan.json").read_text())["environment"]
         self.catalog["environment"] = {
-            "names": list(live_env["names"]),
+            **live_env,
             "prefixes": [*live_env["prefixes"], "FIXTURE_"],
             "comparable_names": [
                 *live_env["comparable_names"],
