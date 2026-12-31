@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 993 |
+| OAR host facts | 994 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 102 |
 | Reader fact families | 7 |
@@ -719,6 +719,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.read_range_call` | `string` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_ARGS_CONFLICT (copy)` |
 | `paintedwolf.read_symbol_call` | `string` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_ARGS_CONFLICT (copy)` |
 | `paintedwolf.read_window_calls` | `list<string>` | `internal/tools.RegisterRecoveryFacts` (`lycaon/internal/tools/recovery_tools.go`, `catalog_property`) | all applicable anchors | `lazy` · `zero_default` · `authoritative` | `READ_ARGS_CONFLICT (copy)` |
+| `paintedwolf.read_worker_with_base` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `TOOL_ARGS_INVALID (copy)` |
 | `paintedwolf.reason_cause` | `string` | `internal/oarcopy.BindWords` (`lycaon/internal/oarcopy/reasons.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_DATABASE_STATE_UNVERIFIED (copy)`, `COMMAND_DATABASE_STOPPED (copy)`, `COMMAND_OPERAND_INVALID (copy)`, `OVERLAY_PROMOTE_BLOCKED (copy)`, `OVERLAY_PROMOTE_CHECKPOINT_UNAVAILABLE (copy)`, `OVERLAY_PROMOTE_PREVIEW_STALE (copy)` |
 | `paintedwolf.reason_fix` | `string` | `internal/oarcopy.BindWords` (`lycaon/internal/oarcopy/reasons.go`, `pure_derivation`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COMMAND_DATABASE_STATE_UNVERIFIED (copy)`, `COMMAND_DATABASE_STOPPED (copy)`, `COMMAND_OPERAND_INVALID (copy)` |
 | `paintedwolf.recall_allowed_fields` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `RECALL_QUERY_INVALID (copy)` |
