@@ -97,7 +97,7 @@ class WW03ReceiptTests(unittest.TestCase):
                     }],
                 }}
                 after = {"tables": {
-                    "wait_leases": [{"id": "other" if defect == "unrelated-lease" else "selected"}],
+                    "wait_leases": [{"id": "other" if defect == "unrelated-lease" else "selected", "status": "armed"}],
                     "watch_registrations": [{
                         "watch_id": "unrelated" if defect == "unrelated-watch" else "observed-watch", "handle": "watch-1",
                     }],

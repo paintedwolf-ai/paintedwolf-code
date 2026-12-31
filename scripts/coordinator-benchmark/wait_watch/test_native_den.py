@@ -145,9 +145,9 @@ class NativeDenReceiptTests(unittest.TestCase):
                 probes = [call.args[0] for call in run.call_args_list if "osascript" in call.args[0]]
                 self.assertEqual(len(probes), 2)
                 self.assertEqual(probes[1][:3], ["launchctl", "asuser", "743"])
-                for result in (direct, guest["den"]):
+                for expected_status, result in (("key_sent", direct), ("passed", guest["den"])):
                     if failure is None:
-                        self.assertEqual(result["status"], "passed")
+                        self.assertEqual(result["status"], expected_status)
                         self.assertEqual(result["window_id"], "Wait report")
                         self.assertEqual(result["actions"][0]["key_code"], 48)
                         self.assertEqual(result["screenshot_sha256"], hashlib.sha256(b"window screenshot").hexdigest())

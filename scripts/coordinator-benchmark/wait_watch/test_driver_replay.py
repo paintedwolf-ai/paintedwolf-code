@@ -209,6 +209,11 @@ class _FakeApp:
                     "messages": [{"role": "tool", "content": f"started {self._handle}"}],
                 }
             elif name == "wait":
+                with sqlite3.connect(self._db_path) as db:
+                    db.execute(
+                        "INSERT INTO invocation_receipts(id, session_id, tool_call_id, tool_name, status) VALUES (?, 'sess-fake', ?, 'wait', 'completed')",
+                        ("rcpt-wait-1", cid),
+                    )
                 if self._exit_code is not None:
                     report = f"handle={self._handle} termination=exited exit_code={self._exit_code}\n{self._stdout}"
                     self._record_tool_result(

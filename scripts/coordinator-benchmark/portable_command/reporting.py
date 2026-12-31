@@ -174,22 +174,45 @@ def extract_recovery(case_id, payload, raw_result, audit, unexpected_cmd):
     }
 
 
+REQUIRED_SOURCE_PATHS = {
+    'diff-status-publication': frozenset({'a.txt', 'b.txt'}),
+    'search-empty-publication': frozenset({'input.txt'}),
+    'read-only-dynamic-refusal': frozenset({'selector'}),
+}
+
+
+def _strip_leading_dot_slash(path):
+    text = str(path or '')
+    while text.startswith('./'):
+        text = text[2:]
+    return text
+
+
 def verified_source_binding(case, pins, execs, baseline_hashes):
     """Verify source pins match actual fixture paths/digests and belong to owner executions."""
-    expected = {k.lstrip('./'): v for k, v in (baseline_hashes or {}).items()}
+    expected = {_strip_leading_dot_slash(k): v for k, v in (baseline_hashes or {}).items()}
     if not expected:
-        expected = {k.lstrip('./'): digest(bytes_value(v)) for k, v in case.get('setup', {}).get('files', {}).items()}
-    draft_digests = {k.lstrip('./'): digest(bytes_value(v['bytes'])) for k, v in case.get('setup', {}).get('drafts', {}).items()}
+        expected = {_strip_leading_dot_slash(k): digest(bytes_value(v)) for k, v in case.get('setup', {}).get('files', {}).items()}
+    draft_digests = {_strip_leading_dot_slash(k): digest(bytes_value(v['bytes'])) for k, v in case.get('setup', {}).get('drafts', {}).items()}
     exec_ids = {e['id'] for e in execs}
     source_pins = [p for p in pins if p.get('role') == 'source' and p.get('mode') in {'published_disk', 'accepted_document'}]
     if not source_pins:
         return False, []
+    bound_paths = set()
     for p in source_pins:
-        rel = str(p.get('path') or '').lstrip('./')
+        rel = _strip_leading_dot_slash(p.get('path'))
         pin_sha = p.get('content_sha256') or p.get('disk_sha256') or ''
         allowed = {s for s in (expected.get(rel), draft_digests.get(rel)) if s}
         if p.get('execution_id') not in exec_ids or rel not in expected or not pin_sha or pin_sha not in allowed:
             return False, source_pins
+        bound_paths.add(rel)
+    explicit_required = case.get('required_sources')
+    if explicit_required is not None:
+        required = {_strip_leading_dot_slash(p) for p in explicit_required}
+    else:
+        required = REQUIRED_SOURCE_PATHS.get(case.get('id'), frozenset())
+    if not required <= bound_paths:
+        return False, source_pins
     return True, source_pins
 
 

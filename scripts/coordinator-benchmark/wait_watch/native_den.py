@@ -154,13 +154,13 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
     screenshot_path = out_dir / "native-den-macos.png"
     screenshot_sha = macos_navigation.capture(screenshot_path, [])
     return DenObserver(
-        status="passed",
+        status="key_sent",
         surface="macos-tauri-wkwebview",
         os_name="Darwin",
         window_id=win_name,
-        before_tree=[["window", win_name]],
+        before_tree=[],
         actions=[DenObserver.keyboard_action("Tab", key_code=48)],
-        after_tree=[["window", win_name]],
+        after_tree=[],
         screenshot_path=str(screenshot_path) if screenshot_sha else "",
         screenshot_sha256=screenshot_sha,
     ).snapshot()

@@ -13,6 +13,7 @@ import argparse
 import datetime as dt
 import json
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -250,7 +251,7 @@ def run_slot_c07(
         bad_text = json.dumps(bad_res, default=str)
         details["invalid_arg_outcome"] = bad_outcome
         details["invalid_arg_parsed"] = bad_parsed
-        if bad_outcome == "rejected" or "WATCH_CONDITION_INVALID" in bad_text:
+        if _is_helpful_watch_condition_rejection(bad_outcome, bad_text):
             checks["actionable_recovery_on_invalid_arg"] = True
 
         details["scope_note"] = (
@@ -260,7 +261,7 @@ def run_slot_c07(
         )
         # 4. Submit verbatim wait_condition unchanged to wait tool, then release barrier.
         if isinstance(wait_condition, dict):
-            _, wait_res, wait_parsed = driver.call_wait(
+            wait_call_id, wait_res, wait_parsed = driver.call_wait(
                 [wait_condition],
                 until_complete=True,
                 timeout_ms=int(timeout_s * 1000),
@@ -269,17 +270,28 @@ def run_slot_c07(
             wait_outcome = str((wait_res or {}).get("outcome") or "")
             details["wait_outcome"] = wait_outcome
             details["wait_parsed"] = wait_parsed
-            if wait_outcome != "rejected":
+            if _is_accepted_wait_result(wait_outcome, wait_parsed):
                 checks["verbatim_watch_match_accepted"] = True
 
             if wait_parsed.get("status") == "parked":
                 _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
+            pre_wait_req = getattr(driver, "_last_pending", None)
+            pre_wait_msgs = pre_wait_req.get("messages") if isinstance(pre_wait_req, dict) else None
+            # Messages present before barrier.release(): everything seen at wait dispatch plus the wait call & answer.
+            pre_release_count = (len(pre_wait_msgs) + 2) if isinstance(pre_wait_msgs, list) else 0
             barrier.release()
             resumed_req = driver.await_pending("c07:resumed_pending")
             rendered_obs.record_pending(resumed_req, presentation_kind="new_model_presentation", handle=watch_handle)
-            resumed_blob = json.dumps(resumed_req.get("messages") or [], default=str)
-            if (watch_handle and watch_handle in resumed_blob) or (cmd_handle and cmd_handle in resumed_blob):
+            settled_msg = _settled_watch_message(
+                list(resumed_req.get("messages") or []),
+                wait_call_id=wait_call_id,
+                pre_release_count=pre_release_count,
+                watch_handle=watch_handle,
+                cmd_handle=cmd_handle,
+            )
+            if settled_msg:
                 checks["watch_settled_cleanly"] = True
+                details["settled_watch_message"] = settled_msg
             driver.finish_turn(resumed_req, "C07 verbatim watch_match verified.")
 
         admission_obs.capture_http(application, session_id=session_id, project_id=project_id, submission_ids=[sub_id])
@@ -312,6 +324,121 @@ def run_slot_c07(
         den_obs=den_obs,
         barrier_error=barrier_error,
     )
+
+
+def _is_helpful_watch_condition_rejection(outcome: str, payload_text: str) -> bool:
+    if outcome != "rejected":
+        return False
+    if "WATCH_CONDITION_INVALID" in payload_text:
+        return True
+    lowered = payload_text.lower()
+    return "TOOL_ARGS_INVALID" in payload_text and any(
+        token in lowered for token in ("watch_match", "conditions", "kind")
+    )
+
+
+def _is_accepted_wait_result(outcome: str, parsed: dict[str, Any]) -> bool:
+    return outcome == "completed" and parsed.get("status") in {"parked", "satisfied", "completed"}
+
+
+def _messages_after_wait_release(
+    messages: list[Any],
+    *,
+    wait_call_id: str,
+    pre_release_count: int,
+) -> list[Any]:
+    if wait_call_id:
+        last_wait_idx = -1
+        for idx, msg in enumerate(messages):
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("tool_call_id") == wait_call_id:
+                last_wait_idx = idx
+                continue
+            for tc in msg.get("tool_calls") or ():
+                if isinstance(tc, dict) and tc.get("id") == wait_call_id:
+                    last_wait_idx = idx
+                    break
+        if last_wait_idx >= 0:
+            return messages[last_wait_idx + 1:]
+    if pre_release_count > 0:
+        return messages[pre_release_count:] if pre_release_count < len(messages) else []
+    return list(messages)
+
+
+# Successful wait outcomes for watch_match from lycaon/internal/await/outcome.go.
+WATCH_MATCH_SUCCESS_OUTCOMES = frozenset({"satisfied", "matched", "completed"})
+_WATCH_MATCH_WAIT_ENDED_RE = re.compile(r"^Wait ended: watch_match \(([a-z0-9_]+)\)$", re.MULTILINE)
+
+
+def _message_text(msg: Any) -> str:
+    if isinstance(msg, dict):
+        content = msg.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = [
+                str(block.get("text") or "")
+                for block in content
+                if isinstance(block, dict) and isinstance(block.get("text"), str)
+            ]
+            if parts:
+                return "\n".join(parts)
+    return json.dumps(msg, default=str)
+
+
+def _settled_watch_message(
+    messages: list[Any],
+    *,
+    wait_call_id: str = "",
+    pre_release_count: int = 0,
+    watch_handle: str,
+    cmd_handle: str,
+) -> str:
+    post_release = _messages_after_wait_release(
+        messages,
+        wait_call_id=wait_call_id,
+        pre_release_count=pre_release_count,
+    )
+    if not post_release:
+        return ""
+    for msg in post_release:
+        text = _message_text(msg)
+        names_target = bool((watch_handle and watch_handle in text) or (cmd_handle and cmd_handle in text))
+        if not names_target:
+            continue
+        match = _WATCH_MATCH_WAIT_ENDED_RE.search(text)
+        if match and match.group(1) in WATCH_MATCH_SUCCESS_OUTCOMES:
+            return text
+    return ""
+
+
+def _has_settled_watch_message(
+    messages: list[Any],
+    *,
+    wait_call_id: str = "",
+    pre_release_count: int = 0,
+    watch_handle: str,
+    cmd_handle: str,
+) -> bool:
+    return bool(
+        _settled_watch_message(
+            messages,
+            wait_call_id=wait_call_id,
+            pre_release_count=pre_release_count,
+            watch_handle=watch_handle,
+            cmd_handle=cmd_handle,
+        )
+    )
+
+
+def _has_two_distinct_bg_jobs(bg_jobs: list[Any]) -> bool:
+    handles = {
+        str(j.get("handle") or "").strip()
+        for j in bg_jobs
+        if isinstance(j, dict) and str(j.get("handle") or "").strip()
+    }
+    return len(handles) >= 2
 
 
 def run_slot_c08(
@@ -831,7 +958,7 @@ def run_slot_c12(
         bg_jobs = two_parsed.get("background_jobs") or []
         details["two_bg_jobs"] = {"primary_handle": two_handle, "outcome": (two_res or {}).get("outcome"), "bg_jobs": bg_jobs}
         details["primary_handle"] = two_handle
-        if len(bg_jobs) >= 2:
+        if _has_two_distinct_bg_jobs(bg_jobs):
             checks["two_bg_jobs_launched"] = True
 
         # 4. Wait on launched handles and verify shell foreground status is separate from background delivery.

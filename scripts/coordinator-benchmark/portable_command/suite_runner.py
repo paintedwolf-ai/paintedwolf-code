@@ -249,6 +249,9 @@ def run_suite(
         unknown = [cid for cid in case_ids if cid not in by_id]
         if unknown:
             raise ValueError('unknown portable-command case(s): ' + ', '.join(unknown))
+        if len(set(case_ids)) != len(case_ids):
+            dupes = sorted({cid for cid in case_ids if list(case_ids).count(cid) > 1})
+            raise ValueError('duplicate portable-command case(s): ' + ', '.join(dupes))
         selected = [by_id[cid] for cid in case_ids]
     else:
         selected = list(suite['cases'])
@@ -292,7 +295,7 @@ def run_suite(
     per_q, passed_selected, passed_full = aggregate_qualification(suite['cases'], records)
     breakdown = build_discrepancy_breakdown(records)
     summary = {
-        'selection_mode': 'full' if len(records) == len(suite['cases']) else 'partial',
+        'selection_mode': 'full' if {r['case_id'] for r in records} == set(by_id) else 'partial',
         'planned_total': len(suite['cases']),
         'total': len(records),
         'measured': sum(1 for r in records if r['attempt'] == 'measured'),

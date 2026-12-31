@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -171,7 +172,6 @@ def _extract_refusal_from_pending(pending_payload: dict[str, Any], expected_hand
     refusal_markers = (
         "sandbox_refusal",
         "unshown_refusals",
-        "state=running",
         "refused",
         "network-bind",
         "file-write",
@@ -188,8 +188,22 @@ def _extract_refusal_from_pending(pending_payload: dict[str, Any], expected_hand
         if any(m in low for m in refusal_markers):
             obs_h = _extract_handle_from_text(content) or (expected_handle if expected_handle in content else "")
             return content, obs_h
-    text, _, obs_h = _extract_report_from_pending(pending_payload, expected_handle=expected_handle)
-    return text, obs_h
+    return "", ""
+
+
+def _watch_and_armed_lease_survived(
+    watches_after: list[dict[str, Any]],
+    leases_after: list[dict[str, Any]],
+    *,
+    watch_id: str,
+    watch_handle: str,
+    armed_lease_ids: set[str],
+) -> bool:
+    return any(
+        row.get("watch_id") == watch_id and row.get("handle") == watch_handle for row in watches_after
+    ) and any(
+        row.get("id") in armed_lease_ids and row.get("status") == "armed" for row in leases_after
+    )
 
 
 def _pid_alive(pid: int | None) -> bool:
@@ -523,9 +537,13 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         post_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         watches_after = post_snap.get("tables", {}).get("watch_registrations") or []
         leases_after = post_snap.get("tables", {}).get("wait_leases") or []
-        assertions["watch_and_lease_survived_restart"] = any(
-            row.get("watch_id") == watch_id and row.get("handle") == watch_handle for row in watches_after
-        ) and any(row.get("id") in armed_lease_ids for row in leases_after)
+        assertions["watch_and_lease_survived_restart"] = _watch_and_armed_lease_survived(
+            watches_after,
+            leases_after,
+            watch_id=watch_id,
+            watch_handle=watch_handle,
+            armed_lease_ids=armed_lease_ids,
+        )
         source_obs.record_event("post_restart_snapshot", watch_count=len(watches_after), lease_count=len(leases_after))
 
         # Release barrier and capture admission state.
@@ -916,7 +934,6 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             and (
                 "sandbox_refusal" in refusal_lower
                 or "unshown_refusals" in refusal_lower
-                or "state=running" in refusal_lower
                 or "refused" in refusal_lower
                 or "network-bind" in refusal_lower
                 or "file-write" in refusal_lower
@@ -1106,6 +1123,52 @@ def _ensure_engine_root(engine_bin: pathlib.Path | None, timeout_s: float) -> pa
     return default_root if default_root.is_dir() else None
 
 
+def _passed_tests_from_digest_output(output: str, package: str) -> set[str]:
+    """Read passed Go test names for ``package`` from the test:digest receipt's -go.json event stream."""
+    matches = re.findall(r"(?:historical\s+)?receipt\s+([^\s)]+\.json)", output)
+    if not matches:
+        return set()
+    receipt_path = pathlib.Path(matches[-1])
+    if not receipt_path.is_file():
+        return set()
+    try:
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    passed: set[str] = set()
+    for stage in receipt.get("evidence") or ():
+        if not isinstance(stage, dict):
+            continue
+        results = stage.get("results") or {}
+        pkg_result = results.get(package)
+        if not isinstance(pkg_result, dict):
+            continue
+        report_raw = pkg_result.get("report")
+        stage_id = pkg_result.get("stage_id")
+        if not report_raw or not stage_id:
+            continue
+        events_path = pathlib.Path(report_raw).with_suffix("").with_name(f"{stage_id}-go.json")
+        if not events_path.is_file():
+            continue
+        try:
+            with events_path.open("r", encoding="utf-8") as stream:
+                for line in stream:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    event = json.loads(line)
+                    if (
+                        event.get("Action") == "pass"
+                        and event.get("Package") == package
+                        and isinstance(event.get("Test"), str)
+                        and event["Test"]
+                    ):
+                        passed.add(event["Test"])
+        except (OSError, ValueError):
+            continue
+    return passed
+
+
 def run_slot_c06_git_ssh(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed: int, timeout_s: float) -> dict[str, Any]:
     """C06-git-ssh-transport-refusal: invoke real #2708 Git SSH transport refusal & receipt parity fixture."""
     started = time.monotonic() * 1000.0
@@ -1115,6 +1178,11 @@ def run_slot_c06_git_ssh(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | No
     candidate_head = _git_head(REPO_ROOT)
     run_id = f"{candidate_head[:12]}-{host['os'].lower()}-c06-git-ssh-s{seed}-{uuid.uuid4().hex[:8]}"
 
+    package = "github.com/lycaon/lycaon/test/wiring/commands"
+    required_tests = (
+        "TestGitSSHTransportDeliveryParityAndReceiptReopen",
+        "TestGitSSHTransportSetupDialUnknownAndMultiRemoteIsolation",
+    )
     cmd = [
         "./task",
         "test:digest",
@@ -1150,12 +1218,8 @@ def run_slot_c06_git_ssh(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | No
     log_path.write_text(combined, encoding="utf-8")
     log_sha = hashlib.sha256(combined.encode("utf-8")).hexdigest()
 
-    combined_low = combined.lower()
-    digest_passed = (returncode == 0) and (
-        "0 failed" in combined_low
-        or "pass" in combined_low
-        or "passed" in combined_low
-    )
+    passed_tests = _passed_tests_from_digest_output(combined, package)
+    digest_passed = (returncode == 0) and all(name in passed_tests for name in required_tests)
     assertions = {
         "exit_zero": returncode == 0,
         "task_test_digest_passed": digest_passed,
@@ -1178,6 +1242,7 @@ def run_slot_c06_git_ssh(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | No
         "timed_out": timed_out,
         "log_path": str(log_path),
         "log_sha256": log_sha,
+        "passed_tests": sorted(passed_tests),
         "assertions": assertions,
         "status": "passed" if all(assertions.values()) else ("incomplete" if timed_out else "failed"),
     }
