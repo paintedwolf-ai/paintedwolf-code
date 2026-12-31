@@ -324,6 +324,22 @@
     "paintedwolf.tool_is_handoff": {
       "version": 1,
       "summary": "Host fact of type bool; no observation was declared."
+    },
+    "paintedwolf.change_count": {
+      "version": 1,
+      "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.old_string_chars": {
+      "version": 1,
+      "summary": "Host fact of type string; no observation was declared."
+    },
+    "paintedwolf.replacement_matches": {
+      "version": 1,
+      "summary": "Host fact of type int; no observation was declared."
+    },
+    "paintedwolf.replacement_line": {
+      "version": 1,
+      "summary": "Host fact of type int; no observation was declared."
     }
   },
   "vocabularies": {
@@ -745,6 +761,22 @@
       ],
       "paintedwolf.tool_is_handoff": {
         "content_contract": "paintedwolf.tool_is_handoff",
+        "version": 1
+      },
+      "paintedwolf.change_count": {
+        "content_contract": "paintedwolf.change_count",
+        "version": 1
+      },
+      "paintedwolf.old_string_chars": {
+        "content_contract": "paintedwolf.old_string_chars",
+        "version": 1
+      },
+      "paintedwolf.replacement_matches": {
+        "content_contract": "paintedwolf.replacement_matches",
+        "version": 1
+      },
+      "paintedwolf.replacement_line": {
+        "content_contract": "paintedwolf.replacement_line",
         "version": 1
       }
     },

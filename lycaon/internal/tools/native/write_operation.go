@@ -181,9 +181,6 @@ func (t *WriteTool) ApplyStructuredEdit(
 	transform func(resolved projectpaths.Resolved, source string, editor *tools.EditorDocumentText) (string, bool, error),
 ) (WriteResult, error) {
 	op := input.Operation
-	if op == "" {
-		op = "edit"
-	}
 	path := input.Path
 	if path == "" {
 		return WriteResult{}, toolkit.MissingArg("path")

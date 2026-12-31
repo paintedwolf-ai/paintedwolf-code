@@ -4,7 +4,6 @@ operations:
   filesystem:
     - read
     - write
-    - edit
     - replace_lines
     - grep
     - find
@@ -44,7 +43,6 @@ operations:
 
 grant_target_scope:
   write: path
-  edit: path
   replace_lines: path
   jq_edit: path
 
@@ -52,7 +50,6 @@ multi_root:
   path:
     - read
     - write
-    - edit
     - replace_lines
     - stat
     - wc
@@ -91,7 +88,6 @@ multi_root:
 
 requires_worker_branch:
   - write
-  - edit
   - replace_lines
   - jq_edit
   - delete
@@ -109,13 +105,11 @@ requires_worker_branch:
 
 mutates_content:
   - write
-  - edit
   - replace_lines
   - jq_edit
 
 mutates_path:
   - write
-  - edit
   - replace_lines
   - jq_edit
   - delete
@@ -138,16 +132,12 @@ socket_arg:
 secret_reference_surface:
   http_request: http_request
   write: file
-  edit: file
   replace_lines: file
   jq_edit: file
 
 secret_reference_args:
   write:
     - content
-  edit:
-    - old_string
-    - new_string
   replace_lines:
     - new_content
     - "operations.[].new_content"
@@ -156,7 +146,6 @@ secret_reference_args:
 
 execution_capabilities:
   write: [file_change]
-  edit: [file_change]
   replace_lines: [file_change]
   jq_edit: [file_change]
   copy: [file_change]
@@ -198,7 +187,6 @@ chunkable_payload:
 bounded_in_process:
   - read
   - write
-  - edit
   - replace_lines
   - grep
   - find
@@ -243,7 +231,6 @@ approval_reversibility:
   copy: recoverable
   delete: recoverable
   diff: reversible
-  edit: reversible
   extract_archive: recoverable
   http_request: recoverable
   find: reversible
@@ -281,7 +268,6 @@ owner:
   copy: filesystem
   delete: filesystem
   diff: filesystem
-  edit: filesystem
   extract_archive: filesystem
   http_request: outbound_http
   find: filesystem
@@ -319,7 +305,6 @@ batch_policy:
   copy: serial
   delete: serial
   diff: shared
-  edit: serial
   extract_archive: serial
   http_request: serial
   find: shared
@@ -357,7 +342,6 @@ lifecycle:
   copy: effect_attempt
   delete: effect_attempt
   diff: read_only
-  edit: effect_attempt
   extract_archive: effect_attempt
   http_request: effect_attempt
   find: read_only
@@ -463,6 +447,10 @@ command_activity:
   # Stored executions of forms nothing can run any more keep the row they had.
   retired:
     operations:
+      edit:
+        owner: filesystem
+        entries:
+          - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
       code_rewrite:
         owner: filesystem
         entries:
@@ -472,6 +460,8 @@ command_activity:
         entries:
           - {when: always, group: "Mapping codebase", headline_tier: 2, label: "Map repository", phase: inspect, subject: bundle}
     commands:
+      edit:
+        - {when: mutation, group: "Editing files", headline_tier: 1, label: "Edit file", phase: mutate}
       code-rewrite:
         - {when: mutation, group: "Editing files", headline_tier: 1, label: "Rewrite code", phase: mutate}
       repo-map: &repo_map

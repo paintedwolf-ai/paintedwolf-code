@@ -47,7 +47,7 @@ func newPipeSemanticsEnv(t *testing.T) *pipeSemanticsEnv {
 func newPipeSemanticsEnvWithClock(t *testing.T, clock commandprogram.Clock) *pipeSemanticsEnv {
 	t.Helper()
 	f := programtest.New(t, programtest.Options{})
-	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive", "jq_edit"} {
+	for _, name := range []string{"grep", "delete", "move", "copy", "mkdir", "chmod", "chown", "extract_archive"} {
 		testutil.FailErr(t, "register "+name, f.Runtime.Registry.Register(name, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			return "", errors.New("structured tool is not exercised")
 		}))

@@ -8,7 +8,6 @@ surfaces:
   terminal_open: {kind: command}
   terminal_send: {kind: terminal, content_arg: input}
   write: {kind: content, content_arg: content}
-  edit: {kind: content, content_arg: new_string}
   replace_lines: {kind: content, content_arg: new_content}
 
 # Pagination cursor keys are excluded by normalized identifier segments.

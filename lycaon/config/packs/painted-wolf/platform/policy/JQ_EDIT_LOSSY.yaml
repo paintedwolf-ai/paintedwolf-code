@@ -17,7 +17,7 @@ instead: Branch on Code; edit the text directly
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      admitted_mutation_forms: [edit --path FILE --old-string OLD --new-string NEW, replace-lines --path FILE --start 1 --end 1 --content NEW]
+      admitted_mutation_forms: [sed -i s/OLD/NEW/ FILE, replace-lines --path FILE --start 1 --end 1 --content NEW]
       format: toml
       kind: comment
       line: '3'
@@ -25,7 +25,7 @@ x-paintedwolf-scenarios:
       profile: implement
       tool: jq_edit
     expect_contains:
-      - edit --path FILE
+      - sed -i s/OLD/NEW/ FILE
   - id: read-only
     vars:
       admitted_mutation_forms: []

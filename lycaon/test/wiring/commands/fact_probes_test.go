@@ -60,7 +60,7 @@ var programProbes = []programProbe{
 	{program: "tee", source: "printf 'x' | tee {w}/tee-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
 		return fileIs(dir, "tee-probe.txt", "x")
 	}},
-	{program: "edit", source: "edit --path {w}/edit-probe.txt --old-string first --new-string changed",
+	{program: "sed", source: "sed -i s/first/changed/ {w}/edit-probe.txt",
 		seed: map[string]string{"edit-probe.txt": "first note\n"},
 		effect: func(dir string, _ command.ProgramOutcome) bool {
 			return fileIs(dir, "edit-probe.txt", "changed note\n")

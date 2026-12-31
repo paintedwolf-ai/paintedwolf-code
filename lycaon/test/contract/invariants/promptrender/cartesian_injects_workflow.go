@@ -382,7 +382,7 @@ func executionStateRich(view string) map[string]any {
 	return map[string]any{
 		"view": view, "declared_command": "./task test:digest",
 		"operations": []map[string]any{
-			{"tool": "edit", "call_id": "c-1", "path": "a.go", "command": "edit", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
+			{"tool": "command", "call_id": "c-1", "path": "a.go", "command": "sed -i s/a/b/ a.go", "invoked": true, "code": "PATH_DENIED", "checklist_after": true, "tool_request_after": true},
 			{"tool": "write", "call_id": "c-2", "code": "PATH_DENIED"},
 		},
 		"operations_omitted": 1,

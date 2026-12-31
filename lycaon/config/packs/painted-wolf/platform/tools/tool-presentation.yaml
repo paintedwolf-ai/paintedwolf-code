@@ -95,6 +95,14 @@ fallback_title_keys:
   - refs
 
 retired_tools:
+  edit:
+    label: "Edit file"
+    running_label: "Editing…"
+    kind: write
+    title_keys: [path]
+    path_entry: file
+    activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   code_rewrite:
     label: "Rewrite code"
     running_label: "Rewriting code…"
@@ -247,14 +255,6 @@ tools:
     title_keys: [path_a, path_b]
     title_format: pair
     activity: {headline: "comparing changes", salience: supporting, role: investigation}
-    noun: path
-  edit:
-    label: "Edit file"
-    running_label: "Editing…"
-    kind: write
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
     noun: path
   extract_archive:
     label: "Extract archive"

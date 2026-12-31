@@ -112,7 +112,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	callableReq := toolreach.Offered([]string{"command"}).
 		WithPrograms(func(name string) bool {
 			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
-				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
+				name == "rg" || name == "head" || name == "git config" ||
 				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "cat"
 		}).
 		WithSchemas(map[string]map[string]any{
@@ -135,7 +135,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"edit --path FILE --old-string OLD --new-string 'KEY=<reference>'"}) ||
+	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
 		gotCallable["secret_external_command_admitted"] != true {
 		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
 	}

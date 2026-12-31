@@ -2013,9 +2013,6 @@ host_facts:
  - name: paintedwolf.categories
    type: string
    diagnostic: true
- - name: paintedwolf.change_count
-   type: string
-   diagnostic: true
  - name: paintedwolf.child_session_id
    type: string
    diagnostic: true
@@ -2374,15 +2371,6 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.offset
    type: string
-   diagnostic: true
- - name: paintedwolf.old_string_chars
-   type: string
-   diagnostic: true
- - name: paintedwolf.replacement_matches
-   type: int
-   diagnostic: true
- - name: paintedwolf.replacement_line
-   type: int
    diagnostic: true
  - name: paintedwolf.opaque_overflow
    type: bool

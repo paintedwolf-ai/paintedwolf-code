@@ -14,7 +14,7 @@ var readOnlyNativeSurvey = []string{
 }
 
 var readOnlyNativeMutations = []string{
-	"write", "edit", "replace_lines", "restore_version", "jq_edit", "chmod", "delete",
+	"write", "restore_version", "chmod", "delete",
 	"git_commit", "git_restore", "extract_archive",
 }
 

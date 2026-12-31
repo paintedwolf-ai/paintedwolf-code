@@ -1276,7 +1276,7 @@
           "expected_outcome": "completed"
         },
         {
-          "program": "edit --path ./input.txt --old-string beta --new-string gamma",
+          "program": "sed -i s/beta/gamma/ ./input.txt",
           "expected_outcome": "completed"
         }
       ],

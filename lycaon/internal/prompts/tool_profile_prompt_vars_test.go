@@ -147,7 +147,7 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 		}
 	}
 	canRequest, _ := vars["profile_can_request"].(map[string]bool)
-	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq", "write", "edit", "jq_edit", "summarize", "survey_repo"} {
+	for _, retired := range []string{"read", "grep", "find", "list_dir", "jq", "write", "summarize", "survey_repo"} {
 		if canRequest[retired] {
 			t.Errorf("command operation %s is requestable", retired)
 		}
@@ -200,7 +200,7 @@ func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 		t.Fatalf("explore_readonly must not advertise sealed terminal capture")
 	}
 	surveyTools, _ := vars["tool_check_survey_tools"].([]string)
-	if slices.Contains(surveyTools, "write") || slices.Contains(surveyTools, "edit") {
+	if slices.Contains(surveyTools, "write") {
 		t.Fatalf("survey tools must be read-only: %v", surveyTools)
 	}
 	for _, want := range []string{"command"} {
@@ -334,7 +334,7 @@ func TestPreferNativeAndHostRunnerDerivedFromSurface(t *testing.T) {
 }
 
 func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
-	offered := []string{"command", "restore_version", "task", "edit", "jq_edit"}
+	offered := []string{"command", "restore_version", "task"}
 	vars := factsFromOffered(t, offered, true)
 	if got := vars["progress_gated_tools"]; !reflect.DeepEqual(got, []string{"command", "restore_version", "task"}) {
 		t.Fatalf("offered progress guidance = %v", got)
@@ -348,8 +348,6 @@ func TestCommandProgressGuidanceFollowsOfferedEffects(t *testing.T) {
 				"command":         true,
 				"restore_version": true,
 				"task":            true,
-				"edit":            true,
-				"jq_edit":         true,
 			},
 			CommandEffects: readOnly,
 		}},

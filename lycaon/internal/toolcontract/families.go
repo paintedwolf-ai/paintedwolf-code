@@ -51,6 +51,14 @@ func MutatesContent(name string) bool {
 	return ok
 }
 
+// ReviewNameCovers reports whether a saved review rule naming ruleTool covers a
+// content change by tool. The operations that changed part of a file are
+// retired. A rule for one covers every content change, because the same change
+// now runs as another tool.
+func ReviewNameCovers(ruleTool, tool string) bool {
+	return ruleTool == tool || ClassesOf(ruleTool).Has(ClassPartialFileChange)
+}
+
 // FamilyOf returns the control family that contains name.
 func FamilyOf(name string) (string, bool) {
 	id, ok := familyOf[strings.TrimSpace(name)]

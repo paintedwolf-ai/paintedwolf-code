@@ -977,8 +977,7 @@ func runOARTwoTurnFuzzCheck(
 			"overlay_id": "ov-1", "workflow_work_id": "work-1", "state": "working", "phase": "work",
 			"url": "https://example.com", "query": "main", "symbol": "Run", "reason": "fixture",
 			"rejection_reason": "reset", "format": "toml", "kind": "comment", "line": "3",
-			"old_string_chars": int64(10), "total_lines": int64(50),
-			"change_count": int64(1), "replacement_matches": int64(0), "replacement_line": int64(0),
+			"total_lines": int64(50),
 			"http_method": "GET", "http_requests_started": int64(1), "http_responses_received": int64(1),
 			"http_last_status": int64(503), "retryable": true, "code": code,
 			"extract_allowed": []string{".zip", ".tar", ".tar.gz"}, "extract_format_cause": "unsupported_suffix",
@@ -1016,7 +1015,7 @@ func runOARTwoTurnFuzzCheck(
 				switch op {
 				case "http_request":
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
-				case "write", "edit", "replace_lines", "jq_edit", "restore_version":
+				case "write", "restore_version":
 					admissible = hasCmd && auth.Reader.Held()[toolcontract.ReachCommandMutation]
 				}
 				if !admissible {
@@ -1030,9 +1029,6 @@ func runOARTwoTurnFuzzCheck(
 		if len(natOps) > 0 {
 			natOp := natOps[0]
 			if !slices.Contains(auth.Offered, "command") {
-				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
-			}
-			if (natOp == "edit" || natOp == "jq_edit") && !auth.Reader.Held()[toolcontract.ReachCommandMutation] {
 				return oarFuzzTurnResult{outcome: "tool_unavailable"}, "", nil
 			}
 			if natOp == "http_request" && !auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress] {

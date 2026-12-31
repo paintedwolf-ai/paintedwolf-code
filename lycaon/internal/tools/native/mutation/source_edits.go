@@ -2,65 +2,12 @@ package mutation
 
 import (
 	"strconv"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-func runEdit(inv *invocation) error {
-	if operands := inv.operands(); len(operands) > 0 {
-		return inv.usage(operands[0], "no operands")
-	}
-	path, ok := inv.value("--path")
-	if !ok || path == "" {
-		return inv.usage(inv.name(), "--path PATH")
-	}
-	oldString, ok := inv.secretSink("--old-string")
-	if !ok || oldString == "" {
-		return inv.usage(inv.name(), "--old-string TEXT")
-	}
-	newString, ok := inv.secretSink("--new-string")
-	if !ok {
-		return inv.usage(inv.name(), "--new-string TEXT")
-	}
-	if oldString == newString {
-		return native.EditArgsConflict("old_string and new_string must differ")
-	}
-	bound, err := inv.bindStructured(path)
-	if err != nil {
-		return err
-	}
-	replaceAll := inv.flag("--replace-all")
-	result, err := inv.applyStructuredEdit(
-		bound.Resolved.Abs,
-		func(resolved projectpaths.Resolved, source string, _ *tools.EditorDocumentText) (string, bool, error) {
-			occurrences := strings.Count(source, oldString)
-			if occurrences == 0 {
-				return "", false, native.EditMiss(inv.ctx, inv.tc, resolved.DisplayPath, resolved.Abs, source, oldString, newString)
-			}
-			if occurrences > 1 && !replaceAll {
-				return "", false, &toolrejection.ToolReject{Code: policycode.EditOldStringAmbiguous, Data: map[string]any{"path": resolved.DisplayPath, "occurrences": occurrences}}
-			}
-			edited := strings.Replace(source, oldString, newString, 1)
-			if replaceAll {
-				edited = strings.ReplaceAll(source, oldString, newString)
-			}
-			return edited, edited != source, nil
-		},
-	)
-	if err != nil {
-		return err
-	}
-	if result.Accepted || result.Saved {
-		inv.effects++
-	}
-	return nil
-}
 
 func runReplaceLines(inv *invocation) error {
 	if operands := inv.operands(); len(operands) > 0 {

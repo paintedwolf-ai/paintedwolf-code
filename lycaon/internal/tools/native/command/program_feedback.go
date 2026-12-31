@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 	"mvdan.cc/sh/v3/syntax"
@@ -337,6 +338,12 @@ func staticFeedbackWord(word *syntax.Word) (string, bool) {
 	return b.String(), true
 }
 
+// managedWriteParsers read the in-place forms that write a secret into a file.
+var managedWriteParsers = map[string]func(commandprogram.BoundArgv, commandprogram.Fields) (*managedwrite.Request, error){
+	"sed": managedwrite.ParseSedRequest,
+	"yq":  managedwrite.ParseYqRequest,
+}
+
 func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catalog map[string]toolcontract.CommandSpecification) bool {
 	if len(call.Args) == 0 {
 		return false
@@ -369,6 +376,12 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 	if err != nil {
 		return false
 	}
+	if parse := managedWriteParsers[cmd]; parse != nil {
+		if complete, _ := managedwrite.InspectArgvSecrets(fields); complete {
+			_, err := parse(bound, fields)
+			return err == nil
+		}
+	}
 	sinkOptions := map[string]bool{}
 	for _, form := range spec.Forms {
 		if toolcontract.CommandValueRole(form.ValueRole).SecretSink {
@@ -378,9 +391,7 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 		}
 	}
 	switch cmd {
-	case "edit":
-		sinkOptions["--new-string"] = true
-	case "replace-lines", "write":
+	case "replace-lines":
 		sinkOptions["--content"] = true
 	case "jq-edit":
 		sinkOptions["--arg"] = true

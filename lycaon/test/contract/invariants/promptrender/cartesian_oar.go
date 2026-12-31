@@ -643,7 +643,7 @@ func runBoundedWorkerRejectionMatrix(
 						"results_pending":     pending,
 						"direct_work_returns": dwr,
 					}
-					obs := harness.ObserveRejectedTool(ctx, cell, "edit", map[string]any{"path": "src/main.go"}, &toolrejection.ToolReject{
+					obs := harness.ObserveRejectedTool(ctx, cell, "write", map[string]any{"path": "src/main.go"}, &toolrejection.ToolReject{
 						Code: policycode.CoordinatorOrchestrateWriteDenied,
 						Data: data,
 					})

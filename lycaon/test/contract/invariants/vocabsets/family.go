@@ -92,7 +92,7 @@ var duplicateSetExemptions = []invariants.Exemption{
 		participant(stockPacks+"platform/host/user-notices/approval_capacity_exceeded.yaml", "/context_schema/optional", "sequence"),
 		participant("lycaon/internal/tools/native/search/invocation.go", "patternRejection=data", "map"),
 	), Reason: "Approval capacity user notices and search pattern budget rejections independently report limit telemetry with the same three field names."},
-	{Call: "check", Finding: "violation", Key: yamlParticipants([]string{"chmod", "chown", "delete", "edit", "git_checkout", "git_commit", "git_merge", "git_restore", "git_stash", "handoff_*", "jq_edit", "plan_from_blueprint", "replace_lines", "secret_*", "state_*", "write"},
+	{Call: "check", Finding: "violation", Key: yamlParticipants([]string{"chmod", "chown", "delete", "git_checkout", "git_commit", "git_merge", "git_restore", "git_stash", "plan_from_blueprint", "secret_*", "state_*", "write"},
 		stockPacks+"plan/tools/profiles/plan_review_readonly.yaml#/deny_tools",
 		stockPacks+"platform/tools/profiles/explore_readonly.yaml#/deny_tools",
 		stockPacks+"platform/tools/profiles/worker_readonly.yaml#/deny_tools",

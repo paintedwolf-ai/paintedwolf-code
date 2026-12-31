@@ -13,14 +13,16 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// A stored review rule names a mutating tool. Each command form reaches the review
-// under its own identity, so a rule for it holds the change and a rule for another
-// tool does not.
-func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
+// A stored review rule names a mutating tool. It holds the changes that tool
+// makes, a rule for a retired editing operation holds the command that replaced
+// it, and a rule for another tool holds neither.
+func TestReviewRuleScopedToAToolHoldsItsChanges(t *testing.T) {
+	const sed, yq = "sed -i s/old/new/ a.txt", "yq -i '.a = 2' a.json"
 	forms := []struct{ tool, other, file, seed, command string }{
-		{"edit", "replace_lines", "a.txt", "old\n", "edit --path a.txt --old-string old --new-string new"},
-		{"replace_lines", "edit", "a.txt", "old\n", "replace-lines --path a.txt --start 1 --end 1 --content new"},
-		{"jq_edit", "edit", "a.json", "{\"a\":1}\n", "jq-edit --path a.json --query '.a = 2'"},
+		{"write", "restore_version", "a.txt", "old\n", sed},
+		{"edit", "restore_version", "a.txt", "old\n", sed},
+		{"replace_lines", "restore_version", "a.txt", "old\n", sed},
+		{"jq_edit", "restore_version", "a.json", "{\"a\":1}\n", yq},
 	}
 	for _, form := range forms {
 		t.Run(form.tool+"/held", func(t *testing.T) {

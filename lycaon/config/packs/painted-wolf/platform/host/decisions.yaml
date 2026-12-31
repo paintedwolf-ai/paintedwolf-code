@@ -37,7 +37,7 @@ turn:
     options:
       answer_only: an explanation, opinion, or answer that needs no tools
       inspect: reading and understanding the project without changing it
-      change: a bounded edit, fix, or addition the coordinator can make directly
+      change: a bounded fix, or addition the coordinator can make directly
       run: building, testing, running, or verifying something
       delegate: a broad or multi-part change that parallel workers should split
 
@@ -60,7 +60,7 @@ tool_event:
   read_at: 2.8
   pointer_at: 2.4
   margin: 0.3
-  skip: [write, edit, replace_lines, restore_version]
+  skip: [write, replace_lines, restore_version]
 
 # Lexical reranking sites. Each site adds weight * relevance to the top
 # max_candidates within deadline_ms.

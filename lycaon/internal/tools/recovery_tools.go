@@ -51,7 +51,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	}
 	request := toolreach.FromContext(ctx)
 	gc.Reach = request
-	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable) {
+	if !gc.Workers.ProfileMutationCapable && (request.Program("tee") || request.Status("write") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	oar.RegisterRecoveryProvider(gc, oar.KeyOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })

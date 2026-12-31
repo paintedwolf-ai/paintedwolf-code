@@ -82,11 +82,16 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 		t.Fatal("command substitution must not be static")
 	}
 
+	language, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	specs := map[string]toolcontract.CommandSpecification{}
+	for _, spec := range language.Commands {
+		specs[spec.Name] = spec
+	}
 	catalog := map[string]toolcontract.CommandSpecification{
-		"curl":          {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
-		"edit":          {Name: "edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--new-string"}, Arity: 1}}},
-		"replace-lines": {Name: "replace-lines", Forms: []toolcontract.OptionForm{{Spellings: []string{"--content"}, Arity: 1}}},
-		"jq-edit":       {Name: "jq-edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--arg"}, Arity: 1}}},
+		"curl": {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
+		"sed":  specs["sed"],
+		"yq":   specs["yq"],
 	}
 
 	cases := []struct {
@@ -97,9 +102,9 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}{
 		{"external_prefix_assignment", "echo " + ref + "\nTOKEN='" + ref + "' ./run", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"catalog_curl_header", "echo " + ref + "\ncurl -H 'Authorization: Bearer " + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_edit_new_string", "echo " + ref + "\nedit --new-string '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_replace_lines_content", "echo " + ref + "\nreplace-lines --content '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
-		{"catalog_jq_edit_arg", "echo " + ref + "\njq-edit --arg '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"sed_line_write", "echo " + ref + "\nsed -i 's/^TOKEN=old$/TOKEN=" + ref + "/' app.env", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"sed_printed_to_stdout", "echo " + ref + "\nsed 's/^TOKEN=old$/TOKEN=" + ref + "/' app.env", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
+		{"yq_scalar_write", "echo " + ref + "\nyq -i --arg v '" + ref + "' '.token = $v' app.yaml", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"only_refused_span", "echo " + ref, toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"dynamic_arg_not_static", "echo " + ref + "\ncurl -H \"Bearer $X\"", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"unparseable_source", "if then fi (", toolcontract.SourceSpan{}, false},

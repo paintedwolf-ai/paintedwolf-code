@@ -341,9 +341,9 @@ func TestWritesLandInTheOpenDocument(t *testing.T) {
 	docs.RememberAgentRead(tctx.Identity.ProjectID, tctx.Identity.SessionID, *docs.docs["r1/a.txt"])
 	replace := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	_, err = replace.Apply(context.Background(), WriteInput{Path: "a.txt", Content: "one\nTWO\n"}, tctx)
-	testutil.FailErr(t, "replace_lines", err)
+	testutil.FailErr(t, "second write", err)
 	if got := docs.docs["r1/a.txt"].Text; got != "one\nTWO\n" {
-		t.Fatalf("replace_lines landed %q in the document", got)
+		t.Fatalf("second write landed %q in the document", got)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "a.txt"))
 	testutil.FailErr(t, "read disk", err)

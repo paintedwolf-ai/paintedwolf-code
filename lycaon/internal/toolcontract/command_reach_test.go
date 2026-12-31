@@ -10,9 +10,9 @@ import (
 )
 
 func TestHyphenatedCommandFormsInListsDeclaredForms(t *testing.T) {
-	corpus := "Run `replace-lines` or `jq-edit`; `not-a-form` is undeclared."
+	corpus := "Run `markdown-it`; `not-a-form` is undeclared."
 	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"replace-lines", "jq-edit"}
+	want := []string{"markdown-it"}
 	if len(got) != len(want) {
 		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
 	}
@@ -83,7 +83,7 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 			t.Fatalf("%s has a read-only mode and must be reachable on read-only command surfaces", form)
 		}
 	}
-	for _, form := range []string{"edit", "replace-lines", "jq-edit", "rm", "mkdir"} {
+	for _, form := range []string{"patch", "tee", "rm", "mkdir"} {
 		if CommandLanguageReachable(form, readOnly) {
 			t.Fatalf("%s requires mutation and must not be reachable on read-only command surfaces", form)
 		}

@@ -40,7 +40,7 @@ func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 }
 
 func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
-	for _, retired := range []string{"list_dir", "grep", "read", "write", "edit", "replace_lines"} {
+	for _, retired := range []string{"list_dir", "grep", "read", "write"} {
 		t.Run(retired, func(t *testing.T) {
 			sk := skills.Skill{Name: "retired-" + retired, Body: "Run `" + retired + "` to inspect the tree."}
 			// A reader without command cannot reach the replacing forms, so
@@ -234,10 +234,10 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
 	// An unguarded mutating form is a hard requirement no profile's offered
-	// set satisfies (the form resolves through command mutation, not a tool
+	// set satisfies (the invocation resolves through command mutation, not a tool
 	// grant), so the skill is not offered to either reader and validation
 	// stays silent.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
+	for _, form := range []string{"sed -i s/OLD/NEW/ FILE", "yq -i '.key = 1' FILE"} {
 		t.Run("unguarded/"+form, func(t *testing.T) {
 			sk := skills.Skill{Name: "fixer", Body: "Run `" + form + "` to apply the change."}
 			if skillOffered(t, sk, map[string]bool{"command": true}) {
@@ -251,7 +251,7 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 	// Guarded on profile_command_mutation the skill is offered to both
 	// readers: the branch drops for the read-only profile and resolves
 	// through command mutation for the mutating one.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
+	for _, form := range []string{"sed -i s/OLD/NEW/ FILE", "yq -i '.key = 1' FILE"} {
 		t.Run("guarded/"+form, func(t *testing.T) {
 			sk := skills.Skill{
 				Name: "fixer",
@@ -269,17 +269,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `sed -i`, `replace-lines`, and `restore_version`."
+	corpus := "Run `sed -i s/OLD/NEW/ FILE`, `markdown-it`, and `restore_version`."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"replace-lines", "restore_version", "sed"}},
-		{"command only", map[string]bool{"command": true}, []string{"replace-lines", "restore_version"}},
+		{"nothing", nil, []string{"markdown-it", "restore_version", "sed"}},
+		{"command only", map[string]bool{"command": true}, []string{"restore_version", "sed"}},
 		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"restore_version"}},
 		{"restore tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "restore_version": true}, nil},
-		{"restore tool without command", map[string]bool{"restore_version": true}, []string{"replace-lines", "sed"}},
+		{"restore tool without command", map[string]bool{"restore_version": true}, []string{"markdown-it", "sed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)
@@ -324,9 +324,9 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Write the key with `edit --path FILE --old-string OLD --new-string NEW`, or `jq-edit --path FILE --query '.k = $v' --arg v '<ref>'` for JSON."
+	corpus := "Read it with `markdown-it --help`, then write the key with `yq -i --arg v '<ref>' '.k = $v' FILE`."
 	nothing := toolvocab.UnreachableNames(catalog, corpus, nil)
-	if strings.Join(nothing, ",") != "edit,jq-edit" {
+	if strings.Join(nothing, ",") != "markdown-it,yq" {
 		t.Fatalf("nothing held: %v", nothing)
 	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})
@@ -377,7 +377,7 @@ func TestValidateSkillsSkipsUnofferedSkills(t *testing.T) {
 	// A skill the reader is not offered (its unguarded mutating invocation
 	// names tools the profile cannot supply) is skipped, matching the runtime
 	// and contract matrix, which never render it for that reader.
-	unoffered := skills.Skill{Name: "fixer", Body: "Run `edit --path FILE --old-string OLD --new-string NEW` to apply the change."}
+	unoffered := skills.Skill{Name: "fixer", Body: "Run `sed -i s/OLD/NEW/ FILE` to apply the change."}
 	if err := validateWith(t, catalog, "explore_readonly", unoffered); err != nil {
 		t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestSkillRejectsUnknownProfileHasIdentifier(t *testing.T) {
 	}
 	alias := skills.Skill{
 		Name: "writer",
-		Body: "{% if profile_has_write_tools %}Apply the change with `edit`.{% endif %}",
+		Body: "{% if profile_has_write_tools %}Apply the change with `write`.{% endif %}",
 	}
 	if err := validateWith(t, catalog, "explore_readonly", alias); err != nil {
 		t.Fatalf("write_tools alias was rejected: %v", err)

@@ -10,9 +10,9 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the single entry point for filesystem, search, structural edit, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
+`command` is the single entry point for filesystem, search, editing, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `write`, `delete` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans and web research.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, Python, recall, scans and web research.
 
 Prefer the highest-level capability: domain tool, confined MCP tool, then `command`.
 

@@ -96,9 +96,7 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 		operation string
 		want      string
 	}{
-		{"replace_lines", "replace-lines"},
 		{"git_commit", "git commit"},
-		{"edit", "edit"},
 		{"write", ""},
 		{"grep", ""},
 		{"extract_archive", ""},
@@ -149,7 +147,7 @@ func TestMissingCapabilityFactsCoverNewestCapabilityFields(t *testing.T) {
 }
 
 func TestCommandRecoveryUsesInvocationIdentity(t *testing.T) {
-	for _, tool := range []string{"command", "write", "edit", ""} {
+	for _, tool := range []string{"command", "write", ""} {
 		facts := FactsFromData(map[string]any{"tool": tool, "command_surface": true})
 		if facts["paintedwolf.command_surface"] != (tool == "command") {
 			t.Fatalf("wrong recovery surface for %q: %v", tool, facts)

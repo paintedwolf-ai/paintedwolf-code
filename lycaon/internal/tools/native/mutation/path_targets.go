@@ -145,7 +145,7 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 			path.Value = output
 			add(path, true)
 		}
-	case "edit", "replace-lines":
+	case "replace-lines":
 		option("--path", true)
 	}
 	return targets

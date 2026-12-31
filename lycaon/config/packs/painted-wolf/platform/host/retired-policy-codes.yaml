@@ -35,6 +35,8 @@ retired_codes:
   DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign, successors: [TOOL_ARGS_INVALID]}
   DELETE_BULK_DENIED: {ui_visibility: benign, successors: [COMMAND_LIMIT_EXCEEDED]}
   DIFF_FILE_TOO_LARGE: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.diff_file_too_large, version: 1}}
+  EDIT_ARGS_CONFLICT: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
+  EDIT_TARGET_CHANGED_BY_OTHERS: {ui_visibility: benign, successors: [TOOL_NOT_OFFERED]}
   FIND_OVERFLOW_NARROW: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.find_overflow_narrow, version: 1}}
   GIT_OPERATION_FAILED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.git_operation_failed, version: 1}}
   GREP_DEADLINE_EXCEEDED: {ui_visibility: benign, successor_contract: {content_contract: paintedwolf.grep_deadline_exceeded, version: 1}}

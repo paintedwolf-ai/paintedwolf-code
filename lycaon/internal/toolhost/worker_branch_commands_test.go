@@ -69,18 +69,18 @@ func TestWorkerBranchPinnedMutationsApply(t *testing.T) {
 	testutil.FailErr(t, "seed main.go", os.WriteFile(path, []byte("package main\n\nfunc run() string { return unwrap(\"alpha\") }\n"), 0o644))
 
 	outcome := callComposedProgram(t, f, `
-edit --path main.go --old-string 'unwrap("alpha")' --new-string 'unwrap("beta")' &&
+sed -i 's/unwrap("alpha")/unwrap("beta")/' main.go &&
 grep -q 'unwrap("beta")' main.go &&
-replace-lines --path main.go --start 3 --end 3 --content 'func run() string { return unwrap("gamma") }' &&
+sed -i '3s/.*/func run() string { return unwrap("gamma") }/' main.go &&
 grep -q 'unwrap("gamma")' main.go
 `)
 	if outcome.State != "completed" || outcome.Status != 0 {
-		t.Fatalf("edit and replace-lines outcome = %+v", outcome)
+		t.Fatalf("sed outcome = %+v", outcome)
 	}
 	mid, err := os.ReadFile(path)
-	testutil.FailErr(t, "read main.go after replace-lines", err)
+	testutil.FailErr(t, "read main.go after sed", err)
 	if !strings.Contains(string(mid), `unwrap("gamma")`) {
-		t.Fatalf("main.go after replace-lines = %q, want unwrap(\"gamma\")", mid)
+		t.Fatalf("main.go after sed = %q, want unwrap(\"gamma\")", mid)
 	}
 	outcome = callComposedProgram(t, f, `printf 'package main\n\nfunc run() string { return unwrap("delta") }\n' > main.go`)
 	if outcome.State != "completed" || outcome.Status != 0 {
@@ -113,18 +113,18 @@ func TestWorkerPathsFollowCommittedEffects(t *testing.T) {
 			t.Fatalf("%q: %+v, refusal %+v", source, got, got.Refusal)
 		}
 	}
-	miss := func() {
+	refused := func() {
 		t.Helper()
-		got, _ := f.RunToCompletion(t, "edit --path note.txt --old-string missing --new-string new")
-		if got.Refusal == nil || got.Refusal.Code != policycode.EditOldStringNotFound.String() {
-			t.Fatalf("edit miss: %+v, refusal %+v", got, got.Refusal)
+		got, _ := f.RunToCompletion(t, "printf 'package p\nfunc (' > broken.go")
+		if got.Refusal == nil || got.Refusal.Code != policycode.MutationBrokeParse.String() {
+			t.Fatalf("refused write: %+v, refusal %+v", got, got.Refusal)
 		}
 	}
 	testutil.FailErr(t, "seed worker file", os.WriteFile(filepath.Join(f.Dir, "note.txt"), []byte("first\n"), 0o600))
-	miss()
+	refused()
 	assertPaths(true)
-	run("edit --path note.txt --old-string first --new-string second")
-	miss()
+	run("sed -i s/first/second/ note.txt")
+	refused()
 	assertPaths(true, "note.txt")
 	run("printf redirected > output.txt")
 	assertPaths(true, "note.txt", "output.txt")

@@ -1086,7 +1086,6 @@
     "dirname",
     "du",
     "echo",
-    "edit",
     "env",
     "envsubst",
     "eval",

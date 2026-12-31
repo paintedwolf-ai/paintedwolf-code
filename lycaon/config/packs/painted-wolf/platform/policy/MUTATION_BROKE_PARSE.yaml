@@ -7,7 +7,7 @@ requires_facts: [paintedwolf.admitted_mutation_forms, paintedwolf.can_command, p
 when: paintedwolf.rejection_code == "MUTATION_BROKE_PARSE"
 effect: block
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:edit
+x-paintedwolf-emit: guard:write
 message: mutation would break parse; not applied
 what: '{{ tool }} on {{ paintedwolf.path }} was not applied because the parser reports a syntax error in the proposed file ({{ paintedwolf.parse_error }}).'
 cause: >-
@@ -27,7 +27,7 @@ x-paintedwolf-scenarios:
       - 'supply `syntax_override_reason`'
   - id: command-leg
     vars:
-      admitted_mutation_forms: [edit --path FILE --old-string OLD --new-string NEW, replace-lines --path FILE --start 1 --end 1 --content NEW]
+      admitted_mutation_forms: [sed -i s/OLD/NEW/ FILE, replace-lines --path FILE --start 1 --end 1 --content NEW]
       can_command: true
       command_tee_reachable: true
       native_operation: replace_lines
@@ -39,7 +39,7 @@ x-paintedwolf-scenarios:
       - 'tee --syntax-override-reason'
   - id: command-redirect
     vars:
-      admitted_mutation_forms: [edit --path FILE --old-string OLD --new-string NEW, replace-lines --path FILE --start 1 --end 1 --content NEW]
+      admitted_mutation_forms: [sed -i s/OLD/NEW/ FILE, replace-lines --path FILE --start 1 --end 1 --content NEW]
       can_command: true
       command_tee_reachable: true
       parse_error: 'missing newline'
