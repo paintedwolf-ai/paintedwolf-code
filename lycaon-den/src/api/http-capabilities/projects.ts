@@ -54,7 +54,7 @@ export interface ProjectsClient {
   promoteProject(id: string, req: PromoteProjectRequest): Promise<Project>;
   cancelProjectPromotion(id: string): Promise<void>;
   cloneProject(req: CloneProjectRequest): Promise<Project>;
-  detectFolder(path: string): Promise<FolderDetect>;
+  detectFolder(path: string, opts?: ReadFreshnessOptions): Promise<FolderDetect>;
   attachProjectRoot(id: string, req: AttachProjectRootRequest): Promise<Project>;
   detachProjectRoot(
     id: string,
@@ -135,8 +135,11 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       j(`/v1/projects/${id}/promotion`, { method: "DELETE" }),
     cloneProject: (req) =>
       j("/v1/projects/clone", jsonRequest("POST", req)),
-    detectFolder: (path) =>
-      j(`/v1/projects/detect${formatQuery({ path })}`),
+    detectFolder: (path, opts) =>
+      j(
+        `/v1/projects/detect${formatQuery({ path })}`,
+        opts?.bypassSharedRead ? { bypassSharedRead: true } : undefined,
+      ),
     attachProjectRoot: (id, req) =>
       j(`/v1/projects/${id}/roots`, jsonRequest("POST", req)),
     detachProjectRoot: (id, rootId, opts) =>

@@ -76,13 +76,12 @@ export async function openCommandReceiptAccess(options: {
     return segment;
   }));
   const [segments, setSegments] = createSignal<readonly Segment[]>(await bootstrap(options.signal));
-  let updateOrder = 0;
-  const segmentUpdatedAt = groups.map(() => 0);
-  const adopt = (at: number, page: CommandReceiptDocumentPage, askedAt: number) => {
+  const refreshOp = new LatestOperation();
+  const adoptOp = new KeyedLatestOperation<number>();
+  const adopt = (at: number, page: CommandReceiptDocumentPage, token: { finish: () => boolean }) => {
     const segment: Segment = { scopes: groups[at]!, revision: page.revision, total: page.total_rows, settled: page.settled };
     remember(segment, page);
-    if (segmentUpdatedAt[at]! > askedAt) return segments()[at]!;
-    segmentUpdatedAt[at] = askedAt;
+    if (!token.finish()) return segments()[at]!;
     setSegments(current => current.map((value, index) => index === at ? segment : value));
     return segment;
   };
@@ -100,20 +99,14 @@ export async function openCommandReceiptAccess(options: {
   };
   const rows = () => segments().reduce((sum, segment) => sum + segment.total, 0);
   const revision = () => segments().map(segment => segment.revision).join(":");
-  const refreshOp = new LatestOperation();
-  const adoptOp = new KeyedLatestOperation<number>();
   const refresh = async (signal: AbortSignal) => {
-    const startedAt = ++updateOrder;
     const token = refreshOp.begin();
     adoptOp.invalidateAll();
     try {
       const next = await bootstrap(signal);
       if (token.isCurrent()) {
-        setSegments(current => current.map((value, index) => {
-          if (segmentUpdatedAt[index]! > startedAt) return value;
-          segmentUpdatedAt[index] = startedAt;
-          return next[index]!;
-        }));
+        adoptOp.invalidateAll();
+        setSegments(next);
       }
     } catch (err) {
       if (token.isCurrent()) throw err;
@@ -165,11 +158,10 @@ export async function openCommandReceiptAccess(options: {
     } catch (cause) {
       if (!changed(cause)) throw cause;
       // An unpinned read cannot be refused and carries the revision it read.
-      const askedAt = ++updateOrder;
       const token = adoptOp.begin(at);
       try {
         page = await fetchPage(segment.scopes, window, signal);
-        if (token.isCurrent()) adopt(at, page, askedAt);
+        adopt(at, page, token);
       } finally {
         token.finish();
       }

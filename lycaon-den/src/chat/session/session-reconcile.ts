@@ -180,6 +180,7 @@ export async function reconcileActiveScope(
           projectDir,
           transcript,
           projects,
+          shouldApply,
         );
         if (!shouldApply()) return undefined;
         applySessionBootstrapAuxiliaryChrome(appStore, bootstrap);
