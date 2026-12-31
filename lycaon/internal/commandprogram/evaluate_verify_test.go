@@ -129,7 +129,6 @@ func TestCheckRunsStateHowTheyStarted(t *testing.T) {
 		{"IFS=:; echo ok | verify", false, true},
 		{"set -u; echo ok | verify", false, true},
 		{"added() { echo no; }; echo ok | verify", false, true},
-		{"for i in 1; do echo ok | verify; done", false, true},
 		{"echo in | { cat | verify; }", false, true},
 		{"{ cat | verify; } < input.txt", false, true},
 		{"{ echo ok | verify; } > out.txt", false, false},
@@ -226,7 +225,12 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 		code    policycode.Code
 	}{
 		{"check() { echo a | verify; }; check", policycode.CommandSyntaxUnsupported},
+		{"check() { verify; }; check", policycode.CommandSyntaxUnsupported},
 		{"trap 'echo a | verify' EXIT", policycode.CommandSyntaxUnsupported},
+		{"trap verify EXIT", policycode.CommandSyntaxUnsupported},
+		{"for i in 1; do echo a | verify; done", policycode.CommandSyntaxUnsupported},
+		{"while verify; do echo a; done", policycode.CommandSyntaxUnsupported},
+		{"until echo a | verify; do echo b; done", policycode.CommandSyntaxUnsupported},
 		{"echo `echo a | verify`", policycode.CommandSyntaxUnsupported},
 		{"echo a | verify | verify", policycode.CommandSyntaxUnsupported},
 		{"verify < input.txt", policycode.CommandSyntaxUnsupported},
@@ -245,7 +249,7 @@ func TestCheckPlacementIsReadFromTheSubmittedSource(t *testing.T) {
 			}
 		})
 	}
-	for _, program := range []string{"eval 'echo a | verify'", "run=verify; echo a | $run"} {
+	for _, program := range []string{"eval 'echo a | verify'", "eval verify", "bash -c 'echo a | verify'", "bash -c verify", "run=verify; echo a | $run"} {
 		f := newEvalFixture(t)
 		if _, _, err := runChecked(t, f, program, testDeclaredCheck); err == nil {
 			t.Fatalf("%s judged a check the host never read", program)

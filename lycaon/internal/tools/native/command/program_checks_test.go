@@ -2,6 +2,7 @@ package command_test
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -15,12 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -140,6 +141,38 @@ func TestParkedCheckRecordsItsSettledVerdict(t *testing.T) {
 	}
 }
 
+// inputDraft is an open document of input.txt that holds texts one after the
+// other, each until a launch saves it.
+type inputDraft struct {
+	tools.EditorDocuments
+	dir   string
+	texts []string
+}
+
+func (d *inputDraft) SaveForAgentLaunch(ctx context.Context, _ string, _ sourcebranch.ID, _ tools.EditorAgentCall, _ func(string, int64) bool) (tools.EditorLaunchSave, error) {
+	if len(d.texts) == 0 {
+		return tools.EditorLaunchSave{}, nil
+	}
+	err := os.WriteFile(filepath.Join(d.dir, "input.txt"), []byte(d.texts[0]), 0o644)
+	d.texts = d.texts[1:]
+	repochange.Notify(ctx, repochange.Event{
+		ProjectDir: d.dir, Kind: repochange.WorktreeChanged, Paths: []string{"input.txt"}, Source: repochange.SourceMutation,
+	})
+	return tools.EditorLaunchSave{}, err
+}
+
+func (d *inputDraft) OpenDocument(context.Context, string, sourcebranch.ID, string, string) (tools.EditorDocumentText, bool, error) {
+	return tools.EditorDocumentText{}, false, nil
+}
+
+func (d *inputDraft) VisitUnsavedDocuments(context.Context, string, sourcebranch.ID, string, string, bool, func(tools.EditorDocumentState) error) error {
+	return nil
+}
+
+func (d *inputDraft) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+
 func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 	const source = "{ external -- /bin/cat input.txt; external -- /bin/cat input.txt; } | verify"
 	for _, tc := range []struct {
@@ -155,28 +188,15 @@ func TestCheckEvidenceCoversPublishedLaunchDrafts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newCheckFixture(t, tc.source)
 			ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
-			drafts := &testfixture.DiskDrafts{Publish: func(path, text string) error {
-				if err := os.WriteFile(filepath.Join(f.Dir, path), []byte(text), 0o644); err != nil {
-					return err
-				}
-				repochange.Notify(t.Context(), repochange.Event{
-					ProjectDir: f.Dir, Kind: repochange.WorktreeChanged, Paths: []string{path}, Source: repochange.SourceMutation,
-				})
-				return nil
-			}}
+			drafts := &inputDraft{dir: f.Dir, texts: []string{"first\n"}}
 			testutil.FailErr(t, "write initial input", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("saved\n"), 0o644))
 			if tc.exitCode != 0 {
 				script := "#!/bin/sh\nread -r line < input.txt\n[ \"$line\" = first ] && exit 42\nexit 43\n"
 				testutil.FailErr(t, "write source-check process", os.WriteFile(filepath.Join(f.Dir, "read-check.sh"), []byte(script), 0o755))
 			}
-			drafts.Type("input.txt", "first\n")
 			if tc.secondPublication {
-				drafts.OnSave = func() {
-					// The check saves once itself, and each launch once more.
-					if len(drafts.Calls()) == 2 {
-						drafts.Type("input.txt", "second\n")
-					}
-				}
+				// The check saves once itself, and each launch once more.
+				drafts.texts = []string{"first\n", "first\n", "second\n"}
 			}
 			f.Configure = func(tc *tools.ToolContext) {
 				tc.Source.EditorDocuments = drafts

@@ -50,19 +50,15 @@ func TestCapabilityContractIsCatalogCompiled(t *testing.T) {
 	}); reject != nil {
 		t.Fatalf("command loopback_connect reject = %+v", reject)
 	}
-	verify, ok := toolcontract.Lookup("verify")
-	if !ok {
-		t.Fatal("verify contract missing")
-	}
-	if reject := capabilityrequest.ValidateCapabilityContract("verify", verify, map[string]any{
+	if reject := capabilityrequest.ValidateCapabilityContract("command", command, map[string]any{
 		"capability_request": map[string]any{"local_listen": map[string]any{}},
 	}); reject != nil {
-		t.Fatalf("verify local-listen reject = %+v", reject)
+		t.Fatalf("command local-listen reject = %+v", reject)
 	}
-	if reject := capabilityrequest.ValidateCapabilityContract("verify", verify, map[string]any{
+	if reject := capabilityrequest.ValidateCapabilityContract("command", command, map[string]any{
 		"capability_request": map[string]any{"write_root": filepath.Join(t.TempDir(), "cache")},
 	}); reject != nil {
-		t.Fatalf("verify write_root reject = %+v", reject)
+		t.Fatalf("command write_root reject = %+v", reject)
 	}
 }
 
