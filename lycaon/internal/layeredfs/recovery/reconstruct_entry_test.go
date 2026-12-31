@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -21,6 +23,8 @@ import (
 type rebuiltView struct {
 	core *layeredfs.Core
 	tree string
+	// copied is set for a copied tree, whose later work is saved by reading it again.
+	copied *adapter.PreparedView
 }
 
 // Every case records a real worker's checkpoint, optionally changes the project afterwards, and
@@ -70,6 +74,11 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 		testutil.FailErr(t, "worker sets attribute on "+rel, core.SetXattr(primary(rel), "user.note", []byte("noted"), true))
 	}
 
+	noteInProject := func(t *testing.T, path string) {
+		t.Helper()
+		testutil.FailErr(t, "set attribute on "+path, unix.Lsetxattr(path, "user.note", []byte("noted"), 0))
+	}
+
 	cases := []struct {
 		name    string
 		project func(t *testing.T, trunk, target string)
@@ -77,6 +86,8 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 		later   func(t *testing.T, trunk, target string)
 		want    map[string]string
 		refuses string
+		// captures also saves a copied tree again after the rebuild.
+		captures bool
 	}{
 		{
 			name: "link replaced by folder",
@@ -196,6 +207,34 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 				"dir": "folder 0500 (noted)", "dir/old.txt": "file 0644 (noted) old\n", "dir/new.txt": "file 0444 (noted) new\n",
 			},
 		},
+		{
+			name: "removed attributes", captures: true,
+			project: func(t *testing.T, trunk, target string) {
+				folderWithFiles(t, trunk, target)
+				for _, rel := range []string{"dir", "dir/old.txt", "dir/stay.txt"} {
+					noteInProject(t, filepath.Join(trunk, filepath.FromSlash(rel)))
+				}
+			},
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				for _, rel := range []string{"dir", "dir/old.txt"} {
+					testutil.FailErr(t, "worker removes attribute from "+rel, core.RemoveXattr(primary(rel), "user.note", true))
+				}
+			},
+			want: map[string]string{"dir": "folder 0755", "dir/old.txt": "file 0644 old\n", "dir/stay.txt": "file 0644 (noted) stay\n"},
+		},
+		{
+			name: "modes that shut everyone out", captures: true,
+			project: func(t *testing.T, trunk, target string) {
+				folderWithFiles(t, trunk, target)
+				writeFile(t, filepath.Join(trunk, "closed", "a.txt"), "a\n")
+			},
+			work: func(t *testing.T, core *layeredfs.Core, _ string) {
+				chmod(t, core, "dir/old.txt", 0)
+				write(t, core, "closed/a.txt", "edited\n")
+				chmod(t, core, "closed", 0)
+			},
+			want: map[string]string{"dir/old.txt": "file 0000 old\n", "closed": "folder 0000"},
+		},
 	}
 	for _, tc := range cases {
 		for _, place := range []string{"inside", "outside"} {
@@ -233,6 +272,9 @@ func TestRecordedCheckpointRebuildsTheSameInEveryView(t *testing.T) {
 						got.expect(t, "kept/old.txt", "file 0644 kept\n")
 						for rel, want := range tc.want {
 							got.expect(t, rel, strings.ReplaceAll(want, "{target}", target))
+						}
+						if tc.captures {
+							got.expectCaptures(t, tc.want, target)
 						}
 					})
 				}
@@ -280,7 +322,7 @@ func (fx *recoveryFixture) rebuilds(manifest checkpoint.Manifest) map[string]fun
 		"recovered copied view": func(t *testing.T) (rebuiltView, error) {
 			view, err := prepare(t, adapter.NewEagerCopyAdapter(), "view-copied", nil)
 			testutil.FailErr(t, "prepare", err)
-			return rebuiltView{core: view.Core, tree: view.PrimaryWorkPath}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
+			return rebuiltView{core: view.Core, tree: view.PrimaryWorkPath, copied: view}, fx.coord.ApplyCheckpointToView(t.Context(), view, manifest)
 		},
 		"stacked copied view": func(t *testing.T) (rebuiltView, error) {
 			layers, _, err := fx.coord.OpenCheckpointChainLayers(t.Context(), []string{manifest.CheckpointID})
@@ -289,7 +331,7 @@ func (fx *recoveryFixture) rebuilds(manifest checkpoint.Manifest) map[string]fun
 			if err != nil {
 				return rebuiltView{}, err
 			}
-			return rebuiltView{tree: view.PrimaryWorkPath}, nil
+			return rebuiltView{tree: view.PrimaryWorkPath, copied: view}, nil
 		},
 	}
 }
@@ -305,6 +347,25 @@ func (v rebuiltView) expect(t *testing.T, rel, want string) {
 		if got := diskEntry(t, filepath.Join(v.tree, filepath.FromSlash(rel))); got != want {
 			t.Errorf("copied tree has %s = %q, want %q", rel, got, want)
 		}
+	}
+}
+
+// expectCaptures saves the copied tree's state the way a checkpoint does. That must work, and
+// must leave the tree and the view as recorded.
+func (v rebuiltView) expectCaptures(t *testing.T, want map[string]string, target string) {
+	t.Helper()
+	if v.copied == nil {
+		return
+	}
+	adp := adapter.NewEagerCopyAdapter()
+	_, _, err := adp.ChangedPaths(t.Context(), v.copied.ViewID)
+	testutil.FailErr(t, "list changes of the rebuilt copy", err)
+	_, release, err := adp.CheckpointBarrier(t.Context(), v.copied.ViewID)
+	testutil.FailErr(t, "capture the rebuilt copy", err)
+	testutil.FailErr(t, "release barrier", release())
+	captured := rebuiltView{core: v.copied.Core, tree: v.tree}
+	for rel, entry := range want {
+		captured.expect(t, rel, strings.ReplaceAll(entry, "{target}", target))
 	}
 }
 
@@ -339,6 +400,10 @@ func diskEntry(t *testing.T, path string) string {
 		return "absent"
 	}
 	testutil.FailErr(t, "stat "+path, err)
+	if info.Mode().Perm()&0o400 == 0 {
+		testutil.FailErr(t, "open "+path+" for the test", os.Chmod(path, 0o700))
+		defer func() { _ = os.Chmod(path, info.Mode().Perm()) }()
+	}
 	attributes, err := layeredfs.LowerXattrs(filepath.Dir(path), filepath.Base(path))
 	testutil.FailErr(t, "read attributes of "+path, err)
 	noted := ""

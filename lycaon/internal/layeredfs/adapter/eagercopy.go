@@ -188,6 +188,8 @@ func (a *EagerCopyAdapter) Prepare(ctx context.Context, req PrepareRequest) (*Pr
 		return nil, err
 	}
 
+	capture.opensUnreadable = true
+
 	view := &PreparedView{
 		ViewID:          req.ViewID,
 		AdapterID:       AdapterEagerCopy,
@@ -255,6 +257,7 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 	if err != nil {
 		return nil, err
 	}
+	state.capture.opensUnreadable = true
 	sharedEagerViews.Store(state.view.ViewID, state)
 	return state.view, nil
 }

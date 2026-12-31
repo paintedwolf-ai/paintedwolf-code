@@ -190,15 +190,11 @@ func (w *TreeWriter) writeFolder(rel string, e layeredfs.ParentEntry) error {
 			return err
 		}
 	}
-	mode := e.Mode.Perm()
-	if mode == 0 {
-		mode = 0o755
-	}
-	w.folderModes[rel] = mode
+	w.folderModes[rel] = e.Mode.Perm()
 	if err := w.openFolder(rel); err != nil {
 		return err
 	}
-	return writePathXattrs(w.path(rel), e.Xattrs)
+	return replacePathXattrs(w.path(rel), e.Xattrs)
 }
 
 func (w *TreeWriter) writeRegular(rel string, e layeredfs.ParentEntry, content func() ([]byte, error)) error {
@@ -219,11 +215,7 @@ func (w *TreeWriter) writeRegular(rel string, e layeredfs.ParentEntry, content f
 	if err := writePathXattrs(w.path(rel), e.Xattrs); err != nil {
 		return err
 	}
-	mode := e.Mode.Perm()
-	if mode == 0 {
-		mode = 0o644
-	}
-	if err := chmodPath(w.path(rel), mode); err != nil {
+	if err := chmodPath(w.path(rel), e.Mode.Perm()); err != nil {
 		return err
 	}
 	if e.ModTime.IsZero() {
