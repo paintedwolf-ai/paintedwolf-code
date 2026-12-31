@@ -2,6 +2,7 @@ package toolexecution_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 
@@ -93,10 +94,11 @@ func TestPreRunStageDecisionsFollowTheStageIdentity(t *testing.T) {
 				decided++
 			}
 		}
-		// Bare git names no operation: its subcommand is decided when reached.
-		if spec.Name == "git" {
+		// Git and xargs take their effects from the command they reach, so that
+		// command is decided when it is reached.
+		if len(spec.Effects) > 0 && slices.Contains(spec.Effects[0].Requires, "bound-child-effect-set") {
 			if stageDecided != 0 {
-				t.Fatalf("bare git was decided as a stage: %+v", all)
+				t.Fatalf("%q was decided before the command it reaches: %+v", spec.Name, all)
 			}
 			umbrellas++
 		} else if stageDecided == 0 {
