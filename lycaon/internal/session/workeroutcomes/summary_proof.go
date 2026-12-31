@@ -38,9 +38,7 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 	if report == nil {
 		if !hasOwnFolder(task) {
 			// The worker could only read, so there are no changes to check.
-			proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, nil)
-			observation.Err = workercompletion.ErrNoSettledObservation
-			return proof, observation
+			return proof, workercompletion.WorkspaceChangeObservation{Err: workercompletion.ErrNoSettledObservation}
 		}
 		err = workercompletion.ErrNoSettledObservation
 	} else {
