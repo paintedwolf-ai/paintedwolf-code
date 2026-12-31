@@ -31,19 +31,36 @@ func (e *serialProbeExecutor) Execute(_ context.Context, task api.WorkerTask, _ 
 	return api.WorkerResult{Status: "complete"}, nil
 }
 
+// claimWatchQueue reports each claim attempt that found no work.
+type claimWatchQueue struct {
+	*SQLQueue
+	empty chan struct{}
+}
+
+func (q *claimWatchQueue) ClaimNext(ctx context.Context, req ClaimRequest) (*api.WorkerTask, error) {
+	task, err := q.SQLQueue.ClaimNext(ctx, req)
+	if errors.Is(err, ErrNoPendingJobs) {
+		select {
+		case q.empty <- struct{}{}:
+		default:
+		}
+	}
+	return task, err
+}
+
 func TestPollerClaimsCommittedEnqueueWithoutWaitingForMaintenance(t *testing.T) {
 	cfg := DefaultWorkersConfig()
 	cfg.Poller.MaxConcurrency = 1
 	cfg.Poller.MaintenanceIntervalMs = int((time.Hour) / time.Millisecond)
 	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
 	executor := &countingStartExecutor{}
-	poller := NewLocalWorkerPoller(queue, queue.reads, executor, cfg, discardOutcomeRecorder{})
+	watched := &claimWatchQueue{SQLQueue: queue, empty: make(chan struct{}, 1)}
+	poller := NewLocalWorkerPoller(watched, queue.reads, executor, cfg, discardOutcomeRecorder{})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- poller.Run(ctx) }()
-	testutil.WaitFor(t, "poller entered idle wait before enqueue", func() bool {
-		return executor.calls.Load() == 0
-	})
+	// After its first empty claim only the enqueue signal can wake the poller.
+	testutil.Receive(t, "the poller found no work", watched.empty)
 
 	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",

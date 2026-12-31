@@ -79,14 +79,13 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 			return child, nil
 		},
 	}
-	binder := &fakeChildSessionBinder{}
-	exec := NewLocalWorkerExecutor(runner, binder, runner, runner, runner, runner, runner, runner)
+	queue := NewSQLServices(store.DB(), 1).Queue
+	exec := NewLocalWorkerExecutor(runner, queue, runner, runner, runner, runner, runner, runner)
 	exec.SetPromptInjects(promptstest.InjectRenderer(t))
 
 	parent, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
-	queue := NewSQLServices(store.DB(), 1).Queue
 	jobID, err := queue.EnqueueWithProjectID(ctx, parent.ProjectID, api.WorkerTask{
 		ParentSessionID: parent.ID,
 		Prompt:          "do work",
@@ -94,17 +93,21 @@ func TestExecuteRetainsChildSessionForDenTranscript(t *testing.T) {
 		AgentType:       "implementer",
 	})
 	testutil.FailErr(t, "enqueue worker", err)
-	task, ok := queue.reads.Get(jobID)
-	if !ok {
-		t.Fatal("enqueued worker missing")
-	}
-	_, err = exec.Execute(ctx, *task, WorkerRunContext{ProjectDir: parent.WorkspacePath})
+	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	result, err := exec.Execute(ctx, *claimed, WorkerRunContext{ProjectDir: parent.WorkspacePath})
 	testutil.FailErr(t, "exec.Execute failed", err)
 	if childID == "" {
 		t.Fatal("child session id not captured")
 	}
-	if binder.jobID != jobID || binder.childID != childID {
-		t.Fatalf("child binding = %q/%q", binder.jobID, binder.childID)
+	completed, err := queue.Complete(ctx, claimed, result)
+	testutil.FailErr(t, "complete worker", err)
+	if !completed {
+		t.Fatal("worker completion lost its claim")
+	}
+	testutil.FailErr(t, "acknowledge outcome", queue.MarkOutcomeDelivered(ctx, jobID))
+	if settled, ok := queue.reads.Get(jobID); !ok || settled.ChildSessionID != childID {
+		t.Fatalf("settled worker = %+v, want child session %q", settled, childID)
 	}
 	if _, err := store.Sessions.Get(ctx, childID); err != nil {
 		t.Fatalf("child session removed after worker completion: %v", err)

@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -353,31 +355,26 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 		t.Fatalf("promote_overlay exited before refresh: %v", promoteErr)
 	}
 
-	instructStarted := make(chan struct{})
 	instructDone := make(chan struct{})
 	var instructOut string
 	var instructEffects *tools.ToolInvocationOut
 	var instructErr error
 	go func() {
 		defer close(instructDone)
-		close(instructStarted)
 		instructOut, instructEffects, instructErr = e.invoke(t, InstructWorkerTool, "instruct-r2", map[string]any{
 			"worker": "fixer", "instructions": "now add v2",
 		})
 	}()
-	testutil.AwaitClosed(t, "instruct_worker waiter goroutine started", instructStarted)
-	// Wait until instruct_worker is observed blocking on the worker lock before releasing promote_overlay.
-	testutil.WaitFor(t, "instruct_worker waiting while promote_overlay holds worker lock", func() bool {
-		if e.ops == nil {
-			return false
-		}
-		// Give the goroutine a chance to enter Ops.Instruct and confirm it has not completed.
+	// promote_overlay already holds the lock, so only instruct_worker can stand in lockWorker.
+	testutil.WaitFor(t, "instruct_worker waits for the worker lock or passes it", func() bool {
 		select {
 		case <-instructDone:
 			return true
 		default:
-			return true
 		}
+		stacks := make([]byte, 1<<20)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		return bytes.Contains(stacks, []byte("workerops.(*Service).lockWorker"))
 	})
 	select {
 	case <-instructDone:
