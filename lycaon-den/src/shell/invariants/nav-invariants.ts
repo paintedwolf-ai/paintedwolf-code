@@ -455,8 +455,13 @@ function assertNav10(): void {
   const peerWindowsAst = denTypeScriptFile("components/shell/shell-peer-windows.ts").ast;
   const peerFn = findFunction(peerWindowsAst, "focusedPeerSubject");
   expect(peerFn).toBeDefined();
-  expect(findCallExpressions(peerFn!, "activeChat").length).toBeGreaterThan(0);
-  expect(findCallExpressions(peerFn!, "presentedChat")).toHaveLength(0);
+  expect(findCallExpressions(peerFn!, "resolveFocusedSubject").length).toBeGreaterThan(0);
+  const resolveFn = findFunction(peerWindowsAst, "resolveFocusedSubject");
+  expect(resolveFn).toBeDefined();
+  expect(findCallExpressions(resolveFn!, "activeChat").length).toBeGreaterThan(0);
+  for (const fn of [peerFn!, resolveFn!]) {
+    expect(findCallExpressions(fn, "presentedChat")).toHaveLength(0);
+  }
 }
 
 export const NAV_INVARIANTS: InvariantEntry[] = [
