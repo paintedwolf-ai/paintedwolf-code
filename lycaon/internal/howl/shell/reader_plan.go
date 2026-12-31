@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
-	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
@@ -78,7 +77,7 @@ func (r *Reader) Prepare(text string) (*Prepared, error) {
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
 	p := &Prepared{owner: r, text: text, toks: toks, index: r.s.statements}
-	err = sqlconn.Meter(r.ctx, r.s.store.c, func(ctx context.Context) error {
+	err = r.s.meter(r.ctx, func(ctx context.Context) error {
 		plan, err := r.s.store.policy.Compile(ctx, r.s.store.c, text, toks)
 		if err != nil {
 			return prepareError(toks, err)
