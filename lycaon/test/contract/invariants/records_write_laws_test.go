@@ -226,6 +226,7 @@ func TestRecordWriteDeclarationLawsRejectInvalidCatalogs(t *testing.T) {
     untrusted: []
     persistable: false
     completeness: delivery_only
+    subject: none
     reader: none
     write:
       columns:
