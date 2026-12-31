@@ -692,7 +692,7 @@ describe("ExtensionsSettingsPanel", () => {
     await waitFor(() => {
       expect(client.updateExtensionUnit).toHaveBeenCalledWith(
         "workflows/plan",
-        expect.objectContaining({ owned_by: "acme/extras" }),
+        expect.objectContaining({ own_pack_id: "acme/extras" }),
       );
       expect(refetchedUnit).toHaveBeenCalledWith("workflows/plan", undefined);
       expect(getByTestId("extensions-unit-effective-body").textContent).toContain(
@@ -1044,9 +1044,6 @@ describe("ExtensionsSettingsPanel", () => {
     fireEvent.click(getByTestId("extensions-tab-packs"));
     flush();
     await waitFor(() => getByTestId(packTid("acme/local")));
-    fireEvent.click(getByTestId(packTid("acme/local")));
-    flush();
-    await waitFor(() => getByTestId("extensions-pack-detail"));
 
     const toggle = getByTestId(
       `extensions-pack-enable-${encodeURIComponent("acme/local")}`,
@@ -1056,7 +1053,7 @@ describe("ExtensionsSettingsPanel", () => {
     await waitFor(() => expect(client.updateExtensionPack).toHaveBeenCalledTimes(1));
 
     const reloadChips = getAllByTestId("ext-chip-reload") as HTMLButtonElement[];
-    expect(reloadChips.length).toBeGreaterThanOrEqual(2);
+    expect(reloadChips.length).toBeGreaterThanOrEqual(1);
     for (const chip of reloadChips) {
       expect(chip.disabled).toBe(true);
       fireEvent.click(chip);

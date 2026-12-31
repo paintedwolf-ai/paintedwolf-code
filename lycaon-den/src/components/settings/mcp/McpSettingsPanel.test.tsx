@@ -1283,7 +1283,7 @@ describe("McpSettingsPanel", () => {
         store = store.map((p) => (p.id === "prov-a" ? { ...p, source: "default" } : p));
         return;
       }
-      throw new Error("delete-b-failed");
+      throw new LycaonApiError("delete-b-failed", 500, "internal_error");
     });
     const client = mockClient({ listMcpProviders, deleteMcpProvider });
 
@@ -1317,7 +1317,7 @@ describe("McpSettingsPanel", () => {
       .mockRejectedValueOnce(new Error("reload-also-failed"));
     const deletePartialFail = vi.fn(async (id: string) => {
       if (id === "prov-a") return;
-      throw new Error("primary-delete-failure");
+      throw new LycaonApiError("primary-delete-failure", 500, "internal_error");
     });
     const client2 = mockClient({
       listMcpProviders: listReloadFail,

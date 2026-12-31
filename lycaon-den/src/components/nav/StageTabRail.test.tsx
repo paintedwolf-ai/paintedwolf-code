@@ -171,9 +171,9 @@ describe("StageTabRail", () => {
       },
     ]);
     flush();
-    const workerCard = screen.getByText("builder");
+    const workerCard = screen.getAllByText("builder")[0]!;
     fireEvent.click(workerCard);
-    expect(onOpenWorker).toHaveBeenCalledWith(expect.objectContaining({ id: "job-w1", parent_session_id: "s1" }));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-w1", undefined);
     const cancelBtn = Array.from(document.querySelectorAll("button")).find((b) =>
       /cancel|stop/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""),
     );

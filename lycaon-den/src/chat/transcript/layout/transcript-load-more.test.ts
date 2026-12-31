@@ -1149,13 +1149,13 @@ describe("createTranscriptPaging", () => {
       frame!(0);
       expect(store.state.messages[0]?.ord).toBe(293);
 
-      // After settlement, reversing direction releases the admitted reach protection.
-      controller.readerInput("down");
-      expect(transcriptReaderReach(sid)?.firstOrd).toBeGreaterThan(293);
-
       controller.readerInput("up");
       for (let n = 0; n < 10; n++) await Promise.resolve();
       expect(calls).toEqual(["m-324"]);
+
+      // After settlement, reversing direction releases the admitted reach protection.
+      controller.readerInput("down");
+      expect(transcriptReaderReach(sid)?.firstOrd).toBeGreaterThan(293);
     } finally {
       controller.dispose();
       vi.unstubAllGlobals();

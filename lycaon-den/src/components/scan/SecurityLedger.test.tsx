@@ -262,8 +262,8 @@ describe("Security ledger", () => {
     const page2 = [entry({ rule: "page2-rule" })];
     client.queryProjectFindings.mockImplementation(async (_projectId: string, query?: { cursor?: string }) =>
       query?.cursor === "cursor-page-2"
-        ? { ...ledgerPage(page2), total_match: 2, next_cursor: "" }
-        : { ...ledgerPage(page1), total_match: 2, next_cursor: "cursor-page-2" },
+        ? { ...ledgerPage(page2), total_match: 26, next_cursor: "" }
+        : { ...ledgerPage(page1), total_match: 26, next_cursor: "cursor-page-2" },
     );
     addFindingsToChat.mockResolvedValue({ ok: true });
     renderStage();
@@ -271,13 +271,15 @@ describe("Security ledger", () => {
 
     // Select page 1 finding.
     fireEvent.click(screen.getByTestId("ledger-select-all"));
-    expect(screen.getByTestId("ledger-selection").textContent).toContain("1 selected");
+    expect((await screen.findByTestId("ledger-selection")).textContent).toContain("1 selected");
 
     // Advance to page 2 and select page 2 finding as well.
     fireEvent.click(screen.getByTestId("ledger-pager-next"));
     await vi.waitFor(() => expect(screen.getByTestId("ledger-rows").textContent).toContain("page2-rule"));
     fireEvent.click(screen.getByTestId("ledger-select-all"));
-    expect(screen.getByTestId("ledger-selection").textContent).toContain("2 selected");
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("ledger-selection").textContent).toContain("2 selected"),
+    );
 
     fireEvent.click(await screen.findByTestId("ledger-selection-add-to-chat"));
     await vi.waitFor(() =>

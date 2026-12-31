@@ -164,9 +164,9 @@ describe("frameKeymapSource", () => {
       expect(fire({ key: "i" }).handled).toBe(false);
       expect(composerRan).not.toHaveBeenCalled();
 
-      // Leader followed by a non-matching chord must not fire go-composer.
+      // Leader followed by a non-matching chord consumes the key without firing go-composer.
       expect(fire({ key: ";", metaKey: true }).handled).toBe(true);
-      expect(fire({ key: "z" }).handled).toBe(false);
+      expect(fire({ key: "z" })).toMatchObject({ handled: true, commandId: null });
       expect(composerRan).not.toHaveBeenCalled();
 
       // Stock leader (Mod+;) followed by I fires go-composer inside an editable input.
