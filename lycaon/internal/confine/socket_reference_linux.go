@@ -80,13 +80,6 @@ func sessionSocketRoot(c Confinement) string {
 func socketCommandFiles(c Confinement) ([]*os.File, func(), error) {
 	grants := c.SocketGrants
 	var duplicateCharge *descriptors.Lease
-	if len(grants) > 0 {
-		var ok bool
-		duplicateCharge, ok = descriptors.Process().TryAcquire(descriptors.Transient, len(grants))
-		if !ok {
-			return nil, func() {}, descriptors.ErrCapacity
-		}
-	}
 	files := make([]*os.File, 0, len(grants))
 	closeFiles := func() {
 		defer duplicateCharge.Release()
@@ -94,19 +87,26 @@ func socketCommandFiles(c Confinement) ([]*os.File, func(), error) {
 			_ = file.Close()
 		}
 	}
-	for _, grant := range grants {
-		lease, err := grant.Binding.Acquire()
-		if err != nil {
-			closeFiles()
-			return nil, func() {}, err
+	if len(grants) > 0 {
+		charge, ok := descriptors.Process().TryAcquire(descriptors.Transient, len(grants))
+		if !ok {
+			return nil, func() {}, descriptors.ErrCapacity
 		}
-		file, err := lease.Duplicate()
-		lease.Close()
-		if err != nil {
-			closeFiles()
-			return nil, func() {}, err
+		duplicateCharge = charge
+		for _, grant := range grants {
+			lease, err := grant.Binding.Acquire()
+			if err != nil {
+				closeFiles()
+				return nil, func() {}, err
+			}
+			file, err := lease.Duplicate()
+			lease.Close()
+			if err != nil {
+				closeFiles()
+				return nil, func() {}, err
+			}
+			files = append(files, file)
 		}
-		files = append(files, file)
 	}
 	if root := sessionSocketRoot(c); root != "" {
 		scope := sessionipc.ChatScope{
