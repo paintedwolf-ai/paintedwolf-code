@@ -78,7 +78,7 @@ func (inv *invocation) volumeOf(operand string) (fseffect.Volume, bool, error) {
 	}
 	if err != nil {
 		err = projectpaths.PathOperationError(operand, err)
-		if reason, ok := ordinary(err); ok {
+		if reason, ok := projectpaths.UtilityFailure(inv.tc.Effects.Out, operand, err); ok {
 			inv.fail(1, operand, reason)
 			return fseffect.Volume{}, false, nil
 		}

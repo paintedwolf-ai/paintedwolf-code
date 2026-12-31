@@ -11,7 +11,7 @@ import (
 // CompatibleBaseline reports whether candidate is a prior authoritative run
 // whose scanner execution and finding identity are comparable with latest.
 func CompatibleBaseline(candidate, latest api.CodeScan) bool {
-	if candidate.ID == "" || candidate.ID == latest.ID || candidate.Status != api.CodeScanStatusComplete {
+	if candidate.WorkerSource != nil || latest.WorkerSource != nil || candidate.ID == "" || candidate.ID == latest.ID || candidate.Status != api.CodeScanStatusComplete {
 		return false
 	}
 	if !SameCategories(candidate.Categories, latest.Categories) {

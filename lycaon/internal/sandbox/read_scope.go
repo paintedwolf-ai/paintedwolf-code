@@ -100,7 +100,7 @@ func (s resolvedScope) readKey(profileID string, cfg Config) string {
 }
 
 func inventoryPathWithinRoot(root, relSlash string) bool {
-	clean := filepath.Clean(filepath.FromSlash(strings.TrimSpace(relSlash)))
+	clean := filepath.Clean(filepath.FromSlash(relSlash))
 	if filepath.IsAbs(clean) {
 		return false
 	}
@@ -111,12 +111,12 @@ func inventoryPathWithinRoot(root, relSlash string) bool {
 }
 
 func directoryMayContainReadMatch(patterns []string, relSlash string) bool {
-	dir := strings.Trim(strings.TrimSpace(strings.ReplaceAll(relSlash, "\\", "/")), "/")
+	dir := strings.Trim(strings.ReplaceAll(relSlash, "\\", "/"), "/")
 	if dir == "." {
 		dir = ""
 	}
 	for _, pattern := range patterns {
-		pattern = strings.Trim(strings.TrimSpace(strings.ReplaceAll(pattern, "\\", "/")), "/")
+		pattern = strings.Trim(strings.ReplaceAll(pattern, "\\", "/"), "/")
 		wildcard := strings.IndexAny(pattern, "*?[")
 		if wildcard < 0 {
 			if dir == "" || strings.HasPrefix(pattern, dir+"/") {

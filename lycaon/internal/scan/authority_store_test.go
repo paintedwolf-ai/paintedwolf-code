@@ -26,8 +26,8 @@ func authorityTestStore(t *testing.T) *SQLStore {
 
 func authorityScan(id, assessmentID, root, snapshot, scanner string, target api.ScanTargetKind, deleted []string) api.CodeScan {
 	return api.CodeScan{
-		ID: id, AssessmentID: assessmentID, CanonicalPath: root,
-		SourceSnapshotID: snapshot, ScannerID: scanner,
+		ScanSource: api.ScanSource{SourceSnapshotID: snapshot, SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope)},
+		ID:         id, AssessmentID: assessmentID, CanonicalPath: root, ScannerID: scanner,
 		Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
 		Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 		TargetKind: target, DeletedPaths: append([]string(nil), deleted...),
@@ -38,8 +38,7 @@ func authorityScan(id, assessmentID, root, snapshot, scanner string, target api.
 		},
 		ExecutionFingerprint: strings.Repeat("b", 64),
 		FingerprintScheme:    api.ScanFingerprintScheme,
-		SourceCaptureQuality: "exact", SourceAdmissionMode: string(sourcesnapshot.AdmissionScope),
-		CreatedAt: time.Now().UTC(),
+		CreatedAt:            time.Now().UTC(),
 	}
 }
 

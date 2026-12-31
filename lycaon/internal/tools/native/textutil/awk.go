@@ -262,7 +262,7 @@ func (f *pinnedFiles) Open(name string) (fs.File, error) {
 	f.Close()
 	reader, revision, err := f.inv.capture(f.paths, operand)
 	if err != nil {
-		if reason, ordinaryFailure := ordinary(err); ordinaryFailure {
+		if reason, ordinaryFailure := projectpaths.UtilityFailure(f.inv.ports.ToolContext.Effects.Out, operand.Value, err); ordinaryFailure {
 			return nil, &awkInputFailure{name: operand.Value, reason: reason}
 		}
 		f.failure = pathRejection(err, operand)

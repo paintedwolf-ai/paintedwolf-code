@@ -268,6 +268,7 @@ func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 		{"direct network", collectBatch7AuthorityWitnesses},
 		{"execution boundary", collectBatch8AuthorityWitnesses},
 		{"socket authorization", collectBatch9AuthorityWitnesses},
+		{"scan paths", collectScanPathAuthorityWitnesses},
 	} {
 		t.Run(suite.name, func(t *testing.T) {
 			observed := suite.run(t)

@@ -81,7 +81,8 @@ func TestDoomLoopWarnBannerFiresOnOARPath(t *testing.T) {
 	args := map[string]any{"path": "lycaon/internal/api/mcp_handlers.go", "pattern": "mcpProjectDir"}
 
 	for count := doomLoopWarnAfter(t, mgr); count <= loopguard.DoomLoopMaxAttempts; count++ {
-		out, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", args, `{"matches":[]}`, count, guidance.ToolResultFacts{})
+		out, outFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", args, `{"matches":[]}`, count, guidance.ToolResultFacts{})
+		out += outFacts.HostNote
 		if !strings.Contains(out, "DOOM_LOOP_REPEAT_WARN") {
 			t.Fatalf("identical completion #%d carried no warn banner: %q", count, out)
 		}
@@ -93,10 +94,11 @@ func TestDoomLoopWarnForCommandOutputRoutesToProcessWait(t *testing.T) {
 	sess := &api.Session{ID: "sess-1"}
 	args := map[string]any{"handle": "cmd-docker-1", "cursor": 15395}
 
-	out, _ := mgr.ToolPolicy.AfterTool(
+	out, outFacts := mgr.ToolPolicy.AfterTool(
 		toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"wait"})), sess, "command_output", args, `{"running":true,"next_cursor":15395}`,
 		doomLoopWarnAfter(t, mgr), guidance.ToolResultFacts{},
 	)
+	out += outFacts.HostNote
 	for _, want := range []string{
 		"DOOM_LOOP_REPEAT_WARN",
 		"`wait(",
@@ -148,7 +150,8 @@ func TestFruitlessSearchBannerFiresOnOARPath(t *testing.T) {
 		if _, err := guard.RecordSearchOutcome(ctx, sess.ID, "grep", args, false); err != nil {
 			testutil.FailErr(t, "record fruitless", err)
 		}
-		out, _ = mgr.ToolPolicy.AfterTool(ctx, sess, "grep", args, `{"matches":[]}`, 1, guidance.ToolResultFacts{})
+		body, post := mgr.ToolPolicy.AfterTool(ctx, sess, "grep", args, `{"matches":[]}`, 1, guidance.ToolResultFacts{})
+		out = body + post.HostNote
 	}
 	if !strings.Contains(out, "DOOM_LOOP_FRUITLESS_SEARCH") {
 		t.Fatalf("third fruitless rewording carried no banner: %q", out)
@@ -162,7 +165,8 @@ func TestDoomLoopWarnBannerQuietBelowThreshold(t *testing.T) {
 	sess := &api.Session{ID: "sess-1"}
 	args := map[string]any{"path": "README.md"}
 
-	out, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "read", args, "body", 1, guidance.ToolResultFacts{})
+	out, outFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "read", args, "body", 1, guidance.ToolResultFacts{})
+	out += outFacts.HostNote
 	if strings.Contains(out, "DOOM_LOOP_REPEAT_WARN") {
 		t.Fatalf("first attempt must not warn: %q", out)
 	}
@@ -181,6 +185,7 @@ func TestRemotePackageDestinationBannerGivesNonWideningRecovery(t *testing.T) {
 		context.Background(), sess, "command", map[string]any{"command": "go run code.gitea.io/tea@v1.3.3"},
 		`{"exit_code":1,"network_mode":"proxy_only"}`, 1, guidance.ToolResultFacts{Confine: obs},
 	)
+	out += facts.HostNote
 	for _, want := range []string{"Code: REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", "gitea.example.com"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("remote package guidance missing %q:\n%s", want, out)
@@ -207,6 +212,7 @@ func TestVerifyUnverifiableBannerFiresOnConfineStop(t *testing.T) {
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "verify",
 		map[string]any{"command": "check-service"},
 		`{"outcome":"unverifiable","unverifiable_reason":"boundary_refused"}`, 1, guidance.ToolResultFacts{Confine: obs})
+	out += facts.HostNote
 	if !strings.Contains(out, "Code: VERIFY_UNVERIFIABLE") {
 		t.Fatalf("verify confine stop carried no banner:\n%s", out)
 	}
@@ -235,6 +241,7 @@ func TestSandboxBoundaryRefusedBannerFiresOnBrokerDenial(t *testing.T) {
 				confine.RefusalContext{MediatedNetwork: []confine.EgressHost{{Host: "blocked.test", Allowed: false}}},
 			).Observation
 			out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, tc.tool, tc.args, tc.output, 1, guidance.ToolResultFacts{Confine: obs})
+			out += facts.HostNote
 			if !strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
 				t.Fatalf("broker denial carried no boundary banner:\n%s", out)
 			}
@@ -251,6 +258,7 @@ func TestPrintedBoundaryDenialDoesNotProduceGuidance(t *testing.T) {
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), &api.Session{ID: "sess-diagnostic"},
 		"command", map[string]any{"command": "check-service"}, output, 1,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Network: confine.NetworkProxyOnly.Name()}})
+	out += facts.HostNote
 	if out != output {
 		t.Fatalf("diagnostic output acquired host guidance: %q", out)
 	}
@@ -309,6 +317,7 @@ func TestWeakSecretMintBannerFiresOnHtpasswd(t *testing.T) {
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
 		map[string]any{"command": "htpasswd -b user password"},
 		`{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	out += facts.HostNote
 	if !strings.Contains(out, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("mint command carried no banner:\n%s", out)
 	}
@@ -320,9 +329,10 @@ func TestWeakSecretMintBannerFiresOnHtpasswd(t *testing.T) {
 func TestWeakSecretMintSilentOnUse(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	sess := &api.Session{ID: "sess-use"}
-	out, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
+	out, outFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
 		map[string]any{"command": "mysql -p password"},
 		`{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	out += outFacts.HostNote
 	if strings.Contains(out, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("use-shaped mysql -p must stay silent:\n%s", out)
 	}
@@ -332,9 +342,10 @@ func TestWeakSecretMintSilentOnHarvest(t *testing.T) {
 	mgr, harvest := newWeakSecretMintGuidanceManager(t)
 	sess := &api.Session{ID: "sess-harvest"}
 	harvest.Harvest(secretharvest.ContainerRead{RootSessionID: sess.ID, Container: ".env", Content: []byte("MYSQL_PASSWORD=password\n")})
-	out, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
+	out, outFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
 		map[string]any{"command": "htpasswd -b user password"},
 		`{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	out += outFacts.HostNote
 	if strings.Contains(out, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("harvested value is use, not mint:\n%s", out)
 	}
@@ -344,11 +355,13 @@ func TestWeakSecretMintCounterSuppressesSecondIdenticalMint(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	sess := &api.Session{ID: "sess-dedup"}
 	args := map[string]any{"command": "htpasswd -b user password"}
-	first, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", args, `{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	first, firstFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", args, `{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	first += firstFacts.HostNote
 	if !strings.Contains(first, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("first mint must hint:\n%s", first)
 	}
-	second, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", args, `{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	second, secondFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", args, `{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	second += secondFacts.HostNote
 	if strings.Contains(second, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("second identical mint must be counted only once:\n%s", second)
 	}
@@ -360,6 +373,7 @@ func TestWeakSecretMintBannerFiresOnComposeWrite(t *testing.T) {
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"path": "compose.yaml", "content": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
+	out += facts.HostNote
 	if !strings.Contains(out, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("compose write mint carried no banner:\n%s", out)
 	}
@@ -371,15 +385,17 @@ func TestWeakSecretMintBannerFiresOnComposeWrite(t *testing.T) {
 func TestWeakSecretMintCounterSpansWriteThenEdit(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	sess := &api.Session{ID: "sess-write-edit-dedup"}
-	first, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
+	first, firstFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"content": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
+	first += firstFacts.HostNote
 	if !strings.Contains(first, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("first write mint must hint:\n%s", first)
 	}
-	second, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "edit",
+	second, secondFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "edit",
 		map[string]any{"old_string": "x", "new_string": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
+	second += secondFacts.HostNote
 	if strings.Contains(second, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("second edit of the same value must be counted only once:\n%s", second)
 	}
@@ -389,9 +405,10 @@ func TestWeakSecretMintSilentWhenHarvestThenWrite(t *testing.T) {
 	mgr, harvest := newWeakSecretMintGuidanceManager(t)
 	sess := &api.Session{ID: "sess-harvest-write"}
 	harvest.Harvest(secretharvest.ContainerRead{RootSessionID: sess.ID, Container: ".env", Content: []byte("MYSQL_PASSWORD=password\n")})
-	out, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
+	out, outFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"content": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
+	out += outFacts.HostNote
 	if strings.Contains(out, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("harvested value reappearing in write is use, not mint:\n%s", out)
 	}
@@ -400,15 +417,17 @@ func TestWeakSecretMintSilentWhenHarvestThenWrite(t *testing.T) {
 func TestWeakSecretMintCounterSpansCommandThenWrite(t *testing.T) {
 	mgr, _ := newWeakSecretMintGuidanceManager(t)
 	sess := &api.Session{ID: "sess-cmd-write-dedup"}
-	first, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
+	first, firstFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command",
 		map[string]any{"command": "htpasswd -b user password"},
 		`{"exit_code":0}`, 1, guidance.ToolResultFacts{})
+	first += firstFacts.HostNote
 	if !strings.Contains(first, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("command mint must hint:\n%s", first)
 	}
-	second, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
+	second, secondFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write",
 		map[string]any{"content": "MYSQL_PASSWORD=password\n"},
 		`{"ok":true}`, 1, guidance.ToolResultFacts{})
+	second += secondFacts.HostNote
 	if strings.Contains(second, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("same fingerprint on write must be counted only once:\n%s", second)
 	}
@@ -430,6 +449,7 @@ func TestWeakSecretPolicyOwnsMeasurementThresholds(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.value, func(t *testing.T) {
 			output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: tc.value}, "write", map[string]any{"content": "MYSQL_PASSWORD=" + tc.value + "\n"}, "written", 1, guidance.ToolResultFacts{})
+			output += facts.HostNote
 			if facts.HasCode(policycode.WeakCredentialLiteral) != tc.warn {
 				t.Fatalf("threshold for %q: warn=%v output=%s", tc.value, tc.warn, output)
 			}
@@ -442,11 +462,13 @@ func TestFire5CredentialWarningsAreScopedBySessionAndFingerprint(t *testing.T) {
 	args := map[string]any{"content": "MYSQL_PASSWORD=password\nPOSTGRES_PASSWORD=password1\n"}
 	for _, sessionID := range []string{"first", "second"} {
 		sess := &api.Session{ID: sessionID}
-		output, _ := mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+		output, outputFacts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+		output += outputFacts.HostNote
 		if got := strings.Count(output, "Code: WEAK_CREDENTIAL_LITERAL"); got != 2 {
 			t.Fatalf("[OAR-FIRE-4] %s warned %d times: %s", sessionID, got, output)
 		}
-		output, _ = mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+		output, outputFacts = mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+		output += outputFacts.HostNote
 		if strings.Contains(output, "WEAK_CREDENTIAL_LITERAL") {
 			t.Fatalf("[OAR-FIRE-4] repeated credential warned again: %s", output)
 		}
@@ -467,12 +489,14 @@ func TestEval10CredentialMonitorDoesNotConsumeWarning(t *testing.T) {
 	sess := &api.Session{ID: "monitor"}
 	args := map[string]any{"content": "MYSQL_PASSWORD=password\n"}
 	rule.Enforcement = "monitor"
-	output, _ := mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+	output, outputFacts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+	output += outputFacts.HostNote
 	if strings.Contains(output, "WEAK_CREDENTIAL_LITERAL") {
 		t.Fatal("[OAR-OPS-1] monitored warning was delivered")
 	}
 	rule.Enforcement = "enforce"
-	output, _ = mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+	output, outputFacts = mgr.ToolPolicy.AfterTool(t.Context(), sess, "write", args, "written", 1, guidance.ToolResultFacts{})
+	output += outputFacts.HostNote
 	if !strings.Contains(output, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("[OAR-OPS-1] monitor consumed warning: %s", output)
 	}
@@ -499,6 +523,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 0}},
 	)
+	zeroOut += zeroFacts.HostNote
 	if zeroFacts.HasCode(policycode.CommandSettledProcesses) {
 		t.Fatalf("count 0 selected COMMAND_SETTLED_PROCESSES: %+v", zeroFacts)
 	}
@@ -510,6 +535,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 1}},
 	)
+	oneOut += oneFacts.HostNote
 	if !oneFacts.HasCode(policycode.CommandSettledProcesses) || !oneFacts.Succeeded() {
 		t.Fatalf("count 1 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", oneFacts)
 	}
@@ -521,6 +547,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 2}},
 	)
+	twoOut += twoFacts.HostNote
 	if !twoFacts.HasCode(policycode.CommandSettledProcesses) || !twoFacts.Succeeded() {
 		t.Fatalf("count 2 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", twoFacts)
 	}
@@ -529,6 +556,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command_output", map[string]any{"handle": "cmd-1"}, `{"running":true}`, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Running: true, SettledProcesses: 0}},
 	)
+	runningOut += runningFacts.HostNote
 	if runningFacts.HasCode(policycode.CommandSettledProcesses) || runningOut != `{"running":true}` {
 		t.Fatalf("running background job selected COMMAND_SETTLED_PROCESSES: %+v", runningFacts)
 	}
@@ -537,6 +565,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: false, SettledProcesses: 1}},
 	)
+	unconfinedOut += unconfinedFacts.HostNote
 	if unconfinedFacts.HasCode(policycode.CommandSettledProcesses) || unconfinedOut != baseOutput {
 		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
 	}

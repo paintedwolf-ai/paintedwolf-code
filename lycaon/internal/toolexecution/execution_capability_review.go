@@ -118,7 +118,10 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		}
 	}
 	options := []hitl.ApprovalOption{hitl.CurrentActionOption()}
-	offers := e.Approvals.grantOffers(action, result)
+	offers, err := e.Approvals.grantOffers(action, result)
+	if err != nil {
+		return err
+	}
 	for _, offer := range offers {
 		options = append(options, hitl.GrantOption(offer))
 	}

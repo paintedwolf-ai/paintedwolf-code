@@ -22,11 +22,12 @@ func AgentPolicyTargetFor(path, projectDir string, roots ...string) (AgentPolicy
 
 // AgentPolicyTargetClassifier resolves the roots once for classifying many paths.
 func AgentPolicyTargetClassifier(projectDir string, roots ...string) func(path string) (AgentPolicyTarget, bool) {
-	projectDir = strings.TrimSpace(projectDir)
+	if strings.TrimSpace(projectDir) == "" {
+		projectDir = ""
+	}
 	classify := confine.AgentPolicyClassifier(append(roots, projectDir)...)
 	return func(path string) (AgentPolicyTarget, bool) {
-		path = strings.TrimSpace(path)
-		if path == "" {
+		if strings.TrimSpace(path) == "" {
 			return AgentPolicyTarget{}, false
 		}
 		abs := path

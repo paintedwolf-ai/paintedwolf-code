@@ -49,6 +49,7 @@ func run(t *testing.T, tool interface {
 }
 
 func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
+	const note = "\n\nreview the other matches"
 	registry := heldcall.New(nil, nil)
 	release := make(chan struct{})
 	handle := holdCall(t, registry, func(ctx context.Context) heldcall.Settled {
@@ -56,7 +57,7 @@ func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return heldcall.Settled{Content: `{"results":["a.rs"]}`, Outcome: api.ToolResultOutcomeCompleted}
+		return heldcall.Settled{Content: `{"results":["a.rs"]}`, Outcome: api.ToolResultOutcomeCompleted, Facts: guidance.ToolResultFacts{HostNote: note}}
 	})
 	tool := &ResultTool{Registry: registry}
 
@@ -69,9 +70,16 @@ func TestCallResultReportsRunningThenTheSettledResult(t *testing.T) {
 	}
 
 	close(release)
-	settled, err := run(t, tool, map[string]any{"handle": handle, "wait_ms": 2000})
-	if err != nil {
-		testutil.FailErr(t, "read after settle", err)
+	effects := &tools.ToolInvocationOut{}
+	body, err := tool.Run(t.Context(), map[string]any{"handle": handle, "wait_ms": 2000}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s1"},
+		Effects:  tools.InvocationEffects{Out: effects},
+	})
+	testutil.FailErr(t, "read after settle", err)
+	var settled map[string]any
+	testutil.FailErr(t, "decode result", json.Unmarshal([]byte(body), &settled))
+	if effects.Facts.HostNote != note {
+		t.Fatal("settled call lost its feedback")
 	}
 	if settled["state"] != "settled" || settled["outcome"] != "completed" {
 		t.Fatalf("settled payload = %v", settled)
