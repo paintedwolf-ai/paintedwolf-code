@@ -1772,12 +1772,11 @@
         "build",
         "build:cross",
         "budgets",
-        "coverage:changes",
         "test:fuzz:smoke",
         "test:fuzz:findings",
         "release:contracts:check"
       ],
-      "minutes": 180,
+      "minutes": 80,
       "profiles": [
         "fast"
       ],
@@ -1835,6 +1834,20 @@
         "always"
       ],
       "phases": "admission"
+    },
+    "ready-coverage": {
+      "targets": [
+        "coverage:changes"
+      ],
+      "minutes": 240,
+      "profiles": [
+        "fast"
+      ],
+      "suite": "all",
+      "setup": "verification",
+      "changes": [
+        "always"
+      ]
     },
     "ready-tests": {
       "targets": [
