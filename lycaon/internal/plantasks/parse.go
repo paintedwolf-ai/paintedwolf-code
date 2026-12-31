@@ -241,6 +241,10 @@ func formatGraphError(e *GraphError) string {
 	switch e.Reason {
 	case "tasks_block_unclosed":
 		return "The blueprint tasks block is missing its closing --> marker."
+	case "tasks_block_in_fence":
+		return "The blueprint tasks block cannot appear inside a fenced code block."
+	case "tasks_block_multiple":
+		return "The blueprint contains multiple tasks blocks; only one is allowed."
 	case "tasks_json_invalid":
 		return "The blueprint tasks block is not valid JSON."
 	case "tasks_unknown_field":
@@ -308,7 +312,10 @@ func firstUnknownTaskField(raw string) (string, error) {
 }
 
 func extractStrictTasks(content string, opts ParseOptions) ([]rawTask, int, int, bool, error) {
-	start := strings.Index(content, tasksMarkerStart)
+	start, inFence, multiple := locateTasksMarker(content)
+	if inFence {
+		return nil, -1, -1, true, &GraphError{Reason: "tasks_block_in_fence"}
+	}
 	if start < 0 {
 		return nil, -1, -1, false, nil
 	}
@@ -318,6 +325,9 @@ func extractStrictTasks(content string, opts ParseOptions) ([]rawTask, int, int,
 		return nil, -1, -1, true, &GraphError{Reason: "tasks_block_unclosed"}
 	}
 	blockEnd := start + len(tasksMarkerStart) + end + len(tasksMarkerEnd)
+	if multiple || strings.Contains(content[blockEnd:], tasksMarkerStart) {
+		return nil, start, blockEnd, true, &GraphError{Reason: "tasks_block_multiple"}
+	}
 	raw := strings.TrimSpace(rest[:end])
 	if raw == "" {
 		return nil, start, blockEnd, true, nil
@@ -341,6 +351,65 @@ func extractStrictTasks(content string, opts ParseOptions) ([]rawTask, int, int,
 		}
 	}
 	return tasks, start, blockEnd, true, nil
+}
+
+// locateTasksMarker scans content line by line to detect a tasks marker inside
+// a markdown code fence or multiple tasks markers in the document.
+func locateTasksMarker(content string) (start int, inFence bool, multiple bool) {
+	start = -1
+	var fenceChar byte
+	fenceLen := 0
+	offset := 0
+	for offset < len(content) {
+		nl := strings.IndexByte(content[offset:], '\n')
+		var line string
+		nextOffset := len(content)
+		if nl >= 0 {
+			line = content[offset : offset+nl]
+			nextOffset = offset + nl + 1
+		} else {
+			line = content[offset:]
+		}
+		trimmed := strings.TrimLeft(line, " \t")
+		if fenceLen == 0 {
+			if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+				ch := trimmed[0]
+				n := 0
+				for n < len(trimmed) && trimmed[n] == ch {
+					n++
+				}
+				if n >= 3 {
+					fenceChar, fenceLen = ch, n
+					offset = nextOffset
+					continue
+				}
+			}
+			if idx := strings.Index(line, tasksMarkerStart); idx >= 0 {
+				if start < 0 {
+					start = offset + idx
+				} else {
+					multiple = true
+				}
+			}
+		} else {
+			if len(trimmed) >= fenceLen && trimmed[0] == fenceChar {
+				n := 0
+				for n < len(trimmed) && trimmed[n] == fenceChar {
+					n++
+				}
+				if n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+					fenceChar, fenceLen = 0, 0
+					offset = nextOffset
+					continue
+				}
+			}
+			if strings.Contains(line, tasksMarkerStart) {
+				return -1, true, false
+			}
+		}
+		offset = nextOffset
+	}
+	return start, false, multiple
 }
 
 func validateLegGraph(legs []LegSpec) error {

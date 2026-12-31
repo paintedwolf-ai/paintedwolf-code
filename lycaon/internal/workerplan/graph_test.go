@@ -37,6 +37,8 @@ func TestMalformedTaskGraphIsRefusedByReason(t *testing.T) {
 		other  string
 	}{
 		{doc: &api.Blueprint{Content: `<!-- lycaon:tasks [{"id":"a"}]`}, reason: "tasks_block_unclosed"},
+		{doc: &api.Blueprint{Content: "```markdown\n<!-- lycaon:tasks [{\"id\":\"a\",\"files\":[\"a.go\"]}] -->\n```\n"}, reason: "tasks_block_in_fence"},
+		{doc: &api.Blueprint{Content: "<!-- lycaon:tasks [{\"id\":\"a\",\"files\":[\"a.go\"]}] -->\n<!-- lycaon:tasks [{\"id\":\"b\",\"files\":[\"b.go\"]}] -->"}, reason: "tasks_block_multiple"},
 		{doc: tasksDoc(`{bad`), reason: "tasks_json_invalid"},
 		{doc: tasksDoc(`[{"id":" bad ","files":["a.go"]}]`), reason: "task_id_invalid", task: " bad "},
 		{doc: tasksDoc(`[{"id":"a","files":["a.go"]},{"id":"a","files":["b.go"]}]`), reason: "task_id_duplicate", task: "a"},
