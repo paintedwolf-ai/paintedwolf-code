@@ -160,7 +160,7 @@ trimming copy; nightly `scripts/ci_policy/budget_*.py` drives post-merge trackin
 Warnings measure concentration without prescribing a split. Review cohesion,
 dependencies, contracts and state lifetimes, then record a JSON decision under
 `lycaon/test/contract/maintainability-reviews/` (validated by
-`lycaon/test/contract/internal/sizebudget/review.go`). Retained warnings record
+`lycaon/test/contract/maintainability/reviews.go`). Retained warnings record
 rationale, measured ceiling, structural shape and contract fingerprints; growth
 past the ceiling or a changed contract renews review. Removed artifacts fail
 validation, renames need explicit decisions, and reviews never relax hard
