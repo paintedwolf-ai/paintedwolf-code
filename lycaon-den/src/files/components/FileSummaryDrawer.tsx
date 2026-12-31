@@ -17,7 +17,7 @@ import { ResizeHandle } from "../../components/primitives/ResizeHandle.tsx";
 import { Scrollport } from "../../components/primitives/Scrollport.tsx";
 import {
   getLiveFileBriefing,
-  receiveFileBriefingSnapshot,
+  beginFileBriefingRead,
   subscribeFileBriefingResync,
   subscribeFileBriefings,
   type LiveFileBriefing,
@@ -184,7 +184,7 @@ export function FileSummaryDrawer(props: Props) {
     }
     const target = selection.target;
     const identity = briefingTargetIdentity(target);
-    const { session_id: sessionId, ...briefing } = target;
+    const { session_id: sessionId, checkout, workspace_id: _workspaceId, ...briefing } = target;
     if (!client) {
       showView(
         id,
@@ -203,7 +203,7 @@ export function FileSummaryDrawer(props: Props) {
     if (manual) consumedManualSequence = requestedManual.sequence;
 
     let cancelled = false;
-    const existing = getLiveFileBriefing(id, identity);
+    const existing = getLiveFileBriefing(id, target);
     let expectedTargetKey = existing?.target_key ?? "";
     const existingSettled = briefingSettled(existing);
     const retained = untrack(lastSettledView);
@@ -247,22 +247,24 @@ export function FileSummaryDrawer(props: Props) {
           expectedTargetKey !== "" &&
           value.target_key === expectedTargetKey
         ) {
-          receive(value);
+          const live = getLiveFileBriefing(id, target);
+          if (live) receive(live);
         }
       },
     );
 
     const request = async (trigger: "automatic" | "manual") => {
+      const receiveAnswer = beginFileBriefingRead(id, target);
       try {
         let result;
         if (trigger === "manual") {
           result = await client.requestFileBriefing(id, {
             ...briefing,
             trigger,
-          }, sessionId);
+          }, sessionId, checkout);
         } else {
           try {
-            result = await client.getFileBriefing(id, briefing, sessionId);
+            result = await client.getFileBriefing(id, briefing, sessionId, checkout);
           } catch (requestError) {
             if (cancelled) return;
             if (!isApiErrorCode(requestError, ["file_briefing_not_found"])) {
@@ -271,12 +273,12 @@ export function FileSummaryDrawer(props: Props) {
             result = await client.requestFileBriefing(id, {
               ...briefing,
               trigger,
-            }, sessionId);
+            }, sessionId, checkout);
           }
         }
         if (cancelled) return;
         expectedTargetKey = result.target_key;
-        receive(receiveFileBriefingSnapshot(id, result, identity));
+        receive(receiveAnswer(result));
       } catch (requestError) {
         if (!cancelled) {
           const current = untrack(view);
@@ -296,12 +298,13 @@ export function FileSummaryDrawer(props: Props) {
     };
 
     const resync = subscribeFileBriefingResync(() => {
+      const receiveAnswer = beginFileBriefingRead(id, target);
       void client
-        .getFileBriefing(id, briefing, sessionId)
+        .getFileBriefing(id, briefing, sessionId, checkout)
         .then((result) => {
           if (cancelled) return;
           expectedTargetKey = result.target_key;
-          receive(receiveFileBriefingSnapshot(id, result, identity));
+          receive(receiveAnswer(result));
         })
         .catch(() => undefined);
     });

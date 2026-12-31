@@ -36,7 +36,7 @@ export function applySourceChangesEvent(event: SourceChangesEvent): void {
       applyBufferSourceChanged(pid, event.workspace_kind, change, event.workspace_id);
     }
     if (!projectWorkspace) continue;
-    markFileBriefingSourceChanged(pid, change);
+    markFileBriefingSourceChanged(pid, change, event.workspace_id);
     // A worker's overlay write lands nothing; its promotion does.
     noteReviewLanding(pid, change);
   }

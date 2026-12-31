@@ -243,6 +243,7 @@ export const API_OPERATIONS = {
     {"name":"project_id","type":"string"},
   ] },
   getFileBriefing: { method: "GET", path: "/v1/projects/{id}/source/file-briefings", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"document_id","type":"string"},
     {"name":"document_revision","type":"integer","minimum":1},
     {"name":"expected_incarnation","type":"string","minLength":1},
@@ -252,6 +253,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
     {"name":"version_id","type":"string"},
     {"name":"workspace_key","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getFileSummariesSettings: { method: "GET", path: "/v1/settings/file-summaries" },
   getGitDiff: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/diff", query: [
@@ -727,7 +729,9 @@ export const API_OPERATIONS = {
   replaceWebResearchCredential: { method: "PUT", path: "/v1/web-research/providers/{provider_id}/credential" },
   requestBriefing: { method: "POST", path: "/v1/projects/{id}/briefings" },
   requestFileBriefing: { method: "POST", path: "/v1/projects/{id}/source/file-briefings", query: [
+    {"name":"checkout_target","type":"string","enum":["project"]},
     {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   reserveHomeStart: { method: "PUT", path: "/v1/home-starts/{launch_id}" },
   resetStore: { method: "POST", path: "/v1/store/reset" },

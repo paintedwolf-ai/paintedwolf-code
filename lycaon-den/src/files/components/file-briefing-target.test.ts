@@ -207,6 +207,16 @@ describe("briefingSelectionForBuffer", () => {
     });
   });
 
+  it("reads the summary from the tab's own checkout", () => {
+    const target = (values: Partial<FileBuffer>) => briefingSelectionForBuffer(buffer(values), null, "chat").target;
+    const main = target({ branchId: "" });
+    const linked = target({ branchId: "worktree:wt-1", worktreeId: "wt-1" });
+    expect(main?.checkout).toEqual({ checkoutTarget: "project" });
+    expect(linked?.checkout).toEqual({ worktreeId: "wt-1" });
+    expect(briefingTargetIdentity(linked!)).not.toBe(briefingTargetIdentity(main!));
+    expect(briefingSelectionForBuffer(buffer({ worktreeId: "wt-1", checkoutUnavailable: true }), null, "chat").availability).toBe("unavailable");
+  });
+
   it("uses one identity for semantically equal targets", () => {
     expect(briefingTargetIdentity({
       root_id: " root-1 ",

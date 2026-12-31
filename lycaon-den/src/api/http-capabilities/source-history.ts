@@ -1,4 +1,4 @@
-import { checkoutTargetQuery, formatQuery, type CheckoutWriteTarget, type JsonRequester } from "../http.ts";
+import { checkoutTargetQuery, formatQuery, optionalCheckoutQuery, type CheckoutWriteTarget, type JsonRequester } from "../http.ts";
 import type {
   SourcePinList,
   SourceWalkResponse,
@@ -96,11 +96,13 @@ export interface SourceHistoryClient {
     projectId: string,
     opts: Omit<FileBriefingRequest, "trigger">,
     sessionId?: string,
+    target?: CheckoutWriteTarget,
   ): Promise<FileBriefingResponse>;
   requestFileBriefing(
     projectId: string,
     req: FileBriefingRequest,
     sessionId?: string,
+    target?: CheckoutWriteTarget,
   ): Promise<FileBriefingResponse>;
   completeProjectSourcePresentation(
     projectId: string,
@@ -238,7 +240,7 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
         `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId, ...checkoutTargetQuery(target) })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
-    getFileBriefing: (projectId, opts, sessionId) =>
+    getFileBriefing: (projectId, opts, sessionId, target) =>
       j(
         `/v1/projects/${projectId}/source/file-briefings${formatQuery({
           root_id: opts.root_id,
@@ -253,10 +255,11 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
               ? String(opts.document_revision)
               : undefined,
           version_id: opts.version_id,
+          ...optionalCheckoutQuery(target),
         })}`,
       ),
-    requestFileBriefing: (projectId, req, sessionId) =>
-      j(`/v1/projects/${projectId}/source/file-briefings${formatQuery({ session_id: sessionId })}`, {
+    requestFileBriefing: (projectId, req, sessionId, target) =>
+      j(`/v1/projects/${projectId}/source/file-briefings${formatQuery({ session_id: sessionId, ...optionalCheckoutQuery(target) })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
