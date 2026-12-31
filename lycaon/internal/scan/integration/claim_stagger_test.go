@@ -67,8 +67,8 @@ func TestClaimNextClaimsNullScannerBeforeOlderClaimLast(t *testing.T) {
 	base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 	testutil.FailErr(t, "insert warming scan", store.Runs.Insert(ctx, api.CodeScan{
-		ID: "scan-warming", CanonicalPath: dir, Status: api.CodeScanStatusPending,
-		SourceSnapshotID: api.SourceSnapshotWarming, CreatedAt: base,
+		ScanSource: api.ScanSource{SourceSnapshotID: api.SourceSnapshotWarming},
+		ID:         "scan-warming", CanonicalPath: dir, Status: api.CodeScanStatusPending, CreatedAt: base,
 	}, nil, ""))
 	testutil.FailErr(t, "insert older claim_last scan", store.Runs.Insert(ctx, api.CodeScan{
 		ID: "scan-claim-last", CanonicalPath: dir, Status: api.CodeScanStatusPending,

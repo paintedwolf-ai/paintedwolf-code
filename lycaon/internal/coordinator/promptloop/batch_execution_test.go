@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -185,8 +186,8 @@ func TestParallelBatchLiveHistoryMatchesReload(t *testing.T) {
 	ctx := t.Context()
 	mem := storetest.New(t, testdbseed.DefaultProjectID)
 	deps := StoreDeps(mem)
-	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
-		return mem.Evidence.CommitVisualEvidenceToolResult(ctx, sessionID, sess.WorkspacePath, toolName, args, content, artifactID)
+	deps.Tools.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string, check evidence.DeliveryCheck) (string, string, error) {
+		return mem.Evidence.CommitDeliveredToolResult(ctx, sessionID, sess.WorkspacePath, toolName, args, content, artifactID, check)
 	}
 	loop := NewPromptLoopForTest(deps)
 	sess, err := mem.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)

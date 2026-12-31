@@ -192,13 +192,14 @@ func normalizeExecutionIdentity(scannerID string, manifest *api.ScanExecutionMan
 }
 
 type reuseIdentity struct {
-	BaseSnapshotID       string             `json:"base_snapshot_id"`
-	Categories           []api.ScanCategory `json:"categories"`
-	TargetKind           api.ScanTargetKind `json:"target_kind"`
-	TargetPaths          []string           `json:"target_paths"`
-	DeletedPaths         []string           `json:"deleted_paths"`
-	ExecutionFingerprint string             `json:"execution_fingerprint"`
-	FingerprintScheme    string             `json:"fingerprint_scheme"`
+	WorkerSource         *api.ScanWorkerSource `json:"worker_source,omitempty"`
+	BaseSnapshotID       string                `json:"base_snapshot_id"`
+	Categories           []api.ScanCategory    `json:"categories"`
+	TargetKind           api.ScanTargetKind    `json:"target_kind"`
+	TargetPaths          []string              `json:"target_paths"`
+	DeletedPaths         []string              `json:"deleted_paths"`
+	ExecutionFingerprint string                `json:"execution_fingerprint"`
+	FingerprintScheme    string                `json:"fingerprint_scheme"`
 }
 
 func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
@@ -208,6 +209,7 @@ func scanReuseKey(scan api.CodeScan, baseSnapshotID string) (string, error) {
 		categories = nil
 	}
 	raw, err := literaljson.Marshal(reuseIdentity{
+		WorkerSource:         scan.WorkerSource,
 		BaseSnapshotID:       baseSnapshotID,
 		Categories:           categories,
 		TargetKind:           scan.TargetKind,
@@ -289,8 +291,17 @@ func insertRunFactsTx(ctx context.Context, tx *sql.Tx, scan api.CodeScan, baseSn
 	if err != nil {
 		return err
 	}
+	var worker string
+	if scan.WorkerSource != nil {
+		raw, err := literaljson.Marshal(scan.WorkerSource)
+		if err != nil {
+			return err
+		}
+		worker = string(raw)
+	}
 	return db.New(tx).InsertScanRunFacts(ctx, db.InsertScanRunFactsParams{
-		ScanID: scan.ID, AssessmentID: scan.AssessmentID, BaseSnapshotID: baseSnapshotID,
+		WorkerSourceJson: worker,
+		ScanID:           scan.ID, AssessmentID: scan.AssessmentID, BaseSnapshotID: baseSnapshotID,
 		TargetKind: string(scan.TargetKind), TargetPathsJson: string(pathsJSON),
 		DeletedPathsJson: string(deletedJSON), ExecutionManifestJson: string(manifestJSON),
 		ExecutionFingerprint: scan.ExecutionFingerprint, FingerprintScheme: scan.FingerprintScheme,
@@ -307,6 +318,13 @@ func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) er
 	facts, err := q.GetScanRunFacts(ctx, scan.ID)
 	if err != nil {
 		return fmt.Errorf("scan %s authority facts: %w", scan.ID, err)
+	}
+	if facts.WorkerSourceJson != "" {
+		var source api.ScanWorkerSource
+		if err := json.Unmarshal([]byte(facts.WorkerSourceJson), &source); err != nil {
+			return fmt.Errorf("worker scan %s: %w", scan.ID, err)
+		}
+		scan.WorkerSource = &source
 	}
 	scan.AssessmentID = facts.AssessmentID
 	scan.ExecutionFingerprint = facts.ExecutionFingerprint
@@ -520,7 +538,7 @@ func commitFindingSetTx(ctx context.Context, tx *sql.Tx, scan *api.CodeScan, fin
 	warnings = append([]api.ScanWarning(nil), warnings...)
 	baseID := ""
 	var err error
-	if scan.TargetKind == api.ScanTargetPaths {
+	if scan.TargetKind == api.ScanTargetPaths && scan.WorkerSource == nil {
 		base, baseErr := qtx.LatestCoveringFindingSetBase(ctx, db.LatestCoveringFindingSetBaseParams{
 			ScanID:        scan.ID,
 			CanonicalPath: scan.CanonicalPath, ScannerID: scan.ScannerID,

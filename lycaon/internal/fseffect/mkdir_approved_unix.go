@@ -46,7 +46,7 @@ func MkdirApproved(loc Location, expectedParent string, mode os.FileMode) (strin
 			_ = unix.Unlinkat(live.fd, live.name, unix.AT_REMOVEDIR)
 		}
 	}
-	if err := fsyncFD(parent.fd); err != nil {
+	if err := syncParentFD(parent.fd); err != nil {
 		undo()
 		return "", nil, err
 	}
@@ -107,7 +107,7 @@ func CreateApprovedFile(loc Location, expectedParent string, mode os.FileMode) (
 			_ = unix.Unlinkat(live.fd, live.name, 0)
 		}
 	}
-	if err := fsyncFD(parent.fd); err != nil {
+	if err := syncParentFD(parent.fd); err != nil {
 		undo()
 		return "", nil, err
 	}
