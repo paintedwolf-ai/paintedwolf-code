@@ -1256,7 +1256,7 @@ func (f *worktreeChatWorkerFixture) spawnBaseResult(t *testing.T, tag string) st
 	})
 	testutil.FailErr(t, "spawn base", err)
 	cBase := f.claimNextAndBranch(t, effBase.Dispatch.WorkerID)
-	testutil.FailErr(t, "write base-only.txt", os.WriteFile(filepath.Join(cBase.WorkspaceRoot, "base-only.txt"), []byte("from-base\n"), 0o644))
+	testutil.FailErr(t, "write base-only.txt", os.WriteFile(filepath.Join(cBase.WorkspaceRoot, "base-only.txt"), []byte("from-base "+tag+"\n"), 0o644))
 	return f.completeAndHandle(t, cBase)
 }
 
