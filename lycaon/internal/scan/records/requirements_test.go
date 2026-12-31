@@ -3,6 +3,7 @@ package records_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,9 +137,10 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 	}
 	known, lost := scan, scan
 	known.Findings = []api.SecurityFinding{scan.Findings[1], finding("absent", "package-lock.json", "npm", "absent", "1")}
+	known.Findings = append(known.Findings, finding("versionless", "package-lock.json", "npm", "shared", ""))
 	known.FindingsCount = len(known.Findings)
 	lost.ID, lost.SourceSnapshotID = "scan-2", "snap-2"
-	lost.Findings, lost.FindingsCount = []api.SecurityFinding{scan.Findings[1]}, 1
+	lost.Findings, lost.FindingsCount = []api.SecurityFinding{scan.Findings[1], finding("lost", "package-lock.json", "npm", "left", "1.0.0")}, 2
 	for range 2 {
 		scans := []api.CodeScan{known, lost}
 		for range 2 {
@@ -146,14 +148,16 @@ func TestDependencyFindingsLeadToRequirements(t *testing.T) {
 			ask("neither missing package nor missing snapshot hides another finding", "SELECT scan_id, fingerprint, requirement FROM finding_requirements", "scan-1|locked|left")
 			_, gaps, err := readers.FindingRequirements(t.Context(), recordrelations.Request{})
 			testutil.FailErr(t, "gaps in the requirements", err)
-			var missing int64
+			counts := map[recordrelations.Incomplete]int{}
 			for _, gap := range gaps {
-				if gap.Reason == recordrelations.ReasonUnreadable && gap.Subject == "package-lock.json" {
-					missing += gap.Count
-				}
+				counts[gap]++
 			}
-			if missing != 2 {
-				t.Errorf("want two missing findings, got %v", gaps)
+			// A package the file does not hold is a complete answer.
+			if want := map[recordrelations.Incomplete]int{
+				{Reason: recordrelations.ReasonNotRetained, Subject: "package-lock.json", Count: 2}:       1,
+				{Reason: recordrelations.ReasonUnrecordedHistory, Subject: "package-lock.json", Count: 1}: 1,
+			}; !maps.Equal(counts, want) {
+				t.Errorf("gaps = %v, want %v", counts, want)
 			}
 			slices.Reverse(scans)
 		}

@@ -65,13 +65,9 @@ func (g *Graph) require(id, name string) {
 }
 
 // BroughtInBy returns the project's own requirements that lead to p, p itself
-// included when the project requires it. It reports false when p is not locked.
-func (g *Graph) BroughtInBy(p Package) ([]Package, bool) {
-	places := g.places[p]
-	if len(places) == 0 {
-		return nil, false
-	}
-	queue := slices.Clone(places)
+// included when the project requires it. A package that is not locked has none.
+func (g *Graph) BroughtInBy(p Package) []Package {
+	queue := slices.Clone(g.places[p])
 	seen := map[string]bool{}
 	found := map[Package]bool{}
 	for len(queue) > 0 {
@@ -93,7 +89,7 @@ func (g *Graph) BroughtInBy(p Package) ([]Package, bool) {
 	slices.SortFunc(out, func(a, b Package) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
 	})
-	return out, true
+	return out
 }
 
 func unknown(from, to string) error {
