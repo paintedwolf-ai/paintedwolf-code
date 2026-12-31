@@ -76,8 +76,8 @@ func (h resultHandles) named(ids []string) []string {
 	return results
 }
 
-func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMergeResult) resultHandles {
-	if s.Names == nil {
+func resolveOverlayOverlapHandles(ctx context.Context, namer ResultNamer, out *api.WorkerMergeResult) resultHandles {
+	if namer == nil {
 		if len(out.UnreadSiblingJobIDs) > 0 && out.SiblingsUnread == nil {
 			unread := idset.UnionSorted(nil, out.UnreadSiblingJobIDs)
 			out.SiblingsUnread = &api.WorkerSiblingsUnread{Omitted: len(unread)}
@@ -91,7 +91,7 @@ func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMerge
 	ids := idset.UnionSorted(out.OverlapJobIDs, out.UnreadSiblingJobIDs, children)
 	handles := make(resultHandles, len(ids))
 	for _, id := range ids {
-		names, ok, err := s.Names.NamesByJob(ctx, id)
+		names, ok, err := namer.NamesByJob(ctx, id)
 		if err == nil && ok {
 			handles[id] = names.Handle
 		}

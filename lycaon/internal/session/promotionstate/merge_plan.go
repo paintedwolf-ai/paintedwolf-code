@@ -2,10 +2,13 @@ package promotionstate
 
 import (
 	"context"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+var errLatestResultsUnavailable = errors.New("session latest results source unavailable")
 
 // LatestResults maps the job of each worker's latest result to its names.
 type LatestResults func(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error)
@@ -32,7 +35,7 @@ func (m *Service) SetPrerequisiteResolver(fn PrerequisiteResolver) { m.prerequis
 func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
 	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error) {
 		if m.latestResults == nil {
-			return nil, nil
+			return nil, errLatestResultsUnavailable
 		}
 		latest, err := m.latestResults(ctx, sessionID)
 		if err != nil {
