@@ -376,5 +376,5 @@ type historyComparisonsPort interface {
 	withTx(tx *sql.Tx) historyComparisonsPort
 	comparisonSide(ctx context.Context, projectID, versionID string) (ComparisonSide, error)
 	versionTextState(ctx context.Context, versionID string) (*TextState, error)
-	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, error)
+	savedTextAttribution(ctx context.Context, projectID, versionID string, fallback AttributionResult) (AttributionResult, bool, error)
 }
