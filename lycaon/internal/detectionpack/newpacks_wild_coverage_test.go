@@ -250,3 +250,60 @@ func TestReadOnlySilentCLIAndServicePacks(t *testing.T) {
 		}
 	}
 }
+
+// Single-binding deletions in serverless-edge must match binding-secret-change
+// (high) and must not be shadowed by stack-remove (critical).
+func TestServerlessEdgeBindingSecretChangeWinsOverStackRemove(t *testing.T) {
+	t.Parallel()
+	cat, err := LoadCatalog(shippedInput(t))
+	testutil.FailErr(t, "LoadCatalog", err)
+	pack, ok := cat.PackByID("serverless-edge")
+	if !ok {
+		t.Fatal("serverless-edge pack missing")
+	}
+	var bindingRule, stackRemoveRule Rule
+	for _, r := range pack.Rules {
+		switch r.Slug {
+		case "binding-secret-change":
+			bindingRule = r
+		case "stack-remove":
+			stackRemoveRule = r
+		}
+	}
+	if bindingRule.ID == "" || stackRemoveRule.ID == "" {
+		t.Fatalf("missing expected serverless-edge rules: binding=%q stack-remove=%q", bindingRule.ID, stackRemoveRule.ID)
+	}
+	m := NewMatcher(cat)
+
+	bindingDeletes := []string{
+		"wrangler secret delete STRIPE_KEY",
+		"wrangler secret bulk delete secrets.json",
+		"wrangler kv key delete --binding CACHE session:1",
+		"wrangler kv bulk delete --binding CACHE keys.json",
+		"wrangler kv:key delete --binding CACHE session:1",
+		"wrangler kv:bulk delete --binding CACHE keys.json",
+	}
+	for _, cmd := range bindingDeletes {
+		ev := testEvent("command", cmd, "/p", true, "proxy", "s")
+		if stackRemoveRule.Matches(ev) {
+			t.Errorf("%q matched stack-remove despite filter_binding_scope", cmd)
+		}
+		hit, ok := m.Match(ev)
+		if !ok || hit.PackID != "serverless-edge" || hit.RuleID != bindingRule.ID || hit.Level != LevelHigh {
+			t.Errorf("%q: winner = %+v (ok=%v), want serverless-edge/%s (%s)", cmd, hit, ok, bindingRule.Slug, LevelHigh)
+		}
+	}
+
+	stackDeletes := []string{
+		"wrangler delete my-worker",
+		"wrangler kv namespace delete --namespace-id abc123",
+		"wrangler kv:namespace delete --namespace-id abc123",
+	}
+	for _, cmd := range stackDeletes {
+		ev := testEvent("command", cmd, "/p", true, "proxy", "s")
+		hit, ok := m.Match(ev)
+		if !ok || hit.PackID != "serverless-edge" || hit.RuleID != stackRemoveRule.ID || hit.Level != LevelCritical {
+			t.Errorf("%q: winner = %+v (ok=%v), want serverless-edge/%s (%s)", cmd, hit, ok, stackRemoveRule.Slug, LevelCritical)
+		}
+	}
+}
