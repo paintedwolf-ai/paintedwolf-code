@@ -1102,6 +1102,8 @@ func TestStopSleepTimersSkipsCancelledContextRetryAndStopsPendingRetryTimers(t *
 	t.Run("cancelled_timer_callback_does_not_schedule_retry", func(t *testing.T) {
 		f := newParkFixture(t)
 		synctest.Test(t, func(t *testing.T) {
+			// The sleep timer belongs to this bubble, so its session ends here too.
+			defer f.loop.ForgetSession(context.Background(), parkSession)
 			ctx := t.Context()
 			lease, err := f.store.Arm(ctx, awaitstore.Lease{
 				SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
@@ -1152,6 +1154,8 @@ func TestStopSleepTimersSkipsCancelledContextRetryAndStopsPendingRetryTimers(t *
 	t.Run("cancelled_context_error_returns_without_retry", func(t *testing.T) {
 		f := newParkFixture(t)
 		synctest.Test(t, func(t *testing.T) {
+			// The sleep timer belongs to this bubble, so its session ends here too.
+			defer f.loop.ForgetSession(context.Background(), parkSession)
 			ctx := t.Context()
 			lease, err := f.store.Arm(ctx, awaitstore.Lease{
 				SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
