@@ -61,6 +61,26 @@ func TestDatabaseAuthorityRequiresBothLiveAndFrozenProfiles(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("both read-only profiles", func(t *testing.T) {
+		readOnly := base
+		readOnly.CommandEffects = read
+		b := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{readOnly})
+		b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+			return []sandbox.ToolProfile{readOnly}
+		})
+		ctx := sandbox.WithScopeTokens(sandbox.WithSessionID(t.Context(), "worker"), sandbox.ScopeTokens{Job: "job"})
+		frozen, _, err := toolprofiles.NewProfilePolicyEngine(b).FreezeCommandProfile(ctx, readOnly.ID)
+		testutil.FailErr(t, "freeze read-only profile", err)
+
+		key1, visible, writable := b.DatabaseAuthority(frozen, "worker", readOnly.ID)
+		key2, visible2, writable2 := b.DatabaseAuthority(frozen, "worker", readOnly.ID)
+		python := b.DatabasePythonAllowed(frozen, "worker", readOnly.ID)
+		if !visible || writable || key1 == "" || key1 != key2 || !visible2 || writable2 || !python {
+			t.Fatalf("read-only pair: key1=%q key2=%q visible=%v/%v writable=%v/%v python=%v",
+				key1, key2, visible, visible2, writable, writable2, python)
+		}
+	})
 }
 
 func TestDatabaseAuthorityRejectsForeignOrMissingListing(t *testing.T) {
