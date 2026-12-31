@@ -53,6 +53,7 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 		return false
 	case watchStartDeferred:
 		return true
+	case watchStartAdmitted, watchStartEpochChanged:
 	}
 	for {
 		p, err := s.ProjectRegistry.Get(parent, projectID)
@@ -75,6 +76,7 @@ func (s *Watch) scheduleSourceWatch(parent context.Context, projectID string, re
 			epoch = confirmedEpoch
 			parkCount = confirmedParkCount
 			continue
+		case watchStartAdmitted:
 		}
 		return s.enqueueSourceWatchForEpoch(parent, projectID, p.RootsGeneration, confirmedEpoch)
 	}

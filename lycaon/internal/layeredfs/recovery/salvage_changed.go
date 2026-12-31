@@ -153,7 +153,7 @@ func (r *copyRoom) take(size int64) bool {
 	if r.unknown {
 		return true
 	}
-	need := uint64(max(size, 0)) + 2*r.block //nolint:gosec // A file size is never negative.
+	need := uint64(max(size, 0)) + 2*r.block
 	if need > r.left {
 		return false
 	}

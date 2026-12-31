@@ -241,7 +241,7 @@ func exactEntryListed(loc Location) (bool, error) {
 			return false, err
 		}
 		names, err := dir.Readdirnames(-1)
-		if err = errors.Join(err, dir.Close()); err != nil {
+		if err := errors.Join(err, dir.Close()); err != nil {
 			return false, err
 		}
 		if !slices.Contains(names, name) {

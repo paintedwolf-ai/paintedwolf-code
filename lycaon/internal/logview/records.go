@@ -250,7 +250,8 @@ func readJSONLBounded[T any](r io.Reader, maxLineBytes int) ([]T, error) {
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
+		atEnd := errors.Is(err, io.EOF)
+		if err != nil && !atEnd {
 			return out, err
 		}
 		content := bytes.TrimSuffix(line, []byte("\r"))
@@ -260,7 +261,7 @@ func readJSONLBounded[T any](r io.Reader, maxLineBytes int) ([]T, error) {
 				out = append(out, rec)
 			}
 		}
-		if err != nil {
+		if atEnd {
 			return out, nil
 		}
 		line, oversized = line[:0], false
