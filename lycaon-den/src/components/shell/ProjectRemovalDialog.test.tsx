@@ -38,6 +38,13 @@ describe("project removal review",()=>{
     fireEvent.click(assertNamedControl(screen.getByTestId("project-removal-confirm"), "button"));
     await expect(f.result).resolves.toEqual([]);
   });
+  it("names an unread command check beside a usable extension review",async()=>{
+    const f=setup({...assessment,background_processes_state:"unknown"});
+    expect(screen.getByRole("dialog").textContent).toContain("Could not check whether background commands are running in this project");
+    flush(() => fireEvent.click(screen.getByRole("checkbox",{name:"acme/eligible"})));
+    fireEvent.click(screen.getByTestId("project-removal-confirm"));
+    await expect(f.result).resolves.toEqual(["acme/eligible"]);
+  });
   it("cancels without authorizing deletion",async()=>{
     const f=setup(assessment);
     expect(screen.getByRole("dialog").textContent).not.toContain("Could not check whether background commands");

@@ -119,7 +119,11 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 			}
 		}
 	}
-	if procs, bgErr := s.Sessions.ProjectControl.RunningProjectBackground(ctx, id); bgErr == nil && len(procs) > 0 {
+	running, err := s.Sessions.ProjectControl.RunningProjectBackground(ctx, id)
+	if err != nil {
+		return wrapPreCommitErr(err)
+	}
+	if len(running) > 0 {
 		gate.RecordWorkStopped()
 	}
 	if err := s.Sessions.ProjectControl.StopProjectBackground(ctx, id); err != nil {

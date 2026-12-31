@@ -7460,6 +7460,8 @@ type ProjectRemovalAssessment struct {
 	Extensions        []ProjectRemovalExtension `json:"extensions"`
 	// Active background commands running in this project that removing the project will terminate.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+	// Whether the running background commands could be read. When unknown, background_processes is absent and commands may still be running.
+	BackgroundProcessesState ProjectRemovalCheckState `json:"background_processes_state,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.

@@ -40,9 +40,13 @@ func (s *Removal) HandleAssessProjectRemoval(w http.ResponseWriter, r *http.Requ
 		s.writeRemovalLookupError(w, r, err)
 		return
 	}
+	result.BackgroundProcessesState = wire.ProjectRemovalCheckStateUnknown
 	if s.Sessions != nil && s.Sessions.ProjectControl != nil {
-		if procs, bgErr := s.Sessions.ProjectControl.RunningProjectBackground(r.Context(), projectID); bgErr == nil && len(procs) > 0 {
-			result.BackgroundProcesses = procs
+		procs, err := s.Sessions.ProjectControl.RunningProjectBackground(r.Context(), projectID)
+		if err != nil {
+			slog.WarnContext(r.Context(), "read running commands for project removal", "project_id", projectID, "err", err)
+		} else {
+			result.BackgroundProcesses, result.BackgroundProcessesState = procs, wire.ProjectRemovalCheckStateChecked
 		}
 	}
 	httpio.WriteJSON(w, http.StatusOK, result)

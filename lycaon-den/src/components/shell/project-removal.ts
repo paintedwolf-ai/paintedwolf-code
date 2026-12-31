@@ -17,7 +17,7 @@ import {
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
-import { API_ERROR_CODE, MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, MANAGED_FILES_STATE, PROJECT_REMOVAL_CHECK_STATE } from "../../api/vocab.generated.ts";
 
 /** Consecutive unanswered status reads before the outcome is reported as unconfirmed. */
 const STATUS_TRANSPORT_RETRIES = 8;
@@ -137,9 +137,10 @@ export function createProjectRemoval(options: {
     }
     const shownBackground: readonly ProjectBackgroundProcess[] =
       assessment?.background_processes ?? [];
-    const hasBackground = shownBackground.length > 0;
+    const mayStopCommands = shownBackground.length > 0 ||
+      assessment?.background_processes_state === PROJECT_REMOVAL_CHECK_STATE.UNKNOWN;
     const skipReview = Boolean(
-      opts?.confirmed && assessment && assessment.extensions.length === 0 && !hasBackground,
+      opts?.confirmed && assessment && assessment.extensions.length === 0 && !mayStopCommands,
     );
     const selected = skipReview
       ? []
