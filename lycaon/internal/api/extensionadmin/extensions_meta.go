@@ -3,6 +3,7 @@ package extensionadmin
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -77,9 +78,15 @@ func (s *Catalog) suggestionReferenceCounts(ctx context.Context) (map[string]int
 		if dir == "" {
 			continue
 		}
-		manifest, err := extpacks.LoadSuggestionFile(extpacks.ProjectDesiredPath(dir))
+		desiredPath := extpacks.ProjectDesiredPath(dir)
+		manifest, err := extpacks.LoadSuggestionFile(desiredPath)
 		if err != nil {
-			return nil, err
+			logger := slog.Default()
+			if s.responses != nil && s.responses.Logger != nil {
+				logger = s.responses.Logger
+			}
+			logger.Warn("skip unreadable project extension suggestions", "project_id", p.ID, "path", desiredPath, "err", err)
+			continue
 		}
 		seen := map[string]struct{}{}
 		for _, row := range manifest.Suggest {
