@@ -12,7 +12,7 @@ import (
 // complete empty read states its zero; a refused one states nothing.
 func TestApplicationRecordReadsKeepTheirReadersCard(t *testing.T) {
 	run, _ := newSecretSinkRun(t)
-	recall, command := toolpresentation.Label("recall"), "Run command"
+	recall, command := toolpresentation.Label("recall"), "Run SQL"
 	cases := []struct {
 		name, sql, label string
 		state            wire.CommandActivityState
