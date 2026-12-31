@@ -739,7 +739,7 @@ func (a *OverlayAdapter) renameScratchLocked(oldKey, newKey CanonicalKey, newTar
 	if !ok || n.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
 	}
-	if sameExactPath {
+	if oldKey == newKey {
 		return pythonruntime.ErrnoSuccess
 	}
 	if n.kind == nodeDir && isDescendantKey(newKey, oldKey) {
