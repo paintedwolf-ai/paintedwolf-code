@@ -477,10 +477,16 @@ describe("ProjectFilesView tab commands follow the aim", () => {
   it("does not join a document when its source arrives after the tab closed", async () => {
     const opened = deferred<EditorDocument>();
     const leaveEditorDocument = vi.fn(async () => joinedDocument("b.ts"));
+    // The host holds an opened document until the window publishes the set it keeps.
+    let held = new Set<string>();
     const { client } = listingClient({
       overrides: {
-        openEditorDocument: vi.fn(async (_projectId: string, request: { path: string }) =>
-          request.path === "b.ts" ? opened.promise : joinedDocument(request.path)),
+        openEditorDocument: vi.fn(async (_projectId: string, request: { path: string }) => {
+          const document = await (request.path === "b.ts" ? opened.promise : joinedDocument(request.path));
+          held.add(document.id);
+          return document;
+        }),
+        replaceEditorDocumentRetention: vi.fn(async (_projectId: string, _clientId: string, ids: string[]) => { held = new Set(ids); }),
         leaveEditorDocument,
       },
     });
@@ -499,9 +505,13 @@ describe("ProjectFilesView tab commands follow the aim", () => {
     expect(invokeCommand("files.closeTab")).toBe("ran");
     expect(projectFilesState(PROJECT).order).toEqual([readKey("a.ts")]);
 
+    // The published set already names a.ts alone, so only the late open can add b.ts.
+    await waitFor(() => expect([...held]).toEqual([`document:${PROJECT}:r1:a.ts`]));
+    const published = vi.mocked(client.replaceEditorDocumentRetention).mock.calls.length;
     opened.resolve(joinedDocument("b.ts"));
     await opened.promise;
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(client.replaceEditorDocumentRetention).toHaveBeenCalledTimes(published + 1));
+    expect([...held]).toEqual([`document:${PROJECT}:r1:a.ts`]);
     expect(leaveEditorDocument).not.toHaveBeenCalledWith(
       PROJECT, `document:${PROJECT}:r1:b.ts`, expect.anything(),
     );
