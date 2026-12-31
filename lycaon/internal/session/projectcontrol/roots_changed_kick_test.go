@@ -268,9 +268,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	}
 
 	// Turn 1: device posture is balanced and no repository overlay exists.
-	machine1, err := prof.CompileMachine(ctx, sess, "implement")
+	compiled1, err := prof.CompileMachine(ctx, sess, "implement")
 	testutil.FailErr(t, "build the prompt", err)
-	surface1 := machine1.Surface
+	surface1 := compiled1.Surface
 	if surface1.Posture != gate.PostureBalanced {
 		t.Fatalf("turn 1 posture = %q want balanced", surface1.Posture)
 	}
@@ -287,9 +287,9 @@ func TestRepositoryApprovalsOverlayTighteningChangesPromptAndEnqueuesNotice(t *t
 	testutil.FailErr(t, "write repository approvals.yaml", os.WriteFile(overlayPath, []byte("approval_posture: strict\n"), 0o600))
 
 	// Turn 2: effective posture reads strict from the repository overlay, updates prompt copy, and queues one notice.
-	machine2, err := prof.CompileMachine(ctx, sess, "implement")
+	compiled2, err := prof.CompileMachine(ctx, sess, "implement")
 	testutil.FailErr(t, "build the prompt", err)
-	surface2 := machine2.Surface
+	surface2 := compiled2.Surface
 	if surface2.Posture != gate.PostureStrict {
 		t.Fatalf("turn 2 posture = %q want strict", surface2.Posture)
 	}
