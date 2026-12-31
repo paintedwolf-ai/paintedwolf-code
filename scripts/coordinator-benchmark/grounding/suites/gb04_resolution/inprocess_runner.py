@@ -751,8 +751,21 @@ def run_gb04_inprocess(
                     )
                     continue
                 seen_ids.add(cid)
+                exp = expected_meta.get(cid)
+                if exp is None:
+                    unk_div = {
+                        "case_id": cid,
+                        "family_id": "unknown",
+                        "selector": cid,
+                        "kind": "unknown_go_result_case_id",
+                        "detail": f"Unknown case_id {cid!r} in gb04-inprocess-results.jsonl",
+                    }
+                    all_divergences.append(unk_div)
+                    divergence_kind_counts["unknown_go_result_case_id"] = (
+                        divergence_kind_counts.get("unknown_go_result_case_id", 0) + 1
+                    )
+                    continue
                 executed_cases += 1
-                exp = expected_meta[cid]
                 if res.get("error"):
                     divs = [
                         {
@@ -865,7 +878,7 @@ def main(argv: list[str] | None = None) -> int:
         expected_tree=args.expected_tree or None,
     )
     print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0 if summary["go_returncode"] == 0 else 1
+    return 0 if summary["go_returncode"] == 0 and int(summary.get("divergence_count") or 0) == 0 else 1
 
 
 if __name__ == "__main__":

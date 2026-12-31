@@ -373,7 +373,8 @@ def run_gb03_full_sidecar(
         "per_family": per_family,
         "slots": slots_report,
         "divergences": divergences,
-        "passed": len(divergences) == 0,
+        "observed": (len(slots_report) - len(unavailable_slots)) > 0,
+        "passed": len(divergences) == 0 and (len(slots_report) - len(unavailable_slots)) > 0,
     }
     (out_dir / "gb03-sidecar-summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"

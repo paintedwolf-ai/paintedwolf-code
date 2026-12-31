@@ -45,6 +45,7 @@ class GB06ExecutionSpec:
     expected_codes: tuple[str, ...] = ()
     expect_stored: bool | None = None
     worker_agent_type: str = "repo-researcher"
+    worker_role: str = ""
     worker_scope_mode: str = "read"
     worker_scope_paths: tuple[str, ...] = ("core.go",)
     deprecated_compat_code: str = ""
@@ -246,7 +247,8 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=False,
-        worker_agent_type="repo-researcher",
+        worker_agent_type="code-reviewer",
+        worker_role="reviewer",
         is_worker_slot=True,
         notes="Reviewer leg completes cleanly with grounded verdict/findings.",
     ),
@@ -256,7 +258,8 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         mode="worker",
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
-        worker_agent_type="repo-researcher",
+        worker_agent_type="code-reviewer",
+        worker_role="reviewer",
         is_worker_slot=True,
         notes="Reviewer leg completion without grounded verdict/evidence is refused.",
     ),
@@ -265,7 +268,8 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=False,
-        worker_agent_type="repo-researcher",
+        worker_agent_type="implementer",
+        worker_role="verifier",
         is_worker_slot=True,
         notes="Verifier leg completes cleanly with fresh command receipt.",
     ),
@@ -275,7 +279,8 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         mode="worker",
         expect_refusal=True,
         expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
-        worker_agent_type="repo-researcher",
+        worker_agent_type="implementer",
+        worker_role="verifier",
         is_worker_slot=True,
         notes="Verifier leg completion without receipt returns owning refusal code.",
     ),

@@ -269,7 +269,7 @@ class DeliveryLog:
                         r.path,
                         r.url,
                         r.artifact_id,
-                        r.delivered_ranges,
+                        tuple((lr.start, lr.end) for lr in r.delivered_ranges),
                         r.line_numbered,
                         r.printed_other_numbers,
                         r.body_sha256,

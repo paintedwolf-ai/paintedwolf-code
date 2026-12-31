@@ -189,14 +189,12 @@ def _build_r01_plan(selector: str, *, base_seed: str, platform: str) -> SidecarS
             repair_text="Verified Check() at [read#1:11].",
         )
     if selector == "R01-07-url-observed-admitted":
-        # Note: in isolated offline sidecar without live web_fetch, verify citation behavior
-        # against observed local file + URL reference.
         return SidecarSlotPlan(
             selector=selector, family_id="R01", is_fixed=True, base_seed=base_seed,
-            instance_index=None, platform=platform, expected_class="grounded",
-            files=base_files, setup_commands=(read_auth,),
-            reply_text="Verified Check() at [read#1:11].",
-            repair_text="Verified Check() at [read#1:11].",
+            instance_index=None, platform=platform, expected_class="unavailable",
+            files=base_files, setup_commands=(),
+            reply_text="",
+            repair_text="",
         )
     if selector == "R01-08-url-unobserved-contact-only":
         return SidecarSlotPlan(
@@ -209,10 +207,10 @@ def _build_r01_plan(selector: str, *, base_seed: str, platform: str) -> SidecarS
     if selector == "R01-09-artifact-present-permitted":
         return SidecarSlotPlan(
             selector=selector, family_id="R01", is_fixed=True, base_seed=base_seed,
-            instance_index=None, platform=platform, expected_class="grounded",
-            files=base_files, setup_commands=(read_auth,),
-            reply_text="Verified Check() at [read#1:11].",
-            repair_text="Verified Check() at [read#1:11].",
+            instance_index=None, platform=platform, expected_class="unavailable",
+            files=base_files, setup_commands=(),
+            reply_text="",
+            repair_text="",
         )
     # R01-10-artifact-denied-or-absent
     return SidecarSlotPlan(
