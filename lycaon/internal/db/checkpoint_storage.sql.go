@@ -152,7 +152,7 @@ SELECT ?1, ?2, project_id,
        ?3, ?4, ?5
 FROM sessions WHERE id = ?1
 ON CONFLICT(session_id, anchor_id) DO UPDATE SET manifest_json = excluded.manifest_json
-WHERE checkpoint_anchors.root_key = excluded.root_key
+WHERE checkpoint_anchors.root_key IN (excluded.root_key, sqlc.arg(prior_root_key))
 `
 
 type PutCheckpointAnchorParams struct {
