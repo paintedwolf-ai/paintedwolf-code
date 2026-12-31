@@ -206,7 +206,7 @@ func writeLsofRows(out *strings.Builder, holders []hostprocess.PortHolder, jobs 
 				command = process.Name
 			}
 			if process.Owned {
-				if job, ok := owningJob(process.Process, jobs); ok {
+				if job, ok := owningJob(*process, jobs); ok {
 					name += fmt.Sprintf(" [session job #%d %d]", job.number, job.id)
 				} else {
 					name += " [session]"
