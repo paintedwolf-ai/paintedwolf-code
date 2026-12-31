@@ -225,7 +225,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
 					t.Fatalf("preview %+v", preview)
 				}
-				wantUnread := []string{"result-waiting", "result-shared"}
+				wantUnread := []string{"result-shared", "result-waiting"}
 				if job == "waiting" {
 					wantUnread = []string{"result-captured", "result-shared"}
 				}
