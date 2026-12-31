@@ -374,6 +374,23 @@ function hasTopLevelOr(query: string): boolean {
   return false;
 }
 
+function hasUnclosedQuote(query: string): boolean {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < query.length; i++) {
+    const ch = query[i]!;
+    if (quote !== null) {
+      if (ch === "\\" && quote === '"' && i + 1 < query.length) {
+        i++;
+        continue;
+      }
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    }
+  }
+  return quote !== null;
+}
+
 /** Merge editable text with the scope pill's project:current token for API search. */
 export function composeQueryWithProjectScope(editable: string, scoped: boolean): string {
   const trimmed = editable.trim();
@@ -381,6 +398,7 @@ export function composeQueryWithProjectScope(editable: string, scoped: boolean):
   const stripped = stripPositiveProjectScopeTokens(editable).trim();
   const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
   if (!base) return "project:current";
+  if (hasUnclosedQuote(base)) return `project:current ${base}`;
   return hasTopLevelOr(base) ? `(${base}) project:current` : `${base} project:current`;
 }
 
@@ -397,6 +415,7 @@ export function projectScopedCodeQuery(freeText: string): string {
   const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
   if (!base) return "kind:code project:current";
   if (queryHasKindFilter(base)) {
+    if (hasUnclosedQuote(base)) return `project:current ${base}`;
     const grouped = hasTopLevelOr(base) ? `(${base})` : base;
     return `${grouped} project:current`;
   }
@@ -409,6 +428,7 @@ export function projectScopedCodeQuery(freeText: string): string {
       sameValue(occurrence.value, "code"),
   ).trim();
   if (!cleared) return "kind:code project:current";
+  if (hasUnclosedQuote(cleared)) return `kind:code project:current ${cleared}`;
   const grouped = hasTopLevelOr(cleared) ? `(${cleared})` : cleared;
   return `${grouped} kind:code project:current`;
 }
