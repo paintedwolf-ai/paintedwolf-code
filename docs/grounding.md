@@ -46,7 +46,7 @@ Notes and closeouts read as plain prose: presentation hides handles, job ids, an
 
 **What must be cited.** Every supplied reference is validated on every turn. Whether citations are required follows the current user-intent window: one with no citable observations may omit them, and the reply is stored as exempt speech (`evidence_optional`) with no evidence state. An unreadable ledger is not an empty one and never earns the exemption.
 
-**Host attachment.** Missing citations never force another turn. The host keeps the answer and attaches a bounded set of recorded references, labelled **Host-added (observed)**. Unobserved references cannot enter that set, and an empty ledger never produces invented sources.
+**Host attachment.** Missing citations never force another turn. The host keeps the answer and attaches a bounded set of recorded references, the newest first, labelled **Host-added (observed)**. Unobserved references cannot enter that set, and an empty ledger never produces invented sources.
 
 **Citation repair.** When supplied references fail, the host pins the narrative, keeps valid citations, and asks only for corrected ones. A repair applies whole or not at all, and a changed narrative is refused. Choices come from the rejected citation's structured fields, never from guessing intent, and a missing handle never makes the host repeat an effect. When repair is exhausted, the host keeps the report with the references it can resolve; rejected references never become matched citations.
 
@@ -56,7 +56,7 @@ Notes and closeouts read as plain prose: presentation hides handles, job ids, an
 
 ## Mid-turn notes
 
-A coordinator speaks before the turn ends by writing text beside its tool calls. On a surface that declares `publishes_mid_turn_text`, the host audits that text against evidence observed before the tool batch runs and publishes it as an `agent_note` row or withholds it with a typed code; the decision never stops the tools. Uncited text publishes as exempt speech until citable observations exist.
+A coordinator speaks before the turn ends by writing text beside its tool calls. On a surface that declares `publishes_mid_turn_text`, the host audits that text against evidence observed before the tool batch runs and publishes it as an `agent_note` row or withholds it with a typed code; the decision never stops the tools. Uncited text publishes as exempt speech until citable observations exist. After that the host attaches references as it does for a final answer, but only from results the model received since its previous text; with none, the text is withheld.
 
 Each handle proves only its own fact: `[task#1]` the accepted dispatch, `[command#4]` that execution. A watch match delivered to a session mints a citable `watch_match#N` receipt; it proves only that the watch reported that match. An unresolved reference spends the shared grounding friction; missing citations and syntax errors charge nothing, because they make no evidence claim.
 

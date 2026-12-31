@@ -311,9 +311,6 @@ var (
 	MidTurnNoteImageUnobserved                  = Code{"MID_TURN_NOTE_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteInvalidSyntax                    = Code{"MID_TURN_NOTE_INVALID_SYNTAX", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteMarkdownEmbed                    = Code{"MID_TURN_NOTE_MARKDOWN_EMBED", api.ToolResultUiVisibilityBenign}
-	MidTurnNoteRepairInvalid                    = Code{"MID_TURN_NOTE_REPAIR_INVALID", api.ToolResultUiVisibilityBenign}
-	MidTurnNoteRepairPublished                  = Code{"MID_TURN_NOTE_REPAIR_PUBLISHED", api.ToolResultUiVisibilityBenign}
-	MidTurnNoteRepairStale                      = Code{"MID_TURN_NOTE_REPAIR_STALE", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUngrounded                       = Code{"MID_TURN_NOTE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUrlOnlyUnground                  = Code{"MID_TURN_NOTE_URL_ONLY_UNGROUND", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteWaitFallback                     = Code{"MID_TURN_NOTE_WAIT_FALLBACK", api.ToolResultUiVisibilityBenign}

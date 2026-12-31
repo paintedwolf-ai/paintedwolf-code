@@ -313,6 +313,12 @@ func HandlesNewestFirst(ev Ledger) []string {
 	return out
 }
 
+// SetObservationOrder records the order handles were received in, oldest first,
+// where the caller knows it. Stored records keep only the order within a kind.
+func (ev *Ledger) SetObservationOrder(handles []string) {
+	ev.observationOrder = append([]string(nil), handles...)
+}
+
 func ParseHandleOrdinal(handle string) (kind string, ordinal int) {
 	if !HandleGrammar.MatchString(handle) {
 		return handle, 0
