@@ -743,6 +743,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
         handle: "watch-7",
         state: "terminal" as const,
         terminal_outcome: "canceled" as const,
+        standing_watch_id: "00000000-0000-4000-8000-000000000777",
       },
       revision: 4,
     }));
@@ -825,12 +826,15 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     invalidateWatchesForReconnect();
     expect(sessionWatchesFor(SESS_ID).hydrated).toBe(false);
     expect(getWatch).not.toHaveBeenCalled();
+    expect(screen.getByTestId("action-watch-receipt-watch-7").textContent).not.toContain(
+      "00000000-0000-4000-8000-000000000777",
+    );
     fireEvent.click(screen.getByTestId("action-watch-inspect-watch-7"));
     flush();
     await waitFor(() => {
       expect(getWatch).toHaveBeenCalledWith(SESS_ID, "watch-7");
       expect(screen.getByTestId("action-watch-receipt-watch-7").textContent).toContain(
-        "canceled",
+        "00000000-0000-4000-8000-000000000777",
       );
     });
     expect(sessionWatchesFor(SESS_ID).byHandle.get("watch-7")?.revision).toBe(4);
@@ -1403,6 +1407,11 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     // Exercise ActivityLiveSection directly with background processes, derived watches, active runs, and actions.
     const liveStanding = makeStandingWatch({ name: "Deploy check", revision: 2 });
+    const queuedStanding = makeStandingWatch({
+      watch_id: "00000000-0000-4000-8000-000000000202",
+      name: "Nightly audit",
+      revision: 2,
+    });
     const activeRun: WatchRun = {
       sequence: 1, watch_state: liveStanding.state,
       run_id: "00000000-0000-4000-8000-000000000501",
@@ -1418,7 +1427,12 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       created_at: "2026-04-20T12:00:00Z",
     };
     const [unlinked, setUnlinked] = createSignal<WatchRun>({
-      ...activeRun, run_id: "unlinked", status: "pending", session_id: undefined,
+      ...activeRun,
+      run_id: "unlinked",
+      watch_id: queuedStanding.watch_id,
+      watch_name: queuedStanding.name,
+      status: "pending",
+      session_id: undefined,
     });
     const derivedWatch = makeAgentWatch({
       handle: "watch-derived",
@@ -1511,7 +1525,10 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           proposalDismiss,
         ]}
         outstandingRuns={[activeRun, unlinked()]}
-        standingById={new Map([[liveStanding.watch_id, liveStanding]])}
+        standingById={new Map([
+          [liveStanding.watch_id, liveStanding],
+          [queuedStanding.watch_id, queuedStanding],
+        ])}
         highlightedSessionId={SESS_ID}
         isDisconnected={false}
         isStopping={() => false}
@@ -1550,11 +1567,13 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     expect(independent.textContent).toContain("Running");
     fireEvent.click(open);
     expect(onOpenChat).toHaveBeenCalledTimes(1);
-    expect(onSelectSW).toHaveBeenCalledWith(liveStanding.watch_id);
+    expect(onSelectSW).toHaveBeenCalledTimes(1);
+    expect(onSelectSW).toHaveBeenLastCalledWith(queuedStanding.watch_id);
 
     fireEvent.click(screen.getByTestId("activity-live-run-watch-sess-run"));
     flush();
-    expect(onSelectSW).toHaveBeenCalledWith(liveStanding.watch_id);
+    expect(onSelectSW).toHaveBeenCalledTimes(2);
+    expect(onSelectSW).toHaveBeenLastCalledWith(liveStanding.watch_id);
 
     fireEvent.click(screen.getByTestId("activity-watch-keep-watch-keepable"));
     flush();
