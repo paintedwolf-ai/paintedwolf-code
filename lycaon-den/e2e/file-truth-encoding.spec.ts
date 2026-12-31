@@ -117,10 +117,18 @@ webE2e(
         await expect(chip).toHaveText(encoding.chip);
       }
 
-      // Partial edit replaces only line 1 ("hello"), leaving original Unicode lines intact.
+      // Verify the entire decoded fixture is intact before editing line 1.
       const saved = `edited ${encoding.id}${encoding.eol}世界 🐺${encoding.eol}A\u030a`;
       const content = host.locator(".cm-content");
       await expect(content).toBeEditable();
+      await expect.poll(() => content.evaluate((el) => {
+        type CmDoc = { toString(): string };
+        const node = el as unknown as {
+          cmTile?: { root?: { view?: { state?: { doc?: CmDoc } } } };
+          cmView?: { view?: { state?: { doc?: CmDoc } } };
+        };
+        return (node.cmTile?.root?.view ?? node.cmView?.view)?.state?.doc?.toString() ?? null;
+      })).toBe("hello\n世界 🐺\nA\u030a");
       await host.locator(".cm-line").first().dblclick();
       await page.keyboard.insertText(`edited ${encoding.id}`);
       await expect(content).toContainText(`edited ${encoding.id}`);
@@ -235,25 +243,15 @@ webE2e("file truth: ordinary source is never promoted to binary", async ({ page,
       await expect(host.locator(".cm-content")).toContainText(expected, { timeout: 15_000 });
     }
     if (name === "unicode.txt") {
-      // Inspect the full CodeMirror document to verify the UTF-8 character split at byte 8192 decoded intact.
+      // Inspect the full CodeMirror document so any middle substitution or broken UTF-8 split fails.
       await expect.poll(() => host.locator(".cm-content").evaluate((el) => {
-        type CmDoc = { length: number; sliceString(from: number, to?: number): string; toString(): string };
+        type CmDoc = { toString(): string };
         const node = el as unknown as {
           cmTile?: { root?: { view?: { state?: { doc?: CmDoc } } } };
           cmView?: { view?: { state?: { doc?: CmDoc } } };
         };
-        const doc = (node.cmTile?.root?.view ?? node.cmView?.view)?.state?.doc;
-        if (!doc) return null;
-        return {
-          length: doc.length,
-          tail: doc.sliceString(Math.max(0, doc.length - 6)),
-          hasReplacement: doc.toString().includes("\uFFFD"),
-        };
-      })).toEqual({
-        length: unicodeBody.length,
-        tail: "aaa🐺\n",
-        hasReplacement: false,
-      });
+        return (node.cmTile?.root?.view ?? node.cmView?.view)?.state?.doc?.toString() ?? null;
+      })).toBe(unicodeBody);
     }
     await expect(page.getByTestId("files-info-card")).toHaveCount(0);
     await expect(page.getByTestId("files-image-viewer")).toHaveCount(0);

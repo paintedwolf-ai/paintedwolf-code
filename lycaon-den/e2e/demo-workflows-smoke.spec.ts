@@ -50,11 +50,21 @@ webE2e.describe("demo workflow smoke", () => {
       }, { timeout: 60_000 }).toBe(spec.workflowId);
       expect(runId).toBeTruthy();
 
+      const transcriptRun = page.locator(
+        `[data-testid="den-chat-span-run"][data-workflow-run-id="${runId}"]`,
+      );
+      await expect(transcriptRun).toHaveCount(1, { timeout: 30_000 });
+      const transcriptRunText = (await transcriptRun.textContent())?.trim() ?? "";
+
       await openWorkflowsTab(page);
-      await expect(page.getByTestId("workflow-active-row")).toBeVisible({ timeout: 30_000 });
-      await expect(
-        page.locator(`[data-testid="den-chat-span-run"][data-workflow-run-id="${runId}"]`),
-      ).toHaveCount(1, { timeout: 30_000 });
+      const activeRow = page.getByTestId("workflow-active-row");
+      await expect(activeRow).toBeVisible({ timeout: 30_000 });
+      const activeName = (await activeRow.locator(".den-workflows-tab__run-name").textContent())?.trim() ?? "";
+      expect(activeName).toBeTruthy();
+      expect(transcriptRunText).toContain(activeName);
+      // Clicking the active row jumps back to the matching transcript run, distinct from history rows.
+      await activeRow.locator(".den-workflows-tab__run-head").click();
+      await expect(transcriptRun).toBeVisible({ timeout: 15_000 });
     });
   }
 });

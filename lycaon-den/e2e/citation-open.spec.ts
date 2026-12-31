@@ -168,11 +168,14 @@ webE2e.describe("citation source opens in-app", () => {
       await expect(page.getByTestId("files-editor-host")).toContainText(
         "func main()",
       );
-      // Verify the editor actually selected the full cited line range (9-13), not only line 9.
+      // Verify the editor selected the full cited line range (9-13) through the last character of line 13.
       await expect.poll(async () => {
         return page.getByTestId("files-editor-host").locator(".cm-content").evaluate((el) => {
           type CmState = {
-            doc: { lineAt(pos: number): { number: number } };
+            doc: {
+              lineAt(pos: number): { number: number };
+              line(n: number): { from: number; to: number; text: string };
+            };
             selection: { main: { from: number; to: number; empty: boolean } };
           };
           const node = el as unknown as {
@@ -182,13 +185,23 @@ webE2e.describe("citation source opens in-app", () => {
           const view = node.cmTile?.root?.view ?? node.cmView?.view;
           if (!view?.state) return null;
           const { from, to, empty } = view.state.selection.main;
+          const line9 = view.state.doc.line(9);
+          const line13 = view.state.doc.line(13);
           return {
             startLine: view.state.doc.lineAt(from).number,
             endLine: view.state.doc.lineAt(to).number,
+            startsAtLine9: from === line9.from,
+            includesLastCharOfLine13: to === line13.to,
             empty,
           };
         });
-      }, { timeout: 15_000 }).toEqual({ startLine: 9, endLine: 13, empty: false });
+      }, { timeout: 15_000 }).toEqual({
+        startLine: 9,
+        endLine: 13,
+        startsAtLine9: true,
+        includesLastCharOfLine13: true,
+        empty: false,
+      });
     },
   );
 });

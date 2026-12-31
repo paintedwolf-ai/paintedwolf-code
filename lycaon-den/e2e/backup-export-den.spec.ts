@@ -232,26 +232,39 @@ webE2e.describe("backup export den", () => {
       timeout: 90_000,
     });
 
+    // Confirm the foreign transcript is persisted before asserting exclusion in either direction.
+    const { apiUrl, token } = apiConfig();
+    const persistedSecond = await apiJson<ExportedTranscriptJson>(
+      request!,
+      "GET",
+      `/v1/sessions/${secondSessionId}/messages`,
+    );
+    expectStructuredTranscriptMessages(persistedSecond, secondMarker, firstMarker);
+
     await openSessionRow(page, firstSessionId);
 
-    const { apiUrl, token } = apiConfig();
-    for (const format of ["md", "json"] as const) {
-      const res = await request!.get(
-        `${apiUrl}/v1/sessions/${firstSessionId}/export?format=${format}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      expect(res.ok(), await res.text()).toBeTruthy();
-      const disposition = res.headers()["content-disposition"] ?? "";
-      expect(disposition).toMatch(/filename="/);
-      const match = /filename="([^"]+)"/.exec(disposition);
-      expect(match?.[1]).toMatch(new RegExp(`\\.${format === "md" ? "md" : "json"}$`));
-      const body = await res.text();
-      if (format === "md") {
-        expect(body).toContain(firstMarker);
-        expect(body).not.toContain(secondMarker);
-      } else {
-        const pageJson = JSON.parse(body) as ExportedTranscriptJson;
-        expectStructuredTranscriptMessages(pageJson, firstMarker, secondMarker);
+    for (const [sessionId, expectedMarker, excludedMarker] of [
+      [firstSessionId, firstMarker, secondMarker],
+      [secondSessionId, secondMarker, firstMarker],
+    ] as const) {
+      for (const format of ["md", "json"] as const) {
+        const res = await request!.get(
+          `${apiUrl}/v1/sessions/${sessionId}/export?format=${format}`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        expect(res.ok(), await res.text()).toBeTruthy();
+        const disposition = res.headers()["content-disposition"] ?? "";
+        expect(disposition).toMatch(/filename="/);
+        const match = /filename="([^"]+)"/.exec(disposition);
+        expect(match?.[1]).toMatch(new RegExp(`\\.${format === "md" ? "md" : "json"}$`));
+        const body = await res.text();
+        if (format === "md") {
+          expect(body).toContain(expectedMarker);
+          expect(body).not.toContain(excludedMarker);
+        } else {
+          const pageJson = JSON.parse(body) as ExportedTranscriptJson;
+          expectStructuredTranscriptMessages(pageJson, expectedMarker, excludedMarker);
+        }
       }
     }
 

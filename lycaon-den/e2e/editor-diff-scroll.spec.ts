@@ -71,6 +71,22 @@ for (const scenario of ["scattered replacements", "dense replacements", "whole-f
       const durations: number[] = [];
       const intervals: number[] = [];
       let previous: number | undefined;
+      let unpaintedFrames = 0;
+      const isCovered = () => {
+        const viewport = element.getBoundingClientRect();
+        const rows = [...content.querySelectorAll(".cm-line, .cm-deletedLine")].map(row => row.getBoundingClientRect());
+        const probeYs = [
+          viewport.top + 30,
+          viewport.top + viewport.height * 0.35,
+          viewport.top + viewport.height * 0.5,
+          viewport.top + viewport.height * 0.65,
+          viewport.bottom - 30,
+        ];
+        return {
+          covered: probeYs.every(y => rows.some(row => row.top <= y && row.bottom >= y)),
+          rows: rows.length,
+        };
+      };
       try {
         for (let i = 0; i < 120; i++) {
           const at = await frame();
@@ -87,20 +103,13 @@ for (const scenario of ["scattered replacements", "dense replacements", "whole-f
           element.scrollTop += 16;
           element.dispatchEvent(new Event("scroll"));
           durations.push(performance.now() - start);
+          if (!isCovered().covered) unpaintedFrames++;
         }
         await frame();
-        const viewport = element.getBoundingClientRect();
-        const rows = [...content.querySelectorAll(".cm-line, .cm-deletedLine")].map(row => row.getBoundingClientRect());
-        const probeYs = [
-          viewport.top + 30,
-          viewport.top + viewport.height * 0.35,
-          viewport.top + viewport.height * 0.5,
-          viewport.top + viewport.height * 0.65,
-          viewport.bottom - 30,
-        ];
+        const finalCoverage = isCovered();
         return { coordinateReads, refreshTransactions, durations, intervals, measurementDurations, offset: element.scrollTop,
-          covered: probeYs.every(y => rows.some(row => row.top <= y && row.bottom >= y)),
-          rows: rows.length };
+          covered: finalCoverage.covered, unpaintedFrames,
+          rows: finalCoverage.rows };
       } finally { view.posAtCoords = originalCoords; view.dispatch = originalDispatch; view.measure = originalMeasure; }
     });
     const measurementsPath = testInfo.outputPath("diff-scroll-measurements.json");
@@ -110,6 +119,7 @@ for (const scenario of ["scattered replacements", "dense replacements", "whole-f
     expect(result.refreshTransactions, JSON.stringify(result)).toBe(0);
     expect(result.offset).toBeGreaterThan(1000);
     expect(result.covered, JSON.stringify(result)).toBe(true);
+    expect(result.unpaintedFrames, JSON.stringify(result)).toBe(0);
     const rowLimit = scenario === "large removal" ? 1500 : 500;
     expect(result.rows).toBeLessThan(rowLimit);
     const scroller = host.locator(".cm-scroller");
