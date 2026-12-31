@@ -79,26 +79,37 @@ func TestSessionRoutingClientHonorsWorkerPool(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MANUAL", "0")
 	policy := policytest.New(t, llm.ModelPolicy{
 		Coordinator: llm.ModelRef{ProviderID: "coordinator-provider", Model: "coordinator-model"},
-		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionFirst,
-			Models: []llm.ModelRef{{ProviderID: "worker-provider", Model: "worker-model"}}},
+		AgentPool: llm.AgentPool{Selection: llm.PoolSelectionRoundRobin, Models: []llm.ModelRef{
+			{ProviderID: "worker-provider", Model: "worker-model"},
+			{ProviderID: "second-provider", Model: "second-model"},
+		}},
 	})
+	router := llm.NewStaticModelRouter(policy)
 	loop := NewPromptLoop(PromptLoopDeps{
 		Model: ModelDeps{
 			LLMService: &llm.Service{
-				Registry: &llm.Registry{}, Router: llm.NewStaticModelRouter(policy),
+				Registry: &llm.Registry{}, Router: router,
 			},
 		},
 	})
+	unassigned := api.Session{ParentSessionID: "parent"}
 	for _, tc := range []struct {
 		name     string
 		session  api.Session
+		assign   bool
 		provider string
 	}{
-		{"coordinator", api.Session{}, "coordinator-provider"},
-		{"worker", api.Session{ParentSessionID: "parent"}, "worker-provider"},
-		{"override", api.Session{ParentSessionID: "parent", ProviderID: "override-provider", Model: "override-model"}, "override-provider"},
+		{"coordinator", api.Session{}, false, "coordinator-provider"},
+		{"worker", unassigned, false, "worker-provider"},
+		{"worker read again", unassigned, false, "worker-provider"},
+		{"worker after an assignment", unassigned, true, "second-provider"},
+		{"override", api.Session{ParentSessionID: "parent", ProviderID: "override-provider", Model: "override-model"}, false, "override-provider"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.assign {
+				_, err := router.WithOverlayRoots(nil).Select(t.Context())
+				testutil.FailErr(t, "assign a worker model", err)
+			}
 			_, err := loop.Model.sessionRoutingClient(&tc.session).Stream(t.Context(), modelcall.CompletionRequest{})
 			var missing *failure.ProviderNotConfiguredError
 			if !errors.As(err, &missing) || missing.ProviderID != tc.provider {
