@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythondocuments/documentstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -40,7 +41,7 @@ func TestPythonMutationDoorMkdirRespectsUmask(t *testing.T) {
 	if errno := overlay.Mkdir(t.Context(), "explicit", 0o755); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Mkdir explicit: errno=%v", errno)
 	}
-	report, err := overlay.Settle(t.Context(), true)
+	report, err := documentstest.Publish(t.Context(), overlay)
 	testutil.FailErr(t, "settle python mkdirs", err)
 	if len(report.Published) != 2 {
 		t.Fatalf("expected 2 published dirs, got %+v", report.Published)

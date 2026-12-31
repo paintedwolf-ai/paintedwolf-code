@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythondocuments/documentstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -157,7 +158,7 @@ func TestPythonMutationDoorLandsFolderChangesInAnyOrder(t *testing.T) {
 				testutil.FailErr(t, "reference "+part, step.runOnDisk(want))
 				testutil.FailErr(t, "program", step.runInProgram(ctx, overlay))
 			}
-			if _, err := overlay.Settle(ctx, true); err != nil {
+			if _, err := documentstest.Publish(ctx, overlay); err != nil {
 				t.Errorf("settle: %v", err)
 			}
 			if got, want := treeOf(t, dir), treeOf(t, want); got != want {
@@ -211,7 +212,7 @@ func TestPythonMutationDoorLandsRandomProgramsInFull(t *testing.T) {
 				break
 			}
 		}
-		if _, err := overlay.Settle(ctx, true); err != nil {
+		if _, err := documentstest.Publish(ctx, overlay); err != nil {
 			t.Errorf("seed %d: %s: settle: %v", seed, strings.Join(steps, "; "), err)
 			failed++
 			continue
