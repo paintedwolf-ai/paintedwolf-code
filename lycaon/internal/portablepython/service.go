@@ -894,6 +894,8 @@ func stateUnsavedChanges(resp *ToolResponse, workspace *workspaceDevice, roots [
 	}
 	unsaved, reason := report.NotSaved(), ""
 	switch {
+	case len(unsaved) == 0 && resp.Databases != nil && resp.Databases.Outcome == DatabaseRefused:
+		return // no file was at stake; the database gives its own answer
 	case report.PartialFailure != nil:
 		reason = report.PartialFailure.Error()
 		// The operating system's own words, without the host's file steps.
