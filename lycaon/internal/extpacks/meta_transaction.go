@@ -30,10 +30,16 @@ type metaRootTransaction struct {
 	DesiredHash string `json:"desired_hash"`
 	LockHash    string `json:"lock_hash"`
 	Published   bool   `json:"published"`
+	HadPrevious bool   `json:"had_previous,omitempty"`
+	Restored    bool   `json:"restored,omitempty"`
 
-	bound    bool
-	restored bool
+	bound bool
 }
+
+var (
+	removeMetaTransactionDir = os.RemoveAll
+	syncMetaTransactionDir   = syncExtensionDirectory
+)
 
 func (t *metaRootTransaction) bind(desiredPath, lockPath string, desired, lock []byte) error {
 	if t == nil {
@@ -64,6 +70,10 @@ func (t *metaRootTransaction) publish(ctx context.Context) error {
 	defer release()
 
 	if _, err := os.Stat(t.Target); err == nil {
+		t.HadPrevious = true
+		if err := t.writeMarker(); err != nil {
+			return err
+		}
 		if err := os.Rename(t.Target, t.Backup); err != nil {
 			return err
 		}
@@ -74,7 +84,7 @@ func (t *metaRootTransaction) publish(ctx context.Context) error {
 		_ = restoreMetaRoot(t)
 		return err
 	}
-	if err := syncExtensionDirectory(filepath.Dir(t.Target)); err != nil {
+	if err := syncMetaTransactionDir(filepath.Dir(t.Target)); err != nil {
 		_ = restoreMetaRoot(t)
 		return err
 	}
@@ -108,52 +118,57 @@ func (t *metaRootTransaction) rollback(ctx context.Context) error {
 }
 
 func restoreMetaRoot(t *metaRootTransaction) error {
-	if t.restored {
-		return nil
-	}
 	if _, err := os.Stat(t.Directory); os.IsNotExist(err) {
-		t.restored = true
+		t.Restored = true
 		return nil
 	} else if err != nil {
 		return err
 	}
 
-	_, stagedErr := os.Stat(t.Staged)
-	_, backupErr := os.Stat(t.Backup)
-	stagedExists := stagedErr == nil
-	backupExists := backupErr == nil
-	if stagedErr != nil && !os.IsNotExist(stagedErr) {
-		return stagedErr
-	}
-	if backupErr != nil && !os.IsNotExist(backupErr) {
-		return backupErr
-	}
-
-	if !stagedExists {
-		if err := os.RemoveAll(t.Target); err != nil {
-			return err
+	if !t.Restored {
+		_, stagedErr := os.Stat(t.Staged)
+		_, backupErr := os.Stat(t.Backup)
+		stagedExists := stagedErr == nil
+		backupExists := backupErr == nil
+		if stagedErr != nil && !os.IsNotExist(stagedErr) {
+			return stagedErr
 		}
-	}
-	if backupExists {
-		if _, err := os.Stat(t.Target); err == nil {
+		if backupErr != nil && !os.IsNotExist(backupErr) {
+			return backupErr
+		}
+
+		switch {
+		case backupExists:
+			if _, err := os.Stat(t.Target); err == nil {
+				if err := os.RemoveAll(t.Target); err != nil {
+					return err
+				}
+			} else if !os.IsNotExist(err) {
+				return err
+			}
+			if err := os.Rename(t.Backup, t.Target); err != nil {
+				return err
+			}
+		case !stagedExists && !t.HadPrevious:
+			// First installation (no earlier version): remove the staged copy
+			// that was moved into Target.
 			if err := os.RemoveAll(t.Target); err != nil {
 				return err
 			}
-		} else if !os.IsNotExist(err) {
-			return err
 		}
-		if err := os.Rename(t.Backup, t.Target); err != nil {
-			return err
-		}
+
+		t.Restored = true
+		t.Published = false
+		// Record durable completion before directory removal so a failed
+		// cleanup or crash before removal can only finish cleanup and never
+		// delete a restored target.
+		_ = t.writeMarker()
 	}
-	if err := os.RemoveAll(t.Directory); err != nil {
+
+	if err := removeMetaTransactionDir(t.Directory); err != nil {
 		return err
 	}
-	if err := syncExtensionDirectory(filepath.Dir(t.Target)); err != nil {
-		return err
-	}
-	t.restored = true
-	return nil
+	return syncMetaTransactionDir(filepath.Dir(t.Target))
 }
 
 func (t *metaRootTransaction) finalize() error {
@@ -222,6 +237,9 @@ func recoverMetaPackTransaction(ctx context.Context, root, dir string) error {
 	}
 	if err := validateMetaTransactionPaths(root, dir, transaction); err != nil {
 		return err
+	}
+	if transaction.Restored {
+		return transaction.finalize()
 	}
 	published, err := transaction.statePublished()
 	if err != nil {
