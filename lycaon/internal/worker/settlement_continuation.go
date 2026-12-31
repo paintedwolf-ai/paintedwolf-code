@@ -116,7 +116,19 @@ func (s *SQLStore) settleWorkerRoundTx(
 	}
 	settledTask, err := s.jobs.FromRow(ctx, tx, settledRow)
 	if err != nil {
-		return settlementOutcome{}, err
+		if settledRow.Status == string(api.WorkerStatusCanceled) {
+			readable, damaged, readErr := jobstate.ReadableTask(settledTask, err)
+			if readErr != nil {
+				return settlementOutcome{}, readErr
+			}
+			if damaged {
+				settledTask = readable
+				err = nil
+			}
+		}
+		if err != nil {
+			return settlementOutcome{}, err
+		}
 	}
 	if checkpointID != "" {
 		if err := s.saveWorkspaceChangesTx(ctx, tx, settledTask.WorkspaceRoot); err != nil {
