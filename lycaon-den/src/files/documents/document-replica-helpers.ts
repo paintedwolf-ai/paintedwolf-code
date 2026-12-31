@@ -64,6 +64,11 @@ export function estimateReplicaBytes(params: {
   return 65536 + params.savedBaseLength * 2 + params.textLength * 12 + params.historyBytes + params.historyLines * 16 + params.checkpointBytes + pendingBytes;
 }
 
+export type UnreadableOutboxEntry = {
+  key: string;
+  error: unknown;
+};
+
 type ProducedClock = { from: number; to: number };
 type UpdateFootprint = {
   produced: Map<number, ProducedClock>;
@@ -116,6 +121,14 @@ function dependsOnOrContainsRefused(
   return false;
 }
 
+function recordOperationIds(
+  record: Pick<PendingDocumentUpdate, "operationId" | "mergedOperationIds">,
+): string[] {
+  return record.mergedOperationIds?.length
+    ? [record.operationId, ...record.mergedOperationIds]
+    : [record.operationId];
+}
+
 /**
  * Selects only the refused pending update and those that build on it
  * (directly or transitively), leaving independent pending edits intact.
@@ -123,18 +136,18 @@ function dependsOnOrContainsRefused(
 export function selectRefusedPendingUpdates(
   records: Iterable<PendingDocumentUpdate>,
   refusedRoot: PendingDocumentUpdate,
-): { refused: PendingDocumentUpdate[]; unreadable: unknown[] } {
+): { refused: PendingDocumentUpdate[]; unreadable: UnreadableOutboxEntry[] } {
   const candidates = [...records].filter((record) => !record.acknowledged);
-  const refusedIds = new Set<string>([refusedRoot.operationId]);
+  const refusedIds = new Set<string>(recordOperationIds(refusedRoot));
   const refusedStarts = new Map<number, number>();
-  const unreadable: unknown[] = [];
+  const unreadable: UnreadableOutboxEntry[] = [];
   const reportedUnreadable = new Set<string>();
 
   const rootParsed = parseUpdateFootprint(refusedRoot.update);
   if (rootParsed.ok) {
     recordRefusedStarts(rootParsed.footprint, refusedStarts);
   } else {
-    unreadable.push(rootParsed.error);
+    unreadable.push({ key: `update:${refusedRoot.operationId}`, error: rootParsed.error });
   }
 
   const footprints = new Map<string, UpdateFootprint>();
@@ -145,26 +158,29 @@ export function selectRefusedPendingUpdates(
       footprints.set(record.operationId, parsed.footprint);
     } else if (!reportedUnreadable.has(record.operationId)) {
       reportedUnreadable.add(record.operationId);
-      unreadable.push(parsed.error);
+      unreadable.push({ key: `update:${record.operationId}`, error: parsed.error });
     }
   }
 
+  const selectedOpIds = new Set<string>([refusedRoot.operationId]);
   let changed = true;
   while (changed) {
     changed = false;
     for (const record of candidates) {
-      if (refusedIds.has(record.operationId)) continue;
+      if (selectedOpIds.has(record.operationId)) continue;
+      const opIds = recordOperationIds(record);
+      const matchesOpId = opIds.some((id) => refusedIds.has(id));
       const footprint = footprints.get(record.operationId);
-      if (!footprint) continue;
-      if (dependsOnOrContainsRefused(footprint, refusedStarts)) {
-        refusedIds.add(record.operationId);
-        recordRefusedStarts(footprint, refusedStarts);
+      if (matchesOpId || (footprint && dependsOnOrContainsRefused(footprint, refusedStarts))) {
+        selectedOpIds.add(record.operationId);
+        for (const id of opIds) refusedIds.add(id);
+        if (footprint) recordRefusedStarts(footprint, refusedStarts);
         changed = true;
       }
     }
   }
 
-  const refused = candidates.filter((record) => refusedIds.has(record.operationId));
+  const refused = candidates.filter((record) => selectedOpIds.has(record.operationId));
   if (!refused.some((record) => record.operationId === refusedRoot.operationId)) {
     refused.unshift(refusedRoot);
   }
@@ -181,18 +197,19 @@ export function selectForeignOutboxRemovals(
   clientId: string,
   refusedRecords: ReadonlyMap<string, PendingDocumentUpdate>,
   activeRecords: ReadonlyMap<string, PendingDocumentUpdate>,
-): { removals: OutboxRecord[]; unreadable: unknown[] } {
+): { removals: OutboxRecord[]; unreadable: UnreadableOutboxEntry[] } {
   if (refusedRecords.size === 0) return { removals: [], unreadable: [] };
 
-  const refusedOpIds = new Set<string>(refusedRecords.keys());
+  const refusedOpIds = new Set<string>();
   const refusedStarts = new Map<number, number>();
-  const unreadable: unknown[] = [];
+  const unreadable: UnreadableOutboxEntry[] = [];
   for (const record of refusedRecords.values()) {
+    for (const id of recordOperationIds(record)) refusedOpIds.add(id);
     const parsed = parseUpdateFootprint(record.update);
     if (parsed.ok) {
       recordRefusedStarts(parsed.footprint, refusedStarts);
     } else {
-      unreadable.push(parsed.error);
+      unreadable.push({ key: `update:${record.operationId}`, error: parsed.error });
     }
   }
 
@@ -212,7 +229,7 @@ export function selectForeignOutboxRemovals(
       updateFootprints.set(update.operationId, parsed.footprint);
     } else {
       unreadableUpdateIds.add(update.operationId);
-      unreadable.push(parsed.error);
+      unreadable.push({ key: `update:${update.operationId}`, error: parsed.error });
     }
   }
 
@@ -223,13 +240,15 @@ export function selectForeignOutboxRemovals(
     changed = false;
     for (const update of foreignUpdates) {
       if (removedUpdateIds.has(update.operationId) || unreadableUpdateIds.has(update.operationId)) continue;
+      const opIds = recordOperationIds(update);
+      const matchesOpId = opIds.some((id) => refusedOpIds.has(id));
       const footprint = updateFootprints.get(update.operationId);
       if (
-        refusedOpIds.has(update.operationId) ||
+        matchesOpId ||
         (footprint && dependsOnOrContainsRefused(footprint, refusedStarts))
       ) {
         removedUpdateIds.add(update.operationId);
-        refusedOpIds.add(update.operationId);
+        for (const id of opIds) refusedOpIds.add(id);
         if (footprint) recordRefusedStarts(footprint, refusedStarts);
         removals.push(update);
         changed = true;
@@ -244,7 +263,10 @@ export function selectForeignOutboxRemovals(
     );
     const parsed = parseUpdateFootprint(record.state);
     if (!parsed.ok) {
-      unreadable.push(parsed.error);
+      unreadable.push({
+        key: `checkpoint:${record.clientId}:${record.incarnation}`,
+        error: parsed.error,
+      });
       continue;
     }
     if (carriesRefusedOp || dependsOnOrContainsRefused(parsed.footprint, refusedStarts)) {
