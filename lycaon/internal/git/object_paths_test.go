@@ -1,11 +1,13 @@
 package git
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -80,4 +82,41 @@ func TestObjectPathsFindEveryHolder(t *testing.T) {
 	third := run("rev-parse", "HEAD:c/key")
 	run("reset", "-q", "--hard", "HEAD~1")
 	want("a version only the reflog holds", third, false, "c/key")
+}
+
+// A history walk that exceeds its read timeout leaves the object unplaced so
+// the caller can ask instead of failing the command, while caller cancellation
+// still returns an error.
+func TestObjectPathsTreatsHistoryWalkTimeoutAsUnplaced(t *testing.T) {
+	root := t.TempDir()
+	gittest.Init(t, root)
+	write := func(name, body string) {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		testutil.FailErr(t, "create a folder", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write a file", os.WriteFile(path, []byte(body), 0o600))
+	}
+	write("a/key", "first\n")
+	gittest.CommitAll(t, root, "first")
+	first := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD:a/key"))
+	write("a/key", "second\n")
+	gittest.CommitAll(t, root, "second")
+
+	latestHistory.Lock()
+	latestHistory.objectHistory = objectHistory{}
+	latestHistory.Unlock()
+	prev := historyWalkTimeout
+	historyWalkTimeout = time.Nanosecond
+	t.Cleanup(func() { historyWalkTimeout = prev })
+
+	got, unplaced, err := ObjectPaths(t.Context(), root, first)
+	testutil.FailErr(t, "object paths on walk timeout", err)
+	if len(got) != 0 || unplaced != first {
+		t.Fatalf("ObjectPaths on timeout = (%q, %q), want ([], %q)", got, unplaced, first)
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := ObjectPaths(canceled, root, first); err == nil {
+		t.Fatal("ObjectPaths with canceled caller context returned nil error")
+	}
 }

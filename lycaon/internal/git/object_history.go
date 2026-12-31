@@ -44,6 +44,8 @@ var latestHistory struct {
 	objectHistory
 }
 
+var historyWalkTimeout = ReadCommandTimeout
+
 // historyPath returns a place where the repository's history holds the object;
 // a whole tree lies at the empty path.
 func historyPath(ctx context.Context, root, object string) (string, bool, error) {
@@ -51,14 +53,14 @@ func historyPath(ctx context.Context, root, object string) (string, bool, error)
 	if !ok {
 		return "", false, fmt.Errorf("read Git object name %q", object)
 	}
-	latestHistory.Lock()
-	defer latestHistory.Unlock()
 	key, cacheable := historyCacheRoot(root)
 	state, err := historyState(ctx, root)
 	if err != nil {
 		return "", false, err
 	}
+	latestHistory.Lock()
 	history := latestHistory.objectHistory
+	latestHistory.Unlock()
 	if !cacheable || history.root != key || history.state != state {
 		history, err = readHistory(ctx, root)
 		if err != nil {
@@ -73,7 +75,9 @@ func historyPath(ctx context.Context, root, object string) (string, bool, error)
 		}
 		if cacheable {
 			history.root, history.state = key, state
+			latestHistory.Lock()
 			latestHistory.objectHistory = history
+			latestHistory.Unlock()
 		}
 	}
 	at, found := slices.BinarySearchFunc(history.objects, placedObject{id: id}, comparePlaced)
@@ -103,7 +107,7 @@ func readHistory(ctx context.Context, root string) (objectHistory, error) {
 	var id objectID
 	known := map[string]int{}
 	err := gitexec.RunRecords(ctx, root, []string{"rev-list", "--all", "--reflog", "--objects", "-z"},
-		gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: ReadCommandTimeout}, func(record []byte) error {
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: historyWalkTimeout}, func(record []byte) error {
 			key, value, field := bytes.Cut(record, []byte("="))
 			if !field {
 				var ok bool

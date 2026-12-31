@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/contextio"
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -93,6 +94,9 @@ func ObjectPaths(ctx context.Context, root, selector string) (paths []string, un
 	}
 	earlier, found, err := historyPath(ctx, root, object)
 	if err != nil {
+		if ctx.Err() == nil && (errors.Is(err, exec.ErrTimeout) || errors.Is(err, context.DeadlineExceeded)) {
+			return nil, object, nil
+		}
 		return nil, "", err
 	}
 	if length < 0 && !found {
