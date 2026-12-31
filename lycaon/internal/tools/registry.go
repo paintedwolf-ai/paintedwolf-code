@@ -616,8 +616,9 @@ type InvocationEffects struct {
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command
 	// globs into CanonicalArgs; nil when nothing expanded.
-	RequestedArgs map[string]any
-	Secrets       *secretcap.Resolution
+	RequestedArgs          map[string]any
+	Secrets                *secretcap.Resolution
+	ResolveFileSecretWrite FileSecretWriteResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -798,15 +799,16 @@ type Invocation struct {
 	NativeOperation *toolcontract.BoundOperation
 	NativeStages    []toolcontract.ExecutionStage
 	hitl.ActionEntry
-	ID             string
-	ProjectID      string
-	SessionID      string
-	MessageID      string
-	ToolCallID     string
-	ToolName       string
-	ArgsDigest     string
-	ContractDigest string
-	Contract       toolcontract.Contract
+	ID                   string
+	ProjectID            string
+	SessionID            string
+	MessageID            string
+	ToolCallID           string
+	ToolName             string
+	ArgsDigest           string
+	ContractDigest       string
+	Contract             toolcontract.Contract
+	DeferredManagedWrite *FileSecretWriteRequest
 }
 
 // Definition is one atomically published registry entry.

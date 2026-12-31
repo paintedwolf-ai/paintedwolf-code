@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -23,6 +24,13 @@ func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationReques
 func (d *ProgramDispatcher) installedLaunchable(request commandprogram.OperationRequest) bool {
 	if len(request.Argv) == 0 || toolcontract.IsExternalLaunchForm(request.Argv[0].Value) {
 		return false
+	}
+	// Installed programs never receive managed secret references through a
+	// native-gap fallback.
+	for _, word := range request.Argv {
+		if secretmatch.ContainsReferenceToken(word.Value) || secretmatch.ContainsMalformedReferenceToken(word.Value) {
+			return false
+		}
 	}
 	name := request.Argv[0].Value
 	if native := d.natives[name]; native.DisallowGap != nil && native.DisallowGap(request.Argv) {

@@ -43,6 +43,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 - **Stages receive exact bytes.** Secret screening runs when output is delivered to the model or retained for the transcript, never on bytes passed to another stage or written to a file.
 - **Opaque references are frozen before review.** Secret and socket references stay references through approval; only the executing owner receives resolved values.
 - **Writes are staged, then published.** Overwrite, append and in-place edits capture the target's revision, stage complete output and publish through the write door. A target that changed meanwhile refuses with `COMMAND_REVISION_CONFLICT`; nothing reruns.
+- **A structured edit changes only what the program changed.** `yq -i` rewrites the values that differ and [reads the text back](../lycaon/internal/tools/native/docedit/value.go) before it lands; a result the text cannot state is refused. Another format or layout prints the whole document.
 - **No state carries between calls.** Each call starts from its `cwd` and environment; a `cd` or `export` ends with the program.
 
 ### Portable command language version 1

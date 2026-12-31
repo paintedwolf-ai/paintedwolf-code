@@ -48,10 +48,13 @@ func (in *inputs) open(operand commandprogram.Field) {
 		in.pending = rawLines(in.text)
 		return
 	}
-	if strings.TrimSpace(in.text) == "" {
+	if in.documents == nil && strings.TrimSpace(in.text) == "" {
 		return
 	}
-	values, err := nativejq.DecodeYAMLStream([]byte(in.text))
+	values, err := in.documents, error(nil)
+	if values == nil {
+		values, err = nativejq.DecodeYAMLStream([]byte(in.text))
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(in.inv.stderr, "%s: error: %s (while parsing %s)\n", in.inv.name(), err, in.label)
 		in.broken = true
