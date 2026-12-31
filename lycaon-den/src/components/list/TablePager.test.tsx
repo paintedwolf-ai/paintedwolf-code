@@ -48,6 +48,16 @@ describe("TablePager", () => {
     expect(reserved("table-pager-page")).toEqual(["Page 000 of 000"]);
   });
 
+  it("stays while the last page is still shown and the first one loads", () => {
+    const [shown, setShown] = createSignal(1);
+    render(() => (
+      <TablePager page={0} shownPage={shown()} itemCount={3} hasNext={false} loading onPageChange={vi.fn()} />
+    ));
+    expect(visibleText("table-pager-page")).toBe("Page 2");
+    flush(() => setShown(0));
+    expect(screen.queryByTestId("table-pager")).toBeNull();
+  });
+
   it("disables only at the page bounds", () => {
     render(() => <TablePager page={4} pageSize={25} total={120} loading onPageChange={vi.fn()} />);
     expect((screen.getByTestId("table-pager-prev") as HTMLButtonElement).disabled).toBe(false);
