@@ -28,6 +28,7 @@ func setupEphemeralSSHSigner(t *testing.T) ephemeralSSHSigner {
 	if _, err := exec.LookPath("ssh-keygen"); err != nil {
 		t.Skip("ssh-keygen not on PATH")
 	}
+	testutil.IsolateHome(t)
 	dir := t.TempDir()
 	keyPath := filepath.Join(dir, "id_ed25519")
 	cmd := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "ephemeral@paintedwolf.test", "-f", keyPath)
@@ -55,6 +56,17 @@ func setupEphemeralSSHSigner(t *testing.T) ephemeralSSHSigner {
 		allowedSignersFile: allowed,
 		globalConfig:       globalCfg,
 	}
+}
+
+// hasSignature reads the commit object itself, so a verifier that cannot run
+// never counts as an unsigned commit.
+func hasSignature(t *testing.T, repoDir, commit string) bool {
+	t.Helper()
+	header, _, found := strings.Cut(gittest.Run(t, repoDir, "cat-file", "commit", commit), "\n\n")
+	if !found || !strings.HasPrefix(header, "tree ") {
+		t.Fatalf("commit %s has no readable header: %q", commit, header)
+	}
+	return strings.Contains(header, "\ngpgsig ")
 }
 
 func verifyHeadSignature(t *testing.T, repoDir, allowedSignersFile string) (string, error) {
@@ -98,6 +110,9 @@ func TestCommitExplicitSigningProducesVerifiedSSHSignature(t *testing.T) {
 		t.Fatal("expected non-empty commit hash")
 	}
 
+	if !hasSignature(t, dir, hash) {
+		t.Fatalf("signed commit %s carries no signature", hash)
+	}
 	out, err := verifyHeadSignature(t, dir, signer.allowedSignersFile)
 	if err != nil {
 		t.Fatalf("git verify-commit HEAD failed: %v\noutput: %s", err, out)
@@ -161,13 +176,13 @@ func TestCommitFlagShapedMessagesNeverSwitchSigningAuthority(t *testing.T) {
 
 	// 1. Flag-shaped commit message "-S" with Sign: false MUST stay unsigned.
 	testutil.FailErr(t, "write file1", os.WriteFile(filepath.Join(dir, "m1.txt"), []byte("m1\n"), 0o644))
-	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
+	unsigned, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "-S",
 		Sign:    false,
 	})
 	testutil.FailErr(t, "unsigned commit with -S message", err)
-	if out, verifyErr := verifyHeadSignature(t, dir, signer.allowedSignersFile); verifyErr == nil {
-		t.Fatalf("message '-S' with Sign:false produced a signed commit:\n%s", out)
+	if hasSignature(t, dir, unsigned) {
+		t.Fatalf("message '-S' with Sign:false produced a signed commit %s", unsigned)
 	}
 
 	// 2. Flag-shaped commit message "--no-gpg-sign" with Sign: true MUST stay signed.
@@ -214,17 +229,18 @@ func TestCommitUnsignedDefaultIgnoresRepoLocalGpgSign(t *testing.T) {
 
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(dir, "unsigned.txt"), []byte("unsigned\n"), 0o644))
 	mgr := NewManager()
-	_, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
+	unsigned, err := mgr.Commit(t.Context(), dir, GitCommitOpts{
 		Message: "chore: unsigned default",
 	})
 	testutil.FailErr(t, "unsigned commit", err)
 
-	if out, verifyErr := verifyHeadSignature(t, dir, signer.allowedSignersFile); verifyErr == nil {
-		t.Fatalf("expected unsigned commit when Sign is false, but verify-commit succeeded:\n%s", out)
+	if hasSignature(t, dir, unsigned) {
+		t.Fatalf("commit %s is signed although Sign is false", unsigned)
 	}
 }
 
 func TestCommitExplicitSigningFailureFailsClosedWithoutMovingHead(t *testing.T) {
+	testutil.IsolateHome(t)
 	dir := t.TempDir()
 	gittest.Init(t, dir)
 	testutil.FailErr(t, "write base", os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))

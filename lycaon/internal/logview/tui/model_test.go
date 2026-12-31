@@ -68,8 +68,7 @@ func enter(m *Model)  { m.Update(tea.KeyMsg{Type: tea.KeyEnter}) }
 func escape(m *Model) { m.Update(tea.KeyMsg{Type: tea.KeyEsc}) }
 
 func TestCapturesPickerListsAndOpens(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	base := filepath.Join(home, ".config", "paintedwolf", "debug", "sessions")
 	mk := func(name, task string) {
 		d := filepath.Join(base, name)
@@ -113,8 +112,7 @@ func TestCapturesPickerListsAndOpens(t *testing.T) {
 }
 
 func TestLiveFeedStreamDrillResume(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir := filepath.Join(debug, "sessions", "20260622T203110Z")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -213,8 +211,7 @@ func TestLiveFeedStreamDrillResume(t *testing.T) {
 // for streaming more transcript records.
 func liveModel(t *testing.T) (*Model, func(string)) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir := filepath.Join(debug, "sessions", "20260622T203110Z")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -330,8 +327,7 @@ func TestLiveNavigationDoesNotPause(t *testing.T) {
 }
 
 func TestLiveDrillFindsNewlyStreamedTool(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir := filepath.Join(debug, "sessions", "20260622T203110Z")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -794,8 +790,7 @@ func TestDetailSiblingSyncsParentCursorOnPop(t *testing.T) {
 }
 
 func TestLiveCaptureSwitchClearsPriorCaptureEventsAndShowsNewFromStart(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 	dir1 := filepath.Join(debug, "sessions", "20260622T203110Z")
 	dir2 := filepath.Join(debug, "sessions", "20260622T203210Z")
@@ -863,9 +858,7 @@ func TestLiveCaptureSwitchClearsPriorCaptureEventsAndShowsNewFromStart(t *testin
 }
 
 func TestLiveWaitingReadsFirstCaptureFromStart(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	home := testutil.IsolateHome(t)
 	debug := filepath.Join(home, ".config", "paintedwolf", "debug")
 
 	m, err := New(logview.DefaultConfig(), "")

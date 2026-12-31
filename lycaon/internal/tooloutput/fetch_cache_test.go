@@ -6,13 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-func isolateConfigHome(t *testing.T) {
-	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", "")
-}
+	"github.com/lycaon/lycaon/internal/testutil"
+)
 
 func TestFetchCacheHashStableAndAddressed(t *testing.T) {
 	a := fetchCacheHash("https://example.com/x")
@@ -27,7 +23,7 @@ func TestFetchCacheHashStableAndAddressed(t *testing.T) {
 }
 
 func TestWriteAndReadFetchCacheRoundTrip(t *testing.T) {
-	isolateConfigHome(t)
+	testutil.IsolateHome(t)
 	url := "https://example.com/roundtrip"
 	body := "# Heading\n\nbody\n"
 	entry := FetchCacheEntry{
@@ -45,7 +41,7 @@ func TestWriteAndReadFetchCacheRoundTrip(t *testing.T) {
 }
 
 func TestWriteFetchCacheOverwritesToRefresh(t *testing.T) {
-	isolateConfigHome(t)
+	testutil.IsolateHome(t)
 	url := "https://example.com/refresh"
 
 	if err := WriteFetchCache(url, FetchCacheEntry{URL: url, Status: 200, Body: "first", Ext: "txt"}); err != nil {
@@ -62,7 +58,7 @@ func TestWriteFetchCacheOverwritesToRefresh(t *testing.T) {
 }
 
 func TestWriteFetchCacheReplacesPriorExtension(t *testing.T) {
-	isolateConfigHome(t)
+	testutil.IsolateHome(t)
 	url := "https://example.com/changes-ext"
 	if err := WriteFetchCache(url, FetchCacheEntry{URL: url, Status: 200, Body: "as text", Ext: "txt"}); err != nil {
 		t.Fatalf("write txt: %v", err)
@@ -82,14 +78,14 @@ func TestWriteFetchCacheReplacesPriorExtension(t *testing.T) {
 }
 
 func TestReadFetchCacheMiss(t *testing.T) {
-	isolateConfigHome(t)
+	testutil.IsolateHome(t)
 	if _, ok := ReadFetchCache("https://example.com/absent"); ok {
 		t.Fatal("expected miss for absent entry")
 	}
 }
 
 func TestReadFetchCacheTTLExpiry(t *testing.T) {
-	isolateConfigHome(t)
+	testutil.IsolateHome(t)
 	url := "https://example.com/stale"
 	if err := WriteFetchCache(url, FetchCacheEntry{URL: url, Status: 200, Body: "old body", Ext: "txt"}); err != nil {
 		t.Fatalf("write: %v", err)
@@ -112,7 +108,7 @@ func TestReadFetchCacheTTLExpiry(t *testing.T) {
 }
 
 func TestEvictFetchCacheBoundsSize(t *testing.T) {
-	isolateConfigHome(t)
+	testutil.IsolateHome(t)
 	dir, _ := fetchCacheDir()
 	big := strings.Repeat("x", 1<<20)
 	for i := 0; i < (fetchCacheMaxBytes/len(big))+8; i++ {
