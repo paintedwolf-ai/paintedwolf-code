@@ -301,8 +301,14 @@ func (l overlayTestLedger) ListPendingOutcomesForParent(_ context.Context, paren
 	return out, nil
 }
 
-func (l overlayTestLedger) ListPendingOverlaysForParent(_ context.Context, parentSessionID string) ([]api.WorkerTask, error) {
-	return l.ListPendingOverlays(parentSessionID), nil
+func (l overlayTestLedger) ListPendingOverlaysForParent(_ context.Context, parentSessionID, _ string) ([]api.WorkerTask, error) {
+	var out []api.WorkerTask
+	for _, task := range l.tasks {
+		if task.ParentSessionID == parentSessionID && task.MergeStatus == api.WorkerMergeStatusPending {
+			out = append(out, task)
+		}
+	}
+	return out, nil
 }
 
 func TestLoopHostWakeOverlayPromoteDueReflectsSessionAndOverlayState(t *testing.T) {

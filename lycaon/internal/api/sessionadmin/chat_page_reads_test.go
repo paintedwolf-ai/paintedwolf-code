@@ -144,8 +144,9 @@ func TestBootstrapLeavesOutMalformedWorkerBranch(t *testing.T) {
 	server, _, sess := contractfixture.NewCheckpointHandlerFixture(t)
 	database := testdbfixture.Open(t, "workers.db")
 	testdbseed.InsertSession(t, database, sess.ID, sess.ProjectID)
-	q := worker.NewSQLServices(database, 4).Queue
-	server.Admin.SessionAdmin.Bootstrap.Workers = q
+	svc := worker.NewSQLServices(database, 4)
+	q := svc.Queue
+	server.Admin.SessionAdmin.Bootstrap.Tasks = svc.Tasks
 	enqueue := func(prompt string) string {
 		id, err := q.Enqueue(t.Context(), wire.WorkerTask{
 			ProjectID: sess.ProjectID, ParentSessionID: sess.ID, AgentType: "implementer",

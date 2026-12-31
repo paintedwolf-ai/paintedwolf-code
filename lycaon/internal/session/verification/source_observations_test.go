@@ -111,7 +111,7 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 	if m.CheckMatchesCurrentSource(ctx, sess, "chk-cross-root", "rev-1", "root-1") {
 		t.Fatal("expected cross-root dependency change to invalidate CheckMatchesCurrentSource")
 	}
-	res, ok := m.evaluateCheckFreshness(ctx, sess, sess.WorkspacePath, "chk-cross-root")
+	res, _, ok := m.evaluateCheckFreshness(ctx, sess, sess.WorkspacePath, "chk-cross-root")
 	if !ok || !res.Stale || res.StaleReason != observation.StaleReasonObservedDependencyChanged {
 		t.Fatalf("expected StaleReasonObservedDependencyChanged, got ok=%v res=%+v", ok, res)
 	}

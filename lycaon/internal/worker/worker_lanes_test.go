@@ -127,7 +127,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
-	testutil.FailErr(t, "deliver round 1", q.MarkOutcomeDelivered(t.Context(), first.ID))
+	testutil.FailErr(t, "deliver round 1", lane.queue.MarkOutcomeDelivered(t.Context(), first.ID))
 	if _, err := os.Stat(filepath.Join(first.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 				}
 				frame, ok, err := messages.RoundFrame(ctx, child)
 				var damage *workerrecords.InstructionDamage
-				if ok || !errors.As(err, &damage) || damage.WorkerID != lane.workerID || frame.Ordinal != 0 {
+				if ok || !errors.As(err, &damage) || damage.WorkerID != lane.workerID || frame.Frame.Ordinal != 0 {
 					t.Fatalf("next frame=%+v ok=%v err=%v", frame, ok, err)
 				}
 				recorder := &frameFailures{}
@@ -275,26 +275,6 @@ func TestWorkerFrameDamageSettlesOnce(t *testing.T) {
 			})
 		}
 	}
-}
-
-func setWorkerApplyManifestEntryHook(fn func(*checkpoint.Store, string, checkpoint.ManifestEntry, func() error) error) func() {
-	var ptr *func(*checkpoint.Store, string, checkpoint.ManifestEntry, func() error) error
-	if fn != nil {
-		ptr = &fn
-	}
-	prev := session.ApplyManifestEntryHookForTest.Swap(ptr)
-	return func() { session.ApplyManifestEntryHookForTest.Store(prev) }
-}
-
-func countWorkerSyncApplies(t *testing.T) *atomic.Int64 {
-	t.Helper()
-	var applied atomic.Int64
-	restore := setWorkerApplyManifestEntryHook(func(_ *checkpoint.Store, _ string, _ checkpoint.ManifestEntry, apply func() error) error {
-		applied.Add(1)
-		return apply()
-	})
-	t.Cleanup(restore)
-	return &applied
 }
 
 func newMergeServiceForFixture(t *testing.T, f *layeredWorkerFixture) *MergeService {

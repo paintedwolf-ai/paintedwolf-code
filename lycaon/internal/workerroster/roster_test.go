@@ -637,9 +637,9 @@ func TestWorkspaceRecoveryIsIndependentOfInstructions(t *testing.T) {
 			}
 			f.source.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
 				if tc.recovery {
-					return workerstate.RecoveryWorkspace, nil
+					return workerstate.RecoveryNeeded, nil
 				}
-				return workerstate.RecoveryNone, nil
+				return workerstate.NoRecovery, nil
 			}
 			board, err := f.source.Board(t.Context(), "coord")
 			testutil.FailErr(t, "board", err)
@@ -654,7 +654,7 @@ func TestWorkspaceRecoveryIsIndependentOfInstructions(t *testing.T) {
 			testutil.FailErr(t, "worker", err)
 			snap, err := f.source.Reader.Read(t.Context(), f.coord, w)
 			testutil.FailErr(t, "facts", err)
-			if (snap.Facts.Recovery != workerstate.RecoveryNone) != tc.recovery {
+			if (snap.Facts.Recovery != workerstate.NoRecovery) != tc.recovery {
 				t.Fatalf("workspace recovery=%v", snap.Facts.Recovery)
 			}
 		})

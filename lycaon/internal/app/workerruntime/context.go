@@ -141,7 +141,7 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	r.ContextLoader = &workercontext.CompositeWorkerContext{
 		Records:       records,
 		PromptJob:     deps.Sessions.Manager.Workers.Workspaces.PromptJob,
-		Runs:          deps.Workflows.Manager.Phases,
+		Runs:          deps.Workflows.Store.Runs,
 		Tools:         legToolLister,
 		AgentsMDChain: deps.Sessions.Manager.Coordinator.PolicyIndex.ForPaths,
 		Repo:          nil, // Bound via SetRepoProvider.

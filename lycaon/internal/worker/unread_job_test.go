@@ -776,7 +776,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 			_, err := db2.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, id)
 			testutil.FailErr(t, "damage leading row", err)
 		}
-		page, err := q2.ListSessionPage(t.Context(), SessionPageQuery{
+		page, err := q2.reads.ListSessionPage(t.Context(), SessionPageQuery{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 1,
 		})
 		testutil.FailErr(t, "list past consecutive damaged rows", err)
@@ -805,7 +805,7 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 		// Damage the +1 lookahead row (ids[2]) with Limit=2.
 		_, err := db3.ExecContext(t.Context(), `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, ids[2])
 		testutil.FailErr(t, "damage lookahead row", err)
-		page, err := q3.ListSessionPage(t.Context(), SessionPageQuery{
+		page, err := q3.reads.ListSessionPage(t.Context(), SessionPageQuery{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 2,
 		})
 		testutil.FailErr(t, "list with damaged lookahead", err)
@@ -1112,7 +1112,7 @@ func TestRenewalStopsExecutionBeforeJobReadsRecover(t *testing.T) {
 	var execution *pollerExecution
 	var cause error
 	p = NewLocalWorkerPoller(q, q.reads, scriptedExecutor{run: func() (api.WorkerResult, error) {
-		stopped, err := q.RequestCancellation(ctx, id)
+		stopped, err := q.RequestCancellation(ctx, id, workerrecords.NewStop(workerrecords.StopByHost, ""))
 		if err != nil || !stopped {
 			t.Fatalf("stop=%t error=%v", stopped, err)
 		}
