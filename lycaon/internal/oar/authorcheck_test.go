@@ -141,21 +141,54 @@ func TestCheckRuleFiles_LoadError(t *testing.T) {
 	}
 }
 
-func TestCheckRuleFiles_SingleFileIgnoresSiblings(t *testing.T) {
-	policy := authorCheckPaths(t, authorCheckRule, nil)
-	broken := strings.Replace(authorCheckRule, "id: AUTHOR_CHECK_RULE", "id: SIBLING_RULE", 1)
-	broken = strings.Replace(broken, `when: paintedwolf.session_posture == "spec"`, "when: no_such_fact", 1)
-	if err := os.WriteFile(filepath.Join(policy, "SIBLING_RULE.yaml"), []byte(broken), 0o600); err != nil {
-		t.Fatalf("write sibling: %v", err)
-	}
-	got, err := CheckRuleFiles(context.Background(), []string{filepath.Join(policy, "AUTHOR_CHECK_RULE.yaml")}, authorCheckOpts(t))
-	if err != nil {
-		t.Fatalf("CheckRuleFiles: %v", err)
-	}
-	for _, r := range got {
-		if r.RuleID == "SIBLING_RULE" {
-			t.Fatalf("naming one file reported a sibling's problem: %+v", r)
+// A named file is checked by itself: a neighbour that does not load, one that
+// does not link, and the fixtures of both are reported only for the directory.
+// A neighbour still supplies a rule that the named one refers to.
+func TestCheckRuleFiles_NamedFileIsCheckedWithoutItsNeighboursFaults(t *testing.T) {
+	const when = `when: paintedwolf.session_posture == "spec"`
+	neighbourFixture := strings.ReplaceAll(strings.Replace(authorCheckFiringFixture, `"fires"`, `"neighbour"`, 1), "AUTHOR_CHECK_RULE", "BROKEN_RULE")
+	policy := authorCheckPaths(t, authorCheckRule, map[string]string{
+		"fires.json":     authorCheckFiringFixture,
+		"neighbour.json": neighbourFixture,
+	})
+	write := func(id, newWhen string) {
+		t.Helper()
+		body := strings.Replace(strings.ReplaceAll(authorCheckRule, "AUTHOR_CHECK_RULE", id), when, newWhen, 1)
+		if err := os.WriteFile(filepath.Join(policy, id+".yaml"), []byte(body), 0o600); err != nil {
+			t.Fatalf("write %s: %v", id, err)
 		}
+	}
+	check := func(path string) []RuleCheckResult {
+		t.Helper()
+		got, err := CheckRuleFiles(context.Background(), []string{path}, authorCheckOpts(t))
+		if err != nil {
+			t.Fatalf("CheckRuleFiles(%s): %v", path, err)
+		}
+		return got
+	}
+	file := filepath.Join(policy, "AUTHOR_CHECK_RULE.yaml")
+	write("REFERRING_RULE", when+"\non_error: AUTHOR_CHECK_RULE")
+
+	// The fixture names a rule that no file holds, and nothing explains why.
+	got := check(file)
+	if len(got) != 2 || got[0].RuleID != "AUTHOR_CHECK_RULE" || !got[0].OK() || got[1].RuleID != "BROKEN_RULE" || got[1].OK() {
+		t.Fatalf("beside sound neighbours: got %+v, want the rule to pass and the stray fixture to fail", got)
+	}
+
+	write("UNLINKED_RULE", when+"\non_error: NO_SUCH_RULE")
+	write("BROKEN_RULE", "when: no_such_fact")
+	got = check(file)
+	if len(got) != 1 || got[0].RuleID != "AUTHOR_CHECK_RULE" || !got[0].OK() || got[0].Scenarios != 1 {
+		t.Fatalf("beside broken neighbours: got %+v, want only the named rule, passing its one fixture", got)
+	}
+	got = check(filepath.Join(policy, "REFERRING_RULE.yaml"))
+	if len(got) != 1 || got[0].RuleID != "REFERRING_RULE" || !got[0].OK() {
+		t.Fatalf("a rule that refers to a neighbour: got %+v, want it to pass", got)
+	}
+	if !slices.ContainsFunc(check(policy), func(r RuleCheckResult) bool {
+		return r.RuleID == "BROKEN_RULE" && strings.Contains(r.Detail, "no_such_fact")
+	}) {
+		t.Fatal("checking the directory did not report its broken rule")
 	}
 }
 
