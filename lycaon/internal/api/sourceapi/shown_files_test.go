@@ -144,11 +144,11 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	// Foreign-branch documents and worker-scoped diffs at the same root/path are
 	// excluded while matching-branch documents and ordinary diffs are followed.
 	const (
-		docForeign     = "doc-foreign"
-		foreignRel     = "foreign.txt"
-		workerDiffRel  = "worker-diff.txt"
-		matchDoc       = "doc-match"
-		matchRel       = "match.txt"
+		docForeign    = "doc-foreign"
+		foreignRel    = "foreign.txt"
+		workerDiffRel = "worker-diff.txt"
+		matchDoc      = "doc-match"
+		matchRel      = "match.txt"
 	)
 	docs.docs[docForeign] = &editordoc.Document{ID: docForeign, ProjectID: projID, RootID: rootID, BranchID: "other-branch", Path: foreignRel}
 	docs.docs[matchDoc] = &editordoc.Document{ID: matchDoc, ProjectID: projID, RootID: rootID, BranchID: p.BranchForRoot(rootID), Path: matchRel}
@@ -173,8 +173,6 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	}
 	if _, ok := got[pathDiff][shownFile{root: rootDir, rel: diffRel}]; !ok {
 		t.Fatalf("ordinary diff control missing: %+v", got)
-	}
-		t.Fatalf("diff should remain while project is present: %+v", got)
 	}
 	delete(docs.errs, docTwo)
 
