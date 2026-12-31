@@ -169,7 +169,6 @@ func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
 				Pattern:  grantedWrite,
 				Path:     &pathgrant.Path{Path: grantedWrite, Access: pathgrant.AccessWrite},
 			},
-			ApprovedPath: grantedWrite, ResolvedPath: grantedWrite,
 		},
 		{
 			ID: "g-read", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: denialInvariantChat,
@@ -178,7 +177,6 @@ func TestDenialInvariantAuthorityDetectsGrantedPortsAndPaths(t *testing.T) {
 				Pattern:  grantedRead,
 				Path:     &pathgrant.Path{Path: grantedRead, Access: pathgrant.AccessRead},
 			},
-			ApprovedPath: grantedRead, ResolvedPath: grantedRead,
 		},
 	} {
 		created, err := s.ruleGate.ApplyGrant(grant)

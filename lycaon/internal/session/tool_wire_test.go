@@ -16,7 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -157,7 +159,8 @@ func TestPrepareToolWireContentHandlePrefixedFind(t *testing.T) {
 func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(store, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	mgr.SetDataDir(t.TempDir())
+	hostDataDir := t.TempDir()
+	mgr.SetDataDir(hostDataDir)
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(compaction.CompactionConfig{
 		Enabled:             true,
 		ChunkTokenThreshold: 800,
@@ -221,8 +224,10 @@ func TestPrepareToolWireContentSummarizeSpillsFullPack(t *testing.T) {
 	if spillPath == "" {
 		t.Fatalf("expected non-empty wire_spill_path in residue: %v", residueObj)
 	}
-	spilledBytes, err := os.ReadFile(spillPath)
+	stored, err := os.ReadFile(tooloutput.DiskPath(hostDataDir, spillPath))
 	testutil.FailErr(t, "read spilled pack from wire_spill_path", err)
+	spilledBytes, err := zstdcodec.Decompress(stored)
+	testutil.FailErr(t, "decompress spilled pack", err)
 	if !strings.Contains(string(spilledBytes), string(raw)) {
 		t.Fatalf("spilled file at %s (%d bytes) did not preserve full summarize pack", spillPath, len(spilledBytes))
 	}

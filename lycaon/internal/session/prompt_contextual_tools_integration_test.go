@@ -5,6 +5,7 @@ package session_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -246,35 +247,18 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 		Standing: `{"tools":[{"tool":"command","source":"requested","need":"run the local service"}]}`,
 	})
 	testutil.FailErr(t, "record request receipt", err)
-	// Control: a fresh session with the same workflow/posture and no request_tools
-	// receipt must NOT offer command on its first provider request.
-	controlRecorder := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
-		Responses: []llm.MockResponseEntry{{Pattern: ".", Text: "ready"}},
-	}))
-	controlFixture := setupContextualToolsFixtureWithLLM(t, api.SessionPostureBuild, controlRecorder)
-	controlFixture.Mgr.SetCoordinatorTurnFrameSource(stubCoordinatorContext{ctx: api.CoordinatorRunContext{
-		WorkflowID:                   "implement",
-		CurrentPhase:                 "work",
-		WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
-		WorkflowInvestigateEligible:  &eligible,
-	}})
-	controlFixture.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	_, err = controlFixture.Mgr.Submissions.Prompt(t.Context(), controlFixture.Sess.ID, "start without receipt")
-	testutil.FailErr(t, "run control prompt without receipt", err)
-	controlReqs := controlRecorder.AllRequests()
-	if len(controlReqs) == 0 {
-		t.Fatal("control session sent no provider requests")
-	}
-	for _, meta := range controlReqs[0].Tools {
-		if meta.Name == "command" {
-			t.Fatal("control session without persisted receipt unexpectedly offered command")
-		}
-	}
-
 	// A host restart drops the activation cache while retaining the store.
-	fixture.Mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
+	ledger := turnload.NewLedger()
+	fixture.Mgr.Coordinator.Loading.SetLedger(ledger)
 	_, err = fixture.Mgr.Submissions.Prompt(t.Context(), fixture.Sess.ID, "continue after restart")
 	testutil.FailErr(t, "resume persisted session", err)
+	// Command is offered without a request too, so the request itself must survive.
+	restored := slices.ContainsFunc(ledger.Standing(fixture.Sess.ID).Tools, func(load turnload.Load) bool {
+		return load.Tool == "command" && load.Source == turnload.SourceRequested && load.Need == "run the local service"
+	})
+	if !restored {
+		t.Fatalf("restart lost the requested command: %+v", ledger.Standing(fixture.Sess.ID).Tools)
+	}
 	reqs := recorder.AllRequests()
 	if len(reqs) == 0 {
 		t.Fatal("resumed session sent no provider requests")
