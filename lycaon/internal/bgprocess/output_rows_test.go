@@ -214,7 +214,9 @@ func TestCompleteRowsBeforeBegunSecretAreDeliveredAtOnce(t *testing.T) {
 
 	const firstRow = "first complete row\n"
 	const secondRow = "second complete row\n"
-	proc.buffer.Append("stdout", []byte(firstRow+secondRow+projectionSecret[:begunFixtureBytes]))
+	for _, written := range []string{firstRow, secondRow, projectionSecret[:begunFixtureBytes]} {
+		proc.buffer.Append("stdout", []byte(written))
+	}
 	reg.Output.publishStream(t.Context(), proc, "stdout", 0)
 
 	got, err := allRows(t.Context(), reg)
