@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -228,6 +230,17 @@ func overlayParentLayersOnRoots(roots []PreparedRoot, parents []layeredfs.Parent
 			}
 			sort.Strings(rels)
 			for _, rel := range rels {
+				link, err := LinkAbove(r.WorkspacePath, rel)
+				if err != nil {
+					return err
+				}
+				if link != "" {
+					// The parent's own entry for the link already settles what is below it.
+					if own, ok := entries[link]; ok && !own.Synthetic && entries[rel].Kind == layeredfs.EntryAbsent {
+						continue
+					}
+					return fmt.Errorf("apply parent entry %s: %s is a symlink", rel, link)
+				}
 				if err := applyParentEntryToWorkspace(pl, layeredfs.QualifiedPath{RootID: r.RootID, Rel: rel}, filepath.Join(r.WorkspacePath, filepath.FromSlash(rel)), entries[rel]); err != nil {
 					return err
 				}
@@ -235,6 +248,27 @@ func overlayParentLayersOnRoots(roots []PreparedRoot, parents []layeredfs.Parent
 		}
 	}
 	return nil
+}
+
+// LinkAbove returns the outermost folder above rel that is a symlink in the tree at root, or "".
+// Writing or removing rel would then reach into the link's target, which can lie outside the tree.
+func LinkAbove(root, rel string) (string, error) {
+	for i, r := range rel {
+		if r != '/' {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel[:i])))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return rel[:i], nil
+		}
+	}
+	return "", nil
 }
 
 func applyParentEntryToWorkspace(pl layeredfs.ParentLayer, qp layeredfs.QualifiedPath, dstPath string, pe layeredfs.ParentEntry) error {

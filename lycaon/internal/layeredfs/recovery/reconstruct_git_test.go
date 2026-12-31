@@ -453,15 +453,13 @@ func TestApplyCheckpointToViewFailsThenSucceedsAfterClearingBlocker(t *testing.T
 	testutil.FailErr(t, "prepare materialized view", err)
 	defer func() { _, _ = eagerAdp.Release(context.Background(), view.ViewID) }()
 
-	// Block the target file path with a non-empty directory so WriteFile fails
-	// and reports the step and path.
+	// A file where the target's folder must be makes the rebuild fail and name it.
 	matDir := view.Roots[0].WorkspacePath
 	targetQP := layeredfs.QualifiedPath{RootID: "primary", Rel: "retry/out.txt"}
-	_, err = view.Core.Mkdir(layeredfs.QualifiedPath{RootID: "primary", Rel: "retry"}, 0o755)
-	testutil.FailErr(t, "mkdir retry", err)
-	_, err = view.Core.Mkdir(targetQP, 0o755)
-	testutil.FailErr(t, "mkdir blocker at target file path", err)
-	testutil.FailErr(t, "mkdir materialized blocker", os.MkdirAll(filepath.Join(matDir, "retry", "out.txt"), 0o755))
+	blockerQP := layeredfs.QualifiedPath{RootID: "primary", Rel: "retry"}
+	_, err = view.Core.WriteFile(blockerQP, []byte("blocker"), 0o600)
+	testutil.FailErr(t, "write core blocker", err)
+	testutil.FailErr(t, "write materialized blocker", os.WriteFile(filepath.Join(matDir, "retry"), []byte("blocker"), 0o600))
 
 	manifest := checkpoint.Manifest{
 		WorkerID: "worker-retry-rebuild",
@@ -479,13 +477,13 @@ func TestApplyCheckpointToViewFailsThenSucceedsAfterClearingBlocker(t *testing.T
 	}
 
 	err = fx.coord.ApplyCheckpointToView(ctx, view, manifest)
-	if err == nil || !strings.Contains(err.Error(), "write") || !strings.Contains(err.Error(), "retry/out.txt") {
-		t.Fatalf("first ApplyCheckpointToView = %v, want write error naming retry/out.txt", err)
+	if err == nil || !strings.Contains(err.Error(), "parent dir retry") {
+		t.Fatalf("first ApplyCheckpointToView = %v, want error naming the blocked folder retry", err)
 	}
 
 	// Remove the blocker and retry the rebuild; it must now succeed.
-	testutil.FailErr(t, "unlink core blocker", view.Core.Unlink(targetQP, true))
-	testutil.FailErr(t, "remove materialized blocker", os.RemoveAll(filepath.Join(matDir, "retry", "out.txt")))
+	testutil.FailErr(t, "unlink core blocker", view.Core.Unlink(blockerQP, false))
+	testutil.FailErr(t, "remove materialized blocker", os.Remove(filepath.Join(matDir, "retry")))
 	testutil.FailErr(t, "second ApplyCheckpointToView", fx.coord.ApplyCheckpointToView(ctx, view, manifest))
 
 	gotCore, err := view.Core.ReadFile(targetQP)

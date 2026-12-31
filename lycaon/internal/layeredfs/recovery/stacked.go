@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -210,81 +209,16 @@ func (c *Coordinator) recordStackedWorker(req StackedViewRequest, parents Stacke
 }
 
 // OverlayParentChainOnMaterializedView writes a parent chain into a materialized view's own tree,
-// oldest first, reading only immutable checkpoint content.
+// oldest first, reading only immutable checkpoint content. The view's Core reads the same chain as
+// parent layers, so nothing is written there: it would count as the child's own change.
 func (c *Coordinator) OverlayParentChainOnMaterializedView(view *adapter.PreparedView, newestToOldest []checkpoint.Manifest) error {
-	for i := len(newestToOldest) - 1; i >= 0; i-- {
-		entries := slices.Clone(newestToOldest[i].Entries)
-		slices.SortFunc(entries, compareEntriesForReconstruction)
-		groupPrimary := make(map[string]layeredfs.QualifiedPath)
-		for _, e := range entries {
-			matRoot, matPath := materializedRootForEntry(view, e.Path)
-			if matPath == "" {
-				continue
-			}
-			if err := c.overlayParentEntry(matRoot, matPath, e, groupPrimary); err != nil {
+	w := newEntryWriter(c, view, nil)
+	for _, m := range slices.Backward(newestToOldest) {
+		for _, e := range w.begin(m) {
+			if err := applySingleEntryToView(w, e); err != nil {
 				return fmt.Errorf("overlay parent entry %s: %w", e.Path.Rel, err)
 			}
 		}
 	}
-	return nil
-}
-
-func (c *Coordinator) overlayParentEntry(
-	matRoot, matPath string,
-	e checkpoint.ManifestEntry,
-	groupPrimary map[string]layeredfs.QualifiedPath,
-) error {
-	if err := checkMaterializedParentsNoSymlink(matRoot, e.Path.Rel); err != nil {
-		return err
-	}
-	if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-		return removeMaterializedPath(matPath)
-	}
-	if e.DirectoryReplaced {
-		if err := removeMaterializedPath(matPath); err != nil {
-			return err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(matPath), 0o755); err != nil {
-		return err
-	}
-	switch e.Kind {
-	case layeredfs.EntryDirectory:
-		if info, statErr := os.Lstat(matPath); statErr == nil && !info.IsDir() {
-			if err := removeMaterializedPath(matPath); err != nil {
-				return err
-			}
-		}
-		return os.MkdirAll(matPath, e.Final.Mode.Perm()|0o700)
-	case layeredfs.EntrySymlink:
-		if err := removeMaterializedPath(matPath); err != nil {
-			return err
-		}
-		return os.Symlink(e.Final.LinkTarget, matPath)
-	case layeredfs.EntryRegular:
-		if grp := e.Final.HardLinkGroup; grp != "" {
-			if src, ok := groupPrimary[grp]; ok && src.RootID == e.Path.RootID {
-				srcMat := filepath.Join(matRoot, filepath.FromSlash(src.Rel))
-				if err := removeMaterializedPath(matPath); err != nil {
-					return err
-				}
-				return os.Link(srcMat, matPath)
-			}
-			groupPrimary[grp] = e.Path
-		}
-		raw, err := c.cfg.CheckpointStore.ReadBlob(e.Final.SHA256)
-		if err != nil {
-			return err
-		}
-		mode := e.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		if err := removeMaterializedPath(matPath); err != nil {
-			return err
-		}
-		return os.WriteFile(matPath, raw, mode)
-	default:
-	}
-	return nil
+	return w.finish()
 }
