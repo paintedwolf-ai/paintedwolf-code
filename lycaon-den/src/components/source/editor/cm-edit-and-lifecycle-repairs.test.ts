@@ -240,6 +240,8 @@ describe("CodeMirror editing, indentation, and save hygiene", () => {
 describe("CodeMirror lifecycle and language lookup", () => {
   const views: EditorView[] = [];
   afterEach(() => {
+    // The editor's own listeners predate a test's spies, so it is destroyed without them.
+    vi.restoreAllMocks();
     while (views.length) {
       const v = views.pop()!;
       v.destroy();
@@ -247,7 +249,6 @@ describe("CodeMirror lifecycle and language lookup", () => {
     }
     resetProjectFilesForTests();
     resetFormatConfigNamesForTests();
-    vi.restoreAllMocks();
   });
 
   it("rebuilds indentGuides on stationary indentUnit and tabSize compartment reconfigures", () => {
