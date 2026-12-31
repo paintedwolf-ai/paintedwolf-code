@@ -80,6 +80,8 @@ type Checks struct {
 
 // SourceReading is the host's reading of the source around one check.
 type SourceReading interface {
+	// Judged marks ctx for the commands that the check judges.
+	Judged(ctx context.Context) context.Context
 	End(ctx context.Context)
 }
 
@@ -182,6 +184,13 @@ func (c *Checks) read(ctx context.Context) SourceReading {
 		return nil
 	}
 	return c.Reading(ctx)
+}
+
+func judgedContext(ctx context.Context, reading SourceReading) context.Context {
+	if reading == nil {
+		return ctx
+	}
+	return reading.Judged(ctx)
 }
 
 func endReading(ctx context.Context, reading SourceReading) {

@@ -465,8 +465,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	run, ctx := e.run, e.ctx
 	defer e.call.end()
 	var evaluated commandprogram.ProgramOutcome
-	checked := e.checks.readProgram(ctx, e.sources)
-	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
+	checkCtx, checked := e.checks.readProgram(ctx, e.sources)
+	result, evalErr := r.Supervisor.RunProgram(checkCtx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
 		err = nameOwnerStop(run.tool, &evaluated, err)

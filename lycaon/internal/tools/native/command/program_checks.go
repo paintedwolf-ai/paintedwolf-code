@@ -49,12 +49,12 @@ func (c *programChecks) readSources(tc tools.ToolContext) *checkSources {
 }
 
 // readProgram reads the source around a program that is a check itself.
-func (c *programChecks) readProgram(ctx context.Context, sources *checkSources) (ended func(context.Context)) {
+func (c *programChecks) readProgram(ctx context.Context, sources *checkSources) (judged context.Context, ended func(context.Context)) {
 	if sources == nil || c.runs() {
-		return func(context.Context) {}
+		return ctx, func(context.Context) {}
 	}
 	sources.program = sources.read(ctx)
-	return sources.program.End
+	return sources.program.Judged(ctx), sources.program.End
 }
 
 // runs reports that a check judges commands this program runs.
