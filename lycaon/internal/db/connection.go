@@ -57,6 +57,8 @@ type StoreOptions struct {
 	FastTestSync bool
 	// CommitObserver sees each write transaction on the writer as it commits.
 	CommitObserver CommitObserver
+	// WatchRevisions configures transactional revision-row and wake-work recording.
+	WatchRevisions *WatchRevisionConfig
 }
 
 // Open prepares the schema and returns a pooled handle.
@@ -240,7 +242,7 @@ func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB,
 		query = "_txlock=immediate&_pragma=secure_delete(on)&_pragma=foreign_keys(on)&_pragma=busy_timeout(10000)&_pragma=synchronous(normal)&_pragma=temp_store(memory)&_pragma=cache_size(-2000)"
 	}
 	dsn := fileDSN(dbPath, query)
-	sqlDB, err := openCounted(dsn, opts.CommitObserver)
+	sqlDB, err := openCountedWithRevisions(dsn, opts.CommitObserver, opts.WatchRevisions)
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -248,17 +250,18 @@ func openWriter(ctx context.Context, dbPath string, opts StoreOptions) (*sql.DB,
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
-	if _, err := sqlDB.ExecContext(ctx, `PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
+	maintCtx := withConnectionMaintenance(ctx)
+	if _, err := sqlDB.ExecContext(maintCtx, `PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("configure incremental auto-vacuum: %w", err)
 	}
-	if _, err := sqlDB.ExecContext(ctx, `PRAGMA journal_mode=WAL`); err != nil {
+	if _, err := sqlDB.ExecContext(maintCtx, `PRAGMA journal_mode=WAL`); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("configure wal journal: %w", err)
 	}
 	// A WAL that grew while a reader pinned it shrinks back to this size the
 	// next time a write restarts it after a complete checkpoint.
-	if _, err := sqlDB.ExecContext(ctx, fmt.Sprintf(`PRAGMA journal_size_limit=%d`, walSizeLimitBytes)); err != nil {
+	if _, err := sqlDB.ExecContext(maintCtx, fmt.Sprintf(`PRAGMA journal_size_limit=%d`, walSizeLimitBytes)); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("configure wal size limit: %w", err)
 	}

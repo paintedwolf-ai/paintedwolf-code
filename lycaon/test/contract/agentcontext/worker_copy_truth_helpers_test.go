@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/session/workeradmission/admissiontest"
 	"regexp"
 	"slices"
 	"strings"
@@ -223,7 +224,7 @@ func newAdmissionService(t *testing.T) (*db.Store, *workerrecords.Store, *worker
 	jobs := admissionJobMap{}
 	decs := admissionDecisionMap{}
 	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
-	svc := &workerops.Service{
+	svc := &workerops.Service{Coordination: admissiontest.Allow(),
 		Reader:           workerops.Reader{Records: records, Jobs: jobs, Decisions: decs},
 		ResumeReadyWaits: func(context.Context) (int, error) { return 0, nil },
 		Agents: func(agent string) (bool, bool) {

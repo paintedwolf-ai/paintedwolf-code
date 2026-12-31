@@ -35,11 +35,14 @@ const (
 	// still running: it is actionable before the job settles and resumes a
 	// wait on that job without satisfying it.
 	LoopWakeRunningWorker LoopWake = "running_worker"
+	// LoopWakeBesideWorkers means the anchor is actionable while the session's
+	// workers run.
+	LoopWakeBesideWorkers LoopWake = "beside_workers"
 )
 
 // LoopWakes returns every declared loop-wake effect.
 func LoopWakes() []LoopWake {
-	return []LoopWake{LoopWakeInform, LoopWakeNudge, LoopWakeBreaksSleep, LoopWakeRunningWorker}
+	return []LoopWake{LoopWakeInform, LoopWakeNudge, LoopWakeBreaksSleep, LoopWakeRunningWorker, LoopWakeBesideWorkers}
 }
 
 // Catalog is the parsed anchors/catalog.yaml.

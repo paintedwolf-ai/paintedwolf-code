@@ -94,6 +94,17 @@ func (p *Plan) Calls(name string) bool {
 	return false
 }
 
+// Functions lists the SQL functions the statement calls, sorted.
+func (p *Plan) Functions() []string {
+	seen := map[string]bool{}
+	for action := range p.actions {
+		if name := Fold(action.Y); action.Code == sqlite.AuthFunction && name != "" {
+			seen[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
 func (p *Plan) Check(code sqlite.AuthorizerActionCode, x, y, db, origin string) sqlite.AuthorizerReturnCode {
 	if p.actions[Action{code, x, y, db, origin}] {
 		return sqlite.AuthorizerOK
@@ -109,6 +120,7 @@ type Refusal struct {
 	Records      bool
 	Target       string
 	Database     string
+	Function     string
 	NotAvailable *recordrelations.NotAvailableError
 }
 
@@ -306,6 +318,9 @@ func (a Policy) Compile(ctx context.Context, c *sql.Conn, text string, tokens []
 				refusal := &Refusal{Code: code, ReadOnly: a.readOnlyViolation(resolved)}
 				if target, ok := a.recordWrite(resolved); ok {
 					refusal.Records, refusal.Target = true, target
+				}
+				if code == sqlite.AuthFunction {
+					refusal.Function = Fold(y)
 				}
 				denied = refusal
 				return sqlite.AuthorizerDeny

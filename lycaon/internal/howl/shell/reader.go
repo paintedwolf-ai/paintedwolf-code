@@ -118,7 +118,7 @@ func (r *Reader) Rollback() (err error) {
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"})
+	return r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}, nil)
 }
 
 // Commit implements DB-API commit. On a staged connection it commits to the
@@ -132,7 +132,7 @@ func (r *Reader) Commit() error {
 	if r.s.store.autocommit() {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	if err := r.s.statement(r.ctx, "COMMIT", []string{"COMMIT"}); err != nil {
+	if err := r.s.statement(r.ctx, "COMMIT", []string{"COMMIT"}, nil); err != nil {
 		return &diagnostic{err}
 	}
 	return nil
@@ -228,8 +228,16 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if r.s == nil || r.active != nil {
 		return nil, fail(Admission, "reader unavailable")
 	}
+	text, toks, err := r.statementText(text)
+	if err != nil {
+		return nil, err
+	}
+	return r.execute(text, toks, nil, params)
+}
+
+func (r *Reader) statementText(text string) (string, []string, error) {
 	if len(text) > sqlconn.MaxSQL {
-		return nil, fail(BudgetExceeded, "oversized SQL")
+		return "", nil, fail(BudgetExceeded, "oversized SQL")
 	}
 	// SQLite stops at the first terminator. Permit trailing SQLite space
 	// from multiline inputs without relaxing the single-statement check.
@@ -237,15 +245,18 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
-		return nil, fail(Syntax, "invalid SQL")
+		return "", nil, fail(Syntax, "invalid SQL")
 	}
 	switch schema.Fold(toks[0]) {
 	case ".", ";":
-		return nil, fail(Unsupported, "unsupported reader operation")
+		return "", nil, fail(Unsupported, "unsupported reader operation")
 	}
-	dml := isDMLToken(toks[0])
+	return text, toks, nil
+}
+
+func (r *Reader) execute(text string, toks []string, plan *admit.Plan, params Parameters) (*Cursor, error) {
 	cur := &Cursor{
-		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: dml,
+		reader: r, broker: r.s.store.in.Broker, RowCount: -1, isDML: isDMLToken(toks[0]),
 		roots: []string{r.s.store.leases["main"].RootID},
 		ready: make(chan struct{}), next: make(chan struct{}), row: make(chan cursorRow), stop: make(chan struct{}), done: make(chan struct{}),
 	}
@@ -256,7 +267,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.reader = cur
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
-		if err := s.statement(r.ctx, text, toks); err != nil {
+		if err := s.statement(r.ctx, text, toks, plan); err != nil {
 			report(r.ctx, &err)
 			cur.err = &diagnostic{err}
 			return

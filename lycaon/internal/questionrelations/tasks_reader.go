@@ -44,13 +44,26 @@ func ReadTasks(ctx context.Context, rc ReaderContext, req recordrelations.Reques
 		}
 	}
 	if shown["scan"] {
-		rows, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
+		rows, gaps, err := readScanTasks(ctx, rc, sessionID, idFilter, activeEpoch, basisKey)
 		if err != nil {
 			return nil, nil, err
 		}
+		unreadable = append(unreadable, gaps...)
 		out = append(out, rows...)
 	}
 	return out, gapsOfRead(withheld, unreadable, idFilter, len(out)), nil
+}
+
+func runningTime(state questionledgers.TaskState, raw string, now time.Time) (*int64, error) {
+	if state != questionledgers.TaskRunning || raw == "" {
+		return nil, nil
+	}
+	start, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return nil, err
+	}
+	ms := max(int64(0), now.Sub(start).Milliseconds())
+	return &ms, nil
 }
 
 // readTaskBounds places a task in the reader's event sequence. An unfinished
@@ -105,12 +118,10 @@ func readWorkerTasks(ctx context.Context, rc ReaderContext, sessionID, jobIDFilt
 		if r.Accounted {
 			acc = 1
 		}
-		var runningMS *int64
-		if mapped.State == questionledgers.TaskRunning && r.StartedAt != "" {
-			if started, err := time.Parse(time.RFC3339Nano, r.StartedAt); err == nil {
-				ms := max(int64(0), now.Sub(started.UTC()).Milliseconds())
-				runningMS = &ms
-			}
+		runningMS, err := runningTime(mapped.State, r.StartedAt, now)
+		if err != nil {
+			unreadable = append(unreadable, unreadableRecord(r.JobID))
+			continue
 		}
 		out = append(out, recordrelations.TasksRow{
 			Id:         r.JobID,
@@ -154,7 +165,7 @@ const sessionScanPredicate = `cs.id IN (
 			SELECT task_id FROM task_event_watermarks WHERE session_id = ? AND task_kind = 'scan'
 		)`
 
-func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, error) {
+func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilter, activeEpoch, permScope string) ([]recordrelations.TasksRow, []recordrelations.Incomplete, error) {
 	query := `
 		SELECT DISTINCT cs.id, cs.status, COALESCE(cs.started_at, '')
 		FROM code_scans cs
@@ -168,36 +179,35 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 
 	rows, err := rc.Tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read scan tasks: %w", err)
+		return nil, nil, fmt.Errorf("read scan tasks: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	now := rc.nowUTC()
 	var out []recordrelations.TasksRow
+	var unreadable []recordrelations.Incomplete
 	for rows.Next() {
 		var id, status, startedAt string
 		if err := rows.Scan(&id, &status, &startedAt); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		mapped, err := questionledgers.MapScanStatus(api.CodeScanStatus(status))
 		if err != nil {
-			return nil, fmt.Errorf("map scan status for %s: %w", id, err)
+			return nil, nil, fmt.Errorf("map scan status for %s: %w", id, err)
 		}
 		startedSeq, settledSeq, err := readTaskBounds(ctx, rc, id, activeEpoch, permScope, mapped.State)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		var resultRef *string
 		if mapped.State == questionledgers.TaskDone {
 			idCopy := id
 			resultRef = &idCopy
 		}
-		var runningMS *int64
-		if mapped.State == questionledgers.TaskRunning && startedAt != "" {
-			if started, err := time.Parse(time.RFC3339Nano, startedAt); err == nil {
-				ms := max(int64(0), now.Sub(started.UTC()).Milliseconds())
-				runningMS = &ms
-			}
+		runningMS, err := runningTime(mapped.State, startedAt, now)
+		if err != nil {
+			unreadable = append(unreadable, unreadableRecord(id))
+			continue
 		}
 		out = append(out, recordrelations.TasksRow{
 			Id:         id,
@@ -212,7 +222,7 @@ func readScanTasks(ctx context.Context, rc ReaderContext, sessionID, scanIDFilte
 			RunningMs:  runningMS,
 		})
 	}
-	return out, rows.Err()
+	return out, unreadable, rows.Err()
 }
 
 // ReadWorkerDetails computes worker_details rows inside rc.Tx.

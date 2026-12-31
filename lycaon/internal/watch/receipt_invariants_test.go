@@ -278,11 +278,25 @@ func verifyParkedWatchReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 	if !inserted || !wokeCalled {
 		t.Fatalf("expected lease wake on match: inserted=%v woke=%v", inserted, wokeCalled)
 	}
-	handles := watch.WinnerMatchReceiptHandles(wokeWinner.Report)
-	if len(handles) != 1 {
+	// A resumed wait rebuilds citations after checking the durable report.
+	raw, err := json.Marshal(wokeWinner)
+	testutil.FailErr(t, "store winner", err)
+	var restored awaitstore.Condition
+	testutil.FailErr(t, "restore winner", json.Unmarshal(raw, &restored))
+	for _, damaged := range []string{"{", "{}", "null"} {
+		broken := restored
+		broken.Report = damaged
+		if _, err := ws.PresentWait(t.Context(), owner.SessionID, "", broken); err == nil {
+			t.Errorf("presented unreadable watch report %q without its receipts", damaged)
+		}
+	}
+	presented, err := ws.PresentWait(t.Context(), owner.SessionID, "", restored)
+	testutil.FailErr(t, "present resumed wait", err)
+	handles := presented.ReceiptHandles
+	if len(handles) != 1 || len(wokeWinner.ReceiptHandles) != 1 || handles[0] != wokeWinner.ReceiptHandles[0] {
 		t.Fatalf("expected 1 receipt handle in lease winner, got %v (report=%s)", handles, wokeWinner.Report)
 	}
-	wakeText := loopwake.WaitEndedText(wokeWinner)
+	wakeText := loopwake.WaitEndedText(presented)
 	if !strings.HasPrefix(wakeText, "["+handles[0]+"]\nWait ended: watch_match") {
 		t.Fatalf("parked wait wake text missing leading tag:\n%s", wakeText)
 	}
