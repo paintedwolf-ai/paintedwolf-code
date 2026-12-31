@@ -10,9 +10,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type standaloneOutcomeSessions struct {
-	Sessions
-	testutil.StandaloneChats
+type standaloneOutcomeSessions struct{ Sessions }
+
+func (standaloneOutcomeSessions) Get(ctx context.Context, id string) (*api.Session, error) {
+	return testutil.StandaloneChats{}.Get(ctx, id)
 }
 
 type stubSiblingQueue struct {

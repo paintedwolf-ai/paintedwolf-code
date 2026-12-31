@@ -20,9 +20,10 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type standalonePromptSessions struct {
-	requestscope.Sessions
-	testutil.StandaloneChats
+type standalonePromptSessions struct{ requestscope.Sessions }
+
+func (standalonePromptSessions) Get(ctx context.Context, id string) (*wire.Session, error) {
+	return testutil.StandaloneChats{}.Get(ctx, id)
 }
 
 type failingVisualStore struct{ visual.Store }
