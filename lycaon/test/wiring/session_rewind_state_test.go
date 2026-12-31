@@ -166,6 +166,8 @@ func TestRewindPastAWorkerDispatchLeavesNoGhostState(t *testing.T) {
 		Status:          api.WorkerStatusComplete,
 	})
 	testutil.FailErr(t, "enqueue worker", err)
+	_, err = h.DB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', '2026-05-01T00:00:00Z')`, "result-"+jobID, jobID)
+	testutil.FailErr(t, "seed completed fixture worker result", err)
 	// A terminal worker still belongs to the live cycle until its outcome is acknowledged.
 	testutil.FailErr(t, "acknowledge completed fixture worker", h.Workers.Queue.MarkOutcomeDelivered(ctx, jobID))
 	touches := h.Sessions.Manager.Workers.Workspaces.Touches

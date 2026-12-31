@@ -199,6 +199,7 @@ func commitRequiredSecurityLanding(
 		ID:     jobID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: projectDir,
 		ParentSessionID: "sess-closeout",
 		DelegationID:    delegationID, WorkflowRunID: "run-closeout", AgentType: "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
 		ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusComplete,
 	}))
 	branch := enginepaths.JobBranchDir(enginepaths.WorkerBranchesRootUnder(testbaseline.DataDir(t, sqlDB)), projectDir, jobID)
