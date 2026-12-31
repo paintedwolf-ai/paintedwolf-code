@@ -41,7 +41,8 @@ func (s *SQLStore) InsertReservation(ctx context.Context, sessionID, agent, root
 	return n > 0, err
 }
 
-// ReservationHolder returns the agent holding the file in this root, if any.
+// ReservationHolder returns another agent that holds the path in this root, a
+// folder above it or anything below it.
 func (s *SQLStore) ReservationHolder(ctx context.Context, rootID, path, exceptAgent string) (string, error) {
 	holder, err := s.queries.GetCallReservationHolder(ctx, db.GetCallReservationHolderParams{
 		Path:        path,

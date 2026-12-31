@@ -6,9 +6,13 @@ VALUES (?, ?, ?, ?, ?)
 ON CONFLICT(root_id, path, agent) DO NOTHING;
 
 -- name: GetCallReservationHolder :one
+-- A folder and everything below it hold against each other.
 SELECT r.agent
 FROM call_reservations r
-WHERE r.root_id = sqlc.arg(root_id) AND r.path = sqlc.arg(path) AND r.agent != sqlc.arg(except_agent)
+WHERE r.root_id = sqlc.arg(root_id) AND r.agent != sqlc.arg(except_agent)
+  AND (r.path = sqlc.arg(path)
+    OR substr(r.path, 1, length(sqlc.arg(path)) + 1) = sqlc.arg(path) || '/'
+    OR substr(sqlc.arg(path), 1, length(r.path) + 1) = r.path || '/')
   -- A worker's earlier rounds hold for the worker, never against it.
   AND r.agent NOT IN (SELECT mine.job_id FROM worker_rounds mine
     JOIN worker_rounds own ON own.worker_id = mine.worker_id

@@ -51,22 +51,26 @@ func (q *Queries) DeleteCallReservation(ctx context.Context, arg DeleteCallReser
 const getCallReservationHolder = `-- name: GetCallReservationHolder :one
 SELECT r.agent
 FROM call_reservations r
-WHERE r.root_id = ?1 AND r.path = ?2 AND r.agent != ?3
+WHERE r.root_id = ?1 AND r.agent != ?2
+  AND (r.path = ?3
+    OR substr(r.path, 1, length(?3) + 1) = ?3 || '/'
+    OR substr(?3, 1, length(r.path) + 1) = r.path || '/')
   -- A worker's earlier rounds hold for the worker, never against it.
   AND r.agent NOT IN (SELECT mine.job_id FROM worker_rounds mine
     JOIN worker_rounds own ON own.worker_id = mine.worker_id
-    WHERE own.job_id = ?3)
+    WHERE own.job_id = ?2)
 LIMIT 1
 `
 
 type GetCallReservationHolderParams struct {
 	RootID      string `json:"root_id"`
-	Path        string `json:"path"`
 	ExceptAgent string `json:"except_agent"`
+	Path        string `json:"path"`
 }
 
+// A folder and everything below it hold against each other.
 func (q *Queries) GetCallReservationHolder(ctx context.Context, arg GetCallReservationHolderParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getCallReservationHolder, arg.RootID, arg.Path, arg.ExceptAgent)
+	row := q.db.QueryRowContext(ctx, getCallReservationHolder, arg.RootID, arg.ExceptAgent, arg.Path)
 	var agent string
 	err := row.Scan(&agent)
 	return agent, err
