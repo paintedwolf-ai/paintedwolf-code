@@ -299,8 +299,13 @@ func (m *Service) ObligationChecks(ctx context.Context, run *api.WorkflowRun) ([
 	if err != nil {
 		return nil, err
 	}
+	// Child completion gates can differ. The host still owes every
+	// obligation declared when the phase was entered.
 	def, ok := manifest.PhaseByID(run.CurrentPhase)
-	if !ok || !def.MayHostHold() {
+	if !ok {
+		return nil, &workflowdef.PhaseMissingError{WorkflowID: run.WorkflowID, Version: run.WorkflowVersion, Phase: run.CurrentPhase}
+	}
+	if !def.MayHostHold() {
 		return nil, nil
 	}
 	var leaves []string

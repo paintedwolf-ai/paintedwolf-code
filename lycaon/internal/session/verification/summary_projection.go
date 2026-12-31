@@ -236,9 +236,9 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 	if m == nil || sess == nil {
 		return nil
 	}
-	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-	if strings.TrimSpace(rootID) == "" {
-		rootID = sess.ID
+	rootID := sessiontree.Root(sess)
+	if rootID == "" {
+		return nil
 	}
 	var objectives []progress.Row
 	if m.progressStore != nil {

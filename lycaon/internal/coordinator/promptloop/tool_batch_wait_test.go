@@ -272,7 +272,7 @@ func midTurnState(t *testing.T, surfaceID string) *promptLoopTurnState {
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "compile tool plans", err)
 	st.turnToolPlan = plans[surfaceID]
-	host, err := testHostFacts(t.Context(), &api.Session{})
+	host, err := testHostFacts(t.Context(), &api.Session{}, prompts.CoordinatorProfileID)
 	testutil.FailErr(t, "host facts", err)
 	st.reader, err = prompts.NewReader(host, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID, SurfaceID: surfaceID, Plan: st.turnToolPlan, Offered: st.turnToolPlan.ImmediateNames(),

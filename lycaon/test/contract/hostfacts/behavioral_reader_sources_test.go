@@ -70,6 +70,8 @@ var readerScalarBehavioralFamily = map[string]string{
 	"can_any_git_read":              "derived_capability",
 	"can_git_commit":                "derived_capability",
 	"can_git_bisect":                "derived_capability",
+	"can_command_file_search":       "derived_capability",
+	"can_command_project_tags":      "derived_capability",
 	"can_request_git_read":          "derived_capability",
 	"can_request_git_commit":        "derived_capability",
 	"can_request_git_bisect":        "derived_capability",
@@ -350,7 +352,7 @@ func assertRecordFactsFollowTheirKind(t *testing.T, host prompts.HostFacts, role
 		host.Profiles = slices.Clone(host.Profiles)
 		for i := range host.Profiles {
 			if host.Profiles[i].ID == role.ProfileID {
-				host.Profiles[i].Records = slices.DeleteFunc(recordrelations.Kinds(), func(k recordrelations.Kind) bool { return k == withheld })
+				host.Profiles[i].Records = slices.DeleteFunc(slices.Sorted(maps.Keys(recordrelations.AllKinds())), func(k recordrelations.Kind) bool { return k == withheld })
 			}
 		}
 		reader, err := prompts.NewReader(host, role)

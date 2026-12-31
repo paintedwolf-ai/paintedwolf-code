@@ -58,7 +58,11 @@ func (g *summarizeGatherer) Gather(ctx context.Context, req summarize.Request) (
 				Kind:      summarize.StructureKindInline,
 				Head:      headLines(req.Content, g.caps.Gather.FileHeadLines),
 				StartLine: 1,
-				LineCount: textfile.CountLines(req.Content),
+				LineCount: outline.TotalLines,
+				FaultLine: outline.FaultLine,
+			}
+			if sc.LineCount <= 0 {
+				sc.LineCount = textfile.CountLines(req.Content)
 			}
 			lines := strings.Split(req.Content, "\n")
 			for _, sym := range outline.Symbols {

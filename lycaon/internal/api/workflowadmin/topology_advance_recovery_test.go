@@ -44,15 +44,18 @@ func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, un
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	r.order = append(r.order, unit.WorkID)
-	r.mu.Unlock()
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
-	return r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
+	settled, err := r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
 		Status:  "complete",
 		Summary: "output:" + unit.WorkID,
 	})
+	if err == nil {
+		r.mu.Lock()
+		r.order = append(r.order, unit.WorkID)
+		r.mu.Unlock()
+	}
+	return settled, err
 }
 
 func (r *recordingTopologyWorkers) dispatched() []string {
@@ -102,8 +105,9 @@ func (noHumanApproval) HumanApprovalAwaiting(context.Context, string) (bool, err
 
 type topologyAdvanceFixture struct {
 	*routesFixture
-	sess *wire.Session
-	rec  *recordingTopologyWorkers
+	sess  *wire.Session
+	rec   *recordingTopologyWorkers
+	queue worker.WorkerQueue
 }
 
 func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvanceFixture {
@@ -156,7 +160,7 @@ func newTopologyAdvanceFixture(t *testing.T, rawErrText string) *topologyAdvance
 		},
 		Catalog: func() (*extpacks.EffectiveCatalog, error) { return stock, nil },
 	})
-	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec}
+	return &topologyAdvanceFixture{routesFixture: f, sess: sess, rec: rec, queue: queue}
 }
 
 func TestBugbashWaveAdvanceFailureWakesCoordinatorAndContinuesToTriage(t *testing.T) {

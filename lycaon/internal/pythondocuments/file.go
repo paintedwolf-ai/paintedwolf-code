@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -22,6 +23,7 @@ type overlayFile struct {
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	readSnapshot     []byte
 	hasReadSnapshot  bool
+	currentOrigins   func() evidence.ExternalContent
 
 	mu     sync.Mutex
 	offset int64
@@ -108,6 +110,10 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	n := copy(f.node.data[f.offset:], p)
 	f.offset += int64(n)
 	f.node.contentModified = true
+	if n > 0 && f.currentOrigins != nil {
+		f.node.origin.Add(f.currentOrigins())
+		f.node.originTracked = true
+	}
 	f.node.modTime = f.adapter.now().UTC()
 	f.node.mtimeExplicit = false
 	if f.node.writeOriginFrame == nil && f.writeOriginFrame != nil {
@@ -183,6 +189,15 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 		f.node.dataShared = false
 	}
 	f.node.contentModified = true
+	if f.currentOrigins != nil {
+		if size == 0 {
+			f.node.keptHostContent = false
+			f.node.origin = f.currentOrigins().Clone()
+		} else {
+			f.node.origin.Add(f.currentOrigins())
+		}
+		f.node.originTracked = true
+	}
 	f.node.modTime = f.adapter.now().UTC()
 	f.node.mtimeExplicit = false
 	if f.node.parentOpID == "" && f.parentOpID != "" {

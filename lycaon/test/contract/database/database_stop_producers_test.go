@@ -212,6 +212,15 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Stale: {script: `sqlite3 "$db/root.db" 'SELECT i FROM kept'`, before: func(_ *testing.T, w databaseWorld) {
 		w.reg.Roots[0].Authority = "two"
 	}},
+	// More unread files than one statement reads inline stops a whole-inventory
+	// question with filling while the background reader catches up.
+	shell.Filling: {script: `sqlite3 "$db/root.db" 'SELECT count(*) FROM calls'`, before: func(t *testing.T, w databaseWorld) {
+		for i := range 135 {
+			name := fmt.Sprintf("fill_%03d.go", i)
+			body := fmt.Sprintf("package src\nfunc Fill%03d() {}\n", i)
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name), []byte(body), 0600))
+		}
+	}},
 }
 
 // Each reason a stop can give comes out of a real program, and the policy it

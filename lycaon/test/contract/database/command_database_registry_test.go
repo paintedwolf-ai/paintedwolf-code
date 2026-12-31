@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"os"
@@ -234,7 +235,9 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		offered = []string{"recall"}
 	}
 	plan := toolsurface.Compile(offered, nil)
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
+	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
+	testutil.FailErr(t, "database frame", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, FolderDatabase: frame.ListsFolder(), SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
 	rows, _, _, omitted := service.PromptRootRows(ctx, sess)
 	rows = service.ProjectDatabases(ctx, sess.ID, "fixture", rows)
@@ -247,6 +250,9 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
 	if shown != (route != "hidden") || claim.Index != shown || claim.Writable != (route == "agent") {
 		t.Fatalf("%s: wrong claims %#v", route, projected)
+	}
+	if route != "hidden" && reader.CanQueryTable("definitions") != shown {
+		t.Fatalf("%s: a folder's database is listed %t and its tables readable %t", route, shown, !shown)
 	}
 	rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "render", err)
@@ -286,7 +292,6 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *api.Session, rows []map[string]any, claim prompts.DatabaseClaim, example, route string, warm bool) {
 	t.Helper()
 	f, service, peer, latest := j.f, j.service, j.peer, j.latest
-	retained := databaseCacheBudget(t)
 	frame, err := service.DatabaseFrame(ctx, sess, "fixture")
 	testutil.FailErr(t, "database frame", err)
 	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
@@ -318,8 +323,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		}
 	}
 	checkIdentity()
-	cache, err := frame.SyntaxCache(retained)
-	testutil.FailErr(t, "cache", err)
+	cache := sourcecatalog.Process().Syntax
 	before := cache.Stats()
 	listing := callComposedProgram(t, f, example)
 	tables := strings.Fields(listing.Stdout)
@@ -337,6 +341,11 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		t.Fatalf("graph read %s: %+v", route, outcome)
 	}
 	checkIdentity()
+	// The tree tables are what the syntax cache serves.
+	nodes := callComposedProgram(t, f, "sqlite3 "+claim.Operand+` "SELECT count(*)>0 FROM nodes WHERE path='source.go'"`)
+	if nodes.Stdout != "1\n" || nodes.Status != 0 {
+		t.Fatalf("tree read %s: %+v", route, nodes)
+	}
 	after := cache.Stats()
 	if warm && (after.Hits <= before.Hits || after.Misses != before.Misses) {
 		t.Fatalf("unchanged authorized source reparsed across %s: before %+v after %+v", route, before, after)

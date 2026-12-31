@@ -111,8 +111,7 @@ func TestCloseoutGatesPassedRequiresSecurityEvidence(t *testing.T) {
 	}
 	closeout := func(_ context.Context, _ string) (bool, error) { return true, nil }
 	ledger := stubScanLedger{latest: &api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: "head-1"},
-		ID:         "sec-1", Status: api.CodeScanStatusComplete,
+		ID: "sec-1", Status: api.CodeScanStatusComplete, SourceSnapshotID: "head-1",
 	}}
 	baseDeps := conditions.RegistryDeps{
 		SessionWorkIDs:          workIDs,
@@ -170,8 +169,7 @@ func TestCloseoutGatesPassedUsesCumulativeLandingObligation(t *testing.T) {
 		},
 	}
 	ledger := stubScanLedger{latest: &api.CodeScan{
-		ScanSource: api.ScanSource{SourceSnapshotID: "landing-snapshot"},
-		ID:         "landing-scan", Status: api.CodeScanStatusComplete,
+		ID: "landing-scan", Status: api.CodeScanStatusComplete, SourceSnapshotID: "landing-snapshot",
 	}}
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
 		SessionWorkIDs: workIDs, Evidence: evidenceRows, ScanLedger: ledger,

@@ -137,8 +137,8 @@ type registryTestPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p registryTestPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -146,7 +146,7 @@ func (registryTestPolicy) EvaluateInvoke(context.Context, *api.Session, string, 
 }
 
 // testHostFacts is a one-root session with the shipped profiles and web search on.
-func testHostFacts(_ context.Context, sess *api.Session) (prompts.HostFacts, error) {
+func testHostFacts(_ context.Context, sess *api.Session, _ string) (prompts.HostFacts, error) {
 	profiles, err := sandbox.LoadToolProfiles()
 	if err != nil {
 		return prompts.HostFacts{}, err

@@ -72,8 +72,9 @@ type ContextDeps struct {
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
 	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
-	// HostFacts resolves the session facts every request Reader derives from.
-	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
+	// HostFacts resolves the session facts every request Reader derives from,
+	// for a reader under profileID.
+	HostFacts func(ctx context.Context, sess *api.Session, profileID string) (prompts.HostFacts, error)
 
 	CompletionCues       *completioncue.Tracker
 	CompletionCueRules   func(context.Context, string) *oar.RuleSet
@@ -219,8 +220,8 @@ type NudgesDeps struct {
 }
 
 type ControlDeps struct {
-	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) bool
-	HostObligationHeld          func(ctx context.Context, sessionID string) bool
+	HumanApprovalAwaiting       func(ctx context.Context, sessionID string) (bool, error)
+	HostObligationHeld          func(ctx context.Context, sessionID string) (bool, error)
 	ParkBlockedLiveCommands     func(ctx context.Context, sessionID string) bool
 	AssertRunnable              func(ctx context.Context, sessionID string) error
 	WorkerGracefulCancelPending func(ctx context.Context, sess *api.Session) (reason string, pending bool)
@@ -228,6 +229,9 @@ type ControlDeps struct {
 }
 
 type InboxDeps struct {
+	// TakeDecisions delivers what a person answered or decided about a call
+	// whose result is already recorded.
+	TakeDecisions      func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePolicyFeedback func(context.Context, string) ([]api.Message, error)
 	TakeUserSend       func(ctx context.Context, sessionID string) ([]api.Message, error)
 	TakePhaseGuidance  func(ctx context.Context, sessionID string) ([]api.Message, error)

@@ -59,14 +59,15 @@ func TestSQLStoreLatestCompleteForDelegationSnapshotTieBreaks(t *testing.T) {
 
 	for _, id := range []string{"first", "second"} {
 		insertScan(t, store, ctx, api.CodeScan{
-			ScanSource:    api.ScanSource{HeadSHA: "head-1", SourceSnapshotID: "snapshot-1"},
-			ID:            "scan-" + id,
-			CanonicalPath: "/tmp/p",
-			Categories:    cats,
-			Status:        api.CodeScanStatusComplete,
-			CreatedAt:     stamp,
-			DelegationID:  "dep-1",
-			Trigger:       api.ScanTriggerManual,
+			ID:               "scan-" + id,
+			CanonicalPath:    "/tmp/p",
+			Categories:       cats,
+			Status:           api.CodeScanStatusComplete,
+			CreatedAt:        stamp,
+			DelegationID:     "dep-1",
+			HeadSHA:          "head-1",
+			SourceSnapshotID: "snapshot-1",
+			Trigger:          api.ScanTriggerManual,
 		})
 	}
 	got, err := store.Reads.LatestCompleteForDelegationSnapshot(ctx, "dep-1", "snapshot-1", cats)
@@ -85,14 +86,14 @@ func TestSQLStoreLatestCompleteForSessionSnapshotSurvivesMultiTie(t *testing.T) 
 	// Four equal timestamps exercise repeated tie breaks.
 	for _, id := range []string{"a", "b", "c", "d"} {
 		insertScan(t, store, ctx, api.CodeScan{
-			ScanSource:    api.ScanSource{SourceSnapshotID: "snapshot-1"},
-			ID:            "scan-" + id,
-			CanonicalPath: "/tmp/p",
-			Categories:    cats,
-			Status:        api.CodeScanStatusComplete,
-			CreatedAt:     stamp,
-			SessionID:     "sess-1",
-			Trigger:       api.ScanTriggerManual,
+			ID:               "scan-" + id,
+			CanonicalPath:    "/tmp/p",
+			Categories:       cats,
+			Status:           api.CodeScanStatusComplete,
+			CreatedAt:        stamp,
+			SessionID:        "sess-1",
+			SourceSnapshotID: "snapshot-1",
+			Trigger:          api.ScanTriggerManual,
 		})
 	}
 	got, err := store.Reads.LatestCompleteForSessionSnapshot(ctx, "sess-1", "snapshot-1", cats)

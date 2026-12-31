@@ -54,6 +54,11 @@ var languageShapeMatrix = []languageShapes{
 		{"func", `function $NAME($$$ARGS) { $$$BODY }`, map[string]string{"NAME": "run"}},
 		{"type", `class $NAME { $$$BODY }`, map[string]string{"NAME": "Engine"}},
 	}},
+	{"tsx", "class Engine {\n  do(a: number) { log(a); }\n}\nfunction Run(a: number) { return <b>{a}</b>; }\n", []shapePattern{
+		{"call", `log($A)`, map[string]string{"A": "a"}},
+		{"func", `function $NAME($$$ARGS) { $$$BODY }`, map[string]string{"NAME": "Run"}},
+		{"type", `class $NAME { $$$BODY }`, map[string]string{"NAME": "Engine"}},
+	}},
 	{"c_sharp", "class Engine {\n    int n;\n    void DoIt(int a) { Log(a); }\n}\n", []shapePattern{
 		{"call", `Log($A)`, map[string]string{"A": "a"}},
 		{"method", `class $C { $$$X void $NAME($$$ARGS) { $$$BODY } $$$Y }`, map[string]string{"NAME": "DoIt"}},
@@ -212,7 +217,7 @@ var languageShapeMatrix = []languageShapes{
 	{"html", "<h1>Title</h1>\n<div class=\"a\"><span>hi</span></div>\n", []shapePattern{
 		{"type", `<span>$$$BODY</span>`, nil},
 	}},
-	{"vue", "<template><div>{{ msg }}</div></template>\n", []shapePattern{
+	{"vue", "<script>\nfunction greet() { return 1 }\n</script>\n<template><div>{{ msg }}</div></template>\n", []shapePattern{
 		{"type", `<div>$$$BODY</div>`, nil},
 	}},
 }

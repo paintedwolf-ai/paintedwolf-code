@@ -3,6 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { SourceDefinitionCandidate } from "../../api/types.ts";
 import { clearSymbolPending, markSymbolPending } from "../../components/source/editor/codemirror-theme.ts";
+import { flushEditorDocumentDraft } from "../documents/editor-document.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import type { FilesScope } from "../components/files-scope.ts";
@@ -87,6 +88,7 @@ export function createDefinitionNavigation({
     const at = pos ?? view.state.selection.main.head;
     const grabbed = wordAtPos(view.state, at);
     if (!grabbed) return;
+    const column = grabbed.from - view.state.doc.lineAt(grabbed.from).from + 1;
     const seq = ++definitionRequestSeq;
     activeLookupObserverGen = observerGen;
     setDefinitionPicker(null);
@@ -111,6 +113,8 @@ export function createDefinitionNavigation({
       truncated: boolean;
     };
     try {
+      await flushEditorDocumentDraft(buf.documentId);
+      if (seq !== definitionRequestSeq) return;
       response = await c.resolveProjectSourceDefinition(
         projectId(),
         {
@@ -118,6 +122,7 @@ export function createDefinitionNavigation({
           path: buf.path,
           symbol: grabbed.symbol,
           line: grabbed.line,
+          column,
         },
         sourceSessionId(),
       );

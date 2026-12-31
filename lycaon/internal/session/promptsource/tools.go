@@ -133,14 +133,17 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 		return nil
 	}
 	rec := evidence.BuildEvidenceRecord(evidence.CitationRoots{ProjectDir: projectDir}, toolName, args, output)
-	paths := evidence.IndexedPathsForRecord(rec)
-	if !rec.Custody.External || len(paths) == 0 {
+	urls := evidence.ObservedURLsForRecord(rec)
+	if !rec.Custody.External || len(urls) == 0 {
 		return nil
 	}
+	var origins []evidence.FileOrigin
+	for _, path := range evidence.IndexedPathsForRecord(rec) {
+		origins = append(origins, evidence.FileOrigin{Path: path, URLs: urls})
+	}
 	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: evidence.ObservedURLsForRecord(rec),
-		CustodyPaths: paths,
-		Origin:       source,
+		Origins: origins,
+		Origin:  source,
 	})
 	return err
 }

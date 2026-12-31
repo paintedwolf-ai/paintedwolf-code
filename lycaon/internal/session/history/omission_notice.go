@@ -4,11 +4,11 @@ import (
 	"context"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
@@ -38,23 +38,6 @@ func formatOmissionSignal(from, through int64) string {
 		return ""
 	}
 	return omissionSignalPrefix + strconv.FormatInt(from, 10) + ":" + strconv.FormatInt(through, 10)
-}
-
-func parseOmissionSignal(signalID string) (int64, int64, bool) {
-	rest, ok := strings.CutPrefix(signalID, omissionSignalPrefix)
-	if !ok {
-		return 0, 0, false
-	}
-	fromStr, throughStr, ok := strings.Cut(rest, ":")
-	if !ok {
-		return 0, 0, false
-	}
-	from, err1 := strconv.ParseInt(fromStr, 10, 64)
-	through, err2 := strconv.ParseInt(throughStr, 10, 64)
-	if err1 != nil || err2 != nil || from <= 0 || through < from {
-		return 0, 0, false
-	}
-	return from, through, true
 }
 
 func historyCoverageNoticeIDForInterval(iv modelcall.HistoryOmissionInterval, isLast bool) string {
@@ -93,12 +76,46 @@ func omittedIntervalsInRange(covered, oldest int64, retained []api.Message) []mo
 	return intervals
 }
 
-// omissionNoticesInRange renders one coverage notice per disjoint omitted ordinal
-// interval strictly inside (covered, oldest), excluding every retained row.
-// When multiple disjoint gaps exist, earlier notices carry distinct bounded
-// IDs so provenance SourceIDs never collide.
-func omissionNoticesInRange(ctx context.Context, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	return renderOmissionNoticesForIntervals(ctx, omittedIntervalsInRange(covered, oldest, retained), false)
+// History may have been rewound. Carry only ordinals backed by actual rows
+// or by a coverage notice from a previous cut of this same snapshot.
+func historySpans(rows []api.Message, earlier []store.MessageSpan) []modelcall.HistoryOmissionInterval {
+	spans := disjointOmissionIntervals(rows, nil)
+	for _, span := range earlier {
+		spans = append(spans, modelcall.HistoryOmissionInterval{From: span.First, Through: span.Last})
+	}
+	for _, row := range rows {
+		if from, through, ok := coverageNoticeInterval(row); ok {
+			spans = append(spans, modelcall.HistoryOmissionInterval{From: from, Through: through})
+		}
+	}
+	return modelcall.MergeOmissionIntervals(spans)
+}
+
+// Both inputs are ordered and disjoint within themselves.
+func omittedFromSource(source, cuts []modelcall.HistoryOmissionInterval) []modelcall.HistoryOmissionInterval {
+	var omitted []modelcall.HistoryOmissionInterval
+	for len(source) > 0 && len(cuts) > 0 {
+		row, cut := source[0], cuts[0]
+		from, through := max(row.From, cut.From), min(row.Through, cut.Through)
+		if from <= through {
+			omitted = append(omitted, modelcall.HistoryOmissionInterval{From: from, Through: through})
+		}
+		if row.Through <= cut.Through {
+			source = source[1:]
+		} else {
+			cuts = cuts[1:]
+		}
+	}
+	return omitted
+}
+
+func tailOmissionNotices(ctx context.Context, snap store.HistorySnapshot, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	return omissionNoticesInSourceRange(ctx, historySpans(snap.Canonical, snap.Earlier), covered, oldest, retained)
+}
+
+func omissionNoticesInSourceRange(ctx context.Context, source []modelcall.HistoryOmissionInterval, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	intervals := omittedFromSource(source, omittedIntervalsInRange(covered, oldest, retained))
+	return renderOmissionNoticesForIntervals(ctx, intervals, false)
 }
 
 func renderOmissionNoticesForIntervals(ctx context.Context, intervals []modelcall.HistoryOmissionInterval, reserveBareID bool) ([]api.Message, error) {
