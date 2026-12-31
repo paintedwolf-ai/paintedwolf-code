@@ -385,7 +385,7 @@ func TestDestroyTreatsAViewTheAdapterNoLongerHoldsAsReleased(t *testing.T) {
 	branches := t.TempDir()
 	root := filepath.Join(branches, "project", "job-gone")
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(root, 0o750))
-	binding := &workspace.Binding{ID: "job-gone", Root: root, Adapter: refusingAdapter{
+	binding := &workspace.Binding{Root: root, Adapter: refusingAdapter{
 		err: &adapter.AdapterError{AdapterID: adapter.AdapterEagerCopy, Op: "release", ReasonCode: adapter.ReasonViewNotFound},
 	}, View: &adapter.PreparedView{ViewID: "view-gone"}}
 	testutil.FailErr(t, "destroy", workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).DestroyWorkerWorkspace(t.Context(), binding))

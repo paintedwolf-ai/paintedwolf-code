@@ -304,6 +304,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
+	ports.Cwd, _ = args["cwd"].(string)
 	callTC := tc
 	run.isolateEvaluationEffects()
 	park := call.park
@@ -363,6 +364,7 @@ func buildProgramEvaluationPorts(
 		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
+		Source:              run.source,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),

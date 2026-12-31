@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -131,9 +130,7 @@ func (r recordReaders) bindProcesses(_ context.Context, tctx tools.ToolContext, 
 	processrelations.Bind(readers, processrelations.Source{
 		SessionID: tctx.Identity.SessionID,
 		Jobs:      r.jobs,
-		Snapshot: func(ctx context.Context, read func(*sql.Tx) error) error {
-			return db.InReadSnapshot(ctx, r.database, read)
-		},
+		Database:  r.database,
 	})
 }
 

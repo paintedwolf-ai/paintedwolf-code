@@ -318,8 +318,8 @@ func workerFactsHaveOneReader(r *invariants.Run) {
 	r.Expect(owned, "worker facts built by StateReader.Observe")
 }
 
-// Worker anchors sent through Nudge carry an unsettled job. Settlement
-// uses NudgeAfterWorkerJobTerminal and names the completing job separately.
+// Worker anchors sent through Nudge carry an unsettled job. A
+// settled one wakes the session through its owed result.
 func unsettledWorkerWakesReachWaits(r *invariants.Run) {
 	catalog, err := anchorcatalog.Load(r.Path("lycaon/" + config.ConfigDirName + "/" + config.AnchorCatalog.String()))
 	r.Must(err)

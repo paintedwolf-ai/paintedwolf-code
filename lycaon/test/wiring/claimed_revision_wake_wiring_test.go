@@ -984,7 +984,7 @@ func testPersonStopAfterSettlementBeforeRestartWins(t *testing.T) {
 		SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
 	})
 	testutil.FailErr(t, "begin turn", err)
-	testutil.FailErr(t, "settle with handoff", h.Store.Turns.SettleTurnWithHandoff(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "settle with handoff", h.Store.Turns.SettleTurnWithHandoff(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused", ""))
 
 	// Before person stop, a fresh journal (simulating restart) sees not blocked.
 	restartedBeforeStop := execution.NewJournal(store.NewSQL(h.DB).Turns)
@@ -1019,12 +1019,13 @@ func (p *pauseBeforeSettleTurns) SettleTurnWithHandoff(
 	status store.TurnStatus,
 	continuationHandoff bool,
 	finalOutputID, resultJSON, failure string,
+	stoppedBy store.TurnStop,
 ) error {
 	if turnID == p.targetTurnID && continuationHandoff {
 		close(p.entered)
 		<-p.release
 	}
-	return p.Turns.SettleTurnWithHandoff(ctx, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure)
+	return p.Turns.SettleTurnWithHandoff(ctx, turnID, attemptID, status, continuationHandoff, finalOutputID, resultJSON, failure, stoppedBy)
 }
 
 func testPersonStopOvertakingDelayedSettlementWinsAndNextTurnIsIndependent(t *testing.T) {
@@ -1664,7 +1665,7 @@ func TestBootDeliversAfterHostInterruptionAndFailsClosedOnAckFailure(t *testing.
 			})
 			testutil.FailErr(t, "begin turn", err)
 			testutil.FailErr(t, "settle host-interrupted turn", h.Store.Turns.SettleTurnWithHandoff(
-				ctx, exec.Turn.ID, exec.Attempt.ID, store.TurnStatusInterrupted, true, "", "{}", "host continuation",
+				ctx, exec.Turn.ID, exec.Attempt.ID, store.TurnStatusInterrupted, true, "", "{}", "host continuation", "",
 			))
 		})
 
@@ -1762,7 +1763,7 @@ func TestBootRespectsPersonStopAndPriorFailure(t *testing.T) {
 				})
 				testutil.FailErr(t, "begin turn", err)
 				testutil.FailErr(t, "settle turn", h.Store.Turns.SettleTurnWithHandoff(
-					ctx, exec.Turn.ID, exec.Attempt.ID, tc.status, false, "", "{}", "stopped",
+					ctx, exec.Turn.ID, exec.Attempt.ID, tc.status, false, "", "{}", "stopped", "",
 				))
 			})
 

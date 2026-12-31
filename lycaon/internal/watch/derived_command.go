@@ -63,8 +63,8 @@ func DerivedCommandHandoffBound(commandHandle string, outputCursor int64) Derive
 	}
 }
 
-// ReconcileShellJoin reconciles a shell wait join against presentation claims and any derived watch
-// on commandHandle so no duplicate fallback kick, collected frame, or ambient wake is delivered.
+// ReconcileShellJoin settles the derived watch on a command that a shell wait
+// joined, so the watch does not deliver the same end again.
 func (s *Store) ReconcileShellJoin(ctx context.Context, owner Owner, commandHandle string) error {
 	return reconcileShellJoin(ctx, s, owner, commandHandle)
 }
@@ -79,10 +79,6 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 		return nil
 	}
 	joinReceipt := "shell_wait:" + commandHandle
-	fact, done, err := lookupProcess(s, ctx, owner.SessionID, commandHandle)
-	if err != nil {
-		return err
-	}
 	now := s.clock.Now()
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -91,29 +87,9 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var decision PresentationDecision
-	if done && fact.OccurrenceID != "" {
-		decision, err = claimPresentationTx(ctx, tx, now, owner, fact.OccurrenceID, ClaimDirectWait, true, joinReceipt)
-		if err != nil {
-			return err
-		}
-	}
-	commit := func() error {
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		if decision.TransferredKick {
-			notifyProcessKickTransfer(s, owner.SessionID, commandHandle)
-		}
-		notifyProcessObserve(s, owner.SessionID, commandHandle)
-		return nil
-	}
 	reg, found, err := findByDerivedCommandTx(ctx, tx, owner, commandHandle)
-	if err != nil {
+	if err != nil || !found {
 		return err
-	}
-	if !found {
-		return commit()
 	}
 	pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
 	if err != nil {
@@ -163,7 +139,7 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 	if err != nil {
 		return err
 	}
-	if err := commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.heap.Remove(KindWatchExpiry, reg.WatchID)

@@ -65,6 +65,8 @@ type Variables struct {
 	// allocations on secret-free programs.
 	secretLoader *lazySecretBindings
 	unsetSecrets map[string]bool
+	// changes counts assignments, export marks and removals.
+	changes int
 }
 
 const defaultIFS = " \t\n"
@@ -204,6 +206,7 @@ func (v *Variables) Export(ctx context.Context, name string) error {
 
 // Unset removes a variable and its export mark; expanding it is then empty.
 func (v *Variables) Unset(name string) {
+	v.changes++
 	if name == "IFS" {
 		v.ifsUnset = true
 	}
@@ -494,6 +497,7 @@ func (v *Variables) replace(ctx context.Context, name string, bytes int64, build
 	entry := build()
 	entry.release = release
 	v.values[name] = entry
+	v.changes++
 	if replacing {
 		previous.release()
 	}

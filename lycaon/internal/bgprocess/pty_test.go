@@ -129,6 +129,14 @@ func TestRunPTYCaptureReturnsSettledScreenWithoutHandle(t *testing.T) {
 	if got := reg.Output.List(context.Background(), "s1"); len(got) != 0 {
 		t.Fatalf("sealed capture leaked handles: %+v", got)
 	}
+	next := runCompletedProgramChunk(t, reg, "s1", "p1", "after capture")
+	last := reg.jobs.lastOutput()["s1"]
+	window := reg.Output.Window("s1", map[string]bool{next: true}, last)
+	rows, err := reg.Output.Rows(t.Context(), "s1", window)
+	testutil.FailErr(t, "read output after capture", err)
+	if len(rows.Rows) != 1 || rows.Rows[0].TaskID != next || rows.Rows[0].Text != "after capture" {
+		t.Fatalf("terminal held back unrelated output: %+v", rows)
+	}
 }
 
 func TestSilentPTYCaptureUsesAwaitedCapOnly(t *testing.T) {

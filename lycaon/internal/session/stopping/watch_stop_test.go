@@ -64,13 +64,15 @@ func TestStopSessionTreeFencesAndReconcilesWatches(t *testing.T) {
 	// so stop must clear/fence both durably.
 	rootTurn, err := repos.Turns.BeginTurn(t.Context(), store.TurnStart{
 		SessionID: root.ID, ProjectID: testdbseed.DefaultProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), root.ID, string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin root running turn", err)
 	childTurn, err := repos.Turns.BeginTurn(t.Context(), store.TurnStart{
 		SessionID: "child-stop-1", ProjectID: testdbseed.DefaultProjectID, Origin: store.TurnOriginUser, InputJSON: "{}",
+		SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, repos.DB(), "child-stop-1", string(store.TurnOriginUser))},
 	})
 	testutil.FailErr(t, "begin child turn", err)
-	testutil.FailErr(t, "settle child handoff", repos.Turns.SettleTurnWithHandoff(t.Context(), childTurn.Turn.ID, childTurn.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "settle child handoff", repos.Turns.SettleTurnWithHandoff(t.Context(), childTurn.Turn.ID, childTurn.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused", ""))
 
 	// Register a stopped callback that asserts the lifecycle gate is already
 	// released when notification fires.
@@ -95,7 +97,7 @@ func TestStopSessionTreeFencesAndReconcilesWatches(t *testing.T) {
 		t.Fatal("lifecycle gate was still in progress when stopped callback fired")
 	}
 	// Late settlement of the running root turn must be fenced from setting handoff.
-	testutil.FailErr(t, "late settle fenced root turn", repos.Turns.SettleTurnWithHandoff(t.Context(), rootTurn.Turn.ID, rootTurn.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused"))
+	testutil.FailErr(t, "late settle fenced root turn", repos.Turns.SettleTurnWithHandoff(t.Context(), rootTurn.Turn.ID, rootTurn.Attempt.ID, store.TurnStatusInterrupted, true, "", "", "paused", ""))
 	rootHead, err := store.NewSQL(db).Turns.LatestTurnHeadState(t.Context(), root.ID)
 	testutil.FailErr(t, "read root head state", err)
 	if rootHead.ContinuationHandoff {

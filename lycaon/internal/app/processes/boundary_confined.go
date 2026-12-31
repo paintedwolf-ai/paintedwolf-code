@@ -22,7 +22,7 @@ func (b *Runtime) StartEgress(dataDir string) error {
 }
 
 func (b *Runtime) StartRefusalWatch(ctx context.Context, dataDir string) error {
-	confine.StartRefusalWatch(ctx, dataDir, exec.TrackProcess)
+	confine.StartRefusalWatch(ctx, dataDir, confine.ProcessCustody{Track: exec.TrackProcess, End: exec.EndRecorded})
 	b.resources.Track("refusal-watch", 55, func(context.Context) error { confine.StopRefusalWatch(); return nil })
 	return nil
 }

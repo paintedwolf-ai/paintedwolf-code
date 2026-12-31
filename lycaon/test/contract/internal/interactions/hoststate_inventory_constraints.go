@@ -11,6 +11,7 @@ const (
 	srcWorkerOnlyFacts      = "internal/prompts/reader_facts.go:fillWorkerReaderFacts runs for workers only"
 	srcSpawnRoster          = "internal/session/readerfacts/resolver.go:Derive gives worker children no spawn roster"
 	srcBranchView           = "internal/session/workerworkspace:OnWorkerBranch holds for worker children only"
+	srcSessionParent        = "internal/session/readerfacts/resolver.go:Derive sets WorkerLeg from the session's parent, which a coordinator has not"
 	srcEditLimit            = "internal/tools/readcaps/caps.go:MaxMutationBytes"
 	srcRunnerTimings        = "internal/toolcontract:ProgramInlineWait and ProgramParkThreshold"
 	srcPlanFields           = "internal/conditions:PlanStubHeadings and PlanBlueprintField over the bundled plan fields"
@@ -40,6 +41,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"visual_review_cadence":              srcCadence,
 		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
 		"worker_check_ins":                   srcWorkerOnlyFacts,
+		"worker_leg":                         srcSessionParent,
 	},
 	RecipientWorker: {
 		"can_ask_user_secret":        srcAskUser,

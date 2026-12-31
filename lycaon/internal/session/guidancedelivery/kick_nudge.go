@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/noticeerr"
+	"github.com/lycaon/lycaon/internal/owedresults"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -51,25 +53,13 @@ func (m *Service) Drop(sessionID string, id anchor.ID) {
 	m.anchors.Drop(sessionID, id)
 }
 
-// DropSubject removes queued or staged guidance for one subject.
-func (m *Service) DropSubject(sessionID string, id anchor.ID, subject string) bool {
-	if m == nil || m.kicks == nil {
-		return false
-	}
-	templateID := anchor.InformRender(id)
-	if templateID == "" {
-		templateID = id.String()
-	}
-	return m.kicks.DropKickSubject(sessionID, templateID, subject)
-}
-
 // PendingIDs drops guidance whose live obligation has cleared and
 // lists the kicks the turn opening now delivers.
 func (m *Service) PendingIDs(ctx context.Context, sessionID string) []string {
 	return m.kicks.PendingKickIDsUnless(sessionID, func(id, subject string) bool {
 		cleared, err := m.cleared(ctx, sessionID, id, subject)
 		if err != nil {
-			slog.WarnContext(ctx, "keep worker guidance after read failure", "session_id", sessionID, "job_id", subject, "error", err)
+			slog.WarnContext(ctx, "keep guidance after read failure", "session_id", sessionID, "job_id", subject, "error", err)
 			return false
 		}
 		return cleared
@@ -97,15 +87,6 @@ func (m *Service) cleared(ctx context.Context, sessionID, id, subject string) (b
 			return false, err
 		}
 		return !running, nil
-	case anchor.SameInform(id, anchor.WorkerTaskFinished):
-		if m.rounds == nil || strings.TrimSpace(subject) == "" {
-			return false, nil
-		}
-		owed, _, err := m.rounds.CompletionOwed(ctx, sessionID, subject)
-		if err != nil {
-			return false, err
-		}
-		return !owed, nil
 	case anchor.SameInform(id, anchor.FeedbackPending):
 		pending, known := m.pendingInput(ctx, sessionID)
 		return known && !pending, nil
@@ -130,127 +111,93 @@ func (m *Service) EmitEager(ctx context.Context, sessionID string, id anchor.ID,
 	m.anchors.EmitEager(ctx, sessionID, id, data)
 }
 
-// DeliverPending records every kick queued for the turn, oldest first,
-// so a turn opened for one fact also sees the facts that waited before it.
-func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
-	kicks := m.kicks
-	workerFinished := anchor.InformRender(anchor.WorkerTaskFinished)
-	renderCtx, ok, err := m.renderContext(ctx, sessionID)
+// DeliverPending records, for the turn being opened, every result the session
+// is owed but those shows names, then every queued kick, oldest first. A turn
+// opened for one fact so also sees the facts that waited before it. What cannot
+// be read waits for a later turn; if nothing else was recorded, it is returned
+// as owedresults.ErrUnread.
+func (m *Service) DeliverPending(ctx context.Context, sessionID string, shows map[owedresults.Kind][]string) error {
+	told, unread, err := m.deliverOwed(ctx, sessionID, shows)
 	if err != nil {
-		return fmt.Errorf("build coordinator kick render context: %w", err)
+		return errors.Join(err, unread)
 	}
-	if !ok {
+	kicked, unreadKicks, err := m.deliverKicks(ctx, sessionID)
+	unread = errors.Join(unread, unreadKicks)
+	if err != nil {
+		return errors.Join(err, unread)
+	}
+	if unread == nil {
 		return nil
 	}
-	seenWorkerActionGroups := map[string]bool{}
+	if !told && !kicked {
+		return &noticeerr.UnreadError{Fact: "owed results and notices", Cause: errors.Join(owedresults.ErrUnread, unread)}
+	}
+	slog.WarnContext(ctx, "a turn opens without results or notices that cannot be read", "session_id", sessionID, "error", unread)
+	return nil
+}
+
+// deliverKicks records the queued kicks and reports whether there was one.
+// unread is why others stay queued.
+func (m *Service) deliverKicks(ctx context.Context, sessionID string) (kicked bool, unread, err error) {
+	kicks := m.kicks
+	type notice struct{ id, subject string }
+	unreadable := map[notice]bool{}
+	renderCtx, ok, err := m.renderContext(ctx, sessionID)
+	if err != nil {
+		return kicked, nil, fmt.Errorf("build coordinator kick render context: %w", err)
+	}
+	if !ok {
+		return kicked, nil, nil
+	}
 	for range kick.MaxQueuedGuidance + 1 {
-		var observed workeroutcomes.CompletionObservation
-		var observedSubject string
-		var observeErr error
-		stagingCleared := func(id, subject string) bool {
-			if id == workerFinished || anchor.SameInform(id, anchor.WorkerTaskFinished) {
-				subj := strings.TrimSpace(subject)
-				if m.rounds != nil && subj != "" {
-					obs, err := m.rounds.ObserveCompletion(ctx, sessionID, subj)
-					if err != nil {
-						// Preserve the kick in the queue for retry; do not clear or render invented facts.
-						observeErr = err
-						return false
-					}
-					if !obs.Owed {
-						return true
-					}
-					observed = obs
-					observedSubject = subj
-					return false
-				}
-				return false
+		kickID := kicks.TakePendingKickIDUnless(sessionID, func(id, subject string) kick.KickStanding {
+			key := notice{id, subject}
+			if unreadable[key] {
+				return kick.KickUnread
 			}
 			cleared, err := m.cleared(ctx, sessionID, id, subject)
-			observeErr = err
-			return err == nil && cleared
-		}
-		kickID := kicks.TakePendingKickIDUnless(sessionID, stagingCleared)
-		if observeErr != nil {
-			return fmt.Errorf("observe worker guidance before delivery: %w", observeErr)
-		}
+			switch {
+			case err != nil:
+				unreadable[key] = true
+				unread = errors.Join(unread, fmt.Errorf("read whether guidance %s %s still applies: %w", id, subject, err))
+				return kick.KickUnread
+			case cleared:
+				return kick.KickCleared
+			}
+			return kick.KickDue
+		})
 		if kickID == "" {
-			return nil
+			return kicked, unread, nil
 		}
-		itemRenderCtx := renderCtx
-		isWorkerFinished := anchor.SameInform(kickID, anchor.WorkerTaskFinished)
-		actionGroup := ""
-		workerID := ""
-		var notice *api.WorkerResultRef
-		if isWorkerFinished {
-			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
-			workerID = subject
-			var subjectObserved workeroutcomes.CompletionObservation
-			if subject != "" && subject == observedSubject {
-				subjectObserved = observed
-				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
-				itemRenderCtx.ObservedWorker = &kick.WorkerObservation{Attempt: observed.Attempt, Decision: observed.Decision}
-				if observed.Notice != nil {
-					itemRenderCtx.CompletedResult = observed.Notice.Vars()
-					if handle := observed.Notice.ResultHandle; handle != "" && observed.Attempt > 0 && !observed.Facts.DecisionPending && !observed.Facts.Presented {
-						notice = &api.WorkerResultRef{JobID: subject, ResultID: handle, Attempt: observed.Attempt}
-					}
-				}
-			}
-			actionGroup = workerFinishedActionGroup(subjectObserved)
-			if actionGroup != "" && seenWorkerActionGroups[actionGroup] {
-				itemRenderCtx.SuppressGroupAction = true
-			}
-		}
-		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, itemRenderCtx)
+		rendered, lease, ok, err := kicks.RenderPendingNudgeParts(ctx, sessionID, renderCtx)
 		if err != nil {
-			return fmt.Errorf("render pending coordinator kick: %w", err)
+			return kicked, unread, fmt.Errorf("render pending coordinator kick: %w", err)
 		}
 		if !ok {
 			continue
 		}
-		msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, workerID, notice, rendered.Parts...)
-		if err != nil {
-			return err
+		if _, err := m.appendHostKickMessage(ctx, sessionID, kickID, rendered.Text, rendered.Parts...); err != nil {
+			return kicked, unread, err
 		}
-		if msg.ID != "" && actionGroup != "" {
-			seenWorkerActionGroups[actionGroup] = true
-		}
-		subject := kicks.AckPendingNudge(sessionID, lease)
-		if m.onKickAdmitted != nil && msg.ID != "" {
-			m.onKickAdmitted(ctx, sessionID, kickID, subject, msg.ID)
-		}
+		kicks.AckPendingNudge(sessionID, lease)
+		kicked = true
 	}
-	return nil
+	return kicked, unread, nil
 }
 
-// workerFinishedActionGroup classifies one worker-finished kick so mixed wakes
-// preserve distinct required actions (unresolved decisions, pending overlays,
-// and ordinary results) in any order while avoiding duplicate group wrappers.
-func workerFinishedActionGroup(observed workeroutcomes.CompletionObservation) string {
-	if observed.Facts.DecisionPending {
-		// Unresolved decisions are never suppressed by sibling kicks.
-		return ""
-	}
-	if observed.Facts.OverlayPending() {
-		if observed.Notice != nil && observed.Notice.ResultHandle != "" {
-			return "overlay:" + observed.Notice.ResultHandle
-		}
-		return "overlay"
-	}
-	return "ordinary"
-}
-
-func (m *Service) appendHostKickMessage(
-	ctx context.Context,
-	sessionID, kickID, nudge, workerID string, notice *api.WorkerResultRef,
-	parts ...api.MessageContentPart,
-) (api.Message, error) {
+func (m *Service) appendHostKickMessage(ctx context.Context, sessionID, kickID, nudge string, parts ...api.MessageContentPart) (api.Message, error) {
 	nudge = strings.TrimSpace(nudge)
 	if nudge == "" {
 		return api.Message{}, nil
 	}
-	kickID = strings.TrimSpace(kickID)
+	rows := []api.Message{hostKickMessage(uuid.NewString(), strings.TrimSpace(kickID), nudge, parts, time.Now().UTC())}
+	if err := m.transcript.Append(ctx, sessionID, rows...); err != nil {
+		return api.Message{}, err
+	}
+	return rows[0], nil
+}
+
+func hostKickMessage(id, kickID, text string, parts []api.MessageContentPart, at time.Time) api.Message {
 	kind := api.MessageKindHostNudge
 	if anchorID, ok := anchor.ParseID(kickID); ok {
 		kickID = anchorID.String()
@@ -258,15 +205,10 @@ func (m *Service) appendHostKickMessage(
 	} else if kickID != "" {
 		kind = api.MessageKindCoordinatorGuidance
 	}
-	workerID = strings.TrimSpace(workerID)
-	if workerID == "" && notice != nil {
-		workerID = strings.TrimSpace(notice.JobID)
-	}
-	kickMsg := api.Message{
-		WorkerID:     workerID,
-		ID:           uuid.NewString(),
+	return api.Message{
+		ID:           id,
 		Role:         api.MessageRoleUser,
-		Content:      nudge,
+		Content:      text,
 		ContentParts: parts,
 		Origin:       api.MessageOriginHost,
 		Authority:    api.ContentAuthoritySystem,
@@ -274,23 +216,8 @@ func (m *Service) appendHostKickMessage(
 		Kind:         kind,
 		HostSignalID: kickID,
 		Visibility:   api.MessageVisibilityInternal,
-		CreatedAt:    time.Now().UTC(),
+		CreatedAt:    at,
 	}
-	if notice != nil {
-		saved, err := m.transcript.AppendWorkerNotice(ctx, sessionID, kickMsg, *notice)
-		if err != nil {
-			if errors.Is(err, store.ErrWorkerNoticeObsolete) {
-				return api.Message{}, nil
-			}
-			return api.Message{}, err
-		}
-		return saved, nil
-	}
-	rows := []api.Message{kickMsg}
-	if err := m.transcript.Append(ctx, sessionID, rows...); err != nil {
-		return api.Message{}, err
-	}
-	return rows[0], nil
 }
 
 // TakePhase renders and records the guidance of a phase entered since
@@ -315,7 +242,7 @@ func (m *Service) TakePhase(ctx context.Context, sessionID string) ([]api.Messag
 	if !ok {
 		return nil, nil
 	}
-	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text, "", nil)
+	msg, err := m.appendHostKickMessage(ctx, sessionID, kickID, text)
 	if err != nil {
 		return nil, err
 	}

@@ -81,6 +81,7 @@ export const INITIAL_APP_STATE: Readonly<AppState> = {
   gitWorktreeTargets: {},
   gitWorktreeTargetVersions: {},
   gitWorktreeEpoch: 0,
+  queueDrafts: {},
   sidecarStatus: "connecting",
   isLoading: false,
   verifyDetectRevision: 0,
@@ -116,6 +117,9 @@ export function createAppStore(
 ): AppStore & { subscribeCodeScans: CodeScanSubscription } {
   const initialState = structuredClone(initial) as AppState;
   initialState.transcriptToolCallRows = indexTranscriptToolCallRows(initialState.messages);
+  if (initialState.currentSession && initialState.queueDraft) {
+    initialState.queueDrafts[initialState.currentSession.id.trim()] = initialState.queueDraft;
+  }
   const [store, mutate] = createStore<AppState>(initialState);
   let pending = false;
   let editing = false;
@@ -220,6 +224,7 @@ export function createAppStore(
         draft.turnClock = bootstrap.turn_clock;
         draft.findings = loaded(bootstrap.findings ?? null);
         draft.queueDraft = queue;
+        draft.queueDrafts[sid] = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
           entry.activities = activityTracker.reconcileBootstrap(sid, entry.activities, bootstrap.activities);
@@ -598,9 +603,14 @@ export function createAppStore(
     },
     setQueueDraft(sessionId, epoch, queueDraft) {
       const sid = sessionId.trim();
-      if (state.currentSession?.id.trim() !== sid || state.sessionViewEpoch !== epoch) return false;
+      const visible = state.currentSession?.id.trim() === sid;
+      if (visible && state.sessionViewEpoch !== epoch) return false;
       const queue = rememberQueueDraft(sid, queueDraft);
-      setState((draft) => { draft.queueDraft = queue; });
+      setState((draft) => {
+        if (visible) draft.queueDraft = queue;
+        draft.queueDrafts[sid] = queue;
+      });
+      if (!visible) return false;
       reconcilePendingOnQueueDraft({ state, actions }, sid, queue);
       return queue === queueDraft;
     },

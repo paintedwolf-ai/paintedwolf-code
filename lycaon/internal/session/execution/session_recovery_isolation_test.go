@@ -59,6 +59,8 @@ func TestLiveSessionRecoveryRepairsOnlyTargetSessionOutputs(t *testing.T) {
 			ProjectID: testdbseed.DefaultProjectID,
 			Origin:    store.TurnOriginUser,
 			InputJSON: "{}",
+
+			SubmissionIDs: []string{testdbseed.InsertPromptReceipt(t, st.DB(), sessionID, string(store.TurnOriginUser))},
 		})
 		testutil.FailErr(t, "begin turn for "+sessionID, err)
 		settled, err := st.Turns.SettleModelOutput(ctx, store.ModelOutput{

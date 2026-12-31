@@ -215,13 +215,6 @@ func claimSelectedImmediateTx(ctx context.Context, s *Store, tx *sql.Tx, owner O
 				return SelectResult{}, false, err
 			}
 		}
-		for _, m := range claimed {
-			if m.SharedPresentation {
-				if err := admitPresentation(ctx, tx, owner, m.OccurrenceID, deliveryID); err != nil {
-					return SelectResult{}, false, err
-				}
-			}
-		}
 		for i := range regs {
 			if err := releaseTerminalSlotTx(ctx, tx, &regs[i], nowStr); err != nil {
 				return SelectResult{}, false, err

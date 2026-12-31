@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestConcurrentClonesPreserveWinner(t *testing.T) {
@@ -92,8 +93,12 @@ func TestFailedCloneRemovesOnlyClaimedEmptyDestination(t *testing.T) {
 	file := filepath.Join(dest, "external.txt")
 	testutil.FailErr(t, "concurrent write", os.WriteFile(file, []byte("keep"), 0o600))
 	cause := errors.New("clone failed")
-	if err := claim.failed(cause); !errors.Is(err, cause) {
-		t.Fatalf("cleanup lost original cause: %v", err)
+	for _, runErr := range []error{nil, cause} {
+		result, err := claim.settle([]byte("checkout"), 128, runErr)
+		if !errors.Is(err, runErr) || result.Effect != toolcontract.EffectUnknown || result.RollbackErr == nil ||
+			result.ExitCode != 128 || string(result.Diagnostics) != "checkout" {
+			t.Fatalf("incomplete rollback lost the outcome: %+v, %v", result, err)
+		}
 	}
 	got, err := os.ReadFile(file)
 	testutil.FailErr(t, "read concurrent write", err)

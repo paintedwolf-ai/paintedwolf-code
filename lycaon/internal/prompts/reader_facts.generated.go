@@ -105,6 +105,7 @@ var declaredReaderFactScalarNames = []string{
 	"visual_show_terminal_needs_request",
 	"web_search_enabled",
 	"worker_check_ins",
+	"worker_leg",
 	"write_globs",
 	"write_scope_set",
 }
@@ -210,6 +211,7 @@ var declaredReaderFactScalars = map[string]readerfactspec.Scalar{
 	"visual_show_terminal_needs_request":  {Name: "visual_show_terminal_needs_request", Type: "bool", States: "Held terminal capture is loadable via request_tools alongside write reach."},
 	"web_search_enabled":                  {Name: "web_search_enabled", Type: "bool", States: "Web search and fetch are enabled for this session."},
 	"worker_check_ins":                    {Name: "worker_check_ins", Type: "[]map[string]any", States: "Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators."},
+	"worker_leg":                          {Name: "worker_leg", Type: "bool", States: "The session was started by a coordinator and reports to it."},
 	"write_globs":                         {Name: "write_globs", Type: "[]string", States: "Writable path globs for this reader scope."},
 	"write_scope_set":                     {Name: "write_scope_set", Type: "bool", States: "The profile or surface limits the project paths that can be written. Without a limit no project path is outside the write scope."},
 }
@@ -346,6 +348,7 @@ var (
 	ReaderFactVisualShowTerminalNeedsRequest  = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
 	ReaderFactWebSearchEnabled                = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
 	ReaderFactWorkerCheckIns                  = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
+	ReaderFactWorkerLeg                       = ReaderScalarKey[bool]{Name: "worker_leg", Type: "bool"}
 	ReaderFactWriteGlobs                      = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
 	ReaderFactWriteScopeSet                   = ReaderScalarKey[bool]{Name: "write_scope_set", Type: "bool"}
 )

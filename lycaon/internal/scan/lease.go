@@ -47,7 +47,7 @@ func (s *RunStore) RecoverExpiredClaims(ctx context.Context) ([]api.CodeScan, er
 				return err
 			}
 			won = true
-			return s.tx.emitScanTx(ctx, tx, id)
+			return s.tx.settleScanTx(ctx, tx, id)
 		})
 		if err != nil {
 			return nil, err

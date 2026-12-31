@@ -121,10 +121,45 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 	return services.recovery, empty, errNoWorkerJournal
 }
 
-// RecoverWorkerViews settles earlier runtimes before workers start.
+// RecoverWorkerViews settles earlier runtimes before workers start. The programs
+// of every folder are ended first, so that no later failure leaves one running.
 // A connection with an unknown target can hold every earlier worker.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
-	return m.connections.start(ctx, m, false)
+	trees, treesErr := ListJobTrees(ctx, m.branchRoot)
+	for _, tree := range trees {
+		heldBranches.Delete(filepath.Clean(tree.Root))
+	}
+	left := m.endLeftPrograms(ctx, trees)
+	holdUnrecovered(trees, left, m.recoverHeldBranch)
+	reports, err := m.connections.start(ctx, m, false)
+	reports = slices.DeleteFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
+		return slices.ContainsFunc(left, func(held recovery.WorkerRuntimeReport) bool { return held.WorkerID == report.WorkerID })
+	})
+	holdUnrecovered(trees, reports, m.recoverHeldBranch)
+	return append(left, reports...), errors.Join(treesErr, err)
+}
+
+// endLeftPrograms ends what an earlier engine left running in each worker's folder,
+// and reports every worker whose copied folder a program may still write into. A
+// worker with a mounted view is held by the recovery of that view, which asks again.
+func (m *Manager) endLeftPrograms(ctx context.Context, trees []JobTree) []recovery.WorkerRuntimeReport {
+	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	var held []recovery.WorkerRuntimeReport
+	for _, tree := range trees {
+		if coord != nil {
+			if err := coord.EndWorkerPrograms(ctx, tree.JobID); err != nil {
+				slog.WarnContext(ctx, "end the programs of a mounted worker view", "job_id", tree.JobID, "err", err)
+			}
+		}
+		if err := endBranchWriters(ctx, tree.Root); err != nil {
+			report := recovery.WorkerRuntimeReport{
+				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonUnresolvedSettlement, Err: err,
+			}
+			logWorkerRecovery(ctx, report)
+			held = append(held, report)
+		}
+	}
+	return held
 }
 
 type startupCheck struct {
@@ -311,6 +346,9 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, root string, publish 
 func (m *Manager) settleBranchRuntime(ctx context.Context, root string, removal *Binding, publish func(), losses *releaseLosses) error {
 	jobID := BranchName(root)
 	if err := m.CheckFolder(ctx, root); err != nil {
+		return err
+	}
+	if err := endBranchWriters(ctx, root); err != nil {
 		return err
 	}
 	// A previous process's view cannot be published through this manager.

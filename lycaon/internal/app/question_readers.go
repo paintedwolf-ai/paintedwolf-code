@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -80,13 +79,15 @@ func workerCycleIsIdle(ctx context.Context, snapshot db.Handle, sessionID string
 // itself, from the derivation that decides the coordinator's own wake. A job
 // whose records cannot say is left out.
 func resultCarriesOn(ctx context.Context, tx *sql.Tx, jobIDs []string) (map[string]bool, error) {
-	standings, err := workeroutcomes.ResultStandings(ctx, tx, jobIDs)
-	if err != nil && !errors.Is(err, workeroutcomes.ErrResultStandingUnknown) {
+	standings, err := workeroutcomes.ReadResultStandings(ctx, tx, jobIDs)
+	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool, len(standings))
 	for jobID, standing := range standings {
-		out[jobID] = standing.CarriesOn()
+		if standing.Kind == workeroutcomes.StandingKnown {
+			out[jobID] = standing.Standing.CarriesOn()
+		}
 	}
 	return out, nil
 }

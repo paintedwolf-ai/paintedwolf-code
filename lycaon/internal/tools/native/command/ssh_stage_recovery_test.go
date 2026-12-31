@@ -80,3 +80,27 @@ func TestEvaluateDirectSSHStageUsesWitnessedRefusalsOnly(t *testing.T) {
 		}
 	})
 }
+
+func TestWrappedSSHRequiresTheRefusedClientAndAnUnambiguousInvocation(t *testing.T) {
+	home := canonicalPathOrClean(t.TempDir())
+	trust := filepath.Join(home, ".ssh", "known_hosts")
+	for _, tc := range []struct {
+		program, process string
+		want             bool
+	}{
+		{"/usr/bin/env", "ssh", true},
+		{"/usr/bin/env", "other", false},
+		{"/usr/bin/env", "", false},
+		{"/bin/echo", "ssh", false},
+	} {
+		refusals := confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+			{Process: tc.process, Target: trust, Grant: trust, Recovery: confine.RecoverReadPath},
+		}}
+		args := []string{tc.program, "--", "HOME=" + home, "/usr/bin/ssh", "git@fixture.example"}
+		filtered, observations := evaluateDirectSSHStage(t.Context(), tools.ToolContext{}, confine.Boundary{}, "stage", args, []string{"HOME=/other"}, 255, nil, refusals)
+		if !slices.Equal(filtered.Refusals, refusals.Refusals) || (len(observations) == 1) != tc.want ||
+			tc.want && (observations[0].TrustPath != trust || observations[0].Cause != confine.SSHFailureHostKeyUnreadable) {
+			t.Fatalf("program=%s process=%s observations=%+v refusals=%+v", tc.program, tc.process, observations, filtered)
+		}
+	}
+}

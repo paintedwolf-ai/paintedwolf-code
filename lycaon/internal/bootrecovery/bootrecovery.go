@@ -47,17 +47,22 @@ type Entry struct {
 	Phase Phase
 	// After names entries that must complete first.
 	After []string
-	// Run settles the subsystem owner's recoverable state.
+	// Run settles the subsystem owner's recoverable state. A step over sessions,
+	// projects, files or operations settles them with Each, Drain or Items, so
+	// that one of them never decides whether the engine starts.
 	Run func(context.Context) error
 }
 
 // Outcome is what one entry did.
 type Outcome struct {
-	Name     string
-	Kind     Kind
-	Phase    Phase
-	Err      error
-	Duration time.Duration
+	Name  string
+	Kind  Kind
+	Phase Phase
+	// Err is a fault of the entry itself.
+	Err error
+	// Unsettled holds the items that failed while the entry completed.
+	Unsettled []*ItemError
+	Duration  time.Duration
 	// Blocked names degraded dependencies that kept this entry from running.
 	Blocked []string
 }
@@ -192,12 +197,12 @@ func (r *Registry) Run(ctx context.Context, phase Phase) (Report, error) {
 		}
 		startupTasks.Inc(e.Name)
 		started := time.Now()
-		runErr := e.Run(workcount.Operation(ctx, startupOperation))
+		unsettled, fault := SplitItems(e.Run(workcount.Operation(ctx, startupOperation)))
 		outcome := Outcome{
 			Name: e.Name, Kind: e.Kind, Phase: e.Phase,
-			Err: runErr, Duration: time.Since(started),
+			Err: fault, Unsettled: unsettled, Duration: time.Since(started),
 		}
-		if runErr != nil {
+		if fault != nil {
 			failed[name] = struct{}{}
 		}
 		report.Outcomes = append(report.Outcomes, outcome)

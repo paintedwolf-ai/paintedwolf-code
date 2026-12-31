@@ -14,8 +14,12 @@ func StartTime(pid int) (int64, bool) {
 	if err != nil || info == nil || int(info.Proc.P_pid) != pid {
 		return 0, false
 	}
+	return darwinStart(info), true
+}
+
+func darwinStart(info *unix.KinfoProc) int64 {
 	start := info.Proc.P_starttime
-	return int64(start.Sec)*1_000_000 + int64(start.Usec), true
+	return int64(start.Sec)*1_000_000 + int64(start.Usec)
 }
 
 // CommandName returns the kernel-recorded executable name of pid.
