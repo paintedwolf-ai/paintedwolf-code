@@ -91,7 +91,6 @@
   "components/settings/system/PreflightProbeList.tsx": 1,
   "components/settings/system/ShellCommandPanel.tsx": 1,
   "components/shell/ProjectLoadingStage.tsx": 2,
-  "components/shell/ProjectRemovalDialog.tsx": 1,
   "components/shell/RecentChatSwitcher.tsx": 2,
   "components/shell/ResidentSurface.tsx": 1,
   "components/shell/SessionProtectionBanners.tsx": 3,

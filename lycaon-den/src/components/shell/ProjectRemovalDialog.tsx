@@ -110,15 +110,16 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
             role="dialog"
             aria-modal="true"
             aria-labelledby="project-removal-title"
+            aria-describedby="project-removal-history project-removal-commands project-removal-commands-unknown project-removal-extensions-unknown"
             data-testid="project-removal-dialog"
           >
             <header class="den-dialog__header" {...chromeProps()}>
               <h2 data-testid="delete-project" id="project-removal-title">Delete project</h2>
             </header>
             <Scrollport class="den-dialog__body">
-              <p class="den-dialog__hint">History and any unsaved draft workspace for <strong>{request.projectName}</strong> will be deleted. Attached folders stay on disk.</p>
+              <p id="project-removal-history" class="den-dialog__hint">History and any unsaved draft workspace for <strong>{request.projectName}</strong> will be deleted. Attached folders stay on disk.</p>
               <Show when={backgroundProcesses().length}>{count => (
-                <div data-testid="project-removal-background-processes">
+                <div id="project-removal-commands" data-testid="project-removal-background-processes">
                   <p class="den-dialog__hint">
                     {count() === 1
                       ? "1 background command is running in this project and will stop when the project is deleted:"
@@ -132,11 +133,11 @@ export function ProjectRemovalDialog(props: { review: ReturnType<typeof createPr
                 </div>
               )}</Show>
               <Show when={backgroundUnknown()}>
-                <p class="den-dialog__hint" role="status">Could not check whether background commands are running in this project. Any that are running will stop when the project is deleted.</p>
+                <p id="project-removal-commands-unknown" class="den-dialog__hint">Could not check whether background commands are running in this project. Any that are running will stop when the project is deleted.</p>
               </Show>
               <Show
                 when={request.assessment}
-                fallback={<p class="den-dialog__hint" role="status">Extension references could not be assessed. All extensions will be kept.</p>}
+                fallback={<p id="project-removal-extensions-unknown" class="den-dialog__hint">Extension references could not be assessed. All extensions will be kept.</p>}
                 keyed
               >{(assessment) => <>
                 <Show when={assessment.extensions.length > 0}>
