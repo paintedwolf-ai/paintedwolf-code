@@ -172,11 +172,11 @@ func (e IgnoreEntry) Matches(subject IgnoreSubject) bool {
 
 // ignorePathMatches uses pathglob scope rules while preserving recorded spaces.
 func ignorePathMatches(pattern, path string) bool {
-	rel := pathglob.NormalizeRecordedRel(path)
+	rel := pathglob.NormalizeRel(path)
 	if rel == "" {
 		return false
 	}
-	return pathglob.CoversRecorded(pattern, rel)
+	return pathglob.Covers(pattern, rel)
 }
 
 // ignoreRuleMatches globs rule ids, which are flat strings.

@@ -26,7 +26,10 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 		return ApprovalRule{Category: ApprovalCategoryMCP, Pattern: strings.TrimSpace(action.Resources.ApprovalSubject)}
 	case tool == "write_root":
 		root, _ := action.Invocation.Args["proposed_write_root"].(string)
-		return ApprovalRule{Category: ApprovalCategoryPath, Pattern: strings.TrimSpace(root)}
+		if strings.TrimSpace(root) == "" {
+			root = ""
+		}
+		return ApprovalRule{Category: ApprovalCategoryPath, Pattern: root}
 	case tool == hitl.NetworkEgressTool:
 		host, _ := action.Invocation.Args["host"].(string)
 		if strings.TrimSpace(host) == "" {
@@ -109,7 +112,10 @@ func exactPathScope(files []string) string {
 		return ""
 	}
 	if len(files) == 1 {
-		return filepath.ToSlash(strings.TrimSpace(files[0]))
+		if strings.TrimSpace(files[0]) == "" {
+			return ""
+		}
+		return filepath.ToSlash(files[0])
 	}
 	// Multi-file actions remain exact-action approvals.
 	return ""

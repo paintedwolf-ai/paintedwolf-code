@@ -270,7 +270,9 @@ func deviceSpatialCategory(cat ApprovalCategory) bool {
 func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot string, mintsTimeRung bool, reuse gate.Reuse, group string) []hitl.ApprovalGrantOffer {
 	root := pathgrant.Canonical(rawRoot)
 	if root == "" {
-		root = strings.TrimSpace(rawRoot)
+		if strings.TrimSpace(rawRoot) != "" {
+			root = rawRoot
+		}
 	}
 	if root == "" {
 		return nil
@@ -292,8 +294,8 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		pathPred := &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 		coverage := "writes within `" + root + "`"
 		approvedPath := ""
-		if raw := strings.TrimSpace(rawRoot); raw != "" && raw != root {
-			approvedPath = raw
+		if strings.TrimSpace(rawRoot) != "" && rawRoot != root {
+			approvedPath = rawRoot
 		}
 		grant := hitl.ApprovalGrant{
 			Scope:         scope,
@@ -507,7 +509,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 	if grant.Predicate.Path != nil && strings.TrimSpace(grant.Predicate.Path.Path) != "" {
 		cp := *grant.Predicate.Path
-		raw := strings.TrimSpace(cp.Path)
+		raw := cp.Path
 		if canonical := pathgrant.Canonical(raw); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw
@@ -519,7 +521,7 @@ func canonicalizePathGrant(grant hitl.ApprovalGrant) hitl.ApprovalGrant {
 		return grant
 	}
 	if ApprovalCategory(grant.Predicate.Category) == ApprovalCategoryPath {
-		raw := strings.TrimSpace(grant.Predicate.Pattern)
+		raw := grant.Predicate.Pattern
 		if canonical := resolveGrantPath(raw, grant.ProjectDir); canonical != "" {
 			if strings.TrimSpace(grant.ApprovedPath) == "" && raw != canonical {
 				grant.ApprovedPath = raw

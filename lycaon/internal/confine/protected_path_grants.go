@@ -62,14 +62,19 @@ func SplitChatOverlay(paths []string) (roots []string, protected []ProtectedPath
 // NewProtectedPathGrant canonicalizes an approved path. Subtree is true only
 // when approvedPath explicitly names a folder (trailing separator), never inferred via Lstat (D5).
 func NewProtectedPathGrant(approvedPath string) ProtectedPathGrant {
-	trimmed := strings.TrimSpace(approvedPath)
-	subtree := len(trimmed) > 1 && (strings.HasSuffix(trimmed, "/") || strings.HasSuffix(trimmed, string(filepath.Separator)))
-	return NewProtectedPathGrantWithTree(trimmed, subtree)
+	if strings.TrimSpace(approvedPath) == "" {
+		return ProtectedPathGrant{}
+	}
+	subtree := len(approvedPath) > 1 && (strings.HasSuffix(approvedPath, "/") || strings.HasSuffix(approvedPath, string(filepath.Separator)))
+	return NewProtectedPathGrantWithTree(approvedPath, subtree)
 }
 
 // NewProtectedPathGrantWithTree canonicalizes an approved path with an explicit folder flag (D5).
 func NewProtectedPathGrantWithTree(approvedPath string, subtree bool) ProtectedPathGrant {
-	approved := filepath.Clean(strings.TrimSpace(approvedPath))
+	if strings.TrimSpace(approvedPath) == "" {
+		return ProtectedPathGrant{Subtree: subtree}
+	}
+	approved := filepath.Clean(approvedPath)
 	dir := fspath.CanonicalPath(filepath.Dir(approved))
 	if dir == "" {
 		return ProtectedPathGrant{ApprovedPath: approved, Subtree: subtree}
@@ -85,7 +90,10 @@ func NewProtectedPathGrantWithTree(approvedPath string, subtree bool) ProtectedP
 // NewProtectedPathGrantWithScope canonicalizes an approved path with an explicit
 // literal (subtree=false) or subtree (subtree=true) scope.
 func NewProtectedPathGrantWithScope(approvedPath string, subtree bool) ProtectedPathGrant {
-	approved := filepath.Clean(strings.TrimSpace(approvedPath))
+	if strings.TrimSpace(approvedPath) == "" {
+		return ProtectedPathGrant{Subtree: subtree}
+	}
+	approved := filepath.Clean(approvedPath)
 	dir := fspath.CanonicalPath(filepath.Dir(approved))
 	if dir == "" {
 		return ProtectedPathGrant{ApprovedPath: approved, Subtree: subtree}
@@ -187,9 +195,16 @@ func normalizeProtectedPathGrants(in []ProtectedPathGrant) []ProtectedPathGrant 
 	seen := make(map[string]struct{}, len(in))
 	out := make([]ProtectedPathGrant, 0, len(in))
 	for _, g := range in {
-		g.ApprovedPath = filepath.Clean(strings.TrimSpace(g.ApprovedPath))
-		g.ResolvedPath = filepath.Clean(strings.TrimSpace(g.ResolvedPath))
-		if g.ApprovedPath == "" || g.ApprovedPath == "." {
+		if strings.TrimSpace(g.ApprovedPath) == "" {
+			continue
+		}
+		g.ApprovedPath = filepath.Clean(g.ApprovedPath)
+		if strings.TrimSpace(g.ResolvedPath) != "" {
+			g.ResolvedPath = filepath.Clean(g.ResolvedPath)
+		} else {
+			g.ResolvedPath = ""
+		}
+		if g.ApprovedPath == "." {
 			continue
 		}
 		if _, duplicate := seen[g.ApprovedPath]; duplicate {

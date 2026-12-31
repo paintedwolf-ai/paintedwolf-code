@@ -49,12 +49,12 @@ func (s SetAside) Selects(g InventoryGroup) bool {
 }
 
 func anyGlobCovers(globs []string, path string) bool {
-	rel := pathglob.NormalizeRecordedRel(path)
+	rel := pathglob.NormalizeRel(path)
 	if rel == "" {
 		return false
 	}
 	for _, g := range globs {
-		if pathglob.CoversRecorded(g, rel) {
+		if pathglob.Covers(g, rel) {
 			return true
 		}
 	}

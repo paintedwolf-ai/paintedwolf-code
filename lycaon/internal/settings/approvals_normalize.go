@@ -34,9 +34,15 @@ func normalizeApprovalConfig(cfg ApprovalConfig) ApprovalConfig {
 		grant.Unavailable = false
 		grant.ID = strings.TrimSpace(grant.ID)
 		grant.Category = ApprovalCategory(strings.TrimSpace(string(grant.Category)))
-		grant.Pattern = strings.TrimSpace(grant.Pattern)
+		if grant.Category != ApprovalCategoryPath && grant.Category != legacyCategoryWriteRoot {
+			grant.Pattern = strings.TrimSpace(grant.Pattern)
+		} else if strings.TrimSpace(grant.Pattern) == "" {
+			grant.Pattern = ""
+		}
 		grant.ProjectID = strings.TrimSpace(grant.ProjectID)
-		grant.ProjectDir = strings.TrimSpace(grant.ProjectDir)
+		if strings.TrimSpace(grant.ProjectDir) == "" {
+			grant.ProjectDir = ""
+		}
 		grant.OwnerOperationID = strings.TrimSpace(grant.OwnerOperationID)
 		grant.GrantedByPersonID = strings.TrimSpace(grant.GrantedByPersonID)
 		grant = normalizePathGrant(grant)
@@ -64,7 +70,9 @@ func normalizePathGrant(grant ApprovalGrant) ApprovalGrant {
 	if grant.Category != ApprovalCategoryPath {
 		return grant
 	}
-	grant.ApprovedPath = strings.TrimSpace(grant.ApprovedPath)
+	if strings.TrimSpace(grant.ApprovedPath) == "" {
+		grant.ApprovedPath = ""
+	}
 	switch {
 	case grant.LegacyGrantedPath != nil:
 		if grant.Path != nil {

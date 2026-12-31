@@ -96,11 +96,11 @@ func baseToolTier(tool string) (ReversibilityTier, bool) {
 func workspaceRoots(action hitl.ProposedAction) []string {
 	roots := make([]string, 0, len(action.Execution.Contained.Roots)+1)
 	for _, raw := range action.Execution.Contained.Roots {
-		if root := normalizeApprovalPath(strings.TrimSpace(raw)); root != "" {
+		if root := normalizeApprovalPath(raw); root != "" {
 			roots = append(roots, root)
 		}
 	}
-	if root := normalizeApprovalPath(strings.TrimSpace(action.Scope.ProjectDir)); root != "" {
+	if root := normalizeApprovalPath(action.Scope.ProjectDir); root != "" {
 		roots = append(roots, root)
 	}
 	return roots
@@ -132,7 +132,7 @@ func PathEscapesWorkspace(action hitl.ProposedAction) bool {
 
 // PathEscapesRoots reports whether one path leaves every execution root.
 func PathEscapesRoots(roots []string, raw string) bool {
-	file := normalizeApprovalPath(strings.TrimSpace(raw))
+	file := normalizeApprovalPath(raw)
 	if file == "" {
 		return false
 	}
@@ -178,7 +178,10 @@ func relPathEscapes(rel string) bool {
 }
 
 func normalizeApprovalPath(path string) string {
-	path = filepath.ToSlash(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	path = filepath.ToSlash(path)
 	return strings.TrimSuffix(path, "/")
 }
 

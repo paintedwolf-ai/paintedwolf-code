@@ -55,8 +55,7 @@ func Canonical(path string) string {
 }
 
 func absoluteSpelling(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" || strings.ContainsRune(path, 0) {
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
 		return ""
 	}
 	if path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~"+string(filepath.Separator)) {

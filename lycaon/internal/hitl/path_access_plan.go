@@ -381,7 +381,7 @@ func pathAccessDurationOptions(
 				TTLSeconds:    ttlSeconds,
 				ExpiresWhen:   spec.expires,
 				ReaskWhen:     reaskWhen,
-				ApprovedPath:  strings.TrimSpace(subj.Requested),
+				ApprovedPath:  subj.Requested,
 				Source:        "checkpoint",
 			}
 			delta := ApprovalAuthorityDelta{
@@ -580,9 +580,9 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 		grantCopy.Predicate.Pattern = chosenPath
 		if chosen.rung > 0 {
 			grantCopy.ApprovedPath = ""
-		} else if req := strings.TrimSpace(chosen.subject.Requested); req != "" && req != chosenPath {
+		} else if req := chosen.subject.Requested; strings.TrimSpace(req) != "" && req != chosenPath {
 			grantCopy.ApprovedPath = req
-		} else if strings.TrimSpace(grantCopy.ApprovedPath) == chosenPath {
+		} else if grantCopy.ApprovedPath == chosenPath {
 			grantCopy.ApprovedPath = ""
 		}
 		grantCopy.Coverage = pathCoverageFor(p)
@@ -619,12 +619,12 @@ func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	}
 	if action.Invocation.NativePathTargets != nil {
 		if !slices.ContainsFunc(action.Invocation.NativePathTargets, func(operand NativePathTarget) bool {
-			return strings.TrimSpace(operand.Path) == target.Path && operand.Write == (access == pathgrant.AccessWrite)
+			return operand.Path == target.Path && operand.Write == (access == pathgrant.AccessWrite)
 		}) {
 			return pathgrant.Subject{}, false
 		}
 	} else if !slices.ContainsFunc(action.Invocation.Files, func(path string) bool {
-		return strings.TrimSpace(path) == target.Path
+		return path == target.Path
 	}) {
 		return pathgrant.Subject{}, false
 	}

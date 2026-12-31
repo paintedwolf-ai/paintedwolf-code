@@ -59,8 +59,7 @@ func (g *ProjectSurfaceGate) PathApplies(ctx context.Context, rootPath string) (
 	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {
 		return false, nil
 	}
-	rootPath = strings.TrimSpace(rootPath)
-	if rootPath == "" {
+	if strings.TrimSpace(rootPath) == "" {
 		return false, nil
 	}
 	target := pathgrant.Canonical(rootPath)
