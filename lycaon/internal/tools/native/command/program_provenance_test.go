@@ -121,6 +121,8 @@ func TestOpTrackerContextAndNilSafety(t *testing.T) {
 
 func TestAProgramNamesAFileByItsFolder(t *testing.T) {
 	app, vendor, branch, elsewhere, scratch := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	vendorCopy, err := projectroot.BranchDirForID("root-b")
+	testutil.FailErr(t, "name the folder in the copy", err)
 	run := func(active, branch string) *programRun {
 		return &programRun{tc: tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "worker"},
@@ -143,7 +145,7 @@ func TestAProgramNamesAFileByItsFolder(t *testing.T) {
 		"relative":                {run("root-b", ""), "file.txt", evidence.FileInRoot("root-b", "file.txt")},
 		"labeled":                 {run("root-a", ""), "@vendor/file.txt", evidence.FileInRoot("root-b", "file.txt")},
 		"other folder":            {run("root-a", ""), filepath.Join(vendor, "file.txt"), evidence.FileInRoot("root-b", "file.txt")},
-		"copy of the project":     {run("root-a", branch), filepath.Join(branch, "sub", "file.txt"), evidence.FileInRoot("root-a", "sub/file.txt")},
+		"copy of the project":     {run("root-a", branch), filepath.Join(branch, vendorCopy, "sub", "file.txt"), evidence.FileInRoot("root-b", "sub/file.txt")},
 		"outside every folder":    {run("root-a", ""), filepath.Join(elsewhere, "file.txt"), evidence.FileOutside(filepath.Join(elsewhere, "file.txt"))},
 		"the session's own files": {run("root-a", ""), filepath.Join(scratch, "file.txt"), evidence.FileInSession("worker", "@scratch/file.txt", filepath.Join(scratch, "file.txt"))},
 	} {

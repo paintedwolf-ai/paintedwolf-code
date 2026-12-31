@@ -42,7 +42,7 @@ func custodyRootsFixture(t *testing.T) (sessions *Repositories, sess *api.Sessio
 // The origins of one command stay apart by folder, and one outside every
 // folder of the project is found again too.
 func TestEveryOriginOfACommandIsFoundAgain(t *testing.T) {
-	sessions, sess, session, other, _ := custodyRootsFixture(t)
+	sessions, sess, _, other, _ := custodyRootsFixture(t)
 	elsewhere := filepath.Join(filepath.Dir(other), "elsewhere", "payload.tar")
 	paths := []string{"payload.tar", "@vendor/payload.tar", elsewhere}
 	const url = "https://downloads.example/payload.tar"
@@ -130,7 +130,7 @@ func (originsWithoutWriter) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, e
 }
 
 func TestOriginReadersSeePendingAndCommittedFilesWithoutAWriter(t *testing.T) {
-	st, sess, root, _, _ := custodyRootsFixture(t)
+	st, sess, _, _, _ := custodyRootsFixture(t)
 	ctx := t.Context()
 	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID}
 	change := evidence.ProgramHTTPProvenance{

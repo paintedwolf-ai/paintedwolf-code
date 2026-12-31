@@ -169,7 +169,7 @@ func TestDelayedProgramPublicationPreservesCustodyOrder(t *testing.T) {
 			},
 		}))
 	}
-	_, _, err = st.Evidence.CommitEvidenceToolOutput(ctx, child.ID, target.ProjectDir, "write",
+	_, _, err = st.Evidence.CommitEvidenceToolOutput(ctx, child.ID, child.WorkspacePath, "write",
 		map[string]any{"path": "replaced.txt"}, evidence.ToolOutput{Body: "wrote replaced.txt"}, "", nil)
 	testutil.FailErr(t, "record child replacement ahead of delayed publications", err)
 	_, err = st.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chat.ID},
@@ -546,7 +546,7 @@ func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
 	testutil.FailErr(t, "recover fallback on abandon", st.Evidence.AbandonProgramPublication(ctx, sess.ID, programID))
 	urls, err := externalCustody(ctx, st, sess.ID, "out/file.txt")
 	testutil.FailErr(t, "read recovered custody", err)
-	slices.Sort(urls)
+	slices.Sort(urls.URLs)
 	want := []string{urlA, urlB}
 	if !slices.Equal(urls.URLs, want) {
 		t.Fatalf("recovered custody for out/file.txt = %v, want %v", urls, want)
