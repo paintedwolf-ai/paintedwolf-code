@@ -2,6 +2,7 @@ import type { SearchHit, SearchParseErrorKind } from "../api/types.ts";
 import { SEARCH_PARSE_ERROR_KIND } from "../api/vocab.generated.ts";
 import {
   collectQueryFilters,
+  hasUnclosedSearchQuote,
   pruneQueryFilters,
   scanSearchQuery,
   suggestsQuotingAsPhrase,
@@ -337,58 +338,26 @@ function collapseUnquotedSpaces(query: string): string {
 
 function hasTopLevelOr(query: string): boolean {
   let depth = 0;
-  let i = 0;
-  while (i < query.length) {
-    const ch = query[i]!;
-    if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i++;
-      while (i < query.length) {
-        if (query[i] === "\\" && i + 1 < query.length) {
-          i += 2;
-          continue;
-        }
-        if (query[i++] === quote) break;
-      }
-      continue;
-    }
-    if (ch === "(") {
+  for (const current of scanSearchQuery(query, ALLOWED_FIELDS)) {
+    if (current.kind === "lparen") {
       depth++;
-      i++;
-      continue;
-    }
-    if (ch === ")") {
+    } else if (current.kind === "rparen") {
       depth = Math.max(0, depth - 1);
-      i++;
-      continue;
-    }
-    if (
-      depth === 0 &&
-      (i === 0 || /[\s(]/u.test(query[i - 1]!)) &&
-      /^OR(?=[\s)]|$)/u.test(query.slice(i))
-    ) {
+    } else if (current.kind === "or" && depth === 0) {
       return true;
     }
-    i++;
   }
   return false;
 }
 
-function hasUnclosedQuote(query: string): boolean {
-  let quote: '"' | "'" | null = null;
-  for (let i = 0; i < query.length; i++) {
-    const ch = query[i]!;
-    if (quote !== null) {
-      if (ch === "\\" && quote === '"' && i + 1 < query.length) {
-        i++;
-        continue;
-      }
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    }
+function attachScopeFilters(base: string, filters: string): string {
+  const topLevelOr = hasTopLevelOr(base);
+  if (hasUnclosedSearchQuote(base, ALLOWED_FIELDS)) {
+    // Open a group without appending ")" inside the unfinished quote; the host
+    // parser closes unclosed groups at EOF so every OR branch stays scoped.
+    return topLevelOr ? `${filters} (${base}` : `${filters} ${base}`;
   }
-  return quote !== null;
+  return topLevelOr ? `(${base}) ${filters}` : `${base} ${filters}`;
 }
 
 /** Merge editable text with the scope pill's project:current token for API search. */
@@ -398,8 +367,7 @@ export function composeQueryWithProjectScope(editable: string, scoped: boolean):
   const stripped = stripPositiveProjectScopeTokens(editable).trim();
   const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
   if (!base) return "project:current";
-  if (hasUnclosedQuote(base)) return `project:current ${base}`;
-  return hasTopLevelOr(base) ? `(${base}) project:current` : `${base} project:current`;
+  return attachScopeFilters(base, "project:current");
 }
 
 function queryHasKindFilter(query: string): boolean {
@@ -415,9 +383,7 @@ export function projectScopedCodeQuery(freeText: string): string {
   const base = stripped === trimmed ? trimmed : collapseUnquotedSpaces(stripped);
   if (!base) return "kind:code project:current";
   if (queryHasKindFilter(base)) {
-    if (hasUnclosedQuote(base)) return `project:current ${base}`;
-    const grouped = hasTopLevelOr(base) ? `(${base})` : base;
-    return `${grouped} project:current`;
+    return attachScopeFilters(base, "project:current");
   }
   const cleared = pruneQueryFilters(
     base,
@@ -428,9 +394,7 @@ export function projectScopedCodeQuery(freeText: string): string {
       sameValue(occurrence.value, "code"),
   ).trim();
   if (!cleared) return "kind:code project:current";
-  if (hasUnclosedQuote(cleared)) return `kind:code project:current ${cleared}`;
-  const grouped = hasTopLevelOr(cleared) ? `(${cleared})` : cleared;
-  return `${grouped} kind:code project:current`;
+  return attachScopeFilters(cleared, "kind:code project:current");
 }
 
 type FieldSuggestionContext = {
