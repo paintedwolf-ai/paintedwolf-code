@@ -105,7 +105,7 @@ func TestTurnRunsAgainAfterOneLoss(t *testing.T) {
 						if !running {
 							return // The app ended with nothing running.
 						}
-						testutil.FailErr(t, "exit", st.Turns.SettleTurn(ctx, current.Turn.ID, current.Attempt.ID, TurnStatusInterrupted, "", "", "shutdown", TurnStopAppExit))
+						testutil.FailErr(t, "exit", st.Turns.SettleTurnWithHandoff(ctx, current.Turn.ID, current.Attempt.ID, TurnStatusInterrupted, false, "", "", "shutdown", TurnStopAppExit))
 						if receipt != nil {
 							testutil.FailErr(t, "close receipt", st.Submissions.FinishPromptSubmission(ctx, receipt.ID, receipt.ClaimToken, PromptSubmissionInterrupted, "", PromptSubmissionFailure{Message: "shutdown"}))
 						}
