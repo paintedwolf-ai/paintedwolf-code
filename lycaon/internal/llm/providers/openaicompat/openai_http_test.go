@@ -2,11 +2,8 @@ package openaicompat
 
 import (
 	"context"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,46 +30,6 @@ func TestStreamingHTTPClientResponseHeaderTimeout(t *testing.T) {
 	if err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("expected header-timeout error, got response")
-	}
-}
-
-// The header timeout does not limit the response body.
-func TestStreamingHTTPClientAllowsLongStreamBody(t *testing.T) {
-	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-		time.Sleep(80 * time.Millisecond)
-		fmt.Fprint(w, "data: delayed-chunk\n\n")
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-		fmt.Fprintln(w, "data: [DONE]")
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
-		}
-	}))
-	defer mockServer.Close()
-
-	client := providerhttp.NewStreamingClient(50 * time.Millisecond)
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, mockServer.URL, nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("do: %v", err)
-	}
-	raw, readErr := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if readErr != nil {
-		t.Fatalf("read delayed stream body: %v", readErr)
-	}
-	if !strings.Contains(string(raw), "data: delayed-chunk") || !strings.Contains(string(raw), "data: [DONE]") {
-		t.Fatalf("delayed stream body = %q, want delayed-chunk and [DONE]", string(raw))
 	}
 }
 

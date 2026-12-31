@@ -347,7 +347,7 @@ func TestCloseSettlesWaitersQueuedAndGatedRequests(t *testing.T) {
 	// then call Close without releasing the barrier gate first.
 	w.send(fuseOpMkdir, fuseRootID, append(make([]byte, 8), cName("gated")...))
 	w.send(fuseOpStatfs, fuseRootID, nil)
-	time.Sleep(20 * time.Millisecond)
+	w.await("mutation held at the gate", func() bool { return w.srv.GatedMutationsForTest() == 1 })
 
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- w.srv.Close() }()

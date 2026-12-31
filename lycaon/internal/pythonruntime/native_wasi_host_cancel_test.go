@@ -3,6 +3,7 @@ package pythonruntime
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -76,21 +77,23 @@ func TestWaitGuestSleepReportsTimeoutAndCancelReasons(t *testing.T) {
 			{name: "canceled", end: func(cancel context.CancelCauseFunc) { cancel(context.Canceled) }, reason: "execution canceled"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				ctx, cancel := context.WithCancelCause(context.Background())
-				defer cancel(nil)
-				latch := NewStopLatch(nil)
-				done := make(chan struct{})
-				go func() {
-					defer close(done)
-					waitGuestSleep(ctx, latch, 5*time.Second)
-				}()
-				time.Sleep(15 * time.Millisecond)
-				tc.end(cancel)
-				<-done
-				stop := latch.Stop()
-				if stop == nil || stop.Code != policycode.PythonCancelled || stop.Reason != tc.reason {
-					t.Fatalf("stop = %+v, want %s (%s)", stop, policycode.PythonCancelled, tc.reason)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancelCause(context.Background())
+					defer cancel(nil)
+					latch := NewStopLatch(nil)
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						waitGuestSleep(ctx, latch, 5*time.Second)
+					}()
+					synctest.Wait()
+					tc.end(cancel)
+					<-done
+					stop := latch.Stop()
+					if stop == nil || stop.Code != policycode.PythonCancelled || stop.Reason != tc.reason {
+						t.Fatalf("stop = %+v, want %s (%s)", stop, policycode.PythonCancelled, tc.reason)
+					}
+				})
 			})
 		}
 	})

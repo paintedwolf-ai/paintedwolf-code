@@ -145,7 +145,6 @@ func TestWarmingPublishFailureFallsBackWhenSecondReadFails(t *testing.T) {
 	runner.getScanForNotify = func(ctx context.Context, id string) (*api.CodeScan, error) {
 		reads++
 		if reads == 2 {
-			time.Sleep(2 * time.Millisecond)
 			return nil, errors.New("simulated post-finalize read failure")
 		}
 		return store.Reads.Get(ctx, id)

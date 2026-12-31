@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -153,15 +155,11 @@ func TestEveryKindOfDependentCountsEverywhere(t *testing.T) {
 			return bgprocess.ProgramJobResult{}, ctx.Err()
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "processes.StartProgram failed", err)
 	live, err := s.RecheckProjectDependents(t.Context(), "project", func(context.Context) ([]RootDependentDocument, error) {
 		return []RootDependentDocument{{DocumentID: "doc", Path: "two/note.txt"}}, nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "s.RecheckProjectDependents failed", err)
 	if len(live.BackgroundProcesses) != 1 || live.BackgroundProcesses[0].Handle != handle || live.BackgroundProcesses[0].RootID != "two" {
 		t.Fatalf("second folder command = %+v", live.BackgroundProcesses)
 	}
@@ -230,9 +228,7 @@ func TestProjectRecheckKeepsDistinctResourcesAndCountsSharedWorkOnce(t *testing.
 	live, err := s.RecheckProjectDependents(t.Context(), "project", func(context.Context) ([]RootDependentDocument, error) {
 		return docs, nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "s.RecheckProjectDependents failed", err)
 	details := live.Details()
 	if len(live.Workers) != 2 || len(live.Overlays) != 2 || len(live.Documents) != 2 || len(details["workers"].([]map[string]any)) != 2 || len(details["overlays"].([]map[string]any)) != 2 || len(details["documents"].([]map[string]any)) != 2 {
 		t.Fatalf("project dependencies=%+v details=%v", live, details)
@@ -487,22 +483,24 @@ func (w *slowExitingWorkers) List(_ context.Context, _ string, statuses ...api.W
 }
 
 func TestForceCancelWorkerLeavesAfterSixSecondsSucceeds(t *testing.T) {
-	workers := &slowExitingWorkers{
-		task: api.WorkerTask{ID: "job-slow-6s", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusRunning},
-	}
-	go func() {
-		time.Sleep(6 * time.Second)
-		workers.exited.Store(true)
-	}()
-	actions := &detachActions{}
-	s := newDetachTestService(&detachSessions{}, actions, &fakeOverlayPromoter{})
-	s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
-	s.SetWorkers(workers)
+	synctest.Test(t, func(t *testing.T) {
+		workers := &slowExitingWorkers{
+			task: api.WorkerTask{ID: "job-slow-6s", ParentSessionID: "s1", ProjectID: "project", Status: api.WorkerStatusRunning},
+		}
+		go func() {
+			time.Sleep(6 * time.Second)
+			workers.exited.Store(true)
+		}()
+		actions := &detachActions{}
+		s := newDetachTestService(&detachSessions{}, actions, &fakeOverlayPromoter{})
+		s.SetProjects(detachProjects{&project.Project{ID: "project", Roots: []project.Root{{ID: "one", Path: t.TempDir(), IsPrimary: true}}}})
+		s.SetWorkers(workers)
 
-	confirmed := RootDependents{Workers: []RootDependentWorker{{JobID: "job-slow-6s", SessionID: "s1", Status: api.WorkerStatusRunning}}}
-	if err := s.ForceCancelForProjectDelete(t.Context(), "project", confirmed); err != nil {
-		t.Fatalf("ForceCancelForProjectDelete err = %v, want nil when worker leaves after 6s", err)
-	}
+		confirmed := RootDependents{Workers: []RootDependentWorker{{JobID: "job-slow-6s", SessionID: "s1", Status: api.WorkerStatusRunning}}}
+		if err := s.ForceCancelForProjectDelete(t.Context(), "project", confirmed); err != nil {
+			t.Fatalf("ForceCancelForProjectDelete err = %v, want nil when worker leaves after 6s", err)
+		}
+	})
 }
 
 func TestForceCancelDocumentChangedDuringStopReturnsChanged(t *testing.T) {

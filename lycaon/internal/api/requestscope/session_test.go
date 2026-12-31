@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,11 +57,11 @@ func TestSessionProjectForRequestHonorsCheckoutTargetProject(t *testing.T) {
 	t.Parallel()
 	mainDir := filepath.Join(t.TempDir(), "main")
 	if err := os.MkdirAll(mainDir, 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	gitRun(t, mainDir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(mainDir, "a.txt"), []byte("main\n"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	gitRun(t, mainDir, "add", "a.txt")
 	gitRun(t, mainDir, "commit", "-m", "init")
@@ -101,11 +102,11 @@ func TestMutationProjectForRequestRequiresExplicitTargetAndIgnoresChatBinding(t 
 	t.Parallel()
 	mainDir := filepath.Join(t.TempDir(), "main")
 	if err := os.MkdirAll(mainDir, 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	gitRun(t, mainDir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(mainDir, "a.txt"), []byte("main\n"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	gitRun(t, mainDir, "add", "a.txt")
 	gitRun(t, mainDir, "commit", "-m", "init")

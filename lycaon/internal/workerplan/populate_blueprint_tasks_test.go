@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/plantasks"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -119,9 +120,7 @@ func testBlueprintTaskBlockParsing(t *testing.T) {
 			"verify": []string{"echo \"<!-- ok\"\nprintf done"},
 		}}
 		encoded, err := json.Marshal(rawTask)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		bp := &api.Blueprint{
 			Title:   "Special chars",
 			Content: "# Special\n\n<!-- lycaon:tasks " + string(encoded) + " -->\n",

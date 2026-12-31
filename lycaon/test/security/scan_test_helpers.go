@@ -459,7 +459,7 @@ type EngineScanExpect struct {
 func AssertScanFindings(t *testing.T, got wire.CodeScan, wantFile string, minCount int) {
 	t.Helper()
 	if err := checkScanFindings(got, wantFile, minCount); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "checkScanFindings failed", err)
 	}
 }
 
