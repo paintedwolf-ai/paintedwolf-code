@@ -3,9 +3,9 @@ package turnguards
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
@@ -324,6 +325,9 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	}
 	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
 		t.Fatalf("AssertCompletion on blocked_report pending row = %v, want ErrCloseoutStopped", err)
+	} else if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code() != policycode.ProgressOpenBeforeCloseout ||
+		!strings.Contains(refusal.Copy["message"], "open steps") {
+		t.Fatalf("refusal = %+v, want its code and what is still open in words", refusal)
 	}
 	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierBlockedReport); err != nil {
 		t.Fatalf("AssertCompletion with blocked-report mode and clear gates = %v, want nil", err)
