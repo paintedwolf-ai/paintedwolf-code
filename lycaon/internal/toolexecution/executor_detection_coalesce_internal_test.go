@@ -533,35 +533,79 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 			}
 		}
 
+		expectedDeclaredPort := func(form int) uint16 {
+			switch form % 6 {
+			case 1, 5:
+				return 80
+			case 2, 4:
+				return 8443
+			default:
+				return 443
+			}
+		}
+
 		formA := generateDeclaredForm(rng, host, iter)
 		formB := generateDeclaredForm(rng, host, iter+3)
-		declared := []any{formA}
+		secondaryHost := fmt.Sprintf("secondary-%d.example.test", iter)
+		secondaryForm := generateDeclaredForm(rng, secondaryHost, iter+1)
+		declared := []any{formA, secondaryForm}
+		expectedKeys := map[string]bool{
+			strings.ToLower(host) + ":" + strconv.Itoa(int(expectedDeclaredPort(iter))):            true,
+			strings.ToLower(secondaryHost) + ":" + strconv.Itoa(int(expectedDeclaredPort(iter+1))): true,
+		}
 		if formB != formA && rng.Intn(2) == 1 {
 			declared = append(declared, formB)
+			expectedKeys[strings.ToLower(host)+":"+strconv.Itoa(int(expectedDeclaredPort(iter+3)))] = true
 		}
 
 		tool := "http_request"
-		urlScheme := "https"
-		if iter%3 == 0 {
-			urlScheme = "http"
+		if iter%2 == 1 {
+			tool = "command"
 		}
-		rawURL := urlScheme + "://" + host + "/resource"
-		if iter%5 == 0 {
-			rawURL = "https://" + net.JoinHostPort(host, "8443") + "/resource"
-		}
-		args := map[string]any{
-			"url":    rawURL,
-			"method": "GET",
-			"capability_request": map[string]any{
-				"direct_ip": map[string]any{
-					"declared_destinations": declared,
+		var args map[string]any
+		if tool == "http_request" {
+			urlScheme := "https"
+			urlPort := uint16(443)
+			if iter%3 == 0 {
+				urlScheme = "http"
+				urlPort = 80
+			}
+			rawURL := urlScheme + "://" + host + "/resource"
+			if iter%5 == 0 {
+				rawURL = "https://" + net.JoinHostPort(host, "8443") + "/resource"
+				urlPort = 8443
+			}
+			expectedKeys[strings.ToLower(host)+":"+strconv.Itoa(int(urlPort))] = true
+			args = map[string]any{
+				"url":    rawURL,
+				"method": "GET",
+				"capability_request": map[string]any{
+					"direct_ip": map[string]any{
+						"declared_destinations": declared,
+					},
 				},
-			},
+			}
+		} else {
+			args = map[string]any{
+				"command": fmt.Sprintf("curl -sS https://%s/resource", host),
+				"capability_request": map[string]any{
+					"direct_ip": map[string]any{
+						"declared_destinations": declared,
+					},
+				},
+			}
 		}
 
 		targets := knownPreRunEgressTargets(tool, args, tc)
-		if len(targets) == 0 {
-			t.Fatalf("seed=%d iter=%d host=%s: expected >= 1 known pre-run target", seed, iter, host)
+		gotKeys := map[string]bool{}
+		for _, target := range targets {
+			gotKeys[strings.ToLower(target.ep.Host)+":"+strconv.Itoa(int(target.ep.Port))] = true
+		}
+		for wantKey := range expectedKeys {
+			if !gotKeys[wantKey] {
+				t.Fatalf("seed=%d iter=%d tool=%s host=%s: knownPreRunEgressTargets dropped expected destination %s (got=%v)",
+					seed, iter, tool, host, wantKey, gotKeys)
+			}
 		}
 
 		// Side 1: Pre-run preparePreRunEgress.
