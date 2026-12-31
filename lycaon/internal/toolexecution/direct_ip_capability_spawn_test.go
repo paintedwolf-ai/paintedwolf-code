@@ -2,6 +2,7 @@ package toolexecution
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -267,7 +268,7 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			name: "canceled by user emits user stop lifecycle",
 			resp: hitl.CheckpointResponse{
 				Status:     api.CheckpointStatusCanceled,
-				ResolvedBy: "user",
+				ResolvedBy: authzledger.ResolvedByUserStop,
 			},
 			wantCode:   policycode.SandboxApprovalUnavailable,
 			wantSource: authzledger.AuthorizationSourceUserStop,
@@ -334,6 +335,9 @@ func TestAwaitDirectIPCapabilityTerminalLifecycleEvents(t *testing.T) {
 			}
 			if events[0].Phase != tools.DirectIPLifecycleDenied || events[0].AuthorizationSource != tc.wantSource {
 				t.Fatalf("event = %+v, want phase=%q source=%q", events[0], tools.DirectIPLifecycleDenied, tc.wantSource)
+			}
+			if events[0].SessionID != "sess-direct-ip" || events[0].ToolCallID != "tc-direct-ip" || !slices.Equal(events[0].DeclaredDestinations, []string{"1.1.1.1:443"}) {
+				t.Fatalf("event identity/destinations = %+v, want session=sess-direct-ip toolCall=tc-direct-ip destinations=[1.1.1.1:443]", events[0])
 			}
 		})
 	}
