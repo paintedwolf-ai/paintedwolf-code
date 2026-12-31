@@ -2,12 +2,14 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/questionledgers"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -283,6 +285,60 @@ func (v *PassReadView) ScanByID(ctx context.Context, scanID string) (*api.CodeSc
 		return nil, err
 	}
 	return hydrateStoredScan(ctx, qtx, codeScanFromRow(row), true)
+}
+
+// SessionScans loads the scans that a session asked for, oldest first, or only
+// the one that scanID names, from the pinned snapshot.
+func (v *PassReadView) SessionScans(ctx context.Context, sessionID, scanID string, hydrateFindings bool) ([]api.CodeScan, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	scanID = strings.TrimSpace(scanID)
+	if v == nil || sessionID == "" {
+		return nil, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	qtx, err := v.queries()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := sessionScanIDs(ctx, v.snapshot.Tx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.CodeScan, 0, len(ids))
+	for _, id := range ids {
+		if scanID != "" && id != scanID {
+			continue
+		}
+		row, err := qtx.GetCodeScan(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		scan, err := hydrateStoredScan(ctx, qtx, codeScanFromRow(row), hydrateFindings)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *scan)
+	}
+	return out, nil
+}
+
+func sessionScanIDs(ctx context.Context, tx *sql.Tx, sessionID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM code_scans WHERE id IN (`+questionledgers.SessionScanIDs+`)
+		ORDER BY created_at, id`, sessionID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // ResolveScanPass resolves the newest authorized pass binding scanID on the
