@@ -374,7 +374,7 @@ func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.
 		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
 	}
 	reading.Workers = []workeroutcomes.WorkerReading{
-		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "q"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "q"}, State: api.WorkerStateRecovering, Reason: workerstate.ReasonUnreadable, Queued: true, RoundOpen: true},
 		{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "r"}, State: api.WorkerStateWorking},
 	}
 	snap, err = lookupCoordinatorWatchState(b, t.Context(), parent.ID)
