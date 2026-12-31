@@ -94,8 +94,11 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				}
 			}
 			for _, f := range op.Forms {
-				if profileNames[string(f.Kind)] || isToolName(string(f.Kind)) {
-					t.Errorf("relation %s operation %s form %q names a profile or tool", rel.Name, op.ID, f.Kind)
+				if _, err := recordrelations.ParseWriteForm(f.String()); err != nil {
+					t.Errorf("relation %s operation %s form %q is invalid: %v", rel.Name, op.ID, f.Kind, err)
+				}
+				if profileNames[string(f.Kind)] {
+					t.Errorf("relation %s operation %s form %q names a profile", rel.Name, op.ID, f.Kind)
 				}
 			}
 			if strings.TrimSpace(op.Service) == "" {
@@ -103,7 +106,8 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 			}
 		}
 
-		// Law 3: authority is never an agent column.
+		// Law 3: authority is never an agent column (neither this relation's
+		// own reach-shaping requires columns nor its declared job_column).
 		for _, col := range rel.Columns {
 			spec, ok := w.Columns[col]
 			if !ok {
@@ -111,7 +115,7 @@ func TestRecordWriteDeclarationLaws(t *testing.T) {
 				continue
 			}
 			if spec.Authority == recordrelations.ColumnAgent {
-				if requiresCols[reachKey{rel.Name, col}] {
+				if requiresCols[reachKey{rel.Name, col}] || (w.JobColumn != "" && col == w.JobColumn) {
 					t.Errorf("relation %s declares reach-key column %s as agent", rel.Name, col)
 				}
 				// Law 5: one agent-written column name has one shape across relations.

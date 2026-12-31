@@ -96,13 +96,13 @@ func TestRequestDecisionRecords(t *testing.T) {
 	if cmpRec.Calls != 1 || cmpRec.Request.ArtifactID != "" || !slices.Equal(cmpRec.Request.ArtifactIDs, wantIDs) {
 		t.Fatalf("comparison recorder = %+v, want ArtifactIDs=%v", cmpRec, wantIDs)
 	}
-	var reply struct {
+	var compared struct {
 		ArtifactID  string   `json:"artifact_id"`
 		ArtifactIDs []string `json:"artifact_ids"`
 	}
-	testutil.FailErr(t, "decode comparison reply", json.Unmarshal([]byte(cmpOut), &reply))
-	if reply.ArtifactID != "" || !slices.Equal(reply.ArtifactIDs, wantIDs) {
-		t.Fatalf("comparison reply = %+v, want artifact_ids=%v", reply, wantIDs)
+	testutil.FailErr(t, "decode comparison reply", json.Unmarshal([]byte(cmpOut), &compared))
+	if compared.ArtifactID != "" || !slices.Equal(compared.ArtifactIDs, wantIDs) {
+		t.Fatalf("comparison reply = %+v, want artifact_ids=%v", compared, wantIDs)
 	}
 }
 
@@ -244,7 +244,7 @@ func TestDecisionAttachmentsCannotDisappearDuringParsing(t *testing.T) {
 // No options asks an open question; the request records with none.
 func TestRequestDecisionRecordsOpenQuestion(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	rec := &workertools.StubDecisionRecorder{DecisionID: "decision-2"}
+	rec := &workertools.StubDecisionRecorder{DecisionID: "dec-accepted-1"}
 	testutil.FailErr(t, "register", native.RegisterRequestDecisionTool(reg, workertools.RequestDecisionDeps{Recorder: rec}))
 	out, err := reg.Run(context.Background(), workertools.RequestDecisionTool, map[string]any{"question": "Which encoding does the caller expect?"},
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "child-1", ParentSessionID: "parent-1", WorkerJobID: "job-1"}})

@@ -206,7 +206,7 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	// A terminator inside a trigger body does not end the statement.
 	if terminated && !complete {
 		if b.lexed > sqlconn.MaxSQL*MaxStatements {
-			return fail(BudgetExceeded, "script exceeds input limit")
+			return reached(hardening.BoundScript, sqlconn.MaxSQL*MaxStatements)
 		}
 		return nil
 	}

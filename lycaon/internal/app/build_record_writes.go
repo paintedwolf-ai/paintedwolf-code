@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/call"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/planrows"
@@ -32,9 +33,13 @@ type recordWriter struct {
 func (b *serveBuilder) bindRecordWrites(workers *worker.WorkerRows) error {
 	plan := &planrows.Service{Plans: b.boards.Progress, Deliver: b.events.Outbox.Notify}
 	closure := b.sessions.Manager.Coordinator.ProgressClosure
+	reservations := call.NewReservationRows(b.boards.Calls, b.events.Agents)
 	writers := []recordWriter{
 		{relation: recordrelations.Workers, service: workers, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
 			return worker.WorkerRowPreparer{Rows: workers, Tool: tc}
+		}},
+		{relation: recordrelations.PathReservations, service: reservations, preparer: func(tc tools.ToolContext) recordcommits.Preparer {
+			return call.ReservationRowPreparer{Rows: reservations, Tool: tc}
 		}},
 		{relation: recordrelations.Plan, service: plan, preparer: planRowPreparer},
 		{relation: recordrelations.ResultAcknowledgements, service: &progressclosure.AcknowledgementRows{Closure: closure}, preparer: func(tools.ToolContext) recordcommits.Preparer {

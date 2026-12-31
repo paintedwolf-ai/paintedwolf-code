@@ -238,7 +238,7 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			refusal = &commandsurface.SyntaxDiagnostic{Code: policycode.CommandSyntaxUnsupported, Span: span, Expected: expected}
 		}
 	}
-	const outside = "verify outside functions, traps and backquotes"
+	const outside = "verify outside functions, loops, traps and backquotes"
 	commandsurface.WalkPlan(statements, commandsurface.PlanVisitor{
 		Statement: func(s commandsurface.Statement) {
 			switch c := s.Command.(type) {
@@ -253,6 +253,10 @@ func ReadChecks(source string, statements []commandsurface.Statement) (*Checks, 
 			case commandsurface.FunctionDeclaration:
 				places = append(places, checkPlace{span: c.Span, refusal: outside})
 			case commandsurface.TrapCommand:
+				places = append(places, checkPlace{span: c.Span, refusal: outside})
+			case commandsurface.ForLoop:
+				places = append(places, checkPlace{span: c.Span, refusal: outside})
+			case commandsurface.WhileLoop:
 				places = append(places, checkPlace{span: c.Span, refusal: outside})
 			case commandsurface.SimpleCommand:
 				if checkStatement(c) {

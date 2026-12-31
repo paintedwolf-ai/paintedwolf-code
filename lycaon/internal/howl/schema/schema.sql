@@ -83,11 +83,12 @@ CREATE TABLE scan_findings(fingerprint TEXT NOT NULL, scan_id TEXT NOT NULL, sca
 -- codegen:FindingKind:start
 'sast', 'secret', 'sca', 'container', 'iac', 'license', 'custom'
 -- codegen:FindingKind:end
-)), rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, level TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN (
+)), rule_id TEXT NOT NULL, code TEXT, advisory_id TEXT, ecosystem TEXT, package_name TEXT, package_version TEXT, level TEXT NOT NULL, severity TEXT NOT NULL CHECK(severity IN (
 -- codegen:FindingLevel:start
 'critical', 'high', 'medium', 'low', 'info', 'unknown'
 -- codegen:FindingLevel:end
-)), severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+)), severity_rank INTEGER NOT NULL, state TEXT NOT NULL, root_id TEXT, path TEXT, line INTEGER, start_column INTEGER, end_line INTEGER, end_column INTEGER, artifact_digest TEXT, artifact_current INTEGER CHECK(artifact_current IN (0,1)), scan_revision TEXT, dataflow TEXT, summary TEXT NOT NULL, introduced_at TEXT, introduced_scan_id TEXT, fixed_at TEXT, PRIMARY KEY(scan_id,fingerprint));
+CREATE TABLE finding_requirements(scan_id TEXT NOT NULL, fingerprint TEXT NOT NULL, requirement TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(scan_id,fingerprint,requirement,version));
 CREATE TABLE scan_groups(group_id TEXT NOT NULL PRIMARY KEY, scan_id TEXT NOT NULL, rule_id TEXT NOT NULL, kind TEXT CHECK(kind IN (
 -- codegen:FindingKind:start
 'sast', 'secret', 'sca', 'container', 'iac', 'license', 'custom'
@@ -179,7 +180,11 @@ CREATE TABLE records.worker_rounds(worker_id TEXT NOT NULL, round INTEGER, seq I
 -- codegen:TaskScopeMode:start
 'read', 'write'
 -- codegen:TaskScopeMode:end
-)), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of the seq of every message this one answers, NULL for none; answers to 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT, unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
+)), from_actor TEXT, text TEXT, settled INTEGER, changed INTEGER, overlay_id TEXT, needs_reply INTEGER NOT NULL, reply_to TEXT /* JSON array of answered seq, NULL for none; answers 4: EXISTS (SELECT 1 FROM json_each(reply_to) WHERE value=4) */, reply_state TEXT CHECK(reply_state IN (
+-- codegen:WorkerReplyState:start
+'waiting', 'answered', 'ended'
+-- codegen:WorkerReplyState:end
+)), unread INTEGER, read_at TEXT, read_state TEXT, opened_round INTEGER, started_by TEXT, next_round INTEGER, next_refused TEXT CHECK(next_refused IN (
 -- codegen:WorkerRoundNextRefused:start
 'spend_limit', 'workflow_stopped', 'approval_withdrawn', 'results_waiting', 'result_unsealed', 'write_overlap'
 -- codegen:WorkerRoundNextRefused:end

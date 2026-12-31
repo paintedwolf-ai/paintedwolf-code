@@ -666,7 +666,6 @@ var (
 	KeyProgressMissing                          = NewFactKey[bool]("paintedwolf.progress_missing", oarcore.TypeBool)
 	KeyProgressOpenItems                        = NewFactKey[int64]("paintedwolf.progress_open_items", oarcore.TypeInt)
 	KeyProjectDir                               = NewFactKey[string]("paintedwolf.project_dir", oarcore.TypeString)
-	KeyPromoteOrder                             = NewFactKey[string]("paintedwolf.promote_order", oarcore.TypeString)
 	KeyPromotionInFlight                        = NewFactKey[bool]("paintedwolf.promotion_in_flight", oarcore.TypeBool)
 	KeyPromptInjectionScore                     = NewProfileFactKey[float64]("prompt_injection_score", oarcore.TypeDouble, "content-safety")
 	KeyProvider                                 = NewFactKey[string]("paintedwolf.provider", oarcore.TypeString)

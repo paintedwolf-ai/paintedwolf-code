@@ -77,6 +77,24 @@ func (s *Service) OpenProjectText(ctx context.Context, p *project.Project, rootI
 	return d, true, nil
 }
 
+// UnsavedText returns the document at path while its draft differs from the
+// file. It only reads, inside ctx's statement snapshot when one is active, so
+// a document without unsaved edits is left to the file itself.
+func (s *Service) UnsavedText(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (*Document, bool, error) {
+	if s == nil || s.store == nil {
+		return nil, false, nil
+	}
+	p, err := s.projectBranch(ctx, projectID, branch)
+	if err != nil {
+		return nil, false, err
+	}
+	d, err := s.store.getUnsaved(ctx, p.ID, p.BranchForRoot(rootID), rootID, path)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	return d, err == nil, err
+}
+
 // DirtyRootDraft is a bounded root-scoped projection of one dirty editor buffer.
 type DirtyRootDraft struct {
 	Path  string

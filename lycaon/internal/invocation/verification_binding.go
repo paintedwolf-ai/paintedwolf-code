@@ -266,7 +266,7 @@ func (s *VerificationBindingStore) ListCheckRuns(ctx context.Context, rootSessio
 		return nil, nil, nil
 	}
 	var runs []VerificationRun
-	err = db.InTx(ctx, s.database, &sql.TxOptions{ReadOnly: true}, nil, func(_ *db.Queries, tx *sql.Tx) error {
+	err = db.InTx(ctx, s.database, nil, &sql.TxOptions{ReadOnly: true}, func(_ *db.Queries, tx *sql.Tx) error {
 		runs, err = VerificationRuns(ctx, tx, rootSessionID)
 		return err
 	})

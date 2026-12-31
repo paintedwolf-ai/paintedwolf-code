@@ -223,6 +223,44 @@ func TestRecordsTransactionFollowsItsProjectCommit(t *testing.T) {
 	}
 }
 
+// While nobody knows whether a commit's record was kept, its connection takes no
+// write by any way in.
+func TestAnUnknownRecordCommitEndsItsConnection(t *testing.T) {
+	h := newRecordsHost(t)
+	_, _, err := h.run("table", recordcommitstest.Relations(), mainPath, "CREATE TABLE kept(n)")
+	testutil.FailErr(t, "project table", err)
+	records := h.requests(recordcommitstest.Relations()).Begin("call")
+	conn, err := OpenSession(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h.testHost, OperationID: "unknown", Records: records}, false)
+	testutil.FailErr(t, "open session", err)
+	many, err := conn.OpenMany("INSERT INTO main.kept VALUES (2)")
+	testutil.FailErr(t, "open executemany", err)
+	for _, sql := range []string{
+		"ATTACH '" + recordsPath + "' AS records", "BEGIN", "INSERT INTO main.kept VALUES (1)",
+		"INSERT INTO records.shared_findings(summary, body) VALUES ('s', 'b')",
+	} {
+		_, err := executeAll(conn, sql)
+		testutil.FailErr(t, sql, err)
+	}
+	h.bench.Faults.Arm(2, recordcommitstest.LoseAnswerAndRead)
+	if _, err := executeAll(conn, "COMMIT"); Kind(err) != Uncertain {
+		t.Fatalf("commit without an answer: %v", err)
+	}
+	for way, enter := range map[string]func() error{
+		"begin":            func() error { return conn.Begin("") },
+		"implicit begin":   func() error { return conn.BeginImplicitMode("INSERT INTO main.kept VALUES (3)", "") },
+		"executemany":      func() error { _, err := conn.OpenMany("INSERT INTO main.kept VALUES (3)"); return err },
+		"executemany step": func() error { _, err := many.Step(Parameters{}); return err },
+	} {
+		if err := enter(); Kind(err) != Uncertain {
+			t.Errorf("%s: %v, want %s", way, err, Uncertain)
+		}
+	}
+	_ = conn.Close()
+	if _, out, err := h.run("read", recordcommitstest.Relations(), "-readonly", mainPath, "SELECT count(*) FROM kept"); err != nil || out != "1" {
+		t.Fatalf("kept %q rows, %v", out, err)
+	}
+}
+
 func TestRecordsTransactionShellRunAutocommitAndAttachedRecords(t *testing.T) {
 	h := newRecordsHost(t)
 	relations := recordcommitstest.Relations()

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/progress"
@@ -59,6 +60,9 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
 		Applied: func(record recordcommits.Record) { notePlanProgress(tc.Effects.Out, record) },
+		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
+			attachOutcomeNotices(tc, res)
+		},
 	}
 	return host
 }
@@ -85,6 +89,24 @@ func notePlanProgress(out *tools.ToolInvocationOut, record recordcommits.Record)
 		advanced := true
 		out.Facts.WorkflowAdvanced = &advanced
 	}
+}
+
+// attachOutcomeNotices records declared relation outcome notices collected at
+// the end of a writing call onto the tool result's structured facts.
+func attachOutcomeNotices(tc tools.ToolContext, res recordcommits.CallOutcomeNoticesResult) {
+	if tc.Effects.Out == nil || res.State == recordcommits.OutcomeNoticesNone {
+		return
+	}
+	notices := make([]guidance.RecordOutcomeNotice, len(res.Notices))
+	for i, n := range res.Notices {
+		notices[i] = guidance.RecordOutcomeNotice{Relation: n.Relation, RowID: n.RowID, Outcome: n.Outcome}
+	}
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithRecordOutcomeNotices(notices...)
+		if res.State == recordcommits.OutcomeNoticesUnknown {
+			out.Facts = out.Facts.WithRecordOutcomesUnknown(res.UnknownRelations...)
+		}
+	})
 }
 
 // writeMode is the mode for record writes. A read scope is about files. A worker
@@ -177,7 +199,7 @@ func (c *recordCommit) actsOf(requests []recordrelations.WriteRequest) error {
 		}
 		tc := requestContext(c.tc, tool)
 		c.acts = append(c.acts, &policyAct{
-			tool: tool, profileID: tc.ProfileID(), args: args, tc: &tc,
+			recordOperation: request.Operation, tool: tool, profileID: tc.ProfileID(), args: args, tc: &tc,
 			refused: func(err error) error { return refusedRequest(request, err) },
 			source:  func() tools.InvocationSource { return c.tc.Source },
 		})

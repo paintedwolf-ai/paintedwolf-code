@@ -17678,10 +17678,6 @@ components:
         workers_omitted:
           type: integer
           minimum: 0
-        promote_paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromoteJobPathStatus'
         overlay_merge_plan:
           x-go-pointer: true
           $ref: '#/components/schemas/OverlayMergePlan'
@@ -17822,7 +17818,7 @@ components:
           type: array
           items:
             type: string
-          description: Repo-relative paths the worker's live round holds with handoff_reserve.
+          description: Repo-relative paths held in path_reservations by the worker's live round.
     RepoBrief:
       x-go-generate: true
       x-go-field-order:
@@ -29295,19 +29291,6 @@ components:
         - conflict
         - applied
         - dropped
-    WorkerPromoteOrderKind:
-      type: string
-      description: |
-        How a clean overlay path relates to pending sibling overlays on shared
-        files. independent — 3-way clean; sibling order does not change outcome.
-        sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
-        clean_if_first — clean now but conflicts if listed siblings land first.
-        clean_after — not clean now; becomes clean after listed siblings promote.
-      enum:
-        - independent
-        - sequential
-        - clean_if_first
-        - clean_after
     WorkerPromoteConflictTier:
       type: string
       description: |
@@ -29423,7 +29406,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerMergeHunk'
-        overlap_worker_ids:
+        overlap_overlay_ids:
           type: array
           items:
             type: string
@@ -29516,23 +29499,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/WorkerPromotePathStatus'
-        siblings_unread:
-          $ref: '#/components/schemas/WorkerSiblingsUnread'
+        unknown_overlap:
+          $ref: '#/components/schemas/WorkerUnknownOverlap'
           x-go-pointer: true
-          description: Present when ordering advice is incomplete. Promote sequentially.
         overlap_overlay_ids:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before these changes are clean.
-          type: array
-          items:
-            type: string
-        blocked_by:
-          description: Handles of results these changes must land before.
           type: array
           items:
             type: string
@@ -29608,36 +29578,14 @@ components:
         hunk_count:
           type: integer
           minimum: 0
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before this path is clean.
+        overlap_overlay_ids:
+          x-go-name: OverlapOverlayIDs
+          description: Handles of pending results that also change this path or a containing or contained entry.
           type: array
           items:
             type: string
-        blocked_by:
-          description: Handles of results this path must land before.
-          type: array
-          items:
-            type: string
-        promote_order_note:
-          type: string
         conflict_tier:
           $ref: '#/components/schemas/WorkerPromoteConflictTier'
-    WorkerPromoteJobPathStatus:
-      x-go-generate: true
-      type: object
-      required:
-        - worker_id
-      additionalProperties: false
-      properties:
-        worker_id:
-          type: string
-          format: uuid
-        paths:
-          type: array
-          items:
-            $ref: '#/components/schemas/WorkerPromotePathStatus'
     WorkerTask:
       type: object
       required:
@@ -32801,6 +32749,66 @@ components:
       enum:
         - active
         - done
+    SourceWindowCoverage:
+      type: string
+      enum:
+        - complete
+        - partial
+        - not_observed
+    SourceWindowGapReason:
+      type: string
+      enum:
+        - unconfined
+        - baseline_incomplete
+        - canceled
+        - io_error
+        - settlement_failed
+        - time_budget
+        - shared_temp
+    SourceWindowBoundaryReason:
+      type: string
+      enum:
+        - scope
+        - directory_cap
+        - subtree_cap
+        - walk_budget
+        - unreadable
+    SourceWindowBoundary:
+      x-go-generate: true
+      type: object
+      required:
+        - path
+        - reason
+      additionalProperties: false
+      description: One folder a partial observation did not enter.
+      properties:
+        path:
+          type: string
+          description: Slash-separated, relative to the covered folder; "." is the folder itself.
+        reason:
+          $ref: '#/components/schemas/SourceWindowBoundaryReason'
+    CommandFolderCoverage:
+      x-go-generate: true
+      type: object
+      required:
+        - folder
+        - coverage
+      additionalProperties: false
+      properties:
+        folder:
+          type: string
+          description: The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project.
+        coverage:
+          $ref: '#/components/schemas/SourceWindowCoverage'
+        reason:
+          $ref: '#/components/schemas/SourceWindowGapReason'
+        boundaries:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceWindowBoundary'
+        omitted_boundaries:
+          type: integer
+          minimum: 0
     CommandActivityStep:
       x-go-generate: true
       type: object
@@ -32919,66 +32927,6 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/RedactedSpan'
-    SourceWindowCoverage:
-      type: string
-      enum:
-        - complete
-        - partial
-        - not_observed
-    SourceWindowGapReason:
-      type: string
-      enum:
-        - unconfined
-        - baseline_incomplete
-        - canceled
-        - io_error
-        - settlement_failed
-        - time_budget
-        - shared_temp
-    SourceWindowBoundaryReason:
-      type: string
-      enum:
-        - scope
-        - directory_cap
-        - subtree_cap
-        - walk_budget
-        - unreadable
-    SourceWindowBoundary:
-      x-go-generate: true
-      type: object
-      required:
-        - path
-        - reason
-      additionalProperties: false
-      description: One folder a partial observation did not enter.
-      properties:
-        path:
-          type: string
-          description: Slash-separated, relative to the covered folder; "." is the folder itself.
-        reason:
-          $ref: '#/components/schemas/SourceWindowBoundaryReason'
-    CommandFolderCoverage:
-      x-go-generate: true
-      type: object
-      required:
-        - folder
-        - coverage
-      additionalProperties: false
-      properties:
-        folder:
-          type: string
-          description: The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project.
-        coverage:
-          $ref: '#/components/schemas/SourceWindowCoverage'
-        reason:
-          $ref: '#/components/schemas/SourceWindowGapReason'
-        boundaries:
-          type: array
-          items:
-            $ref: '#/components/schemas/SourceWindowBoundary'
-        omitted_boundaries:
-          type: integer
-          minimum: 0
     ChatContentRow:
       x-go-generate: true
       type: object
@@ -33091,6 +33039,10 @@ components:
           description: Executions reporting failure, refusal or interruption, independent of the enclosing outcome.
         waiting_count:
           type: integer
+        found:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ActionFact'
+          description: What one complete read of records found. Absent when the read was partial or repeated.
         uncertain_effects:
           type: integer
         completed_effects:
@@ -37066,6 +37018,87 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CommandExecutionTransportAttempt'
+    CommandRelationGap:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - relation
+        - reason
+      properties:
+        relation:
+          type: string
+        reason:
+          type: string
+        count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: How much is missing; absent when the source does not know.
+    CommandDatabaseStatement:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - index
+        - rows
+      properties:
+        index:
+          type: integer
+          minimum: 1
+        relations:
+          type: array
+          description: Host record relations the statement read, in name order.
+          items:
+            type: string
+        other_tables:
+          type: boolean
+          description: The statement also read a table that is not a record relation.
+        reshaped:
+          type: boolean
+          description: The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join.
+        limited:
+          type: boolean
+          description: The query has a LIMIT on the rows it delivers.
+        uncredited:
+          type: array
+          description: Relations that can be cited but whose rows earned no credit here.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        missing:
+          type: array
+          description: Evidence the statement could not read. Its rows are then not all there are.
+          items:
+            $ref: '#/components/schemas/CommandRelationGap'
+        output_cut:
+          type: boolean
+          description: The output limit left out rows.
+        rows:
+          type: integer
+          minimum: 0
+          description: Rows delivered.
+        totals:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+          description: Sums of a counting relation by its level. Absent unless every row counts its whole scope.
+    CommandDatabaseReads:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      description: What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed.
+      required:
+        - statements
+      properties:
+        statements:
+          type: array
+          items:
+            $ref: '#/components/schemas/CommandDatabaseStatement'
+        omitted:
+          type: integer
+          minimum: 0
+          description: Later statements left out at the receipt's size ceiling.
     CommandExecutionReceipt:
       x-go-generate: true
       type: object
@@ -37203,6 +37236,9 @@ components:
         transport:
           x-go-pointer: true
           $ref: '#/components/schemas/CommandExecutionTransport'
+        database_reads:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CommandDatabaseReads'
     InvocationProgramNodeState:
       type: string
       description: Whether a command program came to a statement, including one it was then refused.
@@ -37292,7 +37328,7 @@ components:
           minimum: 0
         text:
           type: string
-          description: One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node.
+          description: One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range.
     CommandReceiptDocumentPage:
       x-go-generate: true
       type: object
@@ -44558,55 +44594,21 @@ components:
           type: array
           items:
             type: string
-        clean_paths:
-          type: array
-          items:
-            type: string
-        conflict_paths:
-          type: array
-          items:
-            type: string
-        promote_order:
-          $ref: '#/components/schemas/WorkerPromoteOrderKind'
-        promote_after:
-          description: Handles of results that must land before this one is clean.
-          type: array
-          items:
-            type: string
-            format: uuid
-        blocked_by:
-          description: Handles of results this one must land before.
-          type: array
-          items:
-            type: string
-            format: uuid
-        preview_stale:
-          type: boolean
-        files_unread:
-          description: True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence.
-          type: boolean
     OverlayMergePlan:
       x-go-generate: true
       type: object
-      required:
-        - pending_count
       additionalProperties: false
       properties:
+        unreadable:
+          type: string
+          description: Reason the pending results are unavailable. No counts or paths accompany it.
         pending_count:
           type: integer
           minimum: 0
-        promote_sequence:
-          description: Result handles in landing order.
-          type: array
-          items:
-            type: string
         shared_paths:
           type: array
           items:
             $ref: '#/components/schemas/OverlayMergeSharedPath'
-        overlaps_unknown:
-          description: True when one or more entries have unread files, so overlaps with them are unknown.
-          type: boolean
         entries:
           type: array
           items:
@@ -50783,21 +50785,24 @@ components:
                 type: string
               why:
                 type: string
-    WorkerSiblingsUnread:
-      x-go-generate: true
+    WorkerUnknownOverlap:
       type: object
+      x-go-generate: true
       additionalProperties: false
-      description: Pending results whose changes or handles could not be read for ordering.
+      description: Pending results whose changes or handles could not be determined.
       properties:
-        results:
-          type: array
-          description: Known result handles with incomplete information.
-          items:
-            type: string
-        omitted:
-          type: integer
-          minimum: 0
-          description: Number left unnamed, including results whose handles could not be read.
         list_unread:
           type: boolean
-          description: True when the pending list itself was unavailable. No count is given.
+          description: The pending results could not be listed. No count is available.
+        workers:
+          type: array
+          items:
+            type: string
+        workers_omitted:
+          type: integer
+          minimum: 0
+          description: Worker names in the full result that were left out of this summary.
+        unnamed_count:
+          type: integer
+          minimum: 0
+          description: Results without an available name or handle.
