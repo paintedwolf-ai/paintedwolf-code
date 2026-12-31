@@ -437,14 +437,14 @@ func resolveWorkerFindingCitationExact(
 			Verdict: evidence.VerdictUnverifiable,
 		}
 	}
-	if strings.TrimSpace(rec.Path) == "" {
+	if rec.PrimaryLedgerPath() == "" {
 		return resolveHandleOnlyCitation(ev, handle, line, excerpt)
 	}
 	res := evidence.Resolve(roots, evidence.Triple{
-		Path: rec.Path, Line: line, Excerpt: excerpt,
+		Path: rec.PrimaryLedgerPath(), Line: line, Excerpt: excerpt,
 	}, ev, handle)
 	if strings.TrimSpace(res.Path) == "" {
-		res.Path = rec.Path
+		res.Path = rec.PrimaryLedgerPath()
 	}
 	return res
 }
@@ -455,13 +455,9 @@ func resolveBareHandleCitation(roots evidence.CitationRoots, ev evidence.Ledger,
 	if !ok {
 		return evidence.Resolution{Handle: handle, Path: path, Verdict: evidence.VerdictUnverifiable}, false
 	}
-	resolvedPath := strings.TrimSpace(rec.Path)
+	resolvedPath := rec.PrimaryLedgerPath()
 	if path != "" {
-		paths := make(map[string][]string)
-		for _, p := range evidence.IndexedPathsForRecord(rec) {
-			paths[p] = []string{handle}
-		}
-		matched := evidence.LedgerPathKey(roots, path, paths)
+		matched := evidence.ObservationPathKey(roots, ev, rec, path)
 		if matched == "" {
 			return evidence.Resolution{Handle: handle, Path: evidence.NormalizeResolvePath(roots, path), Verdict: evidence.VerdictUnverifiable}, false
 		}
@@ -482,8 +478,8 @@ func resolveHandleOnlyCitation(ev evidence.Ledger, handle string, line int, exce
 	}
 	var path string
 	if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-		path = rec.Path
-		out.Path = rec.Path
+		path = rec.PrimaryLedgerPath()
+		out.Path = rec.PrimaryLedgerPath()
 	}
 	if evidence.ExcerptMatchesHandle(ev, handle, path, line, excerpt) {
 		out.Verdict = evidence.VerdictMatched
@@ -508,7 +504,7 @@ func excerptMatchesOtherHandle(ev evidence.Ledger, citedHandle string, line int,
 		}
 		var otherPath string
 		if rec, ok := evidence.ResolveHandle(ev, handle); ok {
-			otherPath = rec.Path
+			otherPath = rec.PrimaryLedgerPath()
 		}
 		if evidence.ExcerptMatchesHandle(ev, handle, otherPath, line, excerpt) {
 			return true
