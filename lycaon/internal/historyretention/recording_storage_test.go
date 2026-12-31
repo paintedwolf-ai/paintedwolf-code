@@ -46,19 +46,29 @@ func TestRecordingUsageCountsStoredBytesAndSharedContentOnce(t *testing.T) {
 	checkLanes := func(recordings, artifacts int64) {
 		t.Helper()
 		testutil.FailErr(t, "measure compressed media lanes", s.refreshUsage(t.Context()))
+		seen := map[api.HistoryStorageLaneId]int{}
 		for _, lane := range s.lanes {
+			if lane.ID != "recordings" && lane.ID != "artifacts" {
+				continue
+			}
+			seen[lane.ID]++
 			want := recordings
 			if lane.ID == "artifacts" {
 				want = artifacts
-			} else if lane.ID != "recordings" {
-				continue
 			}
 			if lane.StoredBytes != want {
 				t.Fatalf("lane %+v want stored %d", lane, want)
 			}
-			if want > 0 && lane.LogicalBytes != int64(len(raw)) {
-				t.Fatalf("lane lost original media size: %+v", lane)
+			wantLogical := int64(0)
+			if want > 0 {
+				wantLogical = int64(len(raw))
 			}
+			if lane.LogicalBytes != wantLogical {
+				t.Fatalf("lane %+v want logical %d", lane, wantLogical)
+			}
+		}
+		if seen["recordings"] != 1 || seen["artifacts"] != 1 {
+			t.Fatalf("expected recordings and artifacts lanes exactly once, got counts %v", seen)
 		}
 	}
 	checkLanes(info.Size(), 0)
@@ -71,6 +81,9 @@ func TestRecordingUsageCountsStoredBytesAndSharedContentOnce(t *testing.T) {
 	checkLanes(0, info.Size())
 	candidates, err := listCandidates(t.Context(), s.Database, "recordings", "", "2100-01-01T00:00:00Z", "", "")
 	testutil.FailErr(t, "inspect shared recording protection", err)
+	if len(candidates) != 2 {
+		t.Fatalf("shared recording candidates = %d, want 2 automatic owners", len(candidates))
+	}
 	for _, candidate := range candidates {
 		if candidate.ReclaimableBytes != 0 {
 			t.Fatalf("shared user artifact counted reclaimable: %+v", candidate)
