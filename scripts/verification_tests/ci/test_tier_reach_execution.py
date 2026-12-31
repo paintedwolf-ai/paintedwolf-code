@@ -321,7 +321,7 @@ class TierReachTests(unittest.TestCase):
             ("pkg_test.go", 'runtime.GOARCH == "arm64"', {}, False),
             ("pkg_test.go", 'runtime.GOOS != "darwin" && !testing.Short()', {}, True),
             ("pkg_test.go", 'gate.EnvRequired == "EXAMPLE_REQUIRED"', {}, True),
-            ("pkg_test.go", 'os.Getenv(envFixture) == ""', {}, True),
+            ("pkg_test.go", 'os.Getenv(envFixture) == ""', {}, None),
             ("pkg_test.go", 'os.Getenv("UNSET_VALUE") == "1"', {}, None),
             ("gate.go", 'strings.ToLower(os.Getenv("EXAMPLE_GATE")) == "yes"', {}, True),
             ("gate.go", 'required() || false', {}, True),
@@ -529,6 +529,50 @@ class TierReachTests(unittest.TestCase):
         self.assertIn("TestNestedGate/outer/inner", found)
         reached = tier_reach.unreached(index, [run("open", environment={"OUTER_GATE": "1"})], set(), set())
         self.assertEqual([f for f in reached if f.startswith("sub/nested_test.go:")], [])
+
+    def test_a_variable_given_to_a_started_test_process_decides_nothing(self):
+        (self.root / "sub" / "restart_test.go").write_text(textwrap.dedent("""
+            package sub
+
+            import (
+            	"os"
+            	"os/exec"
+            	"testing"
+            )
+
+            const reportEnv = "EXAMPLE_REPORT"
+
+            func startCell(t *testing.T, only string) {
+            	cmd := exec.Command(os.Args[0], "-test.run="+only)
+            	cmd.Env = append(os.Environ(), reportEnv+"="+t.TempDir(), "EXAMPLE_CELL=1")
+            	_ = cmd.Run()
+            }
+
+            func startOther() {
+            	cmd := exec.Command("other-program")
+            	cmd.Env = append(os.Environ(), "EXAMPLE_OTHER=1")
+            	_ = cmd.Run()
+            }
+
+            func TestRestartsItself(t *testing.T) {
+            	if report := os.Getenv(reportEnv); report != "" {
+            		t.Run("report", func(t *testing.T) {})
+            	}
+            	if _, cell := os.LookupEnv("EXAMPLE_CELL"); cell {
+            		t.Run("cell", func(t *testing.T) {})
+            	}
+            	if os.Getenv("EXAMPLE_OTHER") != "" {
+            		t.Run("other program", func(t *testing.T) {})
+            	}
+            	if os.Getenv("EXAMPLE_NOBODY") != "" {
+            		t.Run("nobody", func(t *testing.T) {})
+            	}
+            	startCell(t, "^"+t.Name()+"$")
+            }
+            """).lstrip())
+        found = tier_reach.unreached(Index(self.root, MODULE), [run("plain")], set(), set())
+        self.assertEqual({f.split(":", 2)[1] for f in found if f.startswith("sub/restart_test.go")},
+                         {"TestRestartsItself/other program", "TestRestartsItself/nobody"})
 
     def test_unnamed_testing_parameter_is_recognized_as_a_go_test(self):
         from ci_policy.tier_reach.source import test_kind
