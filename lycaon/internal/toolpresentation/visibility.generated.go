@@ -19,7 +19,6 @@ const (
 	RoleEndpoint      = "endpoint"
 	RoleInspection    = "inspection"
 	RoleProcess       = "process"
-	RoleAutomatedTest = "automated_test"
 	RoleInterfaceTest = "interface_test"
 	RoleMutation      = "mutation"
 	RoleResearch      = "research"
@@ -27,7 +26,7 @@ const (
 
 // AllRoles lists every declared activity role in tier order.
 func AllRoles() []string {
-	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleAutomatedTest, RoleInterfaceTest, RoleMutation, RoleResearch}
+	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleInterfaceTest, RoleMutation, RoleResearch}
 }
 
 var longRunningSet = map[string]struct{}{
@@ -37,7 +36,6 @@ var longRunningSet = map[string]struct{}{
 	"summarize":       {},
 	"survey_repo":     {},
 	"task":            {},
-	"verify":          {},
 	"wait":            {},
 }
 
@@ -156,7 +154,6 @@ var activityRoles = map[string]string{
 	"terminal_send":                  "command",
 	"terminal_snapshot":              "command",
 	"update_progress":                "coordination",
-	"verify":                         "automated_test",
 	"view_image":                     "inspection",
 	"view_video":                     "inspection",
 	"wait":                           "coordination",
@@ -179,6 +176,128 @@ var activityRoles = map[string]string{
 // Role is the activity role a tool declares, or empty.
 func Role(name string) string {
 	return activityRoles[strings.ToLower(strings.TrimSpace(name))]
+}
+
+var activityHeadlines = map[string]string{
+	"answer_decision":                "resolving decisions",
+	"ask_user":                       "coordinating",
+	"capture_page":                   "testing the interface",
+	"chmod":                          "managing files",
+	"chown":                          "managing files",
+	"code_rewrite":                   "editing files",
+	"command":                        "running commands",
+	"command_output":                 "running commands",
+	"complete_leg":                   "delegating work",
+	"copy":                           "managing files",
+	"delete":                         "managing files",
+	"diff":                           "comparing changes",
+	"edit":                           "editing files",
+	"extract_archive":                "archiving files",
+	"fanout_plan":                    "delegating work",
+	"fetch_url":                      "researching",
+	"find":                           "searching codebase",
+	"git_blame":                      "inspecting Git",
+	"git_branches":                   "inspecting Git",
+	"git_checkout":                   "managing Git branches",
+	"git_commit":                     "recording Git changes",
+	"git_compare":                    "inspecting Git",
+	"git_diff":                       "inspecting Git",
+	"git_log":                        "inspecting Git",
+	"git_merge":                      "managing Git branches",
+	"git_ref":                        "inspecting Git",
+	"git_restore":                    "managing Git branches",
+	"git_show":                       "inspecting Git",
+	"git_stash":                      "managing Git branches",
+	"git_stash_list":                 "inspecting Git",
+	"git_status":                     "inspecting Git",
+	"grep":                           "searching codebase",
+	"handoff_release":                "coordinating",
+	"handoff_release_all":            "coordinating",
+	"handoff_reserve":                "coordinating",
+	"held_result":                    "reading files",
+	"held_stop":                      "reading files",
+	"http_request":                   "connecting to services",
+	"instruct_worker":                "directing workers",
+	"jq":                             "searching codebase",
+	"jq_edit":                        "editing files",
+	"list_dir":                       "searching codebase",
+	"measure_page":                   "testing the interface",
+	"message_coordinator":            "messaging the coordinator",
+	"mkdir":                          "managing files",
+	"move":                           "managing files",
+	"pack_board":                     "coordinating",
+	"page_act":                       "testing the interface",
+	"page_close":                     "testing the interface",
+	"page_open":                      "testing the interface",
+	"page_snapshot":                  "testing the interface",
+	"parse_evaluation":               "analyzing output",
+	"parse_extract_json":             "searching codebase",
+	"parse_validate":                 "checking work",
+	"plan_from_blueprint":            "delegating work",
+	"preview_overlay":                "comparing changes",
+	"process_list":                   "inspecting processes",
+	"process_signal":                 "signaling processes",
+	"promote_overlay":                "landing worker changes",
+	"python":                         "running Python",
+	"read":                           "reading files",
+	"read_findings":                  "coordinating",
+	"read_review":                    "recording review",
+	"recall":                         "recalling context",
+	"record_finding":                 "recording review",
+	"reject_overlay":                 "landing worker changes",
+	"render_view":                    "creating visuals",
+	"replace_lines":                  "editing files",
+	"request_decision":               "resolving decisions",
+	"request_tools":                  "coordinating",
+	"restore_version":                "managing files",
+	"scan_compare":                   "scanning security",
+	"scan_list":                      "scanning security",
+	"scan_pack":                      "scanning security",
+	"scan_query":                     "scanning security",
+	"scan_summary":                   "scanning security",
+	"secret_generate":                "configuring credentials",
+	"secret_list":                    "configuring credentials",
+	"secret_revoke":                  "configuring credentials",
+	"shelve_overlay":                 "managing worker changes",
+	"skills_read":                    "coordinating",
+	"source_history":                 "inspecting Git",
+	"stat":                           "checking file metadata",
+	"state_close":                    "managing workflow",
+	"state_query":                    "managing workflow",
+	"state_start":                    "coordinating",
+	"submit_verdict":                 "recording review",
+	"summarize":                      "summarizing source",
+	"surface_note":                   "coordinating",
+	"survey_repo":                    "mapping codebase",
+	"task":                           "delegating work",
+	"terminal_close":                 "running commands",
+	"terminal_open":                  "running commands",
+	"terminal_read":                  "running commands",
+	"terminal_send":                  "running commands",
+	"terminal_snapshot":              "running commands",
+	"update_progress":                "coordinating",
+	"view_image":                     "viewing images",
+	"view_video":                     "viewing videos",
+	"wait":                           "waiting",
+	"watch":                          "setting watches",
+	"watch_control":                  "managing watches",
+	"wc":                             "checking file metadata",
+	"web_search":                     "researching",
+	"worker_cancel":                  "directing workers",
+	"worker_history":                 "reviewing workers",
+	"workflow_advance":               "managing workflow",
+	"workflow_catalog_summaries":     "managing workflow",
+	"workflow_compose":               "managing workflow",
+	"workflow_compose_from_template": "managing workflow",
+	"workflow_persist":               "managing workflow",
+	"workflow_transition":            "managing workflow",
+	"workflow_user_feedback":         "coordinating",
+	"write":                          "editing files",
+}
+
+// Headline is the activity headline a tool declares, or empty.
+func Headline(name string) string {
+	return activityHeadlines[strings.ToLower(strings.TrimSpace(name))]
 }
 
 var actionLabels = map[string]string{
@@ -279,7 +398,6 @@ var actionLabels = map[string]string{
 	"terminal_send":                  "Terminal session",
 	"terminal_snapshot":              "Terminal session",
 	"update_progress":                "Update progress",
-	"verify":                         "Run checks",
 	"view_image":                     "View image",
 	"view_video":                     "View video",
 	"wait":                           "Wait",
@@ -438,7 +556,6 @@ var titleKeys = map[string][]string{
 	"terminal_send":                  {},
 	"terminal_snapshot":              {"caption"},
 	"update_progress":                {"replace", "add", "update", "remove", "acknowledge_results"},
-	"verify":                         {"command"},
 	"view_image":                     {"path"},
 	"view_video":                     {"path"},
 	"wait":                           {"reason"},
@@ -490,6 +607,7 @@ var retiredPresentedAs = map[string]string{
 	"plan_append_review_evidence": "submit_verdict",
 	"request_budget":              "complete_leg",
 	"state_update":                "workflow_advance",
+	"verify":                      "command",
 }
 
 var actionNouns = map[string]string{
@@ -541,7 +659,6 @@ var actionNouns = map[string]string{
 	"terminal_read":       "command",
 	"terminal_send":       "command",
 	"terminal_snapshot":   "command",
-	"verify":              "command",
 	"view_image":          "path",
 	"view_video":          "path",
 	"wc":                  "path",

@@ -33,6 +33,9 @@ func (m *Service) SetCalls(cm call.CallManager) {
 // ErrTaskUnavailable stops a worker whose confinement could not be established.
 var ErrTaskUnavailable = errors.New("worker task unavailable")
 
+// ErrTaskUnread marks a transient task lookup failure that another attempt can retry.
+var ErrTaskUnread = errors.New("worker task could not be read")
+
 // heldReviewAssignments lists the review assignments of one worker job.
 func (m *Service) heldReviewAssignments(ctx context.Context, jobID string) (map[string]bool, error) {
 	if m.reviewAssignments == nil {
@@ -82,7 +85,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	}
 	task, found, err := m.tasks.ReadTask(ctx, jobID)
 	if err != nil {
-		return tctx, fmt.Errorf("read worker task: %w", err)
+		return tctx, fmt.Errorf("%w: %w", ErrTaskUnread, err)
 	}
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)

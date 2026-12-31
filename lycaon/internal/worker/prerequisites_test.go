@@ -506,13 +506,14 @@ func TestShelvedResultNotifiesOnceAndLandingReleasesDependent(t *testing.T) {
 			rows, err := queries.ListBlockedWorkerPrerequisites(ctx)
 			out := make([]BlockedPrerequisite, 0, len(rows))
 			for _, r := range rows {
-				out = append(out, BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, Reason: r.Reason})
+				out = append(out, BlockedPrerequisite{ConsumerJobID: r.ConsumerID, ProducerJobID: r.ProducerJobID, BlockingJobID: r.BlockingJobID, Reason: r.Reason})
 			}
 			return out, err
 		},
 		Jobs: svc.Tasks,
-		Notify: func(_ context.Context, _, consumer, _, reason string) {
+		Notify: func(_ context.Context, _, consumer, _, _, reason string) error {
 			notices = append(notices, consumer+":"+reason)
+			return nil
 		},
 	}
 	bp.Check(t.Context())

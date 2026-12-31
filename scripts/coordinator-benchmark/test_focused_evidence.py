@@ -222,7 +222,7 @@ class FocusedEvidenceControls(EvidenceCase):
         case = {'session_id': 'root', 'preparation': {
             'session_id': 'root', 'operation_id': str(operation),
             'entry_at': '2026-10-13T21:00:00Z', 'tool_call_ids': [call]}}
-        spec = {'prelude': [{'id': 'baseline-verification', 'tool': 'verify',
+        spec = {'prelude': [{'id': 'baseline-verification', 'tool': 'command',
                              'outcome': 'completed', 'json': {'outcome': 'passed'}}]}
         self.assertEqual(preparation_checks(self.root, case, spec), [])
 

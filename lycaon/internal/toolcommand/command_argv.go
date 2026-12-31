@@ -26,8 +26,6 @@ func ArgvShapeObservation(toolName string, err error) *toolrejection.ToolReject 
 		switch toolName {
 		case toolcontract.ToolCommand:
 			return toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"tool": toolName})
-		case toolcontract.ToolVerify:
-			return &toolrejection.ToolReject{Code: policycode.VerifyCommandUndeclared, Data: map[string]any{"tool": toolName}}
 		}
 	case errors.Is(err, commandsurface.ErrArgvConflict):
 		if toolcontract.IsClass(toolName, toolcontract.ClassProgramExecution) {

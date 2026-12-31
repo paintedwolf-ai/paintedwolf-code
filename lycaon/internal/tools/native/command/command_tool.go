@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	terminaltool "github.com/lycaon/lycaon/internal/tools/native/terminal"
-	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -53,13 +52,9 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 		}
 		tctx.Source.ReadOnly = true
 	}
-	if _, _, err := objective.ValidateCommandArgs(args); err != nil {
-		return "", err
-	}
-	tctx.Execution.VerificationCheck = VerificationRequested(args)
 	if t.DeclaredCommand != nil {
 		declared := t.DeclaredCommand(tctx.ActiveRootPath())
-		tctx.Execution.VerificationCheck = tctx.Execution.VerificationCheck || (strings.TrimSpace(declared) != "" && commandsurface.SameCommandLine(CanonicalCommandKey(tctx, args), declared))
+		tctx.Execution.VerificationCheck = strings.TrimSpace(declared) != "" && commandsurface.SameCommandLine(CanonicalCommandKey(tctx, args), declared)
 	}
 	if t.Runner == nil {
 		return "", fmt.Errorf("command runner not configured")
@@ -213,6 +208,7 @@ func EncodeCommandRunning(tctx tools.ToolContext, outcome RunOutcome, budget tim
 			MediatedNetwork:        outcome.Network,
 			RemotePackageExecution: report.RemotePackageExecution,
 			Running:                true,
+			RunningHandle:          outcome.Handle,
 			Refusals:               outcome.Refusals,
 		})
 		report.BoundaryRefusal = string(stamped.Attribution)
@@ -235,12 +231,6 @@ func EncodeCommandRunning(tctx tools.ToolContext, outcome RunOutcome, budget tim
 		return "", fmt.Errorf("command running encode: %w", err)
 	}
 	return string(out), nil
-}
-
-// VerificationRequested reports whether verification check mode was passed in args.
-func VerificationRequested(args map[string]any) bool {
-	requested, _ := args["verification"].(bool)
-	return requested
 }
 
 // VerdictFor maps execution termination to verification outcome.

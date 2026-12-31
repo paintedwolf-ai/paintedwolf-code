@@ -221,10 +221,6 @@ host_facts:
    type: bool
  - name: paintedwolf.path_is_worker_branch
    type: bool
- - name: paintedwolf.verify_has_command
-   type: bool
- - name: paintedwolf.verify_declared
-   type: bool
  - name: paintedwolf.pending_user_input
    type: bool
  - name: paintedwolf.stub_valid
@@ -241,6 +237,9 @@ host_facts:
  - name: paintedwolf.confine_applied
    type: bool
    observation: True when this invocation ran under an applied confine boundary.
+ - name: paintedwolf.check_unverifiable
+   type: bool
+   observation: True when this invocation ran a check that settled without a verdict.
  - name: paintedwolf.network_mode
    type: string
    observation: Closed egress mode the boundary applied (deny, proxy_only, direct_ip); empty when the boundary did not apply.
@@ -2542,9 +2541,6 @@ host_facts:
  - name: paintedwolf.project_dir
    type: string
    diagnostic: true
- - name: paintedwolf.promote_order
-   type: string
-   diagnostic: true
  - name: paintedwolf.provider
    type: string
    diagnostic: true
@@ -2872,7 +2868,7 @@ host_facts:
    observation: Last 1-based line number of the matched run in the candidate file at coordinator.post_turn; 0 when none matches.
  - name: paintedwolf.retired_word
    type: string
-   observation: Retired unquoted @scratch command word as written in command, verify, or terminal_open source.
+   observation: Retired unquoted @scratch command word as written in command or terminal_open source.
    diagnostic: true
  - name: paintedwolf.successor_word
    type: string

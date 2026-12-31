@@ -190,10 +190,11 @@ func observeBackgroundOutput(
 		settledProcesses = 0
 	}
 	if confinement.Boundary.Applied {
-		stamped := confine.StampRefusal(
-			"command_output", tctx.Identity.SessionID, confinement.Boundary,
-			confinement.RefusalContext(out.Running, terminationReason, settledProcesses),
-		)
+		observed := confinement.RefusalContext(out.Running, terminationReason, settledProcesses)
+		if out.Running {
+			observed.RunningHandle = out.Handle
+		}
+		stamped := confine.StampRefusal("command_output", tctx.Identity.SessionID, confinement.Boundary, observed)
 		stamped.Observation = confinement.MergedObservation(stamped.Observation)
 		if !out.Running {
 			settledProcesses = stamped.Observation.SettledProcesses

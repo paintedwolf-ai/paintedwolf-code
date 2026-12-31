@@ -22,77 +22,95 @@ type SettledCheckpoint func(checkpointID string) bool
 // branch holds cannot be checked.
 var ErrCheckpointGone = errors.New("a recorded checkpoint is gone")
 
-// BranchOrigin is what a branch's own record says about where it started.
-type BranchOrigin struct {
-	// Chain is the checkpoint it was prepared from and that one's ancestors,
-	// newest first. It is empty for a branch prepared from source.
-	Chain []string
-	// Lost reports a tree that is gone with no checkpoint to rebuild it from. A
-	// mounted tree leaves with its view.
-	Lost bool
-}
+// BranchOrigin describes which stored state the next round can use.
+type BranchOrigin uint8
+
+const (
+	BranchUnknown BranchOrigin = iota
+	BranchPresent
+	BranchRecoverable
+	BranchLost
+)
 
 // ReadBranchOrigin reads a branch's origin from its record.
 func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branchRoot)))
-	if errors.Is(err, os.ErrNotExist) {
-		present, presentErr := BranchTreePresent(branchRoot)
-		if presentErr != nil {
-			return BranchOrigin{}, presentErr
+	root, err := cleanBranchRoot(branchRoot)
+	if err != nil {
+		return BranchUnknown, err
+	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if err != nil {
+		return BranchUnknown, fmt.Errorf("read branch origin: %w", err)
+	}
+	info, err := os.Lstat(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return BranchUnknown, err
+	}
+	if err == nil && !info.IsDir() {
+		return BranchUnknown, fmt.Errorf("%w: unexpected worker folder type at %s", ErrBranchRetained, root)
+	}
+	state := meta.folderState()
+	switch {
+	case state.finished() && err == nil:
+		return BranchPresent, nil
+	case state.finished(), state == folderCleared, disconnectedMount(meta):
+		if meta.LastPublishedCheckpointID != "" {
+			return BranchRecoverable, nil
 		}
-		return BranchOrigin{Lost: !present}, nil
+		return BranchLost, nil
+	default:
+		return BranchUnknown, fmt.Errorf("%w: incomplete worker folder at %s", ErrBranchRetained, root)
 	}
-	if err != nil {
-		return BranchOrigin{}, fmt.Errorf("read branch origin: %w", err)
-	}
-	present, err := BranchTreePresent(branchRoot)
-	if err != nil {
-		return BranchOrigin{}, err
-	}
-	return BranchOrigin{
-		Chain: slices.Clone(meta.ParentCheckpointIDs),
-		Lost:  !present || !meta.folderState().finished(),
-	}, nil
 }
 
 // BranchStartsFrom returns the checkpoints a branch's next publication will
 // build on: the last checkpoint a result holds, else what the branch was
 // prepared from.
 func BranchStartsFrom(branchRoot string, settled SettledCheckpoint) ([]string, error) {
-	origin, err := ReadBranchOrigin(branchRoot)
+	root, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return nil, err
 	}
-	last, err := lastHeldCheckpoint(branchRoot, settled)
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if err != nil {
+		return nil, err
+	}
+	last, err := meta.lastHeldCheckpoint(settled)
 	if err != nil {
 		return nil, fmt.Errorf("read what the workspace holds: %w", err)
 	}
 	if last == "" {
-		return origin.Chain, nil
+		return slices.Clone(meta.ParentCheckpointIDs), nil
 	}
 	return []string{last}, nil
 }
 
-// lastHeldCheckpoint walks back from the last checkpoint published on
-// branchRoot to the first one that settled accepts; a nil settled accepts
-// every one. A checkpoint is asked for by its ID first, because its result
-// stays known when its content is gone.
 func lastHeldCheckpoint(branchRoot string, settled SettledCheckpoint) (string, error) {
 	clean := strings.TrimSpace(branchRoot)
 	if clean == "" {
 		return "", nil
 	}
-	clean = filepath.Clean(clean)
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(clean)))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
+	return meta.lastHeldCheckpoint(settled)
+}
+
+// Check the last publication by ID before opening the manifest.
+// A result may stay known after its checkpoint content is gone.
+func (meta JobMeta) lastHeldCheckpoint(settled SettledCheckpoint) (string, error) {
 	accepts := func(id string) bool { return settled == nil || settled(id) }
 	id, laneID := strings.TrimSpace(meta.LastPublishedCheckpointID), ""
+	seen := make(map[string]bool)
 	for id != "" && !slices.Contains(meta.ReplacedCheckpointIDs, id) {
+		if seen[id] {
+			return "", fmt.Errorf("%w: cycle at checkpoint %s", checkpoint.ErrInvalidManifest, id)
+		}
+		seen[id] = true
 		if laneID == "" && accepts(id) {
 			return id, nil
 		}

@@ -28,7 +28,7 @@ func OverlaySourceProofWithWorkspaces(
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}
-	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, workercompletion.SuggestedPaths(task), current)
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, childMessages, entries, workercompletion.SuggestedPaths(task), current)
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}
@@ -39,6 +39,7 @@ func OverlaySourceProofWithWorkspaces(
 
 // OverlaySourceProofForEntries assesses the same inspected changes as the merge preview.
 func OverlaySourceProofForEntries(
+	ctx context.Context,
 	workspaces *workerworkspace.Service,
 	task *api.WorkerTask,
 	entries []workercompletion.ChangedEntry,
@@ -47,7 +48,7 @@ func OverlaySourceProofForEntries(
 	declaredCommand string,
 	checkpointID string,
 ) (workercompletion.WorkerCompletionProof, error) {
-	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(ctx, childMessages, entries, workercompletion.SuggestedPaths(task), workercompletion.SourceRevision{})
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}

@@ -4,7 +4,7 @@ description: >-
   sandbox, and declaring the resources each run needs.
 slot: execution
 order: 30
-attaches: [command_mutation, verify, terminal_open]
+attaches: [command_mutation, terminal_open]
 modes: [investigate, orchestrate]
 hosts: [coordinator]
 ---

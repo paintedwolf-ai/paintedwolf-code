@@ -13,14 +13,16 @@ import (
 )
 
 type StubDecisionRecorder struct {
-	Request api.WorkerDecisionRequest
-	Calls   int
+	Request    api.WorkerDecisionRequest
+	DecisionID string
+	Calls      int
 }
 
-func (s *StubDecisionRecorder) Put(_ context.Context, req api.WorkerDecisionRequest) error {
+func (s *StubDecisionRecorder) Put(_ context.Context, req api.WorkerDecisionRequest) (api.WorkerDecisionRequest, error) {
 	s.Request = req
+	req.DecisionID = s.DecisionID
 	s.Calls++
-	return nil
+	return req, nil
 }
 
 type StubVisualStore struct {

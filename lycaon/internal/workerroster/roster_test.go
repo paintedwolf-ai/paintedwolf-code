@@ -243,10 +243,10 @@ func TestResultNoticeDescribesTheSettledRound(t *testing.T) {
 
 	notice, _, err := f.source.ResultNotice(t.Context(), "job-f1")
 	testutil.FailErr(t, "result notice", err)
-	if notice == nil || notice["worker"] != "fixer" || notice["result_handle"] != "result-job-f1" || notice["leg_status"] != "complete" {
+	if notice == nil || notice.Worker != "fixer" || notice.ResultHandle != "result-job-f1" || notice.LegStatus != "complete" {
 		t.Fatalf("notice = %+v", notice)
 	}
-	if !slices.Equal(notice["changed"].([]string), []string{"src/enc.go"}) {
+	if !slices.Equal(notice.Changed, []string{"src/enc.go"}) {
 		t.Fatalf("notice paths = %+v", notice)
 	}
 	if got, _, err := f.source.ResultNotice(t.Context(), "job-unknown"); got != nil || err != nil {
@@ -455,10 +455,16 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 	if len(tmplRows) != workerroster.MaxRows || omitted != 50-workerroster.MaxRows {
 		t.Fatalf("template rows=%d omitted=%d", len(tmplRows), omitted)
 	}
-	latestMap, err := f.source.LatestResults(t.Context(), "coord")
-	testutil.FailErr(t, "latest results", err)
-	if latestMap["job-lh-45"].Worker != "long-history" {
-		t.Fatalf("latest results missing long-history: %+v", latestMap)
+	var tasks []api.WorkerTask
+	for _, job := range f.jobs {
+		tasks = append(tasks, *job)
+	}
+	plan, err := f.source.MergePlan(t.Context(), "coord", tasks)
+	testutil.FailErr(t, "open results", err)
+	for _, e := range plan.Entries {
+		if e.Worker == "long-history" {
+			t.Fatalf("no-change history appeared as pending: %+v", e)
+		}
 	}
 }
 

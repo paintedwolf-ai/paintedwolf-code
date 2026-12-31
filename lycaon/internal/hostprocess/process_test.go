@@ -87,7 +87,7 @@ func TestSignalRefusesAProcessTheSessionDidNotStart(t *testing.T) {
 			if err := New().Signal(t.Context(), "task", observed, "KILL"); !errors.Is(err, ErrNotOwned) {
 				t.Fatalf("unowned process signaled: %v", err)
 			}
-			if !IsCurrent(observed) {
+			if current, err := Observe(child.Process.Pid); err != nil || !sameInstance(current, observed) {
 				t.Fatal("the refused signal reached the process")
 			}
 		})

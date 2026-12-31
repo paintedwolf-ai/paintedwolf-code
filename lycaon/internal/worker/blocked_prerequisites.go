@@ -24,13 +24,9 @@ const (
 type BlockedPrerequisite struct {
 	ConsumerJobID string
 	ProducerJobID string
+	// BlockingJobID is the producer's latest round, whose end blocks.
+	BlockingJobID string
 	Reason        string
-}
-
-type blockedNoticeKey struct {
-	consumer string
-	producer string
-	reason   string
 }
 
 // BlockedPrerequisites tells a coordinator, once per active blocked
@@ -42,10 +38,11 @@ type BlockedPrerequisites struct {
 	Jobs interface {
 		ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 	}
-	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, reason string)
+	// Notify records and delivers the notice. One that fails is raised again.
+	Notify func(ctx context.Context, parentID, consumerJobID, producerJobID, blockingJobID, reason string) error
 
 	mu     sync.Mutex
-	raised map[blockedNoticeKey]bool
+	raised map[BlockedPrerequisite]bool
 }
 
 // Check raises a notice for each newly blocked waiting job prerequisite.
@@ -58,30 +55,32 @@ func (b *BlockedPrerequisites) Check(ctx context.Context) {
 		workerPollerLog.Warn("list blocked prerequisites", "error", err)
 		return
 	}
-	active := make(map[blockedNoticeKey]struct{}, len(blocked))
+	active := make(map[BlockedPrerequisite]struct{}, len(blocked))
 	for _, p := range blocked {
-		active[blockedNoticeKey{consumer: p.ConsumerJobID, producer: p.ProducerJobID, reason: p.Reason}] = struct{}{}
+		active[p] = struct{}{}
 	}
 	b.prune(active)
 	for _, p := range blocked {
-		key := blockedNoticeKey{consumer: p.ConsumerJobID, producer: p.ProducerJobID, reason: p.Reason}
-		if !b.first(key) {
+		if !b.first(p) {
 			continue
 		}
 		task, ok, err := b.Jobs.ReadTask(ctx, p.ConsumerJobID)
 		if err != nil {
-			b.forget(key)
+			b.forget(p)
 			workerPollerLog.Warn("read blocked worker job", "job_id", p.ConsumerJobID, "error", err)
 			continue
 		}
 		if !ok || strings.TrimSpace(task.ParentSessionID) == "" {
 			continue
 		}
-		b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.Reason)
+		if err := b.Notify(ctx, task.ParentSessionID, p.ConsumerJobID, p.ProducerJobID, p.BlockingJobID, p.Reason); err != nil {
+			workerPollerLog.Warn("raise blocked prerequisite", "worker_job_id", p.ConsumerJobID, "error", err)
+			b.forget(p)
+		}
 	}
 }
 
-func (b *BlockedPrerequisites) prune(active map[blockedNoticeKey]struct{}) {
+func (b *BlockedPrerequisites) prune(active map[BlockedPrerequisite]struct{}) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for key := range b.raised {
@@ -92,11 +91,11 @@ func (b *BlockedPrerequisites) prune(active map[blockedNoticeKey]struct{}) {
 }
 
 // first reports whether this process has not yet raised the notice for key.
-func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
+func (b *BlockedPrerequisites) first(key BlockedPrerequisite) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.raised == nil {
-		b.raised = map[blockedNoticeKey]bool{}
+		b.raised = map[BlockedPrerequisite]bool{}
 	}
 	if b.raised[key] {
 		return false
@@ -106,7 +105,7 @@ func (b *BlockedPrerequisites) first(key blockedNoticeKey) bool {
 }
 
 // forget lets a later check raise the notice for key.
-func (b *BlockedPrerequisites) forget(key blockedNoticeKey) {
+func (b *BlockedPrerequisites) forget(key BlockedPrerequisite) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.raised, key)

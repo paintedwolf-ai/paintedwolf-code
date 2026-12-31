@@ -585,7 +585,7 @@ func registerCommandToolsWithPython(
 	boundary *sandbox.Boundary,
 	pythonSvc *portablepython.Service,
 	commandTool **command.CommandTool,
-	verifyTool **native.VerifyTool,
+	checkObserver **native.CheckObserver,
 	commandOutputTool **command.CommandOutputTool,
 	pythonRunner **portablePythonRunner,
 ) error {
@@ -605,15 +605,13 @@ func registerCommandToolsWithPython(
 	}
 	pyHandler.programs = programs
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
-	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
+	*checkObserver = &native.CheckObserver{Inputs: native.ExecutionRevisions{Boundary: boundary}}
+	programs.CheckObserver = *checkObserver
 	*commandOutputTool = &command.CommandOutputTool{}
 	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
 	if err := reg.Register("python", pyHandler.Run); err != nil {
-		return err
-	}
-	if err := reg.Register("verify", (*verifyTool).Run); err != nil {
 		return err
 	}
 	return reg.Register("command_output", (*commandOutputTool).Run)
