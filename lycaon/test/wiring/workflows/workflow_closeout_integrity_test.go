@@ -124,6 +124,13 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 			}
 
 			// Next user prompt resumes repair at the same phase with the open gates in context.
+			priorMessageIDs := make(map[string]bool, len(messages))
+			for _, msg := range messages {
+				if msg.ID != "" {
+					priorMessageIDs[msg.ID] = true
+				}
+			}
+			reqsBeforeResume := len(h.Recording.AllRequests())
 			beforeResumeCalls := calls.Load()
 			resumeResp, resumeErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Address the open gate requirements.")
 			testutil.FailErr(t, "resume workflow after closeout_blocked", resumeErr)
@@ -133,17 +140,26 @@ func TestWorkflowCloseoutCannotPromiseUncommittedAdvancement(t *testing.T) {
 			if calls.Load() <= beforeResumeCalls {
 				t.Fatal("resumed prompt made no model calls")
 			}
-			resumedMessages, readErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
-			testutil.FailErr(t, "read resumed transcript", readErr)
+			allReqs := h.Recording.AllRequests()
+			if len(allReqs) <= reqsBeforeResume {
+				t.Fatalf("resumed prompt recorded no model requests (before=%d after=%d)", reqsBeforeResume, len(allReqs))
+			}
+			firstResumeReq := allReqs[reqsBeforeResume]
 			var sawOpenGateContext bool
-			for _, msg := range resumedMessages {
+			for _, msg := range firstResumeReq.Messages {
+				if msg.ID != "" && priorMessageIDs[msg.ID] {
+					continue
+				}
+				if msg.Kind == api.MessageKindCloseoutBlocked {
+					continue
+				}
 				if strings.Contains(msg.Content, resp.CloseoutBlocked.OpenGateLeaves[0]) {
 					sawOpenGateContext = true
 					break
 				}
 			}
 			if !sawOpenGateContext {
-				t.Fatalf("resumed turn did not include open gate leaf %q in context", resp.CloseoutBlocked.OpenGateLeaves[0])
+				t.Fatalf("first resumed model request did not include open gate leaf %q in new turn context", resp.CloseoutBlocked.OpenGateLeaves[0])
 			}
 		})
 	}
