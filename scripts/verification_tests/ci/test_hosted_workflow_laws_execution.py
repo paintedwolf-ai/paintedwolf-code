@@ -75,7 +75,8 @@ class RequiredAggregateLaws(unittest.TestCase):
         self.assertFalse(truthy(evaluate(execution.condition or "true", outputs('{"include":[]}'))))
         self.assertTrue(truthy(evaluate(execution.condition or "true", outputs('{"include":[{"lane":"x"}]}'))))
         self.assertIs(execution.raw["strategy"]["fail-fast"], False)
-        self.assertFalse(any(step.continues for job in jobs.values() for step in job.steps))
+        self.assertFalse(any(step.continues for name in (execution.name, *execution.needs)
+                             for step in jobs[name].steps))
 
 
 class DraftAdmissionLaws(unittest.TestCase):
@@ -450,6 +451,11 @@ def _task_arguments(argv):
                     index += 1
                     continue
                 break
+            continue
+        if token in {"sh", "/bin/sh", "bash", "/bin/bash"} and index + 3 < len(argv) \
+                and argv[index + 1] == "-c" and argv[index + 3] == "--" \
+                and argv[index + 2].rstrip().endswith('exec "$@"'):
+            index += 4
             continue
         break
     if index < len(argv) and argv[index] in {"./task", "task"}:

@@ -102,8 +102,6 @@ def parse_coverprofile(path):
     mode = header.group(1)
     blocks = {}
     for line_no, line in enumerate(lines[1:], start=2):
-        if not line.strip():
-            continue
         match = PROFILE_LINE.match(line)
         if not match:
             raise ValueError(f"malformed coverage profile line {line_no} in {profile}: {line!r}")
