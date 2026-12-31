@@ -76,8 +76,8 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			defer func() { <-slots }()
 			defer s.active.Add(-1)
+			defer func() { <-slots }()
 			s.serveConn(ctx, conn)
 		}()
 	}
