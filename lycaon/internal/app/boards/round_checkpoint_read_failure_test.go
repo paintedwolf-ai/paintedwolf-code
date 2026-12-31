@@ -184,7 +184,7 @@ func TestSetRoundCheckpointsReleaseClearsOnlyOwnReader(t *testing.T) {
 	release1()
 	_, _, _, _ = session.OpenTaskCheckpointStore(t.Context(), &api.WorkerTask{
 		ID: "job-check-owner", ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+		WorkspacePath: t.TempDir(), WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	}, "")
 	if firstCalled {
 		t.Fatal("first reader was invoked after replacement")

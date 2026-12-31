@@ -34,7 +34,7 @@ type watchIngressProbe struct {
 func (p watchIngressProbe) register(t *testing.T, cond awaitstore.Condition, auth watch.Authority) watch.RegisterReceipt {
 	t.Helper()
 	receipt, err := p.store.Register(t.Context(), watch.RegisterRequest{
-		Owner: p.owner, InvocationID: "ingress-" + cond.Kind,
+		Owner: p.owner, InvocationID: "ingress-" + cond.Kind + "-" + cond.Path,
 		Conditions: []awaitstore.Condition{cond}, Authority: auth,
 	})
 	testutil.FailErr(t, "register ingress watch", err)
