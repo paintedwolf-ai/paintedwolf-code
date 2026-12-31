@@ -61,9 +61,14 @@ type ScanComparer interface {
 	BoardComparison(ctx context.Context, oldScan, newScan api.CodeScan) (*scan.Comparison, error)
 }
 
+// SessionTasks lists the readable worker jobs of a session.
+type SessionTasks interface {
+	ReadableBySession(ctx context.Context, projectID, sessionID string) ([]api.WorkerTask, error)
+}
+
 // SnapshotBuilder assembles BoardSnapshot DTOs from worker and repository state.
 type SnapshotBuilder struct {
-	Tasks              worker.WorkerTasks
+	Tasks              SessionTasks
 	Touches            WorkerTouchEnricher
 	ActiveReservations ActiveReservationLister
 	Workflow           *WorkflowRunSource
@@ -117,7 +122,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	var tasks []api.WorkerTask
 	if b.Tasks != nil && sessionID != "" {
 		var err error
-		tasks, err = b.Tasks.ListBySession(ctx, projectID, sessionID)
+		tasks, err = b.Tasks.ReadableBySession(ctx, projectID, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -147,7 +152,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 			slog.WarnContext(ctx, "read pending worker changes", "session_id", sessionID, "error", err)
 			plan = overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{Unreadable: worker.DefaultWorkersConfig().UnreadableChanges}}
 		}
-		if plan.PendingCount > 0 || plan.Unreadable != "" {
+		if plan.PendingCount > 0 || plan.Unreadable != "" || len(plan.UnreadableWorkers) > 0 {
 			workersSlice["overlay_merge_plan"] = &plan
 		}
 	}

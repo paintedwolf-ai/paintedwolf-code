@@ -388,7 +388,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			authorizedFolders[i] = folder
 			counts = scopedCounts
 			anyWithheld = anyWithheld || withheld
-		} else if rec != nil {
+		} else {
 			counts = (scanfindings.InventoryScope{}).Counts(*rec)
 		}
 		unavailable := scanDetailsUnavailable(rec, counts)
