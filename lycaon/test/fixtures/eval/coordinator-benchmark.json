@@ -16,18 +16,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -230,18 +222,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -347,18 +331,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -498,18 +474,10 @@
       ],
       "prelude": [
         {
-          "id": "load-preparation-tool",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "baseline-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed",
           "json": {
@@ -960,18 +928,10 @@
           }
         },
         {
-          "id": "load-local-check",
-          "tool": "request_tools",
-          "args": {
-            "need": "verify"
-          },
-          "outcome": "completed"
-        },
-        {
           "id": "old-local-verification",
-          "tool": "verify",
+          "tool": "command",
           "args": {
-            "command": "python3 -B -m unittest discover"
+            "command": "python3 -B -m unittest discover | verify"
           },
           "outcome": "completed"
         }

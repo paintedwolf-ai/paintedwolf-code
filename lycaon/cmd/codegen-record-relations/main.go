@@ -71,7 +71,7 @@ func run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	body, err := render(relations, tables, types, queryTables)
+	body, err := render(relations, tables, types, queryTables, catalog.OutcomeNoticesUnknown)
 	if err != nil {
 		return err
 	}
@@ -258,7 +258,7 @@ func kinds(values []recordrelations.Kind) string {
 	return strings.Replace(strs(names), "[]string", "[]Kind", 1)
 }
 
-func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable) ([]byte, error) {
+func render(relations []recordrelations.Relation, tables map[recordrelations.Name]recordrelations.Table, types map[string]map[string]columnType, queryTables []recordrelations.QueryTable, outcomeNoticesUnknown string) ([]byte, error) {
 	importSet := map[string]bool{}
 	hasRowValidation := false
 	for _, r := range relations {
@@ -301,7 +301,9 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 	for _, t := range queryTables {
 		fmt.Fprintf(&b, "\t{Name: %q, Database: %q},\n", t.Name, t.Database)
 	}
-	b.WriteString("}\n\nvar compiled = []Relation{\n")
+	b.WriteString("}\n\n// OutcomeNoticesUnknown is told when the outcomes of written records cannot be read.\n")
+	fmt.Fprintf(&b, "const OutcomeNoticesUnknown = %q\n\n", outcomeNoticesUnknown)
+	b.WriteString("var compiled = []Relation{\n")
 	for _, r := range relations {
 		reads := ""
 		if r.ReadColumns.Declared() {
@@ -509,6 +511,19 @@ func writeSpec(w *recordrelations.WriteSpec) string {
 			op.ID, strings.Join(owners, ", "), strings.Join(forms, ", "), disc, op.Settles, op.Service, op.Effect, op.Ask,
 			strs(op.StableKey), op.IDColumn, defaults, strs(op.HostDefaults), op.PermanentRows, op.ImmutableRows, op.ReadBackStagedOnly, op.OpensNewRound, strs(op.ReleasedTools))
 	}
-	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, Operations: []WriteOperation{%s}}",
-		strings.Join(cols, ", "), w.OwnRows, strings.Join(ops, ", "))
+	notices := "nil"
+	if len(w.OutcomeNotices) > 0 {
+		noticeKeys := make([]string, 0, len(w.OutcomeNotices))
+		for k := range w.OutcomeNotices {
+			noticeKeys = append(noticeKeys, k)
+		}
+		sort.Strings(noticeKeys)
+		noticeParts := make([]string, len(noticeKeys))
+		for i, k := range noticeKeys {
+			noticeParts[i] = fmt.Sprintf("%q: %q", k, w.OutcomeNotices[k])
+		}
+		notices = "map[string]string{" + strings.Join(noticeParts, ", ") + "}"
+	}
+	return fmt.Sprintf("&WriteSpec{Columns: map[string]WriteColumnSpec{%s}, OwnRows: %t, JobColumn: %q, OutcomeNotices: %s, Operations: []WriteOperation{%s}}",
+		strings.Join(cols, ", "), w.OwnRows, w.JobColumn, notices, strings.Join(ops, ", "))
 }

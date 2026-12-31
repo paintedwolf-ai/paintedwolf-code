@@ -146,7 +146,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     if status_code is None:
         gaps.append('missing_program_status_code')
     complete = bool(outcome == 'completed' and host_stop is None and ((last_prog is not None and last_prog.get('state') == 'completed') or last_structured_ok))
-    receipts, effects, wrappers = _receipt_rows(audit, progress_receipts, draft_bindings=draft_bindings)
+    receipts, effects, wrappers = _receipt_rows(audit, progress_receipts, draft_bindings=draft_bindings,
+        check_calls={cid for rec in turn_records for cid in rec.get('check_call_ids') or ()})
     prog_ids = {p['id'] for p in audit['invocation_programs']}
     wrappers_valid = all(
         w.get('program_id') in prog_ids and w.get('owner') in {None, '', 'processes'}

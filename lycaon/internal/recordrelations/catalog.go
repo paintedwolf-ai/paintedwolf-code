@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/config"
 )
@@ -224,7 +225,10 @@ type Entry struct {
 
 // Catalog is the authored relation catalog.
 type Catalog struct {
-	Relations map[Name]Entry `yaml:"relations"`
+	// OutcomeNoticesUnknown is told when the outcomes of written records cannot
+	// be read.
+	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	Relations             map[Name]Entry `yaml:"relations"`
 }
 
 // Load reads and validates the platform relation catalog.
@@ -233,7 +237,11 @@ func Load() (Catalog, error) {
 	if err != nil {
 		return Catalog{}, err
 	}
-	return Parse(data)
+	c, err := Parse(data)
+	if err == nil && strings.TrimSpace(c.OutcomeNoticesUnknown) == "" {
+		err = errors.New("record relations: outcome_notices_unknown has no words")
+	}
+	return c, err
 }
 
 // Parse decodes a relation catalog and checks every entry is fully set.

@@ -60,6 +60,5 @@ deny_tools:
   - move
   - mkdir
   - extract_archive
-  - verify
   - survey_repo
   - mcp_*

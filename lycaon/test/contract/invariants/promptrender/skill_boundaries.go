@@ -172,8 +172,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 	narrowContainerCmd := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"command":      map[string]any{"type": "string"},
-			"verification": map[string]any{"type": "boolean"},
+			"command": map[string]any{"type": "string"},
 			"capability_request": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -186,7 +185,7 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		},
 	}
 	cmdMeta, _ := stock.Schemas.ToolMeta("command")
-	verifyMeta, _ := stock.Schemas.ToolMeta("verify")
+	terminalMeta, _ := stock.Schemas.ToolMeta("terminal_open")
 	narrowRoCmd := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: true})
 
 	var out []skillBoundaryAuth
@@ -202,9 +201,9 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		scratch                string
 	}{
 		// A worker profile may defer command (tools: command: true); the matrix
-		// covers deferred command with and without verify, leaving only schema
+		// covers deferred command, leaving only schema
 		// overrides and all-runners-deferred here.
-		{"verify-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"verify", "recall"}, nil, nil, skillsByName("prepare-a-release"), 1, true, false, false, ""},
+		{"command-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "recall"}, nil, nil, skillsByName("prepare-a-release"), 1, true, false, false, ""},
 		{"readonly-worker-branch", "implement", api.SessionPostureSpec, roProfiles, []string{"command", "recall", "complete_leg"}, nil, map[string]map[string]any{"command": narrowRoCmd}, nil, 1, true, true, false, ""},
 		{"web-search-without-fetch", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"web_search", "recall"}, nil, nil, nil, 1, true, false, true, ""},
 		{"scan-summary-without-query", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"scan_summary", "recall"}, nil, nil, nil, 1, true, false, false, ""},
@@ -212,8 +211,8 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		{"browser-without-command-stop", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "page_open", "page_snapshot", "page_act", "page_close", "capture_page", "measure_page", "render_view", "view_image", "view_video", "wait"}, nil, nil, nil, 1, true, false, false, ""},
 		{"container-cmd-no-socks-or-writeroot", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "recall"}, nil, map[string]map[string]any{"command": narrowContainerCmd}, skillsByName("work-with-containers", "inspect-a-kafka-topic"), 1, true, false, false, ""},
 		{"task-without-instruct-worker", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"task", "recall", "update_progress"}, []string{"instruct_worker"}, nil, nil, 1, true, false, false, ""},
-		{"deferred-command-verify-without-local-services", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "verify", "recall", "skills_read"}, []string{"command"}, map[string]map[string]any{"verify": withoutFields(verifyMeta.ArgsSchema, "capability_request.local_listen", "capability_request.loopback_connect")}, skillsByName("query-local-observability", "run-a-local-model", "test-stripe-webhooks"), 1, true, false, false, ""},
-		{"deferred-runners", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "recall", "skills_read", "wait"}, []string{"command", "verify", "terminal_open", "render_view", "capture_page"}, nil, skillsByName("reach-a-network-service"), 1, true, false, false, ""},
+		{"deferred-command-terminal-without-local-services", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "terminal_open", "recall", "skills_read"}, []string{"command"}, map[string]map[string]any{"terminal_open": withoutFields(terminalMeta.ArgsSchema, "capability_request.local_listen", "capability_request.loopback_connect")}, skillsByName("query-local-observability", "run-a-local-model", "test-stripe-webhooks"), 1, true, false, false, ""},
+		{"deferred-runners", "implement", api.SessionPostureBuild, stock.Profiles, []string{"request_tools", "recall", "skills_read", "wait"}, []string{"command", "terminal_open", "render_view", "capture_page"}, nil, skillsByName("reach-a-network-service"), 1, true, false, false, ""},
 	}
 	for _, sp := range specs {
 		sb, bErr := makeAuth(sp.label, sp.profileID, sp.posture, sp.profiles, sp.offered, sp.deferred, sp.overrides, sp.onlySkills, sp.roots, sp.git, sp.git, sp.workerBranch, sp.web, sp.scratch)

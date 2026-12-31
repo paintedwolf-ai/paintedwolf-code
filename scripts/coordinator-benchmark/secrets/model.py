@@ -39,7 +39,6 @@ ORIGINS = {
 JARS = frozenset(origin for origin, (_, custody) in ORIGINS.items() if custody is Custody.HOST)
 RESOLVING_SLOTS = {
     "command": ("argv", "environment_values"),
-    "verify": ("argv", "environment_values"),
     "terminal_open": ("argv", "environment_values"),
     "terminal_send": ("input",),
     "http_request": ("request_fields",),

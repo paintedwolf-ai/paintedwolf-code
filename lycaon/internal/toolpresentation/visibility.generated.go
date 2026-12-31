@@ -19,7 +19,6 @@ const (
 	RoleEndpoint      = "endpoint"
 	RoleInspection    = "inspection"
 	RoleProcess       = "process"
-	RoleAutomatedTest = "automated_test"
 	RoleInterfaceTest = "interface_test"
 	RoleMutation      = "mutation"
 	RoleResearch      = "research"
@@ -27,7 +26,7 @@ const (
 
 // AllRoles lists every declared activity role in tier order.
 func AllRoles() []string {
-	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleAutomatedTest, RoleInterfaceTest, RoleMutation, RoleResearch}
+	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleInterfaceTest, RoleMutation, RoleResearch}
 }
 
 var longRunningSet = map[string]struct{}{
@@ -37,7 +36,6 @@ var longRunningSet = map[string]struct{}{
 	"summarize":       {},
 	"survey_repo":     {},
 	"task":            {},
-	"verify":          {},
 	"wait":            {},
 }
 
@@ -156,7 +154,6 @@ var activityRoles = map[string]string{
 	"terminal_send":                  "command",
 	"terminal_snapshot":              "command",
 	"update_progress":                "coordination",
-	"verify":                         "automated_test",
 	"view_image":                     "inspection",
 	"view_video":                     "inspection",
 	"wait":                           "coordination",
@@ -402,7 +399,6 @@ var actionLabels = map[string]string{
 	"terminal_send":                  "Terminal session",
 	"terminal_snapshot":              "Terminal session",
 	"update_progress":                "Update progress",
-	"verify":                         "Run checks",
 	"view_image":                     "View image",
 	"view_video":                     "View video",
 	"wait":                           "Wait",
@@ -561,7 +557,6 @@ var titleKeys = map[string][]string{
 	"terminal_send":                  {},
 	"terminal_snapshot":              {"caption"},
 	"update_progress":                {"replace", "add", "update", "remove", "acknowledge_results"},
-	"verify":                         {"command"},
 	"view_image":                     {"path"},
 	"view_video":                     {"path"},
 	"wait":                           {"reason"},
@@ -613,6 +608,7 @@ var retiredPresentedAs = map[string]string{
 	"plan_append_review_evidence": "submit_verdict",
 	"request_budget":              "complete_leg",
 	"state_update":                "workflow_advance",
+	"verify":                      "command",
 }
 
 var actionNouns = map[string]string{
@@ -664,7 +660,6 @@ var actionNouns = map[string]string{
 	"terminal_read":       "command",
 	"terminal_send":       "command",
 	"terminal_snapshot":   "command",
-	"verify":              "command",
 	"view_image":          "path",
 	"view_video":          "path",
 	"wc":                  "path",
