@@ -162,8 +162,87 @@ def exempt_packages(go_dir=None, module=None, *, exempt_file=None, packages=None
     return frozenset(resolved)
 
 
+def read_go_coverprofile(path):
+    """Read a Go coverprofile strictly: reject malformed/incomplete rows and non-normalized paths."""
+    profile_path = Path(path)
+    lines = profile_path.read_text(encoding="utf-8").splitlines()
+    if not lines or not lines[0].startswith("mode:"):
+        raise ValueError("coverage profile is missing its mode header")
+    blocks = {}
+    for lineno, raw in enumerate(lines[1:], start=2):
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 3:
+            raise ValueError(f"incomplete coverage profile row at line {lineno}: {raw!r}")
+        loc, stmts_raw, count_raw = parts
+        if ":" not in loc:
+            raise ValueError(f"malformed coverage location at line {lineno}: {loc!r}")
+        file_part, span_part = loc.rsplit(":", 1)
+        if (not file_part or "\\" in file_part or file_part.startswith("/") or file_part.endswith("/")
+                or "//" in file_part or any(seg in ("", ".", "..") for seg in file_part.split("/"))):
+            raise ValueError(f"non-normalized coverage path at line {lineno}: {file_part!r}")
+        if not re.fullmatch(r"\d+\.\d+,\d+\.\d+", span_part):
+            raise ValueError(f"malformed coverage span at line {lineno}: {span_part!r}")
+        try:
+            stmts = int(stmts_raw)
+            count = int(count_raw)
+        except ValueError as exc:
+            raise ValueError(f"non-integer statement/count at line {lineno}: {raw!r}") from exc
+        if stmts < 0 or count < 0:
+            raise ValueError(f"negative statement/count at line {lineno}: {raw!r}")
+        key = (loc, stmts)
+        blocks[key] = blocks.get(key, 0) + count
+    if not blocks:
+        raise ValueError("coverage profile contains no statement rows")
+    return blocks
+
+
+def profile_total_percentage(path) -> str:
+    """Return exact statement coverage percentage string for a complete Go coverprofile."""
+    blocks = read_go_coverprofile(path)
+    total_stmts = sum(stmts for _, stmts in blocks)
+    if total_stmts <= 0:
+        raise ValueError("coverage profile has zero total statements")
+    covered_stmts = sum(stmts for (_, stmts), count in blocks.items() if count > 0)
+    pct = (Decimal(covered_stmts) * Decimal(100)) / Decimal(total_stmts)
+    one_decimal = pct.quantize(Decimal("0.1"))
+    return f"{one_decimal:.1f}" if pct == one_decimal else format(pct.normalize(), "f")
+
+
+def profile_package_percentages(path) -> list[tuple[str, str]]:
+    """Return sorted (package, pct_str) pairs for a complete Go coverprofile."""
+    blocks = read_go_coverprofile(path)
+    pkg_totals: dict[str, int] = {}
+    pkg_covered: dict[str, int] = {}
+    for (loc, stmts), count in blocks.items():
+        file_part = loc.rsplit(":", 1)[0]
+        if "/" not in file_part:
+            raise ValueError(f"coverage path has no package directory: {file_part!r}")
+        pkg = file_part.rsplit("/", 1)[0]
+        pkg_totals[pkg] = pkg_totals.get(pkg, 0) + stmts
+        if count > 0:
+            pkg_covered[pkg] = pkg_covered.get(pkg, 0) + stmts
+    rows = []
+    for pkg in sorted(pkg_totals):
+        total = pkg_totals[pkg]
+        if total <= 0:
+            continue
+        pct = (Decimal(pkg_covered.get(pkg, 0)) * Decimal(100)) / Decimal(total)
+        rows.append((pkg, format(pct, ".17g")))
+    return rows
+
+
 def main(arguments):
     try:
+        if arguments and arguments[0] == "profile-total" and len(arguments) == 2:
+            print(profile_total_percentage(arguments[1]))
+            return 0
+        if arguments and arguments[0] == "profile-packages" and len(arguments) == 2:
+            for pkg, pct in profile_package_percentages(arguments[1]):
+                print(f"{pkg} {pct}")
+            return 0
         if arguments and arguments[0] == "exempt-packages":
             go_dir = None
             module = None

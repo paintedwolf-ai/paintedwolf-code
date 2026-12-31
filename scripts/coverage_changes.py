@@ -182,7 +182,7 @@ def merge_go_blocks(first, second):
             for path, blocks in merged.items()}
 
 
-def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False):
+def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, final=False, require_passed=False):
     """Run short tests with coverage across packages; None when tests fail.
 
     go test points GOCOVERDIR at a directory of its own that it never merges,
@@ -195,6 +195,7 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, 
     directory = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=coverage))
     try:
         profile = directory / "profile.out"
+        raw_log = directory / "go-test.json"
         children = directory / "children"
         children.mkdir()
         env = {**os.environ, **(extra_env or {}), "PW_GO_CHILD_COVERDIR": str(children)}
@@ -202,17 +203,35 @@ def measure_go(name, coverpkg, tested, module, *, selection=(), extra_env=None, 
             env["PW_TEST_NESTED_PACKAGES"] = json.dumps(sorted(tested))
         else:
             env.pop("PW_TEST_NESTED_PACKAGES", None)
-        code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes", "--",
+        code = subprocess.call(["bash", str(ROOT / "scripts" / "go-test-digest.sh"), "--name", "coverage:changes",
+                                "--raw", str(raw_log), "--",
                                 "-count=1", "-covermode=atomic", f"-coverpkg={','.join(sorted(coverpkg))}",
                                 f"-coverprofile={profile}", *selection, *sorted(tested)],
                                cwd=GO_DIR, env=env)
         if code != 0 or not profile.exists():
+            return None
+        if require_passed and not _has_passed_go_test(raw_log):
+            print(f"coverage: required Go witness {name!r} ran zero passing tests", file=sys.stderr)
             return None
         blocks = read_go_profile(profile, module)
         child_profile = children_profile(children, directory / "children.out")
         return merge_go_blocks(blocks, read_go_profile(child_profile, module)) if child_profile else blocks
     finally:
         shutil.rmtree(directory, ignore_errors=True)
+
+
+def _has_passed_go_test(raw_log: Path) -> bool:
+    """Return True iff the go test -json log recorded at least one passed Test* function."""
+    if not raw_log.is_file():
+        return False
+    for line in raw_log.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("Action") == "pass" and event.get("Test"):
+            return True
+    return False
 
 
 PORTABLE_PYTHON_COVERAGE_PACKAGES = {
@@ -240,7 +259,11 @@ def portable_python_coverage_runs(packages, targets, module):
     for name, witness in coverage_policy.portable_python_witnesses().items():
         if witness.get("when_targets") and not {f"{module}/{path}" for path in witness["when_targets"]} & targets:
             continue
-        binaries = {f"{module}/{path}" for path in witness["binaries"]} & packages.keys()
+        declared = {f"{module}/{path}" for path in witness["binaries"]}
+        missing = sorted(declared - packages.keys())
+        if missing:
+            raise RuntimeError(f"required Portable Python witness {name!r} is missing package(s): {', '.join(missing)}")
+        binaries = declared & packages.keys()
         covered = go_linked(packages, binaries) & targets
         if covered:
             yield name, binaries, covered, witness
@@ -304,7 +327,7 @@ def measure_portable_python_go(packages, targets, module):
                 runtime_env = {}
             native = measure_go(f"changes-go-portable-python-{name}", covered, binaries, module,
                                 selection=("-run", witness["tests"]), extra_env={**env, **runtime_env},
-                                final=index == len(runs) - 1)
+                                final=index == len(runs) - 1, require_passed=True)
             if native is None:
                 return None
             blocks = merge_go_blocks(blocks, native)
@@ -535,16 +558,19 @@ def prepare_native_wea(scope):
 
 def run_python(scope):
     floor = coverage_policy.changed("python")
+    suites = coverage_policy.python_suites()
     changed = python_coverage.sources(ROOT, scope.paths)
+    test_suites = python_coverage.suites_for_tests(ROOT, scope.paths, suites)
     if not changed:
-        if scope.paths and not script_change(scope.paths):
+        if scope.paths and not script_change(scope.paths) and not test_suites:
             return [], False, "no change to scripts, workflows, packaging or the task runner"
-        suites = coverage_policy.python_suites()
         # A commit with no change to measure, as nightly verifies, runs every declared suite; a change to
-        # what a suite reads runs the suites whose declared change areas it reaches.
+        # what a suite reads or to any test file runs the suites that reach or discover it.
         touched = matched_areas(scope.paths)
-        selected = suites if not scope.paths else {name: suite for name, suite in suites.items()
-                                                   if touched.intersection(suite.get("areas", []))}
+        selected = suites if not scope.paths else {
+            **{name: suite for name, suite in suites.items() if touched.intersection(suite.get("areas", []))},
+            **test_suites,
+        }
         if not selected:
             return [], False, "no changed scripts Python"
         failed = python_coverage.run(ROOT, selected)
@@ -552,9 +578,10 @@ def run_python(scope):
         measured = ", ".join(sorted(selected)) if scope.paths else "every declared script suite"
         return findings, bool(failed), f"{measured}; no changed source to measure"
     measured = f"{len(changed)} changed file(s)"
-    measurements = python_coverage.measure(ROOT, changed, coverage_policy.python_suites(),
+    measurements = python_coverage.measure(ROOT, changed, suites,
                                            artifact_root(ROOT) / "coverage" / "changes-python",
-                                           suite_env={"PW_WEA_COVERAGE_SELECTION": ",".join(native_wea_selection(changed))})
+                                           suite_env={"PW_WEA_COVERAGE_SELECTION": ",".join(native_wea_selection(changed))},
+                                           extra_suites=test_suites)
     if measurements is None:
         return [Finding("error", "python", "tests failed, so changed coverage was not measured; fix the tests above")], \
             True, measured
