@@ -1,8 +1,28 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - action
+    - completed_step
+    - status
+    - conflicts
 title: Worktree not found
-message: That Git worktree is not registered for this repository.
-suggested_action: Refresh the worktree list and select an available checkout.
+message: >-
+  {% if action == "pop" and completed_step == "apply" -%}
+  Git applied the stashed changes, then the worktree was no longer registered for this repository, so the stash entry was not removed.
+  {%- else -%}
+  That Git worktree is not registered for this repository.
+  {%- endif %}
+suggested_action: >-
+  {% if action == "pop" and completed_step == "apply" -%}
+  Refresh the worktree list, then review the changes before you use the stash entry again.
+  {%- else -%}
+  Refresh the worktree list and select an available checkout.
+  {%- endif %}
 scenarios:
   - id: default
     vars: {}
+  - id: pop_applied
+    vars:
+      action: pop
+      completed_step: apply
