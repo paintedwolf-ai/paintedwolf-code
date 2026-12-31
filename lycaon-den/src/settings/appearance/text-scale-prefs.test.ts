@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   EMPTY_APP_STATE_V1,
@@ -83,6 +84,7 @@ describe("product text scale", () => {
 
     resetTextScaleForTests();
     resetProductTextScaleForTests();
+    flush();
     expect(productTextScale()).toBe(DEFAULT_PRODUCT_TEXT_SCALE);
     expect(
       document.documentElement.style.getPropertyValue("--den-text-scale"),
@@ -90,6 +92,7 @@ describe("product text scale", () => {
 
     setAppStateSnapshot(persisted);
     syncProductTextScaleFromSnapshot();
+    flush();
 
     expect(productTextScale()).toBe(1.15);
     expect(effectiveTextScale()).toBe(1.15);
@@ -115,6 +118,7 @@ describe("product text scale", () => {
       appearance: { textScale: 2.5 as ProductTextScale },
     });
     syncProductTextScaleFromSnapshot();
+    flush();
     expect(productTextScale()).toBe(DEFAULT_PRODUCT_TEXT_SCALE);
     expect(
       document.documentElement.style.getPropertyValue("--den-text-scale"),
