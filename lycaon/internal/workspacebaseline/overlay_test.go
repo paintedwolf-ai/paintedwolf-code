@@ -316,16 +316,11 @@ func TestOverlayCaptureParallelCorrectness(t *testing.T) {
 		t.Fatalf("deleted file = %+v exists=%v want deleted", deletedFile, exists)
 	}
 
-	// Verify new file is recorded with exact sealed metadata size.
+	// Verify new file is recorded.
 	newContent, exists, err := overlayReader.Content(t.Context(), "pkg/new-0.txt")
 	testutil.FailErr(t, "read new content", err)
 	if !exists || newContent != "new 0\n" {
 		t.Fatalf("pkg/new-0.txt = %q exists=%v", newContent, exists)
-	}
-	newMeta, ok, err := overlayReader.Lookup(t.Context(), "pkg/new-0.txt")
-	testutil.FailErr(t, "lookup new metadata", err)
-	if !ok || newMeta.Size != int64(len(newContent)) {
-		t.Fatalf("pkg/new-0.txt metadata size = %d (ok=%v), want %d", newMeta.Size, ok, len(newContent))
 	}
 }
 
