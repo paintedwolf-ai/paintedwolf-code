@@ -233,6 +233,10 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds, &m.Catalog)
 	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{}, queueStore)
 	_ = m.Resources.RegisterDisposal("session-databases", 99, m.Workspace.DisposeDatabases)
+	_ = m.Resources.RegisterDisposal("left-open-receipts", 98, func(_ context.Context, id string) error {
+		turnSubmissionState.ForgetSession(id)
+		return nil
+	})
 	m.Chats = chats.New(store.Sessions, m.Coordinator.PolicyIndex, &turnExecution.Prompt, queueStore, m.Resources.Registry, chats.Lifecycle{Gate: gate, Captures: captures, Naming: namingService, Research: research, Protection: protection, Recovery: recovery, Rewinds: rewinds, Drafts: drafts})
 	m.Stops = stopping.New(store.Sessions, store.Submissions, turnTranscript, gate, turnExecution, m.Chats, queueStore, drafts, interruptions, turnStatus)
 	workerDigests := workeroutcomes.NewDigests()

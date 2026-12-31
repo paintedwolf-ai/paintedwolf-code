@@ -218,6 +218,8 @@ var retentionAnswers = []invariants.Exemption{
 	{Call: "check", Finding: "violation", Key: "internal/session/promotionstate/promote_path_status.go#previewJob", Reason: "released when its identity is disposed"},
 	{Call: "check", Finding: "violation", Key: "internal/session/workerworkspace/touches.go#byJob", Reason: "released when its identity is disposed"},
 	{Call: "check", Finding: "violation", Key: "internal/session/curation/service.go#bySession", Reason: "released when its identity is disposed"},
+	// A receipt also leaves when it closes; the end of its chat drops the rest.
+	{Call: "check", Finding: "violation", Key: "internal/session/submissionstate/service.go#sessions", Reason: "released when its identity is disposed"},
 	{Call: "check", Finding: "violation", Key: "internal/session/turnadmission/queue_round_drain.go#bySession", Reason: "released when its identity is disposed"},
 	{Call: "check", Finding: "violation", Key: "internal/secretharvest/secretharvest.go#bySession", Reason: "process lifetime, justified"},
 	// Chat approvals: durable projections of chat_grants, released when the chat is disposed.
