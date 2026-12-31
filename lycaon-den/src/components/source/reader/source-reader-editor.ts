@@ -317,6 +317,7 @@ export class ReaderEditor {
   selection(): ReaderSelection { return { ranges: structuredClone(this.sourceSelection), main: this.view.state.selection.mainIndex }; }
   /** Restoring a selection moves the caret; the document it lands in is unchanged. */
   restoreSelection(selection: ReaderSelection): void {
+    this.selectAll = false;
     this.sourceSelection = structuredClone(selection.ranges);
     const ranges = this.selectionRanges(this.document);
     if (!ranges.length) return;

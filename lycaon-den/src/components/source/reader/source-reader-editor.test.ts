@@ -22,7 +22,7 @@ function fixture(viewportInput?: (editor: ReaderEditor) => void) {
     facts: vi.fn(), hideFacts: vi.fn(), viewportInput });
   cleanup.push(() => { editor.destroy(); parent.remove(); });
   const copy = () => editor.view.contentDOM.dispatchEvent(new Event("copy", { bubbles: true, cancelable: true }));
-  return { editor, selection, copy };
+  return { editor, selection, content, copy };
 }
 
 it("names its text area for assistive technology", () => {
@@ -354,8 +354,10 @@ it("drops a removed tail with the separator before it", () => {
 });
 
 it("preserves exact semantic endpoints in restoreSelection across a pending gap", () => {
-  const { editor } = fixture();
+  const { editor, selection, content, copy } = fixture();
   editor.setRows([row(0, "alpha\n"), readerGap(1, 50, true), row(50, "omega\n")], true);
+  // Prior select-all must be cleared when a partial semantic selection is restored.
+  editor.view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }));
   const persisted = {
     ranges: [
       {
@@ -367,6 +369,29 @@ it("preserves exact semantic endpoints in restoreSelection across a pending gap"
   };
   editor.restoreSelection(persisted);
   expect(editor.selection().ranges).toEqual(persisted.ranges);
+  const expectedAnchor = editor.document.rowAt(MAIN_SECTION, 0)!.from + 2;
+  expect(editor.view.state.selection.main.anchor).toBe(expectedAnchor);
+  expect(editor.view.state.selection.main.head).toBeGreaterThan(expectedAnchor);
+
+  // Copying while row 25 is still inside the gap uses the restored semantic endpoints, not select-all.
+  copy();
+  expect(selection).toHaveBeenLastCalledWith(persisted.ranges[0]!.anchor, persisted.ranges[0]!.head);
+  expect(content).not.toHaveBeenCalled();
+
+  // Loading row 25 via non-reset setRows lands the visible head at row 25 offset 4.
+  editor.setRows([row(0, "alpha\n"), readerGap(1, 25, true), row(25, "middle line\n"), readerGap(26, 50, true), row(50, "omega\n")], false);
+  const loadedAnchor = editor.document.rowAt(MAIN_SECTION, 0)!.from + 2;
+  const loadedHead = editor.document.rowAt(MAIN_SECTION, 25)!.from + 4;
+  expect(editor.view.state.selection.main.anchor).toBe(loadedAnchor);
+  expect(editor.view.state.selection.main.head).toBe(loadedHead);
+
+  // Subsequent user adjustment updates the semantic head cleanly.
+  editor.view.dispatch({ selection: { anchor: loadedAnchor, head: editor.document.rowAt(MAIN_SECTION, 25)!.from + 6 } });
+  copy();
+  expect(selection).toHaveBeenLastCalledWith(
+    { section: MAIN_SECTION, row: 0, offset: 2, side: "after" },
+    { section: MAIN_SECTION, row: 25, offset: 6, side: "after" },
+  );
 });
 
 it("keeps a cross-section selection whose endpoints share the same row and offset across setRows refresh", () => {
