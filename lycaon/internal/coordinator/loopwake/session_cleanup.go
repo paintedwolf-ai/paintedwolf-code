@@ -50,17 +50,33 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 		l.Outcomes.Forget(sessionID)
 	}
 }
-func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
+// closeWinner drops the result that no turn of the session has had, and returns it.
+func (l *WaitDeliveries) closeWinner(ctx context.Context, sessionID string, reason api.WakeReason) *waitWinner {
 	trimmed := strings.TrimSpace(sessionID)
 	l.deliveryMu.Lock()
 	retiredEntry, retiredWakes := l.retireBatchResumeLocked(trimmed)
 	value, ok := l.waitWinners.LoadAndDelete(trimmed)
 	l.deliveryMu.Unlock()
 	routeBatchWakes(retiredEntry, retiredWakes)
-	if ok {
-		winner := value.(*waitWinner)
-		winner.handoff.Resolve(actionoutcome.WakeResult(reason))
-		l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)
+	if !ok {
+		return nil
+	}
+	winner := value.(*waitWinner)
+	winner.handoff.Resolve(actionoutcome.WakeResult(reason))
+	l.publishDeliveryActivity(context.WithoutCancel(ctx), winner.activity)
+	return winner
+}
+
+// stopWinner closes a result for a stop. Nothing else holds what a command
+// ended with, so that stays for the session's next turn.
+func (l *WaitDeliveries) stopWinner(ctx context.Context, sessionID string, reason api.WakeReason) {
+	winner := l.closeWinner(ctx, sessionID, reason)
+	if winner == nil {
+		return
+	}
+	switch WaitTrigger(winner.Condition.Kind) {
+	case WaitTriggerProcessDone, WaitTriggerProgramDone:
+		l.rememberEndedWait(sessionID, EndedWait{MessageID: winner.LeaseID, Condition: winner.Condition})
 	}
 }
 func (l *HostTurns) ForgetSession(sessionID string) { l.promptActive.Delete(sessionID) }
