@@ -99,7 +99,7 @@ func (s *CancelService) AbortWorkerJobs(ctx context.Context, projectID string, j
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Tasks.List(fenceCtx, projectID, api.WorkerStatusUnsettledValues()...)
+	tasks, err := s.Tasks.ListToStop(fenceCtx, StopScope{ProjectID: projectID})
 	if err != nil {
 		return err
 	}
@@ -124,12 +124,7 @@ func (s *CancelService) AbortAllWorkers(ctx context.Context, sessionID, projectI
 	}
 	fenceCtx, cancel := cancellationFenceContext(ctx)
 	defer cancel()
-	tasks, err := s.Tasks.ListBySession(
-		fenceCtx,
-		projectID,
-		sessionID,
-		api.WorkerStatusUnsettledValues()...,
-	)
+	tasks, err := s.Tasks.ListToStop(fenceCtx, StopScope{ProjectID: projectID, SessionID: sessionID})
 	if err != nil {
 		return err
 	}
