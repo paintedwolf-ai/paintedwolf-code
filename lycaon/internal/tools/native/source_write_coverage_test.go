@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -102,6 +103,26 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 			},
 			path: "a.go", op: api.SourceChangeOpWrite,
 		},
+		{
+			tool: "times",
+			seed: func(t *testing.T, dir string) { seedFile(t, dir, "a.go", "package a\n") },
+			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
+				when := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+				_, err := (&TimesTool{Boundary: nativefixture.Boundary(t)}).SetTimes(context.Background(),
+					[]string{"a.go"}, &when, &when, tctx)
+				return err
+			},
+			path: "a.go", op: api.SourceChangeOpWrite,
+		},
+		{
+			tool: "mkdir",
+			run: func(t *testing.T, dir string, tctx tools.ToolContext) error {
+				_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(context.Background(),
+					MkdirInput{Paths: []string{"sub"}}, tctx)
+				return err
+			},
+			path: "sub", op: api.SourceChangeOpCreate,
+		},
 	}
 
 	for _, tc := range cases {
@@ -132,24 +153,26 @@ func TestEveryMutatingToolRecordsAnAttributedRow(t *testing.T) {
 				20, 0, sourceledger.CommitLens{})
 			testutil.FailErr(t, "turn lens query failed", err)
 
-			var found *sourceledger.WalkFile
-			for i := range res.Files {
-				if res.Files[i].Path == tc.path {
-					found = &res.Files[i]
+			if len(res.Files) != 1 {
+				t.Fatalf("%s recorded %d files, want 1 (%s) — lens holds %+v", tc.tool, len(res.Files), tc.path, res.Files)
+			}
+			found := &res.Files[0]
+			if found.RootID != "r1" || found.Path != tc.path {
+				t.Fatalf("%s recorded root=%q path=%q, want root=%q path=%q", tc.tool, found.RootID, found.Path, "r1", tc.path)
+			}
+			if len(found.Effects) != 1 {
+				t.Fatalf("%s recorded %d effects for %s, want 1: %+v", tc.tool, len(found.Effects), tc.path, found.Effects)
+			}
+			for i, row := range found.Effects {
+				if row.Op != tc.op {
+					t.Fatalf("effects[%d].op = %q, want %q", i, row.Op, tc.op)
 				}
-			}
-			if found == nil {
-				t.Fatalf("%s left no attributed row for %s — lens holds %+v", tc.tool, tc.path, res.Files)
-			}
-			row := found.Effects[0]
-			if row.Op != tc.op {
-				t.Fatalf("op = %q, want %q", row.Op, tc.op)
-			}
-			if row.Origin != api.SourceChangeOriginAgent {
-				t.Fatalf("origin = %q — an unattributed row is what the watcher writes, not a tool", row.Origin)
-			}
-			if row.ToolCallID != "call_"+tc.tool {
-				t.Fatalf("tool_call_id = %q, want the call that wrote it", row.ToolCallID)
+				if row.Origin != api.SourceChangeOriginAgent {
+					t.Fatalf("effects[%d].origin = %q — an unattributed row is what the watcher writes, not a tool", i, row.Origin)
+				}
+				if row.ToolCallID != "call_"+tc.tool {
+					t.Fatalf("effects[%d].tool_call_id = %q, want the call that wrote it", i, row.ToolCallID)
+				}
 			}
 		})
 	}
