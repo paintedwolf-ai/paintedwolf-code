@@ -266,8 +266,8 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: invariant-evidence-raw-${{ inputs.profile }}-*-${{ github.run_attempt }}
+          # One folder per job: records of two machines can carry the same file name.
           path: ${{ runner.temp }}/invariant-evidence-all
-          merge-multiple: true
       - name: Reconcile invariant evidence across all shards
         env:
           EVIDENCE_DIR: ${{ runner.temp }}/invariant-evidence-all

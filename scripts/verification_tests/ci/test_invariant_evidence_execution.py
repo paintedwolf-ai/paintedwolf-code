@@ -180,6 +180,20 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
         self.assertEqual(by_name["invariants"]["status"], "unknown")
         self.assertEqual(conflict["overall_status"], "unknown")
 
+    def test_records_of_two_machines_with_one_file_name_and_other_exemptions_conflict(self):
+        for exemptions, conflicting in (((), False), (("internal/x",), True)):
+            with self.subTest(exemptions=exemptions), tempfile.TemporaryDirectory() as tmp:
+                for machine, keys in (("linux", ()), ("macos", exemptions)):
+                    Path(tmp, machine).mkdir()
+                    Path(tmp, machine, "invariants-unsharded-7.json").write_text(
+                        json.dumps(_suite_payload("invariants", selection=machine, exemptions=keys))
+                    )
+                report = invariant_evidence.reconcile(tmp, expected_suites=("invariants",), revision="abc123")
+                suite = report["suites"][0]
+                self.assertEqual(suite["shard_records"], 2)
+                self.assertEqual(suite["conflicting_shards"], conflicting)
+                self.assertEqual(suite["status"], "unknown" if conflicting else "verified")
+
     def test_missing_evidence_dir_reports_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             report = invariant_evidence.reconcile(tmp, revision="abc123")
@@ -205,14 +219,15 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
             base_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
             (repo / "changed.go").write_text("package p\n", encoding="utf-8")
-            subprocess.run(["git", "add", "changed.go"], cwd=repo, check=True)
+            (repo / "gr\u00fc\u00df e.go").write_text("package p\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--all"], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "change"], cwd=repo, env=env, check=True)
             head_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
 
             # Valid base + clean tree
             cf_status, files = invariant_evidence._git_changed_files(base_sha, repo=repo)
             self.assertEqual(cf_status, "available")
-            self.assertEqual(files, ["changed.go"])
+            self.assertEqual(sorted(files), ["changed.go", "gr\u00fc\u00df e.go"])
             self.assertEqual(invariant_evidence._git_working_tree_status(repo=repo), "clean")
 
             # Dirty tree
@@ -243,10 +258,13 @@ class InvariantEvidenceReconcileTests(unittest.TestCase):
             )
             self.assertEqual(ok_report["changed_files_status"], "available")
             self.assertEqual(ok_report["working_tree_status"], "dirty")
-            self.assertEqual(ok_report["changed_files"], [{"path": "changed.go", "status": "unknown", "rules": []}])
+            self.assertEqual(ok_report["changed_files"], [
+                {"path": "changed.go", "status": "unknown", "rules": []},
+                {"path": "gr\u00fc\u00df e.go", "status": "unknown", "rules": []},
+            ])
             ok_md = invariant_evidence.render_markdown(ok_report)
             self.assertIn("uncommitted changes present", ok_md)
-            self.assertIn("0 explicitly mapped, 1 unknown", ok_md)
+            self.assertIn("0 explicitly mapped, 2 unknown", ok_md)
 
             unavail_report = invariant_evidence.reconcile(
                 ev_dir,

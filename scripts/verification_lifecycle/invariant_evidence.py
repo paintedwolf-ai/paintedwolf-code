@@ -46,34 +46,17 @@ def _git_changed_files(base, repo=ROOT):
     if not base:
         return "none", []
     try:
-        result = subprocess.run(["git", "diff", "--name-only", f"{base}...HEAD"], cwd=repo, capture_output=True, text=True)
+        result = subprocess.run(["git", "diff", "--name-only", "-z", f"{base}...HEAD"], cwd=repo, capture_output=True)
     except OSError:
         return "unavailable", []
     if result.returncode != 0:
         return "unavailable", []
-    return "available", [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return "available", [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
 
 
 def _suite_signature(suite_record):
-    """Canonical comparable snapshot of outcomes for duplicate-shard conflict detection."""
-    sig = {}
-    for fam in suite_record.get("families", []):
-        for rule in fam.get("rules", []):
-            sig[rule["id"]] = (
-                rule.get("evaluated", False),
-                rule.get("outcome", "not_evaluated"),
-                rule.get("violation_count", 0),
-                rule.get("missing_anchor_count", 0),
-                rule.get("stale_exemption_count", 0),
-            )
-    active_filters = tuple(sorted((suite_record.get("active_filters") or {}).items()))
-    return (
-        suite_record.get("filtered", False),
-        active_filters,
-        suite_record.get("exit_code", 0),
-        suite_record.get("fixture_evidence_status", "unknown"),
-        tuple(sorted(sig.items())),
-    )
+    """Everything a record says about its rules, apart from where and when it ran."""
+    return json.dumps({k: v for k, v in suite_record.items() if k not in ("shard", "producer", "revision", "selection")}, sort_keys=True)
 
 
 def _summarize_suite(suite_name, records, expected_revision=None):
@@ -229,7 +212,8 @@ def reconcile(evidence_dir, *, expected_suites=DEFAULT_EXPECTED_SUITES, revision
     by_suite = {}
     directory = Path(evidence_dir)
     if directory.is_dir():
-        for file_path in sorted(directory.glob("*.json")):
+        # Each machine's records arrive in a folder of their own.
+        for file_path in sorted(directory.rglob("*.json")):
             data = json.loads(file_path.read_text(encoding="utf-8"))
             suite_name = data.get("suite")
             if not suite_name:
