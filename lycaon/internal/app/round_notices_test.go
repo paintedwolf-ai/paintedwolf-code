@@ -105,7 +105,9 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 				return &api.Session{ID: id, Status: api.SessionStatusIdle}, nil
 			},
 			IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-			Limits:               func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
 				return workeroutcomes.ParentReading{Known: true}, nil
 			},
@@ -132,7 +134,9 @@ func startRoundHost(t *testing.T, database *db.Store, told *[]int64) *roundHost 
 	testutil.FailErr(t, "load tool profiles", err)
 	h.loop = promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
-			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) { return settings.DefaultSessionLimits(), nil },
+			Limits: func(context.Context, *api.Session) (settings.SessionLimits, error) {
+				return settings.DefaultSessionLimits(), nil
+			},
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
