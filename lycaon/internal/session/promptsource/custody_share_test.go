@@ -35,7 +35,7 @@ func TestWorkerCustodyIsSharedWithTheChat(t *testing.T) {
 	repo := &custodyRepo{
 		sessions: map[string]*api.Session{
 			"chat":   {ID: "chat"},
-			"worker": {ID: "worker", ParentSessionID: "chat"},
+			"worker": {ID: "worker", ParentSessionID: "chat", RootSessionID: "chat"},
 		},
 		committed: map[string][]evidence.ProgramHTTPProvenance{},
 	}

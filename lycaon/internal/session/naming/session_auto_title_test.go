@@ -32,8 +32,8 @@ type staticTitleRoots struct {
 	path string
 }
 
-func (r staticTitleRoots) SettingsPath(context.Context, *api.Session) string {
-	return r.path
+func (r staticTitleRoots) SettingsPath(context.Context, *api.Session) (string, error) {
+	return r.path, nil
 }
 
 type captureTitleNamer struct {

@@ -72,6 +72,7 @@ func (f *provenanceFixture) resolver(ctx context.Context) *DefaultLoopbackProven
 			return m, ok
 		}
 	}
+	p.SetHostSources(brokerChats{}, nil, nil)
 	return p
 }
 
@@ -83,6 +84,18 @@ func listenerAt(pid int, addr string) socketListener {
 func listenerV6At(pid int, addr string, ipv6Only bool) socketListener {
 	ap := netip.MustParseAddrPort(addr)
 	return socketListener{PID: pid, Port: ap.Port(), Addr: ap.Addr(), IPv6Only: ipv6Only}
+}
+
+type partialListenerChats struct {
+	brokerChats
+	unread string
+}
+
+func (c partialListenerChats) Get(ctx context.Context, id string) (*api.Session, error) {
+	if id == c.unread {
+		return nil, errors.New("session unavailable")
+	}
+	return c.brokerChats.Get(ctx, id)
 }
 
 func TestLoopbackOwnershipByLaunchLineage(t *testing.T) {
@@ -98,7 +111,28 @@ func TestLoopbackOwnershipByLaunchLineage(t *testing.T) {
 	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindThisSession {
 		t.Fatalf("expected api.LoopbackHolderKindThisSession, got %+v", evidence.Holders)
 	}
-	owned, evidence = f.resolver(t.Context()).IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
+	f.sessions[4242] = "nested"
+	resolver := f.resolver(t.Context())
+	chats := brokerChats{worker: &api.Session{ID: "nested", ParentSessionID: "worker", RootSessionID: "chat-1"}}
+	for _, unread := range []string{"nested", "chat-2"} {
+		resolver.SetHostSources(partialListenerChats{chats, unread}, nil, nil)
+		owned, evidence = resolver.IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
+		if owned || evidence.Method != ProvenanceUnverified || len(evidence.Holders) != 1 ||
+			evidence.Holders[0].Kind != api.LoopbackHolderKindUnknown || evidence.Holders[0].SessionID != "" {
+			t.Fatalf("unread %s: owned=%v evidence=%+v", unread, owned, evidence)
+		}
+	}
+	resolver.SetHostSources(partialListenerChats{chats, "chat-1"}, nil, nil)
+	owned, evidence = resolver.IsSessionOwned(ctx, "chat-1", "/workspace", 9999)
+	if !owned || evidence.Method != ProvenanceLineage {
+		t.Fatalf("launcher's root establishes ownership: owned=%v evidence=%+v", owned, evidence)
+	}
+	resolver.SetHostSources(chats, nil, nil)
+	owned, evidence = resolver.IsSessionOwned(ctx, "chat-1", "/workspace", 9999)
+	if !owned || evidence.Method != ProvenanceLineage {
+		t.Fatalf("worker in this chat: owned=%v evidence=%+v", owned, evidence)
+	}
+	owned, evidence = resolver.IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
 	if owned || evidence.Method != ProvenanceOtherSession {
 		t.Fatalf("another session's listener: owned=%v evidence=%+v", owned, evidence)
 	}

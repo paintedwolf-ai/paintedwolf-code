@@ -34,8 +34,7 @@ func TestRecordFindingAppendsToStore(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	dir := t.TempDir()
 	store := findingstest.New(t, dir)
-	scopeKey := testFindingsScopeKey(dir)
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store, scopeKey))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store))
 	tctx := findingContext(dir)
 	tctx.Identity.WorkerJobID = "job-7"
 	tctx.Identity.Agent = "implementer"
@@ -57,8 +56,7 @@ func TestRecordFindingDuplicateIsIdempotent(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	dir := t.TempDir()
 	store := findingstest.New(t, dir)
-	scopeKey := testFindingsScopeKey(dir)
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store, scopeKey))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store))
 	tctx := findingContext(dir)
 	tctx.Identity.WorkerJobID = "job-7"
 	args := map[string]any{
@@ -84,7 +82,7 @@ func TestRecordFindingDuplicateIsIdempotent(t *testing.T) {
 func TestRecordFindingRequiresSummary(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	dir := t.TempDir()
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir), testFindingsScopeKey(dir)))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir)))
 	_, err := reg.Run(context.Background(), "record_finding", map[string]any{"summary": "  "},
 		findingContext(t.TempDir()))
 	if err == nil || !strings.Contains(err.Error(), "summary is required") {
@@ -95,7 +93,7 @@ func TestRecordFindingRequiresSummary(t *testing.T) {
 func TestRecordFindingRequiresReference(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	dir := t.TempDir()
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir), testFindingsScopeKey(dir)))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir)))
 	_, err := reg.Run(context.Background(), "record_finding", map[string]any{"summary": "A useful observation"}, findingContext(dir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.FindingUngrounded {
@@ -106,7 +104,7 @@ func TestRecordFindingRequiresReference(t *testing.T) {
 func TestRecordFindingRejectsOversizeSummary(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	dir := t.TempDir()
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir), testFindingsScopeKey(dir)))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir)))
 	_, err := reg.Run(context.Background(), "record_finding",
 		map[string]any{"summary": strings.Repeat("x", findings.SummaryMaxChars+1)},
 		findingContext(t.TempDir()))
@@ -120,7 +118,7 @@ func TestRecordFindingGroundingBlockNotStored(t *testing.T) {
 	gate := &fakeFindingGate{findingErr: &toolrejection.ToolReject{Code: policycode.FindingUngrounded}}
 	dir := t.TempDir()
 	store := findingstest.New(t, dir)
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{Grounding: gate}, store, testFindingsScopeKey(dir)))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{Grounding: gate}, store))
 	tctx := findingContext(dir)
 	tctx.Identity.SessionID = "s1"
 	tctx.Identity.Agent = "implementer"
@@ -149,10 +147,10 @@ func TestRecordFindingAppendUsesDelegationKeyNotOverlay(t *testing.T) {
 	delegationDir := t.TempDir()
 	store := findingstest.New(t, delegationDir)
 	overlay := filepath.Join(delegationDir, settingsoverlay.DirName(), "overlays", "job-a")
-	scopeKey := func(_ context.Context, _ string) string { return delegationDir }
-	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store, scopeKey))
+	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store))
 	tctx := findingContext(overlay)
 	tctx.Identity.SessionID = "child-a"
+	tctx.Identity.RootSessionID = delegationDir
 	tctx.Identity.WorkerJobID = "job-a"
 	_, err := reg.Run(context.Background(), "record_finding", map[string]any{
 		"summary": "peer-visible note",
@@ -167,18 +165,6 @@ func TestRecordFindingAppendUsesDelegationKeyNotOverlay(t *testing.T) {
 	}
 }
 
-func testFindingsScopeKey(dir string) reporttools.FindingsScopeKey {
-	return func(_ context.Context, _ string) string { return dir }
-}
-
-func TestRegisterRecordFindingToolRequiresScopeKey(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	err := native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t), nil)
-	if err == nil || !strings.Contains(err.Error(), "scope key required") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func findingContext(dir string) tools.ToolContext {
 	roots := []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}
 	// Publish a below-threshold count for open-root tool tests.
@@ -189,7 +175,7 @@ func findingContext(dir string) tools.ToolContext {
 			RepoFileCount:       100,
 			RepoFileCountKnown:  true},
 		Identity: tools.InvocationIdentity{Agent: toolprofiles.DefaultToolProfileID,
-			SessionID: "test-session"},
+			SessionID: "test-session", RootSessionID: dir},
 	}
 }
 
@@ -197,7 +183,7 @@ func TestRecordFindingUnicodeDetailAndCorrections(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	dir := t.TempDir()
 	store := findingstest.New(t, dir)
-	testutil.FailErr(t, "register findings", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store, testFindingsScopeKey(dir)))
+	testutil.FailErr(t, "register findings", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, store))
 	ctx := findingContext(dir)
 	for _, summary := range []string{strings.Repeat("界", 320), "corrected signature at the same reference"} {
 		_, err := reg.Run(t.Context(), "record_finding", map[string]any{"summary": summary, "ref": "source.go:2", "body": "render(state: ViewState): void"}, ctx)

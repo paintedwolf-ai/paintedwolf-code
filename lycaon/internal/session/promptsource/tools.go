@@ -128,8 +128,11 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 // files later knows where their content came from. The chat did not read the
 // content itself, so this is custody, not ingestion.
 func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir, toolName string, args map[string]any, content string) error {
-	chatID := sessiontree.RootID(ctx, m.SessionStore, sessionID)
-	if chatID == "" || chatID == sessionID {
+	chatID, err := sessiontree.RootOf(ctx, m.SessionStore, sessionID)
+	if err != nil {
+		return err
+	}
+	if chatID == sessionID {
 		return nil
 	}
 	rec := evidence.BuildEvidenceRecord(projectDir, toolName, args, content)
@@ -141,6 +144,6 @@ func (m *Tools) shareCustodyWithChat(ctx context.Context, sessionID, projectDir,
 	for _, path := range evidence.IndexedPathsForRecord(rec) {
 		origins = append(origins, evidence.FileOrigin{Path: path, URLs: urls})
 	}
-	_, err := m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{Origins: origins})
+	_, err = m.EvidenceStore.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: chatID, ProjectDir: projectDir}, evidence.ProgramHTTPProvenance{Origins: origins})
 	return err
 }

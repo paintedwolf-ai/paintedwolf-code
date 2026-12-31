@@ -32,7 +32,6 @@ type ResolvedObjective struct {
 func BindAdmission(
 	ctx context.Context,
 	store progress.Store,
-	rootSession func(context.Context, string) string,
 	tc tools.ToolContext,
 	tool, source string,
 	args map[string]any,
@@ -46,7 +45,7 @@ func BindAdmission(
 			return nil, err
 		}
 	}
-	resolved, err := Resolve(ctx, store, rootSession, tc, tool, objID)
+	resolved, err := Resolve(ctx, store, tc, tool, objID)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +102,6 @@ func ValidateCommandArgs(args map[string]any) (string, bool, error) {
 func Resolve(
 	ctx context.Context,
 	store progress.Store,
-	rootSession func(context.Context, string) string,
 	tc tools.ToolContext,
 	tool string,
 	id string,
@@ -115,14 +113,14 @@ func Resolve(
 			"reason": "objective_id must match p<N>",
 		})
 	}
-	if store == nil || rootSession == nil || tc.Identity.SessionID == "" || tc.Identity.ToolCallID == "" {
+	if store == nil || tc.Identity.SessionID == "" || tc.Identity.ToolCallID == "" {
 		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,
 			"field":  "objective_id",
 			"reason": "verification requires a scoped tool invocation",
 		})
 	}
-	root := rootSession(ctx, tc.Identity.SessionID)
+	root := tc.ChatSessionID()
 	if root == "" || root != tc.Identity.SessionID {
 		return ResolvedObjective{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool":   tool,

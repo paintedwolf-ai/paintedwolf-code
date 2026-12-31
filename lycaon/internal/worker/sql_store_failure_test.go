@@ -93,7 +93,7 @@ func TestTerminalWorkerFailureRetainsCommittedFindings(t *testing.T) {
 	id, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{Prompt: "review", Brief: "fixture", ParentSessionID: parent.ID, AgentType: "reviewer", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue", err)
 	store := findings.NewSQLStore(q.store.db)
-	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store, func(context.Context, string) string { return parent.ID })
+	handler := reporting.FindingsHandler(reporting.RecordFindingGates{}, store)
 	child, err := repos.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{WorkerJobID: id, AgentType: "reviewer", Prompt: "review"})
 	testutil.FailErr(t, "create real worker child", err)
 	testutil.FailErr(t, "bind worker to child", q.SetChildSessionID(t.Context(), id, child.ID))

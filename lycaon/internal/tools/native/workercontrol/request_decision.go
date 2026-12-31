@@ -20,9 +20,8 @@ type DecisionRecorder interface {
 
 // RequestDecisionDeps wires request_decision, including optional artifact attachment.
 type RequestDecisionDeps struct {
-	Recorder      DecisionRecorder
-	Artifacts     visual.Store
-	RootSessionID func(ctx context.Context, sessionID string) string
+	Recorder  DecisionRecorder
+	Artifacts visual.Store
 }
 
 // RequestDecisionTool is the worker decision-request tool name.
@@ -36,7 +35,6 @@ func stringArg(args map[string]any, key string) string {
 func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 	recorder := deps.Recorder
 	artifacts := deps.Artifacts
-	rootOf := deps.RootSessionID
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		if tools.OutOfSessionScope(RequestDecisionTool, tctx) {
 			return "", &toolrejection.ToolReject{
@@ -79,14 +77,8 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 			return "", err
 		}
 		artifactID, artifactIDs := attachment.Single, attachment.Compare
-		root := child
-		if rootOf != nil {
-			if r := strings.TrimSpace(rootOf(ctx, child)); r != "" {
-				root = r
-			}
-		}
 		validateID := func(id string) error {
-			res := visual.ResolveInTree(ctx, artifacts, root, id)
+			res := visual.ResolveInTree(ctx, artifacts, tctx.Identity.RootSessionID, id)
 			switch {
 			case res.IsPresent():
 				if !visual.IsInteractivePreviewMime(res.Meta().Mime) {

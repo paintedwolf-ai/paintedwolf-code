@@ -44,7 +44,11 @@ func (m *Service) Resolve(ctx context.Context, sess *api.Session, scopes []agent
 	if m == nil || m.roots == nil || sess == nil {
 		return Delivery{}, fmt.Errorf("policy scope resolver unavailable")
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
+	applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if !applies {
 		return Delivery{Status: StatusDisabled}, nil
 	}
 	roots, err := m.sessionRoots(ctx, sess)
@@ -105,7 +109,11 @@ func (m *Service) Current(ctx context.Context, sess *api.Session, scopes []agent
 	if m == nil || m.roots == nil || sess == nil {
 		return agentpolicy.Manifest{}, "", fmt.Errorf("policy scope resolver unavailable")
 	}
-	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
+	applies, err := m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess)
+	if err != nil {
+		return agentpolicy.Manifest{}, "", err
+	}
+	if !applies {
 		return agentpolicy.Manifest{}, StatusDisabled, nil
 	}
 	roots, err := m.sessionRoots(ctx, sess)

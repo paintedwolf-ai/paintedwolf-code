@@ -114,7 +114,7 @@ type Evidence interface {
 	LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error)
 }
 type Workspace interface {
-	SettingsPath(context.Context, *api.Session) string
+	SettingsPath(context.Context, *api.Session) (string, error)
 	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 type Feedback interface {
