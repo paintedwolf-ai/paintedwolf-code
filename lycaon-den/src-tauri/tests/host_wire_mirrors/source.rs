@@ -188,18 +188,31 @@ fn is_cfg_test(attrs: &[Attr]) -> bool {
 }
 
 fn cfg_expr_is_test(tokens: &[Token]) -> bool {
-    split_top_level_commas(tokens).into_iter().any(|part| match part {
+    let parts = split_top_level_commas(tokens);
+    parts.len() == 1 && cfg_part_is_test(parts[0])
+}
+
+fn cfg_part_is_test(part: &[Token]) -> bool {
+    match part {
         [Token::Ident(ident)] => ident.as_str() == "test",
         [Token::Ident(op), Token::Punct('('), inner @ .., Token::Punct(')')]
-            if op.as_str() == "all" || op.as_str() == "any" =>
+            if op.as_str() == "all" =>
         {
-            cfg_expr_is_test(inner)
+            split_top_level_commas(inner)
+                .into_iter()
+                .any(cfg_part_is_test)
+        }
+        [Token::Ident(op), Token::Punct('('), inner @ .., Token::Punct(')')]
+            if op.as_str() == "any" =>
+        {
+            let parts = split_top_level_commas(inner);
+            !parts.is_empty() && parts.into_iter().all(cfg_part_is_test)
         }
         [Token::Ident(op), Token::Punct('('), .., Token::Punct(')')] if op.as_str() == "not" => {
             false
         }
         _ => false,
-    })
+    }
 }
 
 fn snake_case(value: &str) -> String {
@@ -792,7 +805,7 @@ fn source_parser_reads_serde_names() {
 #[test]
 fn source_parser_discovers_production_structs_after_cfg_test_modules() {
     let items = parse_items(
-        r#"
+        r##"
 #[derive(Deserialize)]
 struct BeforeTests {
     ok: bool,
@@ -810,18 +823,25 @@ mod tests {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[derive(Deserialize)]
+struct LinuxOrTest {
+    flag: bool,
+}
+
 #[derive(Deserialize)]
 struct AfterTests {
     #[serde(rename="post_test_key")]
     value: String,
 }
-"#,
+"##,
     );
     let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
-    assert_eq!(names, vec!["BeforeTests", "AfterTests"]);
+    assert_eq!(names, vec!["BeforeTests", "LinuxOrTest", "AfterTests"]);
     assert!(items[1].derives("Deserialize"));
+    assert!(items[2].derives("Deserialize"));
     assert_eq!(
-        items[1].wire_names(true).into_keys().collect::<Vec<_>>(),
+        items[2].wire_names(true).into_keys().collect::<Vec<_>>(),
         vec!["post_test_key".to_string()]
     );
 }
