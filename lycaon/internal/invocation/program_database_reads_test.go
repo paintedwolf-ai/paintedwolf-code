@@ -117,9 +117,8 @@ func TestReceiptDocumentListsEveryCreditedRange(t *testing.T) {
 	child := f.child(t)
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore empty output set", lifetime.Restore(t.Context()))
 	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString("a\nb\nc\n"))), tooloutput.StreamSpillOptions{Store: store, ClaimID: child.Invocation().Identity.ExecutionID, MaximumBytes: 1024, PreviewBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
 	testutil.FailErr(t, "retain stream", err)
 	_, err = lifetime.Attach(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: child.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:rows", Complete: true}, spill)
