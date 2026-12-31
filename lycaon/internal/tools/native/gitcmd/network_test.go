@@ -3,6 +3,7 @@ package gitcmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -280,11 +280,6 @@ func TestNetworkCommandsAdmitEveryResolvedRemoteBeforeContact(t *testing.T) {
 
 func (h *harness) execWithEnv(env []string, words ...string) run {
 	h.t.Helper()
-	return h.execIn(h.t.Context(), env, words...)
-}
-
-func (h *harness) execIn(ctx context.Context, env []string, words ...string) run {
-	h.t.Helper()
 	inv := toolcontract.OperationInvocation{
 		Kind:          toolcontract.ProgramChildInvocation,
 		Identity:      toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "n1", ExecutionID: uuid.NewString()},
@@ -307,7 +302,7 @@ func (h *harness) execIn(ctx context.Context, env []string, words ...string) run
 		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}}
 	}
 	var stdout, stderr bytes.Buffer
-	result, err := prepared.InvokeOwner(ctx, h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader("")), Output: &stdout, Error: &stderr})
+	result, err := prepared.InvokeOwner(h.t.Context(), h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader("")), Output: &stdout, Error: &stderr})
 	return run{stdout: stdout.String(), stderr: stderr.String(), result: result, err: err}
 }
 
@@ -507,8 +502,8 @@ func TestNetworkCommandsOverSSHRemotesAndEgressGate(t *testing.T) {
 }
 
 // With the agent's socket capability, Git receives the capability's endpoint
-// reference, which only a confinement resolves; a launch without one never
-// sees the agent's own path.
+// reference, which only a confinement resolves; a launch without one is
+// refused and never sees the agent's own path.
 func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 	h := newHarness(t)
 	h.git("reset", "--hard", "HEAD")
@@ -524,11 +519,6 @@ func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 	agent := os.Getenv("SSH_AUTH_SOCK")
 	grant, err := confine.ResolveSocketRequest(agent)
 	testutil.FailErr(t, "resolve agent socket grant", err)
-	// The executor holds a reviewed socket for the call, as here.
-	ctx, scope := socketref.WithScope(t.Context())
-	t.Cleanup(scope.Close)
-	grant, err = confine.CaptureSocketGrant(ctx, grant)
-	testutil.FailErr(t, "retain agent socket grant", err)
 	h.tc.Socket.SocketGrants = []confine.SocketGrant{grant}
 	// The person allows this one host.
 	confine.SetEgressPosture(confine.PostureAsk)
@@ -540,19 +530,11 @@ func TestSSHAgentReachesGitOnlyThroughItsCapabilityEndpoint(t *testing.T) {
 		return ep.Host == "ssh.example.test"
 	})
 
-	fetch := h.execIn(ctx, nil, "git", "fetch", "origin")
-	testutil.FailErr(t, "ssh fetch origin", fetch.err)
-	if fetch.result.Status != 0 {
-		t.Fatalf("ssh fetch origin status = %d stderr=%q", fetch.result.Status, fetch.stderr)
+	fetch := h.exec("git", "fetch", "origin")
+	if fetch.result.Status == 0 || !strings.Contains(fetch.stderr, string(confine.SocketResolveChanged)+": "+grant.ApprovedPath) {
+		t.Fatalf("a launch without confinement took the agent's endpoint reference: %+v %v stderr=%q", fetch.result, fetch.err, fetch.stderr)
 	}
-	envBytes, err := os.ReadFile(envLog)
-	testutil.FailErr(t, "read ssh env log", err)
-	envText := string(envBytes)
-	wantRef, _ := confine.SocketEndpointReferences(grant.ApprovedPath)
-	if wantRef == "" || !strings.Contains(envText, "SSH_AUTH_SOCK="+wantRef+"\n") {
-		t.Fatalf("Git did not receive capability socket endpoint %q:\n%s", wantRef, envText)
-	}
-	if strings.Contains(envText, "SSH_AUTH_SOCK="+agent+"\n") {
-		t.Fatalf("Git received the agent's own path:\n%s", envText)
+	if _, err := os.Stat(envLog); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("SSH ran without a resolved agent endpoint: %v", err)
 	}
 }
