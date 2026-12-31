@@ -64,21 +64,22 @@ func TestPythonLongInlineScriptKeepsTitleAcrossRunningSettledReopen(t *testing.T
 		t.Fatalf("RetainedContent(call) = (len=%d, err=%v), want full code", len(retained), err)
 	}
 
-	// Settled view (tool result) and reopened projection.
-	for _, pass := range []string{"settled", "reopened"} {
-		settled := TranscriptMessage(resultMsg)
+	// Settled view (tool result) through both single-message and context projection.
+	settledSingle := TranscriptMessage(resultMsg)
+	settledWithCtx := TranscriptMessagesWithContext([]api.Message{assistantMsg, resultMsg}, nil, nil)[1]
+	for label, settled := range map[string]api.Message{"single": settledSingle, "context": settledWithCtx} {
 		res := settled.ToolResult
 		if res.ToolArgsRef == nil {
-			t.Fatalf("%s: expected ToolArgsRef for oversized python arguments", pass)
+			t.Fatalf("%s: expected ToolArgsRef for oversized python arguments", label)
 		}
 		if res.Action == nil || res.Action.Label != "Generate quarterly PDF" {
-			t.Fatalf("%s: settled action label = %+v, want %q", pass, res.Action, "Generate quarterly PDF")
+			t.Fatalf("%s: settled action label = %+v, want %q", label, res.Action, "Generate quarterly PDF")
 		}
 		if _, hasCode := res.ToolArgs["code"]; hasCode {
-			t.Fatalf("%s: result preview should drop oversized code", pass)
+			t.Fatalf("%s: result preview should drop oversized code", label)
 		}
 		if res.ToolArgs["purpose"] != "Generate quarterly PDF" {
-			t.Fatalf("%s: result preview lost purpose: %+v", pass, res.ToolArgs)
+			t.Fatalf("%s: result preview lost purpose: %+v", label, res.ToolArgs)
 		}
 	}
 }
@@ -172,10 +173,10 @@ func TestPythonOversizedPurposeIsBoundedAndRespectsLateRedaction(t *testing.T) {
 		}
 
 		settled := TranscriptMessage(res)
-		reopened := TranscriptMessage(res)
-		if settled.ToolResult.Action.Label != wantTitle || reopened.ToolResult.Action.Label != wantTitle {
-			t.Fatalf("title mismatch across lifecycle: running=%q settled=%q reopened=%q",
-				wantTitle, settled.ToolResult.Action.Label, reopened.ToolResult.Action.Label)
+		projectedWithCtx := TranscriptMessagesWithContext([]api.Message{asst, res}, nil, nil)[1]
+		if settled.ToolResult.Action.Label != wantTitle || projectedWithCtx.ToolResult.Action.Label != wantTitle {
+			t.Fatalf("title mismatch across projection: running=%q settled=%q context=%q",
+				wantTitle, settled.ToolResult.Action.Label, projectedWithCtx.ToolResult.Action.Label)
 		}
 		retained, _, err := RetainedContent(asst, "tool_args", "call-big-p")
 		if err != nil || len(retained) <= InlineArgumentsBytes {
