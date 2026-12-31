@@ -34,7 +34,7 @@ func endpoint(root string, v sourceledger.RestorableVersion) fseffect.Endpoint {
 		e.Kind = fseffect.EndpointFile
 	case api.SourceVersionStateLink:
 		e.Kind = fseffect.EndpointLink
-	default:
+	case api.SourceVersionStateDirectory, api.SourceVersionStateUnresolved:
 		// The zero kind matches nothing on disk.
 	}
 	return e
