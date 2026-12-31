@@ -27,6 +27,8 @@ type readLease struct {
 	record string
 	roots  map[string]string
 	file   *os.File
+	// size is how much of the record is whole; anything behind it is a line cut short.
+	size int64
 	lent map[lentEntry]*lentMode
 }
 
@@ -67,8 +69,8 @@ func (s *statCapture) lendReads(roots []PreparedRoot) (func() error, error) {
 	for _, r := range roots {
 		lease.roots[r.RootID] = r.WorkspacePath
 	}
-	left, err := readLentModes(s.lentModes)
-	lease.lent = left
+	left, size, err := readLentModes(s.lentModes)
+	lease.lent, lease.size = left, size
 	switch {
 	case err != nil:
 	case len(left) == 0:
@@ -134,6 +136,9 @@ func (l *readLease) note(lent *lentMode) error {
 		if err != nil {
 			return err
 		}
+		if err := file.Truncate(l.size); err != nil {
+			return errors.Join(err, file.Close())
+		}
 		l.file = file
 	}
 	if err := json.NewEncoder(l.file).Encode(lent); err != nil {
@@ -161,6 +166,7 @@ func (l *readLease) close() error {
 		return err
 	}
 	clear(l.lent)
+	l.size = 0
 	if err := os.Remove(l.record); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -213,31 +219,33 @@ func (m *lentMode) giveBack(workDir string) error {
 	return root.Chmod(filepath.FromSlash(m.Rel), m.Mode)
 }
 
-// readLentModes reads what an interrupted capture left. A last line cut short names a mode that was
-// never lent.
-func readLentModes(record string) (map[lentEntry]*lentMode, error) {
+// readLentModes reads what an interrupted capture left and how long its whole lines are. A last line
+// cut short names a mode that was never lent.
+func readLentModes(record string) (map[lentEntry]*lentMode, int64, error) {
 	out := make(map[lentEntry]*lentMode)
 	file, err := os.Open(record)
 	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
+		return out, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = file.Close() }()
+	var size int64
 	lines := bufio.NewReader(file)
 	for {
 		line, err := lines.ReadBytes('\n')
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return out, nil
+				return out, size, nil
 			}
-			return nil, err
+			return nil, 0, err
 		}
 		lent := new(lentMode)
 		if err := json.Unmarshal(line, lent); err != nil {
-			return nil, fmt.Errorf("read lent modes: %w", err)
+			return nil, 0, fmt.Errorf("read lent modes: %w", err)
 		}
 		out[lent.entry()] = lent
+		size += int64(len(line))
 	}
 }
