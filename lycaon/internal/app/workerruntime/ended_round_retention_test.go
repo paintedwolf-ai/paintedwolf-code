@@ -193,24 +193,38 @@ func TestAReviewerWhoseRecordCannotBeReadDoesNotRunInCurrentSource(t *testing.T)
 	mutate(t, w.liveView(first.WorkspaceRoot), "first\n")
 	_, err := w.engine.Queue.Complete(t.Context(), first, api.WorkerResult{Status: "complete", Summary: "done"})
 	testutil.FailErr(t, "complete producer", err)
+	_, cpID, ok := workspace.BranchCheckpoint(first.WorkspaceRoot)
+	if !ok || cpID == "" {
+		t.Fatal("producer did not publish a checkpoint")
+	}
+	var resultID string
+	err = w.database.QueryRowContext(t.Context(), `SELECT id FROM worker_results WHERE worker_job_id = ?`, first.ID).Scan(&resultID)
+	testutil.FailErr(t, "read producer result id", err)
 	id, err := w.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", WorkspacePath: w.project, WorkspaceRootID: fixtureRootID,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, AgentType: "reviewer", Prompt: "Review", Brief: "Review",
 	})
 	testutil.FailErr(t, "enqueue", err)
-	// Bind a reviewer round with a review subject so job loading resolves
-	// WorkspaceKindReviewedState and ClaimWorkerBranch must consult worker records.
-	reviewSubject := fmt.Sprintf(`{"result_id":%q}`, first.ID)
+	// Bind a reviewer worker and round with a review subject so job loading
+	// resolves WorkspaceKindReviewedState and ClaimWorkerBranch consults worker records.
+	_, err = w.database.ExecContext(t.Context(), `INSERT INTO workers
+		(id, session_id, project_id, name, agent_type, scope_mode, write_paths_json, charter_json, operation_id, created_at, updated_at)
+		VALUES ('reviewer-worker', 'coord', ?, 'reviewer-1', 'reviewer', 'read', '[]', '{"goal":"review"}', 'op-create-reviewer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "insert reviewer worker", err)
+	reviewSubject := fmt.Sprintf(`{"result_id":%q,"worker_id":%q,"job_id":%q,"checkpoint_id":%q}`, resultID, w.workerID, first.ID, cpID)
 	_, err = w.database.ExecContext(t.Context(), `INSERT INTO worker_rounds
 		(worker_id, ordinal, job_id, execution_target, review_subject_json, operation_id, created_at)
-		VALUES (?, 99, ?, 'local', ?, ?, '2026-01-01T00:00:00Z')`,
-		w.workerID, id, reviewSubject, "op-review-"+id)
+		VALUES ('reviewer-worker', 1, ?, 'local', ?, ?, '2026-01-01T00:00:00Z')`,
+		id, reviewSubject, "op-review-"+id)
 	testutil.FailErr(t, "bind review round", err)
 	restore := w.loseRecords()
 	if task, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id); err == nil {
 		t.Fatalf("the round was given %q", task.WorkspaceRoot)
 	}
 	restore()
+	_, err = w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), id)
+	testutil.FailErr(t, "claim with readable records", err)
 }
 
 // contextExecutor prepares a worker's tool context, as each turn of a real round does.
@@ -433,6 +447,8 @@ func TestARoundsChangesSurviveAFailedReadOfItsJob(t *testing.T) {
 						_, lease, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
 						testutil.FailErr(t, "open the undecided result", err)
 						defer lease.Release()
+					} else if _, err := os.Lstat(task.WorkspaceRoot); err == nil {
+						t.Fatalf("the workspace of a round with merge status %q stays", got.MergeStatus)
 					}
 					if kept := f.keptChange(task, "app.txt"); kept != edit {
 						t.Fatalf("kept %q after the next start", kept)

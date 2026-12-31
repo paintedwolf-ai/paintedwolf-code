@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -120,15 +119,10 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	}
 	var viewErr *ViewRecoveryError
 	if errors.As(runErr, &viewErr) && viewErr.Interrupted != nil {
-		kept.inRecoveryFolder = true
-		for _, p := range viewErr.Interrupted.AffectedPaths {
-			if p.Rel != "" && !slices.Contains(kept.changes.Paths, p.Rel) {
-				kept.changes.Paths = append(kept.changes.Paths, p.Rel)
-			}
-		}
-	} else if !missing && kept.checkpointID == "" && kept.unsaved != nil && task.WorkspaceRoot != "" {
-		if retained, rErr := q.Branches.retainUnpublishedWork(ctx, task); rErr == nil && retained {
-			kept.inRecoveryFolder = true
+		applyRecoveryRecord(&kept, viewErr.Interrupted)
+	} else if !missing {
+		if err := q.Branches.retainUnpublishedEnd(ctx, task, &kept, nil, false); err != nil {
+			return false, err
 		}
 	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)

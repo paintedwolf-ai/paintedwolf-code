@@ -179,6 +179,9 @@ type Binding struct {
 	// ReleaseReference commits a bound job's release after its runtime
 	// has settled. Only the last holder can remove the folder.
 	ReleaseReference func(*recovery.WorkingProof) (bool, error)
+	// RetainedInRecovery reports that the caller already preserved the
+	// unpublished tree in the recovery folder before releasing it.
+	RetainedInRecovery bool
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is

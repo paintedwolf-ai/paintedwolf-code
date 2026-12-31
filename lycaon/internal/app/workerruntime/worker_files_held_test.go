@@ -527,9 +527,13 @@ func (c *contestedWorkspaces) DestroyWorkerWorkspace(ctx context.Context, bindin
 // Landing or rejecting a result and evicting its workspace start from opposite ends. The first has given
 // its read of the workspace back when the removal begins, and the second gives up while the removal lasts.
 func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
-	for _, decide := range []byte{'L', 'R'} {
-		t.Run(string(decide), func(t *testing.T) {
-			w := newKeptWorker(t, workspaceKind{name: "mounted, one per job", mounted: true, ownWorkspace: true})
+	for _, kind := range []workspaceKind{
+		{name: "copied, one per job", ownWorkspace: true},
+		{name: "mounted, one per job", mounted: true, ownWorkspace: true},
+	} {
+		for _, decide := range []byte{'L', 'R'} {
+			t.Run(kind.name+"/"+string(decide), func(t *testing.T) {
+				w := newKeptWorker(t, kind)
 			w.step('W')
 			contested := 0
 			w.merge.Workspace = &contestedWorkspaces{Manager: w.engine.Workspace,
@@ -554,6 +558,7 @@ func TestLandingAndEvictionDoNotWaitForEachOther(t *testing.T) {
 			if _, err := os.Lstat(task.WorkspaceRoot); contested != 2 || !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("asked %d times, and the workspace: %v", contested, err)
 			}
-		})
+			})
+		}
 	}
 }

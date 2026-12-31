@@ -183,7 +183,7 @@ func releaseFolder(ctx context.Context, stateRoot string, project *os.Root, sett
 			return metadataUnchanged, err
 		}
 	}
-	if err := removeReleasedTree(ctx, stateRoot, project, root, release.manager, release.proof); err != nil {
+	if err := removeReleasedTree(ctx, stateRoot, project, root, release.manager, release.proof, binding.RetainedInRecovery); err != nil {
 		return metadataKept, err
 	}
 	return removeBranchMetadata(ctx, root, disposeMetadata, func() error {

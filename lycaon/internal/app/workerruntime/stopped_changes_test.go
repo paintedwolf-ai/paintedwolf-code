@@ -358,14 +358,12 @@ func TestAResultNamesAWorkspaceOnlyWhileItAloneHoldsTheChanges(t *testing.T) {
 			w.startRound("job-2", "go on")
 			w.stop("job-2")
 		}},
-		"worker closed": {stays: true, end: func(t *testing.T, w *laneWorker, root string) {
+		"worker closed": {recovered: true, end: func(t *testing.T, w *laneWorker, root string) {
 			_, err := w.database.ExecContext(t.Context(), `UPDATE workers SET closed_at = created_at, closed_reason = 'done'`)
 			testutil.FailErr(t, "close the worker", err)
 			w.reconcile()
-			// An uncheckpointed workspace with an unreadable file is retained on disk
-			// until its changes can be accounted for, so the result keeps naming it.
-			if _, err := os.Lstat(root); err != nil {
-				t.Fatalf("the uncheckpointed workspace of the closed worker vanished: %v", err)
+			if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the workspace of the closed worker stays: %v", err)
 			}
 		}},
 	} {
@@ -509,5 +507,51 @@ func TestAFailedRoundReportsWhatStaysUnpublished(t *testing.T) {
 	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.WorkspaceDirty ||
 		!slices.Contains(got.Result.ChangeReport.ChangedPaths, task.ID+".txt") {
 		t.Fatalf("result of the failed round = %+v", got.Result)
+	}
+}
+
+// A failed mounted round that wrote no recovery record must not claim its
+// changes are in the recovery folder.
+func TestFailedMountedRoundWithoutRecoveryRecordDoesNotClaimRecoveryFolder(t *testing.T) {
+	w := newKeptWorker(t, workspaceKind{name: "mounted, one per job", mounted: true, ownWorkspace: true})
+	task := w.startRound()
+	reopen := w.closeStore()
+	_, err := w.engine.Queue.Fail(t.Context(), task, errors.New("provider failed"))
+	reopen()
+	testutil.FailErr(t, "fail mounted round", err)
+	records, err := w.engine.Recovery.ListInterruptedRecords(task.ID)
+	testutil.FailErr(t, "list recovery records", err)
+	if len(records) != 0 {
+		t.Fatalf("expected no recovery records, got %+v", records)
+	}
+	got, _ := w.engine.Tasks.Get(task.ID)
+	if got.Result != nil && got.Result.ChangeReport != nil && got.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("failed mounted round without a recovery record claimed recovery folder: %+v", got.Result.ChangeReport)
+	}
+}
+
+// When a stopped second round settles without inspection, the first round's
+// checkpoint must not be offered as the second round's result.
+func TestEarlierCheckpointIsNotOfferedAsStoppedSecondRoundResult(t *testing.T) {
+	f := newEngineFixture(t)
+	f.bindWorkspace(materializedSelector())
+	w := f.newLaneWorker()
+	first := w.startRound("job-1", "")
+	writeTreeFile(t, first.WorkspaceRoot, "app.txt", "first round\n")
+	_, err := w.engine.Queue.Complete(t.Context(), first, api.WorkerResult{Status: "complete", Summary: "done"})
+	testutil.FailErr(t, "complete first round", err)
+
+	second := w.startRound("job-2", "second round")
+	writeTreeFile(t, second.WorkspaceRoot, "second.txt", "second round edit\n")
+	// Settle the runtime before Cancel so FinishCanceled runs without inspecting the view.
+	testutil.FailErr(t, "settle view before cancel", f.engine.Workspace.SettleBranchRuntime(t.Context(), second.WorkspaceRoot, nil))
+	w.stop("job-2")
+
+	got, _ := f.engine.Tasks.Get("job-2")
+	if got.MergeStatus == api.WorkerMergeStatusPending {
+		t.Fatalf("stopped second round offered first round's checkpoint as pending: %+v", got)
+	}
+	if got.Result == nil || got.Result.ChangeReport == nil || !got.Result.ChangeReport.ChangesInRecoveryFolder {
+		t.Fatalf("stopped second round did not report recovery folder for its own changes: %+v", got.Result)
 	}
 }
