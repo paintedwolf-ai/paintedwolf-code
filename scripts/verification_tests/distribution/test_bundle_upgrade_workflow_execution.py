@@ -104,11 +104,26 @@ class ReplayTests(unittest.TestCase):
             import json
             import tempfile
             with tempfile.TemporaryDirectory() as directory:
-                fixtures = Path(directory)
-                (fixtures / "plan.json").write_text(json.dumps({"source_sha": "b" * 40}))
-                with_plan = replay.select("123", "", fixtures=fixtures)
-                self.assertEqual(with_plan["source_sha"], "b" * 40)
-                self.assertEqual(with_plan["run_head_sha"], "a" * 40)
+                root = Path(directory)
+                fixtures = root / "fixtures"
+                fixtures.mkdir()
+                summary = root / "summary.md"
+                output = root / "output.txt"
+                built_sha = "b" * 40
+                head_sha = "a" * 40
+                (fixtures / "plan.json").write_text(json.dumps({"source_sha": built_sha}))
+                with patch.dict(os.environ, REHEARSAL_RUN_ID="123", RELEASE_TAG="",
+                                GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary)):
+                    replay.main([])
+                    replay.main(["--record-built-commit", str(fixtures)])
+                summary_text = summary.read_text()
+                self.assertIn(f"Built commit: `{built_sha}`", summary_text)
+                self.assertIn(f'"run_head_sha": "{head_sha}"', summary_text)
+                self.assertNotIn(f'"source_sha": "{head_sha}"', summary_text)
+            steps = load("release.yml")["jobs"]["replay-bundle-upgrade"]["steps"]
+            download_idx = next(i for i, step in enumerate(steps) if step.get("uses", "").startswith("actions/download-artifact@"))
+            record_idx = next(i for i, step in enumerate(steps) if "--record-built-commit" in step.get("run", ""))
+            self.assertGreater(record_idx, download_idx)
             for field, value in (("status", "in_progress"), ("path", "ci.yml"), ("head_branch", "unmerged-feature"), ("head_repository", {"full_name": "foreign/repo"})):
                 with patch.dict(run, {field: value}), self.assertRaises(ValueError):
                     replay.select("123", "")
