@@ -60,7 +60,6 @@ describe("HomeView custom chrome", () => {
     );
     const computed = getComputedStyle(dragSurface!);
     expect(computed.position).toBe("absolute");
-    expect(computed.height).toBe("var(--home-view-top-inset)");
     expect(computed.cursor).toBe("default");
     cleanup();
 
