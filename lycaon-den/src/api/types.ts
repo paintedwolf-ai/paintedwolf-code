@@ -14333,8 +14333,10 @@ export interface components {
             relations?: string[];
             /** @description The statement also read a table that is not a record relation. */
             other_tables?: boolean;
-            /** @description The rows are not rows of the relations, as in an aggregate, a DISTINCT or a compound query. */
+            /** @description The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join. */
             reshaped?: boolean;
+            /** @description The query has a LIMIT on the rows it delivers. */
+            limited?: boolean;
             /** @description Relations that can be cited but whose rows earned no credit here. */
             uncredited?: components["schemas"]["CommandRelationGap"][];
             /** @description Evidence the statement could not read. Its rows are then not all there are. */

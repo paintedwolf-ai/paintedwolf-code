@@ -198,9 +198,9 @@ type Entry struct {
 	Requires     []Require    `yaml:"requires,omitempty"`
 	// Disambiguates lists columns a reader asks for only when the required
 	// values name more than one record.
-	Disambiguates []Require `yaml:"disambiguates,omitempty"`
-	Presentation Presentation `yaml:"presentation,omitempty"`
-	Fields        []Field   `yaml:"fields,omitempty"`
+	Disambiguates []Require    `yaml:"disambiguates,omitempty"`
+	Presentation  Presentation `yaml:"presentation,omitempty"`
+	Fields        []Field      `yaml:"fields,omitempty"`
 	// Reader is none for a relation that no current tool reads. Every entry
 	// states either fields or reader none.
 	Reader Reader `yaml:"reader,omitempty"`

@@ -215,7 +215,7 @@ func loadReceiptPart(ctx context.Context, tx *sql.Tx, sessionID string, scope Re
 	if err != nil {
 		return part, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_deliveries d JOIN invocation_program_outputs o ON o.id=d.output_id WHERE o.program_id=?`, scope.ProgramID).Scan(&part.credited)
+	err = tx.QueryRowContext(ctx, `SELECT count(*) `+creditedRows, scope.ProgramID, part.selection.ids, part.selection.ids, backgroundOperation, backgroundOperation).Scan(&part.credited)
 	return part, err
 }
 
@@ -342,9 +342,15 @@ func (p receiptPart) nodeLines(ctx context.Context, tx *sql.Tx, from, to int) ([
 	return lines, rows.Close()
 }
 
+// creditedRows are the ranges credited to a scope. A range of an output without
+// an execution belongs to the whole program only.
+const creditedRows = `FROM invocation_program_deliveries d JOIN invocation_program_outputs o ON o.id=d.output_id
+ LEFT JOIN invocation_program_executions e ON e.id=o.execution_id
+ WHERE o.program_id=? ` + activityExecutionFilter
+
 // creditedLines renders one record for each stream range credited to a source.
 func (p receiptPart) creditedLines(ctx context.Context, tx *sql.Tx, from, to int) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT d.id,o.reference,d.start_byte,d.end_byte,d.source_owner_ref,d.mappings_json FROM invocation_program_deliveries d JOIN invocation_program_outputs o ON o.id=d.output_id WHERE o.program_id=? ORDER BY d.rowid LIMIT ? OFFSET ?`, p.scope.ProgramID, to-from, from)
+	rows, err := tx.QueryContext(ctx, `SELECT d.id,o.reference,d.start_byte,d.end_byte,d.source_owner_ref,d.mappings_json `+creditedRows+` ORDER BY d.rowid LIMIT ? OFFSET ?`, p.scope.ProgramID, p.selection.ids, p.selection.ids, backgroundOperation, backgroundOperation, to-from, from)
 	if err != nil {
 		return nil, err
 	}

@@ -51,10 +51,11 @@ func TestRecordsFoundOnlyFromACompleteRead(t *testing.T) {
 	if got := recordsFound([]api.CommandDatabaseStatement{empty}); got == nil || got.Count != 0 || got.Noun != "results" {
 		t.Fatalf("complete empty read = %+v", got)
 	}
-	missing, cut := empty, empty
+	missing, cut, limited := empty, empty, empty
+	limited.Limited = true
 	missing.Missing = []api.CommandRelationGap{{Relation: "observations", Reason: "shallow_history"}}
 	cut.OutputCut = true
-	for name, statements := range map[string][]api.CommandDatabaseStatement{"missing": {missing}, "cut": {cut}, "two statements": {empty, empty}, "no total": {statement("scan_totals")}} {
+	for name, statements := range map[string][]api.CommandDatabaseStatement{"missing": {missing}, "cut": {cut}, "limited": {limited}, "two statements": {empty, empty}, "no total": {statement("scan_totals")}} {
 		if got := recordsFound(statements); got != nil {
 			t.Errorf("%s: stated %+v", name, got)
 		}

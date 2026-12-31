@@ -2226,8 +2226,10 @@ type CommandDatabaseStatement struct {
 	Relations []string `json:"relations,omitempty"`
 	// The statement also read a table that is not a record relation.
 	OtherTables bool `json:"other_tables,omitempty"`
-	// The rows are not rows of the relations, as in an aggregate, a DISTINCT or a compound query.
+	// The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join.
 	Reshaped bool `json:"reshaped,omitempty"`
+	// The query has a LIMIT on the rows it delivers.
+	Limited bool `json:"limited,omitempty"`
 	// Relations that can be cited but whose rows earned no credit here.
 	Uncredited []CommandRelationGap `json:"uncredited,omitempty"`
 	// Evidence the statement could not read. Its rows are then not all there are.

@@ -53,6 +53,8 @@ func readRelations(p *admit.Plan, shape admit.SelectShape, servedBy func(string)
 		for _, item := range relations {
 			read.Relations = append(read.Relations, string(item.relation.Name))
 		}
+		read.Reshaped = !slices.ContainsFunc(read.Relations, shape.SuppliesRows)
+		read.Limited = shape.Limited
 	}
 	return slices.DeleteFunc(relations, func(item evidenceRead) bool { return !item.relation.Evidence.Carried() })
 }

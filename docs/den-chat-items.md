@@ -38,7 +38,7 @@ A group's headline comes from catalog-authored tiers and weights with hysteresis
 
 Every call draws one action card from a host-composed `ActionDescriptor`, so every tool family's card has the same shape. A command row describes structural operations over the execution ledger, counted over the whole program, so thousands of repetitions produce counts, not thousands of rows. Its outcome comes from typed receipt facts, never command text or output, and exit zero never proves a program's purpose succeeded.
 
-A `sqlite3` read of host records gets the card its relations name in [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml). The receipt states per statement what was read and what was missing. A statement that also reads other tables, reshapes the rows or earns no credit where it could stays a command. Only one complete statement states a number, so an incomplete zero never reads as an absence.
+A `sqlite3` read of host records gets the card its relations name in [`record-relations.yaml`](../lycaon/config/packs/painted-wolf/platform/tools/record-relations.yaml). The receipt states per statement what was read and what was missing. A statement that also reads other tables, reshapes the rows or earns no credit where it could stays a command. Only one complete statement without a `LIMIT` states a number, so an incomplete zero never reads as an absence.
 
 ### Worker calls
 

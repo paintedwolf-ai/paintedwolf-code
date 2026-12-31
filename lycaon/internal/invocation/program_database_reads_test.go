@@ -1,10 +1,8 @@
 package invocation_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"reflect"
 	"slices"
 	"testing"
@@ -110,46 +108,61 @@ func TestRepeatedDatabaseReadsAllDecideTheCard(t *testing.T) {
 	}
 }
 
-// The receipt document lists every credited range of a read, at every page
-// boundary.
-func TestReceiptDocumentListsEveryCreditedRange(t *testing.T) {
+// The receipt document of a scope lists every range credited to its own
+// executions, at every page boundary, and none of another activity.
+func TestReceiptDocumentListsTheCreditedRangesOfItsScope(t *testing.T) {
 	f := newProgramReceiptFixture(t)
-	child := f.child(t)
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
 	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	spill, err := tooloutput.RetainScreenedStream(t.Context(), tooloutput.ScreenedReader(io.NopCloser(bytes.NewBufferString("a\nb\nc\n"))), tooloutput.StreamSpillOptions{Store: store, ClaimID: child.Invocation().Identity.ExecutionID, MaximumBytes: 1024, PreviewBytes: 64, Admission: quota, WorkingMemory: quota, RetainedState: quota})
-	testutil.FailErr(t, "retain stream", err)
-	_, err = lifetime.Attach(t.Context(), f.program, invocation.RetainedOutput{ExecutionID: child.Invocation().Identity.ExecutionID, Stream: "stdout", Reference: "output:rows", Complete: true}, spill)
-	testutil.FailErr(t, "attach stream", err)
-	var want []string
-	for i := range 3 {
+	read, write := f.child(t).Invocation().Identity.ExecutionID, f.childFor(t, "write").Invocation().Identity.ExecutionID
+	attachStream(t, f, lifetime, store, quota, read, "stdout", "output:read", "a\nb\nc\n", 64)
+	attachStream(t, f, lifetime, store, quota, write, "stdout", "output:write", "d\ne\nf\n", 64)
+	var whole []string
+	byReference := map[string][]string{}
+	for i := range 6 {
+		reference, at := []string{"output:read", "output:write"}[i%2], i/2
 		source := fmt.Sprintf("record:messages/m%d", i)
-		want = append(want, source)
-		mapping, err := json.Marshal([]toolcontract.StreamSourceMapping{{Source: toolcontract.SourcePin{SourceID: source}, OutputStartByte: int64(2 * i), OutputEndByte: int64(2*i + 1)}})
+		whole, byReference[reference] = append(whole, source), append(byReference[reference], source)
+		mapping, err := json.Marshal([]toolcontract.StreamSourceMapping{{Source: toolcontract.SourcePin{SourceID: source}, OutputStartByte: int64(2 * at), OutputEndByte: int64(2*at + 1)}})
 		testutil.FailErr(t, "encode mapping", err)
-		_, err = f.database.ExecContext(t.Context(), `INSERT INTO invocation_program_deliveries(id,output_id,response_id,delivery_id,start_byte,end_byte,source_owner_ref,mappings_json,created_at) SELECT ?,id,'response',?,?,?,'evidence:1',?,'2026-12-24T00:00:00Z' FROM invocation_program_outputs WHERE program_id=? AND reference='output:rows'`, uuid.NewString(), source, 2*i, 2*i+1, string(mapping), f.program)
+		_, err = f.database.ExecContext(t.Context(), `INSERT INTO invocation_program_deliveries(id,output_id,response_id,delivery_id,start_byte,end_byte,source_owner_ref,mappings_json,created_at) SELECT ?,id,'response',?,?,?,'evidence:1',?,'2026-12-24T00:00:00Z' FROM invocation_program_outputs WHERE program_id=? AND reference=?`, uuid.NewString(), source, 2*at, 2*at+1, string(mapping), f.program, reference)
 		testutil.FailErr(t, "record delivery", err)
 	}
-	for _, limit := range []int{1, 2, 64} {
-		var got []string
-		for offset, complete := 0, false; !complete; {
-			page := readReceipt(t, f, []invocation.ReceiptScope{{ProgramID: f.program}}, offset, limit)
-			for _, row := range page.Rows {
-				var record struct {
-					Type     string                    `json:"type"`
-					Credited wire.CommandCreditedRange `json:"credited"`
-				}
-				testutil.FailErr(t, "decode record", json.Unmarshal([]byte(row.Text), &record))
-				if record.Type == "credited" {
-					got = append(got, record.Credited.SourceID)
-				}
+	reads, writes := invocation.ReceiptScope{ProgramID: f.program, ActivityID: read}, invocation.ReceiptScope{ProgramID: f.program, ActivityID: write}
+	for name, tc := range map[string]struct {
+		scopes []invocation.ReceiptScope
+		want   []string
+	}{
+		"whole program":  {[]invocation.ReceiptScope{{ProgramID: f.program}}, whole},
+		"one activity":   {[]invocation.ReceiptScope{writes}, byReference["output:write"]},
+		"two activities": {[]invocation.ReceiptScope{reads, writes}, slices.Concat(byReference["output:read"], byReference["output:write"])},
+	} {
+		for _, limit := range []int{1, 2, 64} {
+			if got := creditedSources(t, f, tc.scopes, limit); !slices.Equal(got, tc.want) {
+				t.Errorf("%s: pages of %d rows credit %q, want %q", name, limit, got, tc.want)
 			}
-			offset, complete = page.EndOffset, page.Complete
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("pages of %d rows credit %q, want %q", limit, got, want)
 		}
 	}
+}
+
+// creditedSources reads a receipt in pages of limit rows.
+func creditedSources(t *testing.T, f programReceiptFixture, scopes []invocation.ReceiptScope, limit int) (got []string) {
+	t.Helper()
+	for offset, complete := 0, false; !complete; {
+		page := readReceipt(t, f, scopes, offset, limit)
+		for _, row := range page.Rows {
+			var record struct {
+				Type     string                    `json:"type"`
+				Credited wire.CommandCreditedRange `json:"credited"`
+			}
+			testutil.FailErr(t, "decode record", json.Unmarshal([]byte(row.Text), &record))
+			if record.Type == "credited" {
+				got = append(got, record.Credited.SourceID)
+			}
+		}
+		offset, complete = page.EndOffset, page.Complete
+	}
+	return got
 }

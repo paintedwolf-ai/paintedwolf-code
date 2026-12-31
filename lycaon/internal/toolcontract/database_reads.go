@@ -43,5 +43,7 @@ func DecodeDatabaseReads(encoded string) (*api.CommandDatabaseReads, error) {
 	return &out, nil
 }
 
-// PartialRead reports a statement whose rows are not all there are.
-func PartialRead(s api.CommandDatabaseStatement) bool { return s.OutputCut || len(s.Missing) > 0 }
+// PartialRead reports a statement whose rows need not be all there are.
+func PartialRead(s api.CommandDatabaseStatement) bool {
+	return s.OutputCut || s.Limited || len(s.Missing) > 0
+}
