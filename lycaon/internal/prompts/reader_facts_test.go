@@ -425,7 +425,9 @@ func TestNoDeclaredReaderFactAssignedOutsideReaderAndGeneratedFile(t *testing.T)
 		for _, pf := range files {
 			if pf.rel == "internal/prompts/reader_facts.generated.go" ||
 				strings.HasPrefix(pf.rel, "internal/oar/") ||
-				pf.rel == "internal/commandsurface/reject_vars.go" {
+				pf.rel == "internal/commandsurface/reject_vars.go" ||
+				// States the refused worker's profile, not the reader's.
+				pf.rel == "internal/session/workeradmission/ask_mode.go" {
 				continue
 			}
 			violations = append(violations, findDeclaredReaderFactAssignments(fset, pf.rel, pf.file, pkgConsts)...)
