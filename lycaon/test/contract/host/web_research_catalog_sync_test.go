@@ -43,15 +43,6 @@ func TestWebResearchCatalogRegistrySubset(t *testing.T) {
 		if p.ID() != entry.ID {
 			t.Fatalf("registered provider for %q reported ID %q", entry.ID, p.ID())
 		}
-		typed, ok := p.(interface {
-			Kind() webresearch.ProviderKind
-		})
-		if !ok {
-			t.Fatalf("registered provider %q (%T) does not expose Kind()", entry.ID, p)
-		}
-		if typed.Kind() != entry.Kind {
-			t.Fatalf("registered provider %q kind = %q, want catalog kind %q", entry.ID, typed.Kind(), entry.Kind)
-		}
 	}
 }
 

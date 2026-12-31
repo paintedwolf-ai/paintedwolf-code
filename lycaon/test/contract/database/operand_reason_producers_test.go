@@ -136,7 +136,8 @@ func TestBinderOperandRefusalCarriesCatalogArgvForm(t *testing.T) {
 	if out.Refusal == nil || out.Refusal.Code != policycode.CommandOperandInvalid.String() || out.Refusal.DeliveryFailure != nil {
 		t.Fatalf("head -n outcome=%+v refusal=%+v", out, out.Refusal)
 	}
-	if out.Refusal.Details["command"] != "head" || out.Refusal.Details["operand_reason"] != string(projectpaths.OperandArguments) {
+	// A missing option value names what was expected, as every value refusal does.
+	if out.Refusal.Details["command"] != "head" || out.Refusal.Details["operand_reason"] != string(projectpaths.OperandExpected) {
 		t.Fatalf("head -n refusal details = %+v", out.Refusal.Details)
 	}
 	if gotForm, _ := out.Refusal.Details["expected_form"].(string); gotForm != wantArgv {
