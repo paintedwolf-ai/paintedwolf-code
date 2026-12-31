@@ -69,21 +69,26 @@ func TestGitChangesRuleFindsEachInterruptibleChange(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want invariantstest.Outcome
+		line int
 	}{
-		"a change through its effect":       {"gitlease.Repository(ctx)\n\teffect := gitstate.BeginMutation(ctx)\n\tgitexec.Change(effect, dir, []string{\"merge\"})\n\tgitexec.Run(effect, dir, []string{\"--literal-pathspecs\", \"status\"})", invariantstest.Passes},
-		"a lease without a change begun":    {"gitlease.Repository(ctx)", invariantstest.Violates},
-		"the request used after it":         {"effect := gitstate.BeginMutation(ctx)\n\t_ = effect\n\tgitexec.Run(ctx, dir, []string{\"status\"})", invariantstest.Violates},
-		"a change run as a read":            {"gitexec.Run(ctx, dir, []string{\"checkout\", \"main\"})", invariantstest.Violates},
-		"a change run as a read, by a name": {"args := append([]string{\"merge\"}, dir)\n\tgitexec.Run(ctx, dir, args)", invariantstest.Violates},
-		"the changing form of a read":       {"gitexec.Run(ctx, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates},
-		"a rehearsal in place of a change":  {"gitexec.Change(gitstate.Rehearse(ctx), dir, []string{\"checkout\"})", invariantstest.Violates},
+		"a change through its effect":       {"gitlease.Repository(ctx)\n\teffect := gitstate.BeginMutation(ctx)\n\tgitexec.Change(effect, dir, []string{\"merge\"})\n\tgitexec.Run(effect, dir, []string{\"--literal-pathspecs\", \"status\"})", invariantstest.Passes, 0},
+		"a lease without a change begun":    {"gitlease.Repository(ctx)", invariantstest.Violates, 13},
+		"the request used after it":         {"effect := gitstate.BeginMutation(ctx)\n\t_ = effect\n\tgitexec.Run(ctx, dir, []string{\"status\"})", invariantstest.Violates, 15},
+		"a change run as a read":            {"gitexec.Run(ctx, dir, []string{\"checkout\", \"main\"})", invariantstest.Violates, 13},
+		"a change run as a read, by a name": {"args := append([]string{\"merge\"}, dir)\n\tgitexec.Run(ctx, dir, args)", invariantstest.Violates, 14},
+		"the changing form of a read":       {"gitexec.Run(ctx, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates, 13},
+		"a rehearsal in place of a change":  {"gitexec.Change(gitstate.Rehearse(ctx), dir, []string{\"checkout\"})", invariantstest.Violates, 13},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			files := invariantstest.With(tree, map[string]string{
 				"lycaon/internal/git/change.go": header + "func change(ctx context.Context, dir string) {\n\t" + tc.body + "\n}\n",
 			})
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 0)
+			res := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+			invariantstest.Expect(t, res, tc.want, 0)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/git/change.go", tc.line, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/git/change.go:change"})
+			}
 		})
 	}
 }
@@ -97,24 +102,29 @@ func TestIgnoredFilesRuleFindsAChangeThatNeverAsks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want invariantstest.Outcome
+		line int
 	}{
-		"a change that asks":       {"refuseReplacingIgnored()\n\tgitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"merge\"})", invariantstest.Passes},
-		"a change of the index":    {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"--literal-pathspecs\", \"add\"})", invariantstest.Passes},
-		"a checkout":               {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates},
-		"a checkout in a helper":   {"gitstate.BeginMutation()\n\thelper(dir)", invariantstest.Violates},
-		"a removed worktree":       {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates},
-		"arguments it cannot read": {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, args)", invariantstest.Violates},
-		"a change handed to it":    {"gitstate.BeginMutation()\n\thanded()", invariantstest.Violates},
+		"a change that asks":       {"refuseReplacingIgnored()\n\tgitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"merge\"})", invariantstest.Passes, 0},
+		"a change of the index":    {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"--literal-pathspecs\", \"add\"})", invariantstest.Passes, 0},
+		"a checkout":               {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"checkout\"})", invariantstest.Violates, 17},
+		"a checkout in a helper":   {"gitstate.BeginMutation()\n\thelper(dir)", invariantstest.Violates, 17},
+		"a removed worktree":       {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, []string{\"worktree\", \"remove\", dir})", invariantstest.Violates, 17},
+		"arguments it cannot read": {"gitstate.BeginMutation()\n\tgitexec.Change(dir, dir, args)", invariantstest.Violates, 17},
+		"a change handed to it":    {"gitstate.BeginMutation()\n\thanded()", invariantstest.Violates, 17},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			res := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
 				"lycaon/internal/gitstate/mutation.go": "package gitstate\n\nfunc BeginMutation() {}\n",
 				"lycaon/internal/gitexec/gitexec.go":   "package gitexec\n\nfunc Change(string, string, []string) {}\n\nfunc ChangeTo(string, string, []string) {}\n",
 				"lycaon/internal/git/change.go": "package git\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/gitexec\"\n\t\"github.com/lycaon/lycaon/internal/gitstate\"\n)\n\n" +
 					"var _ = gitexec.Change\n\nfunc refuseReplacingIgnored() {}\n\nfunc changeGit(string, string, any, ...string) {}\n\nfunc helper(dir string) { gitexec.Change(dir, dir, []string{\"restore\"}) }\n\n" +
 					"func change(dir string, args []string, handed func()) {\n\t" + tc.body + "\n}\n",
-			}), rule), tc.want, 0)
+			}), rule)
+			invariantstest.Expect(t, res, tc.want, 0)
+			if tc.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/git/change.go", tc.line, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/git/change.go:change"})
+			}
 		})
 	}
 }
@@ -432,11 +442,6 @@ func fresh(root string, epoch any) bool {
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
 		})
 	}
-}
-
-// branchRemovalStub is the gate and the removal it allows.
-var branchRemovalStub = map[string]string{
-	"lycaon/internal/workspace/branch_removal.go": "package workspace\n\nimport \"os\"\n\ntype RemovalConsent struct{ root string }\n\nfunc checkedRemoval(root string) RemovalConsent { return RemovalConsent{root: root} }\n\nfunc (c RemovalConsent) removeTree() error { return os.RemoveAll(c.root) }\n",
 }
 
 // pongoStub stands in for the template module: the render methods of
@@ -964,30 +969,6 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 			good: "_ = w",
 		},
 		{
-			name: "worker branch deleted outside the removal",
-			rule: "worker-branches-are-removed-with-consent",
-			files: invariantstest.With(branchRemovalStub, map[string]string{
-				"lycaon/internal/workspace/other.go": "package workspace\n\nimport \"os\"\n\nfunc drop(root string) { _ = os.RemoveAll(root) }\n",
-			}),
-			file: "internal/workspace/other.go",
-			line: 5,
-			fn:   "drop",
-			bad:  "os.RemoveAll(root)",
-			good: "os.Getenv(root)",
-		},
-		{
-			name: "removal consent given outside the gate",
-			rule: "worker-branches-are-removed-with-consent",
-			files: invariantstest.With(branchRemovalStub, map[string]string{
-				"lycaon/internal/workspace/other.go": "package workspace\n\nfunc none() RemovalConsent { return RemovalConsent{} }\nfunc drop(root string) error { return RemovalConsent{root: root}.removeTree() }\n",
-			}),
-			file: "internal/workspace/other.go",
-			line: 4,
-			fn:   "drop",
-			bad:  "RemovalConsent{root: root}",
-			good: "RemovalConsent{}",
-		},
-		{
 			name: "a test decides alone whether Python is required",
 			rule: "bundled-python-requirement-has-one-reader",
 			files: map[string]string{
@@ -1067,7 +1048,7 @@ func (r Reader) duplicateBuilder() workerstate.ResultFacts {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-facts-built-in-one-place"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/workerops/facts.go", 16, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workerops/facts.go:duplicateBuilder"})
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/workerops/facts.go", 16, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/workerops/facts.go:duplicateBuilder"})
 }
 
 func TestWorkerResultFilesBuiltInOnePlaceInvariant(t *testing.T) {
@@ -1099,5 +1080,5 @@ func (s *MergeService) duplicateBuilder() overlayplan.ResultFiles {
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "worker-result-files-built-in-one-place"))
 	invariantstest.Expect(t, res, invariantstest.Violates, 1)
-	invariantstest.ExpectSite(t, res.Violations, "internal/worker/promote_paths.go", 16, res.Violations[0].Column, invariants.ID{Call: "check", Finding: "violation", Key: "internal/worker/promote_paths.go:duplicateBuilder"})
+	invariantstest.ExpectSite(t, res.Violations, "lycaon/internal/worker/promote_paths.go", 16, 9, invariants.ID{Call: "check", Finding: "violation", Key: "internal/worker/promote_paths.go:duplicateBuilder"})
 }

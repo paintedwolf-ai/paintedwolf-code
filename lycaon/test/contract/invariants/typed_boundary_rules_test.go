@@ -125,6 +125,11 @@ const RunClosed WorkflowRunStatus = "closed"
 			"", ".State", 6, nil,
 		}, untypedboundary.Family, "internal/db/lease.go:probe"},
 		{argumentCase{
+			"sql-arguments-are-driver-values", "internal/db/read.go",
+			"package db\nimport \"database/sql\"\ntype shape struct{ N int }\ntype column struct{ into any }\nfunc (column) Scan(any) error { return nil }\nfunc probe(rows *sql.Rows, s shape) error { return rows.Scan($) }\n",
+			"&s", "column{&s}", 6, nil,
+		}, untypedboundary.Family, "internal/db/read.go:probe"},
+		{argumentCase{
 			"host-content-sources-are-declared", "internal/session/notice.go",
 			"package session\nimport \"" + module + "pkg/api\"\nfunc probe() api.MessageContentPart { return api.MessageContentPart{Origin: api.MessageOriginHost, Source: $} }\n",
 			`"notice"`, "api.ContentSourceNotice", 3, renderedTypes,

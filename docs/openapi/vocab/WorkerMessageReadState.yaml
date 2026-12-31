@@ -1,0 +1,7 @@
+name: WorkerMessageReadState
+description: Whether a message's complete body reached its recipient's model.
+go_const_prefix: WorkerMessageReadState
+values:
+  - id: read
+  - id: unread
+  - id: blocked

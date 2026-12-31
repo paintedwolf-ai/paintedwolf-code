@@ -20,17 +20,24 @@ func (*Queries) InsertWorkerJob() error { return nil }
 type Store struct{}
 func (*Store) StartWorkerRound() error { return nil }
 func (*Store) AdmitRound() error { return nil }
-func (*Store) StartRound() error { return nil }
+func (*Store) AdmitRoundTx() error { return nil }
 `,
 		"lycaon/internal/worker/queue.go": `package worker
-import "github.com/lycaon/lycaon/internal/db"
+import (
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+)
 type WorkerQueue interface {
 	Enqueue() error
 	EnqueueWithTx() error
 }
-type SQLStore struct{ q *db.Queries }
+type SQLStore struct {
+	q       *db.Queries
+	records *workerrecords.Store
+}
 func (s *SQLStore) InsertTask() error { return insertTask(s.q) }
 func insertTask(q *db.Queries) error { return q.InsertWorkerJob() }
+func (s *SQLStore) admitContinuationRoundTx() error { _ = insertTask(s.q); return s.records.AdmitRoundTx() }
 type SQLQueue struct{ store *SQLStore }
 func (q *SQLQueue) Enqueue() error { return q.EnqueueWithProjectID() }
 func (q *SQLQueue) EnqueueWithProjectID() error { _ = q.EnqueueWithTx(); return q.store.InsertTask() }
@@ -64,7 +71,7 @@ func rogue(q worker.WorkerQueue) error { return q.Enqueue() }
 		invariantstest.ExpectSite(t, result.Violations, "lycaon/internal/other/start.go", 3, 51, invariants.ID{Call: "check", Finding: "violation", Key: "internal/other/start.go:rogue"})
 	})
 
-	for _, method := range []string{"AdmitRound", "StartRound"} {
+	for _, method := range []string{"AdmitRound", "AdmitRoundTx"} {
 		t.Run("rejects production "+method+" outside fixtures", func(t *testing.T) {
 			files := make(map[string]string, len(baseFiles)+1)
 			for k, v := range baseFiles {

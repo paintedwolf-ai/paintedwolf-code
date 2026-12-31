@@ -8,6 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/pattern"
 )
 
 // ResolvedNativeOperation is one cataloged command resolved from a command
@@ -21,13 +23,20 @@ type ResolvedNativeOperation struct {
 	// Review is the bound form's review record; its OperationID is the
 	// caller's to set to the stage identity, as the dispatcher does.
 	Review ArgvReview
-	Argv   []string
+	// Argv is the words the stage runs with, as far as the text decides them.
+	Argv []string
+	// Directory is where the text has the stage run: absolute, or relative to
+	// the program's first directory, and empty for that directory itself.
+	Directory string
+	// Undecided reports that only the reached frame decides the words or the
+	// directory, as it does for a variable, a substitution or a pathname
+	// pattern.
+	Undecided bool
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
 type NativeResolutionResult struct {
-	Operations     []ResolvedNativeOperation
-	DynamicCommand bool
+	Operations []ResolvedNativeOperation
 }
 
 // createStageTools names the tool of utilities whose catalog entry has no
@@ -72,8 +81,8 @@ func StageTool(command string) (string, error) {
 // commandLine using the same AST traversal, ResolveCommand lookup, and
 // CatalogBinder argument binding that ProgramDispatcher uses at run time.
 // Any catalog, memory-limit, parse, or snapshot error is returned rather than
-// silently dropped. Dynamic command names that cannot be statically resolved
-// are reported via NativeResolutionResult.DynamicCommand.
+// silently dropped. A command whose name only the run decides has no operation
+// here; it is decided when reached.
 func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeResolutionResult, error) {
 	commandLine = strings.TrimSpace(commandLine)
 	if commandLine == "" {
@@ -104,24 +113,17 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 
 	var out NativeResolutionResult
 	binder := CatalogBinder{}
-	commandsurface.WalkSimpleCommands(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand) {
+	walkWrittenDirectories(snapshot.Plan.Statements, func(cmd commandsurface.SimpleCommand, directory *writtenDirectory) {
 		if len(cmd.Words) == 0 {
 			return
 		}
-		fields, dynamicHead, dynamicArg := staticCommandFields(cmd.Words)
-		if dynamicHead {
-			out.DynamicCommand = true
-			return
-		}
+		fields, undecided := writtenFields(cmd.Words)
 		if len(fields) == 0 {
 			return
 		}
 		spec, ok, resolveErr := ResolveCommand(fields)
 		if resolveErr != nil || !ok || spec.Name == "" {
 			return
-		}
-		if dynamicArg {
-			out.DynamicCommand = true
 		}
 		// A form that does not bind is refused when reached; it carries no
 		// pre-run decision.
@@ -130,31 +132,80 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			return
 		}
 		out.Operations = append(out.Operations, ResolvedNativeOperation{
-			Tool:    stageTools[spec.Name],
-			Command: spec.Name,
-			Spec:    spec,
-			Review:  bound.Review(""),
-			Argv:    fields.Values(),
+			Tool:      stageTools[spec.Name],
+			Command:   spec.Name,
+			Spec:      spec,
+			Review:    bound.Review(""),
+			Argv:      launchedWords(fields.Values()),
+			Directory: directory.path,
+			Undecided: undecided || directory.undecided,
 		})
+		if spec.Name == "cd" {
+			directory.change(bound, undecided)
+		}
 	})
 	return out, nil
 }
 
-func staticCommandFields(words []commandsurface.DeferredWord) (fields Fields, dynamicHead bool, dynamicArg bool) {
-	if len(words) == 0 {
-		return nil, false, false
+// launchedWords drops the explicit "external --" selector, which selects the
+// program and is not one of its words.
+func launchedWords(argv []string) []string {
+	if len(argv) >= 2 && toolcontract.IsExternalLaunchForm(argv[0]) && argv[1] == "--" {
+		return argv[2:]
 	}
+	return argv
+}
+
+// writtenFields is a command's fields as its text gives them, without the
+// words only the run can supply. undecided reports that a word was left out or
+// can still change. A command whose name is left out has no fields.
+func writtenFields(words []commandsurface.DeferredWord) (fields Fields, undecided bool) {
 	out := make(Fields, 0, len(words))
 	for i, w := range words {
-		text, ok := commandsurface.StaticWordText(w)
-		if !ok {
-			if i == 0 {
-				return nil, true, false
-			}
-			dynamicArg = true
-			continue
+		text, static, fixed := writtenWord(w)
+		if !static && i == 0 {
+			return nil, true
 		}
-		out = append(out, Field{Value: text})
+		undecided = undecided || !fixed && i > 0
+		if static {
+			out = append(out, Field{Value: text})
+		}
 	}
-	return out, false, dynamicArg
+	return out, undecided
+}
+
+// writtenWord is a word's text after quote removal, as expansion removes
+// quotes. static is false for a word that expands a value. fixed is false when
+// the word can still become other text: it names the home directory or is a
+// pathname pattern.
+func writtenWord(word commandsurface.DeferredWord) (text string, static, fixed bool) {
+	if _, ok := commandsurface.StaticWordText(word); !ok {
+		return "", false, false
+	}
+	var b strings.Builder
+	fixed = true
+	literal := func(value string, quote expand.QuoteContext) {
+		expand.RemoveQuotes(value, quote, func(piece string, escaped bool) {
+			b.WriteString(piece)
+			if quote == expand.UnquotedText && !escaped && pattern.HasMeta(piece, 0) {
+				fixed = false
+			}
+		})
+	}
+	for i, part := range word.Parts {
+		switch part := part.(type) {
+		case commandsurface.LiteralPart:
+			fixed = fixed && (i > 0 || !strings.HasPrefix(part.Value, "~"))
+			literal(part.Value, expand.UnquotedText)
+		case commandsurface.SingleQuotedPart:
+			b.WriteString(part.Value)
+		case commandsurface.DoubleQuotedPart:
+			for _, inner := range part.Parts {
+				if text, ok := inner.(commandsurface.LiteralPart); ok {
+					literal(text.Value, expand.DoubleQuotedText)
+				}
+			}
+		}
+	}
+	return b.String(), true, fixed
 }

@@ -145,7 +145,7 @@ func (f *Facts) readBase(ctx context.Context, lineage *resultlineage.Lineage, ch
 func (f *Facts) readLane(ctx context.Context, state LaneState, lineage *resultlineage.Lineage, root, workerID, baseJobID string, rounds []workerrecords.Round, beforeUndo bool) error {
 	holds, err := state.Holds(ctx, root, func(checkpointID string) bool {
 		return slices.ContainsFunc(rounds, func(r workerrecords.Round) bool {
-			return r.SettledAt != "" && r.CheckpointID == checkpointID
+			return r.SettledAt != "" && r.SealedCheckpoint() == checkpointID
 		})
 	})
 	if err != nil {

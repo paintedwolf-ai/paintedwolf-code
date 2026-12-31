@@ -55,6 +55,12 @@ type VisibleProcess struct {
 // instance, rather than treating a PID alone as ownership evidence.
 func Observe(pid int) (Process, error) { return inspect(pid) }
 
+// IsCurrent compares an observation with the current kernel instance.
+func IsCurrent(process Process) bool {
+	current, err := inspect(process.PID)
+	return err == nil && sameInstance(current, process)
+}
+
 // VisibleProcesses lists processes visible to the current user in PID order,
 // with their command lines and whether the session started them.
 func VisibleProcesses(ctx context.Context, session string) ([]VisibleProcess, error) {

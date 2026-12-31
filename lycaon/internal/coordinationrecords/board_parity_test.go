@@ -710,7 +710,7 @@ func TestStoppedJobCannotReadSuccessorInstructions(t *testing.T) {
 		{Seq: 1, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "first"},
 		{Seq: 2, RoundOrdinal: 1, RecipientRole: workerrecords.RoleWorker, Body: "second"},
 	}
-	src.states = map[string]map[int64]workerrecords.MessageState{wid: {1: {Read: workerrecords.ReadStateUnread}, 2: {Read: workerrecords.ReadStateUnread}}}
+	src.states = map[string]map[int64]workerrecords.MessageState{wid: {1: {Read: api.WorkerMessageReadStateUnread}, 2: {Read: api.WorkerMessageReadStateUnread}}}
 	for _, tc := range []struct {
 		job  string
 		want int
