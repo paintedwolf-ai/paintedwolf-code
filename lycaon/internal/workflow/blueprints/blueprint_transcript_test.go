@@ -283,4 +283,7 @@ func TestRunSyncSelfHealsBlueprintCardAfterFailedRetargetUpdate(t *testing.T) {
 	if healed.Ord != initialCard.Ord {
 		t.Fatalf("healed card Ord = %d, want %d", healed.Ord, initialCard.Ord)
 	}
+	if healed.WorkflowRunID != run.ID {
+		t.Fatalf("healed card WorkflowRunID = %q, want %q", healed.WorkflowRunID, run.ID)
+	}
 }

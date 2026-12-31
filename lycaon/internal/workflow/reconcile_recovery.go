@@ -318,12 +318,17 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 	slog.WarnContext(ctx, "workflow recovery held run",
 		"run_id", run.ID, "phase", run.CurrentPhase, "status", run.Status, "error", cause)
 	if m.Journal == nil {
+		slog.WarnContext(ctx, "workflow recovery hold not saved: journal unavailable", "run_id", run.ID, "error", cause)
 		return
 	}
 	unlockVars := m.Vars.Lock(run.ID)
 	defer unlockVars()
 	current, err := m.Runs.Get(ctx, run.ID)
-	if err != nil || current == nil || current.Status.IsTerminal() {
+	if err != nil {
+		slog.WarnContext(ctx, "workflow recovery hold not saved: reload failed", "run_id", run.ID, "error", err)
+		return
+	}
+	if current == nil || current.Status.IsTerminal() {
 		return
 	}
 	now := time.Now().UTC()
