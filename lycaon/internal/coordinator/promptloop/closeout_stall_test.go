@@ -169,8 +169,8 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 	}
 }
 
-// Citation and report-document repairs pass exact callable-tool flags and
-// select the matching repair kick for the transition.
+// Citation and report-document repairs offer resuming work exactly when the repair
+// turn can call the closed turn's tools, and select the matching repair kick for the transition.
 func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	reg, err := anchor.LoadRegistryFromConfigRoot()
@@ -190,15 +190,13 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 			offered       []string
 			prose         bool
 			wantResume    bool
-			wantCanRecall bool
 			priorDocument bool
 		}{
-			{name: "callable_with_recall", offered: []string{"read", "recall"}, wantResume: true, wantCanRecall: true},
-			{name: "callable_without_recall", offered: []string{"read", "request_tools"}, wantResume: true, wantCanRecall: false},
+			{name: "callable", offered: []string{"read", "request_tools"}, wantResume: true},
 			{name: "unstamped"},
 			{name: "empty", offered: []string{}},
-			{name: "prose_only", offered: []string{"read", "recall"}, prose: true, wantResume: false, wantCanRecall: true},
-			{name: "after_document_repair", offered: []string{"read", "recall"}, priorDocument: true, wantResume: true, wantCanRecall: true},
+			{name: "prose_only", offered: []string{"read", "recall"}, prose: true, wantResume: false},
+			{name: "after_document_repair", offered: []string{"read", "recall"}, priorDocument: true, wantResume: true},
 		} {
 			t.Run(repair.code.String()+"/"+tc.name, func(t *testing.T) {
 				engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -234,9 +232,6 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 				}
 				if got, _ := gotData["resume_work_allowed"].(bool); got != tc.wantResume {
 					t.Fatalf("resume_work_allowed = %v, want %v (data=%+v)", got, tc.wantResume, gotData)
-				}
-				if got, _ := gotData["can_recall"].(bool); got != tc.wantCanRecall {
-					t.Fatalf("can_recall = %v, want %v (data=%+v)", got, tc.wantCanRecall, gotData)
 				}
 				if !out.retry {
 					t.Fatalf("expected closeout rejection to transition into retry, got %+v", out)

@@ -23,7 +23,9 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		if store := l.Subscriptions.durableWaitStore(); store != nil {
 			lease, active, err := store.ForSession(ctx, sessionID)
 			if err != nil {
-				leaseUnread = true
+				// A parked program knows its own wait.
+				leaseID = l.Subscriptions.parkedLeaseID(sessionID)
+				leaseUnread = leaseID == ""
 			} else if active {
 				leaseID = strings.TrimSpace(lease.ID)
 			}

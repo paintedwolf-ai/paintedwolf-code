@@ -105,7 +105,7 @@ func (f *movedDocuments) current(t *testing.T, id string) *editordoc.Document {
 
 func (f *movedDocuments) tryPersonRename(t *testing.T, from, to string) *httptest.ResponseRecorder {
 	t.Helper()
-	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/rename", wire.RenameProjectSourceRequest{
+	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/rename?checkout_target=project", wire.RenameProjectSourceRequest{
 		OperationID: uuid.NewString(), RootID: f.project.Roots[0].ID, From: from, To: to,
 	})
 }
@@ -137,7 +137,7 @@ func (f *movedDocuments) tryPersonTravel(t *testing.T, direction string) *httpte
 	if entry == nil {
 		t.Fatalf("nothing to %s: %s", direction, w.Body.String())
 	}
-	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/history/"+direction,
+	return contractfixture.SourceJSONRequest(t, f.srv, http.MethodPost, "/v1/projects/"+f.project.ID+"/source/history/"+direction+"?checkout_target=project",
 		wire.SourceHistoryMutationRequest{OperationID: uuid.NewString(), ExpectedEntryID: entry.ID})
 }
 

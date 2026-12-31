@@ -390,10 +390,12 @@ func runStackedAncestorEvidenceLinkAndDetachCases(t *testing.T) {
 				promDir := filepath.Join(fx.cpStore.RootDir(), "promotions")
 				testutil.FailErr(t, "mkdir promotions", os.MkdirAll(promDir, 0o700))
 				promRaw, err := json.Marshal(checkpoint.PromotionJournalRecord{
-					TransactionID: "tx-parent",
-					CheckpointID:  "parent",
-					State:         checkpoint.PromotionStateApplied,
-					DroppedPaths:  dropped,
+					TransactionID:       "tx-parent",
+					CheckpointID:        "parent",
+					State:               checkpoint.PromotionStateApplied,
+					FilePromotionStatus: checkpoint.EffectCompleted,
+					RefImportStatus:     checkpoint.EffectSkipped,
+					DroppedPaths:        dropped,
 				})
 				testutil.FailErr(t, "marshal promotion record", err)
 				testutil.FailErr(t, "write applied promotion record", os.WriteFile(filepath.Join(promDir, "tx-parent.json"), promRaw, 0o600))
