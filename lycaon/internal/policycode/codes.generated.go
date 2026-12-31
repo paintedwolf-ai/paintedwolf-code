@@ -199,7 +199,6 @@ var (
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	FileOriginUnreadable                        = Code{"FILE_ORIGIN_UNREADABLE", api.ToolResultUiVisibilityBenign}
-	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	FzfHistoryRefused                           = Code{"FZF_HISTORY_REFUSED", api.ToolResultUiVisibilityBenign}
@@ -277,12 +276,7 @@ var (
 	JqInputTooLarge                             = Code{"JQ_INPUT_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	JqParse                                     = Code{"JQ_PARSE", api.ToolResultUiVisibilityBenign}
 	JqPathDenied                                = Code{"JQ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
-	JqPathNotFound                              = Code{"JQ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
-	JqPathRequired                              = Code{"JQ_PATH_REQUIRED", api.ToolResultUiVisibilityBenign}
 	JqQueryInvalid                              = Code{"JQ_QUERY_INVALID", api.ToolResultUiVisibilityBenign}
-	ListDirCursorStale                          = Code{"LIST_DIR_CURSOR_STALE", api.ToolResultUiVisibilityBenign}
-	ListDirNotDirectory                         = Code{"LIST_DIR_NOT_DIRECTORY", api.ToolResultUiVisibilityBenign}
-	ListDirPathNotFound                         = Code{"LIST_DIR_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	McpCallFailed                               = Code{"MCP_CALL_FAILED", api.ToolResultUiVisibilityBenign}
 	McpConsentStateUnavailable                  = Code{"MCP_CONSENT_STATE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	McpToolError                                = Code{"MCP_TOOL_ERROR", api.ToolResultUiVisibilityBenign}
@@ -305,13 +299,11 @@ var (
 	MidTurnNoteUngrounded                       = Code{"MID_TURN_NOTE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteUrlOnlyUnground                  = Code{"MID_TURN_NOTE_URL_ONLY_UNGROUND", api.ToolResultUiVisibilityBenign}
 	MidTurnNoteWaitFallback                     = Code{"MID_TURN_NOTE_WAIT_FALLBACK", api.ToolResultUiVisibilityBenign}
-	MkdirBulkDenied                             = Code{"MKDIR_BULK_DENIED", api.ToolResultUiVisibilityBenign}
 	MkdirFileExists                             = Code{"MKDIR_FILE_EXISTS", api.ToolResultUiVisibilityBenign}
 	MkdirModeDenied                             = Code{"MKDIR_MODE_DENIED", api.ToolResultUiVisibilityBenign}
 	MkdirPathDenied                             = Code{"MKDIR_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	ModelResponseEmpty                          = Code{"MODEL_RESPONSE_EMPTY", api.ToolResultUiVisibilityBenign}
 	ModelResponseInvalid                        = Code{"MODEL_RESPONSE_INVALID", api.ToolResultUiVisibilityBenign}
-	MoveCrossRoot                               = Code{"MOVE_CROSS_ROOT", api.ToolResultUiVisibilityBenign}
 	MoveIsDirectory                             = Code{"MOVE_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
 	MoveNotFound                                = Code{"MOVE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	MovePathDenied                              = Code{"MOVE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
@@ -363,10 +355,6 @@ var (
 	PresentImageUnobserved                      = Code{"PRESENT_IMAGE_UNOBSERVED", api.ToolResultUiVisibilityBenign}
 	PresentMarkdownEmbed                        = Code{"PRESENT_MARKDOWN_EMBED", api.ToolResultUiVisibilityBenign}
 	ProcessNotOwned                             = Code{"PROCESS_NOT_OWNED", api.ToolResultUiVisibilityBenign}
-	ProcessReferenceStale                       = Code{"PROCESS_REFERENCE_STALE", api.ToolResultUiVisibilityBenign}
-	ProcessRequestInvalid                       = Code{"PROCESS_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
-	ProcessUnavailable                          = Code{"PROCESS_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
-	ProcessUnsupported                          = Code{"PROCESS_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	ProgressConflictingOperations               = Code{"PROGRESS_CONFLICTING_OPERATIONS", api.ToolResultUiVisibilityBenign}
 	ProgressItemNotClosed                       = Code{"PROGRESS_ITEM_NOT_CLOSED", api.ToolResultUiVisibilityBenign}
 	ProgressItemNotFound                        = Code{"PROGRESS_ITEM_NOT_FOUND", api.ToolResultUiVisibilityBenign}
