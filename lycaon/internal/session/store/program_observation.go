@@ -116,7 +116,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 	if err != nil {
 		return writes, err
 	}
-	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, target.ProjectDir, prov, reservation.primary)
+	writes.primary, err = ev.writeProgramProvenance(ctx, q, target.SessionID, projectID, target, prov, reservation.primary)
 	if err != nil || !intent.sharesCustody() {
 		return writes, err
 	}
@@ -128,7 +128,7 @@ func (ev *sqlEvidence) writeProgramProvenanceTargets(ctx context.Context, q *db.
 		return writes, fmt.Errorf("program provenance spans different projects")
 	}
 	prov.UntrustedContent = false
-	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target.ProjectDir, prov, reservation.shared)
+	writes.shared, err = ev.writeProgramProvenance(ctx, q, target.ChatSessionID, chatProjectID, target, prov, reservation.shared)
 	return writes, err
 }
 
@@ -152,8 +152,9 @@ func (s *sqlCore) lockProvenanceTarget(sessionID, chatID string, shared bool) fu
 	}
 }
 
-func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID, projectDir string, prov evidence.ProgramHTTPProvenance, nextSeq int) ([]evidence.Record, error) {
-	roots, err := sessionCitationRoots(ctx, q, sessionID, projectDir)
+func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries, sessionID, projectID string, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance, nextSeq int) ([]evidence.Record, error) {
+	// The chat may work in another folder than the worker that wrote the files.
+	roots, err := sessionCitationRoots(ctx, q, target.PathSession(), target.ProjectDir)
 	if err != nil {
 		return nil, err
 	}
