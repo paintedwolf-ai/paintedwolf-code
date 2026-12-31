@@ -227,8 +227,9 @@ func (a *citationGroundingAudit) recordTypedCitationChannels(report WorkerComple
 			}
 		} else if eval.Code == policycode.WorkerUrlNotObserved.String() {
 			if len(matched) > 0 {
+				_, id := a.typedCitationCheckMeta(eval.Code)
 				for i := range a.checks {
-					if a.checks[i].ID == "url_citations" && a.checks[i].Status == api.CitationGroundingCheckStatusFailed {
+					if a.checks[i].ID == id && a.checks[i].Status == api.CitationGroundingCheckStatusFailed {
 						a.checks[i].Matched = matched
 						break
 					}

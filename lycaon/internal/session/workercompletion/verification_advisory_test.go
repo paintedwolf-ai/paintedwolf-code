@@ -92,7 +92,7 @@ func TestWorkerCheckOrderAcrossTranscriptAndLedger(t *testing.T) {
 		{"transcript retry", attempts{mixed, pass}, attempts{mixed}, workercompletion.EvidenceStatusSatisfied},
 		{"distinct receipt and call id retry", attempts{
 			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
-			{ID: "rec-2", CheckID: "chk-2", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed, SourceRevision: "rev", SourceRootDigest: "root"},
+			{ID: "one", CheckID: "chk-2", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed, SourceRevision: "rev", SourceRootDigest: "root"},
 		}, attempts{
 			{ID: "rec-1", CheckID: "chk-1", WorkerJobID: "job", Tool: "verify", Command: "check", Cwd: ".", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictUnverifiable},
 		}, workercompletion.EvidenceStatusSatisfied},
