@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -14,20 +15,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// endRound takes a claimed round to status by the store's own transition.
-func endRound(t *testing.T, jobs *worker.SQLStore, claimed *api.WorkerTask, status api.WorkerStatus) error {
+// endRound takes a claimed round to status by the queue's own transition.
+func endRound(t *testing.T, queue *worker.SQLQueue, claimed *api.WorkerTask, status api.WorkerStatus) error {
 	t.Helper()
 	ctx, ended := t.Context(), false
 	var err error
 	switch status {
 	case api.WorkerStatusComplete:
-		var done worker.JobCompletion
-		done, err = jobs.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)}, claimed.ClaimToken, "", false, "", "", "")
-		ended = done.Committed
+		ended, err = queue.Complete(ctx, claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
 	case api.WorkerStatusFailed:
-		ended, err = jobs.FailJob(ctx, claimed, "boom", nil, nil, "", "")
+		ended, err = queue.Fail(ctx, claimed, errors.New("boom"))
 	case api.WorkerStatusCanceled:
-		ended, err = jobs.CancelJob(ctx, claimed.ID, nil, "")
+		err = queue.Cancel(ctx, claimed.ID, nil)
+		ended = err == nil
 	default:
 		t.Fatalf("no transition ends a job as %s", status)
 	}
@@ -45,6 +45,7 @@ func TestNothingOfAnEndedJobStaysOpen(t *testing.T) {
 	for _, status := range api.WorkerStatusTerminalValues() {
 		t.Run(string(status), func(t *testing.T) {
 			ctx, store := t.Context(), openHostRecordsTestDB(t)
+			queue := worker.NewSQLServices(store, 0).Queue
 			jobs, queries := worker.NewSQLStore(store), db.New(store)
 			startRound(t, store, api.WorkerTask{ID: "job"}, nil)
 			claimed := claimRound(t, jobs)
@@ -80,13 +81,13 @@ func TestNothingOfAnEndedJobStaysOpen(t *testing.T) {
 			assertOpen(true)
 			_, err = store.ExecContext(ctx, `CREATE TRIGGER refuse_events BEFORE INSERT ON event_log BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 			testutil.FailErr(t, "refuse events", err)
-			if err := endRound(t, jobs, claimed, status); err == nil {
+			if err := endRound(t, queue, claimed, status); err == nil {
 				t.Fatal("the round ended without its event")
 			}
 			assertOpen(true)
 			_, err = store.ExecContext(ctx, `DROP TRIGGER refuse_events`)
 			testutil.FailErr(t, "accept events", err)
-			testutil.FailErr(t, "end the round", endRound(t, jobs, claimed, status))
+			testutil.FailErr(t, "end the round", endRound(t, queue, claimed, status))
 			assertOpen(false)
 		})
 	}

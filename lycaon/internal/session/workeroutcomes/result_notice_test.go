@@ -37,6 +37,9 @@ func (s *stubDecisions) GetByJob(_ context.Context, jobID string) (api.WorkerDec
 type finishedTask struct{ task *api.WorkerTask }
 
 func (f finishedTask) Get(id string) (*api.WorkerTask, bool) { return f.task, id == f.task.ID }
+func (f finishedTask) ParentGeneration(context.Context, string) (int64, error) {
+	return 0, nil
+}
 
 // EnvelopeForTerminal carries job identity, completion time, and digest ref,
 // without freezing worker_result at completion time.

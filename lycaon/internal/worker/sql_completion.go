@@ -32,6 +32,7 @@ type resultDelivery bool
 const (
 	deliveryPending  resultDelivery = false
 	deliveryIncluded resultDelivery = true
+	DeliveryPending                 = deliveryPending
 )
 
 // CompleteJob commits a job's result. A job that runs a worker round settles
