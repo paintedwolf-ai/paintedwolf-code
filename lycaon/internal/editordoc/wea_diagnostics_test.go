@@ -182,25 +182,33 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 		t.Fatal("expected rebase-with-read observation to enqueue")
 	}
 
-	// 4. With only a partial span read recorded -> RuleWEAEditStaleReadBasis contradiction!
-	svcPartial := &AgentService{}
-	svcPartial.RememberAgentReadSpans("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", 3, []documentcore.LineSpan{{StartLine: 1, EndLine: 5}})
-	batchPartial := []*agentAcceptance{
-		{
+	// 4. A partial read, a program's own version, and neither of them.
+	for _, tc := range []struct {
+		operation string
+		readAt    int64
+		pin       *ExecutionPin
+	}{
+		{operation: "op-partial-read", readAt: 3},
+		{operation: "op-program", readAt: 2, pin: &ExecutionPin{Revision: 3}},
+		{operation: "op-other-revision", readAt: 2},
+	} {
+		svc := &AgentService{}
+		svc.RememberAgentReadSpans("proj-1", "11111111-2222-3333-4444-555555555555", "doc-1", tc.readAt, []documentcore.LineSpan{{StartLine: 1, EndLine: 5}})
+		if !svc.observeAcceptedAgentEditsWEA([]*agentAcceptance{{
 			input: AgentEdit{
 				ProjectID:        "proj-1",
 				DocumentID:       "doc-1",
 				ExpectedRevision: 3,
-				OperationID:      "op-partial-read",
+				OperationID:      tc.operation,
 				SessionID:        "11111111-2222-3333-4444-555555555555",
 				ToolCallID:       "call-1",
+				Pin:              tc.pin,
 			},
 			document: batch[0].document,
 			previous: 3,
-		},
-	}
-	if !svcPartial.observeAcceptedAgentEditsWEA(batchPartial, results) {
-		t.Fatal("expected partial-read observation to enqueue")
+		}}, results) {
+			t.Fatalf("expected %s observation to enqueue", tc.operation)
+		}
 	}
 	findings := capture.Read()
 	findBy := func(scope string, rule cmddiag.RuleID) (cmddiag.Finding, bool) {
@@ -221,7 +229,12 @@ func TestObserveAcceptedAgentEditsWEAOwningReadWitnessAndDisabledZeroAlloc(t *te
 	if f, ok := findBy("op-rebase-with-read", cmddiag.RuleWEAEditWrongAuthor); !ok || f.Disposition != cmddiag.DispositionIncomplete {
 		t.Fatalf("missing sourceledger version witness must emit incomplete (never self-confirm), got %+v", f)
 	}
-	if f, ok := findBy("op-partial-read", cmddiag.RuleWEAEditStaleReadBasis); !ok || f.Disposition != cmddiag.DispositionContradiction {
-		t.Fatalf("non-qualifying partial span read must emit contradiction, got %+v", f)
+	for _, operation := range []string{"op-partial-read", "op-program"} {
+		if f, ok := findBy(operation, cmddiag.RuleWEAEditStaleReadBasis); ok {
+			t.Fatalf("%s was made from what its author saw, got %+v", operation, f)
+		}
+	}
+	if f, ok := findBy("op-other-revision", cmddiag.RuleWEAEditStaleReadBasis); !ok || f.Disposition != cmddiag.DispositionContradiction {
+		t.Fatalf("an edit from a version nobody read must emit contradiction, got %+v", f)
 	}
 }
