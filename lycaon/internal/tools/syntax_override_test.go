@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,8 +42,15 @@ func TestSyntaxOverrideReportsReasonAndPaths(t *testing.T) {
 	if !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatal("successful override was not recorded")
 	}
-	details := tc.Effects.Out.Facts.FeedbackFor(policycode.SyntaxCheckOverridden).Details
-	if details["syntax_override_reason"] != "compiler accepts this source" || details["path"] != "a.swift" {
+	fb := tc.Effects.Out.Facts.FeedbackFor(policycode.SyntaxCheckOverridden)
+	details := fb.Details
+	paths, ok := details["paths"].([]string)
+	if details["syntax_override_reason"] != "compiler accepts this source" ||
+		details["path"] != "a.swift" ||
+		!ok || !slices.Equal(paths, []string{"a.swift", "b.swift"}) {
 		t.Fatalf("override facts incomplete: %+v", details)
+	}
+	if fb.Subject == nil || fb.Subject.Kind != "path" || fb.Subject.ID != "a.swift" {
+		t.Fatalf("override subject = %+v, want path/a.swift", fb.Subject)
 	}
 }
