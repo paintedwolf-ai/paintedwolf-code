@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/db",
+  "cap": 101,
+  "reason": "Each file tests one store or lock rule against the same package-private connection code."
+}

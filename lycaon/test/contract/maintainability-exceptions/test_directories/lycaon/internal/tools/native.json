@@ -1,0 +1,6 @@
+{
+  "category": "test_directories",
+  "artifact": "lycaon/internal/tools/native",
+  "cap": 104,
+  "reason": "Tests of the native tools share the in-package host fixture; the tools with a boundary of their own already have their own packages."
+}
