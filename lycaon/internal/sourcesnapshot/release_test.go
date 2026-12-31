@@ -63,9 +63,9 @@ func TestReleaseRootsLeavesOtherRootsAlone(t *testing.T) {
 	writeSource(t, kept, "keep.txt", "keep\n")
 	writeSource(t, gone, "drop.txt", "drop\n")
 
-	_, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: kept}}})
+	keptSnap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: kept}}})
 	testutil.FailErr(t, "publish kept", err)
-	_, err = store.Ensure(t.Context(), Request{Roots: []Root{{Path: gone}}})
+	goneSnap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: gone}}})
 	testutil.FailErr(t, "publish gone", err)
 
 	before := countRows(t, store, `SELECT COUNT(*) FROM source_snapshots`)
@@ -80,6 +80,22 @@ func TestReleaseRootsLeavesOtherRootsAlone(t *testing.T) {
 	}
 	if got := countRows(t, store, `SELECT COUNT(*) FROM source_snapshot_heads`); got != 1 {
 		t.Fatalf("heads after release = %d want 1", got)
+	}
+	var remainingSnapID string
+	testutil.FailErr(t, "query remaining snapshot", store.db.QueryRowContext(t.Context(), `SELECT snapshot_id FROM source_snapshots`).Scan(&remainingSnapID))
+	if remainingSnapID != keptSnap.SnapshotID || remainingSnapID == goneSnap.SnapshotID {
+		t.Fatalf("remaining snapshot_id = %q, want kept %q (not gone %q)", remainingSnapID, keptSnap.SnapshotID, goneSnap.SnapshotID)
+	}
+	var headSnapID string
+	testutil.FailErr(t, "query remaining head", store.db.QueryRowContext(t.Context(), `SELECT snapshot_id FROM source_snapshot_heads`).Scan(&headSnapID))
+	if headSnapID != keptSnap.SnapshotID {
+		t.Fatalf("remaining head snapshot_id = %q, want kept %q", headSnapID, keptSnap.SnapshotID)
+	}
+	var keptFileCount, goneFileCount int
+	testutil.FailErr(t, "count keep.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE rel_path = 'keep.txt'`).Scan(&keptFileCount))
+	testutil.FailErr(t, "count drop.txt", store.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_manifest_entries WHERE rel_path = 'drop.txt'`).Scan(&goneFileCount))
+	if keptFileCount != 1 || goneFileCount != 0 {
+		t.Fatalf("manifest entries after release: keep.txt=%d drop.txt=%d, want 1 and 0", keptFileCount, goneFileCount)
 	}
 }
 

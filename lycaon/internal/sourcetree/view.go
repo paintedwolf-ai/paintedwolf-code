@@ -43,6 +43,7 @@ type View struct {
 	notify        func()
 	closed        bool
 	loading       map[Address]struct{}
+	relistPending map[Address]bool
 	prepareDone   chan struct{}
 	prepareCancel context.CancelFunc
 	prepareError  error
@@ -62,6 +63,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		rootOrder:      append([]Root(nil), roots...),
 		revision:       uuid.NewString(),
 		loading:        make(map[Address]struct{}),
+		relistPending:  make(map[Address]bool),
 		demandReleases: make(map[string]func()),
 		workersByKey:   make(map[string]WorkerWorkspace),
 		workerMounts:   make(map[string]*workerMount),
@@ -440,25 +442,39 @@ func (v *View) Reveal(ctx context.Context, address Address) error {
 func (v *View) loadLocked(root sourcecatalog.Root, dir string, relist bool) {
 	address := Address{Root: root.ID, Path: dir}
 	if _, reading := v.loading[address]; reading {
+		if relist {
+			v.relistPending[address] = true
+		}
 		return
 	}
 	v.loading[address] = struct{}{}
+	delete(v.relistPending, address)
 	v.workers.Add(1)
 	go v.load(root, dir, relist)
 }
 
 func (v *View) load(root sourcecatalog.Root, dir string, relist bool) {
 	defer v.workers.Done()
-	observe := v.catalog.Directories.ObserveDirectory
-	if relist {
-		observe = v.catalog.Directories.RelistDirectory
-	}
-	_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
-	v.mu.Lock()
-	delete(v.loading, Address{Root: root.ID, Path: dir})
-	v.mu.Unlock()
-	if v.notify != nil {
-		v.notify()
+	address := Address{Root: root.ID, Path: dir}
+	for {
+		observe := v.catalog.Directories.ObserveDirectory
+		if relist {
+			observe = v.catalog.Directories.RelistDirectory
+		}
+		_, _ = observe(v.ctx, v.scope.Project, root, dir, sourcecatalog.DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+		v.mu.Lock()
+		if !v.closed && v.relistPending[address] {
+			delete(v.relistPending, address)
+			relist = true
+			v.mu.Unlock()
+			continue
+		}
+		delete(v.loading, address)
+		v.mu.Unlock()
+		if v.notify != nil {
+			v.notify()
+		}
+		return
 	}
 }
 
