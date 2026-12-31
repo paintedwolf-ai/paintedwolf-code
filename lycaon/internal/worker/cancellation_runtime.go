@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -49,11 +50,12 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 // settleCanceledRuntime runs on every cancellation path because each one finishes here. On
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
 func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func()) workspace.RuntimeSettlement {
-	task, ok, err := b.store.readTask(ctx, jobID)
+	read, _, readErr := b.store.readTask(ctx, jobID)
+	task, err := jobstate.ReadableTask(read, readErr)
 	if err != nil {
 		return workspace.RuntimeSettlement{Err: err}
 	}
-	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+	if task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return workspace.RuntimeSettlement{}
 	}
 	b.mu.Lock()
