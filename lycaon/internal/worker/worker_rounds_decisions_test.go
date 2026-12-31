@@ -2,11 +2,13 @@ package worker
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -577,9 +580,11 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 			JobID: "job-ask", ExecutionTarget: "local",
 		})
 		testutil.FailErr(t, "admit ask round", err)
-		testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+		if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 			ChildSessionID: "child-ask", WorkerID: "job-ask", Question: "Choose option?",
-		}))
+		}); putErr != nil {
+			testutil.FailErr(t, "put decision", putErr)
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-asking", map[string]any{"worker": "asking-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_ASKING")
 	})
@@ -687,12 +692,14 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 	roundsAssertRejectCode(t, err, policycode.DecisionNotFound.String())
 
 	claimed := roundsClaimNext(t, f.queue)
-	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "rounds-child",
 		WorkerID:       jobID,
 		Question:       "Use JSON or CBOR?",
 		Options:        []string{"JSON", "CBOR"},
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	savedDecision, pending, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "read saved decision", err)
 	if !pending {
@@ -753,9 +760,14 @@ func TestDecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 		t.Fatalf("stale resolution err = %v, want errDecisionMissing", err)
 	}
 	// If a stale decision row exists for an already-terminal job, Resolve distinguishes job state from a changed question.
-	testutil.FailErr(t, "put stale decision on terminal job", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
-		ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
-	}))
+	stalePayload, err := json.Marshal(api.WorkerDecisionRequest{
+		DecisionID: "stale-decision", ChildSessionID: "rounds-child", WorkerID: jobID, Question: "Use JSON or CBOR?", Options: []string{"JSON", "CBOR"},
+	})
+	testutil.FailErr(t, "marshal stale decision", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_decisions
+		(child_session_id, job_id, decision_json, created_at, id)
+		VALUES ('rounds-child', ?, ?, '2026-05-01T12:00:00Z', 'stale-decision')`, jobID, string(stalePayload))
+	testutil.FailErr(t, "seed stale decision on terminal job", err)
 	staleRec, _, err := f.decisions.Get(t.Context(), "rounds-child")
 	testutil.FailErr(t, "get stale decision", err)
 	err = resolver.Resolve(t.Context(), staleRec, api.Message{Role: api.MessageRoleUser, Content: "CBOR"})
@@ -798,9 +810,11 @@ func TestSiblingIsolationWhenOneAsksOrCancels(t *testing.T) {
 	}
 
 	// Asker raises a decision and suspends into held.
-	testutil.FailErr(t, "asker decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askerClaim.ID, Question: "Which API?",
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "asker decision", putErr)
+	}
 	won, err := f.queue.Complete(t.Context(), askerClaim, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision), Summary: "asking"})
 	testutil.FailErr(t, "suspend asker", err)
 	if !won {
@@ -1230,11 +1244,30 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 		return raw, err
 	}
 
+	stored := func() (counts [4]int) {
+		t.Helper()
+		testutil.FailErr(t, "count stored start facts", f.db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM worker_jobs), (SELECT COUNT(*) FROM worker_rounds),
+			(SELECT COUNT(*) FROM workers), (SELECT COUNT(*) FROM event_outbox)`).Scan(&counts[0], &counts[1], &counts[2], &counts[3]))
+		return counts
+	}
+	breaksOff := func(crash, callID, name string) {
+		t.Helper()
+		before := stored()
+		if _, err := callReview(callID, name); err == nil || !strings.Contains(err.Error(), crash) {
+			t.Fatalf("review task with injected %q = %v, want that failure", crash, err)
+		}
+		if after := stored(); after != before {
+			t.Fatalf("%s left jobs, rounds, workers, events %v, want %v", crash, after, before)
+		}
+		if len(accountedJobs) != 0 {
+			t.Fatalf("%s reported %v as accounted", crash, accountedJobs)
+		}
+	}
+
 	// Step 1: break off before worker_jobs insert -> rolls back completely.
 	execSQL(`CREATE TEMP TRIGGER rev_crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
-	if _, err := callReview("rev-call-job-1", "rev-alpha"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_job")
-	}
+	breaksOff("crash before job", "rev-call-job-1", "rev-alpha")
 	execSQL(`DROP TRIGGER rev_crash_before_job;`)
 	restartTwice("crash_before_job")
 	if isAccounted() {
@@ -1246,9 +1279,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 
 	// Step 2: break off before worker_rounds insert -> rolls back completely.
 	execSQL(`CREATE TEMP TRIGGER rev_crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
-	if _, err := callReview("rev-call-round-1", "rev-beta"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_round")
-	}
+	breaksOff("crash before round", "rev-call-round-1", "rev-beta")
 	execSQL(`DROP TRIGGER rev_crash_before_round;`)
 	restartTwice("crash_before_round")
 	if isAccounted() {
@@ -1260,9 +1291,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 
 	// Step 3: break off before worker_result_dispositions insert -> rolls back completely.
 	execSQL(`CREATE TEMP TRIGGER rev_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
-	if _, err := callReview("rev-call-account-1", "rev-gamma"); err == nil {
-		t.Fatal("review task succeeded despite rev_crash_before_account")
-	}
+	breaksOff("crash before account", "rev-call-account-1", "rev-gamma")
 	execSQL(`DROP TRIGGER rev_crash_before_account;`)
 	restartTwice("crash_before_account")
 	if isAccounted() {
@@ -1294,8 +1323,8 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 	if !ok || deltaJob.Status != api.WorkerStatusPending {
 		t.Fatalf("rev-delta job after restart = %+v (ok=%v), want pending", deltaJob, ok)
 	}
-	if len(accountedJobs) == 0 {
-		t.Fatal("in-memory Accounted hook did not fire after transaction commit")
+	if !slices.Equal(accountedJobs, []string{"rev-atomic-prod-job"}) {
+		t.Fatalf("accounted jobs = %v, want only the reviewed producer job once", accountedJobs)
 	}
 }
 
@@ -1354,10 +1383,10 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		Reviews:       f.ops,
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-replace", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callWF := func(callID, name string) error {
 		tctx := tools.ToolContext{
@@ -1466,10 +1495,10 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		Reviews:       f.ops,
 		Plan:          plan,
 		ComposePrompt: testComposePrompt,
-		BindWorkflowTask: func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
+		Workflow: testBindWorkflow(func(_ context.Context, _ tools.ToolContext, workID string, task *api.WorkerTask) error {
 			task.WorkflowRunID, task.WorkflowPhase, task.WorkflowWorkID = "run-planned", "implement", workID
 			return nil
-		},
+		}),
 	}))
 	callPlanned := func(callID, goal string) error {
 		tctx := tools.ToolContext{
@@ -1618,4 +1647,14 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 	if !ok || j2.Status != api.WorkerStatusPending {
 		t.Fatalf("round 2 job after restart = %+v (ok=%v), want pending", j2, ok)
 	}
+}
+
+type testBindWorkflow func(context.Context, tools.ToolContext, string, *api.WorkerTask) error
+
+func (b testBindWorkflow) BindWorkflowTask(ctx context.Context, tctx tools.ToolContext, workID string, task *api.WorkerTask) (*reviewcoverage.Reservation, error) {
+	return nil, b(ctx, tctx, workID, task)
+}
+
+func (testBindWorkflow) RecordReviewTx(context.Context, *sql.Tx, reviewcoverage.Reservation) error {
+	return errors.New("a task that reviews nothing recorded a review")
 }

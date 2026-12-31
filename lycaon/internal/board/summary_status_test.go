@@ -2,6 +2,7 @@ package board
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/pkg/api"
 	"reflect"
 	"slices"
@@ -154,15 +155,16 @@ func TestBoardOverlayCountsSurviveProjection(t *testing.T) {
 		for range i + 1 {
 			tasks = append(tasks, api.WorkerTask{MergeStatus: status})
 		}
-		if status == api.WorkerMergeStatusApplying {
-			status = api.WorkerMergeStatusPending
+		if !status.IsInFlight() {
+			expected[status] += i + 1
 		}
-		expected[status] += i + 1
 	}
-	if got := packboard.CountOverlayMerges(tasks); !reflect.DeepEqual(got, expected) {
+	plan := &overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 2}}
+	expected[api.WorkerMergeStatusPending] = 2
+	if got := packboard.CountOverlayMerges(tasks, plan); !reflect.DeepEqual(got, expected) {
 		t.Fatalf("overlay counts %v, want %v", got, expected)
 	}
-	snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks}}
+	snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks, "overlay_merge_plan": plan}}
 	summary := BuildBoardSummary(snapshot)
 	orientation := strings.Join(packboard.BuildOrientationLines(snapshot, packboard.OrientOpts{}), "\n")
 	for status, n := range expected {
@@ -170,7 +172,7 @@ func TestBoardOverlayCountsSurviveProjection(t *testing.T) {
 			t.Errorf("lost %d %s across board outputs: %s / %s", n, status, summary, orientation)
 		}
 	}
-	if got := packboard.FormatBranchMergeLine([]api.WorkerTask{{}, {MergeStatus: "future"}}); got != "" {
+	if got := packboard.FormatBranchMergeLine([]api.WorkerTask{{}, {MergeStatus: "future"}}, nil); got != "" {
 		t.Errorf("invented a known merge state for missing or unknown data: %s", got)
 	}
 }

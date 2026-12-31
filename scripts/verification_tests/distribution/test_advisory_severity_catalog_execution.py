@@ -125,6 +125,23 @@ class AdvisorySeverityBuilderTests(unittest.TestCase):
         self.assertEqual(status, 1, "a requested CVE without a CVSS vector must fail the refresh")
         self.assertEqual([row["id"] for row in rows], ["CVE-2025-0010"])
 
+    def test_mismatched_response_cve_id_is_refused(self):
+        def wrong_id_urlopen(request, timeout=None):
+            return FakeResponse({
+                "vulnerabilities": [{"cve": {"id": "CVE-2025-9999", "metrics": {"cvssMetricV31": [metric(V31_PRIMARY, 9.8)]}}}]
+            })
+
+        argv = [str(SCRIPT), "--out", str(self.out), "--cve", "CVE-2025-0011"]
+        status = 0
+        with patch.object(sys, "argv", argv), patch("urllib.request.urlopen", wrong_id_urlopen), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                builder.main()
+            except SystemExit as exit:
+                status = exit.code
+        self.assertEqual(status, 1, "response for a different CVE id must not be accepted as the requested advisory")
+        self.assertEqual(json.loads(self.out.read_text(encoding="utf-8")), [])
+
     def test_bundled_catalog_is_a_builder_fixed_point(self):
         catalog = builder.OUTPUT_FILE
         self.assertTrue(catalog.is_file(), f"the builder's default output {catalog} must be the bundled catalog")

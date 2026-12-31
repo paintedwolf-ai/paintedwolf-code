@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -125,18 +126,46 @@ func TestInotifyAtomicSaveReportsTheReplacedFile(t *testing.T) {
 func TestInotifyBurstKeepsCoverageComplete(t *testing.T) {
 	const files = 3000
 	fixture := newInotifyRoot(t, 64)
+	fixture.awaitStarted()
 	burst := filepath.Join(fixture.root, "burst")
 	testutil.FailErr(t, "mkdir burst", os.Mkdir(burst, 0o755))
 	fixture.waitFor("burst", WorktreeChangeUnknown)
+
+	markerPath := filepath.Join(fixture.root, "after-burst.txt")
+	var markerWritten atomic.Bool
+	var markerCovered atomic.Bool
+	t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
+		if !markerWritten.Load() || event.ProjectDir != fixture.root || event.Kind != WorktreeChanged || !slices.Contains(event.Sources(), SourceWatcher) {
+			return
+		}
+		relevant := slices.ContainsFunc(event.Changes, func(ch WorktreeChange) bool {
+			return ch.Path == "after-burst.txt" || ch.Path == "."
+		})
+		if !relevant {
+			return
+		}
+		if _, err := os.Stat(markerPath); err == nil {
+			markerCovered.Store(true)
+		}
+	}))
+
 	for i := range files {
 		testutil.FailErr(t, "write burst file", os.WriteFile(filepath.Join(burst, fmt.Sprintf("f%04d", i)), []byte("x"), 0o644))
 	}
+	// Clear pre-marker changes so startup or earlier burst resyncs cannot satisfy the marker check.
+	fixture.mu.Lock()
+	fixture.changes = nil
+	fixture.mu.Unlock()
+
 	// The marker's own event may fall into a dropped window; the resync that
-	// closes the window is then what tells observers to look again.
-	testutil.FailErr(t, "write marker", os.WriteFile(filepath.Join(fixture.root, "after-burst.txt"), []byte("x"), 0o644))
-	testutil.WaitFor(t, "the post-burst change is reported", func() bool {
+	// closes the window is then what tells observers to look again. Arm the
+	// observer before writing; os.Stat(markerPath) ensures pre-marker resyncs
+	// cannot satisfy it.
+	markerWritten.Store(true)
+	testutil.FailErr(t, "write marker", os.WriteFile(markerPath, []byte("x"), 0o644))
+	testutil.WaitFor(t, "the post-burst change is covered for observers", func() bool {
 		ResetDebouncerForTest(t.Context())
-		return fixture.seen("after-burst.txt") || fixture.seen(".")
+		return markerCovered.Load()
 	})
 	testutil.WaitFor(t, "coverage is complete", func() bool { return fixture.registry.Coverage(fixture.root).Complete })
 	coverage := fixture.registry.Coverage(fixture.root)
@@ -144,12 +173,13 @@ func TestInotifyBurstKeepsCoverageComplete(t *testing.T) {
 	if coverage.Faulted || coverage.Truncated != 0 {
 		t.Fatalf("burst coverage = %+v", coverage)
 	}
-	// A root resync covers the marker whatever produced it: a kernel overflow
-	// window, or the debouncer collapsing a burst wider than maxDebouncePaths
-	// into the whole tree, which absorbs the marker's own entry.
-	if !fixture.seen("after-burst.txt") && !fixture.seen(".") {
-		t.Fatal("neither the marker nor a root resync reached observers")
+	if !markerCovered.Load() {
+		t.Fatal("neither the marker nor a post-marker root resync covered after-burst.txt")
 	}
+
+	// After settling, a fresh write must still be delivered directly.
+	testutil.FailErr(t, "write post-settle file", os.WriteFile(filepath.Join(fixture.root, "post-settle.txt"), []byte("y"), 0o644))
+	fixture.waitFor("post-settle.txt", WorktreeChangeUnknown)
 }
 
 func TestInotifyDistinguishesCaseSensitiveNames(t *testing.T) {

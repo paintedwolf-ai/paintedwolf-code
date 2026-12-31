@@ -42,6 +42,8 @@ elif sys.argv[1] == 'test':
     profile = next(arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('-coverprofile='))
     Path(profile).write_text('mode: set\\ngithub.com/lycaon/lycaon/internal/fixture/a.go:1.1,2.1 10 1\\n')
     print('{"Package":"github.com/lycaon/lycaon/internal/fixture","Action":"pass"}')
+elif sys.argv[1] == 'list':
+    pass
 elif sys.argv[1:3] == ['tool', 'cover']:
     print('total: (statements) 100.0%')
 else:
@@ -61,6 +63,37 @@ else:
             self.assertEqual(calls.read_text(), "test\n")
             self.assertIn("1 packages, none below 40%", result.stdout)
             self.assertIn("100.0%", result.stdout)
+
+    def test_strict_coverprofile_reader_rejects_incomplete_rows_and_non_normalized_paths(self):
+        from coverage_policy import profile_package_percentages, profile_total_percentage
+
+        with tempfile.TemporaryDirectory() as directory:
+            bad_cases = {
+                "truncated_row": "mode: atomic\ngithub.com/lycaon/lycaon/internal/a/f.go:1.1,2.1 5\n",
+                "dotdot_path": "mode: atomic\ngithub.com/lycaon/lycaon/internal/../a/f.go:1.1,2.1 5 1\n",
+                "double_slash": "mode: atomic\ngithub.com/lycaon/lycaon/internal//a/f.go:1.1,2.1 5 1\n",
+                "missing_mode": "github.com/lycaon/lycaon/internal/a/f.go:1.1,2.1 5 1\n",
+            }
+            for name, content in bad_cases.items():
+                p = Path(directory) / f"{name}.out"
+                p.write_text(content, encoding="utf-8")
+                with self.subTest(case=name):
+                    with self.assertRaises(ValueError):
+                        profile_total_percentage(p)
+                    with self.assertRaises(ValueError):
+                        profile_package_percentages(p)
+                    self.assertEqual(main(["profile-total", str(p)]), 2)
+                    self.assertEqual(main(["profile-packages", str(p)]), 2)
+
+            good = Path(directory) / "good.out"
+            good.write_text(
+                "mode: atomic\n"
+                "github.com/lycaon/lycaon/internal/a/f.go:1.1,2.1 10 1\n"
+                "github.com/lycaon/lycaon/internal/a/f.go:3.1,4.1 10 0\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(profile_total_percentage(good), "50.0")
+            self.assertEqual(profile_package_percentages(good), [("github.com/lycaon/lycaon/internal/a", "50")])
 
 
 if __name__ == "__main__":

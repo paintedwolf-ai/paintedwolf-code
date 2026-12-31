@@ -197,9 +197,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles = profiles.New(store.Sessions, &m.Catalog, m.Workspace)
 	m.ToolPolicy = policyfacts.New(m.Profiles)
 	m.Coordinator.Feedback = policyfeedback.New()
-	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace, OverlayChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
-		return InspectOverlayChanges(ctx, task, roots, "")
-	}})
+	workerState := workeroutcomes.NewState(workeroutcomes.StatePorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, Verification: m.Verification, Workspace: m.Workspace})
 	m.Coordinator.Loading = loading.New(store.Sessions, store.Compaction, store.Turns, m.Workspace, router, models, tracker, nil, m.Profiles.EffectiveSkillsForProfile, workerState.ForSession)
 	m.Coordinator.Loading.SetTextScreen(turnTranscript.ScreenSessionText)
 	m.ToolPolicy.SetSources(store.Sessions, store.Evidence, m.Workspace, m.Coordinator.Feedback, m.Coordinator.Loading.Ledger)
@@ -224,6 +222,10 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	interruptions := execution.NewRecovery(store.Sessions, store.Turns, turnTranscript, turnStatus, rewinds, &m.Catalog)
 	m.Resources = resources.New(&resources.Work{Execution: turnExecution, Curation: turnCuration, History: turnHistory.Runner, Research: research}, &resources.TurnState{Capture: &captures.Capture, Streams: turnTranscript.Streams, ProgressClosure: m.Coordinator.ProgressClosure, Closeouts: turnCloseouts, Spend: turnSpend, Promotion: m.Promotion, History: turnHistory, Gate: gate, PolicyIndex: m.Coordinator.PolicyIndex, Protection: protection}, &resources.ToolState{Policy: m.ToolPolicy}, &resources.Authority{})
 	_ = m.Resources.RegisterDisposal("session-databases", 99, m.Workspace.DisposeDatabases)
+	_ = m.Resources.RegisterDisposal("left-open-receipts", 98, func(_ context.Context, id string) error {
+		turnSubmissionState.ForgetSession(id)
+		return nil
+	})
 	m.Chats = chats.New(store.Sessions, &turnExecution.Prompt, queueStore, m.Resources.Registry, chats.Lifecycle{Gate: gate, Captures: captures, Naming: namingService, Research: research, Protection: protection, Recovery: recovery, Rewinds: rewinds, Drafts: drafts})
 	m.Stops = stopping.New(store.Sessions, store.Submissions, turnTranscript, gate, turnExecution, m.Chats, queueStore, drafts, interruptions, turnStatus)
 	workerDigests := workeroutcomes.NewDigests()

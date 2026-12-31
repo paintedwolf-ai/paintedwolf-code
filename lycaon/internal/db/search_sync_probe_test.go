@@ -89,19 +89,34 @@ func TestSearchEvidenceFTSTriggerOnUpsert(t *testing.T) {
 
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "BeginTx", err)
-	rows := []search.IndexRow{{
-		ID:        search.RowID(search.SourceMessage, "m1", "cited:h1"),
-		ProjectID: "p1",
-		Source:    search.SourceMessage,
-		HitKind:   search.HitKindEvidence,
-		SessionID: "s1",
-		MessageID: "m1",
-		SourceRef: "m1",
-		Handle:    "h1",
-		Kind:      search.HitKindEvidence,
-		Snippet:   "trigger evidence snippet",
-		TS:        "2026-01-01T00:00:00Z",
-	}}
+	rows := []search.IndexRow{
+		{
+			ID:        search.RowID(search.SourceMessage, "m1", "cited:h1"),
+			ProjectID: "p1",
+			Source:    search.SourceMessage,
+			HitKind:   search.HitKindEvidence,
+			SessionID: "s1",
+			MessageID: "m1",
+			SourceRef: "m1",
+			Handle:    "h1",
+			Kind:      search.HitKindEvidence,
+			Snippet:   "trigger evidence snippet",
+			TS:        "2026-01-01T00:00:00Z",
+		},
+		{
+			ID:        search.RowID(search.SourceMessage, "m2", "cited:h2"),
+			ProjectID: "p1",
+			Source:    search.SourceMessage,
+			HitKind:   search.HitKindEvidence,
+			SessionID: "s1",
+			MessageID: "m2",
+			SourceRef: "m2",
+			Handle:    "h2",
+			Kind:      search.HitKindEvidence,
+			Snippet:   "sibling evidence snippet",
+			TS:        "2026-01-01T00:00:01Z",
+		},
+	}
 	store := search.NewStore()
 	testutil.FailErr(t, "UpsertRows", store.UpsertRows(ctx, tx, rows))
 	testutil.FailErr(t, "Commit", tx.Commit())
@@ -114,6 +129,40 @@ func TestSearchEvidenceFTSTriggerOnUpsert(t *testing.T) {
 	`, rows[0].ID, `"trigger"`).Scan(&hits))
 	if hits != 1 {
 		t.Fatalf("evidence_fts hits = %d, want 1", hits)
+	}
+
+	// Re-upserting the same ID with disjoint text must replace its indexed
+	// snippet without disturbing sibling rows.
+	updated := rows[0]
+	updated.Snippet = "replaced evidence content"
+	tx2, err := sqlDB.BeginTx(ctx, nil)
+	testutil.FailErr(t, "BeginTx update", err)
+	testutil.FailErr(t, "UpsertRows update", store.UpsertRows(ctx, tx2, []search.IndexRow{updated}))
+	testutil.FailErr(t, "Commit update", tx2.Commit())
+
+	testutil.FailErr(t, "old token removed", sqlDB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM evidence_index e
+		JOIN evidence_fts ON evidence_fts.rowid = e.rowid
+		WHERE e.id = ? AND evidence_fts MATCH ?
+	`, rows[0].ID, `"trigger"`).Scan(&hits))
+	if hits != 0 {
+		t.Fatalf("stale evidence_fts hits = %d, want 0", hits)
+	}
+	testutil.FailErr(t, "new token indexed", sqlDB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM evidence_index e
+		JOIN evidence_fts ON evidence_fts.rowid = e.rowid
+		WHERE e.id = ? AND evidence_fts MATCH ?
+	`, rows[0].ID, `"replaced"`).Scan(&hits))
+	if hits != 1 {
+		t.Fatalf("replaced evidence_fts hits = %d, want 1", hits)
+	}
+	testutil.FailErr(t, "sibling token preserved", sqlDB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM evidence_index e
+		JOIN evidence_fts ON evidence_fts.rowid = e.rowid
+		WHERE e.id = ? AND evidence_fts MATCH ?
+	`, rows[1].ID, `"sibling"`).Scan(&hits))
+	if hits != 1 {
+		t.Fatalf("sibling evidence_fts hits = %d, want 1", hits)
 	}
 }
 

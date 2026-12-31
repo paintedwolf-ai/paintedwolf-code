@@ -31,14 +31,24 @@ describe("project removal review",()=>{
     fireEvent.click(assertNamedControl(screen.getByTestId("project-removal-confirm"), "button"));
     await expect(f.result).resolves.toEqual(["acme/eligible"]);
   });
-  it("keeps every extension when assessment fails",async()=>{
+  it("keeps every extension and names the unread command check when assessment fails",async()=>{
     const f=setup(null);
+    expect(screen.getByRole("dialog",{name:"Delete project",description:/will be deleted.*Could not check whether background commands are running in this project.*All extensions will be kept/})).toBeTruthy();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     fireEvent.click(assertNamedControl(screen.getByTestId("project-removal-confirm"), "button"));
     await expect(f.result).resolves.toEqual([]);
   });
+  it("names an unread command check beside a usable extension review",async()=>{
+    const f=setup({...assessment,background_processes_state:"unknown"});
+    expect(screen.getByRole("dialog",{description:/Could not check whether background commands are running in this project/})).toBeTruthy();
+    flush(() => fireEvent.click(screen.getByRole("checkbox",{name:"acme/eligible"})));
+    fireEvent.click(screen.getByTestId("project-removal-confirm"));
+    await expect(f.result).resolves.toEqual(["acme/eligible"]);
+  });
   it("cancels without authorizing deletion",async()=>{
-    const f=setup(assessment);fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));await expect(f.result).resolves.toBeNull();
+    const f=setup(assessment);
+    expect(screen.getByRole("dialog").textContent).not.toContain("Could not check whether background commands");
+    fireEvent.click(assertNamedControl(screen.getByTestId("cancel"), "button"));await expect(f.result).resolves.toBeNull();
   });
   it("confirms project deletion when there are no extensions", async () => {
     const f = setup({ ...assessment, extensions: [] });

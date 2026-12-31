@@ -150,7 +150,7 @@ func validateStages(stages []WorkerStage, mode api.TaskScopeMode) error {
 			if !last {
 				return fmt.Errorf("a failed stage ends the script")
 			}
-			if strings.TrimSpace(stage.Code) == "" || len(stage.Files) != 0 || stage.Verify != "" || len(stage.Findings) != 0 || stage.Question != "" {
+			if strings.TrimSpace(stage.Code) == "" || len(stage.Files) != 0 || stage.Verify != "" || len(stage.Findings) != 0 || stage.Question != "" || len(stage.Options) != 0 || len(stage.Outcomes) != 0 {
 				return fmt.Errorf("failed stage carries only its code")
 			}
 		default:

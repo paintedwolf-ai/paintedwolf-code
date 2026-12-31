@@ -20,7 +20,7 @@ title: >-
   Could not check the stash
   {%- elif observation == "unobserved" -%}
   Stash outcome unknown
-  {%- elif status == "conflicts" -%}
+  {%- elif (action == "pop" or action == "apply") and status == "conflicts" -%}
   Stash applied with conflicts
   {%- elif completed_step == "apply" or stash_step == "applied" -%}
   Stash applied
@@ -46,7 +46,7 @@ message: >-
   Git could not check the change first. Nothing changed in your checkout.
   {%- elif observation == "unobserved" -%}
   Git attempted the operation but could not read the final state of the repository.
-  {%- elif status == "conflicts" -%}
+  {%- elif (action == "pop" or action == "apply") and status == "conflicts" -%}
   Git applied the stashed changes with conflicts and kept the stash entry so you can retry if needed.
   {%- else -%}
   {% if completed_step == "apply" %}Git applied the changes. {% endif -%}
@@ -86,7 +86,7 @@ suggested_action: |-
   Review the working tree before trying again.
   {%- elif observation == "unobserved" -%}
   Check the working tree and stash list before making any further changes.
-  {%- elif status == "conflicts" -%}
+  {%- elif (action == "pop" or action == "apply") and status == "conflicts" -%}
   Resolve the conflicts in your working tree, then drop the stash entry once you no longer need it.
   {%- elif restore -%}
   Check the stash list before restoring missing entries.{% if completed_step == "apply" %} Do not apply the changes again.{% endif %}
@@ -123,6 +123,10 @@ scenarios:
   - id: pop_failed
     vars:
       action: pop
+  - id: apply_conflicts
+    vars:
+      action: apply
+      status: conflicts
   - id: pop_conflicts
     vars:
       action: pop

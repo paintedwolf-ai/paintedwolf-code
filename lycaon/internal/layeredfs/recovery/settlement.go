@@ -19,7 +19,9 @@ const (
 
 // settleRecordedIdentity stops a view's recorded writers, then settles its connection, and only
 // then forgets the identity. Any failure keeps the record, so a retry resumes from the same facts.
-func settleRecordedIdentity(ctx context.Context, c *Coordinator, ident MountIdentityRecord) (ProcessSettlementReceipt, MountSettlementReceipt, error) {
+// A mounted view named resumable keeps its private Git, because recovery may reopen its working
+// storage.
+func settleRecordedIdentity(ctx context.Context, c *Coordinator, ident MountIdentityRecord, resumable string) (ProcessSettlementReceipt, MountSettlementReceipt, error) {
 	procRec, err := settleRecordedProcesses(ctx, c, ident)
 	if err != nil {
 		return procRec, MountSettlementReceipt{}, err
@@ -27,6 +29,11 @@ func settleRecordedIdentity(ctx context.Context, c *Coordinator, ident MountIden
 	mountRec, err := reconcileRecordedMount(ctx, c, ident)
 	if err != nil {
 		return procRec, mountRec, err
+	}
+	if c.cfg.GitManager != nil && (!ident.Mounted || ident.ViewID != resumable) {
+		if err := c.cfg.GitManager.ReleaseView(ident.ViewID); err != nil {
+			return procRec, mountRec, err
+		}
 	}
 	return procRec, mountRec, forgetSettledView(c, ident.WorkerID, ident.ViewID)
 }
@@ -64,12 +71,16 @@ func reconcileRecordedMount(ctx context.Context, c *Coordinator, ident MountIden
 	return rec, nil
 }
 
+// forgetSettledView removes the identity last and only once the rest is gone. A retry finds the
+// view by its identity, so a failure must leave it.
 func forgetSettledView(c *Coordinator, workerID, viewID string) error {
-	return errors.Join(
+	if err := errors.Join(
 		c.ReleaseClaim("claim-unsettled-"+viewID),
-		c.RemoveMountIdentity(workerID, viewID),
 		c.RemoveInventoryEntry("inv-runtime-"+viewID),
-	)
+	); err != nil {
+		return err
+	}
+	return c.RemoveMountIdentity(workerID, viewID)
 }
 
 // SettleUnassignedConnection asks the adapter about its own record without
@@ -223,9 +234,4 @@ func (c *Coordinator) SettleRecordedWriters(ctx context.Context, workerID, viewI
 	}
 	_, err = settleRecordedProcesses(ctx, c, ident)
 	return err
-}
-
-// ForgetReleasedView drops the records of a view whose adapter already released it.
-func (c *Coordinator) ForgetReleasedView(workerID, viewID string) error {
-	return forgetSettledView(c, workerID, viewID)
 }

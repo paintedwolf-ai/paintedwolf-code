@@ -51,6 +51,7 @@ struct SmokeEvidence {
     scope: &'static str,
     before_reload: ReceiptSnapshot,
     after_reload: ReceiptSnapshot,
+    reloaded_new_document: bool,
     survived_reload: bool,
 }
 
@@ -65,6 +66,26 @@ fn wait_for_harness(den: &Driver, timeout: Duration) -> Result<(), String> {
     let href = den.eval("String(location.href)").unwrap_or_default();
     let ready = den.eval("String(document.readyState)").unwrap_or_default();
     Err(format!("window.__harness did not appear within {timeout:?} (href={href}, readyState={ready})"))
+}
+
+fn wait_for_new_document_harness(den: &Driver, prior_nonce: &str, timeout: Duration) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + timeout;
+    let nonce_json = serde_json::to_string(prior_nonce).expect("encode nonce");
+    let check_js = format!(
+        "(window.__harness && window.__pwDocumentNonce !== {nonce_json}) ? 'new-ready' : ''"
+    );
+    while std::time::Instant::now() < deadline {
+        if den.eval(&check_js).as_deref() == Some("new-ready") {
+            return Ok(());
+        }
+        den.spin(Duration::from_millis(250));
+    }
+    let seen = den.eval("String(window.__pwDocumentNonce)").unwrap_or_default();
+    let href = den.eval("String(location.href)").unwrap_or_default();
+    let ready = den.eval("String(document.readyState)").unwrap_or_default();
+    Err(format!(
+        "reload did not produce a new document with window.__harness within {timeout:?} (nonce={seen}, href={href}, readyState={ready})"
+    ))
 }
 
 pub fn run(url: &str) -> i32 {
@@ -104,13 +125,31 @@ pub fn run(url: &str) -> i32 {
         }
     };
 
+    // Stamp the pre-reload document so reload must prove a fresh JS document loaded.
+    let before_nonce = format!(
+        "pre-reload-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    let nonce_json = serde_json::to_string(&before_nonce).expect("encode nonce");
+    let stamped = den.eval(&format!("(window.__pwDocumentNonce = {nonce_json})"));
+    if stamped.as_deref() != Some(before_nonce.as_str()) {
+        eprintln!("FAIL: could not stamp pre-reload document nonce");
+        return 1;
+    }
+
     // Real WKWebView reload via NSURLRequest.
     den.load_url(url);
-    den.spin(Duration::from_secs(1));
-    if let Err(err) = wait_for_harness(&den, Duration::from_secs(60)) {
+    if let Err(err) = wait_for_new_document_harness(&den, &before_nonce, Duration::from_secs(60)) {
         eprintln!("FAIL: WKWebView reload boot: {err}");
         return 1;
     }
+    let reloaded_new_document =
+        den.eval("window.__pwDocumentNonce === undefined ? 'fresh' : 'stale'").as_deref()
+            == Some("fresh");
     den.eval(PAGE);
 
     let sid_json = serde_json::to_string(&before.session_id).expect("encode sid");
@@ -137,7 +176,8 @@ pub fn run(url: &str) -> i32 {
         }
     };
 
-    let survived = before.receipt_identity_matched
+    let survived = reloaded_new_document
+        && before.receipt_identity_matched
         && after.receipt_identity_matched
         && !before.tool_call_id.is_empty()
         && before.tool_call_id == after.tool_call_id
@@ -164,6 +204,7 @@ pub fn run(url: &str) -> i32 {
         scope: "WKWebView+Vite+real-sidecar output-specific action-preview witness, runtime-generated marker, parsed sidecar stdout, output-removed and wrong-call controls, and reload; shipped Tauri shell and OS notifications remain separate",
         before_reload: before,
         after_reload: after,
+        reloaded_new_document,
         survived_reload: survived,
     };
     println!(

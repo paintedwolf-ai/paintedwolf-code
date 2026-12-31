@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { EditorState as EditorStateType } from "@codemirror/state";
-import type { EditorView as EditorViewType } from "@codemirror/view";
+import { pathToFileURL } from "node:url";
+import { EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { build } from "vite";
 import { describe, expect, it } from "vitest";
 
 const denRoot = join(import.meta.dirname, "..", "..", "..", "..");
 const patchPath = "patches/@replit+codemirror-emacs@6.1.0-registration-side-effects.patch";
-const denRequire = createRequire(join(denRoot, "package.json"));
 
 describe("CodeMirror Emacs patch", () => {
   it("declares the patched dependency entry for the bundled Emacs keymap", () => {
@@ -24,11 +23,13 @@ describe("CodeMirror Emacs patch", () => {
     mkdirSync(cacheRoot, { recursive: true });
     const workDir = mkdtempSync(join(cacheRoot, "den-emacs-bundle-"));
     const outDir = join(workDir, "dist");
-    const emacsEntry = denRequire.resolve("@replit/codemirror-emacs");
+    const entryFile = join(workDir, "entry.ts");
+    // Mirror the app's ESM import in editor-editing-style.ts.
+    writeFileSync(entryFile, 'export { EmacsHandler } from "@replit/codemirror-emacs";\n');
 
     const host = document.createElement("div");
     document.body.appendChild(host);
-    let view: EditorViewType | undefined;
+    let view: EditorView | undefined;
     try {
       await build({
         root: denRoot,
@@ -39,9 +40,9 @@ describe("CodeMirror Emacs patch", () => {
           emptyOutDir: true,
           minify: true,
           lib: {
-            entry: emacsEntry,
-            formats: ["cjs"],
-            fileName: () => "emacs-bundle.cjs",
+            entry: entryFile,
+            formats: ["es"],
+            fileName: () => "emacs-bundle.mjs",
           },
           rollupOptions: {
             external: ["@codemirror/state", "@codemirror/view", "@codemirror/commands"],
@@ -49,11 +50,9 @@ describe("CodeMirror Emacs patch", () => {
         },
       });
 
-      const { EditorState } = denRequire("@codemirror/state") as { EditorState: typeof EditorStateType };
-      const { EditorView } = denRequire("@codemirror/view") as { EditorView: typeof EditorViewType };
-      const bundlePath = join(outDir, "emacs-bundle.cjs");
-      const bundled = denRequire(bundlePath) as {
-        EmacsHandler: new (view: EditorViewType) => {
+      const bundlePath = join(outDir, "emacs-bundle.mjs");
+      const bundled = (await import(pathToFileURL(bundlePath).href)) as {
+        EmacsHandler: new (view: EditorView) => {
           $emacsMark: unknown;
           setEmacsMark(pos: number | null): void;
           handleKeyboard(event: KeyboardEvent): unknown;

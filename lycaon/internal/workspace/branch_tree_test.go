@@ -119,7 +119,7 @@ func TestBranchTreeDistinguishesPrimaryFolderFromRootLabel(t *testing.T) {
 	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "p", "job-label")
 	testutil.FailErr(t, "create branch", err)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle worker", mgr.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil))
+		testutil.FailErr(t, "settle worker", mgr.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil).Report())
 	})
 	primary, err := projectroot.BranchDirForID("p")
 	testutil.FailErr(t, "primary folder", err)

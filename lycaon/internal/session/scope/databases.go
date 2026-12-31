@@ -200,12 +200,12 @@ func checkoutFolder(path string) (os.FileInfo, error) {
 type databaseViews struct {
 	decisions workspace.Decisions
 	workers   DatabaseWorkers
-	boundary *sandbox.Boundary
-	mu       sync.Mutex
-	views    map[string]databaseView
-	closed   bool
-	blocked  map[string]struct{} // chats whose database folder removal or name release is still open
-	unread   sync.Map            // chats whose saved database name has not been read since the engine started
+	boundary  *sandbox.Boundary
+	mu        sync.Mutex
+	views     map[string]databaseView
+	closed    bool
+	blocked   map[string]struct{} // chats whose database folder removal or name release is still open
+	unread    sync.Map            // chats whose saved database name has not been read since the engine started
 }
 
 type databaseClaims struct {

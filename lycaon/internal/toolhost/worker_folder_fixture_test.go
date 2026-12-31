@@ -89,7 +89,7 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	binding, layout, err := manager.CreateWorkerBranch(ctx, sources, sourceIDs[0], folder)
 	testutil.FailErr(t, "create worker folder", err)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "settle worker folder", manager.SettleBranchRuntime(context.WithoutCancel(ctx), binding.Root, nil))
+		testutil.FailErr(t, "settle worker folder", manager.SettleBranchRuntime(context.WithoutCancel(ctx), binding.Root, nil).Report())
 	})
 	if got := binding.Selection.Facts.PreparationKind == adapter.PreparationMounted; got != mounted {
 		t.Fatalf("mounted = %t, want %t: %+v", got, mounted, binding.Selection)
@@ -116,7 +116,7 @@ func (w *workerFolder) rebuild() {
 		w.t.Fatalf("seal the folder: sealed=%q err=%v", sealed, err)
 	}
 	if w.mounted {
-		testutil.FailErr(w.t, "settle the mounted folder", w.manager.SettleBranchRuntime(w.t.Context(), w.root, nil))
+		testutil.FailErr(w.t, "settle the mounted folder", w.manager.SettleBranchRuntime(w.t.Context(), w.root, nil).Report())
 	} else {
 		if err := w.manager.EvictWorkerBranch(w.t.Context(), w.root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
 			w.t.Fatalf("evict published copy: %v", err)

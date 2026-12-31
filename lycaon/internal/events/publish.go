@@ -125,8 +125,11 @@ type Publisher struct {
 	attentionRevision  uint64
 	attentionPublished uint64
 
-	// boardRevision orders concurrent board builds by call order.
-	boardRevision atomic.Uint64
+	// boardRevision orders concurrent board builds by call order; boardMu and
+	// boardPublished reject late older builds even after a newer snapshot flushed.
+	boardMu        sync.Mutex
+	boardRevision  atomic.Uint64
+	boardPublished map[string]uint64
 
 	// sessionRevision orders direct and outbox events against the same counter.
 	sessionRevision atomic.Uint64
@@ -289,6 +292,16 @@ func (p *Publisher) PublishBoard(ctx context.Context, projectIDOrDir, sessionID 
 	if err != nil {
 		return
 	}
+	facetKey := key.Project + "\x00" + sessionID
+	p.boardMu.Lock()
+	defer p.boardMu.Unlock()
+	if p.boardPublished == nil {
+		p.boardPublished = make(map[string]uint64)
+	}
+	if revision <= p.boardPublished[facetKey] {
+		return
+	}
+	p.boardPublished[facetKey] = revision
 	logPublishFailure(ctx, "PublishBoard", api.EventTopicBoard, p.Hub.Publish(ctx, api.EventTopicBoard, key, api.BoardEvent{
 		ProjectID:   key.Project,
 		SessionID:   sessionID,

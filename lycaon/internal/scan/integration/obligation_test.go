@@ -40,6 +40,7 @@ func commitRequiredLanding(t *testing.T, sqlDB db.Handle, projectDir, delegation
 		DelegationID:    delegationID,
 		WorkflowRunID:   "run-1",
 		AgentType:       "implementer",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ExecutionTarget: api.ExecutionTargetLocal,

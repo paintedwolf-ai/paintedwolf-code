@@ -201,6 +201,16 @@ func (scanner RustExternalScanner) Scan(payload any, lexer *gotreesitter.Externa
 		return rustProcessLineDocContent(lexer, symbols)
 	}
 
+	// Raw string literal content and end must run before skipping whitespace so
+	// leading whitespace inside raw strings is preserved.
+	if rustValid(validSymbols, rustTokRawStringContent) {
+		return rustScanRawStringContent(state, lexer, symbols)
+	}
+
+	if rustValid(validSymbols, rustTokRawStringEnd) && lexer.Lookahead() == '"' {
+		return rustScanRawStringEnd(state, lexer, symbols)
+	}
+
 	// Skip whitespace before checking remaining tokens.
 	for unicode.IsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
@@ -212,16 +222,6 @@ func (scanner RustExternalScanner) Scan(payload any, lexer *gotreesitter.Externa
 		if ch == 'r' || ch == 'b' || ch == 'c' {
 			return rustScanRawStringStart(state, lexer, symbols)
 		}
-	}
-
-	// Raw string literal content.
-	if rustValid(validSymbols, rustTokRawStringContent) {
-		return rustScanRawStringContent(state, lexer, symbols)
-	}
-
-	// Raw string literal end.
-	if rustValid(validSymbols, rustTokRawStringEnd) && lexer.Lookahead() == '"' {
-		return rustScanRawStringEnd(state, lexer, symbols)
 	}
 
 	// Float literal.

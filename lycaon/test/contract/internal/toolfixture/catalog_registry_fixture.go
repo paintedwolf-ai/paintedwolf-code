@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -107,7 +108,7 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 		Tasks:   tasks,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			return brief.Goal, nil
 		},
 	}); err != nil {
@@ -177,11 +178,9 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	if err := workflow.RegisterPersistTool(reg, persister); err != nil {
 		contractcheck.FailErr(t, "workflow.RegisterPersistTool failed", err)
 	}
-	callLookup := call.StoreSessionLookup{Get: func(context.Context, string) (string, error) {
-		return "/tmp/project", nil
-	}}
+
 	if err := call.RegisterHandoffTools(reg, call.HandoffToolDeps{
-		Calls: call.NewSQLManager(sqlDB, callLookup),
+		Calls: call.NewSQLManager(sqlDB),
 	}); err != nil {
 		contractcheck.FailErr(t, "call.RegisterHandoffTools failed", err)
 	}
@@ -225,7 +224,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		WorkerRecords: workerrecords.New(sqlDB),
 		Reviews:       &workerops.Service{},
 		Plan:          planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			return brief.Goal, nil
 		},
 	}); err != nil {
@@ -237,7 +236,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 		Tasks:   tasks,
 		Workers: worker.DefaultWorkersConfig(),
 		Plan:    planSvc,
-		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask) (string, error) {
+		ComposePrompt: func(_ context.Context, _ tools.ToolContext, _ string, brief api.WorkerTaskCharter, _ *api.WorkerTask, _ *reviewcoverage.Binding) (string, error) {
 			return brief.Goal, nil
 		},
 	}); err != nil {

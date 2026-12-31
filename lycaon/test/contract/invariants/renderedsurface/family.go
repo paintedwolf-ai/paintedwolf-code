@@ -229,17 +229,12 @@ func checkPartCompositeLit(
 		return
 	}
 	// Non-host origins (attachment, retrieval, tool, peer_agent, user, model, project)
-	// may use dynamic or domain-specific source labels.
+	// may use dynamic or domain-specific source labels. Any other origin (explicit
+	// host or unknown/dynamic origin expression) must use a declared host source.
 	if originExpr != nil && isKnownNonHostOrigin(pkg.Info, originExpr, prov) {
 		return
 	}
-	var isHost bool
-	if originExpr != nil {
-		isHost = isConstUse(pkg.Info, originExpr, prov.hostOrigin)
-	} else {
-		isHost = enclosingMessageIsHost(pkg.Info, stack, prov)
-	}
-	if !isHost {
+	if originExpr == nil && !enclosingMessageIsHost(pkg.Info, stack, prov) {
 		return
 	}
 	if !isDeclaredHostSourceExpr(pkg.Info, sourceExpr, prov.hostSources) {

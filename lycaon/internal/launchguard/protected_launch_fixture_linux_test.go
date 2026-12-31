@@ -62,6 +62,8 @@ func TestProtectedLaunchFixture(t *testing.T) {
 		err = os.RemoveAll(dir)
 	case "lock-free":
 		err = lockFree(filepath.Join(dir, "locks", os.Getenv(fixtureHash)+".lock"))
+	case "lock-held":
+		err = lockHeld(filepath.Join(dir, "locks", os.Getenv(fixtureHash)+".lock"))
 	case "tamper":
 		digest := `"manifest_sha256":"` + os.Getenv(fixtureHash) + `"`
 		tampered := strings.Replace(mustRead(filepath.Join(dir, "launch.json")), digest, `"manifest_sha256":"`+strings.Repeat("0", 64)+`"`, 1)
@@ -115,6 +117,20 @@ func lockFree(path string) error {
 		return fmt.Errorf("generation lock still held: %w", err)
 	}
 	return nil
+}
+
+// lockHeld succeeds only when another process holds the existing lock: a lock
+// file that is missing or cannot be opened is an error, not a held lock.
+func lockHeld(path string) error {
+	err := lockFree(path)
+	switch {
+	case err == nil:
+		return errors.New("generation lock is free")
+	case errors.Is(err, unix.EWOULDBLOCK):
+		return nil
+	default:
+		return err
+	}
 }
 
 // installFixture runs as root: a root-owned generation holding the entry and

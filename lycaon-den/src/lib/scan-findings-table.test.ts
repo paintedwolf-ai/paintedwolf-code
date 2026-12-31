@@ -49,9 +49,45 @@ describe("scan-findings-table", () => {
   });
 
   it("sorts findings by hint", () => {
-    expect(at(sortFindings(findings, "hint", "asc"), 0).fingerprints.primary).toBe(
-      "fp-a",
-    );
+    // Hint order intentionally differs from location order in both directions.
+    const hintRows: SecurityFinding[] = [
+      {
+        rule_id: "r1",
+        level: "medium",
+        message: "First location",
+        locations: [{ uri: "a.go", start_line: 1 }],
+        fingerprints: { primary: "fp-loc-a" },
+        tool: { driver_id: "x", name: "X" },
+        properties: { lycaon: { hint_code: "H_Z" } },
+      },
+      {
+        rule_id: "r2",
+        level: "medium",
+        message: "Second location",
+        locations: [{ uri: "b.go", start_line: 1 }],
+        fingerprints: { primary: "fp-loc-b" },
+        tool: { driver_id: "x", name: "X" },
+        properties: { lycaon: { hint_code: "H_A" } },
+      },
+      {
+        rule_id: "r3",
+        level: "medium",
+        message: "Third location",
+        locations: [{ uri: "c.go", start_line: 1 }],
+        fingerprints: { primary: "fp-loc-c" },
+        tool: { driver_id: "x", name: "X" },
+        properties: { lycaon: { hint_code: "H_M" } },
+      },
+    ];
+    expect(
+      sortFindings(hintRows, "location", "asc").map((f) => f.fingerprints.primary),
+    ).toEqual(["fp-loc-a", "fp-loc-b", "fp-loc-c"]);
+    expect(
+      sortFindings(hintRows, "hint", "asc").map((f) => f.fingerprints.primary),
+    ).toEqual(["fp-loc-b", "fp-loc-c", "fp-loc-a"]);
+    expect(
+      sortFindings(hintRows, "hint", "desc").map((f) => f.fingerprints.primary),
+    ).toEqual(["fp-loc-a", "fp-loc-c", "fp-loc-b"]);
   });
 
   it("filters by severity; empty set means all", () => {

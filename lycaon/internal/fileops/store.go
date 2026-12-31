@@ -262,7 +262,7 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, r := range s.memory {
-			if r.ID > after && r.State.IsRecoverable() {
+			if r.ID > after && db.SourceFileRequestState(r.State).IsRecoverable() {
 				requests = append(requests, r)
 			}
 		}

@@ -154,8 +154,10 @@ func startRun(t *testing.T, registry *bgprocess.Registry, launch, script string,
 					return bgprocess.ProgramJobResult{}, err
 				case "exit 0":
 					return bgprocess.ProgramJobResult{}, nil
-				case "exit 3", "kill -KILL $$":
+				case "exit 3":
 					return bgprocess.ProgramJobResult{ExitCode: 3}, nil
+				case "exit 137", "kill -KILL $$":
+					return bgprocess.ProgramJobResult{ExitCode: 137}, nil
 				}
 				<-ctx.Done()
 				return bgprocess.ProgramJobResult{ExitCode: 130}, ctx.Err()
@@ -191,24 +193,28 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 		_, _, err := registry.Lifecycle.Wait(t.Context(), runSession, handle)
 		testutil.FailErr(t, "await job", err)
 	}
+	intPtr := func(v int) *int { return &v }
 	endings := []struct {
 		name, script string
 		end          func(*testing.T, *bgprocess.Registry, string)
 		want         processruns.End
+		wantCode     *int
+		wantSignal   string
 	}{
-		{"succeeds", "exit 0", wait, processruns.Exited(true)},
-		{"fails", "exit 3", wait, processruns.Exited(false)},
-		{"killed", "kill -KILL $$", wait, processruns.Exited(false)},
-		{"times out", overrunScript, wait, processruns.Stopped(processruns.ReasonTimedOut)},
-		{"stopped by the agent", "exec sleep 60", stop(bgprocess.TerminationStoppedByAgent), processruns.Stopped(processruns.ReasonStoppedByAgent)},
-		{"stopped by a person", "exec sleep 60", stop(bgprocess.TerminationStoppedByUser), processruns.Stopped(processruns.ReasonStoppedByUser)},
-		{"folder detached", "exec sleep 60", stop(bgprocess.TerminationRootDetached), processruns.Stopped(processruns.ReasonRootDetached)},
+		{"succeeds", "exit 0", wait, processruns.Exited(true), intPtr(0), ""},
+		{"fails", "exit 3", wait, processruns.Exited(false), intPtr(3), ""},
+		{"exits 137", "exit 137", wait, processruns.Exited(false), intPtr(137), ""},
+		{"killed", "kill -KILL $$", wait, processruns.Exited(false), intPtr(137), "SIGKILL"},
+		{"times out", overrunScript, wait, processruns.Stopped(processruns.ReasonTimedOut), nil, "any"},
+		{"stopped by the agent", "exec sleep 60", stop(bgprocess.TerminationStoppedByAgent), processruns.Stopped(processruns.ReasonStoppedByAgent), nil, "any"},
+		{"stopped by a person", "exec sleep 60", stop(bgprocess.TerminationStoppedByUser), processruns.Stopped(processruns.ReasonStoppedByUser), nil, "any"},
+		{"folder detached", "exec sleep 60", stop(bgprocess.TerminationRootDetached), processruns.Stopped(processruns.ReasonRootDetached), nil, "any"},
 		{"chat deleted", "exec sleep 60", func(t *testing.T, registry *bgprocess.Registry, _ string) {
 			testutil.FailErr(t, "dispose session", registry.Lifecycle.DisposeSession(t.Context(), runSession, bgprocess.TerminationChatDeleted))
-		}, processruns.Stopped(processruns.ReasonSessionEnded)},
+		}, processruns.Stopped(processruns.ReasonSessionEnded), nil, "any"},
 		{"app quits", "exec sleep 60", func(t *testing.T, registry *bgprocess.Registry, _ string) {
 			testutil.FailErr(t, "close registry", registry.Lifecycle.Close(t.Context()))
-		}, processruns.Stopped(processruns.ReasonAppQuit)},
+		}, processruns.Stopped(processruns.ReasonAppQuit), nil, "any"},
 	}
 	for _, launch := range []string{"program", string(bgprocess.JobModeAwaited), string(bgprocess.JobModeBackground)} {
 		for _, ending := range endings {
@@ -236,8 +242,30 @@ func TestEveryJobIsRecordedBeforeItIsVisibleAndOnceWhenItEnds(t *testing.T) {
 						t.Fatalf("terminal records = %+v, want one", ledger.ends)
 					}
 					got := ledger.ends[0]
-					if wantSignal := launch != "program" && got.ExitCode != nil && *got.ExitCode > 128; wantSignal != (got.Signal != "") {
-						t.Fatalf("terminal record = %+v, want a signal exactly for a process one ended", got)
+					if ending.wantCode != nil {
+						if got.ExitCode == nil || *got.ExitCode != *ending.wantCode {
+							t.Fatalf("terminal record = %+v, want exit code %d", got, *ending.wantCode)
+						}
+					} else if launch != "program" && (got.ExitCode == nil || *got.ExitCode <= 128) {
+						t.Fatalf("terminal record = %+v, want signal exit code > 128", got)
+					}
+					switch {
+					case launch == "program":
+						if got.Signal != "" {
+							t.Fatalf("program terminal record = %+v, want empty signal", got)
+						}
+					case ending.wantSignal == "":
+						if got.Signal != "" {
+							t.Fatalf("terminal record = %+v, want no signal for normal exit", got)
+						}
+					case ending.wantSignal == "any":
+						if got.Signal == "" {
+							t.Fatalf("terminal record = %+v, want non-empty signal for terminated process", got)
+						}
+					default:
+						if got.Signal != ending.wantSignal {
+							t.Fatalf("terminal record = %+v, want signal %q", got, ending.wantSignal)
+						}
 					}
 					if got.SubState != ending.want.SubState || got.Outcome != ending.want.Outcome || got.Reason != ending.want.Reason || got.At.IsZero() {
 						t.Fatalf("terminal record = %+v, want %+v", got, ending.want)

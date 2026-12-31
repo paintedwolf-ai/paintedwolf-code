@@ -13,6 +13,7 @@ import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import type { DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
+import { activeProjectWorktreeIds, checkoutWriteTargetFor, UNKNOWN_CHECKOUT_WRITE_ERROR } from "../source/files-checkout-scope.ts";
 
 type HistoryClient = Pick<
   LycaonClient,
@@ -42,9 +43,11 @@ export async function applyProjectSourceHistory(
     operation_id: crypto.randomUUID(),
     expected_entry_id: action.id,
   };
+  const target = checkoutWriteTargetFor(projectId, action.root_id, activeProjectWorktreeIds(projectId));
+  if (!target) throw new Error(UNKNOWN_CHECKOUT_WRITE_ERROR);
   const response = direction === "undo"
-    ? await client.undoProjectSourceHistory(projectId, request, sessionId)
-    : await client.redoProjectSourceHistory(projectId, request, sessionId);
+    ? await client.undoProjectSourceHistory(projectId, request, sessionId, target)
+    : await client.redoProjectSourceHistory(projectId, request, sessionId, target);
   await applyHistoryResponse(projectId, response, hooks);
   return response;
 }

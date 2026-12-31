@@ -91,8 +91,6 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayTool
 	digestCandidates := out.ConflictDigest
 	readyCandidates := buildNonCleanReadyCandidates(out.ReadyResolutions)
 
-	promoteAfter, promoteAfterOmitted := capHandleList(out.PromoteAfter)
-	blockedBy, blockedByOmitted := capHandleList(out.BlockedBy)
 	overlapIDs, overlapOmitted := capHandleList(out.OverlapOverlayIDs)
 
 	proj := tooloutput.OverlayToolResult{
@@ -102,12 +100,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayTool
 		StatusCounts:             statusCounts,
 		FileStatusCounts:         fileStatusCounts,
 		DirStatusCounts:          dirStatusCounts,
-		SiblingsUnread:           capUnreadSiblings(out.SiblingsUnread),
-		PromoteOrder:             out.PromoteOrder,
-		PromoteAfter:             promoteAfter,
-		PromoteAfterOmitted:      promoteAfterOmitted,
-		BlockedBy:                blockedBy,
-		BlockedByOmitted:         blockedByOmitted,
+		UnknownOverlap:           out.UnknownOverlap.Clone(),
 		OverlapOverlayIDs:        overlapIDs,
 		OverlapOverlayIDsOmitted: overlapOmitted,
 		SourceEvidence:           cloneSourceEvidence(out.SourceEvidence),
@@ -118,6 +111,22 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayTool
 		ConflictDigestOmitted:    len(digestCandidates),
 		ReadyResolutions:         nil,
 		ReadyResolutionsOmitted:  len(readyCandidates),
+	}
+
+	if (out.Mode == "preview" || len(out.Conflicts) > 0) && (out.UnknownOverlap != nil || len(out.OverlapOverlayIDs) > 0) {
+		proj.OverlapGuidance = DefaultWorkersConfig().OverlapGuidance
+	}
+	var sharedClean []api.WorkerPromotePathStatus
+	for _, row := range pathStatuses {
+		if row.Status == api.WorkerPromotePathOutcomeClean && len(row.OverlapOverlayIDs) > 0 {
+			sharedClean = append(sharedClean, row)
+		}
+	}
+	proj.SharedCleanPathsOmitted = len(sharedClean)
+	if u := proj.UnknownOverlap; u != nil {
+		names, omitted := capHandleList(u.Workers)
+		u.Workers = names
+		u.WorkersOmitted += omitted
 	}
 
 	applySpillRefs := func(cand tooloutput.OverlayToolResult) tooloutput.OverlayToolResult {
@@ -164,6 +173,16 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (tooloutput.OverlayTool
 	}
 
 	proj = fillOverlayResultPriorities(proj, curBytes, notCleanCandidates, digestCandidates, readyCandidates, fitCandidate)
+	for _, row := range sharedClean {
+		cand := proj
+		cand.SharedCleanPaths = append(slices.Clone(proj.SharedCleanPaths), row)
+		cand.SharedCleanPathsOmitted--
+		next, _, ok := fitCandidate(cand)
+		if !ok {
+			break
+		}
+		proj = next
+	}
 	return persistOverlayResultSpill(out, proj, hostDataDir, spillID, pathStatuses, changedEntries)
 }
 
@@ -327,6 +346,10 @@ func refitOverlayToolResult(proj tooloutput.OverlayToolResult) tooloutput.Overla
 	if fits(proj) {
 		return proj
 	}
+	for len(proj.SharedCleanPaths) > 0 && !fits(proj) {
+		proj.SharedCleanPaths = proj.SharedCleanPaths[:len(proj.SharedCleanPaths)-1]
+		proj.SharedCleanPathsOmitted++
+	}
 	for len(proj.ReadyResolutions) > 0 && !fits(proj) {
 		proj.ReadyResolutions = proj.ReadyResolutions[:len(proj.ReadyResolutions)-1]
 		proj.ReadyResolutionsOmitted++
@@ -354,15 +377,11 @@ func refitOverlayToolResult(proj tooloutput.OverlayToolResult) tooloutput.Overla
 			proj.Changed = cp
 		}
 	}
-	proj = shrinkPriority1ToFit(proj, func(p tooloutput.OverlayToolResult) tooloutput.OverlayToolResult { return p })
-	for len(proj.Error) > 64 && !fits(proj) {
-		proj.Error = runeclamp.Clamp(proj.Error, len(proj.Error)/2)
-	}
-	return proj
+	return shrinkPriority1ToFit(proj, func(p tooloutput.OverlayToolResult) tooloutput.OverlayToolResult { return p })
 }
 
 func hasOverlayOmission(p tooloutput.OverlayToolResult) bool {
-	if p.PromoteAfterOmitted > 0 || p.BlockedByOmitted > 0 || p.OverlapOverlayIDsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
+	if p.SharedCleanPathsOmitted > 0 || (p.UnknownOverlap != nil && p.UnknownOverlap.WorkersOmitted > 0) || p.OverlapOverlayIDsOmitted > 0 || p.SourceEvidenceRefsOmitted > 0 {
 		return true
 	}
 	if p.Changed != nil && (p.Changed.Omitted > 0 || p.Changed.GroupsOmitted > 0 || p.Changed.GroupsOmittedFiles > 0) {
@@ -379,29 +398,24 @@ func shrinkPriority1ToFit(proj tooloutput.OverlayToolResult, applySpill func(too
 	if fits(proj) {
 		return proj
 	}
-	if unread := proj.SiblingsUnread; unread != nil {
-		for len(unread.Results) > 0 && !fits(proj) {
-			unread.Results = unread.Results[:len(unread.Results)-1]
-			unread.Omitted++
+	if u := proj.UnknownOverlap; u != nil {
+		for len(u.Workers) > 0 && !fits(proj) {
+			u.Workers = u.Workers[:len(u.Workers)-1]
+			u.WorkersOmitted++
 		}
 	}
 	for len(proj.OverlapOverlayIDs) > 0 && !fits(proj) {
 		proj.OverlapOverlayIDs = proj.OverlapOverlayIDs[:len(proj.OverlapOverlayIDs)-1]
 		proj.OverlapOverlayIDsOmitted++
 	}
-	for len(proj.BlockedBy) > 0 && !fits(proj) {
-		proj.BlockedBy = proj.BlockedBy[:len(proj.BlockedBy)-1]
-		proj.BlockedByOmitted++
-	}
-	for len(proj.PromoteAfter) > 0 && !fits(proj) {
-		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
-		proj.PromoteAfterOmitted++
-	}
 	if proj.SourceEvidence != nil && !fits(proj) {
 		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
 			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
 			proj.SourceEvidenceRefsOmitted++
 		}
+	}
+	for len(proj.Error) > 64 && !fits(proj) {
+		proj.Error = runeclamp.CutBytes(proj.Error, len(proj.Error)/2)
 	}
 	return proj
 }
@@ -414,16 +428,6 @@ func capHandleList(in []string) ([]string, int) {
 		return append([]string(nil), in...), 0
 	}
 	return append([]string(nil), in[:MaxOverlayHandleList]...), len(in) - MaxOverlayHandleList
-}
-
-func capUnreadSiblings(in *api.WorkerSiblingsUnread) *api.WorkerSiblingsUnread {
-	if in == nil {
-		return nil
-	}
-	unread := *in
-	results, omitted := capHandleList(in.Results)
-	unread.Results, unread.Omitted = results, in.Omitted+omitted
-	return &unread
 }
 
 func cloneSourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {
@@ -450,11 +454,12 @@ func effectivePathStatuses(out api.WorkerMergeResult) []api.WorkerPromotePathSta
 	for _, c := range out.Conflicts {
 		if c.Path != "" {
 			byPath[c.Path] = api.WorkerPromotePathStatus{
-				Path:         c.Path,
-				Status:       api.WorkerPromotePathOutcomeConflict,
-				Reason:       c.Reason,
-				HunkCount:    len(c.Hunks),
-				ConflictTier: c.ConflictTier,
+				Path:              c.Path,
+				Status:            api.WorkerPromotePathOutcomeConflict,
+				Reason:            c.Reason,
+				HunkCount:         len(c.Hunks),
+				ConflictTier:      c.ConflictTier,
+				OverlapOverlayIDs: append([]string(nil), c.OverlapOverlayIDs...),
 			}
 		}
 	}

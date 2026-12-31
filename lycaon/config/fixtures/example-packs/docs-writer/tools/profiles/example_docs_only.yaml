@@ -12,7 +12,6 @@ tools:
   survey_repo: sticky
   update_progress: true
 deny_tools:
-  - verify
   - git_commit
   - git_restore
   - delete

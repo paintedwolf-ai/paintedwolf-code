@@ -208,7 +208,10 @@ func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	matcher, _ := r.deps.Security.LoadMatcher(ctx, r.deps.TestSecretMatcher)
+	matcher, err := r.deps.Security.LoadMatcher(ctx, r.deps.TestSecretMatcher)
+	if err != nil {
+		return fmt.Errorf("secret matcher: %w", err)
+	}
 	screen := visualscreen.NewGate(visualscreen.NewScanner(nil).WithRenderedReferences(browser.RenderLoadsReference), matcher, r.deps.Security.Ask(r.deps.Execution.Host.Executor.Secrets, r.deps.Execution.Host.Authority.ApprovalsDisabled))
 	if err := native.RegisterViewImageTool(r.deps.Execution.Host.Registry, page.ViewImageDeps{
 		Boundary:    r.deps.Execution.Host.Boundary,
@@ -251,17 +254,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("request_decision tool: %w", err)
 	}
-	callLookup := call.StoreSessionLookup{Get: func(ctx context.Context, id string) (string, error) {
-		sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, id)
-		if err != nil {
-			return "", err
-		}
-		if sess == nil {
-			return "", call.ErrSessionNotFound
-		}
-		return sess.WorkspacePath, nil
-	}}
-	r.Calls = call.NewSQLManager(r.deps.Storage.Database, callLookup)
+	r.Calls = call.NewSQLManager(r.deps.Storage.Database)
 	r.deps.Sessions.Manager.Workers.Workspaces.SetCalls(r.Calls)
 
 	r.Snapshot.Touches = r.deps.Sessions.Manager.Workers.Workspaces.Touches
@@ -279,10 +272,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ResultUnreadable: session.ResultUnreadable,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
-	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
-	r.deps.Sessions.Manager.Promotion.SetPrerequisiteResolver(roster.ResolvePrerequisite)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
+		r.Snapshot.OverlayMergePlan = roster.MergePlan
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
@@ -364,8 +356,8 @@ func (r *Runtime) wireApprovalRationaleAttacher() {
 }
 
 func (r *Runtime) bindRoundCheckpoints() {
-	session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
+	release := session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
 	if r.deps.Resources != nil {
-		r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { session.SetRoundCheckpoints(nil); return nil })
+		r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { release(); return nil })
 	}
 }

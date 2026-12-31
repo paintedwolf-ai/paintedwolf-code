@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
+
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -110,7 +112,7 @@ func TestWorkspaceFetchPages(t *testing.T) {
 		if len(first.Rows) != 1 || first.Rows[0][0].Data != "7" || s.usage.Bytes != workspaceTotal {
 			t.Fatalf("exact fit: %+v usage=%+v", first, s.usage)
 		}
-		if page := workspaceFetch(t, s, id, 1); page.Error != "limit" || len(s.connections) != 0 || s.usage.Rows != 1 {
+		if page := workspaceFetch(t, s, id, 1); page.Error != pythoncatalog.DatabaseReplyLimit(workspaceTotal, true) || len(s.connections) != 0 || s.usage.Rows != 1 {
 			t.Fatalf("over limit: %+v usage=%+v", page, s.usage)
 		}
 	})

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectignore"
 	"github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/scan/hints"
@@ -127,13 +128,19 @@ func overlayLoaders(moduleRoot string) map[string]overlayLoader {
 			_, err := sourcescope.LoadConfig(file)
 			return err
 		},
-		settingsoverlay.BasenamePostures: func(_ *testing.T, projectDir, _ string) error {
+		settingsoverlay.BasenamePostures: func(t *testing.T, projectDir, _ string) error {
 			base, err := profiles.LoadPostureRegistry()
 			if err != nil {
 				return err
 			}
-			_, err = profiles.MergePostureOverlays(base, []string{projectDir})
-			return err
+			surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
+			if err != nil {
+				return err
+			}
+			svc := profiles.New(nil, nil, nil)
+			svc.SetPostureRegistry(base)
+			svc.SetTrustSurfaces(surfaces)
+			return svc.WarmPostureOverlayForProject(&project.Project{}, projectDir)
 		},
 	}
 }

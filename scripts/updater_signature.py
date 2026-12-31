@@ -19,7 +19,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from scripts.rehearsal_refusal import RefusalError
+from scripts.release_assembly.refusal import RefusalError
 
 TRUSTED_COMMENT = "trusted comment: "
 

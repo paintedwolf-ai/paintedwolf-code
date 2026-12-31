@@ -33,16 +33,17 @@ func TestConfiguredRuleSetDisablesAndDowngrades(t *testing.T) {
 	}
 }
 
-func TestConfiguredRuleSetRejectsMandatoryDowngrade(t *testing.T) {
+func TestConfiguredRuleSetRejectsMandatoryDisableAndDowngrade(t *testing.T) {
 	rs := NewRuleSet([]*Rule{
 		{ID: "MUST", Kind: KindInvariant, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", Mandatory: true},
 	})
-	_, err := ConfiguredRuleSet([]any{map[string]any{
-		"oar_config":  "1.0",
-		"enforcement": map[string]any{"MUST": "monitor"},
-	}}, rs)
-	if err == nil {
-		t.Fatal("expected mandatory downgrade to fail")
+	for _, doc := range []map[string]any{
+		{"oar_config": "1.0", "enforcement": map[string]any{"MUST": "monitor"}},
+		{"oar_config": "1.0", "disable": []any{"MUST"}},
+	} {
+		if _, err := ConfiguredRuleSet([]any{doc}, rs); err == nil || !strings.Contains(err.Error(), "mandatory") {
+			t.Errorf("%v: err = %v, want a refusal that names mandatory", doc, err)
+		}
 	}
 }
 

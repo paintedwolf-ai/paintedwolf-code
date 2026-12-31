@@ -25,9 +25,10 @@ type operationPlan struct {
 	opts     gitexec.Opts
 	stashOID string
 	// stashEntry is the reflog selector of the entry to drop.
-	stashEntry    string
-	stashReviewed []StashEntry
-	stashResult   StashResult
+	stashEntry          string
+	stashReviewed       []StashEntry
+	stashResult         StashResult
+	expectedStageBefore operationIndex
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {

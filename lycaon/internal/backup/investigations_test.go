@@ -161,6 +161,14 @@ func TestBackupAndRestorePreserveForeignLedgerAlongsideHealthyChat(t *testing.T)
 		if _, err := os.Stat(filepath.Join(base, enginepaths.SessionDatabaseDirName, "foreign", ledgerFile)); err != nil {
 			t.Errorf("%s missing foreign ledger: %v", base, err)
 		}
+		healthyLedger := openInvestigation(t, filepath.Join(base, enginepaths.SessionDatabaseDirName, "healthy", ledgerFile))
+		var key string
+		var ready int
+		testutil.FailErr(t, "read "+base+" healthy ledger", healthyLedger.QueryRowContext(ctx, "SELECT database_key, ready FROM activations").Scan(&key, &ready))
+		testutil.FailErr(t, "close "+base+" healthy ledger", healthyLedger.Close())
+		if key != "kept" || ready != 1 {
+			t.Errorf("%s healthy ledger row = (%q, %d), want (\"kept\", 1)", base, key, ready)
+		}
 		if _, err := os.Stat(filepath.Join(base, enginepaths.SessionDatabaseDirName, "healthy", "unrecorded.sqlite")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s healthy unrecorded.sqlite stat = %v, want not exist", base, err)
 		}

@@ -197,6 +197,15 @@ func (o *OrchestratorImpl) listUnits(ctx context.Context, workflowRunID, batchID
 	return units, err
 }
 
+func (o *OrchestratorImpl) assertWorkflowRunnable(ctx context.Context, workflowRunID string) error {
+	if o == nil || o.workflows == nil || strings.TrimSpace(workflowRunID) == "" {
+		return nil
+	}
+	return o.awaitAnswer(ctx, workflowRunID, "assertWorkflowRunnable", runstate.UnreadRun, unitLookInterval, func() (bool, error) {
+		return true, o.workflows.Policy.AssertRunnable(ctx, workflowRunID)
+	})
+}
+
 func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state *runState, stage string) error {
 	if o == nil || o.workflows == nil || state == nil || strings.TrimSpace(state.workflowRunID) == "" {
 		return nil

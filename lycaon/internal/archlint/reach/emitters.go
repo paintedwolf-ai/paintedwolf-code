@@ -29,6 +29,10 @@ const rejectionCodeFact = "paintedwolf.rejection_code"
 
 const factNamespace = "paintedwolf."
 
+// hostPolicyPassagesPath is the single policy-passages file the host reads
+// (config.PolicyPassages relative to the packs root).
+const hostPolicyPassagesPath = "painted-wolf/platform/host/policy-passages.yaml"
+
 // EmitterSpec names, relative to the repository root, where codes, facts and
 // anchors are declared and which files only declare or consume them.
 type EmitterSpec struct {
@@ -181,7 +185,7 @@ func (e *Emitters) loadPolicies(root, rel string) error {
 				e.codes[hintCode] = code
 			}
 			return nil
-		case (dir == "host" || strings.HasSuffix(dir, "/host")) && path.Base(name) == "policy-passages.yaml":
+		case name == hostPolicyPassagesPath:
 			raw, err := packs.ReadFile(name)
 			if err != nil {
 				return err

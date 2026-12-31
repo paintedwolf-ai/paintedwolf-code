@@ -442,8 +442,27 @@ describe("useTranscriptEntry", () => {
     bind(dup, { sessionId: sid, entryKey: "live-5001" });
     expect(dup.classList.contains(FADE_CLASS)).toBe(false);
 
-    clearTranscriptEntryMemory(sid);
+    // Binding beyond 128 live keys evicts the oldest remembered entry.
+    for (let i = 1; i <= 140; i++) {
+      const id = `live-evict-${i}`;
+      store.actions.upsertMessage({
+        id,
+        ord: 5001 + i,
+        seq: 5001 + i,
+        role: "assistant",
+        origin: "model",
+        authority: "none",
+        trust_tier: "trusted",
+        content: id,
+        created_at: "t",
+      });
+      bind(document.createElement("div"), { sessionId: sid, entryKey: id });
+    }
     expect(hasTranscriptEntryMemory(sid, "live-5001")).toBe(false);
+    expect(hasTranscriptEntryMemory(sid, "live-evict-140")).toBe(true);
+
+    clearTranscriptEntryMemory(sid);
+    expect(hasTranscriptEntryMemory(sid, "live-evict-140")).toBe(false);
     projectKeys.mockRestore();
   });
 });

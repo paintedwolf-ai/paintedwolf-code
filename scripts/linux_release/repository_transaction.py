@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from .support_matrix import setup_packages
 from .openpgp import selection
-from .repository_objects import encoded, immutable, replace
+from .repository_objects import client_configuration_path, encoded, immutable, replace
 from .repository_objects import publication_parser
 from .repository_operations import archive_trust, mark_withdrawal, retained, transition
 from .repository_validation import admit
@@ -90,7 +90,7 @@ def publish(receipt: dict, directory: Path, store: Path, base_url: str, catalog:
             admit(receipt, readback, catalog, rehearsal)
         config = configuration(receipt, base_url.rstrip("/") + f"/channels/{family}/{channel}", key["fingerprint"])
         immutable(generation / "client.conf", config.encode())
-        record = {**record, "configuration": f"generations/{identity}/client.conf"}
+        record = {**record, "configuration": client_configuration_path(identity)}
         mark_withdrawal(store, record)
         # The package manager consumes one final authority object. All objects reached by
         # an older authority remain available after promotion or recovery.

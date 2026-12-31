@@ -23,12 +23,19 @@ var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 
 // WorkerRuntimeSettler proves a worker's view and writers are gone before cancellation commits.
 type WorkerRuntimeSettler interface {
-	SettleBranchRuntime(ctx context.Context, root string, publish func()) error
+	SettleBranchRuntime(ctx context.Context, root string, publish func()) workspace.RuntimeSettlement
 }
+
+var _ WorkerRuntimeSettler = (*workspace.Manager)(nil)
 
 // CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
 type CanceledWorkRetainer interface {
 	RetainCanceledWork(ctx context.Context, jobID, root, baselinePath string, primary projectroot.RootRef) (*recovery.InterruptedWorkingRecord, error)
+}
+
+// UnkeptSpecialsRecorder names what no checkpoint can hold of a canceled worker's saved work.
+type UnkeptSpecialsRecorder interface {
+	RecordUnkeptSpecials(ctx context.Context, jobID, root string) error
 }
 
 // RecoveredWorkReader reports paths already preserved in the recovery folder for a job.
@@ -37,6 +44,7 @@ type RecoveredWorkReader interface {
 }
 
 var _ CanceledWorkRetainer = (*workspace.Manager)(nil)
+var _ UnkeptSpecialsRecorder = (*workspace.Manager)(nil)
 var _ RecoveredWorkReader = (*workspace.Manager)(nil)
 
 // retryOnFullDisk gives a cancellation write one more try with the reserve freed. A worker that
@@ -59,35 +67,44 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
 // needsRetention reports whether the canceled round still has unpublished work that must be
 // copied into the recovery folder before the tree can be released.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (*recovery.InterruptedWorkingRecord, error) {
+func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func(), needsRetention func() bool) (workspace.RuntimeSettlement, *recovery.InterruptedWorkingRecord) {
 	task, ok, err := b.store.readTask(ctx, jobID)
 	if err != nil {
-		return nil, err
+		return workspace.RuntimeSettlement{Err: err}, nil
 	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return nil, nil
+		return workspace.RuntimeSettlement{}, nil
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
+	var settlement workspace.RuntimeSettlement
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish); err != nil {
-			return nil, err
+		settlement = settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish)
+		if settlement.Err != nil {
+			return settlement, nil
 		}
 	} else {
 		publish()
 	}
-	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
-		return nil, err
+	if settlement.Err = workspace.RefuseMountedBranch(task.WorkspaceRoot); settlement.Err != nil {
+		return settlement, nil
 	}
 	if needsRetention != nil && !needsRetention() {
-		return nil, nil
+		if recorder, ok := ws.(UnkeptSpecialsRecorder); ok && !b.keepWorkspace(ctx, task) {
+			if err := recorder.RecordUnkeptSpecials(ctx, jobID, task.WorkspaceRoot); err != nil {
+				workerWorkspaceLog.Warn("pipes and sockets of a canceled worker were not recorded", "job_id", jobID, "error", err)
+			}
+		}
+		return settlement, nil
 	}
 	if retainer, ok := ws.(CanceledWorkRetainer); ok {
 		primary := projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true}
-		return retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+		var retained *recovery.InterruptedWorkingRecord
+		retained, settlement.Err = retainer.RetainCanceledWork(ctx, jobID, task.WorkspaceRoot, task.WorkspaceBaselinePath, primary)
+		return settlement, retained
 	}
-	return nil, nil
+	return settlement, nil
 }
 
 // retainUnpublishedWork copies unpublished changes from an ended round into the
@@ -144,8 +161,8 @@ func (b *BranchService) retainUnpublishedEnd(ctx context.Context, task *api.Work
 }
 
 // settleFailedMountedRuntime unmounts a failed mounted round after FailJob has
-// committed and, only if settling actually wrote a recovery record, amends the
-// committed result to name the recovery folder.
+// committed. The committed result then names the recovery folder if settling wrote
+// a recovery record, and the writes that settling could not store.
 func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *api.WorkerTask) error {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
@@ -157,15 +174,21 @@ func (b *BranchService) settleFailedMountedRuntime(ctx context.Context, task *ap
 	if !ok {
 		return nil
 	}
-	if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil); err != nil {
-		return err
+	settlement := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, nil)
+	if settlement.Err != nil {
+		return settlement.Report()
 	}
-	paths, ok := b.recoveredWorkPaths(task.ID)
-	if !ok {
+	losses := extractWriteLossDetails(settlement.Report())
+	paths, recovered := b.recoveredWorkPaths(task.ID)
+	if !recovered && len(losses) == 0 {
 		return nil
 	}
 	return b.store.inTx(ctx, func(q *db.Queries, tx *sql.Tx) error {
 		amended, err := amendResultTx(ctx, q, task.ID, func(result *api.WorkerResult) bool {
+			addWriteLossNotice(result, task, "failed", losses)
+			if !recovered {
+				return true
+			}
 			if result.ChangeReport == nil {
 				result.ChangeReport = &api.WorkerChangeReport{}
 			}

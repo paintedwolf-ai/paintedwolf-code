@@ -1,4 +1,6 @@
 import {
+  type CheckoutWriteTarget,
+  checkoutTargetQuery,
   formatQuery,
   lycaonFetch,
   requireSuccessfulResponse,
@@ -52,6 +54,7 @@ export interface ExtensionsClient {
     sessionId: string,
     commandId: string,
     req: CommandInvokeRequest,
+    target?: CheckoutWriteTarget,
   ): Promise<CommandInvokeResponse>;
   resolveContributionChoices(
     projectId: string,
@@ -182,9 +185,9 @@ export function createExtensionsClient(j: JsonRequester, connection: BackendConn
         `/v1/projects/${encodeURIComponent(projectId)}/commands/${encodeURIComponent(commandId)}/invoke`,
         jsonRequest("POST", req),
       ),
-    invokeSessionCommand: (sessionId, commandId, req) =>
+    invokeSessionCommand: (sessionId, commandId, req, target) =>
       j(
-        `/v1/sessions/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}/invoke`,
+        `/v1/sessions/${encodeURIComponent(sessionId)}/commands/${encodeURIComponent(commandId)}/invoke${target ? formatQuery(checkoutTargetQuery(target)) : ""}`,
         jsonRequest("POST", req),
       ),
     resolveContributionChoices: (projectId, commandId, stepId, req, signal) =>

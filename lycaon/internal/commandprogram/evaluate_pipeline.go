@@ -32,6 +32,7 @@ func pipelineStages(c commandsurface.BinaryCommand) []commandsurface.Statement {
 
 type stageResult struct {
 	executionID string
+	command     string
 	result      toolcontract.ProducerResult
 	cause       error
 	err         error
@@ -116,6 +117,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	}
 	defer unblock()
 	results := make([]stageResult, len(stages))
+	ended := f.judgeStages(frames, pipes, results)
 	var wg sync.WaitGroup
 	for i := range stages {
 		wg.Add(1)
@@ -129,6 +131,9 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 			if stageInputs[i] != nil {
 				_ = stageInputs[i].closeScope()
 			}
+			if ended != nil {
+				close(ended[i])
+			}
 		}(i)
 	}
 	wg.Wait()
@@ -136,9 +141,32 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 
-func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
-	outcomes := make([]PipelineStageOutcome, len(results))
-	var stageErr error
+// judgeStages gives each stage of a program with checks its own record of
+// unhandled failures and the stages before it. The channels it returns close as
+// the stages end; it returns nil for a program without checks.
+func (f *frame) judgeStages(frames []*frame, pipes []*BytePipe, results []stageResult) []chan struct{} {
+	if len(f.e.ports.Checks.All()) == 0 {
+		return nil
+	}
+	enclosing := f.check
+	if f.failureHandled {
+		enclosing = nil
+	}
+	ended, scopes := make([]chan struct{}, len(frames)), make([]*checkScope, len(frames))
+	for i, stage := range frames {
+		ended[i], scopes[i] = make(chan struct{}), &checkScope{parent: enclosing}
+		stage.check, stage.failureHandled = scopes[i], false
+		if i > 0 {
+			stage.upstream = &upstreamStages{pipes: pipes[:i], results: results[:i], scopes: scopes[:i], ended: ended[:i]}
+		}
+	}
+	return ended
+}
+
+// stageOutcomes states what consecutive stages of a pipeline produced and the
+// first error among them. The last of them has no reader here to close it.
+func stageOutcomes(pipes []*BytePipe, results []stageResult) (outcomes []PipelineStageOutcome, stageErr error) {
+	outcomes = make([]PipelineStageOutcome, len(results))
 	for i, r := range results {
 		outcomes[i] = PipelineStageOutcome{ExecutionID: r.executionID, Result: r.result, RequiredInputComplete: true}
 		if i > 0 {
@@ -148,15 +176,20 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		// The native byte-endpoint exception never applies to an external
 		// producer; only the executor's own SIGPIPE classification may.
 		var executor ExecutorClosure
-		if i < len(pipes) && errors.As(r.cause, &executor) {
+		if i+1 < len(results) && errors.As(r.cause, &executor) {
 			outcomes[i].Closure = ExternalConsumerClosure(executor, r.executionID, results[i+1].executionID)
-		} else if i < len(pipes) && !r.external {
+		} else if i+1 < len(results) && !r.external {
 			outcomes[i].Closure = NativeConsumerClosure(pipes[i], r.cause, r.executionID, results[i+1].executionID)
 		}
 		if stageErr == nil && r.err != nil {
 			stageErr = r.err
 		}
 	}
+	return outcomes, stageErr
+}
+
+func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*BytePipe, results []stageResult) error {
+	outcomes, stageErr := stageOutcomes(pipes, results)
 	out, settleErr := SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
 	if ctx.Err() != nil && stageErr == nil {
 		stageErr = f.interrupt(ctx)
@@ -170,16 +203,35 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	run.record.ConsumerClosedExecutions = out.ConsumerClosedExecutions
 	run.settle(ctx, aggregate, errors.Join(stageErr, settleErr))
 	allowPublication := out.PublicationEligible && stageErr == nil && settleErr == nil && f.state.latch.withRecordingError(nil) == nil
+	var pipelineReason string
+	if !out.PublicationEligible {
+		for i, stage := range outcomes {
+			if !stage.Result.PublicationEligible {
+				cmd := results[i].command
+				pipelineReason = ineligibilityReason(cmd, stage.Result)
+				break
+			}
+		}
+	}
+	if !allowPublication && pipelineReason == "" {
+		pipelineReason = "the command did not finish"
+	}
+	var cleanupErr error
 	if allowPublication && f.pipelineRedirects != nil {
 		for _, stage := range results {
 			*f.pipelineRedirects = append(*f.pipelineRedirects, stage.redirects...)
 		}
-	} else if changed, publicationErr := finishPipelineRedirects(ctx, outcomes, results, allowPublication); changed {
-		out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
-		aggregate = pipelineResult(out)
-		stageErr = errors.Join(stageErr, publicationErr)
+	} else {
+		var changed bool
+		var publicationErr error
+		changed, publicationErr, cleanupErr = finishPipelineRedirects(ctx, outcomes, results, allowPublication, pipelineReason)
+		if changed {
+			out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
+			aggregate = pipelineResult(out)
+			stageErr = errors.Join(stageErr, publicationErr)
+		}
 	}
-	f.publish.mark(out.PublicationEligible)
+	f.publish.markWithReason(out.PublicationEligible, pipelineReason)
 	f.state.pipeStatus = out.PipeStatuses
 	f.state.hasSinglePipe = false
 	f.state.vars.SetPipeStatus(out.PipeStatuses)
@@ -193,15 +245,15 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	if stop, ok := f.state.latch.Stop(); ok {
 		for _, r := range results {
 			if r.executionID == stop.ExecutionID && r.err != nil {
-				return r.err
+				return errors.Join(r.err, cleanupErr)
 			}
 		}
 		if stageErr != nil {
-			return stageErr
+			return errors.Join(stageErr, cleanupErr)
 		}
-		return &AdmissionStoppedError{Stop: stop}
+		return errors.Join(&AdmissionStoppedError{Stop: stop}, cleanupErr)
 	}
-	return settleErr
+	return errors.Join(stageErr, settleErr, cleanupErr)
 }
 
 func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
@@ -214,9 +266,9 @@ func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
 // finishPipelineRedirects applies the complete pipeline's eligibility to stage
 // destinations. A failed publish affects the stage status and prevents later
 // staged destinations from publishing.
-func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcome, results []stageResult, publish bool) (bool, error) {
+func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcome, results []stageResult, publish bool, reason string) (bool, error, error) {
 	var failed bool
-	var publicationErr error
+	var publicationErr, cleanupErr error
 	for i, stage := range results {
 		for _, scope := range stage.redirects {
 			if scope == nil {
@@ -225,19 +277,29 @@ func finishPipelineRedirects(ctx context.Context, outcomes []PipelineStageOutcom
 			finishCtx := ctx
 			if !publish {
 				finishCtx = context.WithoutCancel(ctx)
+				if reason != "" {
+					scope.frame.publish.markWithReason(false, reason)
+				}
 			}
 			err := scope.finish(finishCtx, publish)
-			if !publish || (err == nil && scope.frame.publish.eligible()) {
+			if !publish {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+			if err == nil && scope.frame.publish.eligible() {
 				continue
 			}
 			failed, publish = true, false
+			if reason == "" {
+				reason = "an earlier output could not be written"
+			}
 			publicationErr = errors.Join(publicationErr, err)
 			outcomes[i].Result = ordinaryResult(scope.frame.state.control.Status())
 			outcomes[i].Result.PublicationEligible = false
 			outcomes[i].Closure = ConsumerClosure{}
 		}
 	}
-	return failed, publicationErr
+	return failed, publicationErr, cleanupErr
 }
 
 // stage runs one stage statement and reports its producer: the stage's last
@@ -256,7 +318,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	out := stageResult{err: err, redirects: redirects}
 	_, stopped := g.state.latch.Stop()
 	if last := g.state.last; last != nil && (stopped || last.Result.Status == g.state.control.Status()) {
-		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
+		out.executionID, out.command, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Command, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
 		return out
 	}
 	out.executionID = uuid.NewString()

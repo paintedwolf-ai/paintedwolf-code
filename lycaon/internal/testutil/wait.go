@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,6 +72,31 @@ func WaitFor(t testing.TB, step string, cond func() bool) {
 			t.Fatalf("%s: the test ended before the condition held", step)
 		}
 	}
+}
+
+// WaitForMutexWaiter returns once a goroutine waits for a mutex somewhere below
+// the function whose stack line contains frame, for example "(*Store).Close(".
+// It also returns when settled reports that the work ended without waiting.
+func WaitForMutexWaiter(t testing.TB, step, frame string, settled func() bool) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	WaitFor(t, step, func() bool {
+		if settled() {
+			return true
+		}
+		n := runtime.Stack(buf, true)
+		for n == len(buf) {
+			buf = make([]byte, 2*len(buf))
+			n = runtime.Stack(buf, true)
+		}
+		for _, goroutine := range strings.Split(string(buf[:n]), "\n\n") {
+			state, _, _ := strings.Cut(goroutine, "\n")
+			if strings.Contains(state, "[sync.Mutex.Lock") && strings.Contains(goroutine, frame) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // Receive returns the next channel value.

@@ -1,3 +1,4 @@
+import type { CheckoutWriteTarget } from "../api/http.ts";
 import type { LycaonClient } from "../api/client.ts";
 import { confirmAndOpenExternalLink } from "../platform/desktop/external-link.ts";
 import { APP_SCOPE, projectScope } from "../notices/notice-scope.ts";
@@ -12,15 +13,18 @@ import { invokeCommand } from "../shortcuts/dispatcher.ts";
 import { isNativeUIHandlerId } from "./native-ui-handlers.generated.ts";
 import { evaluateCondition } from "./conditions.ts";
 import { liveShellFactLookup } from "./shell-facts.ts";
-import { CONTRIBUTION_EXECUTOR, CONTRIBUTION_INVOCATION_SCOPE } from "../api/vocab.generated.ts";
+import { CONTRIBUTION_ACTION_KIND, CONTRIBUTION_EXECUTOR, CONTRIBUTION_INVOCATION_SCOPE } from "../api/vocab.generated.ts";
 
 export type UIEffectSink = {
   navigate: (destination: string) => void;
   composerPrefill: (text: string, initiatingProjectId?: string | null) => void;
 };
 
+/** The captured checkout travels in the query, separately from the command body. */
+export type CommandSelection = CommandInvokeContext & { checkout?: CheckoutWriteTarget | null };
+
 let effectSink: UIEffectSink | null = null;
-let contextProvider: ((projectId: string) => CommandInvokeContext | undefined) | null = null;
+let contextProvider: ((projectId: string) => CommandSelection | undefined) | null = null;
 
 export function registerCommandContextProvider(provider: NonNullable<typeof contextProvider>): () => void {
   contextProvider = provider;
@@ -29,7 +33,7 @@ export function registerCommandContextProvider(provider: NonNullable<typeof cont
   };
 }
 
-export function commandInvokeContext(projectId: string | null): CommandInvokeContext | undefined {
+export function commandInvokeContext(projectId: string | null): CommandSelection | undefined {
   return projectId ? contextProvider?.(projectId) : undefined;
 }
 
@@ -110,7 +114,7 @@ export function dispatchFailureMessage(result: DispatchResult): string | null {
 export async function dispatchContributionCommand(
   commandId: string,
   deps: DispatchDeps,
-  context?: CommandInvokeContext,
+  context?: CommandSelection,
   args?: Record<string, unknown>,
 ): Promise<DispatchResult> {
   const frame = contributionFrame();
@@ -151,17 +155,24 @@ export async function dispatchContributionCommand(
 
   if (!deps.client) return { ok: false, reason: "no_client" };
   const invokeContext = context ?? commandInvokeContext(deps.projectId);
+  const { checkout, ...coordinates } = invokeContext ?? {};
   const req = {
     operation_id: crypto.randomUUID(),
     frame_revision: frame.frame_revision,
-    ...(invokeContext ? { context: invokeContext } : {}),
+    ...(invokeContext ? { context: coordinates } : {}),
     ...(args ? { args } : {}),
   };
   try {
     let response;
     if (command.invocation === CONTRIBUTION_INVOCATION_SCOPE.SESSION) {
       if (!deps.sessionId) return { ok: false, reason: "no_session" };
-      response = await deps.client.invokeSessionCommand(deps.sessionId, command.id, req);
+      const target = command.action_kind === CONTRIBUTION_ACTION_KIND.EDITOR_ACTION ? checkout : undefined;
+      if (target === null) {
+        return { ok: false, reason: "invoke_failed", message: "The file’s checkout is no longer available." };
+      }
+      response = target
+        ? await deps.client.invokeSessionCommand(deps.sessionId, command.id, req, target)
+        : await deps.client.invokeSessionCommand(deps.sessionId, command.id, req);
     } else {
       if (!deps.projectId) return { ok: false, reason: "no_project" };
       response = await deps.client.invokeProjectCommand(deps.projectId, command.id, req);

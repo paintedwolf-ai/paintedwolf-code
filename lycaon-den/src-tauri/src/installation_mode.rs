@@ -112,11 +112,29 @@ mod tests {
     #[test]
     fn symlinked_launchers_classify_by_their_target() {
         let root = crate::test_support::TempDir::new("installation-mode");
-        let target = root.path().join("real-app");
-        std::fs::write(&target, b"#!/bin/sh\n").unwrap();
-        let link = root.path().join("launcher");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert_eq!(classify(&link, "linux"), InstallationMode::Developer);
-        assert_eq!(classify(&link, "macos"), classify(&target, "macos"));
+        let bundle_dir = root.path().join("Painted Wolf Code.app/Contents/MacOS");
+        std::fs::create_dir_all(&bundle_dir).unwrap();
+        let bundled_app = bundle_dir.join("real-app");
+        std::fs::write(&bundled_app, b"#!/bin/sh\n").unwrap();
+        let outside_app = root.path().join("dev-app");
+        std::fs::write(&outside_app, b"#!/bin/sh\n").unwrap();
+
+        // Symlink outside .app pointing into .app resolves to Bundle on macOS.
+        let link_into_bundle = root.path().join("launcher-into-bundle");
+        std::os::unix::fs::symlink(&bundled_app, &link_into_bundle).unwrap();
+        assert_eq!(classify(&link_into_bundle, "macos"), InstallationMode::Bundle);
+        assert_eq!(classify(&link_into_bundle, "linux"), InstallationMode::Developer);
+
+        // Symlink inside .app pointing outside .app resolves to Developer on macOS.
+        let link_out_of_bundle = bundle_dir.join("launcher-out-of-bundle");
+        std::os::unix::fs::symlink(&outside_app, &link_out_of_bundle).unwrap();
+        assert_eq!(
+            classify(&link_out_of_bundle, "macos"),
+            InstallationMode::Developer
+        );
+        assert_eq!(
+            classify(&link_out_of_bundle, "linux"),
+            InstallationMode::Developer
+        );
     }
 }

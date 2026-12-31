@@ -211,10 +211,21 @@ func TestInjectedCaptureAndObjectRetentionFailuresPreserveRecovery(t *testing.T)
 	if fErr := finFail(); !errors.Is(fErr, ErrCorruptObjectStore) {
 		t.Fatalf("expected finish() to propagate ErrCorruptObjectStore on retention failure, got %v", fErr)
 	}
+	recoverPath := filepath.Join(copiedWorktree(mgr, "view-fail-recover"), "recover_me.txt")
+	gotAfterFail, err := os.ReadFile(recoverPath)
+	testutil.FailErr(t, "read recover_me.txt after retention failure", err)
+	if string(gotAfterFail) != "precious-worker-work\n" {
+		t.Fatalf("recover_me.txt after retention failure = %q, want %q", string(gotAfterFail), "precious-worker-work\n")
+	}
 	mgr.cfg.FailObjectRetentionHook = nil
 	cp, err := mgr.CaptureCheckpointGitState(t.Context(), "view-fail-recover", "cp-recovered")
 	testutil.FailErr(t, "CaptureCheckpointGitState after clearing hook", err)
 	testutil.FailErr(t, "VerifyCheckpointHistory after recovery", mgr.VerifyCheckpointHistory(t.Context(), cp))
+	gotAfterRecover, err := os.ReadFile(recoverPath)
+	testutil.FailErr(t, "read recover_me.txt after recovery", err)
+	if string(gotAfterRecover) != "precious-worker-work\n" {
+		t.Fatalf("recover_me.txt after recovery = %q, want %q", string(gotAfterRecover), "precious-worker-work\n")
+	}
 }
 
 func TestCollectingAnEmptyStoreLeavesItsHostDirectoryRemovable(t *testing.T) {

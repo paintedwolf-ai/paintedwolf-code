@@ -9,17 +9,43 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
+
+// changeRefusals names the fact that explains each reason a change to host
+// records is refused for.
+var changeRefusals = map[recordrelations.WriteRefusalReason]string{
+	recordrelations.ReasonWriteKindWithheld:   "change_not_permitted",
+	recordrelations.ReasonOperationDenied:     "change_not_permitted",
+	recordrelations.ReasonReadOnlyRelation:    "change_not_permitted",
+	recordrelations.ReasonReadOnlyMode:        "change_in_ask_mode",
+	recordrelations.ReasonContextNotAllowed:   "change_in_background",
+	recordrelations.ReasonSchemaProtected:     "change_by_schema_object",
+	recordrelations.ReasonConflictClause:      "change_conflict_clause",
+	recordrelations.ReasonFormNotAllowed:      "change_form_refused",
+	recordrelations.ReasonRowsArePermanent:    "change_form_refused",
+	recordrelations.ReasonCheckImmutable:      "change_form_refused",
+	recordrelations.ReasonColumnNotAllowed:    "change_value_refused",
+	recordrelations.ReasonUnknownOperation:    "change_value_refused",
+	recordrelations.ReasonOperationAmbiguous:  "change_value_refused",
+	recordrelations.ReasonInvalidResultsAhead: "change_value_refused",
+	recordrelations.ReasonNotOwnWorker:        "change_row_unknown",
+	recordrelations.ReasonReferenceNotFound:   "change_row_unknown",
+	recordrelations.ReasonWorkerNotFound:      "change_row_unknown",
+	recordcommits.ReasonStopped:               "change_after_stop",
+}
 
 // DatabaseStop attributes only this invocation. No replay or target is
 // offered from historical state. The enclosing program owns other effects.
 // A stop that leaves the saved state unverified raises its own code, so it
 // stays visible to the person. The code's policy explains the reason.
 func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolrejection.ToolReject {
-	data := map[string]any{"command": "sqlite3", "database_commits": int64(len(result.Commits)), "database_partial": result.Partial()}
+	data := map[string]any{"command": "sqlite3", "database_commits": int64(result.Confirmed()), "database_partial": result.Partial()}
 	var statement *shell.StatementError
 	if errors.As(err, &statement) {
 		stoppedAt(data, statement, reason)
@@ -42,8 +68,14 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if reason == shell.BudgetExceeded {
 		var limit *hardening.Limit
 		if errors.As(err, &limit) {
-			data["database_limit_seconds"] = int64(limit.Time / time.Second)
-			data["database_limit_instructions"] = limit.Instructions
+			limitFacts(data, limit)
+		}
+		var memory *toolcontract.ProgramMemoryLimitError
+		if errors.As(err, &memory) {
+			data["database_limit_memory_mib"] = memory.Maximum >> 20
+		}
+		if errors.Is(err, graph.ErrLimit) {
+			data["database_limit_analysis"] = true
 		}
 		var large *relation.TooLarge
 		if errors.As(err, &large) {
@@ -118,6 +150,35 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 			}
 		}
 		code = policycode.CommandRecordsCopyRefused
+	case shell.DatabaseHostOwned:
+		if hostOwned, ok := shell.DatabaseHostOwnedRefusal(err); ok {
+			data["database_relation"] = hostOwned.Table
+			data["database_column"] = hostOwned.Column
+		}
+		code = policycode.CommandDatabaseHostOwned
+	case shell.PlanInvalid:
+		if invalid, ok := shell.PlanInvalidRefusal(err); ok {
+			if invalid.Table != "" {
+				data["database_relation"] = invalid.Table
+			}
+			if len(invalid.Accepts) > 0 {
+				data["database_accepts"] = invalid.Accepts
+			}
+			if invalid.Reason != "" {
+				if fact, ok := changeRefusals[recordrelations.WriteRefusalReason(invalid.Reason)]; ok {
+					data[fact] = true
+				} else {
+					data["plan_reason"] = invalid.Reason
+				}
+			}
+			if invalid.RowID != "" {
+				data["plan_row_id"] = invalid.RowID
+			}
+			if invalid.Trigger != "" {
+				data["database_trigger"] = invalid.Trigger
+			}
+		}
+		code = policycode.CommandPlanInvalid
 	case shell.RecordsCoded:
 		if coded, ok := shell.RecordsCodedReject(err); ok {
 			code = coded.RejectCode()
@@ -135,11 +196,44 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
 		shell.AttachRefused, shell.Recovery, shell.Stale, shell.Admission,
 		shell.Execution, shell.UncommittedTransaction, shell.Uncertain, shell.Unreadable,
-		shell.Busy, shell.SourceChanged, shell.Interrupted,
+		shell.RecordsHeld, shell.Busy, shell.SourceChanged, shell.Interrupted,
 		shell.Filling, shell.AlreadyPublished:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data, NoFallback: true}
+}
+
+// limitFacts states a bound of the host in the unit its policy text uses.
+func limitFacts(data map[string]any, limit *hardening.Limit) {
+	switch limit.Bound {
+	case hardening.BoundStatement:
+		data["database_limit_statement_kib"] = limit.Max >> 10
+	case hardening.BoundScript:
+		data["database_limit_script_kib"] = limit.Max >> 10
+	case hardening.BoundStatements:
+		data["database_limit_statements"] = limit.Max
+	case hardening.BoundRows:
+		data["database_limit_rows"] = limit.Max
+	case hardening.BoundOutput:
+		data["database_limit_output_kib"] = limit.Max >> 10
+	case hardening.BoundValue:
+		data["database_limit_value_kib"] = limit.Max >> 10
+	case hardening.BoundObjects:
+		data["database_limit_objects"] = limit.Max
+	case hardening.BoundName:
+		data["database_limit_name_bytes"] = limit.Max
+	case hardening.BoundDatabase:
+		data["database_limit_database_mib"] = limit.Max >> 20
+	case hardening.BoundSession:
+		data["database_limit_session_mib"] = limit.Max >> 20
+	case hardening.BoundDatabases:
+		data["database_limit_databases"] = limit.Max
+	case hardening.BoundLinks:
+		data["database_limit_links"] = limit.Max
+	default:
+		data["database_limit_seconds"] = int64(limit.Time / time.Second)
+		data["database_limit_instructions"] = limit.Instructions
+	}
 }
 
 // stoppedAt quotes the script back to its author. A place to continue from is

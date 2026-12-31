@@ -35,6 +35,16 @@ func TestConfiguredTimeoutsAndLiveCorrection(t *testing.T) {
 }
 
 func TestInvalidConfigurationDoesNotParse(t *testing.T) {
+	lang := grammars.DetectLanguageByName("go").Language()
+	validSrc := []byte("package p\n")
+	// Positive control: a valid configuration parses cleanly with the same non-nil language.
+	configtest.Only(t, map[config.Rel]string{config.SourceParsing: "version: 1\nvalidation_timeout_ms: 30000\nanalysis_timeout_ms: 5000\n"})
+	okTree, okErr := Parse(context.Background(), lang, validSrc, Validation)
+	if okErr != nil || okTree == nil {
+		t.Fatalf("positive control valid configuration failed: tree=%v err=%v", okTree, okErr)
+	}
+	okTree.Release()
+
 	for name, raw := range map[string]string{
 		"missing": "", "version": "version: 2\nvalidation_timeout_ms: 30\nanalysis_timeout_ms: 5\n",
 		"zero":     "version: 1\nvalidation_timeout_ms: 0\nanalysis_timeout_ms: 5\n",
@@ -44,7 +54,7 @@ func TestInvalidConfigurationDoesNotParse(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			configtest.Only(t, map[config.Rel]string{config.SourceParsing: raw})
-			tree, err := Parse(context.Background(), nil, []byte("source"), Validation)
+			tree, err := Parse(context.Background(), lang, validSrc, Validation)
 			var failure *Failure
 			if tree != nil || !errors.As(err, &failure) || failure.Reason != "configuration" {
 				t.Fatalf("invalid configuration = %v, %v", tree, err)

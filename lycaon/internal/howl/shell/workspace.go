@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/graphsql"
 	"github.com/lycaon/lycaon/internal/howl/internal/recordsql"
@@ -44,6 +45,8 @@ type workspaceStore struct {
 	stagedDropped   map[string]bool
 	stagedInputs    map[string]int64
 	stagedWritten   bool
+	// unsettled is why the last transaction's end is not known.
+	unsettled error
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -112,6 +115,11 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	if in.Broker == nil || in.Budget == nil {
 		return nil, fail(Admission, "missing host authority or memory budget")
 	}
+	if in.Records != nil && !readonly {
+		// Records an earlier run left are settled before this connection can
+		// hold a lease. One that cannot be settled stays and blocks nothing here.
+		_ = in.Records.host.Store.Recover(ctx, in.Records.host.SessionID)
+	}
 	main, err := in.Broker.Open(ctx, operand, readonly)
 	if err != nil {
 		return nil, err
@@ -171,11 +179,25 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 		return nil, err
 	}
 	s.records.BindReach("main", main.Reach)
+	writableRecords := s.store.in.Records.bind(s.records, main, readonly)
 	ro := readonly || main.ReadOnly
 	if main.Reach != nil && main.Reach.CommandScope == recordrelations.CommandScopeRecords {
 		ro = true
 	}
-	s.store.policy = admit.Policy{ReadOnly: ro, Records: main.Records, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}, Sourceless: map[string]bool{"main": main.Records}, Reach: main.Reach}
+	recordsSchemas := map[string]bool{}
+	if main.Records {
+		recordsSchemas["main"] = true
+	}
+	s.store.policy = admit.Policy{
+		ReadOnly:        ro,
+		Records:         main.Records,
+		Objects:         map[string]schema.Object{},
+		Schemas:         map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true},
+		Sourceless:      map[string]bool{"main": main.Records},
+		Reach:           main.Reach,
+		WritableRecords: writableRecords,
+		RecordsSchemas:  recordsSchemas,
+	}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
@@ -306,7 +328,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			return err
 		}
 		if limit <= 0 || limit > bytes/size {
-			return fail(BudgetExceeded, "workspace quota exceeded")
+			return reached(hardening.BoundDatabase, RootBytes)
 		}
 	}
 	objects, err := schema.Objects()

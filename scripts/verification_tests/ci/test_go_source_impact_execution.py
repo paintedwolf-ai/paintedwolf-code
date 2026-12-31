@@ -65,13 +65,18 @@ class GoSourceImpactTests(unittest.TestCase):
         go = {name for name, lane in fast_lanes.items() if "always" in lane["changes"]}
         den = live(runs="den:typecheck")
         scripts = live(area="scripts")
-        for paths in (["lycaon-den/src/components/card.tsx"], ["docs/openapi/paths.yaml"], ["CHANGELOG.md"],
+        for paths in (["lycaon-den/src/components/card.tsx"], ["docs/openapi/paths.yaml"], ["docs/openapi.yaml"], ["CHANGELOG.md"],
                       [".bun-version"], ["lycaon/internal/a/a.go", "lycaon-den/package.json"],
                       ["lycaon/config/packs/painted-wolf/platform/host/providers.yaml"],
-                      ["schemas/fixtures/secret-variable-names.json"]):
+                      ["schemas/fixtures/secret-variable-names.json"],
+                      ["docs/openapi.yaml"],
+                      ["lycaon/internal/guidance/testdata/live-link-oracle.json"]):
             with self.subTest(paths=paths):
                 self.assertEqual(fast(paths, impact.broad_scope(paths)[0]), go | {den})
+        self.assertNotIn(den, go, "Den lane must stay conditional and not belong to always lanes")
         self.assertEqual(fast(["lycaon/internal/a/a.go"]), go)
+        self.assertEqual(fast(["lycaon/internal/guidance/testdata/unrelated.json"]), go)
+        self.assertNotIn(den, fast(["lycaon/internal/a/a.go"]))
         for path in ("scripts/ci_policy/health.py", ".github/workflows/ci.yml", "packaging/linux/pkg", "task", "Taskfile.yml"):
             with self.subTest(path=path):
                 self.assertEqual(fast([path], full=True), go | {scripts})
@@ -80,7 +85,7 @@ class GoSourceImpactTests(unittest.TestCase):
         self.assertLess(go, every)
 
     def test_a_pull_request_of_prose_alone_leaves_the_static_job_as_its_only_check(self):
-        for paths in (["docs/git.md"], ["README.md", "lycaon/AGENTS.md", "docs/operations/release.md"]):
+        for paths in (["README.md"], ["README.md", "lycaon/AGENTS.md"]):
             with self.subTest(paths=paths):
                 self.assertEqual(hosted_plan.matrix("fast", scope=dict(full=False, paths=paths)), {"include": []})
                 self.assertEqual(hosted_plan.matrix("integration", scope=dict(full=False, paths=paths)), {"include": []})
@@ -89,6 +94,13 @@ class GoSourceImpactTests(unittest.TestCase):
                 self.assertFalse(impact.docs_only(paths))
                 self.assertTrue(hosted_plan.matrix("fast", scope=dict(full=impact.broad_scope(paths)[0], paths=paths))["include"])
                 self.assertTrue(hosted_plan.matrix("integration", scope=dict(full=impact.broad_scope(paths)[0], paths=paths))["include"])
+
+    def test_docs_markdown_change_runs_always_lanes_for_navigation_contracts(self):
+        paths = ["docs/authorization.md"]
+        self.assertEqual(impact.broad_scope(paths), (False, []))
+        self.assertFalse(impact.docs_only(paths))
+        self.assertTrue(hosted_plan.matrix("fast", scope=dict(full=False, paths=paths))["include"])
+        self.assertTrue(hosted_plan.matrix("integration", scope=dict(full=False, paths=paths))["include"])
 
     def test_files_that_run_every_lane_widen(self):
         for path in [".github/workflows/ci.yml", ".github/workflows/verification.yml",
@@ -194,6 +206,10 @@ class QueueScopeTests(unittest.TestCase):
         self.assertEqual(impact.buildable(["./test/scanstress", "./internal/confine"], ["integration"]),
                          ["./internal/confine"])
         self.assertEqual(impact.buildable([], ["integration"]), [])
+
+    def test_a_vendored_module_package_is_buildable_under_its_import_path(self):
+        self.assertEqual(impact.buildable(["github.com/itchyny/gojq", "./internal/confine"], []),
+                         ["github.com/itchyny/gojq", "./internal/confine"])
 
     def test_changed_packages_are_the_edited_go_source_without_the_database_or_deleted_packages(self):
         scope = {"paths": ["lycaon/internal/confine/seatbelt_darwin.go", "lycaon/internal/confine/testdata/x.json",

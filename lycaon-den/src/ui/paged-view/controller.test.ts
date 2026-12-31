@@ -9,8 +9,8 @@ function deferred<T>() {
 }
 
 describe("paged presentation lifetime", () => {
-  it("bounds retained detail after visiting distant ranges", async () => {
-    const view = new PagedViewController<number>(() => ({ rows: 200, bytes: 1000 }), { rows: 400, pages: 2 });
+  it.each([{ rows: 400 }, { pages: 2 }, { bytes: 2000 }])("bounds retained detail after visiting distant ranges by %o alone", async (limit) => {
+    const view = new PagedViewController<number>(() => ({ rows: 200, bytes: 1000 }), limit);
     for (let at = 0; at < 100; at++) await view.load(String(at), async () => at);
     expect(view.frames()).toEqual([98, 99]);
     expect(view.usage).toEqual({ rows: 400, bytes: 2000, pages: 2, pending: 0 });
@@ -83,7 +83,11 @@ it("keeps ten million rows addressable within the physical scroll limit", () => 
   expect(geometry.extent(10_000_000)).toBe(4_000_000);
   expect(geometry.row(physical)).toBe(9_000_000);
   const logical = geometry.logicalOffset(physical);
-  expect(geometry.logicalOffset(geometry.recenter(physical, 10_000_000, 600))).toBe(logical);
+  const recentered = geometry.recenter(physical, 10_000_000, 600);
+  expect(geometry.logicalOffset(recentered)).toBe(logical);
+  // Recentering near the middle leaves usable physical runway on both sides.
+  expect(recentered).toBeGreaterThan(600);
+  expect(geometry.extent(10_000_000) - recentered).toBeGreaterThan(600);
 });
 
 it("keeps an anchored read through projection notifications and cancels it on intent replacement", async () => {

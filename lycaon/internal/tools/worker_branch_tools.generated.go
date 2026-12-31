@@ -25,6 +25,5 @@ var workerBranchTools = []string{
 	"replace_lines",
 	"restore_version",
 	"terminal_open",
-	"verify",
 	"write",
 }

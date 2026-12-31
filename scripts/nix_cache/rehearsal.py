@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 
 from scripts.linux_release.support_matrix import nix_systems
-from scripts.rehearsal_refusal import require_refusal
+from scripts.release_assembly.refusal import require_refusal
 
 from . import records
 from .adapter import construct, nix, path_info, verify

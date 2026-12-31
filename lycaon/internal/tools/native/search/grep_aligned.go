@@ -21,6 +21,9 @@ func (r *grepRun) searchAlignedStdin(label string) (finalErr error) {
 	maximum := inv.owners.limit("spill_bytes")
 	room := tooloutput.NewSpillRoom(inv.ctx, inv.owners.Admission)
 	defer room.Close()
+	if err := room.Probe(); err != nil {
+		return err
+	}
 	if memory := inv.owners.Revisions.Memory; memory != nil {
 		release, err := memory.Reserve(inv.ctx, 64<<10)
 		if err != nil {

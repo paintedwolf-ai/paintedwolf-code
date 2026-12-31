@@ -106,12 +106,12 @@ func (e *entry) drop() {
 func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
 	id := v.Identity()
 	item, err := c.acquire(ctx, k, p, v, transient)
-	if !errors.Is(err, errCallerCanceled) {
+	if !errors.Is(err, errCallerCanceled) && !errors.Is(err, errCallerLimit) {
 		return item, err
 	}
-	// The initiating reader's analysis scope ended while a different
-	// authorized reader was waiting. Reacquire once using that reader's
-	// context, its own view and a new file validation and digest check.
+	// The initiating reader's analysis scope or transient limit ended while a
+	// different authorized reader was waiting. Reacquire once using that
+	// reader's context, budget, view, and a new file validation and digest check.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -124,6 +124,9 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 	item, err = c.acquire(ctx, k, p, v, transient)
 	if errors.Is(err, errCallerCanceled) {
 		return nil, errParse
+	}
+	if errors.Is(err, errCallerLimit) {
+		return nil, ErrLimit
 	}
 	return item, err
 }
@@ -200,6 +203,8 @@ func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transie
 
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
+// Returns parsedBySelf=true only when this caller ran the parse under its own
+// transient budget.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, bool, error) {
 	var data []byte
 	a, done, err := c.reserveProjection(ctx, v.Identity().RootID, k.file.Size, transient, func() (err error) {
@@ -208,6 +213,7 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 	})
 	if err != nil {
 		return nil, false, err
+
 	}
 	sum := sha256.Sum256(data)
 	if int64(len(data)) != k.file.Size || hex.EncodeToString(sum[:]) != k.file.Digest {
@@ -257,6 +263,12 @@ func (c *Cache) wait(ctx context.Context, k key, w *work, joined bool) (*entry, 
 			if !joined {
 				return nil, errParse
 			}
+		}
+		if errors.Is(w.err, errCallerLimit) {
+			if !joined {
+				return nil, ErrLimit
+			}
+			return nil, errCallerLimit
 		}
 		return w.item, w.err
 	case <-ctx.Done():
@@ -339,6 +351,7 @@ func (c *Cache) Close() error {
 }
 
 var errCallerCanceled = errors.New("source parse caller canceled")
+var errCallerLimit = errors.New("source parse caller limit")
 var errParse = errors.New("source parse unavailable")
 
 // ErrSourceChanged reports that a listed file no longer has the bytes it was
@@ -354,6 +367,9 @@ func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error)
 		return nil, ErrRevoked
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	if errors.Is(err, errCallerLimit) {
 		return nil, err
 	}
 	if errors.Is(err, ErrLimit) {

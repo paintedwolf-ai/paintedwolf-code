@@ -309,15 +309,32 @@ mod tests {
     fn package_layout_requires_every_installed_path() {
         let root = crate::test_support::TempDir::new("linux-package-layout");
         assert!(package_layout(&root).is_none());
-        std::fs::create_dir_all(root.join("bin")).unwrap();
-        std::fs::create_dir_all(root.join("engine-root/schemas/oar")).unwrap();
-        std::fs::write(root.join("bin/pw"), b"engine").unwrap();
-        std::fs::write(root.join("bin/pw-logs"), b"logs").unwrap();
-        assert!(package_layout(&root).is_none());
-        std::fs::write(root.join("engine-root/schemas/oar/oar.schema.json"), b"{}").unwrap();
+        let required = [
+            ("bin/pw", b"engine".as_slice()),
+            ("bin/pw-logs", b"logs".as_slice()),
+            ("engine-root/schemas/oar/oar.schema.json", b"{}".as_slice()),
+        ];
+        let populate = || {
+            std::fs::create_dir_all(root.join("bin")).unwrap();
+            std::fs::create_dir_all(root.join("engine-root/schemas/oar")).unwrap();
+            for (rel, bytes) in required {
+                std::fs::write(root.join(rel), bytes).unwrap();
+            }
+        };
+        populate();
         let layout = package_layout(&root).unwrap();
         assert_eq!(layout.engine, root.join("bin/pw"));
         assert_eq!(layout.engine_root, root.join("engine-root"));
+
+        // Removing each required installed file independently must fail layout check.
+        for (missing, _) in required {
+            populate();
+            std::fs::remove_file(root.join(missing)).unwrap();
+            assert!(
+                package_layout(&root).is_none(),
+                "package_layout must reject missing {missing}"
+            );
+        }
     }
 
     #[test]

@@ -279,6 +279,12 @@ func TestPreviousCompleteDelegationPreferred(t *testing.T) {
 		categories:   categories,
 		delegationID: "dep-1",
 	})
+	// An intervening scan from another delegation must not preempt dep-1's baseline.
+	_ = seedCompareScan(t, store, compareSeedOpts{
+		projectDir:   projectDir,
+		categories:   categories,
+		delegationID: "dep-other",
+	})
 	second := seedCompareScan(t, store, compareSeedOpts{
 		projectDir:   projectDir,
 		categories:   categories,

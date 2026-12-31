@@ -385,9 +385,11 @@ describe("scope resolution", () => {
   it("drops a superseded flight so the last pick wins, not the last response", async () => {
     // Resolve requests in reverse order.
     const gate: Array<() => void> = [];
+    const seenBaselines: string[] = [];
     const client = stub(
       (baseline) =>
         new Promise<WalkPage>((resolve) => {
+          seenBaselines.push(baseline);
           gate.push(() =>
             resolve(ok([file(`${baseline}.ts`, { changeId: baseline })])),
           );
@@ -399,6 +401,8 @@ describe("scope resolution", () => {
     setSidebarScope(PROJECT, { kind: "commit" });
     const second = resolveScope(PROJECT, client, SUBJECT);
 
+    expect(seenBaselines).toEqual(["presentation", "commit"]);
+
     gate[1]!();
     await second;
     gate[0]!();
@@ -406,7 +410,8 @@ describe("scope resolution", () => {
 
     expect(scopeBaseline(PROJECT)).toBe("commit");
     expect(isInScope(PROJECT, "r1", "commit.ts")).toBe(true);
-    expect(isInScope(PROJECT, "r1", "seen.ts")).toBe(false);
+    expect(isInScope(PROJECT, "r1", "presentation.ts")).toBe(false);
+    expect(resolvedScope(PROJECT).files.map((f) => f.path)).toEqual(["commit.ts"]);
   });
 
   it("holds the settled answer through a failure and reports the staleness", async () => {

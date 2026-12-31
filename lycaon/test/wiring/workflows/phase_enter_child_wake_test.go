@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -185,7 +187,11 @@ func (c *childWakeHarness) committedEntryID(t *testing.T, run *api.WorkflowRun) 
 	t.Helper()
 	vars, err := c.h.Workflows.Manager.Store.Runs.GetScaffoldVars(c.ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars for entry ID", err)
-	return runstate.PhaseWakeFromVars(vars, run).EntryID
+	rec, ok := runstate.CommittedPhaseWakeFromVars(vars, run)
+	if !ok || rec.EntryID <= 0 {
+		t.Fatalf("run %s phase %q missing stored phase_wake record in scaffold vars: %+v", run.ID, run.CurrentPhase, vars["phase_wake"])
+	}
+	return rec.EntryID
 }
 
 func (c *childWakeHarness) awaitRequest(t *testing.T, index int) {
@@ -231,22 +237,44 @@ func (c *childWakeHarness) snapshotCalls() []phaseWorkCall {
 }
 
 func (c *childWakeHarness) wakeSnapshot() []actionoutcome.WakeRecord {
-	return c.h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(c.sess.ID).Wakes.Snapshot()
+	all := c.h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(c.sess.ID).Wakes.Snapshot()
+	slices.SortFunc(all, func(a, b actionoutcome.WakeRecord) int {
+		switch {
+		case a.Sequence < b.Sequence:
+			return -1
+		case a.Sequence > b.Sequence:
+			return 1
+		default:
+			return 0
+		}
+	})
+	return all
 }
 
-func (c *childWakeHarness) wakeCount() int {
-	return len(c.wakeSnapshot())
+type wakeKey struct {
+	sessionID string
+	sequence  uint64
 }
 
-func (c *childWakeHarness) newWakesSince(before int) []actionoutcome.WakeRecord {
-	all := c.wakeSnapshot()
-	if before >= len(all) {
-		return nil
+func (c *childWakeHarness) seenWakes() map[wakeKey]bool {
+	seen := map[wakeKey]bool{}
+	for _, w := range c.wakeSnapshot() {
+		seen[wakeKey{sessionID: w.SessionID, sequence: w.Sequence}] = true
 	}
-	return all[before:]
+	return seen
 }
 
-func (c *childWakeHarness) assertSingleAssociatedWake(t *testing.T, wakesBefore int, wantRunID, wantPhase string, wantEntryID int64) {
+func (c *childWakeHarness) newWakesSince(before map[wakeKey]bool) []actionoutcome.WakeRecord {
+	var out []actionoutcome.WakeRecord
+	for _, w := range c.wakeSnapshot() {
+		if !before[wakeKey{sessionID: w.SessionID, sequence: w.Sequence}] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func (c *childWakeHarness) assertSingleAssociatedWake(t *testing.T, wakesBefore map[wakeKey]bool, wantRunID, wantPhase string, wantEntryID int64) {
 	t.Helper()
 	newWakes := c.newWakesSince(wakesBefore)
 	if len(newWakes) != 1 {
@@ -269,7 +297,7 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 	t.Run("advance", func(t *testing.T) {
 		c := newChildWakeHarness(t, "child-wake-advance-fail")
 		run := c.startAndSettleInitial(t)
-		wakesBefore := c.wakeCount()
+		wakesBefore := c.seenWakes()
 		reqsBefore := c.requestCount()
 
 		c.failStarts.remaining.Store(10)
@@ -287,8 +315,8 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 		if after.CurrentPhase != "delegate" || after.Status != api.WorkflowRunStatusRunning {
 			t.Fatalf("parent after failed advance = (%q, %q), want (delegate, running)", after.CurrentPhase, after.Status)
 		}
-		if got := c.wakeCount(); got != wakesBefore {
-			t.Fatalf("parent wakes after failed child advance = %d (before %d), want no parent wake", got, wakesBefore)
+		if got := c.newWakesSince(wakesBefore); len(got) != 0 {
+			t.Fatalf("parent wakes after failed child advance = %+v, want no new parent wake", got)
 		}
 		if got := c.requestCount(); got != reqsBefore {
 			t.Fatalf("model requests after failed child advance = %d (before %d), want no model request", got, reqsBefore)
@@ -314,7 +342,7 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 	t.Run("transition", func(t *testing.T) {
 		c := newChildWakeHarness(t, "child-wake-transition-fail")
 		run := c.startAndSettleInitial(t)
-		wakesBefore := c.wakeCount()
+		wakesBefore := c.seenWakes()
 		reqsBefore := c.requestCount()
 
 		c.failStarts.remaining.Store(10)
@@ -332,8 +360,8 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 		if after.CurrentPhase != "delegate" || after.Status != api.WorkflowRunStatusRunning {
 			t.Fatalf("parent after failed transition = (%q, %q), want (delegate, running)", after.CurrentPhase, after.Status)
 		}
-		if got := c.wakeCount(); got != wakesBefore {
-			t.Fatalf("parent wakes after failed child transition = %d (before %d), want no parent wake", got, wakesBefore)
+		if got := c.newWakesSince(wakesBefore); len(got) != 0 {
+			t.Fatalf("parent wakes after failed child transition = %+v, want no new parent wake", got)
 		}
 		if got := c.requestCount(); got != reqsBefore {
 			t.Fatalf("model requests after failed child transition = %d (before %d), want no model request", got, reqsBefore)
@@ -366,7 +394,7 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 			t.Fatalf("Advance err = %v, want %v", err, errChildWorkflowStartupFailed)
 		}
 		c.h.Sessions.Manager.Coordinator.WaitForTurns(c.ctx)
-		wakesBefore := c.wakeCount()
+		wakesBefore := c.seenWakes()
 		reqsBefore := c.requestCount()
 		c.resetCalls()
 		c.failStarts.resetAttempts()
@@ -388,8 +416,8 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 		if recovered.Status != api.WorkflowRunStatusPaused || recovered.PauseReason != workflow.PauseReasonRecoveryHeld {
 			t.Fatalf("parent after failed recovery = (%q, %q), want (paused, %q)", recovered.Status, recovered.PauseReason, workflow.PauseReasonRecoveryHeld)
 		}
-		if got := c.wakeCount(); got != wakesBefore {
-			t.Fatalf("parent wakes after failed child recovery = %d (before %d), want no parent wake", got, wakesBefore)
+		if got := c.newWakesSince(wakesBefore); len(got) != 0 {
+			t.Fatalf("parent wakes after failed child recovery = %+v, want no new parent wake", got)
 		}
 		if got := c.requestCount(); got != reqsBefore {
 			t.Fatalf("model requests after failed child recovery = %d (before %d), want no model request", got, reqsBefore)
@@ -400,7 +428,7 @@ func TestPhaseEnterChildWakeFailedStartupSuppressesParentWake(t *testing.T) {
 func TestPhaseEnterChildWakeSuccessfulHandoffWakesChildOnly(t *testing.T) {
 	c := newChildWakeHarness(t, "child-wake-handoff-ok")
 	run := c.startAndSettleInitial(t)
-	wakesBefore := c.wakeCount()
+	wakesBefore := c.seenWakes()
 	reqsBefore := c.requestCount()
 
 	advanced, err := c.h.Workflows.Manager.Phases.Advance(c.ctx, run.ID)
@@ -444,7 +472,7 @@ func TestPhaseEnterChildWakePreservesOrdinaryAndLegacyDelivery(t *testing.T) {
 	t.Run("ordinary_owed_delivery", func(t *testing.T) {
 		c := newChildWakeHarness(t, "child-wake-ordinary")
 		run := c.startAndSettleInitial(t)
-		wakesBefore := c.wakeCount()
+		wakesBefore := c.seenWakes()
 		reqsBefore := c.requestCount()
 
 		next, err := c.h.Workflows.Manager.Phases.FireTransition(c.ctx, run.ID, "go-ordinary", workflowdef.TransitionActorHuman)
@@ -482,7 +510,8 @@ func TestPhaseEnterChildWakePreservesOrdinaryAndLegacyDelivery(t *testing.T) {
 		testutil.FailErr(t, "reload legacy run", err)
 
 		c.limits.enabled.Store(true)
-		wakesBefore := c.wakeCount()
+		c.resetCalls()
+		wakesBefore := c.seenWakes()
 		reqsBefore := c.requestCount()
 		testutil.FailErr(t, "WakePhase legacy", c.h.Workflows.Manager.Children.WakePhase(c.ctx, legacyRun, legacyRun.Revision))
 
@@ -492,6 +521,25 @@ func TestPhaseEnterChildWakePreservesOrdinaryAndLegacyDelivery(t *testing.T) {
 		if got := c.requestCount(); got != reqsBefore+1 {
 			t.Fatalf("model requests after legacy WakePhase = %d, want %d", got, reqsBefore+1)
 		}
-		c.assertSingleAssociatedWake(t, wakesBefore, legacyRun.ID, "plan", legacyRun.Revision)
+		newWakes := c.newWakesSince(wakesBefore)
+		if len(newWakes) != 1 {
+			t.Fatalf("new wakes after legacy WakePhase = %d (%+v), want 1", len(newWakes), newWakes)
+		}
+		w := newWakes[0]
+		if w.SessionID != c.sess.ID || w.Anchor != string(anchor.PhaseAdvanced) || w.State != api.WakeStateDelivered || w.TurnID == "" || w.PhaseEntryPrompt != nil {
+			t.Fatalf("legacy wake record = %+v, want delivered phase.advanced resume wake without phase_entry_prompt for session %q", w, c.sess.ID)
+		}
+		var legacyNudges int
+		for _, call := range c.snapshotCalls() {
+			if call.runID == legacyRun.ID && call.phase == "plan" && call.nudge {
+				if call.sessionID != c.sess.ID || call.entryID != legacyRun.Revision {
+					t.Fatalf("legacy EnsurePhaseWork identity = %+v, want session=%q entry=%d", call, c.sess.ID, legacyRun.Revision)
+				}
+				legacyNudges++
+			}
+		}
+		if legacyNudges != 1 {
+			t.Fatalf("legacy workflow nudges = %d, want 1 (calls=%+v)", legacyNudges, c.snapshotCalls())
+		}
 	})
 }

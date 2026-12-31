@@ -26,7 +26,7 @@ func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 		"write": {}, "edit": {}, "replace_lines": {}, "restore_version": {}, "code_rewrite": {},
 		"delete": {}, "mkdir": {}, "copy": {}, "move": {}, "chmod": {}, "chown": {},
 		"extract_archive": {}, "git_commit": {}, "git_restore": {},
-		"command": {}, "verify": {}, "terminal_open": {},
+		"command": {}, "terminal_open": {},
 	}
 	for name := range required {
 		if _, ok := catalog[name]; !ok {

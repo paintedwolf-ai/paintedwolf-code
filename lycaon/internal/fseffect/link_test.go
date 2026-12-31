@@ -1,6 +1,7 @@
 package fseffect
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,23 +16,50 @@ func TestLinkPublishesEntryWithoutFollowingReplacedTarget(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	loc := Location{Root: root, Rel: "link"}
-	if err := Link(LinkRequest{Location: loc, Target: "target"}); err != nil {
-		testutil.FailErr(t, "Link failed", err)
+	if pub, err := Link(LinkRequest{Location: loc, Target: "target"}); err != nil || !pub.Committed() {
+		t.Fatalf("Link failed: pub=%v err=%v", pub, err)
 	}
 	if got, err := os.Readlink(filepath.Join(root, "link")); err != nil || got != "target" {
 		t.Fatalf("created link = %q, %v", got, err)
 	}
-	if err := Link(LinkRequest{Location: loc, Target: "missing"}); !errors.Is(err, os.ErrExist) {
-		t.Fatalf("no-force replacement = %v", err)
+	if pub, err := Link(LinkRequest{Location: loc, Target: "missing"}); !errors.Is(err, os.ErrExist) || pub != PublicationNotCommitted {
+		t.Fatalf("no-force replacement = (%v, %v), want (not committed, ErrExist)", pub, err)
 	}
-	if err := Link(LinkRequest{Location: loc, Target: "missing", Replace: true}); err != nil {
-		testutil.FailErr(t, "Link failed", err)
+	if pub, err := Link(LinkRequest{Location: loc, Target: "missing", Replace: true}); err != nil || !pub.Committed() {
+		t.Fatalf("Link replace failed: pub=%v err=%v", pub, err)
 	}
 	if got, err := os.Readlink(filepath.Join(root, "link")); err != nil || got != "missing" {
 		t.Fatalf("replaced link = %q, %v", got, err)
 	}
 	if got, err := os.ReadFile(filepath.Join(root, "target")); err != nil || string(got) != "kept" {
 		t.Fatalf("original target = %q, %v", got, err)
+	}
+}
+
+func TestLinkNoReplacePreservesOccupantCreatedInBeforeCommit(t *testing.T) {
+	root := t.TempDir()
+	dest := filepath.Join(root, "link")
+	loc := Location{Root: root, Rel: "link"}
+	pub, err := Link(LinkRequest{
+		Location: loc,
+		Target:   "target",
+		Replace:  false,
+		BeforeCommit: func(Target) error {
+			return os.WriteFile(dest, []byte("occupant"), 0o600)
+		},
+	})
+	if !errors.Is(err, os.ErrExist) || pub != PublicationNotCommitted {
+		t.Fatalf("Link with concurrent occupant = (%v, %v), want (not committed, ErrExist)", pub, err)
+	}
+	info, statErr := os.Lstat(dest)
+	testutil.FailErr(t, "stat occupant", statErr)
+	if info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("occupant regular file was replaced by symlink")
+	}
+	got, readErr := os.ReadFile(dest)
+	testutil.FailErr(t, "read occupant", readErr)
+	if string(got) != "occupant" {
+		t.Fatalf("occupant content = %q, want %q", got, "occupant")
 	}
 }
 
@@ -53,11 +81,11 @@ func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 		t.Fatalf("expected os.ErrExist without Replace, got %v", err)
 	}
 
-	// Overwrite both a.txt and b.txt with new inodes, then restore a.txt from retained link.
-	_, err := Replace(ReplaceRequest{Location: srcLoc, Mode: 0o600, Source: os.NewFile(0, "")})
-	_ = err
-	testutil.FailErr(t, "overwrite a.txt", os.WriteFile(origPath, []byte("v2\n"), 0o600))
-	testutil.FailErr(t, "overwrite b.txt", os.WriteFile(peerPath, []byte("v2\n"), 0o600))
+	// Overwrite both a.txt and b.txt with new inodes, then restore from retained link.
+	_, err := Replace(ReplaceRequest{Location: srcLoc, Mode: 0o600, Source: bytes.NewReader([]byte("v2\n"))})
+	testutil.FailErr(t, "replace a.txt", err)
+	_, err = Replace(ReplaceRequest{Location: Location{Root: root, Rel: "b.txt"}, Mode: 0o600, Source: bytes.NewReader([]byte("v2\n"))})
+	testutil.FailErr(t, "replace b.txt", err)
 
 	testutil.FailErr(t, "restore a.txt from retained link", HardLink(HardLinkRequest{
 		Source:   retainLoc,
@@ -76,10 +104,18 @@ func TestHardLinkRetainsAndReplacesInodeWithoutFollowingSymlink(t *testing.T) {
 	if !os.SameFile(infoA, infoB) {
 		t.Fatal("expected restored a.txt and b.txt to share retained inode")
 	}
+	gotA, err := os.ReadFile(origPath)
+	testutil.FailErr(t, "read restored a.txt", err)
+	gotB, err := os.ReadFile(peerPath)
+	testutil.FailErr(t, "read restored b.txt", err)
+	if string(gotA) != "v1\n" || string(gotB) != "v1\n" {
+		t.Fatalf("restored content = (%q, %q), want (\"v1\\n\", \"v1\\n\")", gotA, gotB)
+	}
 
 	// Refuses symlink source.
 	symLoc := Location{Root: root, Rel: "sym"}
-	testutil.FailErr(t, "create symlink", Link(LinkRequest{Location: symLoc, Target: "a.txt"}))
+	_, err = Link(LinkRequest{Location: symLoc, Target: "a.txt"})
+	testutil.FailErr(t, "create symlink", err)
 	if err := HardLink(HardLinkRequest{
 		Source:   symLoc,
 		Location: Location{Root: retainRoot, Rel: "bad"},

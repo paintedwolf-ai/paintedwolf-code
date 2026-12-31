@@ -98,14 +98,15 @@ mod tests {
         let tok = write_tiny_tokenizer(&dir, None);
         let cfg = dir.join("tokenizer_config.json");
 
-        let named = json!({"mask_token": {"content": "[MASK]"}, "cls_token": "[CLS]"});
+        let named = json!({"mask_token": {"content": "[PAD]"}, "cls_token": "[SEP]"});
         std::fs::write(&cfg, named.to_string()).unwrap();
         let (_, sp) = load(&tok, Some(&cfg)).unwrap();
-        assert_eq!((sp.mask_id, sp.cls_id), (tiny_id("[MASK]"), tiny_id("[CLS]")));
+        assert_eq!((sp.mask_id, sp.cls_id), (tiny_id("[PAD]"), tiny_id("[SEP]")));
+        assert_eq!(sp.mask_token, "[PAD]");
 
         std::fs::write(&cfg, json!({"mask_token": "<mask>"}).to_string()).unwrap();
         let err = load(&tok, Some(&cfg)).unwrap_err();
-        assert!(matches!(err, Error::Tokenizer(ref m) if m.contains("mask_token")), "{err}");
+        assert!(matches!(err, Error::Tokenizer(ref m) if m.contains("mask_token") && m.contains("<mask>")), "{err}");
     }
 
     #[test]

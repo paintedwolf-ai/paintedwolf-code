@@ -28,6 +28,9 @@ func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]re
 	if !r.matchesRootFilter(req) {
 		return nil, nil, nil
 	}
+	if r.cfg.ViewUnavailable {
+		return nil, []recordrelations.Incomplete{r.gap(recordrelations.ReasonLedgerUnavailable)}, nil
+	}
 	state, repo, _ := r.discover()
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil

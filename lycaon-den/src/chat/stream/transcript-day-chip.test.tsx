@@ -3,6 +3,7 @@ import { render } from "@solidjs/testing-library";
 import { TranscriptViewportProvider } from "./transcript-viewport.tsx";
 import { type TranscriptViewportController } from "./transcript-viewport-types.ts";
 import { TranscriptDayChip } from "./transcript-day-chip.tsx";
+import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 
 function controller(opts: {
   following: () => boolean;
@@ -37,8 +38,10 @@ describe("TranscriptDayChip", () => {
       </TranscriptViewportProvider>
     ));
     const chip = getByTestId("transcript-day-chip");
+    const calendar = viewerCalendarTimeFormat();
     expect(chip.classList.contains("den-transcript-day-chip--visible")).toBe(true);
-    expect(chip.textContent).not.toBe("");
+    expect(chip.textContent).toBe(calendar.dayLabel(day, Date.now()));
+    expect(chip.querySelector("span")?.getAttribute("data-tip")).toBe(calendar.fullDate(day));
 
     day = null;
     stream.dispatchEvent(new Event("scroll"));

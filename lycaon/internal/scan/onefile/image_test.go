@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -72,25 +73,48 @@ func rawPayload(t *testing.T, plain []byte) []byte {
 	return packed.Bytes()
 }
 
+func validMemberPayload(t *testing.T, name string, data []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	buf.WriteString(name)
+	buf.WriteByte(0)
+	buf.WriteByte(0) // regular file flags
+	testutil.FailErr(t, "write size", binary.Write(&buf, binary.LittleEndian, uint64(len(data))))
+	testutil.FailErr(t, "write crc", binary.Write(&buf, binary.LittleEndian, dataChecksum(data)))
+	buf.Write(data)
+	buf.WriteByte(0) // end of members
+	return rawPayload(t, buf.Bytes())
+}
+
 func TestOnefileRefusesAmbiguousOrCorruptPayloads(t *testing.T) {
 	valid := encodedImage(t, &Image{Launcher: fixtureLauncher(), Members: []Member{{Name: "program", Data: []byte("body")}}})
-	for name, raw := range map[string][]byte{
-		"short":               valid[:8],
-		"truncated trailer":   valid[:len(valid)-1],
-		"unknown compression": bytes.Replace(valid, []byte("KAY"), []byte("KAX"), 1),
-		"invalid ELF":         append([]byte("bad!"), valid[4:]...),
-		"unterminated name":   rawPayload(t, []byte("missing terminator")),
-		"path escape":         rawPayload(t, []byte("../outside\x00")),
-		"unknown flags":       rawPayload(t, []byte("file\x00\xff")),
-		"link escape":         rawPayload(t, []byte("file\x00\x02../outside\x00\x00")),
-		"empty members":       rawPayload(t, []byte{0}),
-		"long name":           rawPayload(t, append(bytes.Repeat([]byte{'x'}, 1024), 0)),
-		"wrong checksum":      rawPayload(t, []byte("file\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00x\x00")),
-		"expanded size":       rawPayload(t, []byte("file\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00")),
+	if _, err := Read(valid); err != nil {
+		t.Fatalf("baseline valid image rejected: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		raw     []byte
+		wantSub string
+	}{
+		"short":               {valid[:8], ""},
+		"truncated trailer":   {valid[:len(valid)-1], ""},
+		"unknown compression": {bytes.Replace(valid, []byte("KAY"), []byte("KAX"), 1), ""},
+		"invalid ELF":         {append([]byte("bad!"), valid[4:]...), "bad magic number"},
+		"unterminated name":   {rawPayload(t, []byte("missing terminator")), "name"},
+		"path escape":         {validMemberPayload(t, "../outside", []byte("body")), "name"},
+		"unknown flags":       {rawPayload(t, []byte("file\x00\xff")), "flag"},
+		"link escape":         {rawPayload(t, []byte("file\x00\x02../outside\x00\x00")), "link"},
+		"empty members":       {rawPayload(t, []byte{0}), ""},
+		"long name":           {validMemberPayload(t, string(bytes.Repeat([]byte{'x'}, 1024)), []byte("body")), "exceeds its bound"},
+		"wrong checksum":      {rawPayload(t, []byte("file\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00x\x00")), "checksum"},
+		"expanded size":       {rawPayload(t, []byte("file\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00")), "bound"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Read(raw); err == nil {
+			_, err := Read(tc.raw)
+			if err == nil {
 				t.Fatal("invalid attached payload was accepted")
+			}
+			if tc.wantSub != "" && !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantSub)
 			}
 		})
 	}

@@ -21,7 +21,7 @@ func TestOpenEditorDocumentRetainedReplicaProjection(t *testing.T) {
 		body, err := json.Marshal(wire.OpenEditorDocumentRequest{Path: f.FixtureDocument.Path, RootID: f.FixtureDocument.RootID, ClientID: "test-client", Replica: replica})
 		testutil.FailErr(t, "encode open", err)
 		response := httptest.NewRecorder()
-		f.Srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+f.Project.ID+"/editor-documents", bytes.NewReader(body)))
+		f.Srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+f.Project.ID+"/editor-documents?checkout_target=project", bytes.NewReader(body)))
 		if response.Code != http.StatusCreated {
 			t.Fatalf("open: %d %s", response.Code, response.Body.String())
 		}
@@ -59,7 +59,7 @@ func TestOpenEditorDocumentBinaryAndPathConfinement(t *testing.T) {
 		body, err := json.Marshal(wire.OpenEditorDocumentRequest{Path: path, RootID: f.Project.Roots[0].ID, ClientID: "test-client"})
 		testutil.FailErr(t, "encode open", err)
 		response := httptest.NewRecorder()
-		f.Srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+f.Project.ID+"/editor-documents", bytes.NewReader(body)))
+		f.Srv.ServeHTTP(response, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+f.Project.ID+"/editor-documents?checkout_target=project", bytes.NewReader(body)))
 		if response.Code < 400 || response.Code >= 500 {
 			t.Fatalf("expected error for %q: %d %s", path, response.Code, response.Body.String())
 		}

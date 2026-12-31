@@ -33,7 +33,9 @@ func injectRebuildFault(t *testing.T, source, phase string, cause error) {
 	active.Store(true)
 	t.Cleanup(func() { active.Store(false) })
 	root := filepath.Dir(source)
-	sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
+	drv, err := appSQLiteDriver()
+	testutil.FailErr(t, "app sqlite driver", err)
+	drv.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, dsn string) error {
 		if !active.Load() {
 			return nil
 		}
@@ -121,5 +123,30 @@ func TestRebuildSealSyncFailuresRetainSealedDatabase(t *testing.T) {
 			}
 			testutil.FailErr(t, "sealed source still independent", requireSealedRebuild(source))
 		})
+	}
+	source, _ := seedLegacyManifestStore(t, t.TempDir(), map[string]int{"/work/a": 3})
+	testutil.FailErr(t, "seal source", sealRebuiltStore(t.Context(), source))
+	sourceInfo, err := os.Stat(source)
+	testutil.FailErr(t, "stat sealed source", err)
+	dirInfo, err := os.Stat(filepath.Dir(source))
+	testutil.FailErr(t, "stat sealed source parent", err)
+	var synced []os.FileInfo
+	err = syncSealedStore(source, func(f *os.File) error {
+		info, statErr := f.Stat()
+		if statErr != nil {
+			return statErr
+		}
+		synced = append(synced, info)
+		return nil
+	})
+	testutil.FailErr(t, "sync sealed source and parent", err)
+	if len(synced) != 2 {
+		t.Fatalf("syncSealedStore synced %d handles, want 2", len(synced))
+	}
+	if !os.SameFile(synced[0], sourceInfo) {
+		t.Fatalf("first synced handle %q is not sealed source %q", synced[0].Name(), sourceInfo.Name())
+	}
+	if !os.SameFile(synced[1], dirInfo) {
+		t.Fatalf("second synced handle %q is not parent directory %q", synced[1].Name(), dirInfo.Name())
 	}
 }

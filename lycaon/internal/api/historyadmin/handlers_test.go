@@ -72,7 +72,7 @@ func TestHistoryStorageProjectScopeAndPolicyReview(t *testing.T) {
 
 	// PATCH policy with project A's preview must be refused even if project_id is passed in query,
 	// and the policy file must stay unchanged.
-	policyFile := filepath.Join(root, "history-retention-policy.json")
+	policyFile := filepath.Join(root, historyretention.PolicyFilename)
 	beforeBytes, beforeErr := os.ReadFile(policyFile)
 	patchBody, err := json.Marshal(wire.HistoryRetentionRequest{Policy: policy, PreviewToken: previewA.Token})
 	testutil.FailErr(t, "marshal patch body", err)

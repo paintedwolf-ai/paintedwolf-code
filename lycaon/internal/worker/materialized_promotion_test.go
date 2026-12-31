@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
@@ -365,7 +367,7 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 	// Simulate an interrupted promotion using the actual journal path: apply checkpoint
 	// (files + Git refs) and leave the transaction uncommitted on disk.
 	promote := PromoteRootsForTask(f.task, f.roots)
-	dataDir := f.service.hostDataDirFor(f.task)
+	dataDir := promoteTestDir(t, f.service, f.task)
 	tx, err := beginPromoteTransactionWith(dataDir, f.jobID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
@@ -419,7 +421,7 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 
 	// Apply checkpoint into the actual journal and leave it uncommitted (simulating crash before commit).
 	promote := PromoteRootsForTask(f.task, f.roots)
-	dataDir := f.service.hostDataDirFor(f.task)
+	dataDir := promoteTestDir(t, f.service, f.task)
 	tx, err := beginPromoteTransactionWith(dataDir, f.jobID, nil, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
@@ -529,6 +531,31 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 		Queue: queue.reads, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir,
 		SourceLedger: ledger, SourceHistory: ledger.Walk, Projects: projects,
 	}, id, database
+}
+
+func TestWorkerPromoteRoundTripsSelfIdentifyingEncodings(t *testing.T) {
+	for _, encoding := range testutil.SelfIdentifyingTextEncodings() {
+		t.Run(encoding, func(t *testing.T) {
+			source := t.TempDir()
+			before := testutil.EncodeTextFixture(t, "before 世界\n", encoding)
+			after := testutil.EncodeTextFixture(t, "after 世界\n", encoding)
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "notes.txt"), before, 0o600))
+			service, id, _ := completedWorkerResult(t, source, func(branch string) {
+				testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(branch, "notes.txt"), after, 0o600))
+			})
+
+			result, err := service.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{})
+			testutil.FailErr(t, "promote", err)
+			if result.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promotion = %+v", result)
+			}
+			got, err := os.ReadFile(filepath.Join(source, "notes.txt"))
+			testutil.FailErr(t, "read promoted bytes", err)
+			if !bytes.Equal(got, after) {
+				t.Fatalf("promoted bytes=%x want=%x", got, after)
+			}
+		})
+	}
 }
 
 // The project replaces a folder with a link to another while a worker edits a file in both. Neither
@@ -900,5 +927,92 @@ func TestPromoteFolderNamedLikeRoot(t *testing.T) {
 			}
 			checkPromotedNames(t, db.New(database), "root", events(), want)
 		})
+	}
+}
+
+type redirectOnClaim struct {
+	MergeStore
+	redirect func()
+}
+
+func (s redirectOnClaim) BeginMergeApply(ctx context.Context, id string) (string, bool, error) {
+	token, claimed, err := s.MergeStore.BeginMergeApply(ctx, id)
+	if err == nil && claimed {
+		s.redirect()
+	}
+	return token, claimed, err
+}
+
+func TestPromoteRechecksTheSelectedDestination(t *testing.T) {
+	for _, action := range []api.WorkerPromoteResolutionAction{api.WorkerPromoteResolutionActionKeepTheirs, api.WorkerPromoteResolutionActionDrop} {
+		for _, when := range []string{"claim", "finish"} {
+			t.Run(string(action)+"/"+when, func(t *testing.T) {
+				source := t.TempDir()
+				for _, dir := range []string{"original", "other", "selected"} {
+					testutil.FailErr(t, "make directory", os.Mkdir(filepath.Join(source, dir), 0755))
+					testutil.FailErr(t, "seed entry", os.WriteFile(filepath.Join(source, dir, "file.txt"), []byte("same"), 0644))
+				}
+				svc, id, _ := completedWorkerResult(t, source, func(branch string) {
+					testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(branch, "selected/file.txt"), []byte("worker"), 0644))
+					testutil.FailErr(t, "worker adds independent file", os.WriteFile(filepath.Join(branch, "another.txt"), []byte("worker"), 0644))
+				})
+				alias := filepath.Join(source, "selected")
+				testutil.FailErr(t, "move folder", os.Rename(alias, alias+".old"))
+				testutil.FailErr(t, "point to original", os.Symlink("original", alias))
+				claimed := false
+				redirect := func() {
+					claimed = true
+					testutil.FailErr(t, "remove alias", os.Remove(alias))
+					testutil.FailErr(t, "change destination", os.Symlink("other", alias))
+				}
+				if when == "claim" {
+					svc.Store = redirectOnClaim{MergeStore: svc.Store, redirect: redirect}
+				} else {
+					svc.beforeSettle = func(context.Context) { redirect() }
+				}
+				out, err := svc.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Action: action, Path: "selected/file.txt"}}})
+				if !claimed || !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) || out.Status == api.WorkerMergeStatusMerged {
+					t.Fatalf("claim %v, status %s, error %v", claimed, out.Status, err)
+				}
+				for _, dir := range []string{"original", "other"} {
+					if body, err := os.ReadFile(filepath.Join(source, dir, "file.txt")); err != nil || string(body) != "same" {
+						t.Fatalf("%s got %q, error %v", dir, body, err)
+					}
+				}
+				if _, err := os.Lstat(filepath.Join(source, "another.txt")); !os.IsNotExist(err) {
+					t.Fatalf("independent entry %v", err)
+				}
+			})
+		}
+	}
+
+}
+func TestPromoteRequiresTheProjectToHoldARecordedLanding(t *testing.T) {
+	source := t.TempDir()
+	svc, id, _ := completedWorkerResult(t, source, func(branch string) {
+		testutil.FailErr(t, "worker adds file", os.WriteFile(filepath.Join(branch, "file"), []byte("worker"), 0644))
+	})
+	task, ok := svc.Queue.Get(id)
+	if !ok {
+		t.Fatal("missing job")
+	}
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	testutil.FailErr(t, "find roots", err)
+	cp, err := promotionCheckpointID(t.Context(), task, nil)
+	testutil.FailErr(t, "select checkpoint", err)
+	_, bound, err := svc.inspectPromotePlan(t.Context(), ChatResults{}, task, roots, cp)
+	testutil.FailErr(t, "bind landing", err)
+	tx, err := checkpoint.BeginTransaction(checkpoint.TransactionConfig{Dir: filepath.Join(t.TempDir(), "prior"), ID: "prior"})
+	testutil.FailErr(t, "begin", err)
+	testutil.FailErr(t, "land prior checkpoint", session.ApplyTaskCheckpoint(t.Context(), tx, task, roots, bound.preview))
+	testutil.FailErr(t, "commit prior landing", tx.Commit())
+	file := filepath.Join(source, "file")
+	testutil.FailErr(t, "remove landed file", os.Remove(file))
+	out, err := svc.PromoteOverlay(t.Context(), "parent", id, api.PromoteOverlayInput{})
+	if err == nil || out.Status == api.WorkerMergeStatusMerged {
+		t.Fatalf("claimed a missing landing: status %s, error %v", out.Status, err)
+	}
+	if _, err := os.Lstat(file); !os.IsNotExist(err) {
+		t.Fatalf("removed file changed: %v", err)
 	}
 }

@@ -389,14 +389,17 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 		}
 		f.node.openHandles--
 		if f.node.openHandles <= 0 {
-			k := f.adapter.canonicalKey(target)
+			k := f.adapter.mounts.canonicalKey(target)
 			dropText := false
 			if ro, ok := f.adapter.readObjects[k]; ok && ro == f.node {
 				delete(f.adapter.readObjects, k)
 				dropText = true
 			} else if ov, ok := f.adapter.overlay[k]; ok && ov == f.node {
 				ov.mu.Lock()
-				unchanged := !ov.createdInOverlay && !ov.contentModified && !ov.metadataModified && ov.originTarget == nil
+				inPlace := ov.host != nil && ov.lazyHostTarget == nil && !ov.materialized &&
+					f.adapter.mounts.canonicalKey(*ov.host) == k &&
+					cleanRelPath(ov.host.RelPath) == cleanRelPath(ov.target.RelPath)
+				unchanged := inPlace && !ov.createdInOverlay && !ov.contentModified && !ov.metadataModified
 				ov.mu.Unlock()
 				if unchanged {
 					delete(f.adapter.overlay, k)

@@ -65,16 +65,35 @@ mod linux {
         #[test]
         fn native_hardening_stays_in_a_disposable_child() {
             const CHILD: &str = "PW_TEST_PROCESS_PROTECTION_CHILD";
+            const RECEIPT: &str = "process-protection-hardened=0";
             if std::env::var_os(CHILD).is_some() {
                 harden().expect("make child non-dumpable");
+                // SAFETY: PR_GET_DUMPABLE takes no pointer arguments.
+                let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+                assert_eq!(dumpable, 0, "child remained dumpable after harden()");
+                println!("\n{RECEIPT}");
                 return;
             }
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "process_protection::linux::tests::native_hardening_stays_in_a_disposable_child"])
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "process_protection::linux::tests::native_hardening_stays_in_a_disposable_child",
+                    "--nocapture",
+                ])
                 .env(CHILD, "1")
-                .status()
+                .output()
                 .expect("run protected child");
-            assert!(status.success());
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "protected child failed: {}\n{stdout}\n{stderr}",
+                output.status
+            );
+            assert!(
+                stdout.lines().any(|line| line == RECEIPT),
+                "protected child did not emit completion receipt:\n{stdout}\n{stderr}"
+            );
         }
     }
 }

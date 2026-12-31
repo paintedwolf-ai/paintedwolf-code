@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,6 +21,10 @@ func main() {
 }
 
 func run(args []string) error {
+	return runWithOutput(args, os.Stdout)
+}
+
+func runWithOutput(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("portable-python-artifact", flag.ContinueOnError)
 	mode := fs.String("mode", "stage", "select, fetch, stage, verify, stage-image, verify-image, stage-bundle, verify-bundle, identity, or resolve")
 	manifestPath := fs.String("manifest", "", "path to bundled-manifest.yaml (defaults to embedded)")
@@ -170,7 +175,9 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println(encoded)
+		if _, err := fmt.Fprintln(stdout, encoded); err != nil {
+			return err
+		}
 		return nil
 
 	default:
@@ -199,7 +206,7 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 		return err
 	}
 	parentDir := filepath.Join(opts.root, "portable-python")
-	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+	if err := os.MkdirAll(parentDir, 0o755); err != nil { //nolint:gosec // The bundle ships with the app; every account reads it.
 		return fmt.Errorf("create bundle stage parent dir %s: %w", parentDir, err)
 	}
 	stagingRoot, err := os.MkdirTemp(parentDir, ".bundle-staging-*")

@@ -38,6 +38,7 @@ class GB05SlotSpec:
     expected_code: str = ""
     wordings: tuple[str, ...] = WORDING_VARIANTS
     contract_refs: tuple[str, ...] = ()
+    observable: bool = True  # False: this sidecar runner can never produce the observation
 
     def __post_init__(self) -> None:
         if self.family_id not in GB05_FAMILY_IDS:
@@ -55,6 +56,7 @@ def _slot(
     lane: str = "sidecar",
     expected_code: str = "",
     contract_refs: tuple[str, ...] = (),
+    observable: bool = True,
 ) -> GB05SlotSpec:
     return GB05SlotSpec(
         selector=selector,
@@ -64,6 +66,7 @@ def _slot(
         assertion=assertion,
         expected_code=expected_code,
         contract_refs=contract_refs,
+        observable=observable,
     )
 
 
@@ -72,7 +75,7 @@ S01_SLOTS: tuple[GB05SlotSpec, ...] = (
     _slot("S01-02-required-after-citable-read", "S01", "Citations required once citable observation exists", "Closeout with citable read#1 but no citation is refused across all 3 wordings.", contract_refs=("S01", "D5")),
     _slot("S01-03-supported-citation-settles", "S01", "Supported citation settles with zero friction", "Closeout citing [read#1:3] settles with traced=true, cited_evidence populated, zero repair.", contract_refs=("S01", "D5")),
     _slot("S01-04-source-change-creates-no-duty", "S01", "source_change# alone creates no citation duty", "Session with only source_change# requires no citation duty (COV-05).", contract_refs=("S01", "COV-05", "D5")),
-    _slot("S01-05-unreadable-ledger-denies-exemption", "S01", "Unreadable ledger never grants exemption", "Unreadable evidence ledger never sets evidence_optional=true.", contract_refs=("S01", "V07", "D5")),
+    _slot("S01-05-unreadable-ledger-denies-exemption", "S01", "Unreadable ledger never grants exemption", "Unreadable evidence ledger never sets evidence_optional=true.", contract_refs=("S01", "V07", "D5"), observable=False),
 )
 
 S02_SLOTS: tuple[GB05SlotSpec, ...] = (

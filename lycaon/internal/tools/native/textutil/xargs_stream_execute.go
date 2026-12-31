@@ -162,7 +162,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 		case <-done:
 			unblock()
 			run := active[0]
-			if deliveryErr == nil || run.outcome.hostStop() {
+			if deliveryErr == nil || run.outcome.stopped != nil {
 				outcome.include(run.outcome)
 			}
 			if run.traceErr != nil {

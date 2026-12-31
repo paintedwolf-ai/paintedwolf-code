@@ -16,10 +16,12 @@ import (
 
 func TestAppendTurnCloseoutNudge(t *testing.T) {
 	var appended []api.Message
+	var gotCause TurnCloseoutCause
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			CloseoutTrackingDeps: CloseoutTrackingDeps{
 				TurnCloseoutNudge: func(_ context.Context, _ *api.Session, _ prompts.Reader, cause TurnCloseoutCause) HostNudge {
+					gotCause = cause
 					return HostNudge{
 						Content:  "This is your final turn — " + cause.Text() + ". Give the user a closing summary.",
 						SignalID: "turn.closeout",
@@ -34,9 +36,13 @@ func TestAppendTurnCloseoutNudge(t *testing.T) {
 			},
 		},
 	})
-	history, err := loop.Closeout.appendTurnCloseoutNudge(context.Background(), &api.Session{Posture: api.SessionPostureBuild}, "s1", "coordinator", nil, TurnCloseoutCause{Reason: TurnCloseoutIterationCap}, nil)
+	wantCause := TurnCloseoutCause{Reason: TurnCloseoutIterationCap}
+	history, err := loop.Closeout.appendTurnCloseoutNudge(context.Background(), &api.Session{Posture: api.SessionPostureBuild}, "s1", "coordinator", nil, wantCause, nil)
 	if err != nil {
 		t.Fatalf("appendTurnCloseoutNudge: %v", err)
+	}
+	if gotCause != wantCause {
+		t.Fatalf("forwarded cause = %+v, want %+v", gotCause, wantCause)
 	}
 	if len(history) != 1 || len(appended) != 1 {
 		t.Fatalf("want one closeout nudge, history=%d appended=%d", len(history), len(appended))
@@ -48,8 +54,9 @@ func TestAppendTurnCloseoutNudge(t *testing.T) {
 	if nudge.Kind != api.MessageKindIterationCapCloseout {
 		t.Fatalf("closeout nudge kind = %q", nudge.Kind)
 	}
-	if !strings.Contains(nudge.Content, "final turn") || !strings.Contains(nudge.Content, "closing summary") {
-		t.Fatalf("closeout copy missing final-turn/summary cue: %q", nudge.Content)
+	wantContent := "This is your final turn — " + wantCause.Text() + ". Give the user a closing summary."
+	if nudge.Content != wantContent || appended[0].Content != wantContent {
+		t.Fatalf("persisted closeout copy mismatch: history=%q appended=%q want=%q", nudge.Content, appended[0].Content, wantContent)
 	}
 }
 

@@ -5,9 +5,13 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"reflect"
+	"strings"
+	"sync"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/lycaon/lycaon/internal/workcount"
 	"modernc.org/sqlite"
@@ -115,13 +119,84 @@ type CommitObserver func([]TableWrite)
 
 var preUpdateOps = map[int32]string{9: "delete", 18: "insert", 23: "update"}
 
+var (
+	appDriverOnce sync.Once
+	appDriver     *sqlite.Driver
+	appDriverErr  error
+)
+
+// TitleFold gives title ordering, filtering and cursors the same comparison key.
+// Prefer a lower-case member so ordinary titles keep their existing order.
+func TitleFold(title string) string {
+	return strings.Map(func(r rune) rune {
+		r = unicode.ToLower(r)
+		key := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if unicode.IsLower(next) != unicode.IsLower(key) {
+				if unicode.IsLower(next) {
+					key = next
+				}
+			} else if next < key {
+				key = next
+			}
+		}
+		return key
+	}, title)
+}
+
+func appSQLiteDriver() (*sqlite.Driver, error) {
+	appDriverOnce.Do(func() {
+		drv := &sqlite.Driver{}
+		if err := drv.RegisterDeterministicScalarFunction(
+			"title_fold",
+			1,
+			func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+				if len(args) != 1 || args[0] == nil {
+					return "", nil
+				}
+				switch v := args[0].(type) {
+				case string:
+					return TitleFold(v), nil
+				case []byte:
+					return TitleFold(string(v)), nil
+				default:
+					return TitleFold(fmt.Sprint(v)), nil
+				}
+			},
+		); err != nil {
+			appDriverErr = fmt.Errorf("register title_fold function: %w", err)
+			return
+		}
+		appDriver = drv
+	})
+	return appDriver, appDriverErr
+}
+
+type appDriverConnector struct {
+	drv *sqlite.Driver
+	dsn string
+}
+
+func (c appDriverConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.drv.Open(c.dsn)
+}
+
+func (c appDriverConnector) Driver() driver.Driver { return c.drv }
+
 // openCounted opens dsn with every statement counted, and its commits
 // reported to observe when set.
 func openCounted(dsn string, observe CommitObserver) (*sql.DB, error) {
-	inner, err := sqlite.NewConnector(dsn)
+	if _, err := sqlite.NewConnector(dsn); err != nil {
+		return nil, err
+	}
+	drv, err := appSQLiteDriver()
 	if err != nil {
 		return nil, err
 	}
+	inner := appDriverConnector{drv: drv, dsn: dsn}
 	return sql.OpenDB(workConnector{inner: boundedConnector{inner, descriptors.Primary}, observe: observe}), nil
 }
 
@@ -175,8 +250,9 @@ func (c workConnector) Connect(ctx context.Context) (driver.Conn, error) {
 type workConn struct {
 	inner sqliteConn
 	// changed counts rows this connection changed; settled is its value when
-	// the last transaction ended or the open one began.
-	changed, settled int64
+	// the last transaction ended or the open one began; charged counts rows
+	// already attributed to completed statements on this connection.
+	changed, settled, charged int64
 	// txTally is the open explicit transaction's tally; stmtTally is the
 	// running statement's, which an autocommit transaction settles to.
 	txTally, stmtTally *WorkTally
@@ -214,8 +290,9 @@ func (c *workConn) pages() int64 {
 	return int64(hits) + int64(misses)
 }
 
-func (c *workConn) note(tally *WorkTally, changedBefore, returned int64) {
-	changed, pages := c.changed-changedBefore, c.pages()
+func (c *workConn) note(tally *WorkTally, changed, returned int64) {
+	c.charged += changed
+	pages := c.pages()
 	processWork.noteStatement(changed, returned, pages)
 	workcount.Advance()
 	if tally != nil {
@@ -228,19 +305,19 @@ func (c *workConn) exec(ctx context.Context, run func() (driver.Result, error)) 
 	tally, before := contextTally(ctx), c.changed
 	c.stmtTally = tally
 	result, err := run()
-	c.note(tally, before, 0)
+	c.note(tally, c.changed-before, 0)
 	return result, err
 }
 
 func (c *workConn) query(ctx context.Context, run func(*workRows) (driver.Rows, error)) (driver.Rows, error) {
 	workcount.CountStatement(ctx)
-	tally, before := contextTally(ctx), c.changed
+	tally, before, chargedBefore := contextTally(ctx), c.changed, c.charged
 	c.stmtTally = tally
-	rows := &workRows{conn: c, tally: tally, changedBefore: before}
+	rows := &workRows{conn: c, tally: tally, changedBefore: before, chargedBefore: chargedBefore}
 	inner, err := run(rows)
 	if err != nil {
 		c.statements.release(rows.statement, err)
-		c.note(tally, before, 0)
+		c.note(tally, (c.changed-before)-(c.charged-chargedBefore), 0)
 		return nil, err
 	}
 	rows.inner = inner
@@ -423,6 +500,7 @@ type workRows struct {
 	conn          *workConn
 	tally         *WorkTally
 	changedBefore int64
+	chargedBefore int64
 	returned      int64
 	closed        bool
 }
@@ -444,7 +522,8 @@ func (r *workRows) Close() error {
 	r.closed = true
 	err := r.inner.Close()
 	r.conn.statements.release(r.statement, err)
-	r.conn.note(r.tally, r.changedBefore, r.returned)
+	changed := (r.conn.changed - r.changedBefore) - (r.conn.charged - r.chargedBefore)
+	r.conn.note(r.tally, changed, r.returned)
 	return err
 }
 

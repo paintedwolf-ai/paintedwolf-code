@@ -55,7 +55,8 @@ describe("createComposerSecretForMark", () => {
     await expect(
       createComposerSecretForMark(client, "sess-1", "proj-1", request),
     ).rejects.toThrow("timeout");
-    // The repeated operation_id identifies the committed capability.
+    // The repeated operation_id matches the initial create request and identifies the committed capability.
+    expect(createComposerSecret).toHaveBeenNthCalledWith(1, "sess-1", request);
     expect(createComposerSecret).toHaveBeenNthCalledWith(2, "sess-1", request);
     expect(revokeProjectManagedSecret).toHaveBeenCalledWith("proj-1", SECRET_ID);
   });

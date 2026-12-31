@@ -85,7 +85,8 @@ func TestCostTrackingOnPricedSummaryAndSSE(t *testing.T) {
 			if err := json.Unmarshal(envelope.Data, &got); err != nil {
 				testutil.FailErr(t, "unmarshal cost event", err)
 			}
-			return got.Coordinator.EstimatedNanoUsd > 0
+			return got.EstimatedNanoUsd == summary.EstimatedNanoUsd &&
+				got.Coordinator.EstimatedNanoUsd == summary.Coordinator.EstimatedNanoUsd
 		default:
 			hub.FlushDebounced()
 			return false
@@ -103,8 +104,11 @@ func TestCostTrackingOnPricedSummaryAndSSE(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &board); err != nil {
 		testutil.FailErr(t, "unmarshal board", err)
 	}
-	if board.Cost == nil || board.Cost.EstimateCoverage != wire.CostEstimateComplete || board.Cost.EstimatedNanoUsd <= 0 {
-		t.Fatalf("board.cost = %+v", board.Cost)
+	if board.Cost == nil || board.Cost.EstimateCoverage != summary.EstimateCoverage || board.Cost.EstimatedNanoUsd != summary.EstimatedNanoUsd {
+		t.Fatalf("board.cost = %+v, want coverage=%s nano_usd=%d", board.Cost, summary.EstimateCoverage, summary.EstimatedNanoUsd)
+	}
+	if got.EstimatedNanoUsd != board.Cost.EstimatedNanoUsd || got.Coordinator.EstimatedNanoUsd != board.Cost.Coordinator.EstimatedNanoUsd {
+		t.Fatalf("cost event = %+v, board.cost = %+v", got, board.Cost)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -31,7 +32,8 @@ func TestDiscoverBundledResourcesListingBound(t *testing.T) {
 	}
 	writeResourceFiles(t, filepath.Join(dir, "references"), ResourceListMax+5)
 
-	catalog := DiscoverBundledResources(os.DirFS(dir), ".")
+	resourceFS := os.DirFS(dir)
+	catalog := DiscoverBundledResources(resourceFS, ".")
 	if len(catalog.Visible) != ResourceListMax {
 		t.Fatalf("listed=%d want %d", len(catalog.Visible), ResourceListMax)
 	}
@@ -43,6 +45,19 @@ func TestDiscoverBundledResourcesListingBound(t *testing.T) {
 			t.Fatal("SKILL.md must not be listed as a resource")
 		}
 	}
+	sk := Skill{Name: "bounded"}
+	sk.BindResources(resourceFS, ".", catalog, dir)
+	omittedRel := "references/f" + pad3(ResourceListMax) + ".md"
+	if slices.Contains(catalog.Visible, omittedRel) {
+		t.Fatalf("expected %q to be omitted from Visible", omittedRel)
+	}
+	body, err := sk.ReadResource(omittedRel)
+	if err != nil || string(body) != "x" {
+		t.Fatalf("ReadResource(%q) = %q, %v; want admitted omitted entry readable", omittedRel, body, err)
+	}
+	if gotPath := sk.SourcePath(omittedRel); gotPath != filepath.Join(dir, filepath.FromSlash(omittedRel)) {
+		t.Fatalf("SourcePath(%q) = %q", omittedRel, gotPath)
+	}
 }
 
 func TestDiscoverBundledResourcesWalkBound(t *testing.T) {
@@ -53,12 +68,22 @@ func TestDiscoverBundledResourcesWalkBound(t *testing.T) {
 	total := ResourceWalkMax + 100
 	writeResourceFiles(t, filepath.Join(dir, "assets"), total)
 
-	catalog := DiscoverBundledResources(os.DirFS(dir), ".")
+	resourceFS := os.DirFS(dir)
+	catalog := DiscoverBundledResources(resourceFS, ".")
 	if len(catalog.Visible) != ResourceListMax {
 		t.Fatalf("listed=%d want %d", len(catalog.Visible), ResourceListMax)
 	}
 	if !catalog.Incomplete || catalog.Omitted != 0 {
 		t.Fatalf("incomplete walk reported an exact count: %+v", catalog)
+	}
+	sk := Skill{Name: "walk-bounded"}
+	sk.BindResources(resourceFS, ".", catalog, dir)
+	omittedRel := "assets/f" + pad3(ResourceListMax) + ".md"
+	if slices.Contains(catalog.Visible, omittedRel) {
+		t.Fatalf("expected %q to be omitted from Visible", omittedRel)
+	}
+	if body, err := sk.ReadResource(omittedRel); err != nil || string(body) != "x" {
+		t.Fatalf("ReadResource(%q) = %q, %v; want admitted omitted entry readable", omittedRel, body, err)
 	}
 }
 

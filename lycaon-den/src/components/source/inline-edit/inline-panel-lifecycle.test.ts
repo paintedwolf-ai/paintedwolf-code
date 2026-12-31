@@ -46,7 +46,7 @@ describe("inline action completion", () => {
     const onHunkReview = vi.fn();
     const ctx: EditorActionContext = {
       client: stubClient({ getProjectSource }), projectId: "project", sessionId: "session",
-      rootId: "root", path: "a.txt", bufferKey: "a", rootLabel: "root", multiRoot: false,
+      checkoutTarget: "project", rootId: "root", path: "a.txt", bufferKey: "a", rootLabel: "root", multiRoot: false,
       view: {} as EditorView, hostEl: null, contentSha256: null, dirty: false,
       ensureCleanDisk: async () => "proceed", onHunkReview, onError: vi.fn(),
     };
@@ -130,7 +130,7 @@ describe("inline action completion", () => {
       worktreeId: "wt-2",
     });
     expect(onHunkReview).toHaveBeenCalledWith(expect.objectContaining({
-      worktreeId: "wt-2",
+      checkout: { worktreeId: "wt-2" },
       before: "wt2-before",
       after: "wt2-after",
       headSha256: "wt2-after-sha",

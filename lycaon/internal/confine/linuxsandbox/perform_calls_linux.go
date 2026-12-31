@@ -90,11 +90,13 @@ func (f creationFloors) createPlainName(dirfd int, call pathCall) (pathResult, i
 	case callOpen:
 		follows := call.Flags&unix.O_NOFOLLOW == 0 && call.Resolve&unix.RESOLVE_NO_SYMLINKS == 0
 		how := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve}
-		fd, err := unix.Openat2(dirfd, call.Path, &how)
+		fd, waiting, err := openOrWait(dirfd, call.Path, how)
 		if follows && errors.Is(err, unix.ELOOP) {
 			return pathResult{}, -1, false
 		}
-		return f.writeResult(err, refusalCreate, p), fd, true
+		result := f.writeResult(err, refusalCreate, p)
+		result.waiting = waiting
+		return result, fd, true
 	case callMkdir:
 		return f.writeResult(unix.Mkdirat(dirfd, call.Path, call.Mode), refusalCreate, p), -1, true
 	case callMknod:
@@ -318,11 +320,13 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	writes := call.Flags&unix.O_ACCMODE != unix.O_RDONLY || call.Flags&unix.O_TRUNC != 0
 	if call.Flags&unix.O_CREAT == 0 && !writes {
 		// An openat2 that neither creates nor writes is the caller's own open.
-		fd, err := unix.Openat2(dirfd, call.Path, &how)
+		fd, waiting, err := openOrWait(dirfd, call.Path, how)
 		if err == nil && call.Flags&unix.O_PATH != 0 {
 			fd, err = f.readableHandle(fd)
 		}
-		return errnoResult(err), fd
+		result := errnoResult(err)
+		result.waiting = waiting
+		return result, fd
 	}
 	p, err := resolveParent(dirfd, call.Path, call.Resolve)
 	if errors.Is(err, errPlainName) || (err == nil && strings.HasSuffix(call.Path, "/")) {
@@ -351,8 +355,10 @@ func (f creationFloors) open(dirfd int, call pathCall) (pathResult, int) {
 	// The final component was resolved above; a symlink swapped in since then
 	// fails rather than redirecting the open.
 	final := unix.OpenHow{Flags: call.Flags | unix.O_NOFOLLOW, Mode: uint64(call.Mode), Resolve: call.Resolve & unix.RESOLVE_NO_XDEV}
-	fd, err := unix.Openat2(p.fd, p.base, &final)
-	return f.writeResult(err, refusalCreate, p), fd
+	fd, waiting, err := openOrWait(p.fd, p.base, final)
+	result := f.writeResult(err, refusalCreate, p)
+	result.waiting = waiting
+	return result, fd
 }
 
 func (f creationFloors) create(dirfd int, call pathCall) pathResult {

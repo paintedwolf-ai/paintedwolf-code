@@ -149,3 +149,44 @@ it("reports stale revision separately from an empty symbol list", async () => {
     dispose();
   }
 });
+
+it("asks for the outline of the checkout the file was opened from", async () => {
+  resetSourceSymbolsCacheForTests();
+  const list = vi.fn<LycaonClient["listProjectSourceSymbols"]>(async () => ({
+    sha256: "sha-linked",
+    symbols: [{ name: "linkedFn", kind: "function", line: 2 }],
+    truncated: false,
+  }));
+  const client = stubClient({ listProjectSourceSymbols: list });
+  const buf = {
+    rootId: "r-linked",
+    path: "src/linked.ts",
+    baseSha256: "sha-linked",
+    branchId: "worktree:wt-linked",
+  } as unknown as FileBuffer;
+
+  let nav!: ReturnType<typeof createEditorSymbolNavigation>;
+  const dispose = createRoot((stop) => {
+    nav = createEditorSymbolNavigation({
+      projectId: () => "p-linked-outline",
+      sessionId: () => "session-1",
+      client: () => client,
+      buffer: () => buf,
+      live: () => true,
+      chromeReady: () => true,
+      currentView: () => undefined,
+      onSymbolJump: vi.fn(),
+    });
+    nav.observeSource();
+    return stop;
+  });
+
+  try {
+    flush();
+    await waitFor(() => expect(nav.symbols()).toEqual([{ name: "linkedFn", kind: "function", line: 2 }]));
+    expect(list).toHaveBeenCalledExactlyOnceWith("p-linked-outline", "src/linked.ts",
+      expect.objectContaining({ rootId: "r-linked", worktreeId: "wt-linked" }));
+  } finally {
+    dispose();
+  }
+});

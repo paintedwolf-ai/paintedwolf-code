@@ -18,6 +18,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import ledger_path
+from host_route_stub import host_route
 from wea.observers import sha256_bytes
 from wea import tb06_sidecar_runner
 from wea.tb06_history import (
@@ -355,6 +356,7 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
                     _seed_tb06_sqlite(db)
 
                     def request(path, body, *, method):
+                        path = host_route(method, path)
                         if author == "person":
                             self.assertEqual((method, path), ("PUT", "/v1/projects/p1/source"))
                             self.assertEqual((body["path"], body["root_id"]), (target.name, "r1"))

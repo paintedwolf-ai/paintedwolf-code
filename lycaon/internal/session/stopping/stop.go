@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
@@ -21,7 +20,7 @@ import (
 
 type WorkerAbort interface {
 	AbortAllWorkers(ctx context.Context, sessionID, projectID, reason string) error
-	AbortWorkersForRoot(ctx context.Context, projectID, rootID string, projectRoots []projectroot.RootRef, reason string) error
+	AbortWorkerJobs(ctx context.Context, projectID string, jobIDs []string, reason string) error
 }
 
 type WorkflowStop interface {
@@ -35,6 +34,18 @@ type CheckpointStop interface {
 type WatchStop interface {
 	FenceWatches(ctx context.Context, sessionIDs []string) error
 	ReconcileStoppedWatches(ctx context.Context, sessionIDs []string) (int, error)
+}
+
+// RecordStop keeps record commits of stopped sessions from starting work.
+type RecordStop interface {
+	Stop(ctx context.Context, sessionIDs []string) error
+}
+
+// SetRecordStop wires the record commits that a stop ends.
+func (m *Service) SetRecordStop(stop RecordStop) {
+	if m != nil {
+		m.recordStop = stop
+	}
 }
 
 // SetWorkflowStop wires workflow teardown.
@@ -113,6 +124,13 @@ func (m *Service) runSessionStopLeader(ctx context.Context, rootID string, fligh
 	return err
 }
 
+func (m *Service) stopTreeRecords(ctx context.Context, rootID string, tree []store.SessionTreeMember, errs []error) []error {
+	if m.recordStop == nil {
+		return errs
+	}
+	return appendStopError(errs, "stop record commits", rootID, m.recordStop.Stop(ctx, treeSessionIDs(tree)))
+}
+
 func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, options sessionStopOptions) error {
 	if strings.TrimSpace(reason) == "" {
 		reason = "user stopped"
@@ -125,6 +143,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 	if m.watchStop != nil {
 		errs = appendStopError(errs, "fence watches", rootID, m.watchStop.FenceWatches(ctx, treeSessionIDs(tree)))
 	}
+	errs = m.stopTreeRecords(ctx, rootID, tree, errs)
 	m.cancelTreeTurns(ctx, tree)
 
 	errs = m.stopTreeWorkers(ctx, tree, reason, errs)
@@ -137,6 +156,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 		if m.watchStop != nil {
 			errs = appendStopError(errs, "fence refreshed watches", rootID, m.watchStop.FenceWatches(ctx, treeSessionIDs(tree)))
 		}
+		errs = m.stopTreeRecords(ctx, rootID, tree, errs)
 		m.cancelTreeTurns(ctx, tree)
 	}
 

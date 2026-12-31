@@ -53,7 +53,7 @@ func renderSQLRegions(enums map[string]EnumDef, predicates map[string]PredicateD
 	regions := 0
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
-		text := strings.TrimRight(string(line), "\n")
+		text := strings.TrimRight(string(line), "\r\n")
 		if m := sqlRegionEnd.FindStringSubmatch(text); m != nil {
 			return nil, 0, fmt.Errorf("line %d: codegen region %s ends without a start", i+1, m[1])
 		}
@@ -80,7 +80,7 @@ func renderSQLRegions(enums map[string]EnumDef, predicates map[string]PredicateD
 		}
 		end := -1
 		for j := i + 1; j < len(lines); j++ {
-			inner := strings.TrimRight(string(lines[j]), "\n")
+			inner := strings.TrimRight(string(lines[j]), "\r\n")
 			if sqlRegionStart.MatchString(inner) {
 				return nil, 0, fmt.Errorf("line %d: codegen region %s opens inside %s", j+1, inner, ref)
 			}
@@ -95,8 +95,12 @@ func renderSQLRegions(enums map[string]EnumDef, predicates map[string]PredicateD
 		if end < 0 {
 			return nil, 0, fmt.Errorf("line %d: codegen region %s has no end", i+1, ref)
 		}
+		eol := "\n"
+		if bytes.HasSuffix(line, []byte("\r\n")) {
+			eol = "\r\n"
+		}
 		out.Write(line)
-		out.WriteString(indent + body + "\n")
+		out.WriteString(indent + body + eol)
 		out.Write(lines[end])
 		i = end
 		regions++

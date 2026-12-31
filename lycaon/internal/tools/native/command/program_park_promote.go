@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, ending *programEnding, parked tools.ParkedProgram) {
+func settleParked(r *ProgramRuntime, ctx context.Context, run *programRun, ending *programEnding, parked tools.ParkedProgram) {
 	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
 	if err == nil {
@@ -62,7 +62,7 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			published(false)
 			return tools.PromotedProgram{}, err
 		}
-		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{RunningCommand: handle}, stamped)
+		facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
 		content := r.renderParkedResult(ctx, e.run, string(body), facts)
 		return tools.PromotedProgram{Handle: handle, Result: content, Delivery: published}, nil
 	})

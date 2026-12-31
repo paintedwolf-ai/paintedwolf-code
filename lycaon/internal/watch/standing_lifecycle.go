@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"strings"
 	"time"
@@ -163,7 +164,9 @@ func (e *StandingEngine) Delete(ctx context.Context, actorPersonID, projectID, w
 	retireWatchRuntime(e.store, watchID)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchPaused, "", true)
 	emitStandingNotice(ctx, e, projectID, watchID, current.Name, NoticeStandingWatchDisabled, "", true)
-	_ = e.DispatchProjectRuns(ctx, projectID)
+	if err := dispatchStandingOrRetry(ctx, e, projectID); err != nil {
+		slog.WarnContext(ctx, "dispatch standing runs after disable deferred", "project_id", projectID, "error", err)
+	}
 	return nil
 }
 

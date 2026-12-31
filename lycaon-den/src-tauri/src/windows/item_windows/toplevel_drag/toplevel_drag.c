@@ -135,6 +135,24 @@ static void observe(struct wl_proxy *proxy, uint32_t opcode, uintptr_t first)
     }
 }
 
+static struct wl_proxy *forward_marshal(marshal_flags_fn real, struct wl_proxy *proxy,
+                                        uint32_t opcode, const struct wl_interface *interface,
+                                        uint32_t version, uint32_t flags, const uintptr_t slot[SLOTS])
+{
+    if (!state.disabled)
+        observe(proxy, opcode, slot[0]);
+    return real(proxy, opcode, interface, version, flags, slot[0], slot[1], slot[2], slot[3], slot[4],
+                slot[5], slot[6], slot[7], slot[8], slot[9], slot[10], slot[11], slot[12], slot[13],
+                slot[14], slot[15]);
+}
+
+#ifdef PW_TOPLEVEL_DRAG_TESTS
+typedef struct wl_proxy *(*forward_fn)(marshal_flags_fn, struct wl_proxy *, uint32_t,
+                                       const struct wl_interface *, uint32_t, uint32_t,
+                                       const uintptr_t[SLOTS]);
+static forward_fn active_forward = forward_marshal;
+#endif
+
 struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
                                         const struct wl_interface *interface, uint32_t version,
                                         uint32_t flags, ...)
@@ -150,11 +168,11 @@ struct wl_proxy *wl_proxy_marshal_flags(struct wl_proxy *proxy, uint32_t opcode,
     for (int i = 0; i < SLOTS; i++)
         slot[i] = va_arg(ap, uintptr_t);
     va_end(ap);
-    if (!state.disabled)
-        observe(proxy, opcode, slot[0]);
-    return real(proxy, opcode, interface, version, flags, slot[0], slot[1], slot[2], slot[3], slot[4],
-                slot[5], slot[6], slot[7], slot[8], slot[9], slot[10], slot[11], slot[12], slot[13],
-                slot[14], slot[15]);
+#ifdef PW_TOPLEVEL_DRAG_TESTS
+    return active_forward(real, proxy, opcode, interface, version, flags, slot);
+#else
+    return forward_marshal(real, proxy, opcode, interface, version, flags, slot);
+#endif
 }
 
 static void global(void *data, struct wl_registry *registry, uint32_t name, const char *interface,
@@ -251,6 +269,11 @@ void pw_toplevel_drag_finish(void)
 }
 
 #ifdef PW_TOPLEVEL_DRAG_TESTS
+static int test_forward_entered = 0;
+static int test_mock_calls = 0;
+static uint32_t test_mock_opcode = 0;
+static uintptr_t test_mock_args[8];
+
 static void *missing(void *handle, const char *name)
 {
     (void)handle;
@@ -258,15 +281,89 @@ static void *missing(void *handle, const char *name)
     return NULL;
 }
 
+static struct wl_proxy *fail_on_forward(marshal_flags_fn real, struct wl_proxy *proxy,
+                                        uint32_t opcode, const struct wl_interface *interface,
+                                        uint32_t version, uint32_t flags,
+                                        const uintptr_t slot[SLOTS])
+{
+    (void)real;
+    (void)proxy;
+    (void)opcode;
+    (void)interface;
+    (void)version;
+    (void)flags;
+    (void)slot;
+    test_forward_entered++;
+    return NULL;
+}
+
+static struct wl_proxy *mock_marshal(struct wl_proxy *proxy, uint32_t opcode,
+                                     const struct wl_interface *interface, uint32_t version,
+                                     uint32_t flags, ...)
+{
+    (void)interface;
+    (void)version;
+    test_mock_calls++;
+    test_mock_opcode = opcode;
+    uint32_t count = flags <= 8 ? flags : 8;
+    va_list ap;
+    va_start(ap, flags);
+    for (uint32_t i = 0; i < count; i++)
+        test_mock_args[i] = va_arg(ap, uintptr_t);
+    va_end(ap);
+    return proxy;
+}
+
+static void *present_mock(void *handle, const char *name)
+{
+    (void)handle;
+    if (name && strcmp(name, "wl_proxy_marshal_flags") == 0)
+        return (void *)mock_marshal;
+    return NULL;
+}
+
 /* Starts over as a process whose libwayland lacks the entry point. */
 void pw_toplevel_drag_test_without_libwayland_entry(void)
 {
     memset(&state, 0, sizeof state);
+    test_forward_entered = 0;
     resolve = missing;
+    active_forward = fail_on_forward;
 }
 
 int pw_toplevel_drag_test_disabled(void)
 {
     return state.disabled;
+}
+
+int pw_toplevel_drag_test_forward_entered(void)
+{
+    return test_forward_entered;
+}
+
+void pw_toplevel_drag_test_with_mock_delegate(void)
+{
+    memset(&state, 0, sizeof state);
+    test_forward_entered = 0;
+    test_mock_calls = 0;
+    test_mock_opcode = 0;
+    memset(test_mock_args, 0, sizeof test_mock_args);
+    resolve = present_mock;
+    active_forward = forward_marshal;
+}
+
+int pw_toplevel_drag_test_mock_calls(void)
+{
+    return test_mock_calls;
+}
+
+uint32_t pw_toplevel_drag_test_mock_opcode(void)
+{
+    return test_mock_opcode;
+}
+
+uintptr_t pw_toplevel_drag_test_mock_arg(uint32_t index)
+{
+    return index < 8 ? test_mock_args[index] : 0;
 }
 #endif

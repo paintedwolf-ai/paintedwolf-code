@@ -1122,7 +1122,8 @@ export interface paths {
         get: operations["getProjectRemoval"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Cancel an in-flight project removal before deletion commits */
+        delete: operations["cancelProjectRemoval"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1635,7 +1636,7 @@ export interface paths {
         };
         /**
          * Resolve the physical source workspace for a project and chat
-         * @description Identity and physical roots of the tree the Files surfaces enumerate, derived from the project's session-resolved root set. The root map is authoritative for both file reads and human path actions such as Copy path, Reveal, and Open in editor. The identity addresses a tree for listings, events, and watcher coverage; it is not a history identity, and nothing durable is keyed by it. Editor documents follow the logical file and need no workspace.
+         * @description Identity and physical roots of the tree the Files surfaces enumerate, derived from the project's session-resolved root set. The root map is authoritative for both file reads and human path actions such as Copy path, Reveal, and Open in editor. The identity addresses a tree for listings, events, and watcher coverage; it is not a history identity, and nothing durable is keyed by it. Editor documents follow the logical file and need no workspace. When a root's file watch is degraded, the read retries it, and a change in coverage is announced as a source_changed resync.
          */
         get: operations["getSourceWorkspace"];
         put?: never;
@@ -2698,7 +2699,7 @@ export interface paths {
         };
         /**
          * Get the AI briefing for one exact source presentation
-         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy. worktree_id or checkout_target selects the project checkout it reads; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
          */
         get: operations["getFileBriefing"];
         put?: never;
@@ -5337,6 +5338,10 @@ export interface paths {
          *     caller's frame_revision with subgraph equality, resolves the command
          *     from the captured frame, revalidates observables and authority, and
          *     executes against that same frame.
+         *     Editor actions use the session's checkout by default. To inspect
+         *     a selection from another checkout of the same project, supply
+         *     worktree_id or checkout_target=project. Edits require the
+         *     selection to match the session's checkout.
          */
         post: operations["invokeSessionCommand"];
         delete?: never;
@@ -6372,7 +6377,6 @@ export interface components {
             workers_next_cursor?: string;
             workers_has_more?: boolean;
             workers_omitted?: number;
-            promote_paths?: components["schemas"]["WorkerPromoteJobPathStatus"][];
             overlay_merge_plan?: components["schemas"]["OverlayMergePlan"];
             active_workflow_run?: components["schemas"]["WorkflowRun"];
             forensic_workers?: components["schemas"]["BoardForensicWorkers"];
@@ -6452,7 +6456,7 @@ export interface components {
             read_omitted?: number;
             changed_paths?: string[];
             changed_omitted?: number;
-            /** @description Repo-relative paths the worker's live round holds with handoff_reserve. */
+            /** @description Repo-relative paths held in path_reservations by the worker's live round. */
             reservations?: string[];
         };
         /** @description Project orientation summary — languages detected by content via enry, listed in dominant-bytes order. */
@@ -7302,6 +7306,21 @@ export interface components {
             path?: string;
             source_workflow_id?: string;
         };
+        BlueprintTask: {
+            id: string;
+            title: string;
+            files?: string[];
+            depends_on?: string[];
+            verify?: string[];
+            /** @description True when synthesized because the blueprint declared no explicit task list. */
+            default: boolean;
+        };
+        BlueprintTasksError: {
+            reason: string;
+            task?: string;
+            other_task?: string;
+            message: string;
+        };
         Blueprint: {
             /**
              * Format: uuid
@@ -7317,6 +7336,14 @@ export interface components {
             path: string;
             source_workflow_id?: string;
             content: string;
+            /** @description Blueprint content with the server-read tasks block removed for preview rendering. */
+            display_content?: string;
+            /** @description SHA-256 hex digest of content, matching the digest approval binds to. */
+            content_digest?: string;
+            /** @description Parsed and validated task list from content. Omitted when task parsing was refused. */
+            tasks?: components["schemas"]["BlueprintTask"][];
+            /** @description Reason the server refused the task block in content. */
+            tasks_error?: components["schemas"]["BlueprintTasksError"];
             status: components["schemas"]["BlueprintStatus"];
             version: number;
             compatible_workflows?: string[];
@@ -7837,6 +7864,8 @@ export interface components {
              * @description Historical result bodies were removed by an explicit retention policy at this time.
              */
             detail_pruned_at?: string;
+            /** @description True when finding details or counts for this scan are unavailable to the caller, so zero counts do not mean zero findings. */
+            details_unavailable?: boolean;
             canonical_path?: string;
             categories: components["schemas"]["ScanCategory"][];
             scanner_id?: string;
@@ -8080,6 +8109,8 @@ export interface components {
             total_match: number;
             truncated?: boolean;
             next_cursor?: string;
+            /** @description True when finding details for the scan were removed by retention or are otherwise unavailable, so an empty match list does not mean zero findings. */
+            details_unavailable?: boolean;
             /** @description Findings fixed since the requested time, as they were last observed. */
             fixed_findings?: components["schemas"]["SecurityFinding"][];
         };
@@ -9591,6 +9622,11 @@ export interface components {
          */
         WorkerBlockerClass: "decision" | "checkpoint" | "sandbox";
         WorkerDecisionRequest: {
+            /**
+             * Format: uuid
+             * @description Host-assigned durable identifier for this worker decision request
+             */
+            decision_id?: string;
             /** Format: uuid */
             worker_id: string;
             /** Format: uuid */
@@ -11153,10 +11189,11 @@ export interface components {
          */
         WorkerStateReason: "queued" | "parked" | "approval_wait" | "prerequisite" | "run_paused" | "result_unaccounted" | "changes_unresolved" | "no_report" | "recovery_required" | "withdrawn" | "session_unusable";
         /**
-         * @description What became of a worker's latest result.
+         * @description What became of a worker's latest result. undone is a landing whose files
+         *     a rewind took back.
          * @enum {string}
          */
-        WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
+        WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "undone" | "rejected" | "shelved";
         /**
          * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}
@@ -11168,15 +11205,6 @@ export interface components {
          * @enum {string}
          */
         WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
-        /**
-         * @description How a clean overlay path relates to pending sibling overlays on shared
-         *     files. independent — 3-way clean; sibling order does not change outcome.
-         *     sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
-         *     clean_if_first — clean now but conflicts if listed siblings land first.
-         *     clean_after — not clean now; becomes clean after listed siblings promote.
-         * @enum {string}
-         */
-        WorkerPromoteOrderKind: "independent" | "sequential" | "clean_if_first" | "clean_after";
         /**
          * @description Language-agnostic conflict classification on preview_overlay /
          *     promote_overlay path_status and conflict_digest. line_shift — high
@@ -11226,7 +11254,7 @@ export interface components {
             base_delta?: string;
             summary?: string[];
             hunks?: components["schemas"]["WorkerMergeHunk"][];
-            overlap_worker_ids?: string[];
+            overlap_overlay_ids?: string[];
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
         };
         WorkerPromoteConflictDigest: {
@@ -11260,14 +11288,8 @@ export interface components {
             clean_paths?: string[];
             applied?: string[];
             path_status?: components["schemas"]["WorkerPromotePathStatus"][];
-            /** @description Present when ordering advice is incomplete. Promote sequentially. */
-            siblings_unread?: components["schemas"]["WorkerSiblingsUnread"];
+            unknown_overlap?: components["schemas"]["WorkerUnknownOverlap"];
             overlap_overlay_ids?: string[];
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before these changes are clean. */
-            promote_after?: string[];
-            /** @description Handles of results these changes must land before. */
-            blocked_by?: string[];
             /** @description Handles of the same worker's earlier results that landed with this one. */
             carried_results?: string[];
             conflict_digest?: components["schemas"]["WorkerPromoteConflictDigest"][];
@@ -11295,18 +11317,9 @@ export interface components {
             status: components["schemas"]["WorkerPromotePathOutcome"];
             reason?: string;
             hunk_count?: number;
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before this path is clean. */
-            promote_after?: string[];
-            /** @description Handles of results this path must land before. */
-            blocked_by?: string[];
-            promote_order_note?: string;
+            /** @description Handles of pending results that also change this path or a containing or contained entry. */
+            overlap_overlay_ids?: string[];
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
-        };
-        WorkerPromoteJobPathStatus: {
-            /** Format: uuid */
-            worker_id: string;
-            paths?: components["schemas"]["WorkerPromotePathStatus"][];
         };
         WorkerTask: {
             dependencies?: components["schemas"]["WorkerDependency"][];
@@ -11474,6 +11487,8 @@ export interface components {
              * @description When the recipient's model read the complete body; absent until read.
              */
             read_at?: string;
+            /** @description Why the message could not be shown whole when read_state is blocked. */
+            blocked_reason?: components["schemas"]["WorkerMessageBlockReason"];
             /** Format: date-time */
             created_at: string;
         };
@@ -12165,7 +12180,7 @@ export interface components {
          * @description Closed machine-readable error identity emitted by the private Den-sidecar API.
          * @enum {string}
          */
-        ApiErrorCode: "approval_capacity_exceeded" | "approval_setup_failed" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "session_background_changed" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_has_unsaved_text" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_phase_missing" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
+        ApiErrorCode: "approval_capacity_exceeded" | "approval_setup_failed" | "source_view_not_found" | "source_view_revision_changed" | "source_view_capacity" | "source_view_frame_too_large" | "source_view_preparing" | "trust_review_changed" | "project_inventory_unavailable" | "source_analysis_incomplete" | "source_analysis_unavailable" | "invalid_page_cursor" | "unsupported_media_type" | "method_not_allowed" | "background_process_not_found" | "body_too_large" | "prompt_text_too_large" | "diagnostics_export_failed" | "pricing_no_source" | "backup_invalid" | "backup_incomplete" | "backup_incompatible" | "backup_unavailable" | "store_incompatible" | "export_format_invalid" | "checkpoint_not_found" | "approval_grant_not_found" | "session_not_idle" | "session_background_changed" | "prompt_recovery_stale" | "rewind_anchor_not_found" | "rewind_anchor_ineligible" | "rewind_blocked" | "rewind_plan_changed" | "rewind_mode_unsupported" | "clone_failed" | "folder_exists" | "folder_not_empty" | "project_mutation_in_progress" | "promotion_conflict" | "promotion_not_found" | "project_not_draft" | "draft_root_immutable" | "project_busy" | "checkpoint_not_pending" | "feedback_not_pending" | "feedback_response_required" | "briefing_disabled" | "briefing_target_unavailable" | "briefing_busy" | "briefing_unavailable" | "briefing_record_not_found" | "file_briefing_disabled" | "file_briefing_not_found" | "file_briefing_unavailable" | "source_version_unavailable" | "choice_transition_not_found" | "choice_transition_actor_denied" | "choice_transition_not_armed" | "choice_transition_pending_input" | "decision_choice_invalid" | "not_choice_phase" | "git_checkout_failed" | "git_commit_failed" | "git_discard_failed" | "git_init_failed" | "git_pull_failed" | "git_push_failed" | "git_no_changes" | "git_draft_failed" | "git_repo_not_found" | "git_stash_failed" | "worktree_not_bound" | "worktree_already_bound" | "worktree_branch_exists" | "worktree_dirty" | "worktree_stale" | "worktree_land_blocked" | "worktree_not_found" | "worktree_unavailable" | "git_state_changed" | "internal_error" | "invalid_json" | "invalid_path" | "blueprint_content_conflict" | "idempotency_conflict" | "home_start_not_found" | "home_start_conflict" | "home_start_closed" | "home_start_admitted" | "invalid_arguments" | "invalid_query" | "command_disabled" | "choice_source_not_found" | "choice_source_failed" | "choice_source_invalid" | "contribution_source_unavailable" | "search_source_not_found" | "contribution_search_failed" | "contribution_search_invalid" | "operation_output_invalid" | "source_mutation_diverged" | "source_history_changed" | "workflow_run_not_active" | "cursor_generation_expired" | "event_replay_unavailable" | "invalid_request" | "provider_catalog_unavailable" | "invalid_workflow_transition" | "invalid_workflow_target" | "invalid_workflow_revision" | "invalid_workflow_replacement_target" | "message_not_found" | "command_program_not_found" | "not_found" | "path_not_found" | "persist_not_confirmed" | "phase_gate_unmet" | "blueprint_not_draft" | "blueprint_not_editable" | "blueprint_not_found" | "blueprint_path_taken" | "blueprint_run_active" | "detection_pack_not_removable" | "detection_pack_id_collision" | "blueprint_launch_incompatible" | "blueprint_launch_unsupported" | "human_approval_not_ready" | "project_not_found" | "extension_suggestion_changed" | "extension_suggestion_invalid" | "overlay_format_unsupported" | "overlay_format_invalid" | "project_settings_need_repair" | "project_limits_device_only" | "project_spend_looser" | "project_spend_ceiling_required" | "project_approvals_need_repair" | "root_not_found" | "root_busy" | "duplicate_root" | "duplicate_root_label" | "project_removal_assessment_changed" | "extension_state_changed" | "extension_candidate_rejected" | "contributions_unavailable" | "command_not_found" | "invocation_scope_mismatch" | "contribution_frame_changed" | "command_unavailable" | "contribution_not_authorized" | "mcp_call_failed" | "path_missing" | "trust_surface_off" | "artifact_empty" | "artifact_too_large" | "artifact_foreign" | "artifact_unavailable" | "artifact_deleted" | "artifact_not_found" | "backup_restore_pending" | "recording_duration_invalid" | "recording_start_invalid" | "user_image_not_visible" | "unsupported_attachment" | "attachment_too_large" | "attachment_undecodable" | "attachment_not_found" | "attachment_unavailable" | "reference_out_of_jail" | "attachment_scanned_no_text" | "no_project_root" | "source_path_denied" | "source_path_protected" | "source_move_incomplete" | "source_path_busy" | "source_trash_recovery_unavailable" | "source_recovery_failed" | "source_not_found" | "source_binary_denied" | "source_read_only" | "source_binary" | "unsupported_encoding" | "source_raw_not_image" | "source_raw_too_large" | "source_workspace_mismatch" | "source_write_conflict" | "source_permission_change_failed" | "editor_revision_conflict" | "editor_replica_epoch" | "editor_replica_identity" | "editor_root_detached" | "source_presentation_effect_changed" | "source_already_exists" | "source_has_unsaved_text" | "source_cross_root" | "source_not_empty" | "source_inventory_pending" | "source_trash_failed" | "source_unavailable" | "worker_workspace_not_found" | "worker_workspace_replaced" | "worker_workspace_cleared" | "worker_workspace_gone" | "worker_workspace_volume_unavailable" | "provider_not_found" | "provider_in_use" | "provider_not_configured" | "provider_credential_rejected" | "provider_configuration_changed" | "provider_empty_completion" | "provider_response_interrupted" | "provider_context_too_small" | "provider_tool_calls_unsupported" | "provider_tool_calls_in_prose" | "provider_rate_limited" | "provider_overloaded" | "provider_server_error" | "thinking_override_unavailable" | "provider_request_rejected" | "provider_unreachable" | "provider_silent" | "model_refused" | "model_catalog_unreachable" | "model_catalog_refresh_failed" | "mcp_provider_unreachable" | "mcp_sync_failed" | "mcp_confinement_unavailable" | "mcp_tool_pin_unreadable" | "mcp_id_required" | "mcp_transport_required" | "mcp_transport_conflict" | "mcp_provider_not_found" | "mcp_update_empty" | "mcp_oauth_unavailable" | "mcp_oauth_failed" | "mcp_oauth_not_supported" | "mcp_oauth_registration_required" | "mcp_recipe_not_found" | "mcp_persist_failed" | "remote_requires_https" | "invalid_url" | "project_stdio_forbidden" | "project_headers_forbidden" | "project_remote_forbidden" | "project_enable_forbidden" | "overlay_unknown_field" | "unreadable_layer" | "rate_limited" | "queue_revision_conflict" | "queue_empty" | "queue_send_pending" | "queue_send_reserved" | "queue_no_send_to_cancel" | "scan_not_complete" | "scan_not_found" | "no_scanner_available" | "invalid_entry" | "community_driver_forbidden" | "community_parser_forbidden" | "mapper_missing" | "project_fields_forbidden" | "argv_project_path_forbidden" | "argv_shell_forbidden" | "duplicate_id" | "search_query_invalid" | "search_pattern_invalid" | "search_export_invalid_format" | "search_export_sarif_scope" | "security_disabled" | "grounding_escalated" | "session_spend_ceiling_reached" | "coordinator_not_continued" | "turn_settlement_pending" | "prompt_file_limit" | "prompt_failed" | "turn_closeout_tool_call" | "host_fault" | "worker_model_timeout" | "worker_execute_failed" | "worker_workspace_disk_full" | "worker_owner_unsettled" | "worker_workspace_unavailable" | "session_archived" | "session_mode_locked" | "session_mode_unavailable" | "session_ask_mode_workflow_requires_agent" | "session_not_found" | "session_not_pinned" | "session_preparation_failed" | "session_preparing" | "session_stopping" | "session_workflow_not_found" | "unauthorized" | "forbidden" | "worker_not_found" | "worker_not_cancelable" | "decision_not_pending" | "workflow_active" | "workflow_revision_conflict" | "workflow_replacement_target_required" | "workflow_start_requires_human_approval" | "blueprint_draft_required" | "workflow_not_found" | "workflow_not_runnable" | "workflow_version_unavailable" | "workflow_phase_missing" | "workflow_run_not_found" | "report_not_found" | "managed_secret_revoked" | "managed_secret_agent_use_expired" | "presence_unavailable" | "presence_denied" | "presence_required" | "presence_not_required" | "presence_challenge_not_found" | "managed_secret_value_changed" | "managed_secret_value_unavailable" | "auth_unavailable" | "recovery_snapshot_invalid" | "source_text_too_large" | "source_content_too_large" | "source_version_changed" | "source_path_ambiguous" | "file_operation_unavailable" | "file_operation_capacity" | "file_operation_not_cancelable" | "ignore_file_changed" | "stock_pack_immutable" | "message_references_changed" | "chat_content_changed" | "history_preview_changed" | "pricing_source_invalid" | "pricing_source_unreachable" | "pricing_source_not_found" | "pricing_source_disabled" | "sandbox_socket_path_invalid" | "sandbox_socket_path_not_found" | "sandbox_socket_path_not_socket" | "sandbox_socket_path_refused" | "sandbox_socket_path_limit" | "sandbox_socket_path_changed" | "confinement_unavailable" | "ask_user_rejected" | "workflow_validation_failed" | "managed_secret_not_found" | "source_history_not_found" | "source_presentation_not_found" | "source_pin_not_found" | "source_effect_not_found" | "source_version_not_found" | "source_commit_not_found" | "source_file_not_found" | "git_movement_not_found" | "editor_document_not_found" | "file_operation_not_found" | "research_provider_not_found" | "research_credential_not_found" | "scanner_not_found" | "scanner_catalog_entry_not_found" | "detection_pack_not_found" | "host_resource_not_found" | "ignore_entry_not_found" | "secret_review_not_found" | "extension_pack_not_found" | "extension_unit_not_found" | "extension_meta_pack_not_found" | "extension_profile_not_found" | "extension_suggestion_not_found" | "project_removal_not_found" | "project_removal_failed" | "project_removal_canceled" | "chat_content_not_found" | "manual_llm_request_not_found" | "preparation_receipt_not_found" | "history_protection_not_found" | "watch_not_found" | "watch_revision_conflict" | "watch_run_active" | "watch_daily_cap_reached" | "watch_name_taken" | "watch_spend_unenforceable" | "watch_not_owner" | "watch_not_person_owned" | "watch_keep_unavailable" | "watch_condition_invalid" | "watch_capacity_reached";
         /** @enum {string} */
         NoticeAction: "open_ai_providers" | "retry_contribution_frame" | "prompt_retry" | "prompt_keep_going" | "prompt_rewind_and_retry";
         /** @enum {string} */
@@ -12432,6 +12447,26 @@ export interface components {
          * @enum {string}
          */
         ActivityStatus: "active" | "done";
+        /** @enum {string} */
+        SourceWindowCoverage: "complete" | "partial" | "not_observed";
+        /** @enum {string} */
+        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
+        /** @enum {string} */
+        SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
+        /** @description One folder a partial observation did not enter. */
+        SourceWindowBoundary: {
+            /** @description Slash-separated, relative to the covered folder; "." is the folder itself. */
+            path: string;
+            reason: components["schemas"]["SourceWindowBoundaryReason"];
+        };
+        CommandFolderCoverage: {
+            /** @description The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project. */
+            folder: string;
+            coverage: components["schemas"]["SourceWindowCoverage"];
+            reason?: components["schemas"]["SourceWindowGapReason"];
+            boundaries?: components["schemas"]["SourceWindowBoundary"][];
+            omitted_boundaries?: number;
+        };
         CommandActivityStep: {
             /** Format: uuid */
             id: string;
@@ -12479,26 +12514,6 @@ export interface components {
         HostSecretRedactionMeta: {
             spans: components["schemas"]["RedactedSpan"][];
         };
-        /** @enum {string} */
-        SourceWindowCoverage: "complete" | "partial" | "not_observed";
-        /** @enum {string} */
-        SourceWindowGapReason: "unconfined" | "baseline_incomplete" | "canceled" | "io_error" | "settlement_failed" | "time_budget" | "shared_temp";
-        /** @enum {string} */
-        SourceWindowBoundaryReason: "scope" | "directory_cap" | "subtree_cap" | "walk_budget" | "unreadable";
-        /** @description One folder a partial observation did not enter. */
-        SourceWindowBoundary: {
-            /** @description Slash-separated, relative to the covered folder; "." is the folder itself. */
-            path: string;
-            reason: components["schemas"]["SourceWindowBoundaryReason"];
-        };
-        CommandFolderCoverage: {
-            /** @description The covered folder's host path. A slash alone with unconfined coverage denotes all folders outside the project. */
-            folder: string;
-            coverage: components["schemas"]["SourceWindowCoverage"];
-            reason?: components["schemas"]["SourceWindowGapReason"];
-            boundaries?: components["schemas"]["SourceWindowBoundary"][];
-            omitted_boundaries?: number;
-        };
         ChatContentRow: {
             index: number;
             offset: number;
@@ -12541,6 +12556,8 @@ export interface components {
             /** @description Executions reporting failure, refusal or interruption, independent of the enclosing outcome. */
             failed_count?: number;
             waiting_count?: number;
+            /** @description What one complete read of records found. Absent when the read was partial or repeated. */
+            found?: components["schemas"]["ActionFact"];
             uncertain_effects?: number;
             completed_effects?: number;
             steps?: components["schemas"]["CommandActivityStep"][];
@@ -12587,6 +12604,25 @@ export interface components {
             inline_budget_bytes: number;
             limit?: components["schemas"]["CommandProgramOutputLimit"];
         };
+        CommandMessageRead: {
+            /** Format: uuid */
+            worker_id: string;
+            /** Format: int64 */
+            seq: number;
+            /**
+             * @description Whether the message body arrived whole, was cut, or had text replaced by a screening notice.
+             * @enum {string}
+             */
+            state: "read_complete" | "read_incomplete" | "read_blocked";
+            /** @description Command that reads this one message whole. Present when the body was cut and fits one result. */
+            read_command?: string;
+        };
+        /** @description Unread worker messages in the delivered stdout. A message counts as read once a model answers a request that still carries this stdout unchanged. */
+        CommandMessageReads: {
+            /** @description SHA-256 of the stdout text delivered with this result. */
+            stdout_digest: string;
+            messages: components["schemas"]["CommandMessageRead"][];
+        };
         CommandProgramReceipt: {
             /** Format: uuid */
             id: string;
@@ -12615,6 +12651,7 @@ export interface components {
             activity_revision?: number;
             /** @description Model delivery windows and full retained stream references. Window positions refer to the screened stream; omitted bytes are not delivered evidence. */
             outputs?: components["schemas"]["CommandProgramOutputWindow"][];
+            message_reads?: components["schemas"]["CommandMessageReads"];
         };
         /** @description Measured discovery work. Counts are observations, not a completion estimate. */
         ToolProgress: {
@@ -14299,6 +14336,44 @@ export interface components {
             error_class?: string;
             attempts?: components["schemas"]["CommandExecutionTransportAttempt"][];
         };
+        CommandRelationGap: {
+            relation: string;
+            reason: string;
+            /**
+             * Format: int64
+             * @description How much is missing; absent when the source does not know.
+             */
+            count?: number;
+        };
+        CommandDatabaseStatement: {
+            index: number;
+            /** @description Host record relations the statement read, in name order. */
+            relations?: string[];
+            /** @description The statement also read a table that is not a record relation. */
+            other_tables?: boolean;
+            /** @description The rows are not the rows of one relation read once, as in an aggregate, a DISTINCT, a compound query or a join. */
+            reshaped?: boolean;
+            /** @description The query has a LIMIT on the rows it delivers. */
+            limited?: boolean;
+            /** @description Relations that can be cited but whose rows earned no credit here. */
+            uncredited?: components["schemas"]["CommandRelationGap"][];
+            /** @description Evidence the statement could not read. Its rows are then not all there are. */
+            missing?: components["schemas"]["CommandRelationGap"][];
+            /** @description The output limit left out rows. */
+            output_cut?: boolean;
+            /** @description Rows delivered. */
+            rows: number;
+            /** @description Sums of a counting relation by its level. Absent unless every row counts its whole scope. */
+            totals?: {
+                [key: string]: number;
+            };
+        };
+        /** @description What each completed statement of a sqlite3 execution read. Absent when it was not recorded; empty when no statement completed. */
+        CommandDatabaseReads: {
+            statements: components["schemas"]["CommandDatabaseStatement"][];
+            /** @description Later statements left out at the receipt's size ceiling. */
+            omitted?: number;
+        };
         /** @description Host dynamic execution. It has no assistant message or model tool-call identity. */
         CommandExecutionReceipt: {
             /** Format: uuid */
@@ -14352,6 +14427,7 @@ export interface components {
             outputs?: components["schemas"]["CommandExecutionOutput"][];
             revision_conflict?: components["schemas"]["CommandRevisionConflict"];
             transport?: components["schemas"]["CommandExecutionTransport"];
+            database_reads?: components["schemas"]["CommandDatabaseReads"];
         };
         /**
          * @description Whether a command program came to a statement, including one it was then refused.
@@ -14385,7 +14461,7 @@ export interface components {
         };
         CommandReceiptRow: {
             index: number;
-            /** @description One JSON record without its line break. type is program, execution or node. A program record holds program, progress when recorded, activity for an activity scope, execution_count and node_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. */
+            /** @description One JSON record without its line break. type is program, execution, node or credited. A program record holds program, progress when recorded, activity for an activity scope, execution_count, node_count and credited_count. An execution record holds program_id, activity_id for an activity scope, and execution. A node record holds program_id and node. A credited record holds program_id and one credited range. */
             text: string;
         };
         CommandReceiptDocumentPage: {
@@ -14609,7 +14685,7 @@ export interface components {
             /** @description True when the owning chat was deleted. The capability stays active for people to reveal, replace, promote, or revoke; no agent can spend it, because no chat can see it. */
             chat_deleted?: boolean;
             name: string;
-            /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
+            /** @description Shell variable name bound in `command` programs for this secret. Absent for cookie and token jars. */
             variable?: string;
             purpose?: string;
             scope: components["schemas"]["ManagedSecretScope"];
@@ -14843,6 +14919,8 @@ export interface components {
             extensions: components["schemas"]["ProjectRemovalExtension"][];
             /** @description Active background commands running in this project that removing the project will terminate. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
+            /** @description Whether the running background commands could be read. When unknown, background_processes is absent and commands may still be running. */
+            background_processes_state?: components["schemas"]["ProjectRemovalCheckState"];
         };
         ProjectRemovalRequest: {
             /** Format: uuid */
@@ -14850,6 +14928,8 @@ export interface components {
             assessment_token: string;
             remove_extensions: string[];
             force: boolean;
+            /** @description Canonical digest of reviewed in-flight dependents from a prior root_busy result; required when force=true and dependents are present. */
+            dependents_digest?: string;
         };
         /** @description Live host-owned progress; absent once the recorded operation settles. */
         ProjectRemovalProgress: {
@@ -14882,8 +14962,14 @@ export interface components {
             sessions: number;
             workers: number;
             overlays: number;
+            /** @description Paths or identifiers of open or unsaved documents that blocked an unforced removal. */
+            document_paths?: string[];
+            /** @description Titles or identifiers of active or preparing chats that blocked an unforced removal. */
+            session_titles?: string[];
             /** @description Running background commands in this project that blocked an unforced removal. */
             background_processes?: components["schemas"]["ProjectBackgroundProcess"][];
+            /** @description Canonical digest of the enumerated in-flight dependents when failure_code is root_busy. */
+            dependents_digest?: string;
         };
         AgentContextInstruction: {
             /** @description Root-relative AGENTS.md path in runtime precedence order. */
@@ -15129,6 +15215,8 @@ export interface components {
             operations: components["schemas"]["SourceOperationStatus"][];
             next_cursor?: string;
         };
+        /** @enum {string} */
+        SourceCheckoutTarget: "project";
         /** @enum {string} */
         SourceEncoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16le-bom" | "utf-16be" | "utf-16be-bom";
         /**
@@ -15525,6 +15613,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative path. */
             path: string;
+            /** @description Source branch identity of the checkout this activity targets; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             kind: components["schemas"]["AgentActivityKind"];
         };
         /**
@@ -15559,6 +15649,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative path. */
             path: string;
+            /** @description Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             /**
              * Format: uuid
              * @description Editor document the text came from; omitted when no document served the read.
@@ -15607,6 +15699,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative target path. */
             path: string;
+            /** @description Source branch identity of the checkout this intent targets; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             /** @description Root-relative destination for move and copy. */
             to_path?: string;
             /** Format: uuid */
@@ -15629,6 +15723,8 @@ export interface components {
             root_id: string;
             /** @description Root-relative path. */
             path: string;
+            /** @description Source branch identity of the checkout this read came from; empty or omitted for the project folder trunk. */
+            branch_id?: string;
             /** Format: uuid */
             document_id?: string;
             /** Format: int64 */
@@ -17701,7 +17797,12 @@ export interface components {
          * @description Whether a message's complete body reached its recipient's model.
          * @enum {string}
          */
-        WorkerMessageReadState: "read" | "unread";
+        WorkerMessageReadState: "read" | "unread" | "blocked";
+        /**
+         * @description Why a message could not be shown whole to its recipient.
+         * @enum {string}
+         */
+        WorkerMessageBlockReason: "screened";
         /**
          * @description Derived workspace state for this worker.
          * @enum {string}
@@ -17723,24 +17824,12 @@ export interface components {
             worker: string;
             agent_type?: string;
             changed_paths?: string[];
-            clean_paths?: string[];
-            conflict_paths?: string[];
-            promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
-            /** @description Handles of results that must land before this one is clean. */
-            promote_after?: string[];
-            /** @description Handles of results this one must land before. */
-            blocked_by?: string[];
-            preview_stale?: boolean;
-            /** @description True when this result's changed files could not be read; overlaps with it are unknown and it is omitted from promote_sequence. */
-            files_unread?: boolean;
         };
         OverlayMergePlan: {
-            pending_count: number;
-            /** @description Result handles in landing order. */
-            promote_sequence?: string[];
+            /** @description Reason the pending results are unavailable. No counts or paths accompany it. */
+            unreadable?: string;
+            pending_count?: number;
             shared_paths?: components["schemas"]["OverlayMergeSharedPath"][];
-            /** @description True when one or more entries have unread files, so overlaps with them are unknown. */
-            overlaps_unknown?: boolean;
             entries?: components["schemas"]["OverlayMergePlanEntry"][];
         };
         /** @description Same-token input-price comparison, including cache-write premiums. May be negative; excludes unpriced cache tokens and is not a prediction of future savings. */
@@ -20548,14 +20637,15 @@ export interface components {
                 why?: string;
             }[];
         };
-        /** @description Pending results whose changes or handles could not be read for ordering. */
-        WorkerSiblingsUnread: {
-            /** @description Known result handles with incomplete information. */
-            results?: string[];
-            /** @description Number left unnamed, including results whose handles could not be read. */
-            omitted?: number;
-            /** @description True when the pending list itself was unavailable. No count is given. */
+        /** @description Pending results whose changes or handles could not be determined. */
+        WorkerUnknownOverlap: {
+            /** @description The pending results could not be listed. No count is available. */
             list_unread?: boolean;
+            workers?: string[];
+            /** @description Worker names in the full result that were left out of this summary. */
+            workers_omitted?: number;
+            /** @description Results without an available name or handle. */
+            unnamed_count?: number;
         };
     };
     responses: {
@@ -20715,6 +20805,8 @@ export interface components {
         RootId: string;
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
+        /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+        SourceCheckoutTargetQuery: components["schemas"]["SourceCheckoutTarget"];
         /**
          * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
          *     the session family of session_id. Resolution is strict: the read never
@@ -22471,7 +22563,8 @@ export interface operations {
         parameters: {
             query?: {
                 kind?: components["schemas"]["CheckpointKind"];
-                status?: components["schemas"]["CheckpointStatus"];
+                /** @description Only `pending` (or omitted) is accepted; terminal checkpoints are not listed on this endpoint. */
+                status?: "pending";
                 /** @description Include pending checkpoints across this session's worker family. */
                 include_children?: boolean;
             };
@@ -22951,6 +23044,33 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelProjectRemoval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ProjectId"];
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current or settled project removal outcome after cancellation */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRemovalResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
     };
@@ -23772,7 +23892,7 @@ export interface operations {
             query?: {
                 /** @description When true, cancel in-flight dependents then detach; otherwise bound work refuses the detach with root_busy. */
                 force?: boolean;
-                /** @description Optional canonical digest of the reviewed dependents from a prior root_busy response. When supplied with force=true, the detach proceeds only if the live dependents under admission still match this digest; otherwise the host returns 409 root_busy with the refreshed dependents before any cancellation. */
+                /** @description Canonical digest of the reviewed dependents from a prior root_busy response. Required when force=true and dependents are present; if omitted or stale under admission, the host returns 409 root_busy with the refreshed dependents before any cancellation. */
                 dependents_digest?: string;
             };
             header?: never;
@@ -24035,6 +24155,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Recorded file ID. Required for outside files. Use without path, root_id or workspace_key. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
@@ -24157,6 +24279,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
                 workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
@@ -24257,6 +24381,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -24348,6 +24474,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Root-relative path to move to Trash */
                 path: string;
                 /** @description Stable mutation identity; exact retries return the original result and conflicting reuse returns 409 idempotency_conflict. */
@@ -24706,6 +24834,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25220,6 +25350,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25536,6 +25668,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25647,6 +25781,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -25906,6 +26042,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Recorded file ID. Required for outside files. Use without path, root_id or workspace_key. */
                 file_id?: string;
                 /** @description Attached-root-relative path. Required when file_id is omitted. */
@@ -26026,6 +26164,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Repo-relative path (slash-separated) */
                 path: string;
                 /** @description Attached root that holds the path */
@@ -26089,6 +26229,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26179,6 +26321,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /** @description Attached root to browse; defaults to the primary root when omitted */
                 root_id?: components["parameters"]["SourceRootIdQuery"];
                 /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -26316,6 +26460,10 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26381,6 +26529,10 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26448,6 +26600,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -26539,6 +26693,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -27137,6 +27293,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 file_id: string;
                 limit?: number;
                 /** @description Opaque next_cursor from the preceding page. Omit for the newest page. */
@@ -27191,6 +27349,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -27274,6 +27434,8 @@ export interface operations {
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -27366,6 +27528,10 @@ export interface operations {
                 presentation: "current" | "document" | "version";
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
                 /**
                  * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
                  *     the session family of session_id. Resolution is strict: the read never
@@ -27432,6 +27598,10 @@ export interface operations {
             query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
             };
             header?: never;
             path: {
@@ -33242,7 +33412,12 @@ export interface operations {
     };
     invokeSessionCommand: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
+                worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
+                /** @description Explicit checkout selector for the project's attached roots (main checkout or plain folders), ignoring any session worktree binding */
+                checkout_target?: components["parameters"]["SourceCheckoutTargetQuery"];
+            };
             header?: never;
             path: {
                 id: string;
@@ -35311,6 +35486,8 @@ export type MessageChangeOp = components["schemas"]["MessageChangeOp"];
 export type AgentPool = components["schemas"]["AgentPool"];
 export type PoolSelection = components["schemas"]["PoolSelection"];
 export type CreateBlueprintRequest = components["schemas"]["CreateBlueprintRequest"];
+export type BlueprintTask = components["schemas"]["BlueprintTask"];
+export type BlueprintTasksError = components["schemas"]["BlueprintTasksError"];
 export type Blueprint = components["schemas"]["Blueprint"];
 export type BlueprintApproveRequest = components["schemas"]["BlueprintApproveRequest"];
 export type LaunchBlueprintRequest = components["schemas"]["LaunchBlueprintRequest"];
@@ -35668,7 +35845,6 @@ export type WorkerStateReason = components["schemas"]["WorkerStateReason"];
 export type WorkerResultDisposition = components["schemas"]["WorkerResultDisposition"];
 export type WorkerMergeStatus = components["schemas"]["WorkerMergeStatus"];
 export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathOutcome"];
-export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];
 export type WorkerPromoteHunkResolution = components["schemas"]["WorkerPromoteHunkResolution"];
@@ -35681,7 +35857,6 @@ export type OverlayRebaseOutcome = components["schemas"]["OverlayRebaseOutcome"]
 export type WorkerMergeResult = components["schemas"]["WorkerMergeResult"];
 export type WorkerSourceEvidence = components["schemas"]["WorkerSourceEvidence"];
 export type WorkerPromotePathStatus = components["schemas"]["WorkerPromotePathStatus"];
-export type WorkerPromoteJobPathStatus = components["schemas"]["WorkerPromoteJobPathStatus"];
 export type WorkerTask = components["schemas"]["WorkerTask"];
 export type WorkerMessageSenderRole = components["schemas"]["WorkerMessageSenderRole"];
 export type WorkerHistoryRound = components["schemas"]["WorkerHistoryRound"];
@@ -35768,22 +35943,24 @@ export type UpdateSessionRequest = components["schemas"]["UpdateSessionRequest"]
 export type NoticeCode = components["schemas"]["NoticeCode"];
 export type ActivityKind = components["schemas"]["ActivityKind"];
 export type ActivityStatus = components["schemas"]["ActivityStatus"];
+export type SourceWindowCoverage = components["schemas"]["SourceWindowCoverage"];
+export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason"];
+export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
+export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
+export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
 export type CommandActivityStep = components["schemas"]["CommandActivityStep"];
 export type CommandActivitySpan = components["schemas"]["CommandActivitySpan"];
 export type RedactionKind = components["schemas"]["RedactionKind"];
 export type RedactionSource = components["schemas"]["RedactionSource"];
 export type RedactedSpan = components["schemas"]["RedactedSpan"];
 export type HostSecretRedactionMeta = components["schemas"]["HostSecretRedactionMeta"];
-export type SourceWindowCoverage = components["schemas"]["SourceWindowCoverage"];
-export type SourceWindowGapReason = components["schemas"]["SourceWindowGapReason"];
-export type SourceWindowBoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
-export type SourceWindowBoundary = components["schemas"]["SourceWindowBoundary"];
-export type CommandFolderCoverage = components["schemas"]["CommandFolderCoverage"];
 export type ChatContentRow = components["schemas"]["ChatContentRow"];
 export type ChatContentReference = components["schemas"]["ChatContentReference"];
 export type CommandActivity = components["schemas"]["CommandActivity"];
 export type CommandProgramOutputLimit = components["schemas"]["CommandProgramOutputLimit"];
 export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOutputWindow"];
+export type CommandMessageRead = components["schemas"]["CommandMessageRead"];
+export type CommandMessageReads = components["schemas"]["CommandMessageReads"];
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
@@ -35962,6 +36139,9 @@ export type CommandExecutionOutput = components["schemas"]["CommandExecutionOutp
 export type CommandRevisionConflict = components["schemas"]["CommandRevisionConflict"];
 export type CommandExecutionTransportAttempt = components["schemas"]["CommandExecutionTransportAttempt"];
 export type CommandExecutionTransport = components["schemas"]["CommandExecutionTransport"];
+export type CommandRelationGap = components["schemas"]["CommandRelationGap"];
+export type CommandDatabaseStatement = components["schemas"]["CommandDatabaseStatement"];
+export type CommandDatabaseReads = components["schemas"]["CommandDatabaseReads"];
 export type CommandExecutionReceipt = components["schemas"]["CommandExecutionReceipt"];
 export type InvocationProgramNodeState = components["schemas"]["InvocationProgramNodeState"];
 export type CommandProgramNode = components["schemas"]["CommandProgramNode"];
@@ -36045,6 +36225,7 @@ export type SourceHistoryMutationResponse = components["schemas"]["SourceHistory
 export type SourceOperationResult = components["schemas"]["SourceOperationResult"];
 export type SourceOperationStatus = components["schemas"]["SourceOperationStatus"];
 export type SourceOperationList = components["schemas"]["SourceOperationList"];
+export type SourceCheckoutTarget = components["schemas"]["SourceCheckoutTarget"];
 export type SourceEncoding = components["schemas"]["SourceEncoding"];
 export type SourceVersionState = components["schemas"]["SourceVersionState"];
 export type SourceContentAvailability = components["schemas"]["SourceContentAvailability"];
@@ -36241,6 +36422,7 @@ export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
 export type WorkerRoundStartedBy = components["schemas"]["WorkerRoundStartedBy"];
 export type WorkerReplyState = components["schemas"]["WorkerReplyState"];
 export type WorkerMessageReadState = components["schemas"]["WorkerMessageReadState"];
+export type WorkerMessageBlockReason = components["schemas"]["WorkerMessageBlockReason"];
 export type WorkerRosterWorkspaceState = components["schemas"]["WorkerRosterWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
@@ -36553,4 +36735,4 @@ export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatc
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
 export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
 export type SummarizePack = components["schemas"]["SummarizePack"];
-export type WorkerSiblingsUnread = components["schemas"]["WorkerSiblingsUnread"];
+export type WorkerUnknownOverlap = components["schemas"]["WorkerUnknownOverlap"];

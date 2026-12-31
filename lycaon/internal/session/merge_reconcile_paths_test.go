@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -42,15 +43,43 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	mgr.Promotion.SetMergeReconcilePaths("sess-1", []string{"src/main.go"})
-	boundary.SetMergeReconcileAllowlister(mgr.Promotion)
+	mgr.Promotion.SetMergeReconcilePaths("sess-1", "job", []sandbox.ReconcilePath{{Root: root, Rel: "src/main.go"}})
+	task := &api.WorkerTask{ID: "job", ParentSessionID: "sess-1", MergeStatus: api.WorkerMergeStatusPending, ResultDisposition: api.WorkerResultOpen, WorkerRecordID: "writer"}
+	var readErr error
+	boundary.SetMergeReconcileAllowlister(promotionstate.ConflictWrites{Previews: mgr.Promotion, ReadTask: func(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+		return task, id == task.ID, readErr
+	}})
 
 	ctx := sandbox.WithSessionID(context.Background(), "sess-1")
-	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err != nil {
-		t.Fatalf("expected reconcile write allowed: %v", err)
+	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusRebasing, api.WorkerMergeStatusPending} {
+		task.MergeStatus = status
+		if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err != nil {
+			t.Fatalf("conflict of a %s result refused a write: %v", status, err)
+		}
+	}
+	if err := boundary.AssertWriteScope(ctx, t.TempDir(), "src/main.go", "coordinator"); err == nil {
+		t.Fatal("conflict allowed a write in another root")
+	}
+	pinned := sandbox.WithTurnWritePin(ctx, sandbox.TurnWritePin{RootPath: root, Globs: []string{"tests/**"}})
+	if err := boundary.AssertWriteScope(pinned, root, "src/main.go", "coordinator"); err == nil {
+		t.Fatal("conflict allowed a write outside the turn pin")
 	}
 	if err := boundary.AssertWriteScope(ctx, root, "src/other.go", "coordinator"); err == nil {
 		t.Fatal("expected write outside reconcile set to fail")
+	}
+	readErr = errors.New("result lookup failed")
+	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); !errors.Is(err, readErr) {
+		t.Fatalf("unreadable result returned %v", err)
+	}
+	readErr = nil
+	task.ResultDisposition = api.WorkerResultShelved
+	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err == nil {
+		t.Fatal("a shelved result allowed a write")
+	}
+	task.ResultDisposition = api.WorkerResultOpen
+	task.MergeStatus = api.WorkerMergeStatusMerged
+	if err := boundary.AssertWriteScope(ctx, root, "src/main.go", "coordinator"); err == nil {
+		t.Fatal("a landed result allowed a write")
 	}
 }
 
@@ -60,7 +89,7 @@ func TestMergeReconcilePathsNotRegisteredForInvestigateProductWrite(t *testing.T
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(filepath.Dir(src), 0o755))
 
 	mgr := session.NewHost(storetest.New(t, testdbseed.DefaultProjectID), session.Models{Client: nil, Provider: nil, Limits: settings.SessionLimits{}, Cost: nil}, nil)
-	if mgr.Promotion.Allowed("sess-investigate", "src/foo.go") {
+	if len(mgr.Promotion.Conflicts("sess-investigate", root, "src/foo.go")) != 0 {
 		t.Fatal("investigate product path must not be reconcile-allowed without SetMergeReconcilePaths")
 	}
 }
@@ -353,10 +382,24 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 	}
 	got := session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, task)
 	if got != api.WorkerSummaryStatusOpen {
-		t.Fatalf("eligible status = %q want open", got)
+		t.Fatalf("eligible complete status on changed branch = %q, want open", got)
 	}
-	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, task)
-	if got != api.WorkerSummaryStatusOpen {
-		t.Fatalf("unmet status = %q want partial", got)
+	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusPartial, task)
+	if got != api.WorkerSummaryStatusPartial {
+		t.Fatalf("partial status on changed branch = %q, want partial preserved", got)
+	}
+	// Once the branch has no unpromoted changes, complete remains complete.
+	cleanOverlay := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-clean")
+	testutil.FailErr(t, "MkdirAll clean overlay", os.MkdirAll(cleanOverlay, 0o755))
+	testbaseline.RecordBranch(t, "root", primary, cleanOverlay)
+	cleanTask := &api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
+		WorkerFolders:         testbaseline.Folders(t, cleanOverlay),
+		Scope:                 &scope,
+		WorkspaceBaselinePath: baseline,
+	}
+	got = session.ResolveWorkerSummaryStatus(t.Context(), api.WorkerSummaryStatusComplete, cleanTask)
+	if got != api.WorkerSummaryStatusComplete {
+		t.Fatalf("complete status on resolved branch = %q, want complete", got)
 	}
 }

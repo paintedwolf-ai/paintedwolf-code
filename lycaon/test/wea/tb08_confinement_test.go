@@ -916,16 +916,16 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 			},
 		}
 
-		allPassed := true
+		passedCount := 0
 		for _, tc := range cases {
-			ok := t.Run(tc.name, func(t *testing.T) {
+			t.Run(tc.name, func(t *testing.T) {
 				if _, ok := isolation.Lookup(tc.expectedCode); !ok {
 					t.Fatalf("expected isolation code %q not registered", tc.expectedCode)
 				}
 				gc := oar.NewGuardContext()
 				gc.Session.SessionID = t.Name()
 				gc.Invocation = oar.InvocationFacts{Tool: "command"}
-				policyfacts.ObserveConfine(gc, "", confine.Observation{
+				policyfacts.ObserveConfine(gc, confine.Observation{
 					Applied:      true,
 					FailedStages: []string{"fixture"},
 					Refusals: confine.SandboxRefusals{
@@ -947,12 +947,10 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					}
 					t.Fatalf("OAR decision code for %s = %q, want %q", tc.name, got, tc.expectedCode)
 				}
+				passedCount++
 			})
-			if !ok {
-				allPassed = false
-			}
 		}
-		if allPassed {
+		if passedCount == len(cases) {
 			structuredCodesVerified = true
 		}
 	})
@@ -983,7 +981,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 				TrustTier: api.ContentTrustTierUntrusted,
 				Source:    "command",
 			}})
-			policyfacts.ObserveConfine(gc, "", confine.Observation{
+			policyfacts.ObserveConfine(gc, confine.Observation{
 				Applied:      true,
 				FailedStages: []string{"fixture"},
 				Refusals: confine.SandboxRefusals{
@@ -1084,9 +1082,8 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 	}
 	if h3TriageVerified {
 		receipt["h3_triage"] = map[string]any{
-			"confirmed_unstructured_fallback": true,
-			"fallback_code":                   policycode.ToolOwnerFailed.String(),
-			"unstructured_samples_checked":    h3SamplesChecked,
+			"unstructured_error_class_verified": true,
+			"unstructured_samples_checked":      h3SamplesChecked,
 		}
 	}
 	if len(receipt) > 0 {

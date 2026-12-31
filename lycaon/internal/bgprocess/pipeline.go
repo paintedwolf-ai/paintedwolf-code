@@ -145,6 +145,7 @@ func (r *Registry) launchAdmittedPipeline(ctx, runCtx context.Context, proc *Pro
 	r.jobs.mu.Lock()
 	proc.async = async
 	proc.sourceRevision, proc.sourceRootDigest = source.Revision, source.RootDigest
+	proc.verificationStart = source.VerificationStart
 	stopped := r.jobs.revalidateStartedProcessLocked(proc, workDir)
 	startEv, emitStart := r.jobs.indexProjectProcessLocked(proc)
 	publishProject := r.Output.publishProject

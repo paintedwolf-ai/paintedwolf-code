@@ -14,14 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Settler evaluates and durably settles objective-bound command and verify
-// programs through a single idempotent publisher.
+// Settler evaluates and durably settles objective-bound programs through a
+// single idempotent publisher.
 type Settler struct {
 	Recorder      *invocation.SQLRecorder
 	ProgressStore progress.Store
@@ -33,16 +32,26 @@ type TerminalOutcome struct {
 	ProgramID           string
 	State               string
 	Status              int
-	Stdout              string
 	StdoutRef           string
 	StderrRef           string
 	DetailRef           string
-	Truncated           bool
 	HasAdmittedActivity bool
 	CompletedEffects    int
 	UncertainEffects    int
 	NonzeroCount        int
 	RefusalCode         string
+	Check               CheckRun
+}
+
+// CheckRun is how the check that answers the objective ran.
+type CheckRun struct {
+	// Text is the checked command text, stated in the source unit SourceUnitID
+	// whose whole text is UnitText.
+	Text, SourceUnitID, UnitText string
+	Status                       int
+	Verdict                      string
+	// Suite read the check's output when it is the declared test runner's.
+	Suite *SuiteStream
 }
 
 var settlementSecretMatcher = sync.OnceValues(secretmatch.BuildMatcher)
@@ -82,7 +91,6 @@ func PreSpawnRefusalOccurrenceKey(toolCallID string) string {
 func (s Settler) RecordPreSpawnRefusal(
 	ctx context.Context,
 	binding invocation.ProgramObjectiveBinding,
-	source string,
 	tc tools.ToolContext,
 	refusalCode string,
 ) error {
@@ -118,12 +126,7 @@ func (s Settler) RecordPreSpawnRefusal(
 		if err != nil {
 			return err
 		}
-		for _, row := range applied.Snapshot.Rows {
-			if row.ID == binding.Objective.ItemID && row.Verification != nil {
-				decisionStatus = row.Verification.Decision.Status
-				break
-			}
-		}
+		decisionStatus = attemptDecisionStatus(applied.Snapshot.Rows, binding.Objective.ItemID, obs.ReceiptID)
 	}
 	if bindings := s.Recorder.VerificationBindings(); bindings != nil {
 		_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
@@ -142,7 +145,7 @@ func (s Settler) RecordPreSpawnRefusal(
 			SourceRootDigest:     rootDigest,
 			Subject:              ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity),
 			RefusalCode:          refusalCode,
-			DisplayName:          ScreenDisplayText(settleCtx, source),
+			DisplayName:          binding.DisplayName,
 			SettledAt:            time.Now().UTC(),
 		})
 		return err
@@ -166,7 +169,6 @@ func (s Settler) RecordBinding(ctx context.Context, binding *invocation.ProgramO
 func (s Settler) RecordToolReject(
 	ctx context.Context,
 	binding *invocation.ProgramObjectiveBinding,
-	source string,
 	tc tools.ToolContext,
 	err error,
 ) error {
@@ -174,7 +176,7 @@ func (s Settler) RecordToolReject(
 		return err
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		if refErr := s.RecordPreSpawnRefusal(ctx, *binding, source, tc, reject.Code.String()); refErr != nil {
+		if refErr := s.RecordPreSpawnRefusal(ctx, *binding, tc, reject.Code.String()); refErr != nil {
 			return errors.Join(err, refErr)
 		}
 	}
@@ -187,26 +189,25 @@ func (s Settler) RecordToolReject(
 func (s Settler) SettleProgram(
 	ctx context.Context,
 	binding *invocation.ProgramObjectiveBinding,
-	source string,
 	tc tools.ToolContext,
 	outcome TerminalOutcome,
-) error {
+) (api.VerificationDecision, error) {
 	if outcome.ProgramID == "" {
-		return nil
+		return "", nil
 	}
 	settleCtx := context.WithoutCancel(ctx)
 	bindings := s.Recorder.VerificationBindings()
 	if binding == nil && bindings != nil {
 		loaded, ok, err := bindings.ReadProgramObjective(settleCtx, tc.Identity.SessionID, outcome.ProgramID)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if ok {
 			binding = &loaded
 		}
 	}
 	if binding == nil {
-		return nil
+		return "", nil
 	}
 	if outcome.RefusalCode != "" && outcome.CompletedEffects == 0 {
 		var hasExecutedChild bool
@@ -214,13 +215,13 @@ func (s Settler) SettleProgram(
 			var err error
 			hasExecutedChild, err = bindings.HasProgramExecutions(settleCtx, outcome.ProgramID)
 			if err != nil {
-				return err
+				return "", err
 			}
 		} else {
 			hasExecutedChild = outcome.UncertainEffects > 0
 		}
 		if !hasExecutedChild {
-			return s.RecordPreSpawnRefusal(settleCtx, *binding, source, tc, outcome.RefusalCode)
+			return "", s.RecordPreSpawnRefusal(settleCtx, *binding, tc, outcome.RefusalCode)
 		}
 	}
 	var sourceRun *tools.SourceRunCapture
@@ -234,9 +235,8 @@ func (s Settler) SettleProgram(
 	if sourceRun != nil {
 		rev, rootDigest = sourceRun.SourceRevision, sourceRun.SourceRootDigest
 	}
-	exitCode := outcome.Status
+	exitCode := outcome.Check.Status
 	observedVerdict := settlementObservedVerdict(sourceRun, outcome)
-	screenedDisplay := ScreenDisplayText(settleCtx, source)
 	screenedSubject := ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity)
 
 	// Related runs NEVER certify the objective.
@@ -259,35 +259,35 @@ func (s Settler) SettleProgram(
 				Subject:              screenedSubject,
 				DetailRef:            detailRef,
 				RefusalCode:          outcome.RefusalCode,
-				DisplayName:          screenedDisplay,
+				DisplayName:          binding.DisplayName,
 				SettledAt:            time.Now().UTC(),
 			})
-			return err
+			return "", err
 		}
-		return nil
+		return "", nil
 	}
 
-	settlement, err := s.evaluateExact(settleCtx, *binding, source, tc, outcome, sourceRun, occID, detailRef, rev, rootDigest, observedVerdict, screenedDisplay, screenedSubject, exitCode)
+	settlement, err := s.evaluateExact(settleCtx, *binding, tc, outcome, sourceRun, occID, detailRef, rev, rootDigest, observedVerdict, screenedSubject, exitCode)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if bindings != nil {
-		_, err := bindings.RecordVerificationSettlement(settleCtx, settlement)
-		return err
+		if _, err := bindings.RecordVerificationSettlement(settleCtx, settlement); err != nil {
+			return "", err
+		}
 	}
-	return nil
+	return settlement.ObjectiveDecision, nil
 }
 
 func (s Settler) evaluateExact(
 	ctx context.Context,
 	binding invocation.ProgramObjectiveBinding,
-	source string,
 	tc tools.ToolContext,
 	outcome TerminalOutcome,
 	sourceRun *tools.SourceRunCapture,
 	occID, detailRef, rev, rootDigest string,
 	observedVerdict api.VerificationObservedVerdict,
-	screenedDisplay, screenedSubject string,
+	screenedSubject string,
 	exitCode int,
 ) (invocation.VerificationSettlement, error) {
 	o := binding.Objective
@@ -308,7 +308,7 @@ func (s Settler) evaluateExact(
 		Subject:              screenedSubject,
 		DetailRef:            detailRef,
 		RefusalCode:          outcome.RefusalCode,
-		DisplayName:          screenedDisplay,
+		DisplayName:          binding.DisplayName,
 		SettledAt:            time.Now().UTC(),
 	}
 
@@ -320,7 +320,7 @@ func (s Settler) evaluateExact(
 			}
 			return settlement, nil
 		}
-		if sourceRun.Verdict == api.SourceVerdictUnverifiable {
+		if observedVerdict == api.VerificationObservedVerdictUnverifiable {
 			return settlement, nil
 		}
 	}
@@ -329,7 +329,7 @@ func (s Settler) evaluateExact(
 		return settlement, nil
 	}
 	receipts := s.Recorder.VerificationReceipts()
-	childID, err := receipts.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker)
+	childID, err := receipts.MatchingChild(ctx, o.SessionID, outcome.ProgramID, outcome.Check.SourceUnitID, outcome.Check.UnitText, o.Predicate.Checker)
 	if err != nil {
 		if errors.Is(err, invocation.ErrVerificationChildNotFound) || errors.Is(err, invocation.ErrVerificationChildAmbiguous) {
 			return settlement, nil
@@ -361,9 +361,8 @@ func (s Settler) evaluateExact(
 	if o.Predicate.Kind == "suite" {
 		obs.Method = "test_suite"
 		obs.Observed = ""
-		single, scopeErr := receipts.SingleChild(ctx, o.SessionID, outcome.ProgramID)
-		if scopeErr == nil && single == childID && !outcome.Truncated && textfile.StringSHA256(source) == o.Predicate.Checker && GoJSONChecker(source) {
-			obs.Count, obs.Observed, obs.Skipped = GoSuiteObservation(outcome.Stdout, o.Predicate.Selector)
+		if outcome.Check.Suite != nil {
+			obs.Count, obs.Observed, obs.Skipped = outcome.Check.Suite.Observation()
 		}
 	}
 
@@ -393,33 +392,36 @@ func (s Settler) evaluateExact(
 	if applyErr != nil {
 		return settlement, applyErr
 	}
-	for _, row := range applied.Snapshot.Rows {
-		if row.ID == o.ItemID && row.Verification != nil {
-			settlement.ObjectiveDecision = row.Verification.Decision.Status
-			break
-		}
-	}
+	settlement.ObjectiveDecision = attemptDecisionStatus(applied.Snapshot.Rows, o.ItemID, obs.ReceiptID)
 	return settlement, nil
 }
 
-func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome TerminalOutcome) api.VerificationObservedVerdict {
-	if sourceRun != nil {
-		switch sourceRun.Verdict {
-		case api.SourceVerdictPassed:
-			return api.VerificationObservedVerdictPassed
-		case api.SourceVerdictFailed:
-			return api.VerificationObservedVerdictFailed
-		case api.SourceVerdictUnverifiable:
-			return api.VerificationObservedVerdictUnverifiable
+// attemptDecisionStatus returns the objective decision only when it was recorded
+// for this attempt's receipt, avoiding copying an earlier attempt's status.
+func attemptDecisionStatus(rows []progress.Row, itemID, receiptID string) api.VerificationDecision {
+	if receiptID == "" {
+		return ""
+	}
+	for _, row := range rows {
+		if row.ID == itemID && row.Verification != nil && row.Verification.Decision.ReceiptID == receiptID {
+			return row.Verification.Decision.Status
 		}
 	}
-	if outcome.RefusalCode != "" || outcome.State == "interrupted" || outcome.State == "rejected" {
-		return api.VerificationObservedVerdictUnverifiable
-	}
-	if outcome.Status == 0 && outcome.NonzeroCount == 0 {
+	return ""
+}
+
+// settlementObservedVerdict is the check's own verdict. A run whose source is
+// unknown, or that the host ended, observed no verdict but a failure.
+func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome TerminalOutcome) api.VerificationObservedVerdict {
+	unverifiable := outcome.RefusalCode != "" || outcome.State == "interrupted" || outcome.State == "rejected" ||
+		sourceRun != nil && sourceRun.Verdict == api.SourceVerdictUnverifiable
+	switch {
+	case outcome.Check.Verdict == api.SourceVerdictFailed && (sourceRun == nil || sourceRun.Verdict == api.SourceVerdictFailed):
+		return api.VerificationObservedVerdictFailed
+	case outcome.Check.Verdict == api.SourceVerdictPassed && !unverifiable:
 		return api.VerificationObservedVerdictPassed
 	}
-	return api.VerificationObservedVerdictFailed
+	return api.VerificationObservedVerdictUnverifiable
 }
 
 func usableDetailRef(outcome TerminalOutcome) string {

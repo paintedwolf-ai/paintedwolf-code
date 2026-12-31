@@ -135,7 +135,72 @@ describe("secret card ladders", () => {
     expect(groups).toContain("Allow and stop asking");
   });
 
-  it("keeps Send redacted in the face slot when rewrite is unavailable", () => {
+  it("shows Send redacted as a disabled alternative in a valid host plan when rewrite is unavailable", () => {
+    const onToolApproval = vi.fn();
+    const note =
+      "Redaction is not offered here: replacing the value would run a command neither you nor the model wrote.";
+    const view = render(() => (
+      <ApprovalCard
+        checkpoint={{
+          checkpointId: "secret-unrewritable-valid-1",
+          sessionId: "session-1",
+          kind: "tool_approval",
+          status: "pending",
+          tool_approval: toolApprovalFixture({
+            tool: "command",
+            stage: "pre_send",
+            subject: {
+              kind: "secret",
+              title: "Credential detected before sending this command",
+              targets: [{ kind: "secret", label: "HTTP Basic Authorization Header" }],
+            },
+            presentation: {
+              action: "Send command",
+              gate: "secret_outbound",
+              impact: "This action would expose a credential outside protected secret storage.",
+              option_note: note,
+            },
+            recommendedOptionId: "send_unchanged",
+            options: [
+              approvalOptionFixture({
+                id: "send_redacted",
+                kind: "redacted",
+                rung: "redacted",
+                title: "Send redacted",
+                decision_action: "redact",
+                disabled: true,
+              }),
+              approvalOptionFixture({
+                id: "send_unchanged",
+                rung: "unchanged",
+                title: "Send unchanged",
+              }),
+            ],
+          }),
+        }}
+        resolving={false}
+        onToolApproval={onToolApproval}
+        onContentApply={() => {}}
+      />
+    ));
+    const primary = view.getByTestId("approval-approve-primary") as HTMLButtonElement;
+    expect(primary.textContent).toContain("Send unchanged");
+    expect(primary.disabled).toBe(false);
+
+    fireEvent.click(view.getByTestId("approval-grant-face"));
+    flush();
+    const menu = screen.getByTestId("approval-grant-menu");
+    const redactedItem = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (el) => (el.textContent ?? "").includes("Send redacted"),
+    );
+    expect(redactedItem).toBeDefined();
+    expect(redactedItem?.disabled).toBe(true);
+    fireEvent.click(redactedItem!);
+    flush();
+    expect(onToolApproval).not.toHaveBeenCalled();
+  });
+
+  it("handles a malformed plan that recommends a disabled redacted option without sending", () => {
     const onToolApproval = vi.fn();
     const note =
       "Redaction is not offered here: replacing the value would run a command neither you nor the model wrote.";

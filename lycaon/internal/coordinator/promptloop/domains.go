@@ -86,7 +86,7 @@ type ContextSurfaceDeps struct {
 	BatchSnapshot func(sessionID, leaseID string) (int, await.BatchClaims)
 	ObservePrompt func(ctx context.Context, sessionID string) func(inject.CoordinatorTurnFrame) error
 	// CommitTurnContext advances delivered findings and messages after a successful response.
-	CommitTurnContext  func(context.Context, string, string) error
+	CommitTurnContext  func(ctx context.Context, sessionID, responseID string, delivered []api.Message) error
 	PrepareAgentPolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error)
 	ToolProcedures     func(ctx context.Context, sess *api.Session, reader prompts.Reader) (string, error)
 	// ToolProcedureInputs lists which of tools participate in the reader's procedures.
@@ -213,9 +213,10 @@ type NudgesDeps struct {
 	WorkerJob             func(ctx context.Context, workerJobID string) (*api.WorkerTask, bool)
 	// WorkerRounds bounds tool-less worker responses and sets round notice thresholds.
 	WorkerRounds spawn.RoundPolicy
-	// WorkerRoundConsumption tells the worker's coordinator its round crossed a
-	// consumption threshold at modelCalls.
-	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int)
+	// WorkerRoundConsumption tells the worker's coordinator, once per round and
+	// threshold, that the round reached threshold and stands at modelCalls. An
+	// error means that it was not told.
+	WorkerRoundConsumption func(ctx context.Context, sess *api.Session, workerJobID string, modelCalls int, threshold int64) error
 }
 
 type ControlDeps struct {

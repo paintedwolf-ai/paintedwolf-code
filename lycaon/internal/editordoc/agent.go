@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	storedb "github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -57,6 +58,11 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 	if err != nil {
 		return nil, false, err
 	}
+	return s.OpenProjectText(ctx, p, rootID, path)
+}
+
+// OpenProjectText reads editable text in an already resolved checkout.
+func (s *Service) OpenProjectText(ctx context.Context, p *project.Project, rootID, path string) (*Document, bool, error) {
 	snapshot, err := s.ResolveSourceSnapshot(ctx, p, projectsource.SourceReadRequest{Path: path, RootID: rootID}, AdmitEditable)
 	if errors.Is(err, projectsource.ErrSourceNotFound) || errors.Is(err, projectsource.ErrSourceBinary) || errors.Is(err, projectsource.ErrSourceUnsupportedEncoding) || errors.Is(err, projectsource.ErrSourceWriteTooLarge) || errors.Is(err, ErrReadOnly) {
 		return nil, false, nil
@@ -69,6 +75,24 @@ func (s *Service) OpenText(ctx context.Context, projectID string, branch sourceb
 		return nil, false, nil
 	}
 	return d, true, nil
+}
+
+// UnsavedText returns the document at path while its draft differs from the
+// file. It only reads, inside ctx's statement snapshot when one is active, so
+// a document without unsaved edits is left to the file itself.
+func (s *Service) UnsavedText(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (*Document, bool, error) {
+	if s == nil || s.store == nil {
+		return nil, false, nil
+	}
+	p, err := s.projectBranch(ctx, projectID, branch)
+	if err != nil {
+		return nil, false, err
+	}
+	d, err := s.store.getUnsaved(ctx, p.ID, p.BranchForRoot(rootID), rootID, path)
+	if errors.Is(err, ErrNotFound) {
+		return nil, false, nil
+	}
+	return d, err == nil, err
 }
 
 // DirtyRootDraft is a bounded root-scoped projection of one dirty editor buffer.

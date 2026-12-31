@@ -94,13 +94,13 @@ func TestCheckpointMultiRootSamePathDifferentContentsAndCoverage(t *testing.T) {
 	}
 	op := &sourcerewind.Operation{}
 	// Both folders still match their captured pre-images: coverage passes.
-	if err := CheckCoverage(t.Context(), store.references, proj, "session", []string{"anchor"}, op); err != nil {
+	if err := CheckCoverage(t.Context(), store.stateRoot, store.references, proj, "session", []string{"anchor"}, op); err != nil {
 		t.Fatalf("unchanged multi-root coverage failed: %v", err)
 	}
 
 	// Mutating only root-b must block rewind with root-b/shared.txt, not root-a.
 	writeProjectFile(t, dirB, "shared.txt", "mutated-root-b")
-	err = CheckCoverage(t.Context(), store.references, proj, "session", []string{"anchor"}, op)
+	err = CheckCoverage(t.Context(), store.stateRoot, store.references, proj, "session", []string{"anchor"}, op)
 	var blocked *sourceledger.RewindBlockedError
 	if !errors.As(err, &blocked) {
 		t.Fatalf("expected RewindBlockedError, got %v", err)
@@ -173,8 +173,8 @@ func TestCheckpointTwoFailedWritesInARowRetriesIncompleteMarkOnNextCapture(t *te
 
 	manifest, err := store.Load(t.Context(), "session", "anchor")
 	testutil.FailErr(t, "load after double failure", err)
-	if manifest.Truncated {
-		t.Fatal("manifest unexpectedly marked truncated while writes were failing")
+	if !manifest.Truncated {
+		t.Fatal("manifest must stay marked truncated via durable fallback while reference writes are failing")
 	}
 
 	// Next capture retries MarkTruncated (now succeeding) and refuses to capture second.go.
@@ -242,5 +242,68 @@ func TestCheckpointTwoFailedWritesThenNewCheckpointMarksOldIncomplete(t *testing
 	}
 	if _, ok := newManifest.Paths["second.go"]; !ok {
 		t.Fatalf("new checkpoint did not capture second.go: %+v", newManifest.Paths)
+	}
+}
+
+func TestCheckpointIncompleteMarkSurvivesRestartAfterWriteFailure(t *testing.T) {
+	t.Parallel()
+	baseStore, folder := newTestCheckpointStore(t)
+	// The project names its root through a link, so its path and its folder differ.
+	dir := filepath.Join(t.TempDir(), "link")
+	testutil.FailErr(t, "link project", os.Symlink(folder, dir))
+	refs := &failNPutRefs{References: baseStore.references}
+	store := New(baseStore.stateRoot, dir, refs)
+
+	writeProjectFile(t, dir, "first.go", "one")
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+
+	// Both CapturePreImage AND its MarkTruncated fallback fail against the DB reference store.
+	refs.remainingFails = 2
+	capture.RecordPath(t.Context(), store, "session", "", "first.go")
+
+	// Simulate a process restart: a fresh Store with no in-memory Capture state loads the anchor.
+	restartedStore := New(baseStore.stateRoot, dir, baseStore.references)
+	manifest, err := restartedStore.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load after restart", err)
+	if !manifest.Truncated {
+		t.Fatal("incomplete checkpoint lost its truncated mark across restart")
+	}
+
+	// Rewind coverage check after restart must refuse with capture_incomplete.
+	proj := &project.Project{Roots: []project.Root{{ID: "root-a", Path: dir}}}
+	covErr := CheckCoverage(t.Context(), baseStore.stateRoot, baseStore.references, proj, "session", []string{"anchor"}, &sourcerewind.Operation{})
+	var blocked *sourceledger.RewindBlockedError
+	if !errors.As(covErr, &blocked) {
+		t.Fatalf("expected RewindBlockedError after restart, got %v", covErr)
+	}
+	if len(blocked.Issues) != 1 || blocked.Issues[0].Code != "capture_incomplete" {
+		t.Fatalf("issues = %+v, want capture_incomplete", blocked.Issues)
+	}
+
+	// MarkTruncated on a missing anchor must NOT write a truncated marker on disk.
+	if err := restartedStore.MarkTruncated(t.Context(), "session", "missing-anchor"); !errors.Is(err, checkpointrefs.ErrMissing) {
+		t.Fatalf("MarkTruncated(missing) = %v, want ErrMissing", err)
+	}
+	if restartedStore.hasTruncatedMarker("session", "missing-anchor") {
+		t.Fatal("MarkTruncated wrote a truncated marker for ErrMissing")
+	}
+}
+
+func TestCheckpointIncompleteMarkSurvivesRestartWhenContextCanceled(t *testing.T) {
+	t.Parallel()
+	store, dir := newTestCheckpointStore(t)
+	var capture Capture
+	testutil.FailErr(t, "open anchor", capture.Open(t.Context(), store, "session", "anchor"))
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	capture.MarkIncomplete(canceled, store, "session")
+
+	restartedStore := New(store.stateRoot, dir, store.references)
+	manifest, err := restartedStore.Load(t.Context(), "session", "anchor")
+	testutil.FailErr(t, "load after canceled mark and restart", err)
+	if !manifest.Truncated {
+		t.Fatal("incomplete checkpoint lost its truncated mark after canceled context and restart")
 	}
 }

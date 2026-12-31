@@ -1,11 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -358,15 +360,25 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 			"worker": "fixer", "instructions": "now add v2",
 		})
 	}()
-
+	// promote_overlay already holds the lock, so only instruct_worker can stand in lockWorker.
+	testutil.WaitFor(t, "instruct_worker waits for the worker lock or passes it", func() bool {
+		select {
+		case <-instructDone:
+			return true
+		default:
+		}
+		stacks := make([]byte, 1<<20)
+		stacks = stacks[:runtime.Stack(stacks, true)]
+		return bytes.Contains(stacks, []byte("workerops.(*Service).lockWorker"))
+	})
 	select {
 	case <-instructDone:
 		t.Fatal("instruct_worker bypassed in-flight promote_overlay lock")
 	default:
 	}
 	close(exitRefresh)
-	<-promoteDone
-	<-instructDone
+	testutil.AwaitClosed(t, "promote_overlay finished", promoteDone)
+	testutil.AwaitClosed(t, "instruct_worker finished", instructDone)
 	testutil.FailErr(t, "promote r1", promoteErr)
 	testutil.FailErr(t, "instruct r2", instructErr)
 
@@ -681,9 +693,11 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	sibJob := e.claimAndBranch(t, sibEff.Dispatch.WorkerID, "child-sibling")
 
 	// Suspend askJob on a blocking question: round stays unsettled, zero terminal results fabricated.
-	testutil.FailErr(t, "put decision", e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
+	if _, putErr := e.decisions.Put(t.Context(), api.WorkerDecisionRequest{
 		ChildSessionID: "child-asker", WorkerID: askJob.ID, Question: "UTF-8 or Latin-1?",
-	}))
+	}); putErr != nil {
+		testutil.FailErr(t, "put decision", putErr)
+	}
 	won, err := e.queue.Complete(t.Context(), askJob, api.WorkerResult{Status: "needs_decision", Summary: "Waiting for decision"})
 	testutil.FailErr(t, "suspend askJob", err)
 	if !won {

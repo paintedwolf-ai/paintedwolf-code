@@ -187,17 +187,24 @@ func TestHostTurnsDoNotWarm(t *testing.T) {
 
 	_, err = mgr.Submissions.LoopWake(ctx, sess.ID)
 	testutil.FailErr(t, "prompt", err)
+	mgr.Runner.Curation.Wait(t.Context())
 	if len(warmer.declaredURLsSeen()) != 0 {
 		t.Fatalf("host turn warmed declared URLs: %v", warmer.declaredURLsSeen())
 	}
 	msgs, err := mgr.Runner.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "messages", err)
+	foundWake := false
 	for _, msg := range msgs {
+		if msg.Kind == api.MessageKindIndexWarming {
+			t.Fatalf("host turn persisted unexpected index warming row: %+v", msg)
+		}
 		if msg.Kind == api.MessageKindHostLoopWake && msg.Origin == api.MessageOriginHost && msg.HostSignalID == anchor.LoopWake.String() {
-			return
+			foundWake = true
 		}
 	}
-	t.Fatal("host loop wake was not persisted with structured identity")
+	if !foundWake {
+		t.Fatal("host loop wake was not persisted with structured identity")
+	}
 }
 
 func TestHostLoopWakeTextFromUserRemainsUserIntent(t *testing.T) {
@@ -344,7 +351,7 @@ func TestNavigationParsesWorktreeAbsolutePathsWithoutFilesystemValidation(t *tes
 
 func TestTerminalRefusalsRetainPathsWithoutRecoverableGrants(t *testing.T) {
 	gc := &oar.GuardContext{}
-	policyfacts.ObserveConfine(gc, "", confine.Observation{Applied: true, FailedStages: []string{"tool"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
+	policyfacts.ObserveConfine(gc, confine.Observation{Applied: true, FailedStages: []string{"tool"}, Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{
 		{Operation: "file-read-data", Target: "/state/store.db", Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone},
 		{Operation: "file-write-data", Target: "/state/approvals.yaml", Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone},
 	}}})

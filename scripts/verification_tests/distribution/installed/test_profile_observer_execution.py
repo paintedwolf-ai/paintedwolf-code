@@ -144,9 +144,11 @@ class ProfileObserverTests(unittest.TestCase):
         self.writer = sqlite3.connect(self.path)
         self.addCleanup(self.writer.close)
         self.writer.execute('PRAGMA journal_mode=WAL')
-        source = Path(__file__).resolve().parents[4] / 'lycaon/internal/db/schema.sql'
+        repo_root = Path(__file__).resolve().parents[4]
+        source = repo_root / 'lycaon/internal/db/schema.sql'
+        schema_version = json.loads((repo_root / 'lycaon/internal/db/schema_version_lock.json').read_text())['schema_version']
         self.writer.executescript(source.read_text())
-        self.writer.execute('PRAGMA user_version=4')
+        self.writer.execute(f'PRAGMA user_version={int(schema_version)}')
         for path in (self.path, Path(str(self.path) + '-wal'), Path(str(self.path) + '-shm')):
             path.chmod(0o600)
         self.assertEqual(observer.sessions_for_project(self.app, PROJECT), [])

@@ -3,69 +3,78 @@ package workflowvalidate
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workflowdiag"
-	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 func TestModePathsDoesNotAppendBundledSurfaceCatalogErrors(t *testing.T) {
-	orig := surfaceProgressCheck
-	surfaceProgressCheck = func() []api.ComposeValidationError {
-		return []api.ComposeValidationError{
-			workflowdiag.EmitDefault(
-				workflowdiag.MustCode("surface_missing_update_progress"),
-				"coordinator-surfaces.yaml",
-				map[string]any{"surface": "synthetic-surface"},
-			),
-		}
+	plans := func(int) (map[string]toolsurface.Plan, error) {
+		return map[string]toolsurface.Plan{
+			"synthetic-surface": toolsurface.Compile([]string{"edit", "read"}, nil),
+			"paired-surface":    toolsurface.Compile([]string{"edit", "update_progress"}, nil),
+		}, nil
 	}
-	t.Cleanup(func() { surfaceProgressCheck = orig })
 
 	root := configlayout.FindModuleRootFrom(".")
 	userWorkflow := filepath.Join(t.TempDir(), "custom.yaml")
-	body := `workflow_format: 1
-id: custom-check
+	body := `id: custom-check
 version: 1.0.0
-title: Custom Check
+name: Custom check
 description: Minimal valid workflow for path validation.
+trigger: custom-check
+request:
+  question: What should this workflow investigate?
+agents:
+  - { id: implementer, tools: profile }
 phases:
-  - id: work
-    title: Work
-    description: Do work.
-    surface: coordinator-surface-general
-    entry: true
+  - id: intake
+    activity_label: Understanding the request
+    coordinator_surface: await_user
+    surface_template: agents/coordinator-surface-plan.md
+    mode_refs: [await-user-input]
+    complete_when: gates_satisfied
+    gates: [hitl_consulted:intake]
+    advance:
+      when_gate_met: coordinator
+    next: done
+  - id: done
+    activity_label: Wrapping up
+    coordinator_surface: await_user
+    surface_template: agents/coordinator-surface-plan.md
+    mode_refs: [await-user-input]
     terminal: true
+    complete_when: orchestration_complete
 `
 	testutil.FailErr(t, "write user workflow", os.WriteFile(userWorkflow, []byte(body), 0o600))
 
 	pathDiags, err := ValidateCatalog(t.Context(), CatalogValidateOptions{
-		ConfigRoot: root,
-		Mode:       ModePaths,
-		Paths:      []string{userWorkflow},
+		ConfigRoot:   root,
+		Mode:         ModePaths,
+		Paths:        []string{userWorkflow},
+		surfacePlans: plans,
 	})
 	testutil.FailErr(t, "ValidateCatalog ModePaths", err)
-	for _, d := range pathDiags {
-		if d.Code == "surface_missing_update_progress" {
-			t.Fatalf("ModePaths reported bundled surface catalog error: %+v", d)
-		}
+	if len(pathDiags) != 0 {
+		t.Fatalf("ModePaths reported diagnostics for valid workflow: %+v", pathDiags)
 	}
 
 	bundledDiags, err := ValidateCatalog(t.Context(), CatalogValidateOptions{
-		ConfigRoot: root,
-		Mode:       ModeBundled,
+		ConfigRoot:   root,
+		Mode:         ModeBundled,
+		surfacePlans: plans,
 	})
 	testutil.FailErr(t, "ValidateCatalog ModeBundled", err)
-	found := false
+	var faults []string
 	for _, d := range bundledDiags {
 		if d.Code == "surface_missing_update_progress" {
-			found = true
-			break
+			faults = append(faults, d.Message)
 		}
 	}
-	if !found {
-		t.Fatalf("ModeBundled did not report bundled surface catalog error; got %+v", bundledDiags)
+	if len(faults) != 1 || !strings.Contains(faults[0], "synthetic-surface") {
+		t.Fatalf("ModeBundled surface faults = %q, want only synthetic-surface; all: %+v", faults, bundledDiags)
 	}
 }

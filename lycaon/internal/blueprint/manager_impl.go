@@ -3,7 +3,9 @@ package blueprint
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprintfile"
@@ -67,13 +69,17 @@ func (m *Manager) Create(ctx context.Context, projectID, title, path, sourceWork
 // PathForID returns the convention path of the blueprint whose id is id.
 func (m *Manager) PathForID(ctx context.Context, projectID, id string) (string, error) {
 	summaries, err := m.Store.List(ctx, projectID)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrFolderUnread) {
 		return "", err
 	}
 	for _, s := range summaries {
 		if s.ID == id {
 			return s.Path, nil
 		}
+	}
+	if err != nil {
+		// The blueprint may be in the folder that could not be read.
+		return "", err
 	}
 	return "", ErrNotFound
 }
@@ -192,11 +198,15 @@ func (m *Manager) IsApproved(ctx context.Context, projectID, path string) (bool,
 }
 
 // List returns the newest MAX_PROJECT_BLUEPRINTS summaries for a project and
-// whether older ones were cut.
+// whether older ones were cut. A folder that cannot be read hides only its own
+// blueprints; with nothing else to show, the failure is returned.
 func (m *Manager) List(ctx context.Context, projectID string) ([]api.BlueprintSummary, bool, error) {
 	items, err := m.Store.List(ctx, projectID)
 	if err != nil {
-		return nil, false, err
+		if !errors.Is(err, ErrFolderUnread) || len(items) == 0 {
+			return nil, false, err
+		}
+		slog.WarnContext(ctx, "list blueprints", "project_id", projectID, "err", err)
 	}
 	truncated := len(items) > MAX_PROJECT_BLUEPRINTS
 	if truncated {

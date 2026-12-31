@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
+	"github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -204,6 +205,9 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 
 			// StampEvidence runs when judge enters its review_loop; it must NOT overwrite
 			// the fan_out stage result with the unrelated worker from the chat transcript.
+			mgr.Verdicts.Evidence.EvidenceDigests = []review.EvidenceDigestSource{
+				func(_ context.Context, runID string) string { return "facts of " + runID },
+			}
 			testutil.FailErr(t, "StampEvidence on judge", mgr.Verdicts.Evidence.StampEvidence(ctx, advanced, advanced.Revision))
 
 			vars, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
@@ -214,6 +218,9 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 			}
 			if strings.Contains(got, "UNRELATED_CHAT_WORKER_OUTPUT") {
 				t.Fatalf("judge topology output leaked unrelated worker: %q", got)
+			}
+			if digest, _ := vars["evidence_digest"].(string); digest != "facts of "+run.ID {
+				t.Fatalf("judge evidence_digest = %q, want the facts of this run only", digest)
 			}
 		})
 	}

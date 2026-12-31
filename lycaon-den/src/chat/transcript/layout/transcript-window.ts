@@ -421,7 +421,11 @@ export function mergeIntoTail(
   const tailOldest = tail[0]?.ord;
   if (tailOldest != null) {
     for (const [key, rows] of Object.entries(pages)) {
-      if ((rows[rows.length - 1]?.ord ?? 0) >= tailOldest) delete pages[key];
+      if ((rows[rows.length - 1]?.ord ?? 0) < tailOldest) continue;
+      delete pages[key];
+      const prefix = rows.filter((row) => (row.ord ?? 0) < tailOldest);
+      const prefixKey = pageKey(prefix);
+      if (prefixKey) pages[prefixKey] = prefix;
     }
   }
   // Resident older rows keep the older edge; only a page that is now the oldest row moves it.
@@ -500,34 +504,32 @@ function selectEvictablePage(
   let bestKey: string | undefined;
   let bestRows: Message[] | undefined;
   let bestOrd = prefer === "newer" ? -Infinity : Infinity;
-  let fallbackKey: string | undefined;
-  let fallbackRows: Message[] | undefined;
-  let fallbackOrd = prefer === "newer" ? Infinity : -Infinity;
+  let outerFallbackKey: string | undefined;
+  let outerFallbackRows: Message[] | undefined;
+  let outerFallbackOrd = prefer === "newer" ? Infinity : -Infinity;
   for (const [key, rows] of Object.entries(pages)) {
-    if (key === excludeKey) continue;
     const ord = rows[0]?.ord ?? 0;
+    if (prefer === "newer" ? ord < outerFallbackOrd : ord > outerFallbackOrd) {
+      outerFallbackOrd = ord;
+      outerFallbackKey = key;
+      outerFallbackRows = rows;
+    }
+    if (key === excludeKey) continue;
     if (prefer === "newer" ? ord > bestOrd : ord < bestOrd) {
       bestOrd = ord;
       bestKey = key;
       bestRows = rows;
-    }
-    if (
-      !pageTouchesSpan(rows, policy?.keepOrds) &&
-      (prefer === "newer" ? ord < fallbackOrd : ord > fallbackOrd)
-    ) {
-      fallbackOrd = ord;
-      fallbackKey = key;
-      fallbackRows = rows;
     }
   }
   if (bestRows && pageTouchesSpan(bestRows, policy?.keepOrds)) {
     if (residentPageOrds(pages) <= TRANSCRIPT_RESIDENT_ORD_HARD_CAP) {
       return undefined;
     }
-    if (fallbackKey && fallbackRows) {
+    // Evict the true opposite outer edge (even if excluded) so no interior gap opens.
+    if (outerFallbackKey && outerFallbackRows && !pageTouchesSpan(outerFallbackRows, policy?.keepOrds)) {
       return {
-        key: fallbackKey,
-        rows: fallbackRows,
+        key: outerFallbackKey,
+        rows: outerFallbackRows,
         edge: prefer === "newer" ? "older" : "newer",
         deferredByReach: true,
       };
@@ -543,7 +545,6 @@ function evictPagesBeyondBudget(
   prefer: "older" | "newer",
   policy?: TranscriptResidencyPolicy,
   excludeKey?: string,
-  fromDeferredTrim = false,
 ): {
   evictedCount: number;
   evictedOlder: boolean;
@@ -563,7 +564,7 @@ function evictPagesBeyondBudget(
       lastOrd: span?.lastOrd ?? 0,
       side: victim.edge,
       residentOrds: residentPageOrds(pages),
-      deferredByReach: fromDeferredTrim || victim.deferredByReach,
+      deferredByReach: victim.deferredByReach,
     });
     if (victim.edge === "older") evictedOlder = true;
     else evictedNewer = true;
@@ -681,8 +682,6 @@ export function trimOldestPages(
     pages,
     policy?.preferEdge ?? "older",
     policy,
-    undefined,
-    true,
   );
   if (evictedCount === 0) return tw;
   return {

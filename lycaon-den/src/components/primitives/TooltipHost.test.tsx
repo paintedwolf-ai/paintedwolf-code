@@ -257,6 +257,34 @@ describe("TooltipHost", () => {
     expect(screen.queryByRole("tooltip")).not.toBeNull();
   });
 
+  it("keeps a clipped label inside an expanded popup trigger quiet until the popup closes", async () => {
+    const [expanded, setExpanded] = createSignal(true);
+    render(() => (
+      <>
+        <button type="button" aria-haspopup="dialog" aria-expanded={expanded() ? "true" : "false"}>
+          <span data-tip="feature/long-branch" data-tip-when-clipped>feature/long-branch</span>
+        </button>
+        <TooltipHost />
+      </>
+    ));
+
+    const label = screen.getByText("feature/long-branch");
+    Object.defineProperties(label, {
+      clientWidth: { configurable: true, value: 40 },
+      scrollWidth: { configurable: true, value: 80 },
+    });
+    fireEvent.mouseOver(label);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    fireEvent.mouseOut(label);
+    setExpanded(false);
+    flush();
+    fireEvent.mouseOver(label);
+    await vi.advanceTimersByTimeAsync(350);
+    expect(screen.getByRole("tooltip").textContent).toBe("feature/long-branch");
+  });
+
   it("reads the current data-tip value after the delay instead of showing stale text", async () => {
     render(() => (
       <>

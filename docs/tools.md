@@ -48,7 +48,7 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
-[Search utilities](search.md#search-utilities-in-programs) share the source catalog.
+`grep`, `rg`, `find`, and `tree` read the source catalog in-process ([search utilities](search.md#search-utilities-in-programs)).
 
 ### HTTP actions
 
@@ -128,7 +128,7 @@ The source ledger records every project change with its actor, read through one 
 
 ### Worker scope coordination
 
-`task` starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
+`task`, or a row inserted into `workers`, starts a named worker with a bounded brief; workers reacquire source through tools rather than inheriting a transcript. Task paths are guidance and never widen or narrow a boundary. While any worker runs, the coordinator only reads and reviews ([Coordination](coordination.md#execution-modes)).
 
 ### Promotion
 

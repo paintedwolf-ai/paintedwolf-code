@@ -46,36 +46,101 @@ _arg_targets_dir() {
   return 1
 }
 
+_path_in_dir() {
+  local candidate="$1" dir="$2"
+  [[ -n "${candidate}" && ( "${candidate}" == "${dir}" || "${candidate}" == "${dir}/"* ) ]]
+}
+
+_normalize_path() {
+  local raw="$1" part
+  local -a parts=() stack=()
+  local IFS='/'
+  read -r -a parts <<<"${raw}"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    case "${part}" in
+      ""|".") ;;
+      "..")
+        if (( ${#stack[@]} > 0 )); then
+          unset 'stack[${#stack[@]}-1]'
+          stack=("${stack[@]+"${stack[@]}"}")
+        fi
+        ;;
+      *) stack+=("${part}") ;;
+    esac
+  done
+  local joined=""
+  for part in ${stack[@]+"${stack[@]}"}; do
+    joined="${joined}/${part}"
+  done
+  printf '%s\n' "${joined:-/}"
+}
+
 # Development-server arguments can omit the checkout path.
 is_den_vite_pid() {
-  local pid="$1" base args cwd is_vite=0
+  local pid="$1" base args cwd launch_target="" resolved=""
   base="$(_listen_pid_base "${pid}")"
   case "${base}" in
     bun|node|vite) ;;
     *) return 1 ;;
   esac
   args="$(ps -p "${pid}" -ww -o args= 2>/dev/null || true)"
+  local -a tokens=()
+  read -r -a tokens <<<"${args}"
   if [[ "${base}" == "vite" ]]; then
-    is_vite=1
+    if (( ${#tokens[@]} > 0 )); then
+      launch_target="${tokens[0]}"
+    else
+      launch_target="vite"
+    fi
   else
-    local token
-    local -a tokens=()
-    read -r -a tokens <<<"${args}"
-    for token in ${tokens[@]+"${tokens[@]}"}; do
+    # Identify the runtime's entry script (first positional argument after argv[0] and runtime flags).
+    local i=1 token
+    while (( i < ${#tokens[@]} )); do
+      token="${tokens[i]}"
       case "${token}" in
-        vite|*/vite|*/vite.js|*/vite.mjs|*/vite.cjs)
-          is_vite=1
+        --)
+          i=$((i + 1))
+          if (( i < ${#tokens[@]} )); then
+            launch_target="${tokens[i]}"
+          fi
+          break
+          ;;
+        -e|--eval|-p|--print|-r|--require|--import|--loader|--conditions|--env-file|--tsconfig-override|-C)
+          i=$((i + 2))
+          continue
+          ;;
+        -*)
+          i=$((i + 1))
+          continue
+          ;;
+        *)
+          if [[ "${base}" == "bun" && ( "${token}" == "run" || "${token}" == "x" ) ]]; then
+            i=$((i + 1))
+            continue
+          fi
+          launch_target="${token}"
           break
           ;;
       esac
     done
+    case "${launch_target}" in
+      vite|*/vite|*/vite.js|*/vite.mjs|*/vite.cjs) ;;
+      *) return 1 ;;
+    esac
   fi
-  (( is_vite == 1 )) || return 1
-  if _arg_targets_dir "${args}" "${_LISTEN_DEN}"; then
-    return 0
+  if [[ "${launch_target}" == /* ]]; then
+    resolved="$(_normalize_path "${launch_target}")"
+    _path_in_dir "${resolved}" "${_LISTEN_DEN}"
+    return $?
   fi
   cwd="$(_listen_pid_cwd "${pid}")"
-  [[ -n "${cwd}" && ( "${cwd}" == "${_LISTEN_DEN}" || "${cwd}" == "${_LISTEN_DEN}/"* ) ]]
+  [[ -n "${cwd}" ]] || return 1
+  if [[ "${launch_target}" == */* ]]; then
+    resolved="$(_normalize_path "${cwd}/${launch_target}")"
+    _path_in_dir "${resolved}" "${_LISTEN_DEN}"
+    return $?
+  fi
+  _path_in_dir "$(_normalize_path "${cwd}")" "${_LISTEN_DEN}"
 }
 
 _listen_pids() {

@@ -231,6 +231,8 @@ func (g *epochFlow) carries(info *types.Info, expr ast.Expr, index int) bool {
 		return info.Selections[e] != nil && g.carries(info, e.X, 0)
 	case *ast.StarExpr:
 		return g.carries(info, e.X, 0)
+	case *ast.IndexExpr:
+		return g.carries(info, e.X, 0)
 	case *ast.UnaryExpr:
 		return e.Op == token.AND && g.carries(info, e.X, 0)
 	case *ast.CallExpr:

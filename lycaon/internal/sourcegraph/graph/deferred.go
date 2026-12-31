@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,7 +199,8 @@ func bindOrigin(o origins, noteLeftOut func(lang, set string), from caller, ref 
 	case deferNamed:
 		return bindByName(o, ref)
 	case deferGoPackage:
-		fns, cert, set := o.goPackageFunctions(ref.dir, ref.pkg, ref.name)
+		tested := isGoTest(from.path) && path.Dir(from.path) == ref.dir
+		fns, cert, set := o.goPackageFunctions(ref.dir, ref.pkg, ref.name, tested)
 		if cert == uncertainLeftOut {
 			noteLeftOut("go", set)
 			return nil, relation.ReasonOriginLeftOut

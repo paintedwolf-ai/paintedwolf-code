@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import {
   apiConfig,
   apiJson,
@@ -83,6 +83,93 @@ function expectStructuredTranscriptMessages(
       (msg) => typeof msg.content === "string" && msg.content.includes(absentMarker),
     ),
   ).toBe(false);
+}
+
+function expectMarkdownUserBody(
+  mdContent: string,
+  expectedUserMarker: string,
+  absentMarker: string,
+) {
+  const userHeadingIdx = mdContent.indexOf("## You\n");
+  expect(userHeadingIdx, "exported Markdown missing user message section").toBeGreaterThan(-1);
+  const bodyAfterPreamble = mdContent.slice(userHeadingIdx);
+  expect(bodyAfterPreamble).toContain(expectedUserMarker);
+  expect(mdContent).not.toContain(absentMarker);
+}
+
+async function waitUserMessagePersisted(
+  request: APIRequestContext,
+  sessionId: string,
+  marker: string,
+) {
+  const { apiUrl, token } = apiConfig();
+  await expect
+    .poll(async () => {
+      const res = await request.get(`${apiUrl}/v1/sessions/${sessionId}/messages`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok()) return false;
+      const body = (await res.json()) as
+        | Array<{ role?: string; content?: string }>
+        | { messages?: Array<{ role?: string; content?: string }> };
+      const messages = Array.isArray(body) ? body : (body.messages ?? []);
+      return messages.some(
+        (msg) =>
+          msg.role === "user" &&
+          typeof msg.content === "string" &&
+          msg.content.includes(marker),
+      );
+    }, { timeout: 30_000 })
+    .toBe(true);
+}
+
+async function verifySessionExports(
+  page: Page,
+  request: APIRequestContext,
+  sessionId: string,
+  expectedMarker: string,
+  absentMarker: string,
+) {
+  const { apiUrl, token } = apiConfig();
+  for (const format of ["md", "json"] as const) {
+    const res = await request.get(
+      `${apiUrl}/v1/sessions/${sessionId}/export?format=${format}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(res.ok(), await res.text()).toBeTruthy();
+    const disposition = res.headers()["content-disposition"] ?? "";
+    expect(disposition).toMatch(/filename="/);
+    const match = /filename="([^"]+)"/.exec(disposition);
+    expect(match?.[1]).toMatch(new RegExp(`\\.${format === "md" ? "md" : "json"}$`));
+    const body = await res.text();
+    if (format === "md") {
+      expectMarkdownUserBody(body, expectedMarker, absentMarker);
+    } else {
+      const pageJson = JSON.parse(body) as ExportedTranscriptJson;
+      expectStructuredTranscriptMessages(pageJson, expectedMarker, absentMarker);
+    }
+  }
+
+  await liveChatStage(page).getByTestId("session-export-menu-trigger").click();
+  const [mdDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("session-export-md").click(),
+  ]);
+  expect(mdDownload.suggestedFilename()).toMatch(/\.md$/);
+  const mdPath = await mdDownload.path();
+  expect(mdPath).toBeTruthy();
+  expectMarkdownUserBody(fs.readFileSync(mdPath!, "utf8"), expectedMarker, absentMarker);
+
+  await liveChatStage(page).getByTestId("session-export-menu-trigger").click();
+  const [jsonDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("session-export-json").click(),
+  ]);
+  expect(jsonDownload.suggestedFilename()).toMatch(/\.json$/);
+  const jsonPath = await jsonDownload.path();
+  expect(jsonPath).toBeTruthy();
+  const jsonParsed = JSON.parse(fs.readFileSync(jsonPath!, "utf8")) as ExportedTranscriptJson;
+  expectStructuredTranscriptMessages(jsonParsed, expectedMarker, absentMarker);
 }
 
 async function openDataPanel(page: Page) {
@@ -224,6 +311,7 @@ webE2e.describe("backup export den", () => {
     });
     const firstSessionId = await settledChatSessionId(page);
     expect(firstSessionId).toBeTruthy();
+    await waitUserMessagePersisted(request!, firstSessionId, firstMarker);
 
     const secondSessionId = await openNewChatSession(page);
     expect(secondSessionId).not.toBe(firstSessionId);
@@ -231,51 +319,23 @@ webE2e.describe("backup export den", () => {
     await expect(liveChatStage(page).getByTestId("chat-composer")).toBeEnabled({
       timeout: 90_000,
     });
+    await waitUserMessagePersisted(request!, secondSessionId, secondMarker);
+
+    await verifySessionExports(
+      page,
+      request!,
+      secondSessionId,
+      secondMarker,
+      firstMarker,
+    );
 
     await openSessionRow(page, firstSessionId);
-
-    const { apiUrl, token } = apiConfig();
-    for (const format of ["md", "json"] as const) {
-      const res = await request!.get(
-        `${apiUrl}/v1/sessions/${firstSessionId}/export?format=${format}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-      expect(res.ok(), await res.text()).toBeTruthy();
-      const disposition = res.headers()["content-disposition"] ?? "";
-      expect(disposition).toMatch(/filename="/);
-      const match = /filename="([^"]+)"/.exec(disposition);
-      expect(match?.[1]).toMatch(new RegExp(`\\.${format === "md" ? "md" : "json"}$`));
-      const body = await res.text();
-      if (format === "md") {
-        expect(body).toContain(firstMarker);
-        expect(body).not.toContain(secondMarker);
-      } else {
-        const pageJson = JSON.parse(body) as ExportedTranscriptJson;
-        expectStructuredTranscriptMessages(pageJson, firstMarker, secondMarker);
-      }
-    }
-
-    await liveChatStage(page).getByTestId("session-export-menu-trigger").click();
-    const [mdDownload] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByTestId("session-export-md").click(),
-    ]);
-    expect(mdDownload.suggestedFilename()).toMatch(/\.md$/);
-    const mdPath = await mdDownload.path();
-    expect(mdPath).toBeTruthy();
-    const mdContent = fs.readFileSync(mdPath!, "utf8");
-    expect(mdContent).toContain(firstMarker);
-    expect(mdContent).not.toContain(secondMarker);
-
-    await liveChatStage(page).getByTestId("session-export-menu-trigger").click();
-    const [jsonDownload] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByTestId("session-export-json").click(),
-    ]);
-    expect(jsonDownload.suggestedFilename()).toMatch(/\.json$/);
-    const jsonPath = await jsonDownload.path();
-    expect(jsonPath).toBeTruthy();
-    const jsonParsed = JSON.parse(fs.readFileSync(jsonPath!, "utf8")) as ExportedTranscriptJson;
-    expectStructuredTranscriptMessages(jsonParsed, firstMarker, secondMarker);
+    await verifySessionExports(
+      page,
+      request!,
+      firstSessionId,
+      firstMarker,
+      secondMarker,
+    );
   });
 });

@@ -56,6 +56,7 @@ describe("files-tree-keyboard Left Arrow lookup errors", () => {
         clearViewport: vi.fn(),
         scrollToDisplayIndex: vi.fn(() => true),
         reportTreeError,
+        collapseFolder: vi.fn(),
         openRowMenuAt: vi.fn(),
       });
       return stop;
@@ -94,3 +95,79 @@ describe("files-tree-keyboard Left Arrow lookup errors", () => {
     }
   });
 });
+
+it.each(["while the parent is looked up", "while the tree scrolls"])(
+  "leaves focus in the field the person clicked %s", async (moment) => {
+    let navGen = 0;
+    const located = deferred<number>();
+    let finishScroll: (() => void) | undefined;
+    const scrollToDisplayIndex = vi.fn((_index: number, _align?: string, complete?: () => void) => {
+      finishScroll = complete;
+      return true;
+    });
+    const view = { locate: () => located.promise } as never;
+    const nav = document.createElement("div");
+    const label = (kind: "dir" | "file", path: string) => {
+      const button = document.createElement("button");
+      button.className = `den-files-tree__label den-files-tree__label--${kind}`;
+      button.dataset.root = "r1";
+      button.dataset.path = path;
+      nav.append(button);
+      return button;
+    };
+    label("dir", "src");
+    const file = label("file", "src/app.ts");
+    const field = document.createElement("input");
+    document.body.append(nav, field);
+    const parent = { kind: "entry", entry: { rootId: "r1", path: "src", isDir: true } };
+
+    let keyboard!: ReturnType<typeof createFilesTreeKeyboard>;
+    const dispose = createRoot((stop) => {
+      keyboard = createFilesTreeKeyboard({
+        navElement: () => nav,
+        roots: () => [],
+        surfaceLive: () => true,
+        displayModel: () => ({
+          length: 1, rowAt: () => parent, displayIndex: (i: number) => i,
+          sourceIndex: (i: number) => i, indexOfEntry: () => 0,
+        }) as never,
+        sourceView: () => view,
+        virtualViewportHeight: () => 400,
+        advanceNavigation: () => ++navGen,
+        navigationGeneration: () => navGen,
+        cancelTreeReveal: vi.fn(),
+        cancelScrollbarNavigation: vi.fn(),
+        setNavigatingViewport: vi.fn(),
+        cancelRebase: vi.fn(),
+        clearViewport: vi.fn(),
+        scrollToDisplayIndex,
+        reportTreeError: (error) => { throw error; },
+        collapseFolder: vi.fn(),
+        openRowMenuAt: vi.fn(),
+      });
+      return stop;
+    });
+    const settle = () => new Promise<void>((resolve) => { setTimeout(resolve); });
+
+    try {
+      file.focus();
+      keyboard.onKeyDown({ key: "ArrowLeft", target: file, preventDefault: vi.fn() } as unknown as KeyboardEvent);
+      if (moment === "while the parent is looked up") {
+        field.focus();
+        located.resolve(0);
+        await settle();
+        expect(scrollToDisplayIndex).not.toHaveBeenCalled();
+      } else {
+        located.resolve(0);
+        await vi.waitFor(() => expect(finishScroll).toBeTypeOf("function"));
+        field.focus();
+        finishScroll!();
+        await settle();
+      }
+      expect(document.activeElement).toBe(field);
+    } finally {
+      dispose();
+      nav.remove();
+      field.remove();
+    }
+  });

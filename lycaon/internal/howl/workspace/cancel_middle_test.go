@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -67,28 +68,43 @@ func TestCanceledFirstWriteLeavesDatabaseReadableAtEveryStep(t *testing.T) {
 
 		ctx, cancel := newCutContext(t.Context(), checks)
 		defer cancel()
-		_, _ = shell.Run(ctx, in)
+		_, firstErr := shell.Run(ctx, in)
 		stopped = ctx.stopped()
 
-		// Reading must always work after a canceled first write.
+		// Reading must always work after a canceled first write, and if the
+		// first write was confirmed (firstErr == nil), its row must be present.
 		readIn, err := operand(t, f, e, new(testBudget), false)
 		testutil.FailErr(t, "read operand", err)
 		var readOut bytes.Buffer
-		readIn.Args = append(readIn.Args, "SELECT 1;")
+		if firstErr == nil {
+			readIn.Args = append(readIn.Args, "SELECT body FROM note;")
+		} else {
+			readIn.Args = append(readIn.Args, "SELECT 1;")
+		}
 		readIn.OperationID, readIn.Stdout = "read-after-cancel", &readOut
 		if _, err := shell.Run(t.Context(), readIn); err != nil {
 			t.Fatalf("read after first write canceled at check %d: %v", checks, err)
 		}
+		if firstErr == nil && strings.TrimSpace(readOut.String()) != "ok" {
+			t.Fatalf("confirmed first write lost at check %d: read=%q", checks, readOut.String())
+		}
 
-		// A subsequent write must also succeed.
+		// A subsequent write must also succeed without dropping a confirmed note.
 		retryIn, err := operand(t, f, e, new(testBudget), true)
 		testutil.FailErr(t, "retry operand", err)
 		var retryOut bytes.Buffer
-		retryIn.Args = append(retryIn.Args, "CREATE TABLE IF NOT EXISTS note(body); INSERT INTO note VALUES('retry');")
+		if firstErr == nil {
+			retryIn.Args = append(retryIn.Args, "INSERT INTO note VALUES('retry'); SELECT count(*) FROM note WHERE body='ok';")
+		} else {
+			retryIn.Args = append(retryIn.Args, "CREATE TABLE IF NOT EXISTS note(body); INSERT INTO note VALUES('retry');")
+		}
 		retryIn.OperationID, retryIn.Stdout = "retry-write", &retryOut
 
 		if _, err := shell.Run(t.Context(), retryIn); err != nil {
 			t.Fatalf("retry write after cancel at check %d: %v", checks, err)
+		}
+		if firstErr == nil && strings.TrimSpace(retryOut.String()) != "1" {
+			t.Fatalf("confirmed first write missing after retry at check %d: out=%q", checks, retryOut.String())
 		}
 		return stopped
 	}

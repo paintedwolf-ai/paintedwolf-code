@@ -58,21 +58,35 @@ mod tests {
         };
         let file = open(Path::new(&dir), "preferences.lock").unwrap();
         assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
+        println!("\nrecord-lock-contended=would-block");
     }
 
     #[test]
     fn record_lock_spans_distinct_processes() {
         let dir = crate::test_support::TempDir::new("record-lock-cross-process");
         let guard = acquire(&dir, "preferences.lock").unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 "update_service::record_lock::tests::process_record_lock_contender",
+                "--nocapture",
             ])
             .env("PW_TEST_RECORD_LOCK_DIR", dir.as_os_str())
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "contender failed: {}\n{stdout}\n{stderr}",
+            output.status
+        );
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line == "record-lock-contended=would-block"),
+            "contender did not report meeting the lock:\n{stdout}\n{stderr}"
+        );
         drop(guard);
         let reacquired = open(&dir, "preferences.lock").unwrap();
         reacquired.lock().unwrap();

@@ -5,8 +5,10 @@ import { LycaonApiError } from "../api/http.ts";
 import { lookupStandingWatch } from "./watch-lookup.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import {
+  deleteProjectStandingWatchAction,
   pauseProjectStandingWatchAction,
   resumeProjectStandingWatchAction,
+  updateProjectStandingWatchAction,
 } from "./watches-actions.ts";
 import {
   allPublishedProjectWatches,
@@ -373,4 +375,49 @@ it("keeps an agent watch ended locally at revision 3 even when the reload snapsh
     revision: 3,
     terminal_outcome: "canceled",
   });
+});
+
+it.each(["own", "event"] as const)(
+  "does not show a removed watch again when an earlier update answers after the project was reopened (%s removal)",
+  async (removal) => {
+    const pendingUpdate = deferred<StandingWatch>();
+    const client = stubClient({
+      updateStandingWatch: vi.fn(() => pendingUpdate.promise),
+      deleteStandingWatch: vi.fn(async () => undefined),
+    });
+    upsertStandingWatchInStore(watch);
+    const updating = updateProjectStandingWatchAction(client, watch.project_id, watch.watch_id, {
+      revision: watch.revision,
+      name: "Renamed before delete",
+    });
+    if (removal === "own") {
+      await deleteProjectStandingWatchAction(client, watch.project_id, watch.watch_id, watch.revision);
+    } else {
+      removeStandingWatchFromStore(watch.project_id, watch.watch_id);
+    }
+    retainProjectWatchesProject(null);
+
+    pendingUpdate.resolve({ ...watch, name: "Renamed before delete", revision: watch.revision + 1 });
+    await updating;
+    expect(projectWatchesFor("project").standingById.has(watch.watch_id)).toBe(false);
+  },
+);
+
+it("keeps an update that answers after a removal was refused", async () => {
+  const pendingUpdate = deferred<StandingWatch>();
+  const client = stubClient({
+    updateStandingWatch: vi.fn(() => pendingUpdate.promise),
+    deleteStandingWatch: vi.fn(async () => { throw new Error("refused"); }),
+  });
+  upsertStandingWatchInStore(watch);
+  const updating = updateProjectStandingWatchAction(client, watch.project_id, watch.watch_id, {
+    revision: watch.revision,
+    name: "Renamed",
+  });
+  await expect(
+    deleteProjectStandingWatchAction(client, watch.project_id, watch.watch_id, watch.revision),
+  ).rejects.toThrow("refused");
+  pendingUpdate.resolve({ ...watch, name: "Renamed", revision: watch.revision + 1 });
+  await updating;
+  expect(projectWatchesFor("project").standingById.get(watch.watch_id)?.name).toBe("Renamed");
 });

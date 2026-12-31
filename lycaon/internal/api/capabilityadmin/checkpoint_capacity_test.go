@@ -28,7 +28,10 @@ func TestApprovalCapacityResponsePreservesTheRecoveryAction(t *testing.T) {
 	if response.Code != http.StatusUnprocessableEntity || body.Code != wire.ApiErrorCodeApprovalCapacityExceeded || body.Retryable {
 		t.Fatalf("capacity refusal lost its identity: status=%d body=%+v", response.Code, body)
 	}
-	if !strings.Contains(body.SuggestedAction, "Reject") || body.Details["limit_id"] != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState) {
+	if !strings.Contains(body.SuggestedAction, "Reject") ||
+		body.Details["limit_id"] != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState) ||
+		body.Details["maximum"] != float64(limit.Maximum) ||
+		body.Details["observed"] != float64(limit.Observed) {
 		t.Fatalf("capacity refusal lost recovery or accounting: %+v", body)
 	}
 }

@@ -140,7 +140,25 @@ func (r *pendingRestore) readProgress() error {
 }
 
 func (r *pendingRestore) verifyInstalledEntry(entry PendingFile) (bool, error) {
-	destination := filepath.Join(filepath.Dir(r.markerPath), filepath.FromSlash(r.marker.liveRelPath(entry.RelPath)))
+	root := filepath.Dir(r.markerPath)
+	rel := filepath.FromSlash(r.marker.liveRelPath(entry.RelPath))
+	// A file seen through a linked folder is not installed: applying replaces
+	// that link with an empty folder.
+	destination := filepath.Join(root, rel)
+	replaced := errors.New("no usable folder at this name")
+	err := walkFolders(root, filepath.Dir(destination), func(_ string, info os.FileInfo) error {
+		// Applying also opens a folder that nothing below can be read through.
+		if info == nil || !info.IsDir() || info.Mode().Perm()&0o100 == 0 {
+			return replaced
+		}
+		return nil
+	})
+	if errors.Is(err, replaced) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect folder of checkpointed file: %w", err)
+	}
 	info, err := os.Lstat(destination)
 	if os.IsNotExist(err) {
 		return false, nil

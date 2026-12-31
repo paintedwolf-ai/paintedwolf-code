@@ -96,11 +96,13 @@ func meterWithClock(ctx context.Context, c *sql.Conn, ticks int32, limit time.Du
 	defer func() {
 		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
 		// A limit names why the work stopped, and so does a caller that left
-		// first. A finished statement keeps its result, and a limit or caller
-		// that ended after a statement's own error does not overwrite it.
+		// first: the cause keeps which of the two ended the statement. A later
+		// limit or caller overwrites neither a result nor a statement's own error.
 		if err != nil && interrupted(err) {
 			if spent.Load() >= ticks {
 				err = errors.Join(&hardening.Limit{Instructions: int64(ticks) * sqlite.ProgressInstructions}, err)
+			} else if lim := sc.expiredLimit(); lim != nil && errors.Is(context.Cause(limited), lim) {
+				err = errors.Join(lim, err)
 			} else if e := ctx.Err(); e != nil {
 				err = errors.Join(e, err)
 			} else if lim := sc.expiredLimit(); lim != nil {
@@ -148,7 +150,13 @@ func Serialize(ctx context.Context, db *sql.DB) (content []byte, err error) {
 			return errors.New("managed SQLite driver unavailable")
 		}
 		content, err = s.Serialize()
-		return err
+		if err != nil {
+			return err
+		}
+		if len(content) == 0 {
+			return errors.New("sqlite serialize returned empty database")
+		}
+		return nil
 	})
 	return content, err
 }

@@ -321,7 +321,8 @@ func matchPreludeResult(step PreludeStep, result *api.ToolResult) error {
 			return fmt.Errorf("preparation step %s did not return its declared JSON envelope", step.ID)
 		}
 		for key, expected := range step.JSON {
-			if !sameJSON(actual[key], expected) {
+			got, present := actual[key]
+			if !present || !sameJSON(got, expected) {
 				return fmt.Errorf("preparation step %s field %s differs", step.ID, key)
 			}
 		}

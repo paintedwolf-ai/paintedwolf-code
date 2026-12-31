@@ -2,6 +2,7 @@ import { render, screen } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
 import type { CitationGrounding } from "../../api/types.ts";
 import { buildCitationGroundingView } from "../../chat/grounding/citation-grounding-model.ts";
+import { GROUNDING_HEADLINE_NO_WORK } from "../../chat/grounding/grounding-copy.ts";
 import { CitationEvidenceChicklet } from "./CitationEvidenceChicklet.tsx";
 import { CitationGroundingPanel } from "./CitationGroundingPanel.tsx";
 
@@ -44,11 +45,28 @@ describe("citation provenance across presentation surfaces", () => {
           const view = buildCitationGroundingView(grounding);
           render(() => <CitationGroundingPanel view={view} />);
           const panel = screen.getByTestId("citation-grounding-panel");
-          if (traced && !hasCitations) return;
+          if (traced && !hasCitations) {
+            expect(view.hadTraceableWork).toBe(false);
+            expect(view.outcome).toBe("traced");
+            expect(view.headline).toBe(GROUNDING_HEADLINE_NO_WORK);
+            expect(panel.getAttribute("data-outcome")).toBe("traced");
+            expect(panel.getAttribute("data-host-assembled")).toBe(hostAssembled ? "true" : null);
+            expect(panel.classList.contains("den-citation-grounding--traced")).toBe(false);
+            expect(panel.classList.contains("den-citation-grounding--partial")).toBe(false);
+            expect(screen.queryByTestId("citation-grounding-scope")).toBeNull();
+            expect(screen.queryByTestId("citation-grounding-source")).toBeNull();
+            expect(screen.queryByTestId("citation-grounding-host-box")).toBeNull();
+            expect(panel.textContent).toContain(GROUNDING_HEADLINE_NO_WORK);
+            expect(panel.textContent).not.toMatch(/grounded/i);
+            return;
+          }
           const positive = traced || hostAssembled;
+          expect(view.hadTraceableWork).toBe(true);
           expect(view.outcome).toBe(traced ? "traced" : "partial");
+          expect(panel.getAttribute("data-host-assembled")).toBe(hostAssembled ? "true" : null);
           expect(panel.classList.contains("den-citation-grounding--traced")).toBe(positive);
           expect(panel.classList.contains("den-citation-grounding--partial")).toBe(!positive);
+          expect(Boolean(screen.queryByTestId("citation-grounding-host-box"))).toBe(hostAssembled);
           expect(view.headline).toContain(positive ? "All citations grounded" : "couldn't be traced");
         });
       }

@@ -87,7 +87,7 @@ func newAskComposedFixture(t *testing.T) *askComposedFixture {
 	for _, dir := range []string{enginepaths.ProgramTempUnder(base.ScratchDir), base.OutputDir} {
 		testutil.FailErr(t, "create session directory", os.MkdirAll(dir, 0700))
 	}
-	allowedTools := map[string]bool{"command": true, "verify": true}
+	allowedTools := map[string]bool{"command": true}
 	for _, name := range toolList {
 		allowedTools[name] = true
 	}

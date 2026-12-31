@@ -135,6 +135,22 @@ func PathKeyedHostDataDir(dataDir, workspacePath string) string {
 	return HostDataDir(dataDir, "path-"+hex.EncodeToString(sum[:8]))
 }
 
+// IsPathKeyedHostDataDirName reports whether name matches the path-<16-hex>
+// directory format written by PathKeyedHostDataDir.
+func IsPathKeyedHostDataDirName(name string) bool {
+	rest, ok := strings.CutPrefix(name, "path-")
+	if !ok || len(rest) != 16 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // OSVCacheDir returns the machine-wide OSV DB cache under the sidecar data dir
 // (shared across projects — the zip is not project content).
 func OSVCacheDir(dataDir string) string {
@@ -182,7 +198,8 @@ func RemoveDraftScratch(dataDir, projectID string) error {
 
 // ReconcileHostStorage removes project and draft trees whose project IDs no
 // longer exist in the durable registry. A live project keeps the draft that a
-// save moved aside.
+// save moved aside. Path-keyed host trees (path-<digest>) belong to scan spill
+// reconciliation so running or retained scans keep their saved parts.
 func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (int, error) {
 	dataDir = strings.TrimSpace(dataDir)
 	if dataDir == "" {
@@ -197,6 +214,9 @@ func ReconcileHostStorage(dataDir string, liveProjectIDs map[string]struct{}) (i
 		{
 			path: filepath.Join(dataDir, HostProjectsDirName),
 			isLive: func(name string) bool {
+				if IsPathKeyedHostDataDirName(name) {
+					return true
+				}
 				_, live := liveProjectIDs[name]
 				return live
 			},
@@ -241,4 +261,34 @@ func isLiveDraftEntry(name string, liveProjectIDs map[string]struct{}) bool {
 		return live
 	}
 	return false
+}
+
+// PathKeyedHostDataDirs enumerates historical workspaces for recovery.
+// A path key replaced by a file or symlink cannot establish absence.
+func PathKeyedHostDataDirs(dataDir string) ([]string, error) {
+	sample := PathKeyedHostDataDir(dataDir, ".")
+	if sample == "" {
+		return nil, errors.New("host data directory unavailable")
+	}
+	parent := filepath.Dir(sample)
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, entry := range entries {
+		name := entry.Name()
+		key, ok := strings.CutPrefix(name, "path-")
+		if !ok || len(name) != len(filepath.Base(sample)) {
+			continue
+		}
+		if _, err := hex.DecodeString(key); err != nil {
+			continue
+		}
+		if !entry.IsDir() {
+			return nil, fmt.Errorf("invalid workspace data directory %s", name)
+		}
+		dirs = append(dirs, filepath.Join(parent, name))
+	}
+	return dirs, nil
 }

@@ -202,6 +202,7 @@ func (a *Adapter) Release(ctx context.Context, viewID string) (adapter.ReleaseRe
 	a.mu.Lock()
 	delete(a.views, viewID)
 	a.mu.Unlock()
+	clearHelperTracker(a, viewID)
 	return adapter.ReleaseReceipt{
 		ViewID: viewID, AdapterID: adapter.AdapterFUSELinux, Settled: true,
 		ReasonCode: adapter.ReasonNone, CleanedPaths: []string{st.view.RuntimeViewDir},

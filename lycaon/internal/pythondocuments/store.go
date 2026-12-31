@@ -209,10 +209,10 @@ type DocumentSnapshot struct {
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
 	// Unrecoverable accepts that what is replaced or removed cannot be restored.
-	Unrecoverable bool
-	OperationID   string
-	Target        pythonruntime.CanonicalTarget
-	BaseRevision  DocumentRevision
+	Unrecoverable       bool
+	OperationID         string
+	Target              pythonruntime.CanonicalTarget
+	BaseRevision        DocumentRevision
 	Bytes               []byte
 	Mode                fs.FileMode
 	Create              bool
@@ -237,12 +237,12 @@ type PublishDeleteRequest struct {
 // optionally carrying modified bytes if the entry was edited in the overlay.
 type PublishMoveRequest struct {
 	// Unrecoverable accepts that what is replaced or removed cannot be restored.
-	Unrecoverable      bool
-	OperationID        string
-	Source             pythonruntime.CanonicalTarget
-	SourceBaseRevision DocumentRevision
-	Target             pythonruntime.CanonicalTarget
-	TargetBaseRevision DocumentRevision
+	Unrecoverable       bool
+	OperationID         string
+	Source              pythonruntime.CanonicalTarget
+	SourceBaseRevision  DocumentRevision
+	Target              pythonruntime.CanonicalTarget
+	TargetBaseRevision  DocumentRevision
 	HasModifiedBytes    bool
 	Bytes               []byte
 	Mode                fs.FileMode

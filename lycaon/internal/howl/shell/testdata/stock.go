@@ -29,8 +29,9 @@ func Compare(t *testing.T, run func(*testing.T, Trial)) {
 	if err := json.Unmarshal(data, &corpus); err != nil {
 		t.Fatalf("decode corpus: %v", err)
 	}
-	if corpus.Version == "" || len(corpus.Cases) == 0 {
-		t.Fatal("missing stock corpus")
+	const expectedCases = 129
+	if corpus.Version == "" || len(corpus.Cases) != expectedCases {
+		t.Fatalf("stock corpus version=%q cases=%d, want %d cases", corpus.Version, len(corpus.Cases), expectedCases)
 	}
 	for i, entry := range corpus.Cases {
 		t.Run(fmt.Sprintf("%d-%s", i, strings.Join(entry.Flags, "_")), func(t *testing.T) {

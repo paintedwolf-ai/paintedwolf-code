@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
@@ -27,7 +28,7 @@ func quoteFzfArgs(argv []string) string {
 }
 
 func TestFzfRecordedSessionsUnderConfinement(t *testing.T) {
-	confine.EnableAutoConfine()
+	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())
 	if !confine.Enforcing() {
 		t.Fatal("confinement is not enforcing")
