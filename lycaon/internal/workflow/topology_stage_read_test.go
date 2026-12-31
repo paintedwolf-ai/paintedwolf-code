@@ -45,7 +45,6 @@ func TestAStageOfAnUnreadRunIsNotRecorded(t *testing.T) {
 	workers := seedStageWorkers(t, mgr, run.ID, "hunt_edges")
 	reads := &unreadableVars{VarsReader: mgr.Store.Runs}
 	mgr.Phases.Vars = runstate.NewVariables(reads, mgr.Store.State, sessions.Sessions)
-	workers := seedStageWorkers(t, mgr, run.ID, "hunt_edges")
 	unread := errors.New("store cannot be read")
 	for _, failing := range []unreadableVars{{run: unread}, {vars: unread}} {
 		reads.run, reads.vars = failing.run, failing.vars
