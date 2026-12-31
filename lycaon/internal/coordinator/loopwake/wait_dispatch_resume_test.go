@@ -11,12 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -191,7 +193,7 @@ func TestAnswerDecisionWaitAdviceReactsToAnsweredWorker(t *testing.T) {
 		if err != nil {
 			return r, err
 		}
-		_ = f.db.QueryRowContext(ctx, `SELECT worker_generation FROM sessions WHERE id = ?`, id).Scan(&r.Generation)
+		_ = f.store.DB.QueryRowContext(ctx, `SELECT worker_generation FROM sessions WHERE id = ?`, id).Scan(&r.Generation)
 		return r, nil
 	}
 	loop.SetDeps(deps)
