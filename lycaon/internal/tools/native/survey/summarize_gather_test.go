@@ -613,8 +613,9 @@ func TestSummarizePatternBoundsSingleLineCapture(t *testing.T) {
 
 func TestSummarizePatternStopsAtSourceBudgetOnWideLine(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "large.txt", strings.Repeat("x", 2<<20)+" Needle")
-	g := testSummarizeGatherer(t, dir, summarize.DefaultCaps())
+	caps := summarize.DefaultCaps()
+	writeFile(t, dir, "large.txt", strings.Repeat("x", caps.Gather.FileReadBytes+64<<10)+" Needle")
+	g := testSummarizeGatherer(t, dir, caps)
 	result, err := g.Gather(t.Context(), summarize.Request{Path: "large.txt", Pattern: "Needle"})
 	testutil.FailErr(t, "bounded wide pattern source", err)
 	if result.MatchCount != 0 || !g.sources.sourceLimited || g.sources.sourceReadBytes > int64(g.caps.Gather.FileReadBytes) {

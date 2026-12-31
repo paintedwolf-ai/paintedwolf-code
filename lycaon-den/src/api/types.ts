@@ -2412,12 +2412,12 @@ export interface paths {
         put?: never;
         /**
          * Resolve declarations for an identifier
-         * @description Narrows whole-word search hits in the active root to files that
-         *     declare the exact identifier (AST confirmation). Mentions that are
-         *     not declarations never appear as candidates. One candidate jumps;
-         *     several are ranked for a picker; zero is a successful empty list so
-         *     the client can open prefilled search. Caps set truncated. Languages
-         *     without a grammar return an empty list with 200 — never an error.
+         * @description Answers with the declaration that the name at a place refers to, by the
+         *     scopes, imports and types of its language. When the source does not
+         *     decide it, the candidates are the declarations with exactly that name,
+         *     nearest first. One candidate jumps; several are for a picker; zero is a
+         *     successful empty list. Caps set truncated. Languages without a grammar
+         *     return an empty list with 200 — never an error.
          */
         post: operations["resolveProjectSourceDefinition"];
         delete?: never;
@@ -8305,7 +8305,7 @@ export interface components {
             limit?: number;
             /** @description Affected-item count for reasons that carry one (files_skipped, catalog_warming, catalog_incomplete, catalog_bounded, index_warming, symbol_budget, and result_limit from the symbol leg) */
             count?: number;
-            /** @description Underlying failure for executor_error */
+            /** @description Underlying failure for executor_error; for files_skipped, up to 20 of the skipped files with what is wrong with each */
             message?: string;
         };
         SearchInterpretation: {
@@ -16390,28 +16390,30 @@ export interface components {
             next_cursor?: string;
         };
         /**
-         * @description Resolve declarations for one identifier under the active root. Den
-         *     sends the word under the caret; the host narrows whole-word search
-         *     hits to AST-confirmed declarations. Empty symbol is a client no-op.
+         * @description The name at a place in a file. Its unsaved text counts when the file is
+         *     open. Without a line the answer is every declaration with
+         *     that name.
          */
         SourceDefinitionRequest: {
-            /** @description Walk dependency, build and nested checkout directories on demand for this request. Omitted means false. */
+            /** @description Also look for declarations with this name in dependency, build and nested checkout directories. Omitted means false. */
             include_dependencies?: boolean;
             /**
              * Format: uuid
-             * @description Pin resolution to one attached root (active root)
+             * @description Attached root of the file (active root)
              */
             root_id?: string;
-            /** @description Root-relative path of the buffer that issued the request */
+            /** @description Root-relative path of the file that holds the name */
             path: string;
-            /** @description Identifier under the caret (client word grab) */
+            /** @description The name as the file spells it */
             symbol: string;
-            /** @description 1-based caret line (ranking origin; optional) */
+            /** @description 1-based line of the name */
             line?: number;
+            /** @description 1-based column of the name's first character, in UTF-16 units. Omitted takes the first occurrence on the line. */
+            column?: number;
         };
         /** @enum {string} */
         SourceSymbolKind: "function" | "method" | "type" | "class" | "constant" | "heading";
-        /** @description One AST-confirmed declaration. Mentions never appear here. */
+        /** @description One declaration. Mentions never appear here. */
         SourceDefinitionCandidate: {
             /** Format: uuid */
             root_id: string;
@@ -16424,7 +16426,8 @@ export interface components {
             snippet: string;
         };
         /**
-         * @description Ranked declaration candidates for go-to-definition. Zero candidates
+         * @description The declarations the name refers to. When the source does not decide
+         *     that, every declaration with the name, nearest first. Zero candidates
          *     is a successful answer. truncated is true when caps, incomplete discovery,
          *     read failures, or unavailable roots prevent an exhaustive lookup.
          */
@@ -20420,6 +20423,8 @@ export interface components {
                 line_count?: number;
                 language?: string;
                 outline_source?: string;
+                /** @description Set when a part of the source could not be read, with the line it starts at */
+                partial?: string;
                 import_path?: string;
                 log_digest?: string;
             }[];
