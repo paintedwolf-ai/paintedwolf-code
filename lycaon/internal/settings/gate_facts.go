@@ -213,7 +213,12 @@ func ruleFiles(action hitl.ProposedAction, indexes []int) []gate.RuleFile {
 	named := action.ActionFiles()
 	files := make([]gate.RuleFile, 0, len(indexes))
 	for _, i := range indexes {
+		if i >= len(action.Invocation.Files) {
+			continue
+		}
+		// Files of agent policy follow those the operation names.
 		if i >= len(named) {
+			files = append(files, gate.RuleFile{Path: action.Invocation.PhysicalFile(i, action.Invocation.Files[i]), Mode: gate.ModeWrite})
 			continue
 		}
 		mode := gate.ModeRead

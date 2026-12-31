@@ -45,7 +45,8 @@ func (g *RuleApprovalGate) unansweredRules(rules []ApprovalRule, cfg ApprovalCon
 		case rule.Category != ApprovalCategoryPath || rule.Effect != ApprovalEffectAsk:
 			return actionLeased
 		}
-		return !slices.ContainsFunc(pathRuleFiles(rule, action), func(file gate.RuleFile) bool {
+		files := pathRuleFiles(rule, action)
+		return len(files) > 0 && !slices.ContainsFunc(files, func(file gate.RuleFile) bool {
 			return !(exact && slices.Contains(action.Invocation.RuledFiles, ruledFile(file))) && !g.pathGrantAnswers(cfg, action, file)
 		})
 	})
