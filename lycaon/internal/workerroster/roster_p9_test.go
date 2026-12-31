@@ -50,14 +50,14 @@ func TestRosterTracksEarlierUnresolvedCountAndPerResultOps(t *testing.T) {
 func TestEarlierRoundsKeepWhatWasDecidedAboutThem(t *testing.T) {
 	f := newFixture(t)
 	w := f.worker(t, "builder", "implementer")
-	for _, round := range []struct{ job, decided string }{
-		{"job-1", workerrecords.ChangeRejected}, {"job-2", workerrecords.ChangeShelved}, {"job-3", ""}, {"job-4", workerrecords.ChangeRejected},
-		{"job-5", workerrecords.ChangeRejected},
+	for _, round := range []struct{ job, decided, reason string }{
+		{job: "job-1", decided: workerrecords.ChangeRejected}, {job: "job-2", decided: workerrecords.ChangeShelved, reason: "later"}, {job: "job-3"},
+		{job: "job-4", decided: workerrecords.ChangeRejected}, {job: "job-5", decided: workerrecords.ChangeRejected},
 	} {
 		f.admit(t, w, round.job, api.WorkerStatusRunning)
 		f.settle(t, w, round.job, "cp-"+round.job, []string{"a.go"})
 		if round.decided != "" {
-			_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "decide-" + round.job}, "result-"+round.job, workerrecords.Change{State: round.decided, ShelveReason: "later"})
+			_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "decide-" + round.job}, "result-"+round.job, workerrecords.Change{State: round.decided, ShelveReason: round.reason})
 			testutil.FailErr(t, "decide "+round.job, err)
 		}
 	}
