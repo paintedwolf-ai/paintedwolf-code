@@ -350,15 +350,15 @@ func (s *Walk) QueryJobChanges(ctx context.Context, projectID, jobID string) ([]
 	return out, nil
 }
 
-func (s *Walk) JobPathFirstWriteOrder(ctx context.Context, projectID, jobID string) ([]string, error) {
+func (s *Walk) JobPathFirstWriteOrder(ctx context.Context, projectID, jobID string) ([]JobPath, error) {
 	rows, err := s.queries.ListJobChangedFilesByFirstWrite(ctx, db.ListJobChangedFilesByFirstWriteParams{ProjectID: projectID, JobID: jobID, Limit: MaxJobChangedFiles})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(rows))
+	out := make([]JobPath, 0, len(rows))
 	for _, row := range rows {
 		if row.Path != "" {
-			out = append(out, row.Path)
+			out = append(out, JobPath{RootID: row.RootID, Path: row.Path})
 		}
 	}
 	return out, nil

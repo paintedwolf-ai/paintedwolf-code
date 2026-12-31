@@ -18,9 +18,11 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -31,7 +33,7 @@ import (
 type promoteLedgerStub struct {
 	mu         sync.Mutex
 	records    []sourceledger.RecordInput
-	firstWrite []string
+	firstWrite []sourceledger.JobPath
 }
 
 func (s *promoteLedgerStub) Record(_ context.Context, in sourceledger.RecordInput) error {
@@ -91,8 +93,8 @@ func (s *promoteLedgerStub) RecordBatch(ctx context.Context, inputs []sourceledg
 func (s *promoteLedgerStub) JobVersionForPath(context.Context, string, string, string, string) (sourceledger.JobVersion, bool, error) {
 	return sourceledger.JobVersion{}, false, nil
 }
-func (s *promoteLedgerStub) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
-	return append([]string(nil), s.firstWrite...), nil
+func (s *promoteLedgerStub) JobPathFirstWriteOrder(context.Context, string, string) ([]sourceledger.JobPath, error) {
+	return append([]sourceledger.JobPath(nil), s.firstWrite...), nil
 }
 
 func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
@@ -134,7 +136,10 @@ func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
 	}
 	ledger := &promoteLedgerStub{
 		// Promotion preserves first-write order.
-		firstWrite: []string{"src/edited.go", "src/added.go"},
+		firstWrite: []sourceledger.JobPath{
+			{RootID: rootID, Path: "src/edited.go"},
+			{RootID: rootID, Path: "src/added.go"},
+		},
 	}
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
@@ -582,5 +587,170 @@ func TestPromoteOverlaySmallFilesRetainedInline(t *testing.T) {
 	}
 	if len(out.OverlayPromotion.Files) != fileCount || out.OverlayPromotion.FilesOmitted != 0 {
 		t.Fatalf("held=%d omitted=%d, want %d and 0", len(out.OverlayPromotion.Files), out.OverlayPromotion.FilesOmitted, fileCount)
+	}
+}
+
+type recordingLedger struct {
+	*sourceledger.Store
+	mu      sync.Mutex
+	records []sourceledger.RecordInput
+}
+
+func (r *recordingLedger) Prepare(ctx context.Context, inputs []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
+	r.mu.Lock()
+	r.records = append(r.records, inputs...)
+	r.mu.Unlock()
+	return r.Store.Prepare(ctx, inputs)
+}
+
+func TestPromoteOverlayPreservesFirstWriteOrderAcrossRoots(t *testing.T) {
+	const (
+		primaryRootID   = "root-primary"
+		secondaryRootID = "root-lib"
+		relPath         = "a.txt"
+	)
+	cases := []struct {
+		name  string
+		order []sourceledger.JobPath
+	}{
+		{
+			name: "secondary_then_primary",
+			order: []sourceledger.JobPath{
+				{RootID: secondaryRootID, Path: relPath},
+				{RootID: primaryRootID, Path: relPath},
+			},
+		},
+		{
+			name: "primary_then_secondary",
+			order: []sourceledger.JobPath{
+				{RootID: primaryRootID, Path: relPath},
+				{RootID: secondaryRootID, Path: relPath},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			primary := t.TempDir()
+			secondary := t.TempDir()
+			testutil.FailErr(t, "seed primary", os.WriteFile(filepath.Join(primary, relPath), []byte("primary-base\n"), 0o644))
+			testutil.FailErr(t, "seed secondary", os.WriteFile(filepath.Join(secondary, relPath), []byte("secondary-base\n"), 0o644))
+
+			roots := []projectroot.RootRef{
+				{ID: primaryRootID, Label: "project", Path: primary, IsPrimary: true},
+				{ID: secondaryRootID, Label: "lib", Path: secondary, IsPrimary: false},
+			}
+			jobID := "job-" + tc.name
+			manager := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			binding, _, err := manager.CreateWorkerBranch(ctx, roots, primaryRootID, jobID)
+			testutil.FailErr(t, "create worker workspace", err)
+
+			primaryBranchDir, err := projectroot.BranchDirForID(primaryRootID)
+			testutil.FailErr(t, "primary branch dir", err)
+			secondaryBranchDir, err := projectroot.BranchDirForID(secondaryRootID)
+			testutil.FailErr(t, "secondary branch dir", err)
+
+			testutil.FailErr(t, "write primary overlay", os.WriteFile(filepath.Join(binding.Root, primaryBranchDir, relPath), []byte("primary-new\n"), 0o644))
+			testutil.FailErr(t, "write secondary overlay", os.WriteFile(filepath.Join(binding.Root, secondaryBranchDir, relPath), []byte("secondary-new\n"), 0o644))
+
+			sqlDB := testdbfixture.Open(t, "store.db")
+			store := sourceledger.New(sqlDB, filepath.Join(t.TempDir(), "source-content"), sourceledger.Timing{})
+			workerBranch, err := sourcebranch.ForWorker(jobID)
+			testutil.FailErr(t, "worker branch", err)
+
+			for i, loc := range tc.order {
+				body := []byte("primary-new\n")
+				if loc.RootID == secondaryRootID {
+					body = []byte("secondary-new\n")
+				}
+				testutil.FailErr(t, "record worker write", store.Record(ctx, sourceledger.RecordInput{
+					RecordLocation: sourceledger.RecordLocation{RootID: loc.RootID, Path: loc.Path, EntryKind: sourceledger.EntryKindFile},
+					ProjectID:      testdbseed.DefaultProjectID,
+					JobID:          jobID,
+					BranchID:       workerBranch,
+					OperationID:    fmt.Sprintf("op-%d", i),
+					Op:             api.SourceChangeOpWrite,
+					Origin:         api.SourceChangeOriginAgent,
+					After:          body,
+				}))
+			}
+
+			feed := &captureFeed{}
+			t.Cleanup(sourcefeed.Bind(feed))
+
+			scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{relPath, "@lib/" + relPath}}
+			task := &api.WorkerTask{
+				ID:                    jobID,
+				ParentSessionID:       "parent-1",
+				ProjectID:             testdbseed.DefaultProjectID,
+				WorkspacePath:         primary,
+				WorkerFolders:         testbaseline.Folders(t, binding.Root),
+				WorkspaceRootID:       primaryRootID,
+				WorkspaceBaselinePath: workspaceBaselinePath(t, binding.Root),
+				MergeStatus:           api.WorkerMergeStatusPending,
+				AgentType:             "implementer",
+				Scope:                 &scope,
+				Status:                api.WorkerStatusComplete,
+			}
+			rec := &recordingLedger{Store: store}
+			svc := &worker.MergeService{
+				Queue:         &mergeQueueStub{task: task},
+				Branches:      &mergeQueueStub{task: task},
+				Store:         &mergeStoreStub{},
+				Reject:        mergeRejectFmt(t),
+				SourceLedger:  rec,
+				SourceHistory: store.Walk,
+			}
+
+			out, err := svc.PromoteOverlay(ctx, "parent-1", jobID, api.PromoteOverlayInput{
+				ToolCallID: "call-cross-root",
+				UserTurn:   1,
+			})
+			testutil.FailErr(t, "PromoteOverlay", err)
+			if out.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("status=%q want merged", out.Status)
+			}
+
+			gotPrimary, err := os.ReadFile(filepath.Join(primary, relPath))
+			testutil.FailErr(t, "read primary", err)
+			if string(gotPrimary) != "primary-new\n" {
+				t.Fatalf("primary bytes = %q, want %q", gotPrimary, "primary-new\n")
+			}
+			gotSecondary, err := os.ReadFile(filepath.Join(secondary, relPath))
+			testutil.FailErr(t, "read secondary", err)
+			if string(gotSecondary) != "secondary-new\n" {
+				t.Fatalf("secondary bytes = %q, want %q", gotSecondary, "secondary-new\n")
+			}
+
+			rec.mu.Lock()
+			gotRecords := make([]sourceledger.JobPath, len(rec.records))
+			for i, r := range rec.records {
+				gotRecords[i] = sourceledger.JobPath{RootID: r.RootID, Path: r.Path}
+			}
+			rec.mu.Unlock()
+			if len(gotRecords) != len(tc.order) || gotRecords[0] != tc.order[0] || gotRecords[1] != tc.order[1] {
+				t.Fatalf("ledger record order = %+v, want %+v", gotRecords, tc.order)
+			}
+
+			evs := feed.events()
+			gotChanges := make([]sourceledger.JobPath, len(evs))
+			for i, ev := range evs {
+				gotChanges[i] = sourceledger.JobPath{RootID: ev.RootID, Path: ev.Path}
+			}
+			if len(gotChanges) != len(tc.order) || gotChanges[0] != tc.order[0] || gotChanges[1] != tc.order[1] {
+				t.Fatalf("source feed order = %+v, want %+v", gotChanges, tc.order)
+			}
+
+			if out.OverlayPromotion == nil || len(out.OverlayPromotion.Files) != len(tc.order) {
+				t.Fatalf("promotion snapshots = %+v, want %d files", out.OverlayPromotion, len(tc.order))
+			}
+			for i, wantLoc := range tc.order {
+				snap := out.OverlayPromotion.Files[i]
+				if snap.RootID != wantLoc.RootID || snap.Path != wantLoc.Path {
+					t.Fatalf("snapshot[%d] = (%s, %s), want (%s, %s)", i, snap.RootID, snap.Path, wantLoc.RootID, wantLoc.Path)
+				}
+			}
+		})
 	}
 }
