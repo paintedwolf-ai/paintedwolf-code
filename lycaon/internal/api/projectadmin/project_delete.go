@@ -31,11 +31,7 @@ func (s *Removal) deleteProject(ctx context.Context, id string, force bool, expe
 		if !gate.WorkMayHaveBeenStopped() {
 			return message
 		}
-		trimmed := strings.TrimRight(strings.TrimSpace(message), ".")
-		if trimmed == "" {
-			return "In-flight work may already have been stopped."
-		}
-		return trimmed + ". In-flight work may already have been stopped."
+		return noteStoppedWork(message)
 	}
 	busyFailure := func(deps projectcontrol.RootDependents, digest, message string) error {
 		if gate.IsUserCanceled(ctx) {
@@ -281,4 +277,14 @@ func (s *Removal) acquireProjectDeletion(ctx context.Context, id string) (func()
 		return nil, nil, err
 	}
 	return finish, drain, nil
+}
+
+// noteStoppedWork adds to a refusal that the attempt was not without effect.
+func noteStoppedWork(message string) string {
+	const note = "In-flight work may already have been stopped."
+	trimmed := strings.TrimRight(strings.TrimSpace(message), ".")
+	if trimmed == "" {
+		return note
+	}
+	return trimmed + ". " + note
 }

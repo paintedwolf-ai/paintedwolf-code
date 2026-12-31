@@ -136,6 +136,32 @@ const (
 	maxDisclosedBytes = 16 << 20
 )
 
+// checkChanges refuses changes that name no visible place or open too much at once.
+func checkChanges(changes []IntentEntry, roots map[string]Root, workspaces map[string]WorkerWorkspace) error {
+	for _, change := range changes {
+		if !validAddress(change.Address) {
+			return ErrAddress
+		}
+		if isWorkspaceAddress(change.Address) {
+			if err := isValidWorkerAddress(change.Address, workspaces); err != nil {
+				return err
+			}
+			if change.Disclosure.Recursive && change.Disclosure.Open {
+				return ErrAddress
+			}
+			continue
+		}
+		root, ok := roots[change.Address.Root]
+		if !ok {
+			return ErrUnknownRoot
+		}
+		if root.OnDemand && change.Disclosure.Recursive && change.Disclosure.Open {
+			return ErrAddress
+		}
+	}
+	return nil
+}
+
 // changeDisclosures applies a change to the current rules and installs the
 // result, retrying on the newer state when another change lands first.
 // Boundary derivation reads the catalog, so it runs outside the view lock.
@@ -157,26 +183,8 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		v.mu.Unlock()
 		rules := &copy
 		changes := change(rules)
-		for _, change := range changes {
-			if !validAddress(change.Address) {
-				return ErrAddress
-			}
-			if isWorkspaceAddress(change.Address) {
-				if err := isValidWorkerAddress(change.Address, workspaces); err != nil {
-					return err
-				}
-				if change.Disclosure.Recursive && change.Disclosure.Open {
-					return ErrAddress
-				}
-				continue
-			}
-			root, ok := roots[change.Address.Root]
-			if !ok {
-				return ErrUnknownRoot
-			}
-			if root.OnDemand && change.Disclosure.Recursive && change.Disclosure.Open {
-				return ErrAddress
-			}
+		if err := checkChanges(changes, roots, workspaces); err != nil {
+			return err
 		}
 		for _, change := range changes {
 			rules.Set(change.Address, change.Disclosure)
@@ -303,35 +311,7 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		for _, m := range installed {
 			m.coalescer.Trigger()
 		}
-		// Trigger interactive directory observation for newly opened worker directories.
-		v.mu.Lock()
-		if !v.closed {
-			for _, change := range changes {
-				if !isWorkspaceAddress(change.Address) {
-					continue
-				}
-				mount := v.workerMounts[change.Address.WorkspaceKey]
-				if mount == nil {
-					continue
-				}
-				singleRoot := len(mount.roots) == 1
-				if change.Address.Root == change.Address.WorkspaceKey {
-					if singleRoot && v.rules.At(change.Address).Open {
-						mount.loadLocked(v, mount.roots[0], ".")
-					}
-					continue
-				}
-				if v.rules.At(change.Address).Open {
-					for _, mr := range mount.roots {
-						if mr.captured.ID == change.Address.Root {
-							mount.loadLocked(v, mr, change.Address.Path)
-							break
-						}
-					}
-				}
-			}
-		}
-		v.mu.Unlock()
+		v.loadOpenedWorkerDirectories(changes)
 		if !ready {
 			// Rule installation can follow the catalog's final publication.
 			v.wakeLive()
@@ -341,6 +321,38 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 		}
 		return nil
 	}
+}
+
+// loadOpenedWorkerDirectories starts observing the worker directories a change opened.
+func (v *View) loadOpenedWorkerDirectories(changes []IntentEntry) {
+	v.mu.Lock()
+	if !v.closed {
+		for _, change := range changes {
+			if !isWorkspaceAddress(change.Address) {
+				continue
+			}
+			mount := v.workerMounts[change.Address.WorkspaceKey]
+			if mount == nil {
+				continue
+			}
+			singleRoot := len(mount.roots) == 1
+			if change.Address.Root == change.Address.WorkspaceKey {
+				if singleRoot && v.rules.At(change.Address).Open {
+					mount.loadLocked(v, mount.roots[0], ".")
+				}
+				continue
+			}
+			if v.rules.At(change.Address).Open {
+				for _, mr := range mount.roots {
+					if mr.captured.ID == change.Address.Root {
+						mount.loadLocked(v, mr, change.Address.Path)
+						break
+					}
+				}
+			}
+		}
+	}
+	v.mu.Unlock()
 }
 
 // deriveBoundaries closes the collapse boundaries beneath recursively open paths.
